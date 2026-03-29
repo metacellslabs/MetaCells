@@ -678,7 +678,7 @@ export function SettingsGeneralSection({
               onChange={(event) =>
                 onHubPublishDraftChange('username', event.target.value)
               }
-              placeholder="yuriy"
+              placeholder="Name"
             />
           </div>
           <div className="settings-field">

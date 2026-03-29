@@ -125,6 +125,14 @@ export function bindCellInputEditingEvents(app, input) {
 
   input.addEventListener('blur', function () {
     app.syncAIDraftLock();
+    // Don't hide mention autocomplete if focus is moving to the editor overlay
+    if (
+      app.editorOverlayInput &&
+      (document.activeElement === app.editorOverlayInput ||
+        app.editorOverlayPendingFocus)
+    ) {
+      return;
+    }
     app.hideMentionAutocompleteSoon();
   });
 
@@ -190,7 +198,7 @@ export function bindOverlayEditingInputEvents(app) {
     app.syncAIDraftLock();
   });
 
-  overlayInput.addEventListener('blur', function () {
+  overlayInput.addEventListener('blur', function (e) {
     var sourceInput = getSourceInput();
     if (!sourceInput) return;
     if (app.editorOverlayClosing) {
@@ -198,17 +206,46 @@ export function bindOverlayEditingInputEvents(app) {
       app.hideMentionAutocompleteSoon();
       return;
     }
-    app.handleCellEditingBlur(sourceInput, {
-      wasEditing: app.isEditingCell(sourceInput),
-      origin: 'cell',
-      rawValue: buildFormulaBarRawValue(
-        app,
-        String(overlayInput.value || ''),
-        { cellId: sourceInput.id },
-      ),
-    });
-    app.syncAIDraftLock();
-    app.hideMentionAutocompleteSoon();
+    // Check if focus moved to a related element within the overlay or toolbar
+    var related = e.relatedTarget;
+    if (related) {
+      if (app.editorOverlay && app.editorOverlay.contains(related)) return;
+      if (
+        app.mentionAutocomplete &&
+        app.mentionAutocomplete.contains(related)
+      ) {
+        return;
+      }
+      if (related === app.formulaInput) return;
+    }
+    // Debounce the commit to handle transient focus changes
+    if (app._overlayBlurCommitTimer) {
+      clearTimeout(app._overlayBlurCommitTimer);
+    }
+    app._overlayBlurCommitTimer = setTimeout(function () {
+      app._overlayBlurCommitTimer = null;
+      // Re-check if focus returned to the overlay or a related element
+      if (
+        document.activeElement === overlayInput ||
+        (app.editorOverlay &&
+          app.editorOverlay.contains(document.activeElement)) ||
+        document.activeElement === app.formulaInput
+      ) {
+        return;
+      }
+      if (!app.isEditingCell(sourceInput)) return;
+      app.handleCellEditingBlur(sourceInput, {
+        wasEditing: true,
+        origin: 'cell',
+        rawValue: buildFormulaBarRawValue(
+          app,
+          String(overlayInput.value || ''),
+          { cellId: sourceInput.id },
+        ),
+      });
+      app.syncAIDraftLock();
+      app.hideMentionAutocompleteSoon();
+    }, 150);
   });
 
   overlayInput.addEventListener('keydown', function (e) {
