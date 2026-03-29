@@ -296,12 +296,6 @@ export function SheetFormulaBarMainRow({
                 defaultValue={String(ui.formulaValue || '')}
               />
             </div>
-            <input
-              id="attach-file-input"
-              type="file"
-              data-testid="attach-file-input"
-              hidden
-            />
             {isVisible('calcProgress') ? (
               <span
                 id="calc-progress"
@@ -340,6 +334,12 @@ export function SheetFormulaBarMainRow({
           </div>
         </div>
       ) : null}
+      <input
+        id="attach-file-input"
+        type="file"
+        data-testid="attach-file-input"
+        hidden
+      />
       {showModesZone || showActionsZone ? (
         <div className={getZoneClassName('actions')}>
           {showModesZone ? (
