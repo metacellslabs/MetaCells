@@ -5,6 +5,10 @@ import {
   printWindow,
   writeClipboardText,
 } from './browser-runtime.js';
+import {
+  buildFormulaBarRawValue,
+  getFormulaBarDisplayValue,
+} from './formula-bar-display-runtime.js';
 import { focusGridCellInput } from './grid-cell-runtime.js';
 
 function publishFullscreenUi(app) {
@@ -162,7 +166,14 @@ function saveFullscreenCell(app) {
   var raw =
     app.fullscreenEditMode === 'value'
       ? String(app.fullscreenValueDraft || '')
-      : String(app.fullscreenFormulaDraft || '');
+      : buildFormulaBarRawValue(
+          app,
+          String(app.fullscreenFormulaDraft || ''),
+          {
+            cellId: app.fullscreenCellId,
+            baseRawValue: app.getRawCellValue(app.fullscreenCellId),
+          },
+        );
   app.commitRawCellEdit(
     app.fullscreenCellId,
     raw,
@@ -341,7 +352,11 @@ export function openFullscreenCell(app, input) {
   app.fullscreenCellId = cellId;
   app.fullscreenEditMode = 'value';
   app.fullscreenIsEditing = false;
-  app.fullscreenFormulaDraft = String(raw == null ? '' : raw);
+  app.fullscreenFormulaDraft = getFormulaBarDisplayValue(
+    app,
+    String(raw == null ? '' : raw),
+    cellId,
+  );
   app.fullscreenValueDraft = String(
     renderedValue || storedDisplay || (raw == null ? '' : raw),
   );

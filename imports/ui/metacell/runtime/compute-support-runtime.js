@@ -133,6 +133,8 @@ export function getRenderTargetsForComputeResult(app, computedValues, didResort)
   return targets.length ? targets : [];
 }
 
+import { getFormulaBarDisplayValue } from './formula-bar-display-runtime.js';
+
 export function syncFormulaBarWithActiveCell(app) {
   var activeInput = app.getActiveCellInput
     ? app.getActiveCellInput()
@@ -142,5 +144,5 @@ export function syncFormulaBarWithActiveCell(app) {
   var attachment = app.parseAttachmentSource(rawValue);
   app.formulaInput.value = attachment
     ? getAttachmentDisplayLabel(attachment)
-    : rawValue;
+    : getFormulaBarDisplayValue(app, rawValue, activeInput.id);
 }

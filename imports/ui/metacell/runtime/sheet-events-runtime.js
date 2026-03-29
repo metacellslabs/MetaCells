@@ -60,6 +60,10 @@ function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch) {
         ),
         state: String(patch.state || ''),
         error: String(patch.error || ''),
+        sourceVersion: Number(patch.sourceVersion || 0),
+        computedVersion: Number(patch.computedVersion || 0),
+        dependencyVersion: Number(patch.dependencyVersion || 0),
+        dependencySignature: String(patch.dependencySignature || ''),
       })
     ) {
       didApply = true;

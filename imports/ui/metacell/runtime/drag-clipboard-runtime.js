@@ -123,6 +123,13 @@ export function pasteFromClipboard(app) {
   tryTextPaste();
 }
 
+export function cutSelectedRangeToClipboard(app) {
+  var text = getSelectedRangeText(app);
+  if (!text) return;
+  copySelectedRangeToClipboard(app);
+  app.clearSelectedCells();
+}
+
 export function getSelectedRangeText(app) {
   var ids = getSelectedCellIds(app);
   if (!ids.length) return '';

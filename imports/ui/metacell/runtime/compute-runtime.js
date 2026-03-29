@@ -114,10 +114,15 @@ function collectAttachmentRenderTargets(app, inputs) {
     var cellId = String(input.id || '').toUpperCase();
     if (!cellId) continue;
     var raw = app.getRawCellValue(cellId);
+    var rawAttachment = app.parseAttachmentSource(raw);
+    if (rawAttachment) {
+      results.push(input);
+      continue;
+    }
+    if (String(raw == null ? '' : raw).trim() === '') continue;
     var computed = app.storage.getCellComputedValue(app.activeSheetId, cellId);
     var display = app.storage.getCellDisplayValue(app.activeSheetId, cellId);
     if (
-      app.parseAttachmentSource(raw) ||
       app.parseAttachmentSource(computed) ||
       app.parseAttachmentSource(display)
     ) {
@@ -367,6 +372,9 @@ export function renderCurrentSheetFromStorage(app) {
       clearComputedCellRenderState(input, app);
     }
   });
+  if (typeof app.maybeDispatchBoundChannelSends === 'function') {
+    app.maybeDispatchBoundChannelSends();
+  }
 
   var layoutOptions = buildDirtyLayoutOptions(mountedInputs);
   updateWrappedRowHeights(app, layoutOptions);

@@ -726,6 +726,13 @@ function canReuseComputedCell(
   forceRefreshAI,
 ) {
   const raw = String(rawValue || '');
+  const generatedBy = String(
+    storageService.getGeneratedCellSource(sheetId, cellId) || '',
+  ).toUpperCase();
+  if (generatedBy) {
+    const state = String(storageService.getCellState(sheetId, cellId) || '');
+    return state === 'resolved';
+  }
   if (!raw || !/^[='>#]/.test(raw)) return false;
   if (forceRefreshAI) return false;
   if (raw.charAt(0) === '=') {

@@ -1,4 +1,5 @@
 import { cleanupViewportRendering as cleanupViewportRenderingRuntime } from './viewport-render-runtime.js';
+import { cleanupCellPrefixMenus } from './cell-prefix-menu-runtime.js';
 
 export function destroySpreadsheetAppRuntime(app) {
   if (typeof app.detachSheetEventSubscription === 'function') {
@@ -10,6 +11,7 @@ export function destroySpreadsheetAppRuntime(app) {
     app.hideEditorOverlay();
   }
   app.hideFloatingAttachmentPreview();
+  cleanupCellPrefixMenus(app);
   cleanupViewportRenderingRuntime(app);
   if (app.attachmentPreviewTimer) {
     clearTimeout(app.attachmentPreviewTimer);

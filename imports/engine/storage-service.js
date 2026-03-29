@@ -154,6 +154,20 @@ export class StorageService {
     return null;
   }
 
+  getCellChannelBinding(sheetId, cellId) {
+    if (typeof this.storage.getCellChannelBinding === 'function') {
+      return this.storage.getCellChannelBinding(sheetId, cellId) || null;
+    }
+    return null;
+  }
+
+  getCellMeta(sheetId, cellId) {
+    if (typeof this.storage.getCellMeta === 'function') {
+      return this.storage.getCellMeta(sheetId, cellId) || null;
+    }
+    return null;
+  }
+
   getCellVersionInfo(sheetId, cellId) {
     if (typeof this.storage.getCellVersionInfo === 'function') {
       return (
@@ -218,6 +232,18 @@ export class StorageService {
   setCellSchedule(sheetId, cellId, schedule) {
     if (typeof this.storage.setCellSchedule === 'function') {
       this.storage.setCellSchedule(sheetId, cellId, schedule);
+    }
+  }
+
+  setCellChannelBinding(sheetId, cellId, binding) {
+    if (typeof this.storage.setCellChannelBinding === 'function') {
+      this.storage.setCellChannelBinding(sheetId, cellId, binding);
+    }
+  }
+
+  setCellMeta(sheetId, cellId, meta) {
+    if (typeof this.storage.setCellMeta === 'function') {
+      this.storage.setCellMeta(sheetId, cellId, meta);
     }
   }
 

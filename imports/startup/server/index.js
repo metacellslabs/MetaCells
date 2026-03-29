@@ -48,10 +48,6 @@ registerJobsRuntimeHooks({
 if (isWebRuntime() || getJobSettingsSync().workerEnabled) {
   startJobsWorker();
 }
-if (isWorkerRuntime()) {
+if (isWorkerRuntime() || isWebRuntime()) {
   startChannelPollingWorker();
-} else {
-  console.log(
-    '[runtime] web mode active; channel polling worker is disabled in this process',
-  );
 }

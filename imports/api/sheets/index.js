@@ -410,7 +410,9 @@ function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
     listWorkbookSheetCellEntries(runtimeWorkbook, sheetId).forEach(
       ({ cellId, cell: runtimeCell }) => {
       const runtimeCellWithoutSource = { ...runtimeCell };
-      delete runtimeCellWithoutSource.source;
+      if (!String(runtimeCell.generatedBy || '').toUpperCase()) {
+        delete runtimeCellWithoutSource.source;
+      }
       const previousCell =
         getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
       setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, {

@@ -44,7 +44,11 @@ import {
 } from './imports/api/jobs/index.js';
 
 // --- Import runtime role ---
-import { getRuntimeRole, isWorkerRuntime } from './imports/startup/server/runtime-role.js';
+import {
+  getRuntimeRole,
+  isWebRuntime,
+  isWorkerRuntime,
+} from './imports/startup/server/runtime-role.js';
 
 // --- Build Express app ---
 const app = express();
@@ -99,6 +103,7 @@ async function setupFrontend() {
 
 // --- Start server ---
 const PORT = parseInt(process.env.PORT || '3400', 10);
+const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
 function getDatabasePath() {
   if (process.env.SQLITE_PATH) {
@@ -111,6 +116,12 @@ function getDatabasePath() {
 }
 
 async function main() {
+  console.log('[server] startup.begin', {
+    pid: process.pid,
+    marker: SERVER_STARTUP_MARKER,
+    role: getRuntimeRole(),
+    port: PORT,
+  });
   // 1. Connect to MongoDB
   const databasePath = getDatabasePath();
   await connectToDatabase(databasePath);
@@ -147,13 +158,9 @@ async function main() {
     isWorkerEnabled: () => getJobSettingsSync().workerEnabled,
   });
 
-  if (isWorkerRuntime()) {
+  if (isWorkerRuntime() || isWebRuntime()) {
     startJobsWorker();
     startChannelPollingWorker();
-  } else {
-    console.log(
-      '[runtime] web mode active; background workers are disabled in this process',
-    );
   }
 
   // 6. Log registered methods

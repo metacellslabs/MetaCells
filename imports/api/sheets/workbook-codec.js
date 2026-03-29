@@ -129,6 +129,17 @@ function normalizeChannelFeedMeta(metaValue) {
   return next;
 }
 
+function normalizeChannelBinding(bindingValue) {
+  const binding = isPlainObject(bindingValue) ? bindingValue : null;
+  if (!binding) return null;
+  const id = String(binding.id || '').trim();
+  const label = String(binding.label || '').trim().toLowerCase();
+  const mode = String(binding.eventMode || binding.mode || '').trim().toLowerCase();
+  if (!id && !label) return null;
+  if (mode !== 'incoming' && mode !== 'send') return null;
+  return { id, label, mode, eventMode: mode };
+}
+
 function hasMeaningfulPresentation(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : {};
   return !!(
@@ -138,6 +149,7 @@ function hasMeaningfulPresentation(cellValue) {
     cell.bold === true ||
     cell.italic === true ||
     cell.decimalPlaces != null ||
+    normalizeChannelBinding(cell.channelBinding) ||
     String(cell.backgroundColor || '') !== '' ||
     String(cell.fontFamily || 'default') !== 'default' ||
     (Number.isFinite(cell.fontSize) && Number(cell.fontSize) !== 14) ||
@@ -433,6 +445,18 @@ function buildCellRecord(source, previousCell) {
   return {
     source: nextSource,
     sourceType: nextSourceType,
+    meta:
+      previous && previous.meta && typeof previous.meta === 'object'
+        ? { ...previous.meta }
+        : null,
+    presentation:
+      previous && previous.presentation && typeof previous.presentation === 'object'
+        ? { ...previous.presentation }
+        : null,
+    runtime:
+      previous && previous.runtime && typeof previous.runtime === 'object'
+        ? { ...previous.runtime }
+        : null,
     value:
       nextSourceType === 'formula' ? String(previous.value || '') : nextSource,
     state:
@@ -451,6 +475,7 @@ function buildCellRecord(source, previousCell) {
       nextSourceType === 'formula' && !sourceChanged
         ? normalizeChannelFeedMeta(previous.channelFeedMeta)
         : null,
+    channelBinding: normalizeChannelBinding(previous.channelBinding),
     sourceVersion: nextVersion,
     computedVersion:
       nextSourceType === 'formula'
@@ -631,7 +656,8 @@ export function buildWorkbookFromFlatStorage(
       const sourceValue = String(cell.source || '');
       const generatedBy = String(cell.generatedBy || '');
       const schedule = normalizeCellSchedule(cell.schedule) || null;
-      if (!sourceValue && !generatedBy && !schedule) return;
+      const channelBinding = normalizeChannelBinding(cell.channelBinding);
+      if (!sourceValue && !generatedBy && !schedule && !channelBinding) return;
       const fallbackValue = sourceValue
         ? String(
             cell.sourceType === 'formula'
@@ -659,6 +685,7 @@ export function buildWorkbookFromFlatStorage(
           ? { ...cell.lastProcessedChannelEventIds }
           : {},
         channelFeedMeta: normalizeChannelFeedMeta(cell.channelFeedMeta),
+        channelBinding,
         sourceVersion: Number(cell.sourceVersion) || Number(cell.version) || 1,
         computedVersion: Number(cell.computedVersion) || 0,
         dependencyVersion: Number(cell.dependencyVersion) || 0,
@@ -806,8 +833,9 @@ export function buildClientWorkbookSnapshot(workbookValue) {
       if (String(cell.generatedBy || '').trim()) return;
       const source = String(cell.source || '');
       const schedule = normalizeCellSchedule(cell.schedule) || null;
+      const channelBinding = normalizeChannelBinding(cell.channelBinding);
       const hasPresentation = hasMeaningfulPresentation(cell);
-      if (!source && !schedule && !hasPresentation) return;
+      if (!source && !schedule && !channelBinding && !hasPresentation) return;
 
       const nextCell = {
         source,
@@ -843,6 +871,9 @@ export function buildClientWorkbookSnapshot(workbookValue) {
       }
       if (schedule) {
         nextCell.schedule = schedule;
+      }
+      if (channelBinding) {
+        nextCell.channelBinding = channelBinding;
       }
       nextSheet.cells[String(cellId).toUpperCase()] = nextCell;
     });

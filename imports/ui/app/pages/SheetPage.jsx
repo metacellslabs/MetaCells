@@ -409,7 +409,20 @@ export function SheetPage({
         typeof message.event === 'object'
           ? message.event
           : null;
-      if (!event || String(event.scope || '') !== 'sheets') return;
+      if (!event) return;
+
+      if (String(event.scope || '') === 'channels') {
+        if (
+          String(event.type || '') === 'channels.event.received' &&
+          appRef.current &&
+          typeof appRef.current.computeAll === 'function'
+        ) {
+          appRef.current.computeAll({ forceRefreshAI: true });
+        }
+        return;
+      }
+
+      if (String(event.scope || '') !== 'sheets') return;
 
       const type = String(event.type || '');
       const payload =
@@ -962,14 +975,24 @@ export function SheetPage({
     appRef.current.toggleFormulaTrackerPanel();
   };
 
-  const handleApplyChannelBindingSelection = (channelLabel, mode) => {
+  const handleApplyChannelBindingSelection = (channelId, mode) => {
     if (
       !appRef.current ||
       typeof appRef.current.applyChannelBindingSelection !== 'function'
     ) {
       return;
     }
-    appRef.current.applyChannelBindingSelection(channelLabel, mode);
+    appRef.current.applyChannelBindingSelection(channelId, mode);
+  };
+
+  const handleApplyAIResultMode = (mode) => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.applyAIResultMode !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.applyAIResultMode(mode);
   };
 
   const handleRegionRecording = () => {
@@ -1086,6 +1109,7 @@ export function SheetPage({
             onToggleCellItalic={handleToggleCellItalic}
             onToggleAssistantPanel={handleToggleAssistantPanel}
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
+            onApplyAIResultMode={handleApplyAIResultMode}
             onApplyChannelBindingSelection={handleApplyChannelBindingSelection}
             onHandleRegionRecording={handleRegionRecording}
             onDownloadRegionRecording={handleDownloadRegionRecording}

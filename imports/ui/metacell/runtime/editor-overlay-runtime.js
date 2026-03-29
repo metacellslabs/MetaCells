@@ -23,6 +23,13 @@ function getViewportCellRect(element) {
 
 function getActiveEditorRaw(app) {
   if (!app) return '';
+  if (
+    app.activeInput &&
+    typeof app.getEditingSessionDraft === 'function'
+  ) {
+    var draft = app.getEditingSessionDraft(app.activeInput.id);
+    if (draft != null) return String(draft);
+  }
   var editorInput =
     typeof app.getActiveEditorInput === 'function'
       ? app.getActiveEditorInput()
@@ -194,6 +201,12 @@ export function syncEditorOverlay(app) {
   }
 
   var raw = getActiveEditorRaw(app);
+  var isMentionMode =
+    !!(
+      app &&
+      typeof app.canInsertFormulaMention === 'function' &&
+      app.canInsertFormulaMention(raw)
+    );
   var shouldShow = String(raw || '').length > 7 || overlayFocused;
   if (
     shouldShow &&
@@ -250,6 +263,7 @@ export function syncEditorOverlay(app) {
     inputWidth: Math.max(0, Math.round(viewportRect.width)),
     inputHeight: Math.max(0, Math.round(viewportRect.height)),
   });
+  app.editorOverlay.classList.toggle('is-mention-mode', isMentionMode);
   setSourceOverlayEditingState(app, true);
   if (app.editorOverlayInput && app.editorOverlayPendingFocus) {
     focusEditorOverlayInput(app);
@@ -258,6 +272,7 @@ export function syncEditorOverlay(app) {
 
 export function hideEditorOverlay(app) {
   if (!app || !app.editorOverlay) return;
+  app.editorOverlay.classList.remove('is-mention-mode');
   setSourceOverlayEditingState(app, false);
   app.editorOverlayPendingFocus = false;
   app.editorOverlayClosing = false;

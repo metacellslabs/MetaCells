@@ -557,6 +557,9 @@ export function setAvailableChannels(app, channels) {
   if (typeof app.syncChannelBindingControl === 'function') {
     app.syncChannelBindingControl();
   }
+  if (typeof app.renderCurrentSheetFromStorage === 'function') {
+    app.renderCurrentSheetFromStorage();
+  }
   if (app.mentionAutocompleteState && app.mentionAutocompleteState.input) {
     updateMentionAutocomplete(app, app.mentionAutocompleteState.input);
   }

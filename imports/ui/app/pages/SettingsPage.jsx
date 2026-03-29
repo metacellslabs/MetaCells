@@ -112,6 +112,12 @@ export function SettingsPage() {
     completed: 0,
   });
 
+  const reloadSettings = () =>
+    rpc('settings.get').then((data) => {
+      setSettings(data);
+      return data;
+    });
+
   useEffect(() => {
     document.body.classList.add('route-home');
     document.body.classList.remove('route-sheet');
@@ -136,9 +142,8 @@ export function SettingsPage() {
   }, [activeSettingsTab, setTabParam, tabParam]);
 
   useEffect(() => {
-    rpc('settings.get')
+    reloadSettings()
       .then((data) => {
-        setSettings(data);
         setIsLoading(false);
       })
       .catch((err) => {
@@ -575,6 +580,7 @@ export function SettingsPage() {
     if (addingChannel) return;
     setAddingChannel(connectorId);
     rpc('settings.addCommunicationChannel', connectorId)
+      .then(() => reloadSettings())
       .then(() => setAddingChannel(''))
       .catch((error) => {
         setAddingChannel('');

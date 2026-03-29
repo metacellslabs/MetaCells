@@ -1,5 +1,19 @@
+import { useEffect, useRef, useState } from 'react';
 import { LucideIcon } from '../icons/LucideIcon.jsx';
 import { getFontFamilyLabel, getFormatLabel } from './WorkbookLabels.js';
+
+const TOOLBAR_MENU_OPEN_EVENT = 'metacells:toolbar-menu-open';
+
+function announceToolbarMenuOpen(source) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent(TOOLBAR_MENU_OPEN_EVENT, {
+      detail: { source: String(source || '') },
+    }),
+  );
+}
 
 const STANDARD_BG_COLORS = [
   ['#fff7cc', 'Soft yellow'],
@@ -47,10 +61,15 @@ export function SheetFormulaBarFormatRow({
   onToggleCellItalic,
   onToggleAssistantPanel,
   onToggleFormulaTrackerPanel,
+  onApplyAIResultMode,
   onApplyChannelBindingSelection,
   onHandleRegionRecording,
   onDownloadRegionRecording,
 }) {
+  const [aiResultMenuOpen, setAiResultMenuOpen] = useState(false);
+  const [channelMenuOpen, setChannelMenuOpen] = useState(false);
+  const aiResultMenuRef = useRef(null);
+  const channelMenuRef = useRef(null);
   const toolbarUi =
     workbookUiState &&
     workbookUiState.toolbarUi &&
@@ -65,6 +84,66 @@ export function SheetFormulaBarFormatRow({
           typeof workbookUiState.formulaBarUi === 'object'
         ? workbookUiState.formulaBarUi
         : {};
+  const promptModeLabel =
+    formulaBarUi.aiResultMode === 'table'
+      ? 'Table'
+      : formulaBarUi.aiResultMode === 'list'
+        ? 'List'
+        : formulaBarUi.aiResultMode === 'value'
+          ? 'Value'
+          : 'None';
+  const channelModeLabel =
+    formulaBarUi.channelMode === 'send' ? 'Send' : 'Incoming';
+  const currentChannelLabel = String(formulaBarUi.channelLabel || '').trim().toLowerCase();
+  const channelButtonLabel = formulaBarUi.channelLabel
+    ? `/${formulaBarUi.channelLabel} ${channelModeLabel}`
+    : 'Connect to channel';
+
+  useEffect(() => {
+    if (!aiResultMenuOpen) return undefined;
+    const handlePointerDown = (event) => {
+      if (
+        aiResultMenuRef.current &&
+        !aiResultMenuRef.current.contains(event.target)
+      ) {
+        setAiResultMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [aiResultMenuOpen]);
+
+  useEffect(() => {
+    if (!channelMenuOpen) return undefined;
+    const handlePointerDown = (event) => {
+      if (
+        channelMenuRef.current &&
+        !channelMenuRef.current.contains(event.target)
+      ) {
+        setChannelMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [channelMenuOpen]);
+
+  useEffect(() => {
+    const handleToolbarMenuOpen = (event) => {
+      const source =
+        event && event.detail && event.detail.source
+          ? String(event.detail.source)
+          : '';
+      if (aiResultMenuOpen && source !== 'aiResult') {
+        setAiResultMenuOpen(false);
+      }
+      if (channelMenuOpen && source !== 'channelBinding') {
+        setChannelMenuOpen(false);
+      }
+    };
+    window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
+    return () =>
+      window.removeEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
+  }, [aiResultMenuOpen, channelMenuOpen]);
 
   return (
     <div className="formula-bar-row formula-bar-row-format">
@@ -500,50 +579,197 @@ export function SheetFormulaBarFormatRow({
         </button>
       </div>
       <div className="formula-cluster formula-cluster-format">
-        <select
-          id="bind-channel-mode-select"
-          data-testid="bind-channel-mode-select"
-          className="toolbar-channel-mode-select"
-          aria-label="Choose channel formula mode"
-          title="Choose how the active cell uses channel events"
-          value={String(formulaBarUi.channelMode || 'table')}
+        <div
+          ref={aiResultMenuRef}
+          className={`toolbar-ai-result-menu${aiResultMenuOpen ? ' is-open' : ''}`}
+        >
+          <button
+            id="ai-result-mode-button"
+            type="button"
+            data-testid="ai-result-mode-button"
+            className="toolbar-ai-result-button"
+            aria-label="Prompt mode"
+            title="Prompt mode"
+            aria-expanded={aiResultMenuOpen ? 'true' : 'false'}
+            aria-haspopup="menu"
+            disabled={formulaBarUi.aiResultModeDisabled === true}
+            onClick={() =>
+              setAiResultMenuOpen((current) => {
+                if (!current) announceToolbarMenuOpen('aiResult');
+                return !current;
+              })
+            }
+          >
+            <LucideIcon size={16}>
+              {formulaBarUi.aiResultMode === 'none' ? (
+                <>
+                  <rect x="4" y="5" width="16" height="14" rx="2" />
+                  <path d="M7 16L17 8" />
+                </>
+              ) : formulaBarUi.aiResultMode === 'table' ? (
+                <>
+                  <rect x="4" y="5" width="16" height="14" rx="1.5" />
+                  <path d="M4 10h16" />
+                  <path d="M10 5v14" />
+                </>
+              ) : formulaBarUi.aiResultMode === 'list' ? (
+                <>
+                  <path d="M8 7h11" />
+                  <path d="M8 12h11" />
+                  <path d="M8 17h11" />
+                  <circle cx="5" cy="7" r="1" />
+                  <circle cx="5" cy="12" r="1" />
+                  <circle cx="5" cy="17" r="1" />
+                </>
+              ) : (
+                <>
+                  <rect x="4" y="5" width="16" height="14" rx="2" />
+                  <path d="M8 10h8" />
+                  <path d="M8 14h6" />
+                </>
+              )}
+            </LucideIcon>
+            <span className="toolbar-ai-result-button-label">{promptModeLabel}</span>
+            <LucideIcon size={14}>
+              <path d="M6 9l6 6 6-6" />
+            </LucideIcon>
+          </button>
+          {aiResultMenuOpen ? (
+            <div className="toolbar-ai-result-popover" role="menu">
+              {[
+                ['none', 'None', 'Treat the cell as regular text with no prompt shortcut'],
+                ['value', 'Value', 'One generated value in the current cell'],
+                ['list', 'List', 'Generated list spilling downward'],
+                ['table', 'Table', 'Generated table spilling into a grid'],
+              ].map(([mode, label, description]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`toolbar-ai-result-option${
+                    formulaBarUi.aiResultMode === mode ? ' is-active' : ''
+                  }`}
+                  onClick={() => {
+                    onApplyAIResultMode(mode);
+                    setAiResultMenuOpen(false);
+                  }}
+                >
+                  <span className="toolbar-ai-result-option-inline">
+                    <span className="toolbar-ai-result-option-title">{label}</span>
+                    <span className="toolbar-ai-result-option-separator"> - </span>
+                    <span className="toolbar-ai-result-option-copy">
+                      {description}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div
+          ref={channelMenuRef}
+          className={`toolbar-channel-menu${channelMenuOpen ? ' is-open' : ''}`}
+        >
+          <button
+          id="bind-channel-button"
+          type="button"
+          data-testid="bind-channel-button"
+          className="toolbar-channel-button"
+          aria-label="Connect to channel"
+          title="Connect to channel"
+          aria-expanded={channelMenuOpen ? 'true' : 'false'}
+          aria-haspopup="menu"
           disabled={formulaBarUi.channelDisabled === true}
-          onChange={(event) =>
-            onApplyChannelBindingSelection(
-              formulaBarUi.channelLabel || '',
-              event.target.value,
-            )
+          onClick={() =>
+            setChannelMenuOpen((current) => {
+              if (!current) announceToolbarMenuOpen('channelBinding');
+              return !current;
+            })
           }
         >
-          <option value="table"># Table</option>
-          <option value="list">&gt; List</option>
-          <option value="note">' Note</option>
-          <option value="log">Log</option>
-        </select>
-        <select
-          id="bind-channel-select"
-          data-testid="bind-channel-select"
-          className="toolbar-channel-select"
-          aria-label="Bind channel to active cell"
-          title="Bind incoming channel events to active cell"
-          value={String(formulaBarUi.channelLabel || '')}
-          disabled={formulaBarUi.channelDisabled === true}
-          onChange={(event) =>
-            onApplyChannelBindingSelection(
-              event.target.value,
-              formulaBarUi.channelMode || 'table',
-            )
-          }
-        >
-          <option value="">Channel</option>
-          {Array.isArray(formulaBarUi.channelOptions)
-            ? formulaBarUi.channelOptions.map((channel) => (
-                <option key={channel.id || channel.label} value={channel.label}>
-                  {channel.label}
-                </option>
-              ))
-            : null}
-        </select>
+          <LucideIcon size={16}>
+            <path d="M6 8h12" />
+            <path d="M6 12h12" />
+            <path d="M6 16h8" />
+            <path d="m4 8 1.5 1.5L8 7" />
+          </LucideIcon>
+          <span className="toolbar-channel-button-label">
+            {channelButtonLabel}
+          </span>
+        </button>
+          {channelMenuOpen ? (
+            <div className="toolbar-channel-popover" role="menu">
+              {Array.isArray(formulaBarUi.channelOptions) &&
+              formulaBarUi.channelOptions.length ? (
+                formulaBarUi.channelOptions.map((channel) => {
+                  const optionChannelLabel = String(channel.label || '')
+                    .trim()
+                    .toLowerCase();
+                  const isCurrentChannel =
+                    !!currentChannelLabel &&
+                    currentChannelLabel === optionChannelLabel;
+                  return (
+                  <div
+                    key={channel.id || channel.label}
+                    className={`toolbar-channel-popover-item${
+                      isCurrentChannel
+                        ? ' is-active'
+                        : ''
+                    }`}
+                  >
+                    <div className="toolbar-channel-popover-copy">
+                      <strong>/{channel.label}</strong>
+                    </div>
+                    <div className="toolbar-channel-popover-actions">
+                      <button
+                        type="button"
+                        className={
+                          isCurrentChannel &&
+                          formulaBarUi.channelMode === 'incoming'
+                            ? 'is-active'
+                            : ''
+                        }
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onApplyChannelBindingSelection(channel.id, 'incoming');
+                        }}
+                        onClick={(event) => {
+                          event.preventDefault();
+                        }}
+                      >
+                        Incoming
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          isCurrentChannel &&
+                          formulaBarUi.channelMode === 'send'
+                            ? 'is-active'
+                            : ''
+                        }
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onApplyChannelBindingSelection(channel.id, 'send');
+                        }}
+                        onClick={(event) => {
+                          event.preventDefault();
+                        }}
+                      >
+                        Send
+                      </button>
+                    </div>
+                  </div>
+                  );
+                })
+              ) : (
+                <div className="toolbar-channel-popover-empty">
+                  No channels configured
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
         <button
           id="attach-file"
           type="button"

@@ -2,6 +2,7 @@ import {
   getSelectionFillRangeState,
   getSelectionRangeState,
 } from './selection-range-facade.js';
+import { getFormulaBarDisplayValue } from './formula-bar-display-runtime.js';
 
 export function collectAppUiStateSnapshot(app) {
   var isReportActive =
@@ -24,9 +25,17 @@ export function collectAppUiStateSnapshot(app) {
         ? app.getEditingSessionDraft(activeCellId)
         : null;
     if (editingDraft != null) {
-      formulaSnapshotValue = String(editingDraft);
+      formulaSnapshotValue = getFormulaBarDisplayValue(
+        app,
+        String(editingDraft),
+        activeCellId,
+      );
     } else {
-      formulaSnapshotValue = String(app.getRawCellValue(activeCellId) || '');
+      formulaSnapshotValue = getFormulaBarDisplayValue(
+        app,
+        String(app.getRawCellValue(activeCellId) || ''),
+        activeCellId,
+      );
     }
   }
   var selectionUi = collectSelectionUiState(app, activeCellId);
@@ -85,7 +94,21 @@ export function collectAppUiStateSnapshot(app) {
     surfaceStatusUi: surfaceStatusUi,
     editorOverlayUi:
       app.editorOverlayUiState && typeof app.editorOverlayUiState === 'object'
-        ? app.editorOverlayUiState
+        ? {
+            ...app.editorOverlayUiState,
+            mentionMode:
+              !!(
+                app.editorOverlayUiState.visible === true &&
+                app.editorOverlayInput &&
+                ((app.formulaMentionPreview &&
+                  String(app.formulaMentionPreview.inputId || '') ===
+                    String(app.editorOverlayInput.id || '')) ||
+                  (app.mentionAutocompleteState &&
+                    (app.mentionAutocompleteState.input === app.editorOverlayInput ||
+                      String(app.mentionAutocompleteState.inputId || '') ===
+                        String(app.editorOverlayInput.id || ''))))
+              ),
+          }
         : null,
     attachmentContentUi:
       app.attachmentContentUiState &&

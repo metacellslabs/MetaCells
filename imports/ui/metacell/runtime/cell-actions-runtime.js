@@ -15,6 +15,45 @@ function getVisibleSheetId(app) {
     : String(app.activeSheetId || '');
 }
 
+function getAIResultModeToken(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue).trim();
+  if (!raw) return 'none';
+  if (raw.charAt(0) === '#') return 'table';
+  if (raw.charAt(0) === '>') return 'list';
+  if (raw.charAt(0) === "'") return 'value';
+  return 'none';
+}
+
+function getAIResultModeLabel(mode) {
+  return mode === 'table'
+    ? 'Table'
+    : mode === 'list'
+      ? 'List'
+      : mode === 'value'
+        ? 'Value'
+        : 'None';
+}
+
+function getChannelActionId(channelId, mode) {
+  return (
+    'channel-binding:' +
+    encodeURIComponent(String(channelId || '')) +
+    ':' +
+    encodeURIComponent(String(mode || 'incoming'))
+  );
+}
+
+function parseChannelActionId(actionId) {
+  var text = String(actionId || '');
+  if (text.indexOf('channel-binding:') !== 0) return null;
+  var parts = text.split(':');
+  if (parts.length < 3) return null;
+  return {
+    channelId: decodeURIComponent(String(parts[1] || '')),
+    mode: decodeURIComponent(String(parts[2] || 'incoming')),
+  };
+}
+
 function hasAttachmentContentPreview(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : null;
   if (!meta) return false;
@@ -38,6 +77,28 @@ function canRunFormula(app, raw) {
   );
 }
 
+function getCurrentAIResultMode(app, cellId, rawValue) {
+  var meta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(String(cellId || '').toUpperCase())
+      : null;
+  var metaMode =
+    meta && meta.ai && meta.ai.resultMode ? String(meta.ai.resultMode || '') : '';
+  if (
+    metaMode === 'table' ||
+    metaMode === 'list' ||
+    metaMode === 'value' ||
+    metaMode === 'none'
+  ) {
+    return metaMode;
+  }
+  return getAIResultModeToken(rawValue);
+}
+
+function canConfigureAIResult(rawValue) {
+  return String(rawValue == null ? '' : rawValue).trim().charAt(0) !== '=';
+}
+
 function getCellContext(app, input) {
   if (!app || !input) return null;
   var cellId = String(input.id || '').toUpperCase();
@@ -47,12 +108,19 @@ function getCellContext(app, input) {
   var computed = String(app.storage.getCellComputedValue(sheetId, cellId) || '');
   var attachment = resolveCellAttachment(app, sheetId, cellId);
   var downloadHref = attachment ? buildAttachmentHref(app.grid, attachment) : '';
+  var channelBinding =
+    typeof app.getCellChannelBinding === 'function'
+      ? app.getCellChannelBinding(cellId)
+      : null;
   return {
     sheetId: sheetId,
     cellId: cellId,
     raw: raw,
     display: display,
     computed: computed,
+    aiResultMode: getCurrentAIResultMode(app, cellId, raw),
+    canConfigureAIResult: canConfigureAIResult(raw),
+    channelBinding: channelBinding,
     attachment: attachment,
     downloadHref: String(downloadHref || '').trim(),
   };
@@ -82,21 +150,126 @@ export function buildCellActionMenuItems(app, input) {
     { id: 'copy', label: 'Copy Value' },
     { id: 'fullscreen', label: 'Fullscreen' },
   ];
+  if (context.canConfigureAIResult) {
+    items.push({
+      id: 'result',
+      label: 'Result',
+      children: ['none', 'table', 'list', 'value'].map(function (mode) {
+        return {
+          id: 'ai-result:' + mode,
+          label:
+            getAIResultModeLabel(mode) +
+            (context.aiResultMode === mode ? ' (Current)' : ''),
+        };
+      }),
+    });
+  }
+  if (context.canConfigureAIResult) {
+    var currentChannelId = String(
+      context.channelBinding && context.channelBinding.id
+        ? context.channelBinding.id
+        : '',
+    );
+    var currentChannelLabel = String(
+      context.channelBinding && context.channelBinding.label
+        ? context.channelBinding.label
+        : '',
+    )
+      .trim()
+      .toLowerCase();
+    var currentChannelMode = String(
+      context.channelBinding && context.channelBinding.mode
+        ? context.channelBinding.mode
+        : '',
+    )
+      .trim()
+      .toLowerCase();
+    var availableChannels = Array.isArray(app && app.availableChannels)
+      ? app.availableChannels.slice()
+      : [];
+    if (
+      (currentChannelId || currentChannelLabel) &&
+      !availableChannels.some(function (channel) {
+        return (
+          channel &&
+          (String(channel.id || '') === currentChannelId ||
+            String(channel.label || '').trim().toLowerCase() === currentChannelLabel)
+        );
+      })
+    ) {
+      availableChannels.push({
+        id: currentChannelId,
+        label: currentChannelLabel,
+      });
+    }
+    var channelChildren = [];
+    availableChannels.forEach(function (channel) {
+      var channelId = String(channel && channel.id ? channel.id : '');
+      var label = String(channel && channel.label ? channel.label : '').trim();
+      if (!channelId || !label) return;
+      channelChildren.push({
+        id: 'channel:' + channelId,
+        label: label,
+        children: ['incoming', 'send'].map(function (mode) {
+          var isCurrent =
+            (currentChannelId === channelId ||
+              currentChannelLabel === label.toLowerCase()) &&
+            currentChannelMode === mode;
+          return {
+            id: getChannelActionId(channelId, mode),
+            label:
+              (mode === 'incoming' ? 'Incoming' : 'Send') +
+              (isCurrent ? ' (Current)' : ''),
+          };
+        }),
+      });
+    });
+    if (channelChildren.length) {
+      items.push({
+        id: 'channel',
+        label: 'Channel',
+        children: channelChildren,
+      });
+    }
+  }
   if (canRunFormula(app, context.raw)) {
     items.push({ id: 'run', label: 'Run Formula' });
   }
   return items;
 }
 
-function buildMenuMarkup(items) {
+function buildMenuMarkup(items, level) {
   var list = Array.isArray(items) ? items : [];
+  var depth = Number(level || 0);
   return list
     .map(function (item) {
+      var children = Array.isArray(item.children) ? item.children : [];
+      if (children.length) {
+        return (
+          "<div class='cell-action-menu-group'>" +
+          "<button type='button' class='cell-action-menu-item cell-action-menu-group-trigger' data-menu-group='" +
+          String(item.id || '') +
+          "' aria-haspopup='menu'>" +
+          "<span class='cell-action-menu-label'>" +
+          String(item.label || '') +
+          '</span>' +
+          "<span class='cell-action-menu-caret' aria-hidden='true'>" +
+          (depth > 0 ? '›' : '›') +
+          '</span>' +
+          '</button>' +
+          "<div class='cell-action-submenu' role='menu'>" +
+          buildMenuMarkup(children, depth + 1) +
+          '</div>' +
+          '</div>'
+        );
+      }
       return (
         "<button type='button' class='cell-action-menu-item' data-menu-action='" +
         String(item.id || '') +
         "'>" +
+        "<span class='cell-action-menu-label'>" +
         String(item.label || '') +
+        '</span>' +
         '</button>'
       );
     })
@@ -185,7 +358,7 @@ export function toggleCellActionMenu(app, input, anchorElement) {
   if (isOpen) return;
   var items = buildCellActionMenuItems(app, input);
   if (!items.length) return;
-  menu.innerHTML = buildMenuMarkup(items);
+  menu.innerHTML = buildMenuMarkup(items, 0);
   menu.hidden = false;
   actions.classList.add('is-open');
   positionCellActionMenu(app, input, actions, menu, anchorElement);
@@ -228,7 +401,20 @@ export function performCellActionMenuItem(app, input, actionId) {
   if (!context) return;
   if (action === 'copy') app.copyCellValue(input);
   if (action === 'fullscreen') app.openFullscreenCell(input);
+  if (
+    action.indexOf('ai-result:') === 0 &&
+    typeof app.applyAIResultMode === 'function'
+  ) {
+    app.applyAIResultMode(String(action.slice('ai-result:'.length) || 'value'));
+  }
   if (action === 'run') app.runFormulaForCell(input);
+  var channelAction = parseChannelActionId(action);
+  if (
+    channelAction &&
+    typeof app.applyChannelBindingSelection === 'function'
+  ) {
+    app.applyChannelBindingSelection(channelAction.channelId, channelAction.mode);
+  }
   if (action === 'attachment-preview') {
     openAttachmentContentPreview(app, context.sheetId, context.cellId);
   }

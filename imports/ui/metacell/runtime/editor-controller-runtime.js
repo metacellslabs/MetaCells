@@ -1,4 +1,44 @@
 import { hasSelectionRange } from './selection-range-facade.js';
+import { getDirectGridCellChild } from './grid-cell-runtime.js';
+import {
+  buildFormulaBarRawValue,
+  getFormulaBarDisplayValue,
+} from './formula-bar-display-runtime.js';
+
+function getAIResultModeToken(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue).trim();
+  if (!raw) return '';
+  if (raw.charAt(0) === '#') return 'table';
+  if (raw.charAt(0) === '>') return 'list';
+  if (raw.charAt(0) === "'") return 'value';
+  return '';
+}
+
+function syncDraftCellPrefixStrip(app, input, rawValue) {
+  if (!input || !input.parentElement) return;
+  var cell = input.parentElement;
+  var prefixStrip = getDirectGridCellChild(cell, 'cell-prefix-strip');
+  if (!prefixStrip) {
+    prefixStrip = document.createElement('div');
+    prefixStrip.className = 'cell-prefix-strip';
+    prefixStrip.setAttribute('aria-hidden', 'true');
+    cell.insertBefore(prefixStrip, cell.firstChild || null);
+  }
+  var aiResultMode = getAIResultModeToken(rawValue);
+  var channelBinding =
+    app && typeof app.getCellChannelBinding === 'function'
+      ? app.getCellChannelBinding(String(input.id || '').toUpperCase())
+      : null;
+  prefixStrip.innerHTML = '';
+  prefixStrip.hidden = true;
+  cell.classList.remove('has-cell-prefix');
+  cell.classList.toggle('has-ai-result-mode', !!aiResultMode);
+  cell.classList.toggle(
+    'has-channel-binding',
+    !!(channelBinding && channelBinding.label),
+  );
+  cell.style.removeProperty('--cell-prefix-inline-size');
+}
 
 function ensureEditStartSnapshot(app, input) {
   if (!input) return;
@@ -26,6 +66,24 @@ function getEditingOwnerSheetId(app) {
     : String(app.activeSheetId || '');
 }
 
+function getMentionNavigationRaw(app, input, editorInput) {
+  var editor =
+    editorInput && editorInput.value != null ? editorInput : input;
+  var editorValue =
+    editor && editor.value != null ? String(editor.value) : String(input.value || '');
+  if (!app || editor !== app.editorOverlayInput) {
+    return editorValue;
+  }
+  var baseRaw =
+    typeof app.getEditingSessionDraft === 'function'
+      ? app.getEditingSessionDraft(input.id)
+      : null;
+  return buildFormulaBarRawValue(app, editorValue, {
+    cellId: input.id,
+    baseRawValue: baseRaw != null ? String(baseRaw) : app.getRawCellValue(input.id),
+  });
+}
+
 export function enterCellEditing(app, input, options) {
   if (!app || !input) return { status: 'noop', draftRaw: '' };
   var opts = options || {};
@@ -47,7 +105,7 @@ export function enterCellEditing(app, input, options) {
         ? String(attachment.name || '')
         : String(rawValue == null ? '' : rawValue);
 
-  input.value = draftRaw;
+  input.value = getFormulaBarDisplayValue(app, draftRaw, input.id);
   app.beginEditingSession(input, {
     draftRaw: draftRaw,
     origin: origin,
@@ -58,6 +116,7 @@ export function enterCellEditing(app, input, options) {
   if (typeof app.syncEditorOverlay === 'function') {
     app.syncEditorOverlay();
   }
+  syncDraftCellPrefixStrip(app, input, draftRaw);
   app.syncAIDraftLock();
   if (typeof app.publishUiState === 'function') app.publishUiState();
   return { status: 'started', draftRaw: draftRaw };
@@ -80,16 +139,17 @@ export function syncCellDraft(app, input, rawValue, options) {
   if (!input) return;
   var opts = options || {};
   var raw = String(rawValue == null ? '' : rawValue);
-  input.value = raw;
+  input.value = getFormulaBarDisplayValue(app, raw, input.id);
   app.updateEditingSessionDraft(raw, {
     origin: String(opts.origin || 'cell'),
   });
   if (app.activeInput === input && app.formulaInput && opts.syncFormula !== false) {
-    app.formulaInput.value = raw;
+    app.formulaInput.value = getFormulaBarDisplayValue(app, raw, input.id);
   }
   if (typeof app.syncEditorOverlay === 'function') {
     app.syncEditorOverlay();
   }
+  syncDraftCellPrefixStrip(app, input, raw);
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }
 
@@ -103,13 +163,14 @@ export function cancelCellEditing(app, input, options) {
   )
     ? app.editStartRawByCell[input.id]
     : app.getRawCellValue(input.id);
-  input.value = restoreValue;
+  input.value = getFormulaBarDisplayValue(app, restoreValue, input.id);
   if (app.activeInput === input && app.formulaInput && opts.syncFormula !== false) {
-    app.formulaInput.value = restoreValue;
+    app.formulaInput.value = getFormulaBarDisplayValue(app, restoreValue, input.id);
   }
   if (input.parentElement) {
     input.parentElement.classList.remove('formula-bar-editing');
   }
+  syncDraftCellPrefixStrip(app, input, restoreValue);
   app.grid.setEditing(input, false);
   app.clearEditingSession({ cellId: input.id });
   delete app.editStartRawByCell[input.id];
@@ -127,7 +188,11 @@ export function commitCellEditing(app, input, options) {
   var raw =
     opts.rawValue != null
       ? String(opts.rawValue)
-      : String(input.value == null ? '' : input.value);
+      : buildFormulaBarRawValue(
+          app,
+          String(input.value == null ? '' : input.value),
+          { cellId: input.id },
+        );
   var origin = String(opts.origin || 'cell');
   var deferRender = opts.deferRender === true;
   app.updateEditingSessionDraft(raw, { origin: origin });
@@ -168,7 +233,7 @@ export function commitCellEditing(app, input, options) {
     return { status: 'quoted-prompt' };
   }
 
-  input.value = raw;
+  input.value = getFormulaBarDisplayValue(app, raw, input.id);
   if (input.parentElement) {
     input.parentElement.classList.remove('formula-bar-editing');
   }
@@ -209,7 +274,11 @@ export function handleCellEditingBlur(app, input, options) {
   var raw =
     opts.rawValue != null
       ? String(opts.rawValue)
-      : String(input.value == null ? '' : input.value);
+      : buildFormulaBarRawValue(
+          app,
+          String(input.value == null ? '' : input.value),
+          { cellId: input.id },
+        );
   var wasEditing =
     opts.wasEditing != null ? !!opts.wasEditing : app.isEditingCell(input);
 
@@ -266,7 +335,11 @@ export function handleCellEditingEnter(app, input, options) {
     return { status: 'started' };
   }
   return commitCellEditing(app, input, {
-    rawValue: raw,
+    rawValue: buildFormulaBarRawValue(
+      app,
+      String(raw == null ? '' : raw),
+      { cellId: input.id },
+    ),
     origin: String(opts.origin || 'cell'),
     deferRender: true,
   });
@@ -279,11 +352,18 @@ export function handleCellMentionNavigation(app, input, key, options) {
     app && typeof app.getActiveEditorInput === 'function'
       ? app.getActiveEditorInput()
       : input;
+  var mentionRaw = getMentionNavigationRaw(app, input, editorInput);
+  var hasPreview =
+    !!(
+      app &&
+      app.formulaMentionPreview &&
+      editorInput &&
+      String(app.formulaMentionPreview.inputId || '') ===
+        String(editorInput.id || '')
+    );
   if (
     !app.isEditingCell(input) ||
-    !app.canInsertFormulaMention(
-      String(editorInput && editorInput.value != null ? editorInput.value : ''),
-    ) ||
+    (!hasPreview && !app.canInsertFormulaMention(mentionRaw)) ||
     !(
       key === 'ArrowUp' ||
       key === 'ArrowDown' ||
@@ -334,12 +414,14 @@ export function handleCellMentionNavigation(app, input, key, options) {
 export function handleCellInputDraft(app, input, options) {
   if (!input || !app.isEditingCell(input)) return { status: 'ignored' };
   var opts = options || {};
-  syncCellDraft(app, input, input.value, {
+  var nextRaw =
+    opts.rawValue != null ? String(opts.rawValue) : String(input.value || '');
+  syncCellDraft(app, input, nextRaw, {
     origin: String(opts.origin || 'cell'),
   });
   app.syncAIDraftLock();
   app.updateMentionAutocomplete(opts.mentionInput || input);
-  return { status: 'synced', raw: String(input.value || '') };
+  return { status: 'synced', raw: nextRaw };
 }
 
 export function moveAfterCellEditingEnter(app, input, options) {

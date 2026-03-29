@@ -1,22 +1,11 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 import { buildAttachmentHref } from './attachment-render-runtime.js';
+import { resolveCellAttachment } from './attachment-cell-facade.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
     ? String(app.getVisibleSheetId() || '')
     : String(app.activeSheetId || '');
-}
-
-function resolveCellAttachment(app, sheetId, cellId) {
-  if (!app || typeof app.parseAttachmentSource !== 'function') return null;
-  var raw = app.storage.getCellValue(sheetId, cellId);
-  var computed = app.storage.getCellComputedValue(sheetId, cellId);
-  var display = app.storage.getCellDisplayValue(sheetId, cellId);
-  return (
-    app.parseAttachmentSource(raw) ||
-    app.parseAttachmentSource(computed) ||
-    app.parseAttachmentSource(display)
-  );
 }
 
 function publishAttachmentUiState(app) {

@@ -14,6 +14,7 @@ export function buildGridCellMarkup(rowIndex, colIndex) {
   var cellId = letter + rowIndex;
   if (!rowIndex || !colIndex) return rowIndex || letter;
   return (
+    "<div class='cell-prefix-strip' aria-hidden='true'></div>" +
     "<div class='cell-output'></div>" +
     "<div class='cell-status' aria-hidden='true'></div>" +
     "<div class='cell-schedule-indicator' aria-hidden='true'></div>" +
@@ -100,14 +101,23 @@ function buildCellActions() {
 export function ensureGridCellChrome(cell, input) {
   if (!cell || !input) return;
   removeDirectGridCellChild(cell, 'cell-react-shell');
+  removeAllDirectGridCellChildren(cell, 'cell-prefix-strip');
   removeAllDirectGridCellChildren(cell, 'cell-output');
   removeAllDirectGridCellChildren(cell, 'cell-status');
   removeAllDirectGridCellChildren(cell, 'cell-schedule-indicator');
+  var prefixStrip = getDirectGridCellChild(cell, 'cell-prefix-strip');
+  if (!prefixStrip) {
+    prefixStrip = document.createElement('div');
+    prefixStrip.className = 'cell-prefix-strip';
+    prefixStrip.setAttribute('aria-hidden', 'true');
+    cell.insertBefore(prefixStrip, cell.firstChild || null);
+  }
   var output = getDirectGridCellChild(cell, 'cell-output');
   if (!output) {
     output = document.createElement('div');
     output.className = 'cell-output';
-    cell.insertBefore(output, cell.firstChild || null);
+    if (prefixStrip.nextSibling) cell.insertBefore(output, prefixStrip.nextSibling);
+    else cell.appendChild(output);
   }
 
   var status = getDirectGridCellChild(cell, 'cell-status');

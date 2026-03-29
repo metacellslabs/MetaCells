@@ -55,6 +55,167 @@ function normalizeChannelFeedMeta(meta) {
   return next;
 }
 
+function normalizeChannelBinding(binding) {
+  if (!isPlainObject(binding)) return null;
+  var id = String(binding.id || '').trim();
+  var label = String(binding.label || '').trim().toLowerCase();
+  var mode = String(binding.eventMode || binding.mode || '').trim().toLowerCase();
+  if (!id && !label) return null;
+  if (mode !== 'incoming' && mode !== 'send') return null;
+  return {
+    id: id,
+    label: label,
+    mode: mode,
+    eventMode: mode,
+  };
+}
+
+function getRawAIResultMode(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue).trim();
+  if (!raw) return '';
+  if (raw.charAt(0) === '#') return 'table';
+  if (raw.charAt(0) === '>') return 'list';
+  if (raw.charAt(0) === "'") return 'value';
+  return '';
+}
+
+function getRawChannelLabel(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  var match = /(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/.exec(raw);
+  return match && match[2] ? String(match[2] || '').trim().toLowerCase() : '';
+}
+
+function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
+  var meta = isPlainObject(metaValue) ? metaValue : {};
+  var previous = isPlainObject(previousMeta) ? previousMeta : {};
+  var aiMode =
+    meta.ai && typeof meta.ai === 'object' && meta.ai.resultMode
+      ? String(meta.ai.resultMode || '').trim().toLowerCase()
+      : previous.ai && typeof previous.ai === 'object' && previous.ai.resultMode
+        ? String(previous.ai.resultMode || '').trim().toLowerCase()
+        : getRawAIResultMode(rawValue);
+  if (aiMode !== 'table' && aiMode !== 'list' && aiMode !== 'value') {
+    aiMode = '';
+  }
+  var channelBinding =
+    normalizeChannelBinding(meta.channel) ||
+    normalizeChannelBinding(previous.channel) ||
+    normalizeChannelBinding(previousBinding);
+  var rawChannelLabel = getRawChannelLabel(rawValue);
+  if (rawChannelLabel && (!channelBinding || !channelBinding.label)) {
+    channelBinding = normalizeChannelBinding({
+      id: channelBinding && channelBinding.id ? channelBinding.id : '',
+      label: rawChannelLabel,
+      mode: channelBinding && channelBinding.mode ? channelBinding.mode : 'incoming',
+    });
+  }
+  var result = {
+    kind: aiMode ? 'ai' : 'cell',
+    ai: aiMode ? { resultMode: aiMode } : null,
+    channel: channelBinding
+      ? {
+          id: String(channelBinding.id || ''),
+          label: String(channelBinding.label || ''),
+          eventMode: String(channelBinding.mode || 'incoming'),
+        }
+      : null,
+  };
+  return result;
+}
+
+function normalizeCellPresentationValue(cellValue) {
+  var cell = isPlainObject(cellValue) ? cellValue : {};
+  var presentation = isPlainObject(cell.presentation) ? cell.presentation : {};
+  return {
+    format: String(presentation.format || cell.format || 'text'),
+    align: String(presentation.align || cell.align || 'left'),
+    wrapText:
+      presentation.wrapText === true || (!('wrapText' in presentation) && cell.wrapText === true),
+    bold: presentation.bold === true || (!('bold' in presentation) && cell.bold === true),
+    italic:
+      presentation.italic === true || (!('italic' in presentation) && cell.italic === true),
+    decimalPlaces:
+      Number.isInteger(presentation.decimalPlaces)
+        ? Math.max(0, Math.min(6, presentation.decimalPlaces))
+        : Number.isInteger(cell.decimalPlaces)
+          ? Math.max(0, Math.min(6, cell.decimalPlaces))
+          : null,
+    backgroundColor: String(
+      Object.prototype.hasOwnProperty.call(presentation, 'backgroundColor')
+        ? presentation.backgroundColor || ''
+        : cell.backgroundColor || '',
+    ),
+    fontFamily: String(presentation.fontFamily || cell.fontFamily || 'default'),
+    fontSize: Number.isFinite(presentation.fontSize)
+      ? Math.max(10, Math.min(28, Number(presentation.fontSize)))
+      : Number.isFinite(cell.fontSize)
+        ? Math.max(10, Math.min(28, Number(cell.fontSize)))
+        : 14,
+    borders:
+      isPlainObject(presentation.borders)
+        ? {
+            top: presentation.borders.top === true,
+            right: presentation.borders.right === true,
+            bottom: presentation.borders.bottom === true,
+            left: presentation.borders.left === true,
+          }
+        : isPlainObject(cell.borders)
+          ? {
+              top: cell.borders.top === true,
+              right: cell.borders.right === true,
+              bottom: cell.borders.bottom === true,
+              left: cell.borders.left === true,
+            }
+          : {
+              top: false,
+              right: false,
+              bottom: false,
+              left: false,
+            },
+  };
+}
+
+function normalizeCellRuntimeValue(cellValue, sourceType, sourceValue) {
+  var cell = isPlainObject(cellValue) ? cellValue : {};
+  var runtime = isPlainObject(cell.runtime) ? cell.runtime : {};
+  var raw = String(sourceValue == null ? '' : sourceValue);
+  return {
+    value:
+      sourceType === 'formula'
+        ? String(runtime.value != null ? runtime.value : cell.value || '')
+        : raw,
+    displayValue:
+      sourceType === 'formula'
+        ? String(
+            runtime.displayValue != null
+              ? runtime.displayValue
+              : cell.displayValue != null
+                ? cell.displayValue
+                : '',
+          )
+        : raw,
+    state:
+      sourceType === 'formula'
+        ? String(runtime.state || cell.state || 'stale')
+        : isPendingAttachmentSource(raw)
+          ? 'pending'
+          : 'resolved',
+    error: sourceType === 'formula' ? String(runtime.error || cell.error || '') : '',
+    generatedBy: String(runtime.generatedBy || cell.generatedBy || ''),
+    lastProcessedChannelEventIds: isPlainObject(
+      runtime.lastProcessedChannelEventIds || cell.lastProcessedChannelEventIds,
+    )
+      ? deepClone(runtime.lastProcessedChannelEventIds || cell.lastProcessedChannelEventIds)
+      : {},
+    channelFeedMeta: normalizeChannelFeedMeta(runtime.channelFeedMeta || cell.channelFeedMeta),
+    computedVersion: Number(runtime.computedVersion || cell.computedVersion) || 0,
+    dependencyVersion: Number(runtime.dependencyVersion || cell.dependencyVersion) || 0,
+    dependencySignature: String(
+      runtime.dependencySignature || cell.dependencySignature || '',
+    ),
+  };
+}
+
 function normalizeTabs(tabs) {
   if (!Array.isArray(tabs)) return [];
   return tabs
@@ -128,61 +289,53 @@ function normalizeCellRecord(source, previousCell) {
         : Number(prev.dependencyVersion) || 0
       : sourceVersion;
 
+  var presentation = normalizeCellPresentationValue(prev);
+  var channelBinding = normalizeChannelBinding(prev.channelBinding);
+  var runtime = normalizeCellRuntimeValue(prev, sourceType, nextSource);
+  if (sourceType === 'formula' && sourceChanged) {
+    runtime.state = 'stale';
+    runtime.error = '';
+    runtime.value = String(prev.value || '');
+    runtime.displayValue = String(prev.displayValue || '');
+    runtime.computedVersion = 0;
+    runtime.dependencyVersion = 0;
+    runtime.dependencySignature = '';
+    runtime.channelFeedMeta = null;
+  } else if (sourceType === 'raw') {
+    runtime.state = isPendingAttachment ? 'pending' : 'resolved';
+    runtime.error = '';
+    runtime.value = nextSource;
+    runtime.displayValue = nextSource;
+    runtime.computedVersion = sourceVersion;
+    runtime.dependencyVersion = sourceVersion;
+    runtime.dependencySignature = '';
+    runtime.channelFeedMeta = null;
+  }
+  var meta = normalizeCellMeta(prev.meta, prev.meta, nextSource, channelBinding);
   return {
     source: nextSource,
     sourceType: sourceType,
-    format: String(prev.format || 'text'),
-    align: String(prev.align || 'left'),
-    wrapText: prev.wrapText === true,
-    bold: prev.bold === true,
-    italic: prev.italic === true,
-    decimalPlaces: Number.isInteger(prev.decimalPlaces)
-      ? Math.max(0, Math.min(6, prev.decimalPlaces))
-      : null,
-    backgroundColor:
-      typeof prev.backgroundColor === 'string'
-        ? String(prev.backgroundColor)
-        : '',
-    fontFamily:
-      typeof prev.fontFamily === 'string' ? String(prev.fontFamily) : 'default',
-    fontSize: Number.isFinite(prev.fontSize)
-      ? Math.max(10, Math.min(28, Number(prev.fontSize)))
-      : 14,
-    borders: isPlainObject(prev.borders)
-      ? {
-          top: prev.borders.top === true,
-          right: prev.borders.right === true,
-          bottom: prev.borders.bottom === true,
-          left: prev.borders.left === true,
-        }
-      : {
-          top: false,
-          right: false,
-          bottom: false,
-          left: false,
-        },
-    value: sourceType === 'formula' ? String(prev.value || '') : nextSource,
-    displayValue:
-      sourceType === 'formula' ? String(prev.displayValue || '') : nextSource,
-    state:
-      sourceType === 'formula'
-        ? String(prev.source || '') !== nextSource
-          ? 'stale'
-          : String(prev.state || 'stale')
-        : isPendingAttachment
-          ? 'pending'
-          : 'resolved',
-    error: sourceType === 'formula' ? String(prev.error || '') : '',
-    generatedBy: String(prev.generatedBy || ''),
-    lastProcessedChannelEventIds: isPlainObject(
-      prev.lastProcessedChannelEventIds,
-    )
-      ? deepClone(prev.lastProcessedChannelEventIds)
-      : {},
-    channelFeedMeta:
-      sourceType === 'formula' && !sourceChanged
-        ? normalizeChannelFeedMeta(prev.channelFeedMeta)
-        : null,
+    meta: meta,
+    presentation: deepClone(presentation),
+    runtime: deepClone(runtime),
+    format: presentation.format,
+    align: presentation.align,
+    wrapText: presentation.wrapText,
+    bold: presentation.bold,
+    italic: presentation.italic,
+    decimalPlaces: presentation.decimalPlaces,
+    backgroundColor: presentation.backgroundColor,
+    fontFamily: presentation.fontFamily,
+    fontSize: presentation.fontSize,
+    borders: deepClone(presentation.borders),
+    value: runtime.value,
+    displayValue: runtime.displayValue,
+    state: runtime.state,
+    error: runtime.error,
+    generatedBy: runtime.generatedBy,
+    lastProcessedChannelEventIds: deepClone(runtime.lastProcessedChannelEventIds),
+    channelFeedMeta: normalizeChannelFeedMeta(runtime.channelFeedMeta),
+    channelBinding: channelBinding || normalizeChannelBinding(meta.channel),
     sourceVersion: sourceVersion,
     computedVersion: computedVersion,
     dependencyVersion: dependencyVersion,
@@ -380,33 +533,58 @@ export class WorkbookStorageAdapter {
   getCellDisplayValue(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    var runtime = isPlainObject(cell.runtime) ? cell.runtime : null;
+    if (
+      runtime &&
+      String(runtime.displayValue == null ? '' : runtime.displayValue) !== ''
+    ) {
+      return String(runtime.displayValue == null ? '' : runtime.displayValue);
+    }
     if (String(cell.displayValue == null ? '' : cell.displayValue) !== '') {
       return String(cell.displayValue == null ? '' : cell.displayValue);
     }
-    return String(cell.value == null ? '' : cell.value);
+    return String(
+      runtime && Object.prototype.hasOwnProperty.call(runtime, 'value')
+        ? runtime.value
+        : cell.value == null
+          ? ''
+          : cell.value,
+    );
   }
 
   getCellComputedValue(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'value')) {
+      return String(cell.runtime.value == null ? '' : cell.runtime.value);
+    }
     return String(cell.value == null ? '' : cell.value);
   }
 
   getCellState(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'state')) {
+      return String(cell.runtime.state || '');
+    }
     return String(cell.state || '');
   }
 
   getCellError(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'error')) {
+      return String(cell.runtime.error || '');
+    }
     return String(cell.error || '');
   }
 
   getCellProcessedChannelEventIds(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return {};
+    if (cell.runtime && isPlainObject(cell.runtime.lastProcessedChannelEventIds)) {
+      return deepClone(cell.runtime.lastProcessedChannelEventIds);
+    }
     return isPlainObject(cell.lastProcessedChannelEventIds)
       ? deepClone(cell.lastProcessedChannelEventIds)
       : {};
@@ -424,9 +602,21 @@ export class WorkbookStorageAdapter {
     }
     return {
       sourceVersion: Number(cell.sourceVersion) || Number(cell.version) || 0,
-      computedVersion: Number(cell.computedVersion) || 0,
-      dependencyVersion: Number(cell.dependencyVersion) || 0,
-      dependencySignature: String(cell.dependencySignature || ''),
+      computedVersion: Number(
+        cell.runtime && cell.runtime.computedVersion != null
+          ? cell.runtime.computedVersion
+          : cell.computedVersion,
+      ) || 0,
+      dependencyVersion: Number(
+        cell.runtime && cell.runtime.dependencyVersion != null
+          ? cell.runtime.dependencyVersion
+          : cell.dependencyVersion,
+      ) || 0,
+      dependencySignature: String(
+        cell.runtime && cell.runtime.dependencySignature != null
+          ? cell.runtime.dependencySignature
+          : cell.dependencySignature || '',
+      ),
     };
   }
 
@@ -437,47 +627,39 @@ export class WorkbookStorageAdapter {
 
   getCellFormat(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
-    return cell ? String(cell.format || 'text') : 'text';
+    return cell && cell.presentation
+      ? String(cell.presentation.format || cell.format || 'text')
+      : cell
+        ? String(cell.format || 'text')
+        : 'text';
   }
 
   getCellPresentation(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
-    return {
-      format: cell ? String(cell.format || 'text') : 'text',
-      align: cell ? String(cell.align || 'left') : 'left',
-      wrapText: !!(cell && cell.wrapText === true),
-      bold: !!(cell && cell.bold === true),
-      italic: !!(cell && cell.italic === true),
-      decimalPlaces:
-        cell && Number.isInteger(cell.decimalPlaces)
-          ? Math.max(0, Math.min(6, cell.decimalPlaces))
-          : null,
-      backgroundColor: cell ? String(cell.backgroundColor || '') : '',
-      fontFamily: cell ? String(cell.fontFamily || 'default') : 'default',
-      fontSize:
-        cell && Number.isFinite(cell.fontSize)
-          ? Math.max(10, Math.min(28, Number(cell.fontSize)))
-          : 14,
-      borders:
-        cell && isPlainObject(cell.borders)
-          ? {
-              top: cell.borders.top === true,
-              right: cell.borders.right === true,
-              bottom: cell.borders.bottom === true,
-              left: cell.borders.left === true,
-            }
-          : {
-              top: false,
-              right: false,
-              bottom: false,
-              left: false,
-            },
-    };
+    return normalizeCellPresentationValue(cell);
   }
 
   getCellSchedule(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     return cell ? normalizeCellSchedule(cell.schedule) : null;
+  }
+
+  getCellChannelBinding(sheetId, cellId) {
+    var cell = this.getCellRecord(sheetId, cellId);
+    if (!cell) return null;
+    var meta = isPlainObject(cell.meta) ? cell.meta : {};
+    return normalizeChannelBinding(meta.channel) || normalizeChannelBinding(cell.channelBinding);
+  }
+
+  getCellMeta(sheetId, cellId) {
+    var cell = this.getCellRecord(sheetId, cellId);
+    if (!cell) return null;
+    return normalizeCellMeta(
+      cell.meta,
+      cell.meta,
+      cell.source,
+      cell.channelBinding,
+    );
   }
 
   setCellSource(sheetId, cellId, value, meta) {
@@ -497,12 +679,14 @@ export class WorkbookStorageAdapter {
       : '';
     if (hasExplicitGeneratedBy) {
       next.generatedBy = generatedBy;
+      next.runtime.generatedBy = generatedBy;
     } else {
       var previousGeneratedBy = String((previous && previous.generatedBy) || '');
       var previousSource = String((previous && previous.source) || '');
       var nextSource = String(next.source || '');
       next.generatedBy =
         previousGeneratedBy && previousSource === nextSource ? previousGeneratedBy : '';
+      next.runtime.generatedBy = next.generatedBy;
     }
     if (
       (!meta || meta.preserveSchedule !== true) &&
@@ -520,6 +704,7 @@ export class WorkbookStorageAdapter {
       !next.source &&
       !next.generatedBy &&
       !next.schedule &&
+      !next.channelBinding &&
       String(next.format || 'text') === 'text' &&
       String(next.align || 'left') === 'left' &&
       next.wrapText !== true &&
@@ -546,6 +731,16 @@ export class WorkbookStorageAdapter {
     }
 
     next.error = '';
+    next.runtime.error = '';
+    next.meta = normalizeCellMeta(
+      (meta && meta.meta) || next.meta,
+      previous && previous.meta,
+      next.source,
+      next.channelBinding,
+    );
+    next.channelBinding =
+      normalizeChannelBinding(next.meta && next.meta.channel) ||
+      normalizeChannelBinding(next.channelBinding);
     sheet.cells[id] = next;
     if (
       !previous ||
@@ -553,6 +748,27 @@ export class WorkbookStorageAdapter {
     ) {
       this.clearCellDependencies(sheetId, id);
     }
+  }
+
+  setCellMeta(sheetId, cellId, metaPatch) {
+    var sheet = this.ensureSheet(sheetId);
+    if (!sheet) return;
+    var id = String(cellId || '').toUpperCase();
+    var cell = this.getCellRecord(sheetId, id);
+    if (!cell) {
+      if (!isPlainObject(metaPatch)) return;
+      cell = normalizeCellRecord('', null);
+    }
+    var nextMeta = normalizeCellMeta(
+      Object.assign({}, cell.meta || {}, isPlainObject(metaPatch) ? metaPatch : {}),
+      cell.meta,
+      cell.source,
+      cell.channelBinding,
+    );
+    cell.meta = nextMeta;
+    cell.channelBinding =
+      normalizeChannelBinding(nextMeta.channel) || normalizeChannelBinding(cell.channelBinding);
+    sheet.cells[id] = cell;
   }
 
   setCellFormat(sheetId, cellId, format) {
@@ -580,9 +796,14 @@ export class WorkbookStorageAdapter {
       cell = normalizeCellRecord('', null);
     }
     cell.format = nextFormat;
+    if (!isPlainObject(cell.presentation)) {
+      cell.presentation = normalizeCellPresentationValue(cell);
+    }
+    cell.presentation.format = nextFormat;
     if (
       !cell.source &&
       !cell.generatedBy &&
+      !cell.channelBinding &&
       nextFormat === 'text' &&
       String(cell.align || 'left') === 'left' &&
       cell.wrapText !== true &&
@@ -604,6 +825,7 @@ export class WorkbookStorageAdapter {
     if (!cell) {
       var hasMeaningfulPresentation =
         !!normalizeCellSchedule(nextPresentation.schedule) ||
+        !!normalizeChannelBinding(nextPresentation.channelBinding) ||
         String(nextPresentation.align || 'left') !== 'left' ||
         nextPresentation.wrapText === true ||
         nextPresentation.bold === true ||
@@ -621,19 +843,26 @@ export class WorkbookStorageAdapter {
       if (!hasMeaningfulPresentation) return;
       cell = normalizeCellRecord('', null);
     }
+    if (!isPlainObject(cell.presentation)) {
+      cell.presentation = normalizeCellPresentationValue(cell);
+    }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'align')) {
       var nextAlign = String(nextPresentation.align || 'left');
       cell.align =
         nextAlign === 'center' || nextAlign === 'right' ? nextAlign : 'left';
+      cell.presentation.align = cell.align;
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'wrapText')) {
       cell.wrapText = nextPresentation.wrapText === true;
+      cell.presentation.wrapText = cell.wrapText;
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'bold')) {
       cell.bold = nextPresentation.bold === true;
+      cell.presentation.bold = cell.bold;
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'italic')) {
       cell.italic = nextPresentation.italic === true;
+      cell.presentation.italic = cell.italic;
     }
     if (
       Object.prototype.hasOwnProperty.call(nextPresentation, 'decimalPlaces')
@@ -641,6 +870,7 @@ export class WorkbookStorageAdapter {
       cell.decimalPlaces = Number.isInteger(nextPresentation.decimalPlaces)
         ? Math.max(0, Math.min(6, Number(nextPresentation.decimalPlaces)))
         : null;
+      cell.presentation.decimalPlaces = cell.decimalPlaces;
     }
     if (
       Object.prototype.hasOwnProperty.call(nextPresentation, 'backgroundColor')
@@ -649,6 +879,7 @@ export class WorkbookStorageAdapter {
         typeof nextPresentation.backgroundColor === 'string'
           ? String(nextPresentation.backgroundColor)
           : '';
+      cell.presentation.backgroundColor = cell.backgroundColor;
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'fontFamily')) {
       var nextFontFamily = String(nextPresentation.fontFamily || 'default');
@@ -658,11 +889,13 @@ export class WorkbookStorageAdapter {
         ) >= 0
           ? nextFontFamily
           : 'default';
+      cell.presentation.fontFamily = cell.fontFamily;
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'fontSize')) {
       cell.fontSize = Number.isFinite(nextPresentation.fontSize)
         ? Math.max(10, Math.min(28, Number(nextPresentation.fontSize)))
         : 14;
+      cell.presentation.fontSize = cell.fontSize;
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'borders')) {
       var nextBorders = isPlainObject(nextPresentation.borders)
@@ -674,14 +907,20 @@ export class WorkbookStorageAdapter {
         bottom: nextBorders.bottom === true,
         left: nextBorders.left === true,
       };
+      cell.presentation.borders = deepClone(cell.borders);
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'schedule')) {
       cell.schedule = normalizeCellSchedule(nextPresentation.schedule) || null;
+    }
+    if (Object.prototype.hasOwnProperty.call(nextPresentation, 'channelBinding')) {
+      cell.channelBinding = normalizeChannelBinding(nextPresentation.channelBinding);
+      cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, cell.channelBinding);
     }
     if (
       !cell.source &&
       !cell.generatedBy &&
       !cell.schedule &&
+      !cell.channelBinding &&
       String(cell.format || 'text') === 'text' &&
       String(cell.align || 'left') === 'left' &&
       cell.wrapText !== true &&
@@ -718,6 +957,45 @@ export class WorkbookStorageAdapter {
       !cell.source &&
       !cell.generatedBy &&
       !cell.schedule &&
+      !cell.channelBinding &&
+      String(cell.format || 'text') === 'text' &&
+      String(cell.align || 'left') === 'left' &&
+      cell.wrapText !== true &&
+      cell.bold !== true &&
+      cell.italic !== true &&
+      cell.decimalPlaces == null &&
+      String(cell.backgroundColor || '') === '' &&
+      String(cell.fontFamily || 'default') === 'default' &&
+      Number(cell.fontSize || 14) === 14 &&
+      (!cell.borders ||
+        (cell.borders.top !== true &&
+          cell.borders.right !== true &&
+          cell.borders.bottom !== true &&
+          cell.borders.left !== true))
+    ) {
+      delete sheet.cells[id];
+      return;
+    }
+    sheet.cells[id] = cell;
+  }
+
+  setCellChannelBinding(sheetId, cellId, bindingValue) {
+    var sheet = this.ensureSheet(sheetId);
+    if (!sheet) return;
+    var id = String(cellId || '').toUpperCase();
+    var binding = normalizeChannelBinding(bindingValue);
+    var cell = this.getCellRecord(sheetId, id);
+    if (!cell) {
+      if (!binding) return;
+      cell = normalizeCellRecord('', null);
+    }
+    cell.channelBinding = binding;
+    cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, binding);
+    if (
+      !cell.source &&
+      !cell.generatedBy &&
+      !cell.schedule &&
+      !cell.channelBinding &&
       String(cell.format || 'text') === 'text' &&
       String(cell.align || 'left') === 'left' &&
       cell.wrapText !== true &&
@@ -746,15 +1024,23 @@ export class WorkbookStorageAdapter {
     var cell = this.getCellRecord(sheetId, id);
     if (!cell) return;
     var details = isPlainObject(meta) ? meta : {};
+    if (!isPlainObject(cell.runtime)) {
+      cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
+    }
     cell.value = String(value == null ? '' : value);
+    cell.runtime.value = cell.value;
     if (Object.prototype.hasOwnProperty.call(details, 'displayValue')) {
       cell.displayValue = String(details.displayValue == null ? '' : details.displayValue);
     } else {
       cell.displayValue = String(value == null ? '' : value);
     }
+    cell.runtime.displayValue = cell.displayValue;
     cell.state = String(state || 'resolved');
+    cell.runtime.state = cell.state;
     cell.error = String(errorMessage || '');
+    cell.runtime.error = cell.error;
     cell.computedVersion = Math.max(1, (Number(cell.computedVersion) || 0) + 1);
+    cell.runtime.computedVersion = cell.computedVersion;
     if (Object.prototype.hasOwnProperty.call(details, 'dependencySignature')) {
       var nextSignature = String(details.dependencySignature || '');
       if (cell.dependencySignature !== nextSignature) {
@@ -765,6 +1051,8 @@ export class WorkbookStorageAdapter {
         cell.dependencySignature = nextSignature;
       }
     }
+    cell.runtime.dependencyVersion = cell.dependencyVersion;
+    cell.runtime.dependencySignature = cell.dependencySignature;
     sheet.cells[id] = cell;
   }
 
@@ -775,19 +1063,26 @@ export class WorkbookStorageAdapter {
     var cell = this.getCellRecord(sheetId, id);
     if (!cell) return;
     var next = isPlainObject(updates) ? updates : {};
+    if (!isPlainObject(cell.runtime)) {
+      cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
+    }
     if (Object.prototype.hasOwnProperty.call(next, 'value')) {
       cell.value = String(next.value == null ? '' : next.value);
+      cell.runtime.value = cell.value;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'displayValue')) {
       cell.displayValue = String(
         next.displayValue == null ? '' : next.displayValue,
       );
+      cell.runtime.displayValue = cell.displayValue;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'state')) {
       cell.state = String(next.state || '');
+      cell.runtime.state = cell.state;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'error')) {
       cell.error = String(next.error || '');
+      cell.runtime.error = cell.error;
     }
     if (
       Object.prototype.hasOwnProperty.call(next, 'lastProcessedChannelEventIds')
@@ -797,18 +1092,29 @@ export class WorkbookStorageAdapter {
       )
         ? deepClone(next.lastProcessedChannelEventIds)
         : {};
+      cell.runtime.lastProcessedChannelEventIds = deepClone(
+        cell.lastProcessedChannelEventIds,
+      );
     }
     if (Object.prototype.hasOwnProperty.call(next, 'channelFeedMeta')) {
       cell.channelFeedMeta = normalizeChannelFeedMeta(next.channelFeedMeta);
+      cell.runtime.channelFeedMeta = normalizeChannelFeedMeta(next.channelFeedMeta);
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'channelBinding')) {
+      cell.channelBinding = normalizeChannelBinding(next.channelBinding);
+      cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, cell.channelBinding);
     }
     if (Object.prototype.hasOwnProperty.call(next, 'computedVersion')) {
       cell.computedVersion = Number(next.computedVersion) || 0;
+      cell.runtime.computedVersion = cell.computedVersion;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'dependencyVersion')) {
       cell.dependencyVersion = Number(next.dependencyVersion) || 0;
+      cell.runtime.dependencyVersion = cell.dependencyVersion;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'dependencySignature')) {
       cell.dependencySignature = String(next.dependencySignature || '');
+      cell.runtime.dependencySignature = cell.dependencySignature;
     }
     sheet.cells[id] = cell;
   }
@@ -838,11 +1144,37 @@ export class WorkbookStorageAdapter {
       cell.generatedBy = generatedBy;
     }
     cell.value = String(sourcePatch.value == null ? '' : sourcePatch.value);
+    if (!isPlainObject(cell.runtime)) {
+      cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
+    }
+    cell.runtime.value = cell.value;
     cell.displayValue = String(
       sourcePatch.displayValue == null ? sourcePatch.value || '' : sourcePatch.displayValue,
     );
+    cell.runtime.displayValue = cell.displayValue;
     cell.state = String(sourcePatch.state || '');
+    cell.runtime.state = cell.state;
     cell.error = String(sourcePatch.error || '');
+    cell.runtime.error = cell.error;
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'sourceVersion')) {
+      cell.sourceVersion = Number(sourcePatch.sourceVersion || 0);
+    }
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'computedVersion')) {
+      cell.computedVersion = Number(sourcePatch.computedVersion || 0);
+      cell.runtime.computedVersion = cell.computedVersion;
+    }
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'dependencyVersion')) {
+      cell.dependencyVersion = Number(sourcePatch.dependencyVersion || 0);
+      cell.runtime.dependencyVersion = cell.dependencyVersion;
+    }
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'dependencySignature')) {
+      cell.dependencySignature = String(sourcePatch.dependencySignature || '');
+      cell.runtime.dependencySignature = cell.dependencySignature;
+    }
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'channelBinding')) {
+      cell.channelBinding = normalizeChannelBinding(sourcePatch.channelBinding);
+      cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, cell.channelBinding);
+    }
     sheet.cells[id] = cell;
     return true;
   }

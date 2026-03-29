@@ -1,5 +1,6 @@
 import { setupViewportRendering as setupViewportRenderingRuntime } from './viewport-render-runtime.js';
 import { attachSheetEventSubscription } from './sheet-events-runtime.js';
+import { setupCellPrefixMenus } from './cell-prefix-menu-runtime.js';
 
 export function setupSpreadsheetAppBehavior(app) {
   app.setupColumnSort();
@@ -21,6 +22,7 @@ export function setupSpreadsheetAppBehavior(app) {
   app.setupMentionAutocomplete();
   app.setupContextMenu();
   app.setupAttachmentLinkPreview();
+  setupCellPrefixMenus(app);
   if (typeof app.detachSheetEventSubscription === 'function') {
     app.detachSheetEventSubscription();
   }

@@ -174,6 +174,11 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
     this.scheduleFlush();
   }
 
+  setCellChannelBinding(sheetId, cellId, binding) {
+    super.setCellChannelBinding(sheetId, cellId, binding);
+    this.scheduleFlush();
+  }
+
   setCellDependencies(sheetId, cellId, dependencies) {
     super.setCellDependencies(sheetId, cellId, dependencies);
   }

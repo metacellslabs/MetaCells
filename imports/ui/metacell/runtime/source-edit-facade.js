@@ -1,13 +1,20 @@
 import { buildCellHistoryKey } from './document-cell-facade.js';
+import { getFormulaBarDisplayValue } from './formula-bar-display-runtime.js';
 import { runWithHistorySnapshot } from './history-mutation-facade.js';
 
 function syncSourceCellUi(app, cellId, rawValue, inputElement) {
   if (!app) return;
   var normalizedCellId = String(cellId || '').toUpperCase();
   var nextRaw = String(rawValue == null ? '' : rawValue);
-  if (inputElement) inputElement.value = nextRaw;
+  if (inputElement) {
+    inputElement.value = getFormulaBarDisplayValue(app, nextRaw, normalizedCellId);
+  }
   if (app.activeInput && app.activeInput.id === normalizedCellId && app.formulaInput) {
-    app.formulaInput.value = nextRaw;
+    app.formulaInput.value = getFormulaBarDisplayValue(
+      app,
+      nextRaw,
+      normalizedCellId,
+    );
   }
 }
 

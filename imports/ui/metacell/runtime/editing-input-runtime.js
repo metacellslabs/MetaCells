@@ -3,8 +3,14 @@ import {
   moveAfterCellEditingEnter,
 } from './editor-controller-runtime.js';
 
+import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
+
 function getCurrentEditingRaw(app, input) {
   if (!app || !input) return '';
+  if (typeof app.getEditingSessionDraft === 'function') {
+    var draft = app.getEditingSessionDraft(input.id);
+    if (draft != null) return String(draft);
+  }
   var editorInput =
     typeof app.getActiveEditorInput === 'function'
       ? app.getActiveEditorInput()
@@ -12,11 +18,20 @@ function getCurrentEditingRaw(app, input) {
   if (editorInput && editorInput.value != null) {
     return String(editorInput.value);
   }
-  if (typeof app.getEditingSessionDraft === 'function') {
-    var draft = app.getEditingSessionDraft(input.id);
-    if (draft != null) return String(draft);
-  }
   return String(input.value == null ? '' : input.value);
+}
+
+function getOverlayDraftRaw(app, sourceInput, overlayInput) {
+  if (!app || !sourceInput || !overlayInput) return '';
+  var baseRaw =
+    typeof app.getEditingSessionDraft === 'function'
+      ? app.getEditingSessionDraft(sourceInput.id)
+      : null;
+  return buildFormulaBarRawValue(app, String(overlayInput.value || ''), {
+    cellId: sourceInput.id,
+    baseRawValue:
+      baseRaw != null ? String(baseRaw) : String(sourceInput.value || ''),
+  });
 }
 
 export function bindCellInputEditingEvents(app, input) {
@@ -125,23 +140,39 @@ export function bindCellInputEditingEvents(app, input) {
         return;
       }
     }
-    var text =
-      e.clipboardData && e.clipboardData.getData
-        ? e.clipboardData.getData('text/plain')
-        : '';
-    if (typeof text !== 'string') return;
-    e.preventDefault();
-    app.applyPastedText(text);
   });
 
   input.addEventListener('copy', function (e) {
     if (!app.isEditingCell(input)) return;
+    if (
+      typeof input.selectionStart === 'number' &&
+      typeof input.selectionEnd === 'number' &&
+      input.selectionStart !== input.selectionEnd
+    ) {
+      return;
+    }
     var text = app.getSelectedRangeText();
     if (!text) return;
     if (e.clipboardData && e.clipboardData.setData) {
       e.preventDefault();
       e.clipboardData.setData('text/plain', text);
     }
+  });
+
+  input.addEventListener('cut', function (e) {
+    if (!app.isEditingCell(input)) return;
+    if (
+      typeof input.selectionStart === 'number' &&
+      typeof input.selectionEnd === 'number' &&
+      input.selectionStart !== input.selectionEnd
+    ) {
+      return;
+    }
+    var text = app.getSelectedRangeText();
+    if (!text || !e.clipboardData || !e.clipboardData.setData) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', text);
+    app.clearSelectedCells();
   });
 }
 
@@ -170,7 +201,11 @@ export function bindOverlayEditingInputEvents(app) {
     app.handleCellEditingBlur(sourceInput, {
       wasEditing: app.isEditingCell(sourceInput),
       origin: 'cell',
-      rawValue: overlayInput.value,
+      rawValue: buildFormulaBarRawValue(
+        app,
+        String(overlayInput.value || ''),
+        { cellId: sourceInput.id },
+      ),
     });
     app.syncAIDraftLock();
     app.hideMentionAutocompleteSoon();
@@ -179,7 +214,27 @@ export function bindOverlayEditingInputEvents(app) {
   overlayInput.addEventListener('keydown', function (e) {
     var sourceInput = getSourceInput();
     if (!sourceInput) return;
-    app.syncActiveEditorValue(overlayInput.value, { syncOverlay: false });
+    var overlayRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
+    app.syncActiveEditorValue(overlayRaw, { syncOverlay: false });
+    if (
+      app.isEditingCell(sourceInput) &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight')
+    ) {
+      var mentionResult = app.handleCellMentionNavigation(sourceInput, e.key, {
+        jump: false,
+        extendRange: !!e.shiftKey,
+        origin: 'cell',
+      });
+      if (mentionResult && mentionResult.status === 'applied') {
+        e.preventDefault();
+        return;
+      }
+    }
     if (
       !e.metaKey &&
       !e.ctrlKey &&
@@ -232,7 +287,8 @@ export function bindOverlayEditingInputEvents(app) {
         e.key === 'ArrowRight')
     ) {
       e.preventDefault();
-      app.syncActiveEditorValue(overlayInput.value, { syncOverlay: false });
+      var overlayArrowRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
+      app.syncActiveEditorValue(overlayArrowRaw, { syncOverlay: false });
       handleCellEditingArrowNavigate(app, sourceInput, e.key, {
         origin: 'cell',
       });
@@ -250,10 +306,12 @@ export function bindOverlayEditingInputEvents(app) {
   overlayInput.addEventListener('input', function () {
     var sourceInput = getSourceInput();
     if (!sourceInput || !app.isEditingCell(sourceInput)) return;
-    app.syncActiveEditorValue(overlayInput.value, { syncOverlay: false });
+    var overlayRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
+    app.syncActiveEditorValue(overlayRaw, { syncOverlay: false });
     app.handleCellInputDraft(sourceInput, {
       origin: 'cell',
       mentionInput: overlayInput,
+      rawValue: overlayRaw,
     });
   });
 
@@ -270,24 +328,40 @@ export function bindOverlayEditingInputEvents(app) {
         return;
       }
     }
-    var text =
-      e.clipboardData && e.clipboardData.getData
-        ? e.clipboardData.getData('text/plain')
-        : '';
-    if (typeof text !== 'string') return;
-    e.preventDefault();
-    app.syncActiveEditorValue(overlayInput.value, { syncOverlay: false });
-    app.applyPastedText(text);
   });
 
   overlayInput.addEventListener('copy', function (e) {
     var sourceInput = getSourceInput();
     if (!sourceInput || !app.isEditingCell(sourceInput)) return;
+    if (
+      typeof overlayInput.selectionStart === 'number' &&
+      typeof overlayInput.selectionEnd === 'number' &&
+      overlayInput.selectionStart !== overlayInput.selectionEnd
+    ) {
+      return;
+    }
     var text = app.getSelectedRangeText();
     if (!text) return;
     if (e.clipboardData && e.clipboardData.setData) {
       e.preventDefault();
       e.clipboardData.setData('text/plain', text);
     }
+  });
+
+  overlayInput.addEventListener('cut', function (e) {
+    var sourceInput = getSourceInput();
+    if (!sourceInput || !app.isEditingCell(sourceInput)) return;
+    if (
+      typeof overlayInput.selectionStart === 'number' &&
+      typeof overlayInput.selectionEnd === 'number' &&
+      overlayInput.selectionStart !== overlayInput.selectionEnd
+    ) {
+      return;
+    }
+    var text = app.getSelectedRangeText();
+    if (!text || !e.clipboardData || !e.clipboardData.setData) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', text);
+    app.clearSelectedCells();
   });
 }
