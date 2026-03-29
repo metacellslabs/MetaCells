@@ -70,7 +70,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       }
       if (raw.charAt(0) !== '=') return false;
       var expression = raw.substring(1);
-      return /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update)\s*\(/i.test(expression);
+      return /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(expression);
     };
 
   SpreadsheetApp.prototype.isGeneratedAIResultSourceRaw =
@@ -79,7 +79,9 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       if (!raw) return false;
       if (raw.charAt(0) === '>' || raw.charAt(0) === '#') return true;
       if (raw.charAt(0) !== '=') return false;
-      return /(^|[^A-Za-z0-9_])(listAI|tableAI)\s*\(/i.test(raw.substring(1));
+      return /(^|[^A-Za-z0-9_])(listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
+        raw.substring(1),
+      );
     };
 
   SpreadsheetApp.prototype.runQuotedPromptForCell = function runQuotedPromptForCell(

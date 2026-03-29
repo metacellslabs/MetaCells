@@ -4,6 +4,22 @@ services:
     volumes:
       - mongo_data:/data/db
 
+  search:
+    image: python:3.11-slim
+    working_dir: /search
+    environment:
+      SEARCH_E5_MODEL: intfloat/multilingual-e5-base
+    volumes:
+      - ../search:/search
+      - search_venv:/search/.venv
+    command: >
+      bash -lc '
+        python -m venv .venv &&
+        . .venv/bin/activate &&
+        pip install -r requirements.txt &&
+        uvicorn main:app --host 0.0.0.0 --port 8000
+      '
+
   app:
     build:
       context: .
@@ -13,12 +29,14 @@ services:
       - "3400:3400"
     depends_on:
       - mongo
+      - search
     environment:
       METACELLS_ROLE: web
       ROOT_URL: http://localhost:3400
       BIND_IP: 0.0.0.0
       MONGO_URL: mongodb://mongo:27017/metacells
       METACELLS_CONTAINER_HOST_ALIAS: host.docker.internal
+      METACELLS_SEARCH_API_URL: http://search:8000
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -45,6 +63,7 @@ services:
       BIND_IP: 0.0.0.0
       MONGO_URL: mongodb://mongo:27017/metacells
       METACELLS_CONTAINER_HOST_ALIAS: host.docker.internal
+      METACELLS_SEARCH_API_URL: http://search:8000
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -59,3 +78,4 @@ services:
 volumes:
   node_modules:
   mongo_data:
+  search_venv:

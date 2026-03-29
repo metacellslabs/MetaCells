@@ -259,6 +259,8 @@ describe('metacells', function () {
     it('evaluates registered spreadsheet formulas from file-based modules', async function () {
       const { FormulaEngine } =
         await import('../imports/engine/formula-engine.js');
+      const { setCachedTextEmbedding } =
+        await import('../imports/engine/vector-search.js');
 
       const cells = {
         A1: '10',
@@ -272,6 +274,7 @@ describe('metacells', function () {
         D1: '9',
         D2: '19',
         E1: '=VLOOKUP("Pro", C1:D2, 2)',
+        E4: '=VECSEARCH(C1:D2, "pro plan")',
         E2: '=COUNT(A1:A3)',
         E3: '=COUNTA(A1:A3)',
         F1: '=LEN("hello")',
@@ -283,13 +286,24 @@ describe('metacells', function () {
         H3: '=DATEDIF("2024-01-01", "2024-01-11", "D")',
         I1: '=FILTER(C1:D2, C1:C2, "Pro")',
         I2: '=TODAY()',
+        I3: '=VECLOOKUPS(C1:D2, "professional", 2, 2)',
       };
       const storageService = {
+        caches: {},
         getCellValue(sheetId, cellId) {
           return cells[cellId] || '';
         },
         getCellState() {
           return 'resolved';
+        },
+        getGeneratedCellSource() {
+          return '';
+        },
+        getCacheValue(key) {
+          return this.caches[key];
+        },
+        setCacheValue(key, value) {
+          this.caches[key] = value;
         },
         resolveNamedCell() {
           return null;
@@ -301,6 +315,12 @@ describe('metacells', function () {
         () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
         Object.keys(cells),
       );
+      setCachedTextEmbedding(storageService, 'pro plan', 'query', [1, 0]);
+      setCachedTextEmbedding(storageService, 'professional', 'query', [1, 0]);
+      setCachedTextEmbedding(storageService, 'Basic', 'passage', [0, 1]);
+      setCachedTextEmbedding(storageService, 'Pro', 'passage', [1, 0]);
+      setCachedTextEmbedding(storageService, '9', 'passage', [0.2, 0.1]);
+      setCachedTextEmbedding(storageService, '19', 'passage', [0.9, 0.05]);
 
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'B1', {}), 60);
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'B2', {}), 20);
@@ -309,6 +329,7 @@ describe('metacells', function () {
         'yes',
       );
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E1', {}), '19');
+      assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E4', {}), 'Pro');
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E2', {}), 3);
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E3', {}), 3);
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'F1', {}), 5);
@@ -325,6 +346,7 @@ describe('metacells', function () {
         formulaEngine.evaluateCell('sheet-1', 'I1', {}),
         'Pro,19',
       );
+      assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'I3', {}), 19);
       assert.match(
         String(formulaEngine.evaluateCell('sheet-1', 'I2', {})),
         /^\d{4}-\d{2}-\d{2}$/,
@@ -961,6 +983,103 @@ describe('metacells', function () {
           String(item).includes('FILTER(range, criteriaRange, criteria)'),
         ),
       );
+      assert.ok(
+        builtins.items.some((item) =>
+          String(item).includes('VECSEARCH(region, value)'),
+        ),
+      );
+      assert.ok(
+        builtins.items.some((item) =>
+          String(item).includes(
+            'VECLOOKUPS(region, value, columnToReturn, [numberOfResults])',
+          ),
+        ),
+      );
+    });
+
+    it('records dependencies and spill metadata for VECLOOKUPS', async function () {
+      const { FormulaEngine } =
+        await import('../imports/engine/formula-engine.js');
+      const { setCachedTextEmbedding } =
+        await import('../imports/engine/vector-search.js');
+
+      const cells = {
+        A1: 'basic',
+        B1: 'Starter plan',
+        A2: 'pro',
+        B2: 'Professional plan',
+        A3: 'enterprise',
+        B3: 'Enterprise rollout',
+        C1: '=VECLOOKUPS(A1:B3, "professional", 2, 2)',
+      };
+      const storageService = {
+        caches: {},
+        getCellValue(sheetId, cellId) {
+          return cells[cellId] || '';
+        },
+        getCellState() {
+          return 'resolved';
+        },
+        getGeneratedCellSource() {
+          return '';
+        },
+        getCacheValue(key) {
+          return this.caches[key];
+        },
+        setCacheValue(key, value) {
+          this.caches[key] = value;
+        },
+        resolveNamedCell() {
+          return null;
+        },
+      };
+      const dependencyCollector = {
+        cells: [],
+        addCell(sheetId, cellId) {
+          this.cells.push({
+            sheetId: String(sheetId || ''),
+            cellId: String(cellId || '').toUpperCase(),
+          });
+        },
+        addNamedRef() {},
+        addChannel() {},
+        addAttachment() {},
+        snapshot() {
+          return { cells: this.cells.slice() };
+        },
+      };
+      const formulaEngine = new FormulaEngine(
+        storageService,
+        {},
+        () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        Object.keys(cells),
+      );
+      setCachedTextEmbedding(storageService, 'professional', 'query', [1, 0]);
+      setCachedTextEmbedding(storageService, 'basic', 'passage', [0.1, 0.9]);
+      setCachedTextEmbedding(storageService, 'Starter plan', 'passage', [0.2, 0.8]);
+      setCachedTextEmbedding(storageService, 'pro', 'passage', [0.95, 0.05]);
+      setCachedTextEmbedding(storageService, 'Professional plan', 'passage', [1, 0]);
+      setCachedTextEmbedding(storageService, 'enterprise', 'passage', [0.5, 0.5]);
+      setCachedTextEmbedding(storageService, 'Enterprise rollout', 'passage', [0.4, 0.6]);
+      const runtimeMeta = {};
+
+      const value = formulaEngine.evaluateCell('sheet-1', 'C1', {}, {
+        dependencyCollector,
+        runtimeMeta,
+      });
+
+      assert.strictEqual(value, 'Professional plan');
+      assert.ok(Array.isArray(runtimeMeta.spillMatrix));
+      assert.strictEqual(runtimeMeta.spillMatrix.length, 1);
+      assert.ok(String(runtimeMeta.spillMatrix[0][0] || '').trim());
+      assert.deepStrictEqual(dependencyCollector.snapshot().cells, [
+        { sheetId: 'sheet-1', cellId: 'A1' },
+        { sheetId: 'sheet-1', cellId: 'B1' },
+        { sheetId: 'sheet-1', cellId: 'A2' },
+        { sheetId: 'sheet-1', cellId: 'B2' },
+        { sheetId: 'sheet-1', cellId: 'A3' },
+        { sheetId: 'sheet-1', cellId: 'B3' },
+      ]);
     });
 
     it('discovers file-based AI providers automatically', async function () {

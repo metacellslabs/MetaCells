@@ -102,7 +102,8 @@ async function setupFrontend() {
 }
 
 // --- Start server ---
-const PORT = parseInt(process.env.PORT || '3400', 10);
+const DEFAULT_PORT = isWorkerRuntime() ? '3410' : '3400';
+const PORT = parseInt(process.env.PORT || DEFAULT_PORT, 10);
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
 function getDatabasePath() {
@@ -121,6 +122,7 @@ async function main() {
     marker: SERVER_STARTUP_MARKER,
     role: getRuntimeRole(),
     port: PORT,
+    searchApiUrl: String(process.env.METACELLS_SEARCH_API_URL || ''),
   });
   // 1. Connect to MongoDB
   const databasePath = getDatabasePath();

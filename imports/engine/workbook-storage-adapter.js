@@ -1,5 +1,6 @@
 import { AI_MODE } from './constants.js';
 import { normalizeCellSchedule } from '../lib/cell-schedule.js';
+import { warmTextEmbeddingCache } from './vector-search.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -742,6 +743,9 @@ export class WorkbookStorageAdapter {
       normalizeChannelBinding(next.meta && next.meta.channel) ||
       normalizeChannelBinding(next.channelBinding);
     sheet.cells[id] = next;
+    if (next.sourceType === 'raw') {
+      warmTextEmbeddingCache(this, next.source);
+    }
     if (
       !previous ||
       String(previous.source || '') !== String(next.source || '')
@@ -1054,6 +1058,7 @@ export class WorkbookStorageAdapter {
     cell.runtime.dependencyVersion = cell.dependencyVersion;
     cell.runtime.dependencySignature = cell.dependencySignature;
     sheet.cells[id] = cell;
+    warmTextEmbeddingCache(this, cell.displayValue || cell.value);
   }
 
   setCellRuntimeState(sheetId, cellId, updates) {
