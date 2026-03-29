@@ -23,6 +23,13 @@ function getViewportCellRect(element) {
 
 function getActiveEditorRaw(app) {
   if (!app) return '';
+  if (
+    app.activeInput &&
+    typeof app.getEditingSessionDraft === 'function'
+  ) {
+    var draft = app.getEditingSessionDraft(app.activeInput.id);
+    if (draft != null) return String(draft);
+  }
   var editorInput =
     typeof app.getActiveEditorInput === 'function'
       ? app.getActiveEditorInput()
@@ -123,6 +130,10 @@ export function dismissEditorOverlay(app) {
   app.editorOverlayDismissedCellId = String(app.activeInput.id || '');
   app.editorOverlayPendingFocus = false;
   app.editorOverlayClosing = true;
+  if (app._overlayBlurCommitTimer) {
+    clearTimeout(app._overlayBlurCommitTimer);
+    app._overlayBlurCommitTimer = null;
+  }
   if (typeof app.syncActiveEditorValue === 'function') {
     app.syncActiveEditorValue(draftValue, { syncOverlay: false });
   } else {
@@ -194,7 +205,20 @@ export function syncEditorOverlay(app) {
   }
 
   var raw = getActiveEditorRaw(app);
-  var shouldShow = String(raw || '').length > 7 || overlayFocused;
+  var isMentionMode =
+    !!(
+      app &&
+      typeof app.canInsertFormulaMention === 'function' &&
+      app.canInsertFormulaMention(raw)
+    );
+  var overlayAlreadyActive =
+    !!(
+      app.editorOverlayUiState &&
+      app.editorOverlayUiState.visible === true &&
+      app.editorOverlayUiState.cellId === String(app.activeInput.id || '')
+    );
+  var shouldShow =
+    String(raw || '').length > 7 || overlayFocused || overlayAlreadyActive;
   if (
     shouldShow &&
     app.editorOverlayDismissedCellId &&
@@ -250,6 +274,7 @@ export function syncEditorOverlay(app) {
     inputWidth: Math.max(0, Math.round(viewportRect.width)),
     inputHeight: Math.max(0, Math.round(viewportRect.height)),
   });
+  app.editorOverlay.classList.toggle('is-mention-mode', isMentionMode);
   setSourceOverlayEditingState(app, true);
   if (app.editorOverlayInput && app.editorOverlayPendingFocus) {
     focusEditorOverlayInput(app);
@@ -258,6 +283,11 @@ export function syncEditorOverlay(app) {
 
 export function hideEditorOverlay(app) {
   if (!app || !app.editorOverlay) return;
+  if (app._overlayBlurCommitTimer) {
+    clearTimeout(app._overlayBlurCommitTimer);
+    app._overlayBlurCommitTimer = null;
+  }
+  app.editorOverlay.classList.remove('is-mention-mode');
   setSourceOverlayEditingState(app, false);
   app.editorOverlayPendingFocus = false;
   app.editorOverlayClosing = false;

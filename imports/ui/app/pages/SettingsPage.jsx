@@ -88,6 +88,17 @@ export function SettingsPage() {
   const [jobSettingsDraft, setJobSettingsDraft] = useState(() =>
     buildJobSettingsDraft(DEFAULT_JOB_SETTINGS, DEFAULT_JOB_SETTINGS),
   );
+  const [hubPublishDraft, setHubPublishDraft] = useState({
+    apiBaseUrl: 'https://hub.metacells.dev',
+    username: '',
+    password: '',
+    token: '',
+  });
+  const [workbookUiDraft, setWorkbookUiDraft] = useState({
+    showDebugConsole: false,
+  });
+  const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
+  const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
   const [savingJobSettings, setSavingJobSettings] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(null);
@@ -100,6 +111,12 @@ export function SettingsPage() {
     failed: 0,
     completed: 0,
   });
+
+  const reloadSettings = () =>
+    rpc('settings.get').then((data) => {
+      setSettings(data);
+      return data;
+    });
 
   useEffect(() => {
     document.body.classList.add('route-home');
@@ -125,9 +142,8 @@ export function SettingsPage() {
   }, [activeSettingsTab, setTabParam, tabParam]);
 
   useEffect(() => {
-    rpc('settings.get')
+    reloadSettings()
       .then((data) => {
-        setSettings(data);
         setIsLoading(false);
       })
       .catch((err) => {
@@ -399,6 +415,33 @@ export function SettingsPage() {
     setJobSettingsDraft(
       buildJobSettingsDraft(settings && settings.jobSettings, DEFAULT_JOB_SETTINGS),
     );
+    setHubPublishDraft({
+      apiBaseUrl: String(
+        (settings && settings.hubPublish && settings.hubPublish.apiBaseUrl) ||
+          'https://hub.metacells.dev',
+      ),
+      username: String(
+        (
+          settings &&
+          settings.hubPublish &&
+          (settings.hubPublish.username || settings.hubPublish.email)
+        ) || '',
+      ),
+      password: String(
+        (settings && settings.hubPublish && settings.hubPublish.password) || '',
+      ),
+      token: String(
+        (settings && settings.hubPublish && settings.hubPublish.token) || '',
+      ),
+    });
+    setWorkbookUiDraft({
+      showDebugConsole:
+        !!(
+          settings &&
+          settings.workbookUi &&
+          settings.workbookUi.showDebugConsole
+        ),
+    });
   }, [settings && settings.updatedAt ? new Date(settings.updatedAt).getTime() : 0]);
 
   const handleProviderDraftChange = (providerId, fieldKey, value) => {
@@ -537,6 +580,7 @@ export function SettingsPage() {
     if (addingChannel) return;
     setAddingChannel(connectorId);
     rpc('settings.addCommunicationChannel', connectorId)
+      .then(() => reloadSettings())
       .then(() => setAddingChannel(''))
       .catch((error) => {
         setAddingChannel('');
@@ -641,6 +685,67 @@ export function SettingsPage() {
     }));
   };
 
+  const handleHubPublishDraftChange = (fieldKey, value) => {
+    setHubPublishDraft((current) => ({
+      ...current,
+      [fieldKey]: value,
+    }));
+  };
+
+  const handleSaveHubPublishSettings = () => {
+    if (savingHubPublishSettings) return;
+    setSavingHubPublishSettings(true);
+    rpc('settings.updateHubPublishSettings', {
+      apiBaseUrl: String(hubPublishDraft.apiBaseUrl || '').trim(),
+      username: String(hubPublishDraft.username || '').trim(),
+      password: String(hubPublishDraft.password || ''),
+      token: String(hubPublishDraft.token || '').trim(),
+    })
+      .then((nextHubPublish) => {
+        setSavingHubPublishSettings(false);
+        setSettings((current) => ({
+          ...(current || {}),
+          hubPublish: nextHubPublish,
+          updatedAt: new Date(),
+        }));
+      })
+      .catch((error) => {
+        setSavingHubPublishSettings(false);
+        window.alert(
+          error.reason || error.message || 'Failed to save hub settings',
+        );
+      });
+  };
+
+  const handleWorkbookUiDraftChange = (fieldKey, value) => {
+    setWorkbookUiDraft((current) => ({
+      ...current,
+      [fieldKey]: value,
+    }));
+  };
+
+  const handleSaveWorkbookUiSettings = () => {
+    if (savingWorkbookUiSettings) return;
+    setSavingWorkbookUiSettings(true);
+    rpc('settings.updateWorkbookUiSettings', {
+      showDebugConsole: workbookUiDraft.showDebugConsole === true,
+    })
+      .then((nextWorkbookUi) => {
+        setSavingWorkbookUiSettings(false);
+        setSettings((current) => ({
+          ...(current || {}),
+          workbookUi: nextWorkbookUi,
+          updatedAt: new Date(),
+        }));
+      })
+      .catch((error) => {
+        setSavingWorkbookUiSettings(false);
+        window.alert(
+          error.reason || error.message || 'Failed to save workbook UI settings',
+        );
+      });
+  };
+
   const handleSaveJobSettings = () => {
     if (savingJobSettings) return;
     setSavingJobSettings(true);
@@ -701,6 +806,37 @@ export function SettingsPage() {
   const configuredSecretsCount = Object.values(providerDrafts).filter((provider) =>
     String((provider && provider.apiKey) || '').trim(),
   ).length;
+  const savedHubPublish = {
+    apiBaseUrl: String(
+      (settings && settings.hubPublish && settings.hubPublish.apiBaseUrl) ||
+        'https://hub.metacells.dev',
+    ),
+    username: String(
+      (
+        settings &&
+        settings.hubPublish &&
+        (settings.hubPublish.username || settings.hubPublish.email)
+      ) || '',
+    ),
+    password: String(
+      (settings && settings.hubPublish && settings.hubPublish.password) || '',
+    ),
+    token: String(
+      (settings && settings.hubPublish && settings.hubPublish.token) || '',
+    ),
+  };
+  const hubPublishDirty =
+    JSON.stringify(savedHubPublish) !== JSON.stringify(hubPublishDraft);
+  const savedWorkbookUi = {
+    showDebugConsole:
+      !!(
+        settings &&
+        settings.workbookUi &&
+        settings.workbookUi.showDebugConsole
+      ),
+  };
+  const workbookUiDirty =
+    JSON.stringify(savedWorkbookUi) !== JSON.stringify(workbookUiDraft);
 
   const renderSettingsPanel = () => {
     if (activeSettingsTab === 'channels') {
@@ -729,6 +865,16 @@ export function SettingsPage() {
           registeredProviders={registeredProviders}
           configuredChannelsCount={configuredChannelsCount}
           configuredSecretsCount={configuredSecretsCount}
+          hubPublishDraft={hubPublishDraft}
+          onHubPublishDraftChange={handleHubPublishDraftChange}
+          onSaveHubPublishSettings={handleSaveHubPublishSettings}
+          savingHubPublishSettings={savingHubPublishSettings}
+          hubPublishDirty={hubPublishDirty}
+          workbookUiDraft={workbookUiDraft}
+          onWorkbookUiDraftChange={handleWorkbookUiDraftChange}
+          onSaveWorkbookUiSettings={handleSaveWorkbookUiSettings}
+          savingWorkbookUiSettings={savingWorkbookUiSettings}
+          workbookUiDirty={workbookUiDirty}
         />
       );
     }

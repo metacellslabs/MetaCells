@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { createCellContentStore } from '../../metacell/runtime/cell-content-store.js';
+import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDialog.jsx';
 import { Link, useNavigate, useParams } from '../router.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
@@ -26,6 +27,11 @@ const WorkbookTabBar = lazy(() =>
 );
 
 let workbookRuntimeDepsPromise = null;
+let publishPreviewDepsPromise = null;
+const publishPreviewGifWorkerUrl = new URL(
+  '../../../../node_modules/gif.js/dist/gif.worker.js',
+  import.meta.url,
+).toString();
 
 function parseAttachmentSource(rawValue) {
   const raw = String(rawValue || '');
@@ -132,12 +138,93 @@ function loadWorkbookRuntimeDeps() {
   return workbookRuntimeDepsPromise;
 }
 
+function loadPublishPreviewDeps() {
+  if (!publishPreviewDepsPromise) {
+    publishPreviewDepsPromise = Promise.all([
+      import('html2canvas'),
+      import('gif.js'),
+    ]).then(([html2canvasModule, gifModule]) => ({
+      html2canvas:
+        html2canvasModule && html2canvasModule.default
+          ? html2canvasModule.default
+          : html2canvasModule,
+      GIF: gifModule && gifModule.default ? gifModule.default : gifModule,
+    }));
+  }
+  return publishPreviewDepsPromise;
+}
+
+function readBlobAsDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('Failed to read blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function createWorkbookPublishPreviewImage(app) {
+  if (
+    !app ||
+    !app.tableWrap ||
+    typeof window === 'undefined' ||
+    (typeof app.isReportActive === 'function' && app.isReportActive())
+  ) {
+    return null;
+  }
+  const width = Math.max(1, Math.round(app.tableWrap.clientWidth || 0));
+  const height = Math.max(1, Math.round(app.tableWrap.clientHeight || 0));
+  if (!(width > 0) || !(height > 0)) {
+    return null;
+  }
+  const bounds = {
+    captureLeft: Math.max(0, Math.round(app.tableWrap.scrollLeft || 0)),
+    captureTop: Math.max(0, Math.round(app.tableWrap.scrollTop || 0)),
+    width,
+    height,
+  };
+  const libs = await loadPublishPreviewDeps();
+  const frameCanvas = await libs.html2canvas(app.tableWrap, {
+    backgroundColor: '#ffffff',
+    logging: false,
+    scale: 1,
+    useCORS: true,
+    x: bounds.captureLeft,
+    y: bounds.captureTop,
+    width: bounds.width,
+    height: bounds.height,
+    scrollX: 0,
+    scrollY: 0,
+  });
+  const blob = await new Promise((resolve, reject) => {
+    const gif = new libs.GIF({
+      workerScript: publishPreviewGifWorkerUrl,
+      workers: 2,
+      quality: 10,
+      width,
+      height,
+      repeat: 0,
+      background: '#ffffff',
+    });
+    gif.on('finished', resolve);
+    gif.on('abort', () => reject(new Error('Preview render aborted')));
+    gif.addFrame(frameCanvas, {
+      delay: 1200,
+      copy: true,
+    });
+    gif.render();
+  });
+  return {
+    name: 'sheet-preview.gif',
+    type: 'image/gif',
+    dataUrl: await readBlobAsDataUrl(blob),
+  };
+}
+
 function isWorkbookHostReady() {
   if (typeof document === 'undefined') return false;
   return !!(
-    document.querySelector('.table-wrap table') &&
-    document.querySelector('#formula-input') &&
-    document.querySelector('#cell-name-input')
+    document.querySelector('.table-wrap table')
   );
 }
 
@@ -168,6 +255,11 @@ export function SheetPage({
   const [isLoading, setIsLoading] = useState(true);
   const [sheet, setSheet] = useState(null);
   const [settings, setSettings] = useState(null);
+  const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
+  const [isPublishingWorkbook, setIsPublishingWorkbook] = useState(false);
+  const [isPreparingPublishDialog, setIsPreparingPublishDialog] = useState(false);
+  const [publishDialogInitialImages, setPublishDialogInitialImages] = useState([]);
+  const [publishSuccessResult, setPublishSuccessResult] = useState(null);
 
   if (!cellContentStoreRef.current) {
     cellContentStoreRef.current = createCellContentStore();
@@ -315,7 +407,20 @@ export function SheetPage({
         typeof message.event === 'object'
           ? message.event
           : null;
-      if (!event || String(event.scope || '') !== 'sheets') return;
+      if (!event) return;
+
+      if (String(event.scope || '') === 'channels') {
+        if (
+          String(event.type || '') === 'channels.event.received' &&
+          appRef.current &&
+          typeof appRef.current.computeAll === 'function'
+        ) {
+          appRef.current.computeAll({ forceRefreshAI: true });
+        }
+        return;
+      }
+
+      if (String(event.scope || '') !== 'sheets') return;
 
       const type = String(event.type || '');
       const payload =
@@ -519,7 +624,6 @@ export function SheetPage({
   }, [
     isLoading,
     sheetId,
-    initialTabId,
     publishedMode,
     sheet,
     onAppReady,
@@ -868,14 +972,24 @@ export function SheetPage({
     appRef.current.toggleFormulaTrackerPanel();
   };
 
-  const handleApplyChannelBindingSelection = (channelLabel, mode) => {
+  const handleApplyChannelBindingSelection = (channelId, mode) => {
     if (
       !appRef.current ||
       typeof appRef.current.applyChannelBindingSelection !== 'function'
     ) {
       return;
     }
-    appRef.current.applyChannelBindingSelection(channelLabel, mode);
+    appRef.current.applyChannelBindingSelection(channelId, mode);
+  };
+
+  const handleApplyAIResultMode = (mode) => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.applyAIResultMode !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.applyAIResultMode(mode);
   };
 
   const handleRegionRecording = () => {
@@ -896,6 +1010,51 @@ export function SheetPage({
       return;
     }
     appRef.current.downloadRegionRecording();
+  };
+
+  const handleSubmitPublishDialog = async (payload) => {
+    if (isPublishingWorkbook) return;
+    setIsPublishingWorkbook(true);
+    try {
+      const result = await rpc('hub.publishWorkbook', {
+        sheetId,
+        title: String(payload && payload.title ? payload.title : '').trim(),
+        description: String(
+          payload && payload.description ? payload.description : '',
+        ).trim(),
+        tags: Array.isArray(payload && payload.tags) ? payload.tags : [],
+        images: Array.isArray(payload && payload.images) ? payload.images : [],
+      });
+      setIsPublishingWorkbook(false);
+      setIsPublishDialogOpen(false);
+      const dashboardUrl = String((result && result.dashboardUrl) || '').trim();
+      setPublishSuccessResult({
+        title: String(payload && payload.title ? payload.title : '').trim(),
+        dashboardUrl,
+      });
+    } catch (error) {
+      setIsPublishingWorkbook(false);
+      window.alert(
+        error.reason || error.message || 'Failed to publish workbook to hub',
+      );
+    }
+  };
+
+  const handleOpenPublishDialog = async () => {
+    if (isPreparingPublishDialog || isPublishingWorkbook) return;
+    setIsPreparingPublishDialog(true);
+    try {
+      const previewImage = await createWorkbookPublishPreviewImage(appRef.current);
+      setPublishDialogInitialImages(previewImage ? [previewImage] : []);
+    } catch (error) {
+      setPublishDialogInitialImages([]);
+      window.alert(
+        error.message || 'Failed to generate the current sheet preview GIF',
+      );
+    } finally {
+      setIsPreparingPublishDialog(false);
+      setIsPublishDialogOpen(true);
+    }
   };
 
   return (
@@ -947,6 +1106,7 @@ export function SheetPage({
             onToggleCellItalic={handleToggleCellItalic}
             onToggleAssistantPanel={handleToggleAssistantPanel}
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
+            onApplyAIResultMode={handleApplyAIResultMode}
             onApplyChannelBindingSelection={handleApplyChannelBindingSelection}
             onHandleRegionRecording={handleRegionRecording}
             onDownloadRegionRecording={handleDownloadRegionRecording}
@@ -954,12 +1114,81 @@ export function SheetPage({
         </div>
         <SheetWorkbookViewport
           workbookUiState={workbookUiState}
+          settings={settings}
           appRef={appRef}
           cellContentStore={cellContentStoreRef.current}
           onPublishReport={handlePublishReport}
           onExportPdf={handleExportPdf}
         />
-        <WorkbookTabBar workbookUiState={workbookUiState} appRef={appRef} />
+        <WorkbookTabBar
+          workbookUiState={workbookUiState}
+          appRef={appRef}
+          publishedMode={publishedMode}
+          isPreparingPublishDialog={isPreparingPublishDialog}
+          onOpenPublishDialog={handleOpenPublishDialog}
+        />
+        <WorkbookPublishDialog
+          isOpen={isPublishDialogOpen}
+          initialTitle={workbookName || (sheet && sheet.name) || ''}
+          initialImages={publishDialogInitialImages}
+          submitting={isPublishingWorkbook}
+          onClose={() => setIsPublishDialogOpen(false)}
+          onSubmit={handleSubmitPublishDialog}
+        />
+        {publishSuccessResult ? (
+          <div
+            className="app-dialog-overlay"
+            role="presentation"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                setPublishSuccessResult(null);
+              }
+            }}
+          >
+            <div
+              className="app-dialog-modal workbook-publish-result-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="workbook-publish-result-title"
+            >
+              <div className="app-dialog-header">
+                <div className="workbook-publish-result-badge">Submitted</div>
+                <h2
+                  id="workbook-publish-result-title"
+                  className="app-dialog-title"
+                >
+                  Workbook sent to hub review
+                </h2>
+                <p className="app-dialog-description">
+                  {publishSuccessResult.title
+                    ? `"${publishSuccessResult.title}" is now waiting for moderation in the hub.`
+                    : 'Your workbook is now waiting for moderation in the hub.'}
+                </p>
+              </div>
+              <div className="app-dialog-body workbook-publish-result-body">
+                {publishSuccessResult.dashboardUrl ? (
+                  <a
+                    className="workbook-publish-result-link"
+                    href={publishSuccessResult.dashboardUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open hub dashboard
+                  </a>
+                ) : null}
+              </div>
+              <div className="app-dialog-actions">
+                <button
+                  type="button"
+                  className="app-dialog-button"
+                  onClick={() => setPublishSuccessResult(null)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
     </Suspense>
   );

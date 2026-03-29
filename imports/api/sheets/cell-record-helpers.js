@@ -2,6 +2,17 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function normalizeChannelBinding(bindingValue) {
+  const binding = isPlainObject(bindingValue) ? bindingValue : null;
+  if (!binding) return null;
+  const id = String(binding.id || '').trim();
+  const label = String(binding.label || '').trim().toLowerCase();
+  const mode = String(binding.eventMode || binding.mode || '').trim().toLowerCase();
+  if (!id && !label) return null;
+  if (mode !== 'incoming' && mode !== 'send') return null;
+  return { id, label, mode, eventMode: mode };
+}
+
 export function getWorkbookSheetCells(workbookValue, sheetId) {
   const workbook = isPlainObject(workbookValue) ? workbookValue : {};
   const sheets = isPlainObject(workbook.sheets) ? workbook.sheets : {};
@@ -108,6 +119,8 @@ export function buildWorkbookCellPatchRecordFromCell(cellValue) {
     displayValue: getCellDisplayValueText(cell),
     state: getCellStateText(cell),
     error: getCellErrorText(cell),
+    meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
+    channelBinding: normalizeChannelBinding(cell.channelBinding),
   };
 }
 
@@ -121,6 +134,8 @@ export function normalizeRuntimeCellForDiffRecord(cellValue) {
     displayValue: getCellDisplayValueText(cell),
     state: getCellStateText(cell),
     error: getCellErrorText(cell),
+    meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
+    channelBinding: normalizeChannelBinding(cell.channelBinding),
   };
 }
 
@@ -131,6 +146,9 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
   const generatedBy = String(cell.generatedBy || '').toUpperCase();
   const snapshot = {};
 
+  if (generatedBy && Object.prototype.hasOwnProperty.call(cell, 'source')) {
+    snapshot.source = String(cell.source == null ? '' : cell.source);
+  }
   if (generatedBy) snapshot.generatedBy = generatedBy;
   if (Object.prototype.hasOwnProperty.call(cell, 'value')) {
     snapshot.value = String(cell.value == null ? '' : cell.value);
@@ -159,6 +177,12 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
       ...cell.channelFeedMeta,
     };
   }
+  if (cell.channelBinding && typeof cell.channelBinding === 'object') {
+    snapshot.channelBinding = normalizeChannelBinding(cell.channelBinding);
+  }
+  if (cell.meta && typeof cell.meta === 'object') {
+    snapshot.meta = { ...cell.meta };
+  }
   if (Object.prototype.hasOwnProperty.call(cell, 'computedVersion')) {
     snapshot.computedVersion = Number(cell.computedVersion || 0);
   }
@@ -181,6 +205,8 @@ export function hasRuntimeCellFields(cellValue) {
     String(cell.error || '') ||
     String(cell.displayValue || '') ||
     String(cell.value || '') ||
+    cell.meta ||
+    cell.channelBinding ||
     cell.channelFeedMeta ||
     (cell.lastProcessedChannelEventIds &&
       typeof cell.lastProcessedChannelEventIds === 'object' &&
@@ -212,6 +238,8 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
       error: '',
       lastProcessedChannelEventIds: {},
       channelFeedMeta: null,
+      channelBinding: normalizeChannelBinding(cell.channelBinding),
+      meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
       computedVersion: 0,
       dependencyVersion: 0,
       dependencySignature: '',
@@ -227,6 +255,7 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
     error: '',
     lastProcessedChannelEventIds: {},
     channelFeedMeta: null,
+    channelBinding: normalizeChannelBinding(cell.channelBinding),
     computedVersion: nextVersion,
     dependencyVersion: nextVersion,
     dependencySignature: '',

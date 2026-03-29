@@ -96,10 +96,11 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     } catch (error) {
       var message = String(error && error.message ? error.message : error || '');
       if (message === '#SELECT_FILE') {
-        applyPendingRuntimeState(app, {
+        applyResolvedRuntimeState(app, {
           sheetId: parsed.sheetId,
           cellId: parsed.cellId,
-          placeholder: '',
+          value: '',
+          displayValue: '',
         });
         return;
       }

@@ -92,6 +92,8 @@ export function getDirectTypeValue(app, event) {
   return String(event.key || '');
 }
 
+import { getFormulaBarDisplayValue } from './formula-bar-display-runtime.js';
+
 export function startEditingCell(app, input) {
   if (!input) return;
   if (typeof app.enterCellEditing === 'function') {
@@ -127,7 +129,7 @@ export function setActiveInput(app, input) {
   if (typeof app.syncActiveEditorValue === 'function') {
     app.syncActiveEditorValue(displayValue);
   } else {
-    app.formulaInput.value = displayValue;
+    app.formulaInput.value = getFormulaBarDisplayValue(app, displayValue, input.id);
   }
   if (!app.extendSelectionNav) {
     setSelectionAnchor(app, input.id);

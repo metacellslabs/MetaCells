@@ -30,6 +30,7 @@ import { installSelectionMethods } from './app-methods-selection.js';
 import { installStorageHistoryMethods } from './app-methods-storage-history.js';
 import { installToolbarMethods } from './app-methods-toolbar.js';
 import { installWorkbookUiMethods } from './app-methods-workbook-ui.js';
+import { resolveAttachmentFromCellRecord } from './attachment-cell-facade.js';
 import {
   getSelectionRangeState,
   hasSelectionRange,
@@ -130,6 +131,18 @@ function splitChannelCommandResultLines(text) {
       return String(line || '').trim();
     })
     .filter(Boolean);
+}
+
+function getCellRecordForBinding(app, sheetId, cellId) {
+  if (
+    !app ||
+    !app.storage ||
+    !app.storage.storage ||
+    typeof app.storage.storage.getCellRecord !== 'function'
+  ) {
+    return null;
+  }
+  return app.storage.storage.getCellRecord(sheetId, cellId) || null;
 }
 
 export class SpreadsheetApp {
@@ -422,6 +435,66 @@ export class SpreadsheetApp {
         this.renderCurrentSheetFromStorage();
       });
     return true;
+  }
+
+  maybeDispatchBoundChannelSends() {
+    if (!this.activeSheetId || typeof this.getCellChannelBinding !== 'function') {
+      return;
+    }
+    if (!this.boundChannelSendSignatures) {
+      this.boundChannelSendSignatures = {};
+    }
+    var sheet =
+      this.storage &&
+      this.storage.storage &&
+      typeof this.storage.storage.ensureSheet === 'function'
+        ? this.storage.storage.ensureSheet(this.activeSheetId)
+        : null;
+    var cells = sheet && sheet.cells && typeof sheet.cells === 'object' ? sheet.cells : {};
+    var self = this;
+    Object.keys(cells).forEach(function (cellId) {
+      var binding = self.getCellChannelBinding(cellId);
+      if (!binding || binding.mode !== 'send' || !binding.id) return;
+      var record = getCellRecordForBinding(self, self.activeSheetId, cellId);
+      if (!record || String(record.state || '') === 'pending' || String(record.error || '')) {
+        return;
+      }
+      var attachment = resolveAttachmentFromCellRecord(self, record);
+      var outboundPayload = {
+        body: attachment ? '' : String(record.displayValue || record.value || '').trim(),
+        attachments: attachment
+          ? [
+              {
+                name: String(attachment.name || 'attachment'),
+                type: String(attachment.type || ''),
+                binaryArtifactId: String(attachment.binaryArtifactId || '').trim(),
+                downloadUrl: String(
+                  attachment.downloadUrl || attachment.url || attachment.previewUrl || '',
+                ).trim(),
+              },
+            ]
+          : [],
+      };
+      if (!outboundPayload.body && !outboundPayload.attachments.length) return;
+      var signature = JSON.stringify({
+        value: String(record.displayValue || record.value || ''),
+        attachment: attachment
+          ? [
+              String(attachment.binaryArtifactId || ''),
+              String(attachment.downloadUrl || attachment.url || ''),
+              String(attachment.name || ''),
+            ].join('::')
+          : '',
+      });
+      var sendKey = String(self.activeSheetId || '') + ':' + String(cellId || '').toUpperCase();
+      if (!Object.prototype.hasOwnProperty.call(self.boundChannelSendSignatures, sendKey)) {
+        self.boundChannelSendSignatures[sendKey] = signature;
+        return;
+      }
+      if (self.boundChannelSendSignatures[sendKey] === signature) return;
+      self.boundChannelSendSignatures[sendKey] = signature;
+      rpc('channels.sendById', binding.id, outboundPayload).catch(function () {});
+    });
   }
 
   collectUiStateSnapshot() {

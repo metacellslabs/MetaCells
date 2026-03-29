@@ -14,6 +14,10 @@ import {
   commitFormulaBarValue as commitFormulaBarValueRuntime,
 } from './formula-bar-runtime.js';
 import {
+  buildFormulaBarRawValue,
+  getFormulaBarDisplayValue,
+} from './formula-bar-display-runtime.js';
+import {
   beginEditingSession as beginEditingSessionRuntime,
   clearEditingSession as clearEditingSessionRuntime,
   getEditingSessionDraft as getEditingSessionDraftRuntime,
@@ -90,18 +94,21 @@ export function installEditorMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.syncActiveEditorValue = function (value, options) {
     var opts = options || {};
     var next = String(value == null ? '' : value);
+    var activeCellId =
+      this.activeInput && this.activeInput.id ? this.activeInput.id : '';
+    var displayValue = getFormulaBarDisplayValue(this, next, activeCellId);
     if (this.activeInput) {
-      this.activeInput.value = next;
+      this.activeInput.value = displayValue;
     }
     if (opts.syncFormula !== false && this.formulaInput) {
-      this.formulaInput.value = next;
+      this.formulaInput.value = displayValue;
     }
     if (
       opts.syncOverlay !== false &&
       this.editorOverlayInput &&
       (this.isEditingCell(this.activeInput) || this.isOverlayEditorFocused())
     ) {
-      this.editorOverlayInput.value = next;
+      this.editorOverlayInput.value = displayValue;
     }
   };
 
@@ -209,11 +216,15 @@ export function installEditorMethods(SpreadsheetApp) {
     var activeInput = this.getActiveCellInput ? this.getActiveCellInput() : null;
     if (!activeInput || !this.isEditingCell(activeInput)) return;
     var raw = String(
-      this.editorOverlayInput && this.editorOverlayInput.value != null
-        ? this.editorOverlayInput.value
-        : activeInput.value == null
-          ? ''
-          : activeInput.value,
+      buildFormulaBarRawValue(
+        this,
+        this.editorOverlayInput && this.editorOverlayInput.value != null
+          ? this.editorOverlayInput.value
+          : activeInput.value == null
+            ? ''
+            : activeInput.value,
+        { cellId: activeInput.id },
+      ),
     );
     this.syncActiveEditorValue(raw, { syncOverlay: false });
     if (this.editorOverlayReturnTarget === 'formula' && this.formulaInput) {

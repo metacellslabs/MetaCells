@@ -17,6 +17,7 @@ import {
   syncCellPresentationControls as syncCellPresentationControlsRuntime,
 } from './toolbar-sync-runtime.js';
 import {
+  applyAIResultMode as applyAIResultModeRuntime,
   applyAIMode as applyAIModeRuntime,
   applyDisplayMode as applyDisplayModeRuntime,
   setupAIModeControls as setupAIModeControlsRuntime,
@@ -56,6 +57,10 @@ export function installToolbarMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.applyDisplayMode = function (mode) {
     applyDisplayModeRuntime(this, mode);
+  };
+
+  SpreadsheetApp.prototype.applyAIResultMode = function (mode) {
+    applyAIResultModeRuntime(this, mode);
   };
 
   SpreadsheetApp.prototype.setupCellFormatControls = function () {

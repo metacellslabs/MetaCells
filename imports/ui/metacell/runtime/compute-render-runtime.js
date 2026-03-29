@@ -1,5 +1,8 @@
 import { AI_MODE } from './constants.js';
-import { buildCellRenderModel } from './cell-render-model.js';
+import {
+  buildCellRenderModel,
+  resolveRenderableAttachment,
+} from './cell-render-model.js';
 import {
   ensureGridCellChrome,
   getDirectGridCellChild,
@@ -63,15 +66,21 @@ function resolveAttachmentForRender(app, model, modelOptions, sheetId, cellId) {
       ? modelOptions.storedDisplay
       : app.storage.getCellDisplayValue(sheetId, cellId);
   return (
-    app.parseAttachmentSource(raw) ||
-    app.parseAttachmentSource(storedComputed) ||
-    app.parseAttachmentSource(storedDisplay) ||
+    resolveRenderableAttachment(app, raw, storedComputed, storedDisplay) ||
     (model && model.isFormula ? inferAttachmentFromRawFormula(raw) : null)
   );
 }
 
 function buildRenderSignature(app, model) {
   if (!model) return '';
+  var availableChannelLabels = Array.isArray(app && app.availableChannels)
+    ? app.availableChannels
+        .map(function (channel) {
+          return channel && channel.label ? String(channel.label) : '';
+        })
+        .filter(Boolean)
+        .join('|')
+    : '';
   return JSON.stringify({
     displayMode: app && app.displayMode ? app.displayMode : 'values',
     aiMode:
@@ -126,12 +135,41 @@ function buildRenderSignature(app, model) {
         : '',
     showAISkeleton: !!model.showAISkeleton,
     aiSkeletonVariant: String(model.aiSkeletonVariant || ''),
+    aiResultMode: String(model.aiResultMode || ''),
     highlightEmptyMentioned: !!model.highlightEmptyMentioned,
     scheduleTitle: String(model.scheduleTitle || ''),
     formatMeta: model.formatMeta || null,
     literalDisplay: !!model.literalDisplay,
     showFormulas: !!model.showFormulas,
+    channelBindingLabel:
+      model.channelBinding && model.channelBinding.label
+        ? String(model.channelBinding.label)
+        : '',
+    channelBindingMode:
+      model.channelBinding && model.channelBinding.mode
+        ? String(model.channelBinding.mode)
+        : '',
+    availableChannelLabels: availableChannelLabels,
   });
+}
+
+function syncCellPrefixStrip(cell, model) {
+  if (!cell) return;
+  var prefixStrip = getDirectGridCellChild(cell, 'cell-prefix-strip');
+  if (!prefixStrip) {
+    prefixStrip = document.createElement('div');
+    prefixStrip.className = 'cell-prefix-strip';
+    prefixStrip.setAttribute('aria-hidden', 'true');
+    cell.insertBefore(prefixStrip, cell.firstChild || null);
+  }
+  prefixStrip.innerHTML = '';
+  prefixStrip.hidden = true;
+  cell.classList.remove('has-cell-prefix');
+  cell.classList.toggle(
+    'has-channel-binding',
+    !!(model && model.channelBinding && model.channelBinding.label),
+  );
+  cell.style.removeProperty('--cell-prefix-inline-size');
 }
 
 export function applyComputedCellRender(app, input, options) {
@@ -228,6 +266,18 @@ export function applyComputedCellRender(app, input, options) {
     String(model.displayValue == null ? '' : model.displayValue) !== '',
   );
   input.parentElement.classList.toggle('has-attachment', !!model.attachment);
+  input.parentElement.classList.toggle(
+    'has-channel-binding',
+    !!(model.channelBinding && model.channelBinding.label),
+  );
+  input.parentElement.classList.toggle('has-ai-result-mode', !!model.aiResultMode);
+  input.parentElement.classList.toggle(
+    'has-generated-spill-value',
+    !!String(model.generatedBy || '').trim(),
+  );
+  input.parentElement.removeAttribute('data-channel-binding-label');
+  input.parentElement.removeAttribute('data-channel-binding-mode');
+  syncCellPrefixStrip(input.parentElement, model);
   input.parentElement.classList.toggle('has-error', !!model.errorHint);
   if (model.errorHint) {
     input.parentElement.setAttribute('data-error-hint', model.errorHint);
@@ -275,6 +325,7 @@ export function clearComputedCellRenderState(input, app) {
   input.parentElement.classList.remove('empty-mentioned-cell');
   input.parentElement.classList.remove('has-display-value');
   input.parentElement.classList.remove('has-attachment');
+  input.parentElement.classList.remove('has-generated-spill-value');
   input.parentElement.classList.remove('has-error');
   input.parentElement.removeAttribute('data-error-hint');
   input.parentElement.removeAttribute('data-render-signature');

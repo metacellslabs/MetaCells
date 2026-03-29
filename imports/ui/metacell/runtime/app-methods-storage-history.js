@@ -77,6 +77,14 @@ export function installStorageHistoryMethods(SpreadsheetApp) {
     return this.storage.getCellSchedule(this.activeSheetId, cellId);
   };
 
+  SpreadsheetApp.prototype.getCellChannelBinding = function (cellId) {
+    return this.storage.getCellChannelBinding(this.activeSheetId, cellId);
+  };
+
+  SpreadsheetApp.prototype.getCellMeta = function (cellId) {
+    return this.storage.getCellMeta(this.activeSheetId, cellId);
+  };
+
   SpreadsheetApp.prototype.setCellFormat = function (cellId, format) {
     this.storage.setCellFormat(this.activeSheetId, cellId, format);
     this.syncCellFormatControl();
@@ -89,6 +97,16 @@ export function installStorageHistoryMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.setCellSchedule = function (cellId, schedule) {
     this.storage.setCellSchedule(this.activeSheetId, cellId, schedule);
+  };
+
+  SpreadsheetApp.prototype.setCellChannelBinding = function (cellId, binding) {
+    this.storage.setCellChannelBinding(this.activeSheetId, cellId, binding);
+    this.syncChannelBindingControl();
+  };
+
+  SpreadsheetApp.prototype.setCellMeta = function (cellId, meta) {
+    this.storage.setCellMeta(this.activeSheetId, cellId, meta);
+    this.syncChannelBindingControl();
   };
 
   SpreadsheetApp.prototype.getWorkbookAdapter = function () {

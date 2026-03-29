@@ -14,6 +14,7 @@ import '../../api/ai/index.js';
 import '../../api/assistant/index.js';
 import { startChannelPollingWorker } from '../../api/channels/server/index.js';
 import '../../api/files/index.js';
+import '../../api/hub/index.js';
 import '../../api/jobs/index.js';
 import '../../api/schedules/index.js';
 import '../../api/settings/index.js';
@@ -47,10 +48,6 @@ registerJobsRuntimeHooks({
 if (isWebRuntime() || getJobSettingsSync().workerEnabled) {
   startJobsWorker();
 }
-if (isWorkerRuntime()) {
+if (isWorkerRuntime() || isWebRuntime()) {
   startChannelPollingWorker();
-} else {
-  console.log(
-    '[runtime] web mode active; channel polling worker is disabled in this process',
-  );
 }

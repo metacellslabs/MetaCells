@@ -5,6 +5,7 @@ import {
   copySelectedRangeDebugToClipboard as copySelectedRangeDebugToClipboardRuntime,
   copySelectedRangeToClipboard as copySelectedRangeToClipboardRuntime,
   copyTextFallback as copyTextFallbackRuntime,
+  cutSelectedRangeToClipboard as cutSelectedRangeToClipboardRuntime,
   finishFillDrag as finishFillDragRuntime,
   finishSelectionDrag as finishSelectionDragRuntime,
   getSelectedRangeText as getSelectedRangeTextRuntime,
@@ -20,6 +21,10 @@ import {
 export function installClipboardMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.copySelectedRangeToClipboard = function () {
     copySelectedRangeToClipboardRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.cutSelectedRangeToClipboard = function () {
+    cutSelectedRangeToClipboardRuntime(this);
   };
 
   SpreadsheetApp.prototype.copySelectedRangeDebugToClipboard = function () {

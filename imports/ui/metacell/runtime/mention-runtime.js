@@ -90,7 +90,14 @@ export function setupMentionAutocomplete(app) {
       return;
     }
     if (target === app.formulaInput) return;
-    if (target.tagName === 'INPUT') {
+    if (target === app.editorOverlayInput) return;
+    if (
+      app.editorOverlay &&
+      app.editorOverlay.contains(target)
+    ) {
+      return;
+    }
+    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
       hideMentionAutocompleteSoon(app);
       return;
     }
@@ -556,6 +563,9 @@ export function setAvailableChannels(app, channels) {
     : [];
   if (typeof app.syncChannelBindingControl === 'function') {
     app.syncChannelBindingControl();
+  }
+  if (typeof app.renderCurrentSheetFromStorage === 'function') {
+    app.renderCurrentSheetFromStorage();
   }
   if (app.mentionAutocompleteState && app.mentionAutocompleteState.input) {
     updateMentionAutocomplete(app, app.mentionAutocompleteState.input);

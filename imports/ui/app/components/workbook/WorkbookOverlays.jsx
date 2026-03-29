@@ -4,6 +4,7 @@ import {
   subscribeWorkbookEvents,
   subscribeWorkbookSocketStatus,
 } from '../../../../../lib/transport/ws-client.js';
+import { buildFormulaBarRawValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 
 export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const overlayUi =
@@ -17,11 +18,21 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const overlayValue = String(
     (workbookUiState && workbookUiState.formulaValue) || '',
   );
+  const overlayMentionMode =
+    !!(
+      overlayUi &&
+      overlayUi.visible &&
+      (overlayUi.mentionMode === true ||
+        (mentionUi && mentionUi.visible && mentionUi.sourceKind === 'overlay'))
+    );
   const inputRef = useRef(null);
   const dragRef = useRef(null);
   const dragCellIdRef = useRef('');
   const overlayVisibilityRef = useRef(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [baselineValue, setBaselineValue] = useState('');
+  const [draftValue, setDraftValue] = useState('');
+  const [saveReady, setSaveReady] = useState(false);
   const frameStyle =
     overlayUi && overlayUi.visible ? undefined : { display: 'none' };
   const showEmbeddedMention =
@@ -36,13 +47,62 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)`,
         }
       : undefined;
+  const overlayCellId = overlayUi ? String(overlayUi.cellId || '') : '';
 
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
     if (document.activeElement === input) return;
     input.value = overlayValue;
+    setDraftValue(String(overlayValue || ''));
   }, [overlayValue, overlayUi && overlayUi.visible]);
+
+  useEffect(() => {
+    const isVisible = !!(overlayUi && overlayUi.visible);
+    if (!isVisible) {
+      setBaselineValue('');
+      setDraftValue('');
+      setSaveReady(false);
+      return;
+    }
+    const normalized = String(overlayValue || '');
+    setBaselineValue(normalized);
+    setDraftValue(normalized);
+    setSaveReady(false);
+  }, [overlayUi && overlayUi.visible, overlayCellId]);
+
+  useEffect(() => {
+    const isVisible = !!(overlayUi && overlayUi.visible);
+    if (!isVisible) return undefined;
+    let timerId = null;
+    const syncDraftValue = () => {
+      const input = inputRef.current;
+      const nextValue = input ? String(input.value || '') : '';
+      setDraftValue((prev) => (prev === nextValue ? prev : nextValue));
+      timerId = window.setTimeout(syncDraftValue, 120);
+    };
+    syncDraftValue();
+    return () => {
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [overlayUi && overlayUi.visible, overlayCellId]);
+
+  useEffect(() => {
+    if (!(overlayUi && overlayUi.visible)) {
+      setSaveReady(false);
+      return undefined;
+    }
+    if (String(draftValue || '') === String(baselineValue || '')) {
+      setSaveReady(false);
+      return undefined;
+    }
+    const timerId = window.setTimeout(() => {
+      setSaveReady(true);
+    }, 500);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [draftValue, baselineValue, overlayUi && overlayUi.visible]);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -108,10 +168,10 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
 
   return (
     <div
-      className="cell-editor-overlay"
+      className={`cell-editor-overlay${overlayMentionMode ? ' is-mention-mode' : ''}`}
       style={frameStyle}
       aria-hidden={overlayUi && overlayUi.visible ? 'false' : 'true'}
-      data-cell-id={overlayUi ? String(overlayUi.cellId || '') : ''}
+      data-cell-id={overlayCellId}
     >
       <div className="cell-editor-overlay-modal" style={modalStyle}>
         <div
@@ -134,10 +194,16 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
             event.preventDefault();
           }}
         >
+          <div className="cell-editor-overlay-head-main">
+            <div className="cell-editor-overlay-label">
+              {overlayCellId || 'Cell'}
+            </div>
+          </div>
           <div className="cell-editor-overlay-head-actions">
             <button
               type="button"
               className="app-dialog-button app-dialog-button-primary cell-editor-overlay-save"
+              disabled={!saveReady}
               onMouseDown={(event) => {
                 event.preventDefault();
               }}
@@ -163,45 +229,134 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 }
               }}
             >
-              ×
+              Close
             </button>
           </div>
         </div>
-        <textarea
-          ref={inputRef}
-          className="cell-editor-overlay-input app-dialog-input"
-          spellCheck={false}
-          rows={4}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-          }}
-        />
-        {showEmbeddedMention ? (
-          <div className="cell-editor-overlay-mention">
-            <div className="mention-autocomplete mention-autocomplete-embedded">
-              <div className="mention-autocomplete-list">
-                {overlayMentionItems.map((item, index) => (
-                  <button
-                    key={`${item.token || item.label || 'item'}:${index}`}
-                    type="button"
-                    className={`mention-autocomplete-item${
-                      mentionUi.activeIndex === index ? ' active' : ''
-                    }`}
-                    data-index={String(index)}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      if (!appRef || !appRef.current) return;
-                      appRef.current.applyMentionAutocompleteSelection(index);
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+        <div className="cell-editor-overlay-body">
+          <textarea
+            ref={inputRef}
+            id={
+              overlayCellId
+                ? `editor-overlay-input-${String(overlayCellId).toUpperCase()}`
+                : 'editor-overlay-input'
+            }
+            className="cell-editor-overlay-input app-dialog-input"
+            spellCheck={false}
+            rows={4}
+            onKeyDownCapture={(event) => {
+              const app = appRef?.current;
+              if (!app) return;
+              const input = event.currentTarget;
+              const sourceInput =
+                typeof app.getActiveCellInput === 'function'
+                  ? app.getActiveCellInput()
+                  : app.activeInput;
+              if (
+                app.mentionAutocompleteState &&
+                app.handleMentionAutocompleteKeydown &&
+                app.handleMentionAutocompleteKeydown(event.nativeEvent || event, input)
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
+              if (
+                sourceInput &&
+                app.isEditingCell &&
+                app.isEditingCell(sourceInput) &&
+                (event.key === 'ArrowUp' ||
+                  event.key === 'ArrowDown' ||
+                  event.key === 'ArrowLeft' ||
+                  event.key === 'ArrowRight') &&
+                app.handleCellMentionNavigation
+              ) {
+                const mentionResult = app.handleCellMentionNavigation(
+                  sourceInput,
+                  event.key,
+                  {
+                    jump: !!(event.metaKey || event.ctrlKey),
+                    extendRange: !!event.shiftKey,
+                    origin: 'cell',
+                  },
+                );
+                if (mentionResult && mentionResult.status === 'applied') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (appRef?.current?.dismissEditorOverlay) {
+                appRef.current.dismissEditorOverlay();
+              }
+            }}
+            onInput={(event) => {
+              const nextDisplayValue = String(event.currentTarget.value || '');
+              setDraftValue(nextDisplayValue);
+              setSaveReady(false);
+              const app = appRef?.current;
+              if (!app) return;
+              const sourceInput =
+                typeof app.getActiveCellInput === 'function'
+                  ? app.getActiveCellInput()
+                  : app.activeInput;
+              if (!sourceInput || !app.isEditingCell || !app.isEditingCell(sourceInput)) {
+                return;
+              }
+              const nextRaw = buildFormulaBarRawValue(app, nextDisplayValue, {
+                cellId: sourceInput.id,
+                baseRawValue:
+                  typeof app.getEditingSessionDraft === 'function'
+                    ? app.getEditingSessionDraft(sourceInput.id)
+                    : null,
+              });
+              if (typeof app.syncActiveEditorValue === 'function') {
+                app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
+              }
+              if (typeof app.handleCellInputDraft === 'function') {
+                app.handleCellInputDraft(sourceInput, {
+                  origin: 'cell',
+                  mentionInput: event.currentTarget,
+                  rawValue: nextRaw,
+                });
+              }
+            }}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+            }}
+          />
+          {showEmbeddedMention ? (
+            <div className="cell-editor-overlay-mention">
+              <div className="cell-editor-overlay-mention-title">References</div>
+              <div className="mention-autocomplete mention-autocomplete-embedded">
+                <div className="mention-autocomplete-list">
+                  {overlayMentionItems.map((item, index) => (
+                    <button
+                      key={`${item.token || item.label || 'item'}:${index}`}
+                      type="button"
+                      className={`mention-autocomplete-item${
+                        mentionUi.activeIndex === index ? ' active' : ''
+                      }`}
+                      data-index={String(index)}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (!appRef || !appRef.current) return;
+                        appRef.current.applyMentionAutocompleteSelection(index);
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </div>
   );

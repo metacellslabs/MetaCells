@@ -1,8 +1,39 @@
+import { getFormulaBarRawValue } from './formula-bar-display-runtime.js';
+import { getActiveSourceCellId } from './selection-source-runtime.js';
+
 function normalizeChannelLabel(label) {
   return String(label == null ? '' : label)
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
+}
+
+function normalizeChannelId(id) {
+  return String(id == null ? '' : id).trim();
+}
+
+function findAvailableChannel(app, channelId, channelLabel) {
+  var channels = Array.isArray(app && app.availableChannels) ? app.availableChannels : [];
+  var normalizedId = normalizeChannelId(channelId);
+  var normalizedLabel = normalizeChannelLabel(channelLabel);
+  for (var i = 0; i < channels.length; i++) {
+    var channel = channels[i];
+    if (!channel || typeof channel !== 'object') continue;
+    if (normalizedId && String(channel.id || '') === normalizedId) return channel;
+  }
+  for (var j = 0; j < channels.length; j++) {
+    var fallback = channels[j];
+    if (!fallback || typeof fallback !== 'object') continue;
+    if (normalizedLabel && normalizeChannelLabel(fallback.label) === normalizedLabel) {
+      return fallback;
+    }
+  }
+  return null;
+}
+
+function getStoredChannelBinding(app, cellId) {
+  if (!app || typeof app.getCellChannelBinding !== 'function') return null;
+  return app.getCellChannelBinding(cellId) || null;
 }
 
 function stripChannelMentions(text) {
@@ -127,8 +158,12 @@ function stripSpecificChannelMention(text, channelLabel) {
     .trim();
 }
 
-function buildChannelBindingRaw(app, rawValue, channelLabel, mode) {
+function buildChannelBindingRaw(app, rawValue, channelId, channelLabel, mode) {
   var normalizedLabel = normalizeChannelLabel(channelLabel);
+  if (!normalizedLabel) {
+    var matchedChannel = findAvailableChannel(app, channelId, channelLabel);
+    normalizedLabel = normalizeChannelLabel(matchedChannel && matchedChannel.label);
+  }
   var normalizedMode = String(mode || 'table').trim().toLowerCase() || 'table';
   if (!normalizedLabel) return String(rawValue == null ? '' : rawValue);
   if (normalizedMode === 'log') return '/' + normalizedLabel;
@@ -152,96 +187,112 @@ function focusFormulaInputAtEnd(app) {
 }
 
 export function syncChannelBindingControl(app) {
-  if (!app || !app.bindChannelSelect) return;
-  var select = app.bindChannelSelect;
-  var modeSelect = app.bindChannelModeSelect;
+  if (!app) return;
   var channels = Array.isArray(app.availableChannels) ? app.availableChannels : [];
   var disabled =
     !!(app.isReportActive && app.isReportActive()) ||
     !app.hasSingleSelectedCell() ||
     !channels.length;
-  var activeCellId = String(app.activeCellId || '').toUpperCase();
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   var currentRaw = activeCellId ? app.getRawCellValue(activeCellId) : '';
-  var currentLabel = getBoundChannelLabel(app, currentRaw);
-  var currentMode = getChannelBindingMode(app, currentRaw);
-
-  select.innerHTML =
-    "<option value=''>Channel</option>" +
-    channels
-      .map(function (channel) {
-        if (!channel || !channel.label) return '';
-        var label = String(channel.label || '');
-        var value = normalizeChannelLabel(label)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#39;');
-        var text = label
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#39;');
-        return "<option value='" + value + "'>" + text + '</option>';
-      })
-      .filter(Boolean)
-      .join('');
-  select.value = currentLabel || '';
-  select.disabled = disabled;
-  if (modeSelect) {
-    modeSelect.value = currentMode || 'table';
-    modeSelect.disabled = disabled;
+  var storedBinding = activeCellId ? getStoredChannelBinding(app, activeCellId) : null;
+  var matchedChannel = findAvailableChannel(
+    app,
+    storedBinding && storedBinding.id,
+    storedBinding && storedBinding.label,
+  );
+  app.currentChannelBindingUi = {
+    id: String((storedBinding && storedBinding.id) || (matchedChannel && matchedChannel.id) || ''),
+    label:
+      String(
+        (matchedChannel && matchedChannel.label) ||
+          (storedBinding && storedBinding.label) ||
+          '',
+      ).trim() ||
+      getBoundChannelLabel(app, currentRaw),
+    mode:
+      String((storedBinding && storedBinding.mode) || '').trim() ||
+      'incoming',
+    disabled: disabled,
+  };
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState();
   }
 }
 
-export function applyChannelBindingSelection(app, channelLabel, selectedMode) {
-  var activeCellId = String((app && app.activeCellId) || '').toUpperCase();
-  var activeInput = app && app.getActiveCellInput ? app.getActiveCellInput() : null;
+export function applyChannelBindingSelection(app, channelId, selectedMode) {
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   if (!activeCellId) {
     syncChannelBindingControl(app);
     return;
   }
-  var nextChannelLabel = normalizeChannelLabel(channelLabel);
-  if (!nextChannelLabel) {
-    var existingRaw = String(
-      app.formulaInput && app.formulaInput.value != null
-        ? app.formulaInput.value
-        : app.getRawCellValue(activeCellId),
-    );
-    nextChannelLabel = getBoundChannelLabel(app, existingRaw);
+  var nextChannelId = normalizeChannelId(channelId);
+  var currentRaw = getFormulaBarRawValue(app, activeCellId);
+  var storedBinding = getStoredChannelBinding(app, activeCellId);
+  if (!nextChannelId) {
+    nextChannelId = normalizeChannelId(storedBinding && storedBinding.id);
   }
-  if (!nextChannelLabel) {
+  var selectedChannel = findAvailableChannel(
+    app,
+    nextChannelId,
+    storedBinding && storedBinding.label,
+  );
+  var nextChannelLabel = normalizeChannelLabel(
+    selectedChannel && selectedChannel.label
+      ? selectedChannel.label
+      : storedBinding && storedBinding.label
+        ? storedBinding.label
+        : getBoundChannelLabel(app, currentRaw),
+  );
+  if (!nextChannelId && selectedChannel && selectedChannel.id) {
+    nextChannelId = normalizeChannelId(selectedChannel.id);
+  }
+  if (!nextChannelId && !nextChannelLabel) {
     syncChannelBindingControl(app);
     return;
   }
-  var nextMode = String(selectedMode || 'table').trim().toLowerCase() || 'table';
-  var currentRaw = String(
-    app.formulaInput && app.formulaInput.value != null
-      ? app.formulaInput.value
-      : app.getRawCellValue(activeCellId),
-  );
+  var nextMode = String(selectedMode || 'incoming').trim().toLowerCase() || 'incoming';
+  app.setCellChannelBinding(activeCellId, {
+    id: nextChannelId,
+    label: nextChannelLabel,
+    mode: nextMode,
+  });
+  if (nextMode === 'send') {
+    syncChannelBindingControl(app);
+    return;
+  }
   var nextRaw = buildChannelBindingRaw(
     app,
     currentRaw,
+    nextChannelId,
     nextChannelLabel,
-    nextMode,
+    getChannelBindingMode(app, currentRaw),
   );
-  if (nextRaw === currentRaw) {
+  if (currentRaw.charAt(0) === '=' && getBoundChannelLabel(app, currentRaw) !== nextChannelLabel) {
     focusFormulaInputAtEnd(app);
     syncChannelBindingControl(app);
     return;
   }
-  if (!activeInput) {
+  if (nextRaw === currentRaw) {
+    if (typeof app.syncActiveEditorValue === 'function') {
+      app.syncActiveEditorValue(currentRaw, { syncOverlay: false });
+    }
+    focusFormulaInputAtEnd(app);
     syncChannelBindingControl(app);
     return;
   }
-  app.enterFormulaBarEditing(activeInput, {
-    draftRaw: nextRaw,
-    origin: 'formula-bar',
-  });
-  app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
-  app.commitFormulaBarValue();
+  if (typeof app.commitRawCellEdit === 'function') {
+    var trace =
+      typeof app.beginCellUpdateTrace === 'function'
+        ? app.beginCellUpdateTrace(activeCellId, nextRaw)
+        : null;
+    app.commitRawCellEdit(activeCellId, nextRaw, trace, {
+      origin: 'toolbar-channel-binding',
+    });
+  }
+  if (typeof app.syncActiveEditorValue === 'function') {
+    app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
+  }
   focusFormulaInputAtEnd(app);
   syncChannelBindingControl(app);
 }

@@ -87,6 +87,7 @@ function handleCellActionClick(app, input, e) {
 function handleCellActionMenuItemClick(app, input, e) {
   var btn = e.target.closest && e.target.closest('.cell-action-menu-item');
   if (!btn) return;
+  if (!btn.dataset || !btn.dataset.menuAction) return;
   e.preventDefault();
   e.stopPropagation();
   performCellActionMenuItem(app, input, btn.dataset.menuAction);
@@ -106,7 +107,12 @@ export function bindDelegatedCellShellEvents(app) {
 
   app.table.addEventListener('click', function (e) {
     var input = resolveCellInputFromEventTarget(e.target);
-    if (e.target.closest && e.target.closest('.cell-action-menu-item')) {
+    if (
+      e.target.closest &&
+      e.target.closest('.cell-action-menu-item') &&
+      e.target.closest('.cell-action-menu-item').dataset &&
+      e.target.closest('.cell-action-menu-item').dataset.menuAction
+    ) {
       if (!input) return;
       handleCellActionMenuItemClick(app, input, e);
       return;

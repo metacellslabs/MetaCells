@@ -9,19 +9,44 @@ function getVisibleSheetId(app) {
     : String(app.activeSheetId || '');
 }
 
+export function resolveAttachmentFromStoredValues(
+  app,
+  rawValue,
+  computedValue,
+  displayValue,
+) {
+  if (!app || typeof app.parseAttachmentSource !== 'function') return null;
+  var rawAttachment = app.parseAttachmentSource(rawValue);
+  if (rawAttachment) return rawAttachment;
+  if (String(rawValue == null ? '' : rawValue).trim() === '') return null;
+  return (
+    app.parseAttachmentSource(computedValue) ||
+    app.parseAttachmentSource(displayValue)
+  );
+}
+
+export function resolveAttachmentFromCellRecord(app, record) {
+  var source = record && typeof record === 'object' ? record : null;
+  if (!source) return null;
+  return resolveAttachmentFromStoredValues(
+    app,
+    source.source,
+    source.value,
+    source.displayValue,
+  );
+}
+
 export function resolveCellAttachment(app, sheetId, cellId) {
   if (!app || !cellId) return null;
   var targetSheetId = String(sheetId || getVisibleSheetId(app) || '');
   var targetCellId = String(cellId || '').toUpperCase();
   if (!targetSheetId || !targetCellId) return null;
-  return (
-    app.parseAttachmentSource(app.storage.getCellValue(targetSheetId, targetCellId)) ||
-    app.parseAttachmentSource(
-      app.storage.getCellComputedValue(targetSheetId, targetCellId),
-    ) ||
-    app.parseAttachmentSource(
-      app.storage.getCellDisplayValue(targetSheetId, targetCellId),
-    )
+  var rawValue = app.storage.getCellValue(targetSheetId, targetCellId);
+  return resolveAttachmentFromStoredValues(
+    app,
+    rawValue,
+    app.storage.getCellComputedValue(targetSheetId, targetCellId),
+    app.storage.getCellDisplayValue(targetSheetId, targetCellId),
   );
 }
 

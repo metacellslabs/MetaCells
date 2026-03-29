@@ -33,6 +33,11 @@ function logTelegram(event, payload) {
   console.log(`[channels.telegram] ${event}`, payload);
 }
 
+function getTelegramTokenSuffix(token) {
+  const value = String(token || '').trim();
+  return value ? value.slice(-8) : '';
+}
+
 function validateTelegramSettings(settings) {
   const token = String(settings && settings.token ? settings.token : '').trim();
   const chatId = String(
@@ -624,6 +629,11 @@ export async function subscribeTelegramUpdates({
   onState,
 }) {
   const { token, chatId } = validateTelegramSettings(settings);
+  logTelegram('subscribe.starting', {
+    chatId,
+    channelId: String((channel && channel.id) || '').trim(),
+    tokenSuffix: getTelegramTokenSuffix(token),
+  });
   await ensureTelegramPollingMode(token);
 
   const bot = new Telegraf(token, {

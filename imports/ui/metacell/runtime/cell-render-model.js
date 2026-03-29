@@ -171,6 +171,69 @@ export function getAISkeletonVariant(rawValue) {
   return 'default';
 }
 
+export function getAIResultModeToken(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue).trim();
+  if (!raw) return '';
+  if (raw.charAt(0) === '#') return 'table';
+  if (raw.charAt(0) === '>') return 'list';
+  if (raw.charAt(0) === "'") return 'value';
+  return '';
+}
+
+function stripChannelMentions(text) {
+  return String(text == null ? '' : text)
+    .replace(/(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function getVisibleAIFormulaPrompt(app, rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  if (!raw) return '';
+  if (raw.charAt(0) === "'") {
+    return stripChannelMentions(raw.substring(1));
+  }
+  if (
+    raw.charAt(0) === '>' &&
+    app &&
+    app.formulaEngine &&
+    typeof app.formulaEngine.parseListShortcutSpec === 'function'
+  ) {
+    var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
+    var listPrompt = listSpec && listSpec.prompt
+      ? stripChannelMentions(listSpec.prompt)
+      : stripChannelMentions(raw.substring(1));
+    return listPrompt ? '> ' + listPrompt : '>';
+  }
+  if (raw.charAt(0) === '#') {
+    if (
+      app &&
+      app.formulaEngine &&
+      typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function'
+    ) {
+      var channelFeedSpec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
+      if (channelFeedSpec && channelFeedSpec.prompt) {
+        var channelFeedPrompt = stripChannelMentions(channelFeedSpec.prompt);
+        return channelFeedPrompt ? '# ' + channelFeedPrompt : '#';
+      }
+    }
+    if (
+      app &&
+      app.formulaEngine &&
+      typeof app.formulaEngine.parseTablePromptSpec === 'function'
+    ) {
+      var tableSpec = app.formulaEngine.parseTablePromptSpec(raw);
+      if (tableSpec && tableSpec.prompt) {
+        var tablePrompt = stripChannelMentions(tableSpec.prompt);
+        return tablePrompt ? '# ' + tablePrompt : '#';
+      }
+    }
+    var fallbackPrompt = stripChannelMentions(raw.substring(1));
+    return fallbackPrompt ? '# ' + fallbackPrompt : '#';
+  }
+  return '';
+}
+
 export function shouldHighlightEmptyMentionedCell(app, sheetId, cellId, rawValue) {
   if (
     !app ||
@@ -215,8 +278,10 @@ export function resolveRenderableAttachment(
   displayValue,
 ) {
   if (!app || typeof app.parseAttachmentSource !== 'function') return null;
+  var rawAttachment = app.parseAttachmentSource(rawValue);
+  if (rawAttachment) return rawAttachment;
+  if (String(rawValue == null ? '' : rawValue).trim() === '') return null;
   return (
-    app.parseAttachmentSource(rawValue) ||
     app.parseAttachmentSource(computedValue) ||
     app.parseAttachmentSource(displayValue)
   );
@@ -417,6 +482,16 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   if (shouldHideGeneratedAIValue(app, generatedBy, showFormulas, attachment)) {
     displayValue = '';
   }
+  if (
+    !showFormulas &&
+    !attachment &&
+    !errorHint &&
+    isAIFormulaRaw(raw) &&
+    String(displayValue == null ? '' : displayValue).trim() === String(raw || '').trim()
+  ) {
+    var visiblePrompt = getVisibleAIFormulaPrompt(app, raw);
+    if (visiblePrompt) displayValue = visiblePrompt;
+  }
   var showAISkeleton =
     !showFormulas &&
     isFormula &&
@@ -457,6 +532,18 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   );
 
   var formatMeta = getCellFormatMeta(app, targetSheetId, normalizedCellId);
+  var cellMeta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(normalizedCellId)
+      : null;
+  var aiResultMode =
+    cellMeta && cellMeta.ai && cellMeta.ai.resultMode
+      ? String(cellMeta.ai.resultMode || '')
+      : getAIResultModeToken(raw);
+  var channelBinding =
+    app && typeof app.getCellChannelBinding === 'function'
+      ? app.getCellChannelBinding(normalizedCellId)
+      : null;
 
   return {
     sheetId: targetSheetId,
@@ -478,7 +565,9 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     attachment: attachment,
     showAISkeleton: showAISkeleton,
     aiSkeletonVariant: getAISkeletonVariant(raw),
+    aiResultMode: aiResultMode,
     formatMeta: formatMeta,
+    channelBinding: channelBinding,
     highlightEmptyMentioned: shouldHighlightEmptyMentionedCell(
       app,
       targetSheetId,

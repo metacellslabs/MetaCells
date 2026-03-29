@@ -1,4 +1,5 @@
 import { rpc } from '../../../../lib/rpc-client.js';
+import { getVisibleAIFormulaPrompt } from './cell-render-model.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -406,10 +407,36 @@ function serializeDebugEntryData(data) {
   ].join('\t');
 }
 
+function normalizeVisibleDebugDisplay(app, raw, storedDisplay) {
+  var visiblePrompt = getVisibleAIFormulaPrompt(app, raw);
+  return visiblePrompt &&
+    String(storedDisplay || '').trim() === String(raw || '').trim()
+    ? visiblePrompt
+    : String(storedDisplay || '');
+}
+
+function normalizeVisibleDebugOutput(display, computed, output) {
+  var node = output && typeof output === 'object' ? output : null;
+  var rawText = String(node && node.textContent != null ? node.textContent : '');
+  var rawHtml = String(node && node.innerHTML != null ? node.innerHTML : '');
+  var shownOutput = rawText;
+  var shownHtml = rawHtml;
+  var fallback = String(display || computed || '');
+  if (!shownOutput.trim() && fallback) shownOutput = fallback;
+  if (!shownHtml.trim() && fallback) shownHtml = fallback;
+  return {
+    shownOutput: shownOutput,
+    shownHtml: shownHtml,
+  };
+}
+
 function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
   var normalizedCellId = String(cellId || '').toUpperCase();
   var raw = String(app.storage.getCellValue(sheetId, normalizedCellId) || '');
-  var display = String(app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '');
+  var storedDisplay = String(
+    app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '',
+  );
+  var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay);
   var computed = String(app.storage.getCellComputedValue(sheetId, normalizedCellId) || '');
   var state = String(app.storage.getCellState(sheetId, normalizedCellId) || '');
   var errorHint = String(app.storage.getCellError(sheetId, normalizedCellId) || '');
@@ -424,8 +451,9 @@ function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
     mountedInput && mountedInput.parentElement
       ? getRenderedCellOutput(mountedInput)
       : null;
-  var shownOutput = String(output && output.textContent ? output.textContent : '');
-  var shownHtml = String(output && output.innerHTML ? output.innerHTML : '');
+  var visibleOutput = normalizeVisibleDebugOutput(display, computed, output);
+  var shownOutput = visibleOutput.shownOutput;
+  var shownHtml = visibleOutput.shownHtml;
   var outputNodes = mountedInput ? countRenderedCellOutputs(mountedInput) : 0;
   var names = getNamedCellNamesForCell(app, sheetId, normalizedCellId);
   var mentionRefs = getMentionRefsForRaw(app, raw);
@@ -548,13 +576,15 @@ function buildServerDebugEntryData(app, currentSheetId, workbook, sheetId, cellI
   var normalizedCellId = String(cellId || '').toUpperCase();
   var cell = getWorkbookCellRecordForDebug(workbook, sheetId, normalizedCellId) || {};
   var raw = String(cell.source || '');
-  var display = String(cell.displayValue || '');
+  var storedDisplay = String(cell.displayValue || '');
   var computed = String(cell.value || '');
   var state = String(cell.state || '');
   var errorHint = String(cell.error || '');
   var generatedBy = String(cell.generatedBy || '');
   var mentionRefs = getMentionRefsForRaw(app, raw);
   var attachmentMeta = getAttachmentMetaForDebug(app, raw);
+  var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay);
+  var shownOutput = String(display || computed || '');
   return {
     address: formatDebugAddress(currentSheetId, sheetId, normalizedCellId),
     name: '',
@@ -565,9 +595,9 @@ function buildServerDebugEntryData(app, currentSheetId, workbook, sheetId, cellI
     displayValue: display,
     value: display || computed,
     computedValue: computed,
-    shownOutput: '',
-    shownHtml: '',
-    outputNodes: 0,
+    shownOutput: shownOutput,
+    shownHtml: shownOutput,
+    outputNodes: shownOutput ? 1 : 0,
     mentionRefs: mentionRefs,
     runtimeRevision: String((syncState && syncState.runtimeRevision) || ''),
     serverPushEnabled: false,

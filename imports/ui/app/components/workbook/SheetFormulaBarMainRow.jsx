@@ -5,6 +5,20 @@ import {
   getWorkbookToolbarLayoutZone,
   isWorkbookToolbarControlVisible,
 } from './workbookToolbarVisibility.js';
+import { useEffect, useRef } from 'react';
+
+const TOOLBAR_MENU_OPEN_EVENT = 'metacells:toolbar-menu-open';
+
+function announceToolbarMenuOpen(source) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent(TOOLBAR_MENU_OPEN_EVENT, {
+      detail: { source: String(source || '') },
+    }),
+  );
+}
 
 export function SheetFormulaBarMainRow({
   workbookName,
@@ -22,6 +36,9 @@ export function SheetFormulaBarMainRow({
   onToggleDisplayModePicker,
   onApplyDisplayMode,
 }) {
+  const namedCellJumpRef = useRef(null);
+  const aiModePickerRef = useRef(null);
+  const displayModePickerRef = useRef(null);
   const ui =
     workbookUiState && typeof workbookUiState === 'object'
       ? workbookUiState
@@ -70,6 +87,77 @@ export function SheetFormulaBarMainRow({
   const showEditorZone = isVisible('formulaInput');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
   const showActionsZone = isVisible('updateAi') || isVisible('help');
+
+  useEffect(() => {
+    const handleToolbarMenuOpen = (event) => {
+      const source =
+        event && event.detail && event.detail.source
+          ? String(event.detail.source)
+          : '';
+      if (namedCellJumpUi.pickerOpen && source !== 'namedCellJump') {
+        onToggleNamedCellJumpPicker();
+      }
+      if (aiModeUi.pickerOpen && source !== 'aiMode') {
+        onToggleAIModePicker();
+      }
+      if (displayModeUi.pickerOpen && source !== 'displayMode') {
+        onToggleDisplayModePicker();
+      }
+    };
+    window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
+    return () =>
+      window.removeEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
+  }, [
+    aiModeUi.pickerOpen,
+    displayModeUi.pickerOpen,
+    namedCellJumpUi.pickerOpen,
+    onToggleAIModePicker,
+    onToggleDisplayModePicker,
+    onToggleNamedCellJumpPicker,
+  ]);
+
+  useEffect(() => {
+    if (
+      !namedCellJumpUi.pickerOpen &&
+      !aiModeUi.pickerOpen &&
+      !displayModeUi.pickerOpen
+    ) {
+      return undefined;
+    }
+    const handlePointerDown = (event) => {
+      const target = event.target;
+      if (
+        namedCellJumpUi.pickerOpen &&
+        namedCellJumpRef.current &&
+        !namedCellJumpRef.current.contains(target)
+      ) {
+        onToggleNamedCellJumpPicker();
+      }
+      if (
+        aiModeUi.pickerOpen &&
+        aiModePickerRef.current &&
+        !aiModePickerRef.current.contains(target)
+      ) {
+        onToggleAIModePicker();
+      }
+      if (
+        displayModeUi.pickerOpen &&
+        displayModePickerRef.current &&
+        !displayModePickerRef.current.contains(target)
+      ) {
+        onToggleDisplayModePicker();
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [
+    aiModeUi.pickerOpen,
+    displayModeUi.pickerOpen,
+    namedCellJumpUi.pickerOpen,
+    onToggleAIModePicker,
+    onToggleDisplayModePicker,
+    onToggleNamedCellJumpPicker,
+  ]);
 
   return (
     <div className="formula-bar-row formula-bar-row-main">
@@ -126,7 +214,7 @@ export function SheetFormulaBarMainRow({
                   placeholder="A1 or @name"
                   defaultValue={String(ui.activeInputId || '')}
                 />
-                <div className="named-cell-jump-picker">
+                <div className="named-cell-jump-picker" ref={namedCellJumpRef}>
                   <button
                     id="named-cell-jump"
                     type="button"
@@ -136,7 +224,12 @@ export function SheetFormulaBarMainRow({
                     aria-haspopup="menu"
                     aria-expanded={namedCellJumpUi.pickerOpen ? 'true' : 'false'}
                     disabled={namedCellJumpUi.disabled === true}
-                    onClick={onToggleNamedCellJumpPicker}
+                    onClick={() => {
+                      if (!namedCellJumpUi.pickerOpen) {
+                        announceToolbarMenuOpen('namedCellJump');
+                      }
+                      onToggleNamedCellJumpPicker();
+                    }}
                   >
                     <LucideIcon size={14}>
                       <path d="M6 9l6 6 6-6" />
@@ -203,12 +296,6 @@ export function SheetFormulaBarMainRow({
                 defaultValue={String(ui.formulaValue || '')}
               />
             </div>
-            <input
-              id="attach-file-input"
-              type="file"
-              data-testid="attach-file-input"
-              hidden
-            />
             {isVisible('calcProgress') ? (
               <span
                 id="calc-progress"
@@ -247,6 +334,12 @@ export function SheetFormulaBarMainRow({
           </div>
         </div>
       ) : null}
+      <input
+        id="attach-file-input"
+        type="file"
+        data-testid="attach-file-input"
+        hidden
+      />
       {showModesZone || showActionsZone ? (
         <div className={getZoneClassName('actions')}>
           {showModesZone ? (
@@ -255,7 +348,7 @@ export function SheetFormulaBarMainRow({
                 className="formula-icon-select"
                 style={{ display: isVisible('aiMode') ? undefined : 'none' }}
               >
-                <div className="ai-mode-picker">
+                <div className="ai-mode-picker" ref={aiModePickerRef}>
                   <button
                     id="ai-mode"
                     type="button"
@@ -265,7 +358,12 @@ export function SheetFormulaBarMainRow({
                     aria-haspopup="menu"
                     aria-expanded={aiModeUi.pickerOpen ? 'true' : 'false'}
                     data-ai-mode-current={String(aiModeUi.mode || 'manual')}
-                    onClick={onToggleAIModePicker}
+                    onClick={() => {
+                      if (!aiModeUi.pickerOpen) {
+                        announceToolbarMenuOpen('aiMode');
+                      }
+                      onToggleAIModePicker();
+                    }}
                   >
                     <span className="toolbar-mode-icon" aria-hidden="true">
                       {aiModeUi.mode === 'auto' ? (
@@ -323,7 +421,7 @@ export function SheetFormulaBarMainRow({
                 className="formula-icon-select"
                 style={{ display: isVisible('displayMode') ? undefined : 'none' }}
               >
-                <div className="display-mode-picker">
+                <div className="display-mode-picker" ref={displayModePickerRef}>
                   <button
                     id="display-mode"
                     type="button"
@@ -333,7 +431,12 @@ export function SheetFormulaBarMainRow({
                     aria-haspopup="menu"
                     aria-expanded={displayModeUi.pickerOpen ? 'true' : 'false'}
                     data-display-mode-current={displayMode}
-                    onClick={onToggleDisplayModePicker}
+                    onClick={() => {
+                      if (!displayModeUi.pickerOpen) {
+                        announceToolbarMenuOpen('displayMode');
+                      }
+                      onToggleDisplayModePicker();
+                    }}
                   >
                     <span className="toolbar-mode-icon" aria-hidden="true">
                       {displayMode === 'formulas' ? (

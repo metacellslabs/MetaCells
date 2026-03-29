@@ -1,4 +1,5 @@
 import { rpc } from '../../../../lib/rpc-client.js';
+import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import {
   createCellUpdateTrace,
   shouldProfileCellUpdatesClient,
@@ -16,6 +17,9 @@ export function installCellUpdateMethods(SpreadsheetApp) {
     var currentFormulaValue = String(
       this.formulaInput.value == null ? '' : this.formulaInput.value,
     );
+    currentFormulaValue = buildFormulaBarRawValue(this, currentFormulaValue, {
+      cellId: this.activeInput.id,
+    });
     var storedRawValue = String(this.getRawCellValue(this.activeInput.id) || '');
     return currentFormulaValue !== storedRawValue;
   };

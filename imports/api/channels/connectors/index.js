@@ -34,35 +34,6 @@ const ALL_MODULES = {
   './TWITTER.js': { default: _TWITTER },
 };
 
-function formatConnectorCapabilities(connector) {
-  const capabilities =
-    connector && typeof connector === 'object' && connector.capabilities
-      ? connector.capabilities
-      : {};
-  const flags = [
-    capabilities.test !== false ? 'test' : '',
-    capabilities.send ? 'send' : '',
-    capabilities.receive ? 'receive' : '',
-    capabilities.subscribe ? 'subscribe' : '',
-    capabilities.poll ? 'poll' : '',
-    capabilities.normalizeEvent ? 'normalize-event' : '',
-    capabilities.search ? 'search' : '',
-    capabilities.attachments ? 'attachments' : '',
-    capabilities.oauth ? 'oauth' : '',
-  ].filter(Boolean);
-  const actions = Array.isArray(capabilities.actions)
-    ? capabilities.actions.filter(Boolean)
-    : [];
-  const entities = Array.isArray(capabilities.entities)
-    ? capabilities.entities.filter(Boolean)
-    : [];
-  return {
-    flags,
-    actions,
-    entities,
-  };
-}
-
 function shouldIgnoreConnectorFile(key) {
   return /(?:^|\/)(?:index|definition)\.js$/i.test(String(key || ''));
 }
@@ -136,30 +107,27 @@ export function getRegisteredChannelConnectorById(connectorId) {
 }
 
 export function buildChannelHelpSection() {
+  const connectorItems = CONNECTORS.map((connector) => {
+    const examples = Array.isArray(connector.mentioningFormulas)
+      ? connector.mentioningFormulas.slice(0, 2)
+      : [];
+    const exampleText = examples.length
+      ? ` Examples: ${examples.map((item) => `\`${item}\``).join(', ')}`
+      : '';
+    return `\`${connector.name}\` - ${String(
+      connector.description || 'Channel connector',
+    )}${exampleText}`;
+  });
+
   return {
     title: 'Channels',
-    items: CONNECTORS.flatMap((connector) => {
-      const lines = [];
-      lines.push(
-        `\`${connector.name}\` uses package \`${connector.packageName || 'custom'}\``,
-      );
-      const capabilitySummary = formatConnectorCapabilities(connector);
-      if (capabilitySummary.flags.length) {
-        lines.push(
-          `Capabilities: ${capabilitySummary.flags.join(', ')}`,
-        );
-      }
-      if (capabilitySummary.actions.length) {
-        lines.push(`Actions: ${capabilitySummary.actions.join(', ')}`);
-      }
-      if (capabilitySummary.entities.length) {
-        lines.push(`Entities: ${capabilitySummary.entities.join(', ')}`);
-      }
-      connector.help.forEach((item) => lines.push(item));
-      connector.mentioningFormulas.forEach((item) =>
-        lines.push(`Example: \`${item}\``),
-      );
-      return lines;
-    }),
+    items: [
+      'Add and configure channels in `Settings -> Communication Channels`.',
+      '`Connect to channel` in the toolbar binds the active cell to a configured channel in `Incoming` or `Send` mode.',
+      '`Incoming` is for prompts that read channel events. Use forms like `\' /label prompt`, `> /label prompt`, or `# /label prompt` depending on the selected `Prompt mode`.',
+      '`Send` is for outbound delivery. Some connectors support direct send commands like `/label:send:...` or `/label ...`.',
+      '`# /label prompt`, `#7 /label prompt`, `#30 /label prompt` process one event per row for today, last 7 days, or last 30 days.',
+      'If a send command references workbook file cells, connectors with attachment support send the real files, not just the filenames.',
+    ].concat(connectorItems),
   };
 }

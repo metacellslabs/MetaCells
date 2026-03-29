@@ -142,6 +142,20 @@ export function bindCellFocusProxyEvents(app, input) {
       app.copySelectedRangeToClipboard();
       return;
     }
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'v' || e.key === 'V')) {
+      e.preventDefault();
+      if (typeof app.pasteFromClipboard === 'function') {
+        app.pasteFromClipboard();
+      }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'x' || e.key === 'X')) {
+      e.preventDefault();
+      if (typeof app.cutSelectedRangeToClipboard === 'function') {
+        app.cutSelectedRangeToClipboard();
+      }
+      return;
+    }
     if (
       !app.isEditingCell(targetInput) &&
       (e.metaKey || e.ctrlKey) &&

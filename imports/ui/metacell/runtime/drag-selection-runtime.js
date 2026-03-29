@@ -3,6 +3,7 @@ import {
   setSelectionFillRangeState,
 } from './selection-range-facade.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
+import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 
 function getActiveCellId(app) {
   return typeof app.getSelectionActiveCellId === 'function'
@@ -287,17 +288,29 @@ export function finishSelectionDrag(app) {
 export function syncMentionPreviewToUi(app, mentionInput) {
   if (!mentionInput) return;
   var activeCellId = String(getActiveCellId(app) || '');
-  if (app.syncCrossTabMentionSourceValue(mentionInput.value)) {
+  var mentionRaw = String(mentionInput.value || '');
+  if (mentionInput === app.editorOverlayInput && activeCellId) {
+    var baseRaw =
+      typeof app.getEditingSessionDraft === 'function'
+        ? app.getEditingSessionDraft(activeCellId)
+        : null;
+    mentionRaw = buildFormulaBarRawValue(app, mentionRaw, {
+      cellId: activeCellId,
+      baseRawValue:
+        baseRaw != null ? String(baseRaw) : String(app.getRawCellValue(activeCellId) || ''),
+    });
+  }
+  if (app.syncCrossTabMentionSourceValue(mentionRaw)) {
     if (mentionInput !== app.formulaInput)
-      app.syncActiveEditorValue(mentionInput.value, { syncOverlay: false });
+      app.syncActiveEditorValue(mentionRaw, { syncOverlay: false });
     return;
   }
   if (mentionInput === app.formulaInput) {
     if (!activeCellId) return;
-    app.syncActiveEditorValue(mentionInput.value, { syncOverlay: false });
+    app.syncActiveEditorValue(mentionRaw, { syncOverlay: false });
     applyActiveSourceCellEdit(app, {
       cellId: activeCellId,
-      rawValue: mentionInput.value,
+      rawValue: mentionRaw,
     });
     return;
   }
@@ -307,10 +320,10 @@ export function syncMentionPreviewToUi(app, mentionInput) {
     mentionInput.id &&
     String(mentionInput.id || '').toUpperCase() === activeCellId
   ) {
-    app.syncActiveEditorValue(mentionInput.value, { syncOverlay: false });
+    app.syncActiveEditorValue(mentionRaw, { syncOverlay: false });
   }
   if (mentionInput === app.editorOverlayInput && activeCellId) {
-    app.syncActiveEditorValue(mentionInput.value);
+    app.syncActiveEditorValue(mentionRaw);
   }
 }
 

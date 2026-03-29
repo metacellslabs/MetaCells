@@ -1,3 +1,9 @@
+import {
+  buildFormulaBarRawValue,
+  getFormulaBarDisplayValue,
+  getFormulaBarRawValue,
+} from './formula-bar-display-runtime.js';
+
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
     ? String(app.getVisibleSheetId() || '')
@@ -21,7 +27,10 @@ export function commitFormulaBarValue(app, options) {
     return;
   }
 
-  var raw = String(app.formulaInput ? app.formulaInput.value : '');
+  var raw = buildFormulaBarRawValue(
+    app,
+    String(app.formulaInput ? app.formulaInput.value : ''),
+  );
   app.commitFormulaBarEditing(activeInput, {
     rawValue: raw,
     origin: 'formula-bar',
@@ -43,15 +52,12 @@ export function bindFormulaBarEvents(app) {
     var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
     var crossSheetPickContext = app.getCrossSheetPickContext();
     if (!activeInput) return;
-    var raw = e.target.value;
-    var selectionStart =
-      typeof app.formulaInput.selectionStart === 'number'
-        ? app.formulaInput.selectionStart
-        : raw.length;
-    var selectionEnd =
-      typeof app.formulaInput.selectionEnd === 'number'
-        ? app.formulaInput.selectionEnd
-        : raw.length;
+    var displayValue = e.target.value;
+    var currentRaw = getFormulaBarRawValue(app, activeInput.id);
+    var raw = buildFormulaBarRawValue(app, displayValue, {
+      cellId: activeInput.id,
+      baseRawValue: currentRaw,
+    });
     if (!crossSheetPickContext) {
       if (!app.isEditingCell(activeInput)) {
         app.enterFormulaBarEditing(activeInput, {
@@ -75,27 +81,12 @@ export function bindFormulaBarEvents(app) {
     if (typeof app.syncEditorOverlay === 'function') {
       app.syncEditorOverlay();
     }
-    if (String(app.formulaInput.value || '') !== raw) {
-      app.formulaInput.value = raw;
-      if (typeof app.setEditorSelectionRange === 'function') {
-        app.setEditorSelectionRange(selectionStart, selectionEnd, app.formulaInput);
-      } else if (typeof app.formulaInput.setSelectionRange === 'function') {
-        app.formulaInput.setSelectionRange(selectionStart, selectionEnd);
-      }
-      if (app.formulaMentionPreview) {
-        app.formulaMentionPreview = null;
-      }
-      app.syncCellDraft(activeInput, raw, {
-        origin: 'formula-bar',
-        syncFormula: false,
-      });
-      app.updateEditingSessionDraft(raw, {
-        origin: 'formula-bar',
-        publish: false,
-      });
-      if (typeof app.syncEditorOverlay === 'function') {
-        app.syncEditorOverlay();
-      }
+    var normalizedDisplay = getFormulaBarDisplayValue(app, raw, activeInput.id);
+    if (
+      String(app.formulaInput.value || '') !== normalizedDisplay &&
+      app.formulaMentionPreview
+    ) {
+      app.formulaMentionPreview = null;
     }
   });
 

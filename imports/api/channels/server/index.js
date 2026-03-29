@@ -24,6 +24,8 @@ import { publishServerEvent } from '../../../../server/ws-events.js';
 
 const activeChannelPolls = new Set();
 const activeChannelSubscriptions = new Map();
+const activeChannelSubscriptionKeys = new Map();
+const activeChannelSubscriptionStarts = new Map();
 let channelPollingWorkerStarted = false;
 
 function logChannelRuntime(event, payload) {
@@ -206,6 +208,15 @@ function findConfiguredChannelByLabel(channels, label) {
         normalizeChannelLabel(item.label) === target,
     ) || null
   );
+}
+
+function getNormalizedTelegramToken(settings) {
+  return String(settings && settings.token ? settings.token : '').trim();
+}
+
+function getTelegramTokenSuffix(settings) {
+  const token = getNormalizedTelegramToken(settings);
+  return token ? token.slice(-8) : '';
 }
 
 async function saveChannelRuntimeState(channelId, updates) {
@@ -544,9 +555,17 @@ async function pollEnabledChannels() {
 
 async function stopChannelSubscription(channelId) {
   const key = String(channelId || '').trim();
+  if (activeChannelSubscriptionStarts.has(key)) {
+    try {
+      await activeChannelSubscriptionStarts.get(key);
+    } catch (_error) {
+      // Ignore failed in-flight startup and continue cleanup of any settled state.
+    }
+  }
   if (!key || !activeChannelSubscriptions.has(key)) return;
   const cleanup = activeChannelSubscriptions.get(key);
   activeChannelSubscriptions.delete(key);
+  activeChannelSubscriptionKeys.delete(key);
   try {
     if (typeof cleanup === 'function') {
       await cleanup();
@@ -559,6 +578,32 @@ async function stopChannelSubscription(channelId) {
       message: error && error.message ? error.message : String(error),
     });
   }
+}
+
+function getChannelSubscriptionKey(connector, settings, channel) {
+  const connectorId = String(
+    (connector && connector.id) || (channel && channel.connectorId) || '',
+  ).trim();
+  if (connectorId === 'telegram') {
+    const token = String(settings && settings.token ? settings.token : '').trim();
+    if (token) return `telegram:${token}`;
+  }
+  const channelId = String((channel && channel.id) || '').trim();
+  return channelId ? `channel:${channelId}` : '';
+}
+
+function getSafeSubscriptionDebugMeta(connector, settings, channel, subscriptionKey) {
+  const connectorId = String(
+    (connector && connector.id) || (channel && channel.connectorId) || '',
+  ).trim();
+  const token = String(settings && settings.token ? settings.token : '').trim();
+  return {
+    channelId: String((channel && channel.id) || '').trim(),
+    label: String((channel && channel.label) || '').trim(),
+    connectorId,
+    subscriptionKey: String(subscriptionKey || ''),
+    tokenSuffix: token ? token.slice(-8) : '',
+  };
 }
 
 async function ensureChannelSubscription(channel) {
@@ -578,9 +623,35 @@ async function ensureChannelSubscription(channel) {
     return;
   }
   if (activeChannelSubscriptions.has(channelId)) return;
+  if (activeChannelSubscriptionStarts.has(channelId)) {
+    await activeChannelSubscriptionStarts.get(channelId);
+    return;
+  }
 
   const settings = normalizeChannelSettings(connector, channel.settings);
-  try {
+  const subscriptionKey = getChannelSubscriptionKey(connector, settings, channel);
+  if (subscriptionKey) {
+    const subscribedIds = Array.from(activeChannelSubscriptionKeys.keys());
+    for (let i = 0; i < subscribedIds.length; i += 1) {
+      const subscribedChannelId = subscribedIds[i];
+      if (subscribedChannelId === channelId) continue;
+      if (activeChannelSubscriptionKeys.get(subscribedChannelId) !== subscriptionKey) {
+        continue;
+      }
+      await stopChannelSubscription(subscribedChannelId);
+    }
+  }
+  const startPromise = (async () => {
+    try {
+    logChannelRuntime(
+      'subscribe.starting',
+      getSafeSubscriptionDebugMeta(
+        connector,
+        settings,
+        channel,
+        subscriptionKey,
+      ),
+    );
     const cleanup = await handler.subscribe({
       channel,
       settings,
@@ -618,6 +689,9 @@ async function ensureChannelSubscription(channel) {
       },
     });
     activeChannelSubscriptions.set(channelId, cleanup || true);
+    if (subscriptionKey) {
+      activeChannelSubscriptionKeys.set(channelId, subscriptionKey);
+    }
     logChannelRuntime('subscribe.started', {
       channelId,
       label: String((channel && channel.label) || ''),
@@ -635,6 +709,13 @@ async function ensureChannelSubscription(channel) {
     publishChannelEvent('channels.subscription.failed', channel, {
       message: error && error.message ? error.message : String(error),
     });
+  }
+  })();
+  activeChannelSubscriptionStarts.set(channelId, startPromise);
+  try {
+    await startPromise;
+  } finally {
+    activeChannelSubscriptionStarts.delete(channelId);
   }
 }
 
@@ -785,6 +866,38 @@ registerAIQueueSheetRuntimeHooks({
         updatedAt: new Date(),
       };
 
+      if (connector.id === 'telegram') {
+        logChannelRuntime('settings.upsert.telegram', {
+          channelId: normalizedChannel.id,
+          label: normalizedChannel.label,
+          tokenSuffix: getTelegramTokenSuffix(normalizedChannel.settings),
+          chatId: String(
+            normalizedChannel.settings && normalizedChannel.settings.chatId
+              ? normalizedChannel.settings.chatId
+              : '',
+          ).trim(),
+        });
+      }
+
+      if (connector.id === 'telegram') {
+        const nextToken = getNormalizedTelegramToken(normalizedChannel.settings);
+        if (nextToken) {
+          const duplicateChannel = nextChannels.find(
+            (item) =>
+              item &&
+              item.id !== normalizedChannel.id &&
+              String(item.connectorId || '') === 'telegram' &&
+              getNormalizedTelegramToken(item.settings) === nextToken,
+          );
+          if (duplicateChannel) {
+            throw new AppError(
+              'channel-duplicate-telegram-token',
+              `Telegram bot token is already used by channel "${String(duplicateChannel.label || duplicateChannel.id || 'telegram')}"`,
+            );
+          }
+        }
+      }
+
       const index = nextChannels.findIndex(
         (item) => item && item.id === normalizedChannel.id,
       );
@@ -801,6 +914,7 @@ registerAIQueueSheetRuntimeHooks({
           },
         },
       );
+      await reconcileChannelSubscriptions();
     },
 
     async 'channels.pollNow'() {
@@ -983,6 +1097,18 @@ registerAIQueueSheetRuntimeHooks({
       });
     },
 
+    async 'channels.sendById'(channelId, payload) {
+      check(channelId, String);
+      check(
+        payload,
+        Match.Where(
+          (value) =>
+            !!value && typeof value === 'object' && !Array.isArray(value),
+        ),
+      );
+      return Meteor.callAsync('channels.send', channelId, payload);
+    },
+
     async 'channels.search'(channelId, query, options) {
       check(channelId, String);
       check(query, Match.Maybe(String));
@@ -1077,5 +1203,12 @@ registerAIQueueSheetRuntimeHooks({
         total: 0,
         items: [],
       };
+    },
+
+    async 'channels.searchById'(channelId, query, options) {
+      check(channelId, String);
+      check(query, Match.Maybe(String));
+      check(options, Match.Maybe(Object));
+      return Meteor.callAsync('channels.search', channelId, query, options);
     },
   });
