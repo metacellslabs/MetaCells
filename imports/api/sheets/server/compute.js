@@ -884,7 +884,7 @@ export async function computeSheetSnapshot({
             persistWorkbook,
             reloadWorkbookData,
             channelPayloads,
-            forceRefreshAI,
+            forceRefreshAI: false,
             manualTriggerAI: false,
             changedSignals: asyncChangedSignals,
             explicitTargetCellMap: null,
@@ -910,7 +910,7 @@ export async function computeSheetSnapshot({
             sourceCellId,
             {},
             {
-              forceRefreshAI,
+              forceRefreshAI: false,
               channelPayloads,
               dependencyCollector: sourceDependencyCollector,
               runtimeMeta: sourceRuntimeMeta,
@@ -997,9 +997,8 @@ export async function computeSheetSnapshot({
           }
         }
       }
-      const asyncTargetCellMap = forceRefreshAI
-        ? null
-        : explicitTargetCellMap ||
+      const asyncTargetCellMap =
+          explicitTargetCellMap ||
           buildTargetCellMap(rawStorage.snapshot(), asyncChangedSignals);
       for (let i = 0; i < orderedSheetIds.length; i += 1) {
         const sheetId = orderedSheetIds[i];
@@ -1048,7 +1047,7 @@ export async function computeSheetSnapshot({
               cellId,
               storageService.getCellValue(sheetId, cellId),
               storedDependencySignature,
-              forceRefreshAI,
+              false,
             )
           ) {
             asyncComputedValues[sheetId][cellId] =
@@ -1069,7 +1068,7 @@ export async function computeSheetSnapshot({
               cellId,
               {},
               {
-                forceRefreshAI,
+                forceRefreshAI: false,
                 channelPayloads,
                 dependencyCollector,
                 runtimeMeta,
