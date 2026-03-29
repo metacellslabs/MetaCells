@@ -15,7 +15,6 @@ import {
   setResolvedAttachmentCell,
 } from './attachment-cell-facade.js';
 import {
-  clearAttachmentToPlaceholder,
   startAttachmentSelectionFromSource,
 } from './attachment-selection-facade.js';
 import { ensureAttachFileInputBinding } from './attachment-picker-facade.js';
@@ -586,32 +585,28 @@ export function setupAttachmentUploadControls(app) {
       app.setActiveInput(input);
       if (removeButton) {
         var visibleSheetId = getVisibleSheetId(app);
-        clearAttachmentToPlaceholder(app, {
-          sheetId: visibleSheetId,
-          cellId: String(input.id || '').toUpperCase(),
-          withHistory: true,
-          clearComputed: true,
-          renderMode: 'sheet',
-        });
-        syncActiveAttachmentValue(
-          app,
-          input.id,
-          app.storage.getCellValue(
-            visibleSheetId,
-            String(input.id || '').toUpperCase(),
-          ),
-        );
-        revealAttachmentCell(
-          app,
-          visibleSheetId,
-          String(input.id || '').toUpperCase(),
-        );
-        forceRenderAttachmentCell(
-          app,
-          visibleSheetId,
-          String(input.id || '').toUpperCase(),
-        );
+        var removeCellId = String(input.id || '').toUpperCase();
+        // Clear cell to empty string via applyRawCellUpdate so that
+        // recomputeFromRawEdit properly invalidates downstream dependents.
+        // Using clearAttachmentToPlaceholder sets pending:true, which causes
+        // recomputeFromRawEdit to skip dependents and leaves them with stale
+        // data or stuck skeleton loaders.
+        if (typeof app.captureHistorySnapshot === 'function') {
+          app.captureHistorySnapshot('attachment:' + visibleSheetId + ':' + removeCellId);
+        }
+        if (typeof app.applyRawCellUpdate === 'function') {
+          app.applyRawCellUpdate(visibleSheetId, removeCellId, '');
+        }
+        if (app.computedValuesBySheet && app.computedValuesBySheet[visibleSheetId]) {
+          delete app.computedValuesBySheet[visibleSheetId][removeCellId];
+        }
+        syncActiveAttachmentValue(app, input.id, '');
+        revealAttachmentCell(app, visibleSheetId, removeCellId);
+        forceRenderAttachmentCell(app, visibleSheetId, removeCellId);
         refreshAttachmentUi(app, visibleSheetId);
+        if (typeof app.renderCurrentSheetFromStorage === 'function') {
+          app.renderCurrentSheetFromStorage();
+        }
         return;
       }
       var visibleSheetId = getVisibleSheetId(app);
