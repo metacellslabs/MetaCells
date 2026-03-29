@@ -45,7 +45,4 @@ export function renderReportLiveValues(app, forceRender) {
   if (isReportLiveContentEmpty(app.reportLive)) {
     app.reportLive.innerHTML = getEmptyReportStateHtml();
   }
-  if (typeof app.publishUiState === 'function') {
-    app.publishUiState();
-  }
 }

@@ -224,9 +224,7 @@ async function createWorkbookPublishPreviewImage(app) {
 function isWorkbookHostReady() {
   if (typeof document === 'undefined') return false;
   return !!(
-    document.querySelector('.table-wrap table') &&
-    document.querySelector('#formula-input') &&
-    document.querySelector('#cell-name-input')
+    document.querySelector('.table-wrap table')
   );
 }
 
@@ -626,7 +624,6 @@ export function SheetPage({
   }, [
     isLoading,
     sheetId,
-    initialTabId,
     publishedMode,
     sheet,
     onAppReady,
