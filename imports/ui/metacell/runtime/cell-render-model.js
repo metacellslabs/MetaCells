@@ -314,7 +314,9 @@ export function isChannelSendCommandRaw(rawValue) {
 }
 
 export function isAISpillSourceRaw(rawValue) {
-  return /\b(?:listAI|tableAI)\s*\(/i.test(String(rawValue || ''));
+  return /\b(?:listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
+    String(rawValue || ''),
+  );
 }
 
 export function isAIFormulaRaw(rawValue) {

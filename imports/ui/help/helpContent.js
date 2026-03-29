@@ -42,6 +42,8 @@ export const HELP_SECTIONS = [
     items: [
       '`recalc(condition, cellRef)` forces a target cell to run again when a condition becomes true. Example: `=B1>5 && recalc(B1>5, @target)`',
       '`update(cellRef, newValue)` changes another cell from a formula, useful for workflows and chained actions',
+      '`VECSEARCH(region, value)` returns the closest semantic match from a region using the search service embeddings',
+      '`VECLOOKUPS(region, value, columnToReturn, [numberOfResults])` ranks rows by semantic similarity and spills the selected return column',
     ],
   },
   buildFormulaHelpSection(),
@@ -76,6 +78,8 @@ export const HELP_SECTIONS = [
       "Title: Region mention\nFormula: `'Summarise @C1:B10`\nValue: `passes the full region values into the AI prompt and returns one summary for that block`",
       'Title: Workflow update\nFormula: `=update(@target, "#new prompt;4;6")`\nValue: `rewrites the target cell so the new table prompt runs on next compute`',
       'Title: Conditional recalc\nFormula: `=B1>5 && recalc(B1>5, @target)`\nValue: `reruns the target formula only after B1 becomes greater than 5`',
+      'Title: Semantic search\nFormula: `=VECSEARCH(B10:B17, "best friends")`\nValue: `returns the closest semantic match from the region using E5 embeddings`',
+      'Title: Semantic ranked spill\nFormula: `=VECLOOKUPS(B10:C17, "enterprise security", 2, 3)`\nValue: `returns the best row match in the formula cell and spills the next 2 values from column 2 below`',
       "Title: Hidden AI context\nFormula: `'Write with @@brief and @idea`\nValue: `uses the brief as hidden AI context and the idea in the visible prompt`",
       "Title: Raw source mention\nFormula: `'Audit _@A1`\nValue: `sends the raw source from A1, including its formula or shortcut, to the AI`",
       'Title: Basic report input\nFormula: `Input:@case`\nValue: `renders an editable report input bound to the @case cell`',

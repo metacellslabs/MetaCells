@@ -12,7 +12,7 @@
     "start": "node server.js",
     "start:server": "npm run check && node server.js",
     "start:client": "node node_modules/vite/bin/vite.js",
-    "start:worker": "cross-env METACELLS_ROLE=worker node server.js",
+    "start:worker": "node scripts/start-worker.mjs",
     "build": "node node_modules/vite/bin/vite.js build",
     "check": "node scripts/run-checks.mjs",
     "preview": "node server.js",

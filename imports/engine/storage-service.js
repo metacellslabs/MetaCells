@@ -187,6 +187,25 @@ export class StorageService {
     };
   }
 
+  getCacheValue(key) {
+    if (typeof this.storage.getCacheValue === 'function') {
+      return this.storage.getCacheValue(key);
+    }
+    return undefined;
+  }
+
+  setCacheValue(key, value) {
+    if (typeof this.storage.setCacheValue === 'function') {
+      this.storage.setCacheValue(key, value);
+    }
+  }
+
+  removeCacheValue(key) {
+    if (typeof this.storage.removeCacheValue === 'function') {
+      this.storage.removeCacheValue(key);
+    }
+  }
+
   setCellValue(sheetId, cellId, value, meta) {
     this.storage.setCellSource(sheetId, cellId, value, meta);
   }

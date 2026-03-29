@@ -29,6 +29,8 @@ import _SUMIF from './SUMIF.js';
 import _TODAY from './TODAY.js';
 import _TRIM from './TRIM.js';
 import _UPPER from './UPPER.js';
+import _VECLOOKUPS from './VECLOOKUPS.js';
+import _VECSEARCH from './VECSEARCH.js';
 import _VLOOKUP from './VLOOKUP.js';
 import _XLOOKUP from './XLOOKUP.js';
 
@@ -61,6 +63,8 @@ const ALL_MODULES = {
   './TODAY.js': { default: _TODAY },
   './TRIM.js': { default: _TRIM },
   './UPPER.js': { default: _UPPER },
+  './VECLOOKUPS.js': { default: _VECLOOKUPS },
+  './VECSEARCH.js': { default: _VECSEARCH },
   './VLOOKUP.js': { default: _VLOOKUP },
   './XLOOKUP.js': { default: _XLOOKUP },
 };

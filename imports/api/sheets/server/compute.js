@@ -3,6 +3,10 @@ import { AIService } from '../../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../../engine/storage-service.js';
 import { GRID_COLS, GRID_ROWS } from '../../../engine/constants.js';
 import {
+  ensureCachedSearchEmbeddings,
+  isVectorEmbeddingMissingError,
+} from '../../search/index.js';
+import {
   WorkbookStorageAdapter,
   createEmptyWorkbook,
 } from '../../../engine/workbook-storage-adapter.js';
@@ -85,6 +89,265 @@ function buildChangedCellKeySet(changedSignals) {
     result[makeCellGraphKey(signal.sheetId, signal.cellId)] = true;
   }
   return result;
+}
+
+function applyFormulaSpillRuntimeMeta(
+  formulaEngine,
+  storageService,
+  sheetId,
+  cellId,
+  runtimeMeta,
+) {
+  const meta =
+    runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : null;
+  if (!meta || !Object.prototype.hasOwnProperty.call(meta, 'spillMatrix')) {
+    return;
+  }
+  storageService.clearGeneratedCellsBySource(sheetId, cellId);
+  const matrix = Array.isArray(meta.spillMatrix) ? meta.spillMatrix : [];
+  if (!matrix.length) return;
+  formulaEngine.spillMatrixToSheet(sheetId, cellId, matrix, {
+    preserveSourceCell: true,
+  });
+}
+
+function isVectorFormulaRaw(rawValue) {
+  const raw = String(rawValue || '');
+  return raw.charAt(0) === '=' &&
+    /(^|[^A-Za-z0-9_])(VECSEARCH|VECLOOKUPS)\s*\(/i.test(raw.substring(1));
+}
+
+function firstScalar(value) {
+  if (Array.isArray(value)) {
+    if (!value.length) return '';
+    return Array.isArray(value[0]) ? value[0][0] || '' : value[0] || '';
+  }
+  return value;
+}
+
+function splitTopLevelFormulaArgs(text) {
+  const source = String(text || '');
+  const parts = [];
+  let current = '';
+  let depth = 0;
+  let quote = '';
+
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source.charAt(i);
+    const prev = i > 0 ? source.charAt(i - 1) : '';
+    if (quote) {
+      current += ch;
+      if (ch === quote && prev !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  if (current.trim() || source.endsWith(',')) {
+    parts.push(current.trim());
+  }
+  return parts;
+}
+
+function buildVectorFormulaExecutionContext(
+  formulaEngine,
+  storageService,
+  sheetId,
+  cellId,
+  stack,
+  options,
+) {
+  const contextOptions = Object.assign({}, options || {});
+  delete contextOptions.dependencyCollector;
+  delete contextOptions.runtimeMeta;
+  return formulaEngine.createContext(
+    sheetId,
+    cellId,
+    stack || {},
+    contextOptions,
+    {
+      emptyMentionAsZero: false,
+    },
+  );
+}
+
+function evaluateVectorFormulaArgument(
+  formulaEngine,
+  context,
+  sourceCellId,
+  expression,
+) {
+  const processed = formulaEngine.preprocessFormula(String(expression || ''), sourceCellId);
+  const fn = Function(
+    'context',
+    'with (context) { return (' + processed + '); }',
+  );
+  return fn(context);
+}
+
+async function ensureVectorFormulaEmbeddings(
+  formulaEngine,
+  storageService,
+  sheetId,
+  cellId,
+  options,
+) {
+  const raw = String(storageService.getCellValue(sheetId, cellId) || '');
+  if (!isVectorFormulaRaw(raw)) return;
+
+  const match = /^=\s*(VECSEARCH|VECLOOKUPS)\s*\(([\s\S]*)\)\s*$/i.exec(raw);
+  if (!match) return;
+
+  const functionName = String(match[1] || '').toUpperCase();
+  const args = splitTopLevelFormulaArgs(match[2] || '');
+  if (args.length < 2) return;
+
+  const context = buildVectorFormulaExecutionContext(
+    formulaEngine,
+    storageService,
+    sheetId,
+    cellId,
+    {},
+    options,
+  );
+  const regionValue = evaluateVectorFormulaArgument(
+    formulaEngine,
+    context,
+    cellId,
+    args[0],
+  );
+  const queryValue = evaluateVectorFormulaArgument(
+    formulaEngine,
+    context,
+    cellId,
+    args[1],
+  );
+
+  const regionMatrix = Array.isArray(regionValue)
+    ? Array.isArray(regionValue[0])
+      ? regionValue
+      : [regionValue]
+    : [];
+  const passageValues = [];
+  for (let rowIndex = 0; rowIndex < regionMatrix.length; rowIndex += 1) {
+    const row = Array.isArray(regionMatrix[rowIndex])
+      ? regionMatrix[rowIndex]
+      : [regionMatrix[rowIndex]];
+    for (let colIndex = 0; colIndex < row.length; colIndex += 1) {
+      const value = String(row[colIndex] == null ? '' : row[colIndex]).trim();
+      if (value) passageValues.push(value);
+    }
+  }
+
+  if (!passageValues.length) {
+    const dependencyCollector =
+      options && options.dependencyCollector && typeof options.dependencyCollector.snapshot === 'function'
+        ? options.dependencyCollector
+        : null;
+    const dependencySnapshot = dependencyCollector ? dependencyCollector.snapshot() : null;
+    const dependentCells =
+      dependencySnapshot && Array.isArray(dependencySnapshot.cells)
+        ? dependencySnapshot.cells
+        : [];
+    for (let i = 0; i < dependentCells.length; i += 1) {
+      const entry = dependentCells[i] || {};
+      const depSheetId = String(entry.sheetId || '').trim();
+      const depCellId = String(entry.cellId || '').toUpperCase();
+      if (!depSheetId || !depCellId) continue;
+      const value = String(
+        storageService.getCellComputedValue(depSheetId, depCellId) ||
+          storageService.getCellDisplayValue(depSheetId, depCellId) ||
+          storageService.getCellValue(depSheetId, depCellId) ||
+          '',
+      ).trim();
+      if (value) passageValues.push(value);
+    }
+  }
+  const query = String(firstScalar(queryValue) == null ? '' : firstScalar(queryValue)).trim();
+
+  if (query) {
+    await ensureCachedSearchEmbeddings(storageService, [query], 'query');
+  }
+  if (passageValues.length) {
+    await ensureCachedSearchEmbeddings(storageService, passageValues, 'passage');
+  }
+
+  if (functionName === 'VECLOOKUPS') {
+    const returnColumnExpression = args[2];
+    if (returnColumnExpression) {
+      evaluateVectorFormulaArgument(
+        formulaEngine,
+        context,
+        cellId,
+        returnColumnExpression,
+      );
+    }
+  }
+}
+
+async function evaluateCellWithSearchEmbeddings(
+  formulaEngine,
+  storageService,
+  sheetId,
+  cellId,
+  stack,
+  options,
+) {
+  try {
+    return formulaEngine.evaluateCell(sheetId, cellId, stack || {}, options);
+  } catch (error) {
+    if (!isVectorEmbeddingMissingError(error)) throw error;
+    await ensureVectorFormulaEmbeddings(
+      formulaEngine,
+      storageService,
+      sheetId,
+      cellId,
+      options,
+    );
+    return formulaEngine.evaluateCell(sheetId, cellId, stack || {}, options);
+  }
+}
+
+async function ensureChangedRawCellEmbeddings(storageService, changedSignals) {
+  const signals = Array.isArray(changedSignals) ? changedSignals : [];
+  const rawValues = [];
+  for (let i = 0; i < signals.length; i += 1) {
+    const signal = signals[i] || {};
+    if (signal.kind !== 'cell') continue;
+    const raw = String(
+      storageService.getCellValue(signal.sheetId, signal.cellId) || '',
+    ).trim();
+    if (!raw || /^[='>#]/.test(raw)) continue;
+    rawValues.push(raw);
+  }
+  if (!rawValues.length) return;
+  try {
+    await ensureCachedSearchEmbeddings(storageService, rawValues, 'passage');
+  } catch (error) {
+    console.warn('[search] changed-cell embedding warm failed', {
+      message: error && error.message ? error.message : String(error),
+    });
+  }
 }
 
 function buildReverseDependencyIndexes(byCell) {
@@ -418,14 +681,14 @@ export function invalidateWorkbookDependencies(workbookData, changedSignals) {
         rawValue.charAt(0) === '>' ||
         rawValue.charAt(0) === '#' ||
         (rawValue.charAt(0) === '=' &&
-          /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update)\s*\(/i.test(
+          /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(
             rawValue.substring(1),
           ));
       const clearsGeneratedResults =
         rawValue.charAt(0) === '>' ||
         rawValue.charAt(0) === '#' ||
         (rawValue.charAt(0) === '=' &&
-          /(^|[^A-Za-z0-9_])(listAI|tableAI)\s*\(/i.test(
+          /(^|[^A-Za-z0-9_])(listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
             rawValue.substring(1),
           ));
 
@@ -772,6 +1035,7 @@ export async function computeSheetSnapshot({
   );
   const rawStorage = new MemoryWorkbookStorage(invalidatedWorkbook);
   const storageService = new StorageService(rawStorage);
+  await ensureChangedRawCellEmbeddings(storageService, changedSignals);
   const tabs = storageService.readTabs();
   const sheetTabIds = tabs
     .filter((tab) => tab && tab.type === 'sheet')
@@ -905,7 +1169,9 @@ export async function computeSheetSnapshot({
         const sourceDependencyCollector = createDependencyCollector();
         const sourceRuntimeMeta = {};
         try {
-          const computedValue = formulaEngine.evaluateCell(
+          const computedValue = await evaluateCellWithSearchEmbeddings(
+            formulaEngine,
+            storageService,
             sourceSheetId,
             sourceCellId,
             {},
@@ -921,6 +1187,13 @@ export async function computeSheetSnapshot({
             storageService,
             sourceDependencies,
             channelPayloads,
+          );
+          applyFormulaSpillRuntimeMeta(
+            formulaEngine,
+            storageService,
+            sourceSheetId,
+            sourceCellId,
+            sourceRuntimeMeta,
           );
           asyncComputedValues[sourceSheetId][sourceCellId] = computedValue;
           asyncDependenciesBySheet[sourceSheetId][sourceCellId] =
@@ -1063,7 +1336,9 @@ export async function computeSheetSnapshot({
           const dependencyCollector = createDependencyCollector();
           const runtimeMeta = {};
           try {
-            const computedValue = formulaEngine.evaluateCell(
+            const computedValue = await evaluateCellWithSearchEmbeddings(
+              formulaEngine,
+              storageService,
               sheetId,
               cellId,
               {},
@@ -1081,6 +1356,13 @@ export async function computeSheetSnapshot({
               storageService,
               asyncDependenciesBySheet[sheetId][cellId],
               channelPayloads,
+            );
+            applyFormulaSpillRuntimeMeta(
+              formulaEngine,
+              storageService,
+              sheetId,
+              cellId,
+              runtimeMeta,
             );
             storageService.setComputedCellValue(
               sheetId,
@@ -1196,7 +1478,7 @@ export async function computeSheetSnapshot({
     ? null
     : explicitTargetCellMap || buildTargetCellMap(workbookData, changedSignals);
 
-  const evaluateWorkbook = () => {
+  const evaluateWorkbook = async () => {
     for (
       let sheetIndex = 0;
       sheetIndex < orderedSheetIds.length;
@@ -1252,7 +1534,9 @@ export async function computeSheetSnapshot({
         const dependencyCollector = createDependencyCollector();
         const runtimeMeta = {};
         try {
-          const computedValue = formulaEngine.evaluateCell(
+          const computedValue = await evaluateCellWithSearchEmbeddings(
+            formulaEngine,
+            storageService,
             sheetId,
             cellId,
             {},
@@ -1273,6 +1557,13 @@ export async function computeSheetSnapshot({
             storageService,
             sheetDependencies[cellId],
             channelPayloads,
+          );
+          applyFormulaSpillRuntimeMeta(
+            formulaEngine,
+            storageService,
+            sheetId,
+            cellId,
+            runtimeMeta,
           );
           storageService.setComputedCellValue(
             sheetId,
@@ -1340,8 +1631,11 @@ export async function computeSheetSnapshot({
     }
   };
 
-  if (manualTriggerAI) aiService.withManualTrigger(evaluateWorkbook);
-  else evaluateWorkbook();
+  if (manualTriggerAI) {
+    await aiService.withManualTrigger(evaluateWorkbook);
+  } else {
+    await evaluateWorkbook();
+  }
 
   if (Object.keys(valuesBySheet).length) {
     Object.keys(dependenciesBySheet).forEach((sheetId) => {

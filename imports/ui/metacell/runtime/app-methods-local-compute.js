@@ -78,6 +78,20 @@ export function installLocalComputeMethods(SpreadsheetApp) {
         { forceRefreshAI: false, runtimeMeta: runtimeMeta },
       );
       var nextValue = String(value == null ? '' : value);
+      if (Object.prototype.hasOwnProperty.call(runtimeMeta, 'spillMatrix')) {
+        app.storage.clearGeneratedCellsBySource(parsed.sheetId, parsed.cellId);
+        if (
+          Array.isArray(runtimeMeta.spillMatrix) &&
+          runtimeMeta.spillMatrix.length
+        ) {
+          app.formulaEngine.spillMatrixToSheet(
+            parsed.sheetId,
+            parsed.cellId,
+            runtimeMeta.spillMatrix,
+            { preserveSourceCell: true },
+          );
+        }
+      }
       var nextState = nextValue === '...' ? 'pending' : 'resolved';
       if (nextState === 'pending') {
         applyPendingRuntimeState(app, {
