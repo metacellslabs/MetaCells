@@ -4,6 +4,7 @@ import {
   WorkbookDebugConsole,
   WorkbookEditorOverlay,
   WorkbookFullscreenOverlay,
+  WorkbookFormulaAutocomplete,
   WorkbookLiveIndicators,
   WorkbookMentionAutocomplete,
   WorkbookSelectionOverlay,
@@ -38,6 +39,10 @@ export function SheetWorkbookViewport({
         <table></table>
       </div>
       <WorkbookMentionAutocomplete
+        workbookUiState={workbookUiState}
+        appRef={appRef}
+      />
+      <WorkbookFormulaAutocomplete
         workbookUiState={workbookUiState}
         appRef={appRef}
       />

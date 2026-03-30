@@ -1479,3 +1479,62 @@ export function WorkbookMentionAutocomplete({ workbookUiState, appRef }) {
     </div>
   );
 }
+
+export function WorkbookFormulaAutocomplete({ workbookUiState, appRef }) {
+  const ui =
+    workbookUiState && workbookUiState.formulaAutocompleteUi
+      ? workbookUiState.formulaAutocompleteUi
+      : null;
+  const mentionUi =
+    workbookUiState && workbookUiState.mentionAutocompleteUi
+      ? workbookUiState.mentionAutocompleteUi
+      : null;
+  if (mentionUi && mentionUi.visible && ui && ui.visible) return null;
+  const style = ui
+    ? {
+        display: ui.visible ? 'block' : 'none',
+        left: `${Number(ui.left || 0)}px`,
+        top: `${Number(ui.top || 0)}px`,
+        minWidth: `${Number(ui.minWidth || 0)}px`,
+      }
+    : { display: 'none' };
+  const items = ui && Array.isArray(ui.items) ? ui.items : [];
+
+  return (
+    <div
+      className={`formula-autocomplete${
+        ui && ui.sourceKind === 'formula-bar' ? ' is-formula-bar' : ''
+      }`}
+      style={style}
+    >
+      <div className="formula-autocomplete-list">
+        {items.map((item, index) => (
+          <button
+            key={`${item.name || item.signature || 'formula'}:${index}`}
+            type="button"
+            className={`formula-autocomplete-item${
+              ui && ui.activeIndex === index ? ' active' : ''
+            }`}
+            data-index={String(index)}
+            onMouseDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!appRef || !appRef.current) return;
+              appRef.current.applyFormulaAutocompleteSelection(index);
+            }}
+          >
+            <span className="formula-autocomplete-item-name">
+              {item.name}
+            </span>
+            <span className="formula-autocomplete-item-signature">
+              {item.signatureSuffix || item.signature}
+            </span>
+            <span className="formula-autocomplete-item-summary">
+              {item.summary}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

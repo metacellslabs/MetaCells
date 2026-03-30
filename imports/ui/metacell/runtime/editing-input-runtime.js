@@ -68,6 +68,16 @@ export function bindCellInputEditingEvents(app, input) {
       return;
     }
     if (
+      typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+      app.handleFormulaAutocompleteKeydown(e, input)
+    ) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (
       (e.key === 'ArrowUp' ||
         e.key === 'ArrowDown' ||
         e.key === 'ArrowLeft' ||
@@ -121,6 +131,9 @@ export function bindCellInputEditingEvents(app, input) {
   input.addEventListener('input', function () {
     if (!app.isEditingCell(input)) return;
     app.handleCellInputDraft(input, { origin: 'cell' });
+    if (typeof app.updateFormulaAutocomplete === 'function') {
+      app.updateFormulaAutocomplete(input);
+    }
   });
 
   input.addEventListener('blur', function () {
@@ -134,6 +147,9 @@ export function bindCellInputEditingEvents(app, input) {
       return;
     }
     app.hideMentionAutocompleteSoon();
+    if (typeof app.hideFormulaAutocompleteSoon === 'function') {
+      app.hideFormulaAutocompleteSoon();
+    }
   });
 
   input.addEventListener('paste', function (e) {
@@ -245,6 +261,9 @@ export function bindOverlayEditingInputEvents(app) {
       });
       app.syncAIDraftLock();
       app.hideMentionAutocompleteSoon();
+      if (typeof app.hideFormulaAutocompleteSoon === 'function') {
+        app.hideFormulaAutocompleteSoon();
+      }
     }, 150);
   });
 
@@ -289,6 +308,16 @@ export function bindOverlayEditingInputEvents(app) {
       return;
     }
     if (app.handleMentionAutocompleteKeydown(e, overlayInput)) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (
+      typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+      app.handleFormulaAutocompleteKeydown(e, overlayInput)
+    ) {
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') {
         e.stopImmediatePropagation();
@@ -350,6 +379,9 @@ export function bindOverlayEditingInputEvents(app) {
       mentionInput: overlayInput,
       rawValue: overlayRaw,
     });
+    if (typeof app.updateFormulaAutocomplete === 'function') {
+      app.updateFormulaAutocomplete(overlayInput);
+    }
   });
 
   overlayInput.addEventListener('paste', function (e) {

@@ -20,6 +20,7 @@ export function setupSpreadsheetAppBehavior(app) {
   app.bindHeaderSelectionEvents();
   app.bindFormulaBarEvents();
   app.setupMentionAutocomplete();
+  app.setupFormulaAutocomplete();
   app.setupContextMenu();
   app.setupAttachmentLinkPreview();
   setupCellPrefixMenus(app);

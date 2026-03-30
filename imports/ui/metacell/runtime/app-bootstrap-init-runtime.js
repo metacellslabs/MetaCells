@@ -90,6 +90,8 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.headerSelectionDrag = null;
   app.mentionAutocomplete = null;
   app.mentionAutocompleteState = null;
+  app.formulaAutocompleteState = null;
+  app.formulaAutocompleteUiState = null;
   app.crossTabMentionContext = null;
   app.suppressBlurCommitOnce = false;
   app.suppressFormulaBarBlurCommitOnce = false;

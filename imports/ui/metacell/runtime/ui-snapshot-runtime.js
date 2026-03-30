@@ -125,6 +125,11 @@ export function collectAppUiStateSnapshot(app) {
       typeof app.mentionAutocompleteUiState === 'object'
         ? app.mentionAutocompleteUiState
         : null,
+    formulaAutocompleteUi:
+      app.formulaAutocompleteUiState &&
+      typeof app.formulaAutocompleteUiState === 'object'
+        ? app.formulaAutocompleteUiState
+        : null,
     fullscreenUi: {
       active: !!(app.fullscreenCellId && app.fullscreenOverlay),
       cellId: String(app.fullscreenCellId || ''),

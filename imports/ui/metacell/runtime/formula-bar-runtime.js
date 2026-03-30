@@ -78,6 +78,9 @@ export function bindFormulaBarEvents(app) {
     app.syncAIDraftLock();
     app.syncAIModeUI({ publish: false });
     app.updateMentionAutocomplete(app.formulaInput);
+    if (typeof app.updateFormulaAutocomplete === 'function') {
+      app.updateFormulaAutocomplete(app.formulaInput);
+    }
     if (typeof app.syncEditorOverlay === 'function') {
       app.syncEditorOverlay();
     }
@@ -94,6 +97,16 @@ export function bindFormulaBarEvents(app) {
     var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
     if (!activeInput) return;
     if (app.handleMentionAutocompleteKeydown(e, app.formulaInput)) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (
+      typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+      app.handleFormulaAutocompleteKeydown(e, app.formulaInput)
+    ) {
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') {
         e.stopImmediatePropagation();
@@ -145,5 +158,8 @@ export function bindFormulaBarEvents(app) {
     app.syncAIDraftLock();
     app.syncAIModeUI({ publish: false });
     app.hideMentionAutocompleteSoon();
+    if (typeof app.hideFormulaAutocompleteSoon === 'function') {
+      app.hideFormulaAutocompleteSoon();
+    }
   });
 }
