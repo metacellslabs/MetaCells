@@ -35,7 +35,15 @@ function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch) {
         : null;
     if (!patch) return;
     if (patch.clear === true) {
-      requiresSnapshotFallback = true;
+      if (
+        app.storage &&
+        typeof app.storage.applyServerCellPatch === 'function' &&
+        app.storage.applyServerCellPatch(visibleSheetId, normalizedCellId, patch)
+      ) {
+        didApply = true;
+      } else {
+        requiresSnapshotFallback = true;
+      }
       return;
     }
 

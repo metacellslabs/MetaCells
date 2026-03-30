@@ -547,7 +547,11 @@ function inferComputedCellState(rawValue, computedValue) {
 
   if (!raw) return 'resolved';
   if (attachment && (attachment.pending === true || attachment.converting === true)) {
-    return 'pending';
+    // Only treat as genuinely pending if the attachment has actual file data to process.
+    // Empty stubs with pending:true but no name/content/artifact are dead placeholders.
+    if (attachment.name || attachment.content || attachment.contentArtifactId || attachment.binaryArtifactId) {
+      return 'pending';
+    }
   }
   if (value === '#REF!' || value === '#ERROR' || value === '#SELECT_FILE')
     return 'error';
@@ -792,6 +796,7 @@ export async function computeSheetSnapshot({
     computedValues,
     computedErrors,
     computedProcessedEventIds,
+    persistOptions,
   ) => {
     if (typeof persistWorkbook !== 'function') return;
     if (computedValues && typeof computedValues === 'object') {
@@ -840,7 +845,7 @@ export async function computeSheetSnapshot({
       });
     }
     try {
-      await persistWorkbook(rawStorage.snapshot());
+      await persistWorkbook(rawStorage.snapshot(), persistOptions);
     } catch (error) {
       if (isConflictError(error)) {
         return;
@@ -849,332 +854,15 @@ export async function computeSheetSnapshot({
     }
   };
 
+  // onInvalidate is intentionally a no-op. The main loop below
+  // (while hasPendingRequests → waitForPendingRequests → evaluateWorkbook)
+  // re-evaluates all cells after each AI response batch completes, picking up
+  // cached results and triggering dependent cells. Recursive computeSheetSnapshot
+  // calls from onInvalidate caused race conditions: concurrent reloads from DB
+  // overwrote each other and re-invalidated cells that were already resolved.
   const aiService = new AIService(
     storageService,
-    async (queueMeta) => {
-      const sourceSheetId =
-        queueMeta && queueMeta.sourceCellId
-          ? String(queueMeta.activeSheetId || activeSheetId || '')
-          : '';
-      const sourceCellId =
-        queueMeta && queueMeta.sourceCellId
-          ? String(queueMeta.sourceCellId || '').toUpperCase()
-          : '';
-      const asyncChangedSignals =
-        queueMeta && queueMeta.sourceCellId
-          ? [
-              {
-                kind: 'cell',
-                sheetId: sourceSheetId,
-                cellId: sourceCellId,
-              },
-            ]
-          : [];
-      if (
-        sourceSheetId &&
-        sourceCellId &&
-        typeof reloadWorkbookData === 'function'
-      ) {
-        const latestWorkbook = await reloadWorkbookData();
-        if (latestWorkbook) {
-          await computeSheetSnapshot({
-            sheetDocumentId,
-            workbookData: latestWorkbook,
-            activeSheetId: sourceSheetId || activeSheetId,
-            persistWorkbook,
-            reloadWorkbookData,
-            channelPayloads,
-            forceRefreshAI: false,
-            manualTriggerAI: false,
-            changedSignals: asyncChangedSignals,
-            explicitTargetCellMap: null,
-          });
-          return;
-        }
-      }
-
-      const asyncComputedValues = {};
-      const asyncComputedErrors = {};
-      const asyncProcessedEventIds = {};
-      const asyncDependenciesBySheet = {};
-      if (sourceSheetId && sourceCellId) {
-        asyncComputedValues[sourceSheetId] = {};
-        asyncComputedErrors[sourceSheetId] = {};
-        asyncProcessedEventIds[sourceSheetId] = {};
-        asyncDependenciesBySheet[sourceSheetId] = {};
-        const sourceDependencyCollector = createDependencyCollector();
-        const sourceRuntimeMeta = {};
-        try {
-          const computedValue = formulaEngine.evaluateCell(
-            sourceSheetId,
-            sourceCellId,
-            {},
-            {
-              forceRefreshAI: false,
-              channelPayloads,
-              dependencyCollector: sourceDependencyCollector,
-              runtimeMeta: sourceRuntimeMeta,
-            },
-          );
-          const sourceDependencies = sourceDependencyCollector.snapshot();
-          const dependencySignature = buildDependencySignature(
-            storageService,
-            sourceDependencies,
-            channelPayloads,
-          );
-          asyncComputedValues[sourceSheetId][sourceCellId] = computedValue;
-          asyncDependenciesBySheet[sourceSheetId][sourceCellId] =
-            sourceDependencies;
-          storageService.setComputedCellValue(
-            sourceSheetId,
-            sourceCellId,
-            computedValue,
-            inferComputedCellState(
-              storageService.getCellValue(sourceSheetId, sourceCellId),
-              computedValue,
-            ),
-            '',
-            {
-              dependencySignature,
-              ...(Object.prototype.hasOwnProperty.call(
-                sourceRuntimeMeta,
-                'displayValue',
-              )
-                ? {
-                    displayValue: String(
-                      sourceRuntimeMeta.displayValue == null
-                        ? ''
-                        : sourceRuntimeMeta.displayValue,
-                    ),
-                  }
-                : {}),
-            },
-          );
-          asyncProcessedEventIds[sourceSheetId][sourceCellId] =
-            buildProcessedChannelEventIds(sourceDependencies, channelPayloads);
-          storageService.setCellRuntimeState(sourceSheetId, sourceCellId, {
-            lastProcessedChannelEventIds:
-              asyncProcessedEventIds[sourceSheetId][sourceCellId],
-          });
-        } catch (error) {
-          const failure = classifyComputeFailure(
-            error,
-            storageService.getCellValue(sourceSheetId, sourceCellId),
-          );
-          const sourceDependencies = sourceDependencyCollector.snapshot();
-          const dependencySignature = buildDependencySignature(
-            storageService,
-            sourceDependencies,
-            channelPayloads,
-          );
-          asyncComputedValues[sourceSheetId][sourceCellId] = failure.value;
-          asyncComputedErrors[sourceSheetId][sourceCellId] = failure.error;
-          asyncDependenciesBySheet[sourceSheetId][sourceCellId] =
-            sourceDependencies;
-          storageService.setComputedCellValue(
-            sourceSheetId,
-            sourceCellId,
-            failure.value,
-            failure.state || 'error',
-            failure.error,
-            { dependencySignature },
-          );
-          asyncProcessedEventIds[sourceSheetId][sourceCellId] =
-            buildProcessedChannelEventIds(sourceDependencies, channelPayloads);
-          storageService.setCellRuntimeState(sourceSheetId, sourceCellId, {
-            lastProcessedChannelEventIds:
-              asyncProcessedEventIds[sourceSheetId][sourceCellId],
-          });
-        }
-        if (typeof persistWorkbook === 'function') {
-          try {
-            await persistWorkbook(rawStorage.snapshot());
-          } catch (error) {
-            if (isConflictError(error)) {
-              return;
-            }
-            throw error;
-          }
-        }
-      }
-      const asyncTargetCellMap =
-          explicitTargetCellMap ||
-          buildTargetCellMap(rawStorage.snapshot(), asyncChangedSignals);
-      for (let i = 0; i < orderedSheetIds.length; i += 1) {
-        const sheetId = orderedSheetIds[i];
-        const evaluationPlan =
-          typeof formulaEngine.buildEvaluationPlan === 'function'
-            ? formulaEngine.buildEvaluationPlan(sheetId)
-            : formulaEngine.cellIds;
-        const targetCells =
-          asyncTargetCellMap && asyncTargetCellMap[sheetId]
-            ? asyncTargetCellMap[sheetId]
-            : null;
-        asyncComputedValues[sheetId] = asyncComputedValues[sheetId] || {};
-        asyncComputedErrors[sheetId] = asyncComputedErrors[sheetId] || {};
-        asyncProcessedEventIds[sheetId] = asyncProcessedEventIds[sheetId] || {};
-        asyncDependenciesBySheet[sheetId] =
-          asyncDependenciesBySheet[sheetId] || {};
-        for (
-          let cellIndex = 0;
-          cellIndex < evaluationPlan.length;
-          cellIndex += 1
-        ) {
-          const cellId = evaluationPlan[cellIndex];
-          if (asyncTargetCellMap && !targetCells?.[cellId]) {
-            continue;
-          }
-          if (sheetId === sourceSheetId && cellId === sourceCellId) {
-            continue;
-          }
-          const storedDependencies = storageService.getCellDependencies(
-            sheetId,
-            cellId,
-          );
-          const storedDependencySignature = buildDependencySignature(
-            storageService,
-            storedDependencies,
-            channelPayloads,
-          );
-          const mustReevaluateAsyncTarget = !!(
-            asyncTargetCellMap && targetCells?.[cellId]
-          );
-          if (
-            !mustReevaluateAsyncTarget &&
-            canReuseComputedCell(
-              storageService,
-              sheetId,
-              cellId,
-              storageService.getCellValue(sheetId, cellId),
-              storedDependencySignature,
-              false,
-            )
-          ) {
-            asyncComputedValues[sheetId][cellId] =
-              storageService.getCellComputedValue(sheetId, cellId);
-            asyncDependenciesBySheet[sheetId][cellId] = storedDependencies;
-            asyncProcessedEventIds[sheetId][cellId] =
-              buildProcessedChannelEventIds(
-                storedDependencies,
-                channelPayloads,
-              );
-            continue;
-          }
-          const dependencyCollector = createDependencyCollector();
-          const runtimeMeta = {};
-          try {
-            const computedValue = formulaEngine.evaluateCell(
-              sheetId,
-              cellId,
-              {},
-              {
-                forceRefreshAI: false,
-                channelPayloads,
-                dependencyCollector,
-                runtimeMeta,
-              },
-            );
-            asyncDependenciesBySheet[sheetId][cellId] =
-              dependencyCollector.snapshot();
-            asyncComputedValues[sheetId][cellId] = computedValue;
-            const dependencySignature = buildDependencySignature(
-              storageService,
-              asyncDependenciesBySheet[sheetId][cellId],
-              channelPayloads,
-            );
-            storageService.setComputedCellValue(
-              sheetId,
-              cellId,
-              computedValue,
-              inferComputedCellState(
-                storageService.getCellValue(sheetId, cellId),
-                computedValue,
-              ),
-              '',
-              {
-                dependencySignature,
-                ...(Object.prototype.hasOwnProperty.call(
-                  runtimeMeta,
-                  'displayValue',
-                )
-                  ? {
-                      displayValue: String(
-                        runtimeMeta.displayValue == null
-                          ? ''
-                          : runtimeMeta.displayValue,
-                      ),
-                    }
-                  : {}),
-              },
-            );
-            asyncProcessedEventIds[sheetId][cellId] =
-              buildProcessedChannelEventIds(
-                asyncDependenciesBySheet[sheetId][cellId],
-                channelPayloads,
-              );
-            storageService.setCellRuntimeState(sheetId, cellId, {
-              lastProcessedChannelEventIds:
-                asyncProcessedEventIds[sheetId][cellId],
-            });
-          } catch (error) {
-            const failure = classifyComputeFailure(
-              error,
-              storageService.getCellValue(sheetId, cellId),
-            );
-            asyncComputedValues[sheetId][cellId] = failure.value;
-            asyncComputedErrors[sheetId][cellId] = failure.error;
-            asyncDependenciesBySheet[sheetId][cellId] =
-              dependencyCollector.snapshot();
-            const dependencySignature = buildDependencySignature(
-              storageService,
-              asyncDependenciesBySheet[sheetId][cellId],
-              channelPayloads,
-            );
-            storageService.setComputedCellValue(
-              sheetId,
-              cellId,
-              failure.value,
-              failure.state || 'error',
-              failure.error,
-              { dependencySignature },
-            );
-            asyncProcessedEventIds[sheetId][cellId] =
-              buildProcessedChannelEventIds(
-                asyncDependenciesBySheet[sheetId][cellId],
-                channelPayloads,
-              );
-            storageService.setCellRuntimeState(sheetId, cellId, {
-              lastProcessedChannelEventIds:
-                asyncProcessedEventIds[sheetId][cellId],
-            });
-          }
-        }
-      }
-      Object.keys(asyncDependenciesBySheet).forEach((sheetId) => {
-        const sheetDeps = asyncDependenciesBySheet[sheetId] || {};
-        Object.keys(sheetDeps).forEach((cellId) => {
-          storageService.setCellDependencies(
-            sheetId,
-            cellId,
-            sheetDeps[cellId],
-          );
-        });
-      });
-      rawStorage.markDependencyGraphAuthoritative(true, 'async-compute');
-      saveSnapshot(
-        asyncComputedValues,
-        asyncComputedErrors,
-        asyncProcessedEventIds,
-      ).catch((error) => {
-        if (isConflictError(error)) {
-          return;
-        }
-        console.error(
-          '[sheet.compute] failed to persist async AI update',
-          error,
-        );
-      });
-    },
+    async (_queueMeta) => {},
     {
       sheetDocumentId,
       getActiveSheetId: () => activeSheetId,
@@ -1355,30 +1043,21 @@ export async function computeSheetSnapshot({
   rawStorage.markDependencyGraphAuthoritative(true, 'compute');
 
   // Wait for pending AI requests to complete before returning.
-  // Without this, AI cells return '...' placeholders and the client never
-  // receives the actual result (onInvalidate persists to DB later, but the
-  // RPC response has already been sent).
-  const hadPendingAI =
+  // Loop because dependent cells (e.g. D5 depends on D4) may generate NEW
+  // AI requests once their dependencies resolve — a single wait is not enough.
+  const MAX_AI_SETTLE_ROUNDS = 10;
+  let aiSettleRound = 0;
+  while (
+    aiSettleRound < MAX_AI_SETTLE_ROUNDS &&
     typeof aiService.hasPendingRequests === 'function' &&
-    aiService.hasPendingRequests();
-  if (hadPendingAI) {
+    aiService.hasPendingRequests()
+  ) {
+    aiSettleRound += 1;
     await aiService.waitForPendingRequests();
-
-    // After waiting:
-    // - OWN requests: onInvalidate already updated rawStorage with correct AI results.
-    //   this.cache[cacheKey] has the answer, re-evaluation picks it up.
-    // - SHARED requests (concurrent): SHARED_AI_RESULT_CACHE has the answer,
-    //   loadCache() finds it, re-evaluation picks it up.
-    //
-    // Re-run evaluateWorkbook() so valuesBySheet gets the correct (non-'...') values.
-    // This also ensures rawStorage is updated for shared-request cases.
     evaluateWorkbook();
     rawStorage.markDependencyGraphAuthoritative(true, 'compute');
-
-    await saveSnapshot(valuesBySheet, errorsBySheet, processedEventIdsBySheet);
-  } else {
-    await saveSnapshot(valuesBySheet, errorsBySheet, processedEventIdsBySheet);
   }
+  await saveSnapshot(valuesBySheet, errorsBySheet, processedEventIdsBySheet);
   return {
     values: valuesBySheet[activeSheetId] || {},
     valuesBySheet,

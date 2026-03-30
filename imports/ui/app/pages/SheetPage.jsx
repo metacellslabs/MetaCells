@@ -580,6 +580,8 @@ export function SheetPage({
                 }
               },
             });
+            window.__debugApp = appRef.current;
+            window.__debugStorage = storageRef.current;
             if (typeof onAppReady === 'function') {
               onAppReady(appRef.current);
             }

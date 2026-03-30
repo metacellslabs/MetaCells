@@ -1125,7 +1125,12 @@ export class WorkbookStorageAdapter {
     var id = String(cellId || '').toUpperCase();
     if (!id) return false;
     var sourcePatch = isPlainObject(patch) ? patch : {};
-    if (sourcePatch.clear === true) return false;
+    if (sourcePatch.clear === true) {
+      if (sheet.cells && sheet.cells[id]) {
+        delete sheet.cells[id];
+      }
+      return true;
+    }
 
     var existing = this.getCellRecord(sheetId, id);
     var hasSource = Object.prototype.hasOwnProperty.call(sourcePatch, 'source');
