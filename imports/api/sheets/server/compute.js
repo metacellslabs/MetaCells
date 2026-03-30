@@ -880,7 +880,7 @@ export async function computeSheetSnapshot({
   const errorsBySheet = {};
   const dependenciesBySheet = {};
   const processedEventIdsBySheet = {};
-  const targetCellMap = forceRefreshAI
+  let targetCellMap = forceRefreshAI
     ? null
     : explicitTargetCellMap || buildTargetCellMap(workbookData, changedSignals);
 
@@ -1045,6 +1045,9 @@ export async function computeSheetSnapshot({
   // Wait for pending AI requests to complete before returning.
   // Loop because dependent cells (e.g. D5 depends on D4) may generate NEW
   // AI requests once their dependencies resolve — a single wait is not enough.
+  // Clear targetCellMap so settle-loop re-evaluations cover ALL cells, not just
+  // the initially changed ones.  Without this, cells whose transitive dependencies
+  // weren't in the original changedSignals stay stale/pending and never resolve.
   const MAX_AI_SETTLE_ROUNDS = 10;
   let aiSettleRound = 0;
   while (
@@ -1054,6 +1057,7 @@ export async function computeSheetSnapshot({
   ) {
     aiSettleRound += 1;
     await aiService.waitForPendingRequests();
+    targetCellMap = null;
     evaluateWorkbook();
     rawStorage.markDependencyGraphAuthoritative(true, 'compute');
   }
