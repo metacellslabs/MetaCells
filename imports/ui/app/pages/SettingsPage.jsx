@@ -10,6 +10,7 @@ import {
   SettingsAdvancedSection,
   SettingsAIProvidersSection,
   SettingsChannelsSection,
+  SettingsFormulasSection,
   SettingsGeneralSection,
   SettingsJobsSection,
   SettingsTabs,
@@ -24,6 +25,7 @@ import { Link, useSearchParam } from '../router.jsx';
 const SETTINGS_TABS = [
   { id: 'ai', label: '🤖 AI Providers' },
   { id: 'channels', label: '📨 Channels' },
+  { id: 'formulas', label: '🧩 Formulas' },
   { id: 'jobs', label: '🧱 Jobs' },
   { id: 'general', label: '⚙️ General' },
   { id: 'advanced', label: '🛠️ Advanced' },
@@ -104,6 +106,8 @@ export function SettingsPage() {
   const [settings, setSettings] = useState(null);
   const [channelActivity, setChannelActivity] = useState([]);
   const [jobActivity, setJobActivity] = useState([]);
+  const [installedFormulas, setInstalledFormulas] = useState([]);
+  const [removingInstallationId, setRemovingInstallationId] = useState('');
   const [jobStats, setJobStats] = useState({
     queued: 0,
     running: 0,
@@ -116,6 +120,71 @@ export function SettingsPage() {
     rpc('settings.get').then((data) => {
       setSettings(data);
       return data;
+    });
+
+  const reloadInstalledFormulas = () =>
+    Promise.all([
+      rpc('virtualFormulas.listDefinitions'),
+      rpc('virtualFormulas.listInstallations', 'local-runtime'),
+    ]).then(([definitions, installations]) => {
+      const definitionById = {};
+      (Array.isArray(definitions) ? definitions : []).forEach((record) => {
+        const definition =
+          record && record.definition && typeof record.definition === 'object'
+            ? record.definition
+            : null;
+        const definitionId = String(definition && definition.id ? definition.id : '').trim();
+        if (!definitionId) return;
+        definitionById[definitionId] = definition;
+      });
+      const nextInstalled = (Array.isArray(installations) ? installations : []).map(
+        (installation) => {
+          const item = installation && typeof installation === 'object' ? installation : {};
+          const definitionId = String(item.definitionId || '').trim();
+          const definition = definitionById[definitionId] || null;
+          const inputs =
+            definition && Array.isArray(definition.inputs) ? definition.inputs : [];
+          const outputs =
+            definition && Array.isArray(definition.outputs) ? definition.outputs : [];
+          const outputKind =
+            definition &&
+            definition.defaults &&
+            definition.defaults.runtimeOutput &&
+            typeof definition.defaults.runtimeOutput === 'object'
+              ? String(definition.defaults.runtimeOutput.kind || '').trim().toLowerCase()
+              : outputs[0] && outputs[0].type
+                ? String(outputs[0].type || '').trim().toLowerCase()
+                : '';
+          const signature = `${String(
+            definition && definition.name ? definition.name : definitionId,
+          ).trim()}(${inputs
+            .map((entry, index) =>
+              String(
+                (entry && (entry.name || entry.id)) || `arg${index + 1}`,
+              ).trim(),
+            )
+            .filter(Boolean)
+            .join(', ')})`;
+          return {
+            installationId: String(item._id || '').trim(),
+            definitionId,
+            ownerId: String(item.ownerId || '').trim(),
+            active: item.active !== false,
+            updatedAt: item.updatedAt || item.createdAt || null,
+            name: String(definition && definition.name ? definition.name : definitionId).trim(),
+            description: String(
+              definition && definition.description ? definition.description : '',
+            ).trim(),
+            tags: [],
+            inputCount: inputs.length,
+            outputCount: outputs.length,
+            outputKind: outputKind || 'cell',
+            signature,
+          };
+        },
+      );
+      setInstalledFormulas(nextInstalled);
+      return nextInstalled;
     });
 
   useEffect(() => {
@@ -150,6 +219,9 @@ export function SettingsPage() {
         console.error('Failed to load settings', err);
         setIsLoading(false);
       });
+    reloadInstalledFormulas().catch((err) => {
+      console.error('Failed to load installed formulas', err);
+    });
   }, []);
 
   useEffect(() => {
@@ -791,6 +863,27 @@ export function SettingsPage() {
       });
   };
 
+  const handleRemoveInstallation = (installationId, formulaName) => {
+    const normalizedInstallationId = String(installationId || '').trim();
+    if (!normalizedInstallationId || removingInstallationId) return;
+    const label = String(formulaName || 'this formula').trim() || 'this formula';
+    if (!window.confirm(`Remove ${label} from local installed formulas?`)) {
+      return;
+    }
+    setRemovingInstallationId(normalizedInstallationId);
+    rpc('virtualFormulas.removeInstallation', normalizedInstallationId)
+      .then(() => reloadInstalledFormulas())
+      .then(() => {
+        setRemovingInstallationId('');
+      })
+      .catch((error) => {
+        setRemovingInstallationId('');
+        window.alert(
+          error.reason || error.message || 'Failed to remove installed formula',
+        );
+      });
+  };
+
   const aiProviders = Array.isArray(settings && settings.aiProviders)
     ? settings.aiProviders
     : [];
@@ -887,6 +980,15 @@ export function SettingsPage() {
           savingJobSettings={savingJobSettings}
           jobActivity={jobActivity}
           jobStats={jobStats}
+        />
+      );
+    }
+    if (activeSettingsTab === 'formulas') {
+      return (
+        <SettingsFormulasSection
+          installedFormulas={installedFormulas}
+          removingInstallationId={removingInstallationId}
+          onRemoveInstallation={handleRemoveInstallation}
         />
       );
     }

@@ -19,6 +19,7 @@ import '../../api/jobs/index.js';
 import '../../api/schedules/index.js';
 import '../../api/settings/index.js';
 import '../../api/sheets/index.js';
+import '../../api/virtual-formulas/index.js';
 
 const formulaHashes = validateDiscoveredFormulasOnServer();
 console.log('[formulas] registry.validated', {

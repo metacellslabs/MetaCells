@@ -1,4 +1,5 @@
 import { getRegisteredFormulas } from '../../../engine/formulas/index.js';
+import { rpc } from '../../../../lib/rpc-client.js';
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import {
   buildFormulaAutocompleteUiState,
@@ -34,6 +35,191 @@ var REGISTERED_FORMULA_ITEMS = getRegisteredFormulas()
     });
   });
 
+function buildFormulaAutocompleteItem(definition) {
+  if (!definition || typeof definition !== 'object') return null;
+  var name = String(definition.name || '').trim().toUpperCase();
+  if (!name) return null;
+  var signature = String(definition.signature || '').trim() || name + '(...)';
+  return {
+    name: name,
+    signature: signature,
+    signatureSuffix:
+      signature.indexOf(name) === 0 ? signature.slice(name.length) : signature,
+    summary: String(definition.summary || '').trim(),
+    aliases: Array.isArray(definition.aliases)
+      ? definition.aliases
+          .map(function (alias) {
+            return String(alias || '').trim().toUpperCase();
+          })
+          .filter(Boolean)
+      : [],
+  };
+}
+
+function buildRuntimeFormulaAutocompleteItems(app) {
+  var engine =
+    app && app.formulaEngine && typeof app.formulaEngine === 'object'
+      ? app.formulaEngine
+      : null;
+  if (!engine || typeof engine.getRuntimeFormulaDefinitions !== 'function') {
+    return [];
+  }
+  var definitions = engine.getRuntimeFormulaDefinitions();
+  var names = Object.keys(definitions || {});
+  return names
+    .map(function (name) {
+      var definition = definitions[name];
+      if (!definition || !definition.name) return null;
+      var inputCount = Array.isArray(definition.inputs) ? definition.inputs.length : 0;
+      var signature =
+        String(definition.name || '').toUpperCase() +
+        '(' +
+        Array.from({ length: inputCount }, function (_, index) {
+          return 'arg' + (index + 1);
+        }).join(', ') +
+        ')';
+      return buildFormulaAutocompleteItem({
+        name: definition.name,
+        signature: signature,
+        summary:
+          String(definition.description || '').trim() ||
+          'Runtime formula created with NEWFORMULA.',
+        aliases: [],
+      });
+    })
+    .filter(Boolean);
+}
+
+function buildInstalledFormulaAutocompleteItems(definitions, installations) {
+  var definitionList = Array.isArray(definitions) ? definitions : [];
+  var installationList = Array.isArray(installations) ? installations : [];
+  var activeDefinitionIds = {};
+
+  installationList.forEach(function (installation) {
+    var item = installation && typeof installation === 'object' ? installation : null;
+    if (!item || item.active === false) return;
+    var definitionId = String(item.definitionId || '').trim();
+    if (!definitionId) return;
+    activeDefinitionIds[definitionId] = true;
+  });
+
+  return definitionList
+    .map(function (record) {
+      var item = record && typeof record === 'object' ? record : null;
+      var definition = item && item.definition && typeof item.definition === 'object'
+        ? item.definition
+        : null;
+      if (!definition) return null;
+      var definitionId = String(definition.id || '').trim();
+      if (!definitionId || !activeDefinitionIds[definitionId]) return null;
+      var name = String(definition.name || '').trim().toUpperCase();
+      if (!name) return null;
+      var inputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+      var signature =
+        name +
+        '(' +
+        inputs
+          .map(function (entry, index) {
+            var input = entry && typeof entry === 'object' ? entry : null;
+            return String(
+              (input && (input.name || input.id)) || 'arg' + (index + 1),
+            ).trim();
+          })
+          .filter(Boolean)
+          .join(', ') +
+        ')';
+      return buildFormulaAutocompleteItem({
+        name: name,
+        signature: signature,
+        summary:
+          String(definition.description || '').trim() || 'Installed Hub formula.',
+        aliases: [],
+      });
+    })
+    .filter(Boolean);
+}
+
+export function refreshInstalledFormulaAutocompleteItems(app) {
+  if (!app) return Promise.resolve([]);
+  return Promise.all([
+    rpc('virtualFormulas.listDefinitions'),
+    rpc('virtualFormulas.listInstallations', 'local-runtime'),
+  ])
+    .then(function (results) {
+      var definitions = Array.isArray(results[0]) ? results[0] : [];
+      var installations = Array.isArray(results[1]) ? results[1] : [];
+      var items = buildInstalledFormulaAutocompleteItems(definitions, installations);
+      var installedByName = {};
+      var definitionById = {};
+      definitions.forEach(function (record) {
+        var definition =
+          record && record.definition && typeof record.definition === 'object'
+            ? record.definition
+            : null;
+        var definitionId = String(definition && definition.id ? definition.id : '').trim();
+        if (!definitionId) return;
+        definitionById[definitionId] = definition;
+      });
+      installations.forEach(function (installation) {
+        var item = installation && typeof installation === 'object' ? installation : null;
+        if (!item || item.active === false) return;
+        var definitionId = String(item.definitionId || '').trim();
+        var definition = definitionById[definitionId];
+        var name = String(definition && definition.name ? definition.name : '')
+          .trim()
+          .toUpperCase();
+        if (!name) return;
+        installedByName[name] = {
+          kind: 'installed',
+          name: name,
+          definitionId: definitionId,
+          installationId: String(item._id || '').trim(),
+          definition: definition,
+          installation: item,
+        };
+      });
+      app.installedFormulaAutocompleteItems = items;
+      if (app.formulaEngine && typeof app.formulaEngine === 'object') {
+        app.formulaEngine.installedVirtualFormulaDefinitions = installedByName;
+      }
+      if (app.formulaAutocompleteState) {
+        updateFormulaAutocomplete(app, app.formulaInput || app.editorOverlayInput);
+      }
+      return items;
+    })
+    .catch(function (error) {
+      console.warn('Failed to load installed formula autocomplete items', error);
+      app.installedFormulaAutocompleteItems = [];
+      return [];
+    });
+}
+
+function getAvailableFormulaAutocompleteItems(app) {
+  var byName = {};
+  var items = [];
+  var addItem = function (item) {
+    if (!item || !item.name) return;
+    var key = String(item.name || '').toUpperCase();
+    if (byName[key]) return;
+    byName[key] = true;
+    items.push(item);
+  };
+
+  REGISTERED_FORMULA_ITEMS.forEach(addItem);
+  buildRuntimeFormulaAutocompleteItems(app).forEach(addItem);
+  (Array.isArray(app && app.installedFormulaAutocompleteItems)
+    ? app.installedFormulaAutocompleteItems
+    : []
+  ).forEach(addItem);
+
+  items.sort(function (a, b) {
+    return a.name.localeCompare(b.name, undefined, {
+      sensitivity: 'base',
+    });
+  });
+  return items;
+}
+
 function restoreFormulaEditorValue(input, value, start, end) {
   if (!input) return;
   if (String(input.value || '') !== String(value || '')) {
@@ -45,6 +231,7 @@ function restoreFormulaEditorValue(input, value, start, end) {
 }
 
 export function setupFormulaAutocomplete(app) {
+  refreshInstalledFormulaAutocompleteItems(app);
   document.addEventListener('mousedown', function (e) {
     if (!app.formulaAutocompleteState) return;
     var target = e.target;
@@ -123,7 +310,7 @@ export function getFormulaAutocompleteContext(app, input) {
 
 export function getFormulaAutocompleteItems(app, query) {
   var target = String(query == null ? '' : query).trim().toUpperCase();
-  var items = REGISTERED_FORMULA_ITEMS.filter(function (item) {
+  var items = getAvailableFormulaAutocompleteItems(app).filter(function (item) {
     if (!target) return true;
     if (item.name.indexOf(target) === 0) return true;
     for (var i = 0; i < item.aliases.length; i += 1) {

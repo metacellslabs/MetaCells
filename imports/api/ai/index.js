@@ -28,6 +28,7 @@ import {
 import { publishWorkbookEvent } from '../sheets/events/events-bus.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import { collectAffectedCellKeysFromSignals } from '../sheets/server/compute.js';
+import { loadInstalledVirtualFormulaDefinitions } from '../virtual-formulas/index.js';
 
 const URL_MARKDOWN_MAX_CHARS = 50000;
 const AI_QUEUE_CONCURRENCY = 5;
@@ -47,6 +48,8 @@ let cachedModel = null;
 let aiQueueActiveCount = 0;
 let loadSheetDocumentStorageHook = null;
 let loadChannelPayloadsHook = null;
+let applyQueuedSheetResultHook = null;
+let applyQueuedSheetFailureHook = null;
 const aiQueuedTasks = [];
 const aiPendingTaskByKey = new Map();
 const aiLockedSources = new Set();
@@ -577,19 +580,49 @@ async function buildQueuedPayload(queueMeta) {
     () => storageService.readTabs(),
     buildCellIds(workbookData),
   );
+  formulaEngine.installedVirtualFormulaDefinitions =
+    await loadInstalledVirtualFormulaDefinitions('local-runtime');
   const sourceSheetId = String(queueMeta.activeSheetId || '');
+  const sourceCellId = String(queueMeta.sourceCellId || '').toUpperCase();
   const promptTemplate = String(queueMeta.promptTemplate || '');
+  const sourceRawValue =
+    sourceSheetId && sourceCellId
+      ? String(storageService.getCellValue(sourceSheetId, sourceCellId) || '')
+      : '';
+  const runtimeOptions = { channelPayloads };
+  const runtimeInvocation = sourceRawValue
+    ? formulaEngine.parseRuntimeFormulaInvocationSource(sourceRawValue)
+    : null;
+
+  if (runtimeInvocation && runtimeInvocation.definition) {
+    runtimeOptions.virtualFormulaOverrides =
+      formulaEngine.buildVirtualFormulaOverrides(
+        runtimeInvocation.definition,
+        formulaEngine.evaluateRuntimeFormulaInvocationArgs(
+          runtimeInvocation,
+          sourceSheetId,
+          sourceCellId,
+          {},
+          runtimeOptions,
+        ),
+      );
+  }
 
   return aiService.withRequestsSuppressed(() => {
-    const runtimeOptions = { channelPayloads };
     if (queueMeta.formulaKind === 'formula-fallback') {
       const prepared = formulaEngine.buildUnknownFormulaFallbackRequest(
         sourceSheetId,
-        String(queueMeta.sourceCellId || '').toUpperCase(),
+        sourceCellId,
         promptTemplate,
         runtimeOptions,
       );
       return {
+        cacheKey:
+          'AI_CACHE:' +
+          String(prepared.systemPrompt || '') +
+          '\n---\n' +
+          String(prepared.userPrompt || ''),
+        cacheKind: 'ask',
         messages: [
           { role: 'system', content: prepared.systemPrompt },
           { role: 'user', content: prepared.userContent || prepared.userPrompt },
@@ -636,7 +669,17 @@ async function buildQueuedPayload(queueMeta) {
         role: 'user',
         content: buildUserContent(prepared.userPrompt),
       });
-      return enrich(messages);
+      return enrich(messages).then((result) => ({
+        ...result,
+        cacheKey:
+          'AI_LIST_CACHE:' +
+          count +
+          ':' +
+          String(prepared.systemPrompt || '') +
+          '\n---\n' +
+          String(prepared.userPrompt || ''),
+        cacheKind: 'list',
+      }));
     }
 
     if (queueMeta.formulaKind === 'table') {
@@ -653,7 +696,19 @@ async function buildQueuedPayload(queueMeta) {
         role: 'user',
         content: buildUserContent(prepared.userPrompt),
       });
-      return enrich(messages);
+      return enrich(messages).then((result) => ({
+        ...result,
+        cacheKey:
+          'AI_TABLE_CACHE:' +
+          (colsLimit || 'auto') +
+          ':' +
+          (rowsLimit || 'auto') +
+          ':' +
+          String(prepared.systemPrompt || '') +
+          '\n---\n' +
+          String(prepared.userPrompt || ''),
+        cacheKind: 'table',
+      }));
     }
 
     const messages = [];
@@ -663,7 +718,15 @@ async function buildQueuedPayload(queueMeta) {
       role: 'user',
       content: buildUserContent(prepared.userPrompt),
     });
-    return enrich(messages);
+    return enrich(messages).then((result) => ({
+      ...result,
+      cacheKey:
+        'AI_CACHE:' +
+        String(prepared.systemPrompt || '') +
+        '\n---\n' +
+        String(prepared.userPrompt || ''),
+      cacheKind: 'ask',
+    }));
   });
 }
 
@@ -916,6 +979,7 @@ async function runAIChatJob(job) {
       job && job.payload ? job.payload.queueMeta : null,
     ),
   };
+  let rebuiltPayloadMeta = null;
 
   if (isTaskSourceLocked(task)) {
     return deferJobExecution(500, 'blocked by edit lock');
@@ -940,6 +1004,7 @@ async function runAIChatJob(job) {
     }
     const rebuilt = await buildQueuedPayload(task.queueMeta);
     if (rebuilt && Array.isArray(rebuilt.messages) && rebuilt.messages.length) {
+      rebuiltPayloadMeta = rebuilt;
       task.payload = {
         messages: rebuilt.messages.map((message) => ({
           role: message.role,
@@ -1066,6 +1131,37 @@ async function runAIChatJob(job) {
       preview: finalContent.slice(0, 500),
       length: finalContent.length,
     });
+    if (
+      task.queueMeta &&
+      task.queueMeta.sheetDocumentId &&
+      typeof applyQueuedSheetResultHook === 'function'
+    ) {
+      try {
+        await applyQueuedSheetResultHook(
+          {
+            ...task.queueMeta,
+            dedupeKey: String(task.key || '').trim(),
+          },
+          {
+            content: finalContent,
+            cacheKey: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKey
+              ? String(rebuiltPayloadMeta.cacheKey)
+              : '',
+            cacheKind: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
+              ? String(rebuiltPayloadMeta.cacheKind)
+              : '',
+          },
+        );
+      } catch (hookError) {
+        log('method.ai.requestChat.apply_result.error', {
+          message:
+            hookError && hookError.message
+              ? hookError.message
+              : String(hookError),
+          sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+        });
+      }
+    }
     if (task.queueMeta && task.queueMeta.sheetDocumentId) {
       const changedCellIds = await collectChangedCellIdsForQueueMeta(
         task.queueMeta,
@@ -1083,6 +1179,32 @@ async function runAIChatJob(job) {
     return finalContent;
   } catch (error) {
     if (task.queueMeta && task.queueMeta.sheetDocumentId) {
+      if (
+        typeof applyQueuedSheetFailureHook === 'function' &&
+        task.queueMeta &&
+        task.queueMeta.sheetDocumentId
+      ) {
+        try {
+          await applyQueuedSheetFailureHook(
+            {
+              ...task.queueMeta,
+              dedupeKey: String(task.key || '').trim(),
+            },
+            {
+              message:
+                error && error.message ? String(error.message) : String(error || ''),
+            },
+          );
+        } catch (hookError) {
+          log('method.ai.requestChat.apply_failure.error', {
+            message:
+              hookError && hookError.message
+                ? hookError.message
+                : String(hookError),
+            sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+          });
+        }
+      }
       const changedCellIds = await collectChangedCellIdsForQueueMeta(
         task.queueMeta,
       );
@@ -1107,6 +1229,12 @@ export function registerAIQueueSheetRuntimeHooks(hooks) {
   }
   if (typeof nextHooks.loadChannelPayloads === 'function') {
     loadChannelPayloadsHook = nextHooks.loadChannelPayloads;
+  }
+  if (typeof nextHooks.applyQueuedSheetResult === 'function') {
+    applyQueuedSheetResultHook = nextHooks.applyQueuedSheetResult;
+  }
+  if (typeof nextHooks.applyQueuedSheetFailure === 'function') {
+    applyQueuedSheetFailureHook = nextHooks.applyQueuedSheetFailure;
   }
 }
 

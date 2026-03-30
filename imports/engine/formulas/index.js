@@ -20,6 +20,7 @@ import _LOWER from './LOWER.js';
 import _MATCH from './MATCH.js';
 import _MAX from './MAX.js';
 import _MIN from './MIN.js';
+import _NEWFORMULA from './NEWFORMULA.js';
 import _OR from './OR.js';
 import _PDF from './PDF.js';
 import _RIGHT from './RIGHT.js';
@@ -54,6 +55,7 @@ const ALL_MODULES = {
   './MATCH.js': { default: _MATCH },
   './MAX.js': { default: _MAX },
   './MIN.js': { default: _MIN },
+  './NEWFORMULA.js': { default: _NEWFORMULA },
   './OR.js': { default: _OR },
   './PDF.js': { default: _PDF },
   './RIGHT.js': { default: _RIGHT },

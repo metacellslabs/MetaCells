@@ -158,19 +158,36 @@ export const mentionMethods = {
       var rangeSheetId = this.findSheetIdByName(token.sheetName);
       if (!rangeSheetId) return undefined;
       return token.rawMode
-        ? this.regionToRawCsv(rangeSheetId, token.startCellId, token.endCellId)
+        ? this.regionToRawCsv(
+            rangeSheetId,
+            token.startCellId,
+            token.endCellId,
+            resolutionOptions,
+          )
         : this.regionToCsv(
             rangeSheetId,
             token.startCellId,
             token.endCellId,
             stack || {},
+            resolutionOptions,
           );
     }
 
     if (token.kind === 'region') {
       return token.rawMode
-        ? this.regionToRawCsv(sheetId, token.startCellId, token.endCellId)
-        : this.regionToCsv(sheetId, token.startCellId, token.endCellId, stack || {});
+        ? this.regionToRawCsv(
+            sheetId,
+            token.startCellId,
+            token.endCellId,
+            resolutionOptions,
+          )
+        : this.regionToCsv(
+            sheetId,
+            token.startCellId,
+            token.endCellId,
+            stack || {},
+            resolutionOptions,
+          );
     }
 
     if (token.kind === 'sheet-cell') {
@@ -238,7 +255,14 @@ export const mentionMethods = {
 
   getMentionValue(sheetId, cellId, stack, options) {
     var targetCellId = String(cellId || '').toUpperCase();
-    var raw = this.storageService.getCellValue(sheetId, targetCellId);
+    var override = this.getFormulaCellOverride(options, sheetId, targetCellId);
+    if (override && override.exists) {
+      if (typeof this.recordDependencyCell === 'function') {
+        this.recordDependencyCell(options, sheetId, targetCellId);
+      }
+      return override.value;
+    }
+    var raw = this.getCellSourceValue(sheetId, targetCellId, options);
     if (!raw) return '';
     var resolutionOptions = null;
     if (options && typeof options === 'object') {
@@ -316,12 +340,18 @@ export const mentionMethods = {
   },
 
   getMentionRawValue(sheetId, cellId) {
-    return String(
-      this.storageService.getCellValue(
-        sheetId,
-        String(cellId || '').toUpperCase(),
-      ) || '',
-    );
+    return this.getMentionRawValueWithOptions(sheetId, cellId, null);
+  },
+
+  getMentionRawValueWithOptions(sheetId, cellId, options) {
+    var targetCellId = String(cellId || '').toUpperCase();
+    var override = this.getFormulaCellOverride(options, sheetId, targetCellId);
+    if (override && override.exists) {
+      return typeof override.value === 'string'
+        ? override.value
+        : String(override.value == null ? '' : override.value);
+    }
+    return String(this.getCellSourceValue(sheetId, targetCellId, options) || '');
   },
 
   getNamedRefValue(ref, stack, options, rawMode) {
@@ -332,6 +362,7 @@ export const mentionMethods = {
           ref.sheetId,
           String(ref.startCellId).toUpperCase(),
           String(ref.endCellId).toUpperCase(),
+          options,
         );
       return this.regionToCsv(
         ref.sheetId,
@@ -350,9 +381,10 @@ export const mentionMethods = {
       );
     }
     if (rawMode)
-      return this.getMentionRawValue(
+      return this.getMentionRawValueWithOptions(
         ref.sheetId,
         String(ref.cellId).toUpperCase(),
+        options,
       );
     return this.getMentionValue(
       ref.sheetId,

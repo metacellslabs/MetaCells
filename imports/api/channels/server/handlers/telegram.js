@@ -8,6 +8,7 @@ import {
 } from '../../../artifacts/index.js';
 import { extractFileContentWithConverter } from '../../../files/index.js';
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 const TELEGRAM_CAPTION_MAX_CHARS = 1024;
 const TELEGRAM_API_TIMEOUT_MS = 30000;
@@ -30,7 +31,7 @@ function formatNestedError(error) {
 }
 
 function logTelegram(event, payload) {
-  console.log(`[channels.telegram] ${event}`, payload);
+  logChannelServerMessage('channels.telegram', event, payload);
 }
 
 function getTelegramTokenSuffix(token) {

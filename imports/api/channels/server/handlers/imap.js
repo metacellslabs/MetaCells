@@ -5,6 +5,7 @@ import {
   createTextArtifact,
 } from '../../../artifacts/index.js';
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -22,7 +23,7 @@ function formatNestedError(error) {
 }
 
 function logChannelTest(event, payload) {
-  console.log(`[channels.imap] ${event}`, payload);
+  logChannelServerMessage('channels.imap', event, payload);
 }
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';

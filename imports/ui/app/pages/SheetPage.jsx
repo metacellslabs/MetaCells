@@ -3,6 +3,7 @@ import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { createCellContentStore } from '../../metacell/runtime/cell-content-store.js';
 import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDialog.jsx';
+import { VirtualFormulaPublishDialog } from '../components/workbook/VirtualFormulaPublishDialog.jsx';
 import { Link, useNavigate, useParams } from '../router.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
@@ -32,6 +33,10 @@ const publishPreviewGifWorkerUrl = new URL(
   '../../../../node_modules/gif.js/dist/gif.worker.js',
   import.meta.url,
 ).toString();
+
+function isNewFormulaDefinitionRaw(rawValue) {
+  return /^=\s*NEWFORMULA\s*\(/i.test(String(rawValue || '').trim());
+}
 
 function parseAttachmentSource(rawValue) {
   const raw = String(rawValue || '');
@@ -260,6 +265,9 @@ export function SheetPage({
   const [isPreparingPublishDialog, setIsPreparingPublishDialog] = useState(false);
   const [publishDialogInitialImages, setPublishDialogInitialImages] = useState([]);
   const [publishSuccessResult, setPublishSuccessResult] = useState(null);
+  const [virtualFormulaPublishDialogState, setVirtualFormulaPublishDialogState] =
+    useState(null);
+  const [isPublishingVirtualFormula, setIsPublishingVirtualFormula] = useState(false);
 
   if (!cellContentStoreRef.current) {
     cellContentStoreRef.current = createCellContentStore();
@@ -972,6 +980,121 @@ export function SheetPage({
     appRef.current.toggleFormulaTrackerPanel();
   };
 
+  const activeVirtualFormulaUi =
+    workbookUiState &&
+    isNewFormulaDefinitionRaw(workbookUiState.formulaValue) &&
+    String(workbookUiState.activeCellId || '').trim() &&
+    String(workbookUiState.visibleSheetId || '').trim()
+      ? {
+          available: true,
+          cellId: String(workbookUiState.activeCellId || '').toUpperCase(),
+          sheetId: String(workbookUiState.visibleSheetId || ''),
+          raw: String(workbookUiState.formulaValue || ''),
+        }
+      : { available: false, cellId: '', sheetId: '', raw: '' };
+
+  const exportActiveVirtualFormulaPackage = async () => {
+    if (!activeVirtualFormulaUi.available) return null;
+    const pkg = await rpc(
+      'sheets.exportRuntimeVirtualFormulaPackage',
+      sheetId,
+      activeVirtualFormulaUi.sheetId,
+      activeVirtualFormulaUi.cellId,
+    );
+    if (appRef.current) {
+      appRef.current.formulaTrackerLastExportedPackage = pkg;
+    }
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(JSON.stringify(pkg, null, 2));
+      }
+    } catch (_error) {
+      // Keep export usable even if clipboard is unavailable.
+    }
+    return pkg;
+  };
+
+  const handlePublishActiveVirtualFormula = async () => {
+    if (!activeVirtualFormulaUi.available) return;
+    try {
+      const preview = await rpc(
+        'sheets.previewRuntimeVirtualFormulaPackageExport',
+        sheetId,
+        activeVirtualFormulaUi.sheetId,
+        activeVirtualFormulaUi.cellId,
+      );
+      const pkg = preview && preview.package ? preview.package : null;
+      const manifest =
+        pkg && typeof pkg === 'object' && pkg.manifest && typeof pkg.manifest === 'object'
+          ? pkg.manifest
+          : {};
+      setVirtualFormulaPublishDialogState({
+        sheetId: String(activeVirtualFormulaUi.sheetId || ''),
+        cellId: String(activeVirtualFormulaUi.cellId || '').toUpperCase(),
+        initialTitle: String(
+          manifest.title || manifest.id || activeVirtualFormulaUi.cellId || '',
+        ).trim(),
+        initialDescription: 'Virtual formula package exported from the current workbook.',
+        initialTags:
+          Array.isArray(manifest.tags) && manifest.tags.length
+            ? manifest.tags
+            : ['virtual-formula'],
+        fileDependencies: Array.isArray(preview && preview.fileDependencies)
+          ? preview.fileDependencies
+          : [],
+      });
+    } catch (error) {
+      window.alert(
+        error && error.message ? error.message : 'Failed to publish virtual formula',
+      );
+    }
+  };
+
+  const handleSubmitVirtualFormulaPublishDialog = async (values) => {
+    if (!virtualFormulaPublishDialogState) return;
+    setIsPublishingVirtualFormula(true);
+    try {
+      const title = String((values && values.title) || '').trim();
+      const description = String((values && values.description) || '').trim();
+      const tags = Array.isArray(values && values.tags)
+        ? values.tags.map((item) => String(item || '').trim()).filter(Boolean)
+        : [];
+      const pkg = await rpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        String(virtualFormulaPublishDialogState.sheetId || ''),
+        String(virtualFormulaPublishDialogState.cellId || '').toUpperCase(),
+        {
+          fileDependencies: Array.isArray(values && values.fileDependencies)
+            ? values.fileDependencies
+            : [],
+        },
+      );
+      const result = await rpc('hub.publishVirtualFormulaPackage', {
+        package: pkg,
+        title,
+        description,
+        tags,
+        images: [],
+      });
+      setVirtualFormulaPublishDialogState(null);
+      setPublishSuccessResult({
+        title,
+        dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
+      });
+    } catch (error) {
+      window.alert(
+        error && error.message ? error.message : 'Failed to publish virtual formula',
+      );
+    } finally {
+      setIsPublishingVirtualFormula(false);
+    }
+  };
+
   const handleApplyChannelBindingSelection = (channelId, mode) => {
     if (
       !appRef.current ||
@@ -1092,6 +1215,8 @@ export function SheetPage({
             onApplyAIMode={handleApplyAIMode}
             onToggleDisplayModePicker={handleToggleDisplayModePicker}
             onApplyDisplayMode={handleApplyDisplayMode}
+            onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
+            activeVirtualFormulaUi={activeVirtualFormulaUi}
           />
           <SheetFormulaBarFormatRow
             workbookUiState={workbookUiState}
@@ -1137,6 +1262,8 @@ export function SheetPage({
           publishedMode={publishedMode}
           isPreparingPublishDialog={isPreparingPublishDialog}
           onOpenPublishDialog={handleOpenPublishDialog}
+          onPublishActiveVirtualFormula={handlePublishActiveVirtualFormula}
+          activeVirtualFormulaUi={activeVirtualFormulaUi}
         />
         <WorkbookPublishDialog
           isOpen={isPublishDialogOpen}
@@ -1145,6 +1272,36 @@ export function SheetPage({
           submitting={isPublishingWorkbook}
           onClose={() => setIsPublishDialogOpen(false)}
           onSubmit={handleSubmitPublishDialog}
+        />
+        <VirtualFormulaPublishDialog
+          isOpen={!!virtualFormulaPublishDialogState}
+          initialTitle={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialTitle
+              : ''
+          }
+          initialDescription={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialDescription
+              : ''
+          }
+          initialTags={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialTags
+              : []
+          }
+          initialFileDependencies={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.fileDependencies
+              : []
+          }
+          submitting={isPublishingVirtualFormula}
+          onClose={() => {
+            if (!isPublishingVirtualFormula) {
+              setVirtualFormulaPublishDialogState(null);
+            }
+          }}
+          onSubmit={handleSubmitVirtualFormulaPublishDialog}
         />
         {publishSuccessResult ? (
           <div

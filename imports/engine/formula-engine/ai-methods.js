@@ -1065,6 +1065,9 @@ export const aiMethods = {
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
         queueMeta: {
+          ...(options && options.virtualFormulaQueueMeta
+            ? { virtualFormula: options.virtualFormulaQueueMeta }
+            : {}),
           formulaKind: 'list',
           sourceCellId: sourceCellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
@@ -1140,6 +1143,9 @@ export const aiMethods = {
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
         queueMeta: {
+          ...(options && options.virtualFormulaQueueMeta
+            ? { virtualFormula: options.virtualFormulaQueueMeta }
+            : {}),
           formulaKind: 'table',
           sourceCellId: sourceCellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(text),

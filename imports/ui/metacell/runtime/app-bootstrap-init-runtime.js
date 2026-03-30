@@ -92,6 +92,7 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.mentionAutocompleteState = null;
   app.formulaAutocompleteState = null;
   app.formulaAutocompleteUiState = null;
+  app.installedFormulaAutocompleteItems = [];
   app.crossTabMentionContext = null;
   app.suppressBlurCommitOnce = false;
   app.suppressFormulaBarBlurCommitOnce = false;

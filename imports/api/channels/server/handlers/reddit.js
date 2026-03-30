@@ -1,4 +1,5 @@
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -16,7 +17,7 @@ function formatNestedError(error) {
 }
 
 function logReddit(event, payload) {
-  console.log(`[channels.reddit] ${event}`, payload);
+  logChannelServerMessage('channels.reddit', event, payload);
 }
 
 function validateRedditSettings(settings) {

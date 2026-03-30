@@ -1,5 +1,6 @@
 import { getArtifactBinary } from '../../../artifacts/index.js';
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -17,7 +18,7 @@ function formatNestedError(error) {
 }
 
 function logDrive(event, payload) {
-  console.log(`[channels.googledrive] ${event}`, payload);
+  logChannelServerMessage('channels.googledrive', event, payload);
 }
 
 function validateDriveSettings(settings) {

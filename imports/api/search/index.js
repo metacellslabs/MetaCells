@@ -146,6 +146,10 @@ export async function ensureCachedSearchEmbeddings(
       resolveDeferred = resolve;
       rejectDeferred = reject;
     });
+    // These promises are shared through the in-flight map and may be rejected
+    // before another caller has attached a waiter. Mark them as observed so a
+    // transient search service failure does not surface as an unhandled rejection.
+    promise.catch(() => {});
     inFlightEmbeddingRequests.set(`${normalizedType}:${text}`, promise);
     return {
       text,

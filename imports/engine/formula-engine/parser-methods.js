@@ -41,7 +41,8 @@ export const parserMethods = {
   },
 
   preprocessFormula(formula, sourceCellId) {
-    var withInlineAsk = this.preprocessInlineAskCalls(formula);
+    var withNewFormulaCalls = this.preprocessNewFormulaCalls(formula);
+    var withInlineAsk = this.preprocessInlineAskCalls(withNewFormulaCalls);
     var withStrippedDollars = this.stripAbsoluteReferenceMarkers(withInlineAsk);
     var withUpdateTargets = this.preprocessUpdateTargets(
       withStrippedDollars,
@@ -192,6 +193,130 @@ export const parserMethods = {
       },
     );
     return this.preprocessConcatenationOperators(withPlainMentions);
+  },
+
+  splitFormulaArgumentList(text) {
+    var source = String(text == null ? '' : text);
+    var parts = [];
+    var current = '';
+    var depth = 0;
+    var quote = '';
+
+    for (var i = 0; i < source.length; i += 1) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        current += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        current += ch;
+        continue;
+      }
+      if (ch === '(' || ch === '[' || ch === '{') {
+        depth += 1;
+        current += ch;
+        continue;
+      }
+      if (ch === ')' || ch === ']' || ch === '}') {
+        if (depth > 0) depth -= 1;
+        current += ch;
+        continue;
+      }
+      if (ch === ',' && depth === 0) {
+        parts.push(current.trim());
+        current = '';
+        continue;
+      }
+      current += ch;
+    }
+    parts.push(current.trim());
+    return parts;
+  },
+
+  normalizeNewFormulaLiteral(text) {
+    var source = String(text == null ? '' : text).trim();
+    if (!source) return '';
+    if (
+      (source.charAt(0) === '"' && source.charAt(source.length - 1) === '"') ||
+      (source.charAt(0) === "'" && source.charAt(source.length - 1) === "'")
+    ) {
+      return source.substring(1, source.length - 1);
+    }
+    return source;
+  },
+
+  preprocessNewFormulaCalls(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!source) return source;
+    var out = '';
+    var i = 0;
+    var quote = '';
+
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        out += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var slice = source.slice(i);
+      var match = /^(NEWFORMULA)\s*\(/i.exec(slice);
+      if (!match) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var openParenIndex = i + match[0].lastIndexOf('(');
+      var depth = 0;
+      var innerQuote = '';
+      var endIndex = -1;
+      for (var j = openParenIndex; j < source.length; j += 1) {
+        var currentCh = source.charAt(j);
+        var currentPrev = j > 0 ? source.charAt(j - 1) : '';
+        if (innerQuote) {
+          if (currentCh === innerQuote && currentPrev !== '\\') innerQuote = '';
+          continue;
+        }
+        if (currentCh === '"' || currentCh === "'") {
+          innerQuote = currentCh;
+          continue;
+        }
+        if (currentCh === '(') {
+          depth += 1;
+          continue;
+        }
+        if (currentCh === ')') {
+          depth -= 1;
+          if (depth === 0) {
+            endIndex = j;
+            break;
+          }
+        }
+      }
+      if (endIndex === -1) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      out += match[1] + '()';
+      i = endIndex + 1;
+    }
+
+    return out;
   },
 
   preprocessConcatenationOperators(formula) {

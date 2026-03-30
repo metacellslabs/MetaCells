@@ -250,6 +250,61 @@ body {
   min-width: 72px;
 }
 
+.virtual-formula-file-list {
+  display: grid;
+  gap: 10px;
+}
+
+.virtual-formula-file-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.virtual-formula-file-head {
+  display: grid;
+  gap: 4px;
+}
+
+.virtual-formula-file-head strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.virtual-formula-file-head span,
+.virtual-formula-file-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.virtual-formula-file-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.virtual-formula-file-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  border-radius: 999px;
+  background: rgba(247, 250, 248, 0.92);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.virtual-formula-file-mode input {
+  margin: 0;
+}
+
 .app-dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -545,7 +600,7 @@ body {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   margin-top: -1px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .tabs-bar #add-tab,
@@ -558,7 +613,12 @@ body {
   margin-top: 0;
 }
 
-.tabs-publish-button {
+.tabs-export-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.tabs-export-button {
   flex: 0 0 auto;
   height: 28px;
   padding: 0 10px;
@@ -569,6 +629,42 @@ body {
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.tabs-export-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 120;
+  display: grid;
+  gap: 6px;
+  min-width: 178px;
+  padding: 8px;
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 18px 40px rgba(39, 48, 73, 0.14);
+}
+
+.tabs-export-option {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  box-shadow: none;
+}
+
+.tabs-export-option:hover {
+  background: rgba(244, 248, 245, 0.96);
+  border-color: rgba(24, 40, 33, 0.08);
 }
 
 .tabs-bar #tabs {
@@ -978,6 +1074,36 @@ body {
   margin-left: 0;
 }
 
+.formula-toolbar-action {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(24, 40, 33, 0.12);
+  background: rgba(255, 255, 255, 0.92);
+  color: #203029;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.formula-toolbar-action:hover {
+  background: rgba(244, 248, 245, 0.96);
+}
+
+.formula-toolbar-action-primary {
+  background: rgba(34, 99, 77, 0.92);
+  border-color: rgba(34, 99, 77, 0.92);
+  color: #fff;
+}
+
+.formula-toolbar-action-primary:hover {
+  background: rgba(28, 84, 65, 0.96);
+  border-color: rgba(28, 84, 65, 0.96);
+}
+
 .formula-cluster-editor {
   flex: 1 1 0;
   display: flex;
@@ -1178,6 +1304,7 @@ body {
   background: rgba(255, 255, 255, 0.82);
   text-align: left;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  cursor: pointer;
 }
 
 .formula-tracker-item.active {
@@ -1185,10 +1312,65 @@ body {
   background: rgba(228, 240, 234, 0.96);
 }
 
+.formula-tracker-item:focus-visible {
+  outline: 2px solid rgba(50, 113, 233, 0.22);
+  outline-offset: 1px;
+}
+
 .formula-tracker-item-title {
   color: #1a2b24;
   font-size: 12px;
   font-weight: 700;
+}
+
+.formula-tracker-item-subtitle {
+  color: #557065;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.formula-tracker-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.formula-tracker-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(228, 240, 234, 0.96);
+  color: #2f5446;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.formula-tracker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.formula-tracker-action {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(24, 40, 33, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #203029;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.formula-tracker-action:hover {
+  background: rgba(244, 248, 245, 0.96);
 }
 
 .formula-tracker-item-meta {
@@ -1214,6 +1396,51 @@ body {
   font-size: 12px;
   text-align: center;
   background: rgba(255, 255, 255, 0.72);
+}
+
+.formula-tracker-import {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid rgba(38, 100, 80, 0.18);
+  border-radius: 14px;
+  background: rgba(228, 240, 234, 0.92);
+  text-align: left;
+}
+
+.formula-tracker-import-title {
+  color: #1b3a30;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.formula-tracker-import-subtitle {
+  color: #486257;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.formula-tracker-notice {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.formula-tracker-notice.is-success {
+  background: rgba(228, 240, 234, 0.96);
+  color: #24473b;
+}
+
+.formula-tracker-notice.is-error {
+  background: rgba(250, 232, 228, 0.96);
+  color: #7a3527;
+}
+
+.formula-tracker-notice.is-info {
+  background: rgba(238, 242, 247, 0.96);
+  color: #37556d;
 }
 
 .assistant-chat-head {
@@ -3425,6 +3652,13 @@ td.has-formula::before {
   color: #5f6663;
 }
 
+.cell-formula-badge {
+  display: inline-block;
+  font-weight: 700;
+  color: #167a46;
+  letter-spacing: 0.01em;
+}
+
 td.has-ai-result-mode .cell-output.formula-value {
   color: #4f8a3d;
 }
@@ -3741,6 +3975,29 @@ td.display-border-left {
   font-size: 13px;
 }
 
+.cell-editor-overlay-fullscreen {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--text);
+}
+
+.cell-editor-overlay-fullscreen svg {
+  width: 16px;
+  height: 16px;
+}
+
+.cell-editor-overlay-fullscreen:hover {
+  background: #ffffff;
+  border-color: var(--border-strong);
+}
+
 .cell-editor-overlay-label {
   position: static;
   display: inline-flex;
@@ -3783,6 +4040,43 @@ td.display-border-left {
   display: grid;
   gap: 10px;
   min-height: 0;
+}
+
+.cell-editor-overlay-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cell-editor-overlay-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cell-editor-overlay-field-label {
+  color: #5c6b66;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.cell-editor-overlay-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(174, 193, 186, 0.95);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cell-editor-overlay-select:disabled {
+  background: rgba(246, 248, 247, 0.96);
+  color: var(--text-soft);
 }
 
 .cell-editor-overlay-input {
@@ -5724,6 +6018,44 @@ body.report-active .tabs-bar {
   outline-offset: 2px;
 }
 
+.fullscreen-inline-controls {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fullscreen-inline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fullscreen-inline-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.fullscreen-inline-select {
+  min-width: 108px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fullscreen-inline-select:disabled {
+  background: #f4f6f5;
+  color: var(--text-soft);
+}
+
 .fullscreen-mode-button {
   height: 28px;
   padding: 0 10px;
@@ -5847,6 +6179,7 @@ body.report-active .tabs-bar {
 }
 
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-mode-switch,
+.fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-inline-controls,
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-md-button,
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-save,
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-pane-editor {
@@ -5885,6 +6218,23 @@ body.report-active .tabs-bar {
 
   .fullscreen-panel {
     padding: 28px 10px 10px;
+  }
+
+  .fullscreen-inline-controls {
+    width: 100%;
+  }
+
+  .fullscreen-inline-field {
+    flex: 1 1 140px;
+  }
+
+  .fullscreen-inline-select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .cell-editor-overlay-controls {
+    grid-template-columns: 1fr;
   }
 
   .help-layout {
@@ -5980,7 +6330,7 @@ body.report-active .tabs-bar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .formula-bar {
@@ -6420,6 +6770,45 @@ body.route-sheet .formula-bar {
   gap: 18px;
 }
 
+.marketplace-type-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  border-radius: 999px;
+  background: rgba(247, 250, 248, 0.92);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.marketplace-type-tab {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #4a5f57;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.marketplace-type-tab:hover {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(50, 113, 233, 0.2);
+}
+
+.marketplace-type-tab.active {
+  background: linear-gradient(135deg, rgba(50, 113, 233, 0.16), rgba(36, 70, 143, 0.08));
+  border-color: rgba(50, 113, 233, 0.28);
+  color: #24468f;
+}
+
 .marketplace-search-row {
   margin-bottom: 18px;
 }
@@ -6520,6 +6909,34 @@ body.route-sheet .formula-bar {
   font-weight: 700;
 }
 
+.marketplace-card-type {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(50, 113, 233, 0.1);
+  color: #24468f;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.marketplace-card-installed {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(46, 140, 108, 0.12);
+  color: #1f6a50;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .marketplace-tags {
   display: flex;
   flex-wrap: wrap;
@@ -6540,6 +6957,22 @@ body.route-sheet .formula-bar {
 
 .marketplace-card-actions {
   padding: 0 18px 18px;
+}
+
+.marketplace-installed-formula-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid rgba(50, 113, 233, 0.16);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(237, 243, 255, 0.94), rgba(228, 237, 255, 0.9));
+  color: #24468f;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .settings-page {
@@ -6755,6 +7188,154 @@ body.route-sheet .formula-bar {
   line-height: 1.45;
   color: var(--text);
   word-break: break-word;
+}
+
+.settings-formulas-summary {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 220px));
+}
+
+.settings-formulas-summary-card {
+  display: grid;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at top right, rgba(50, 113, 233, 0.12), transparent 42%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(244, 248, 246, 0.96) 100%);
+}
+
+.settings-formulas-summary-card strong {
+  font-size: 28px;
+  line-height: 1;
+  color: #24468f;
+}
+
+.settings-formulas-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.settings-formula-card {
+  gap: 14px;
+  box-shadow: 0 14px 34px rgba(18, 40, 32, 0.06);
+}
+
+.settings-formula-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-formula-card-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.settings-formula-card-head-side {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.settings-formula-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 74px;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(50, 113, 233, 0.14), rgba(36, 70, 143, 0.08));
+  border: 1px solid rgba(50, 113, 233, 0.22);
+  color: #24468f;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.settings-formula-title {
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.settings-formula-signature-wrap {
+  overflow: auto;
+}
+
+.settings-formula-signature {
+  display: inline-block;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(238, 245, 241, 0.94);
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  color: #24468f;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.settings-formula-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-formula-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(247, 250, 248, 0.98);
+  border: 1px solid rgba(199, 213, 207, 0.95);
+  color: #4a5f57;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.settings-formula-detail-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.settings-formula-detail {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(247, 250, 248, 0.92);
+  border: 1px solid rgba(199, 213, 207, 0.9);
+}
+
+.settings-formula-detail strong {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.settings-formula-actions {
+  justify-content: flex-end;
+}
+
+.settings-formula-remove-button {
+  border-color: rgba(185, 28, 28, 0.18);
+  background: rgba(255, 241, 242, 0.92);
+  color: #b91c1c;
+}
+
+.settings-formula-remove-button:hover:not(:disabled) {
+  border-color: rgba(185, 28, 28, 0.28);
+  background: rgba(255, 228, 230, 0.98);
 }
 
 .settings-status,
@@ -7629,6 +8210,22 @@ body.route-published-report .report-live {
   .settings-provider-title {
     min-width: 0;
     width: 100%;
+  }
+
+  .settings-formulas-summary,
+  .settings-formula-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-formula-card-head,
+  .settings-formula-card-head-main {
+    width: 100%;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .settings-formula-card-head-side {
+    justify-content: flex-start;
   }
 
   .settings-status,

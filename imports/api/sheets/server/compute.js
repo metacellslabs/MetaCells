@@ -3,6 +3,10 @@ import { AIService } from '../../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../../engine/storage-service.js';
 import { GRID_COLS, GRID_ROWS } from '../../../engine/constants.js';
 import {
+  ensureRuntimeVirtualFormulaRun,
+  loadInstalledVirtualFormulaDefinitions,
+} from '../../virtual-formulas/index.js';
+import {
   ensureCachedSearchEmbeddings,
   isVectorEmbeddingMissingError,
 } from '../../search/index.js';
@@ -109,6 +113,69 @@ function applyFormulaSpillRuntimeMeta(
   formulaEngine.spillMatrixToSheet(sheetId, cellId, matrix, {
     preserveSourceCell: true,
   });
+}
+
+function extractVirtualFormulaPatchedCellValue(resultPatch, sheetId, cellId) {
+  const patch =
+    resultPatch && typeof resultPatch === 'object' && !Array.isArray(resultPatch)
+      ? resultPatch
+      : null;
+  const cells =
+    patch && patch.cells && typeof patch.cells === 'object' && !Array.isArray(patch.cells)
+      ? patch.cells
+      : null;
+  if (!cells) return { found: false, value: '' };
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  const sheetKey = normalizedSheetId && normalizedCellId
+    ? `${normalizedSheetId}:${normalizedCellId}`
+    : '';
+  if (sheetKey && Object.prototype.hasOwnProperty.call(cells, sheetKey)) {
+    return { found: true, value: cells[sheetKey] };
+  }
+  if (normalizedCellId && Object.prototype.hasOwnProperty.call(cells, normalizedCellId)) {
+    return { found: true, value: cells[normalizedCellId] };
+  }
+  return { found: false, value: '' };
+}
+
+function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
+  const meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : null;
+  if (!run || typeof run !== 'object') {
+    return { hasComputedValue: false, computedValue: '' };
+  }
+  const status = String(run.status || '').trim().toLowerCase();
+  const statusText = String(run.statusText || '').trim();
+  const patchedValue = extractVirtualFormulaPatchedCellValue(
+    run.resultPatch,
+    sheetId,
+    cellId,
+  );
+
+  if (status === 'completed') {
+    if (patchedValue.found) {
+      if (meta) {
+        meta.displayValue = String(
+          patchedValue.value == null ? '' : patchedValue.value,
+        );
+      }
+      return {
+        hasComputedValue: true,
+        computedValue: patchedValue.value,
+      };
+    }
+    return { hasComputedValue: false, computedValue: '' };
+  }
+
+  if (
+    meta &&
+    statusText &&
+    (status === 'queued' || status === 'running' || status === 'waiting')
+  ) {
+    meta.displayValue = statusText;
+  }
+
+  return { hasComputedValue: false, computedValue: '' };
 }
 
 function isVectorFormulaRaw(rawValue) {
@@ -305,7 +372,7 @@ async function ensureVectorFormulaEmbeddings(
   }
 }
 
-async function evaluateCellWithSearchEmbeddings(
+export async function evaluateCellWithSearchEmbeddings(
   formulaEngine,
   storageService,
   sheetId,
@@ -454,7 +521,7 @@ function appendGeneratedCellDependents(workbookData, reverseIndexes) {
   return target;
 }
 
-function createDependencyCollector() {
+export function createDependencyCollector() {
   const cells = [];
   const namedRefs = [];
   const channelLabels = [];
@@ -1169,7 +1236,7 @@ export async function computeSheetSnapshot({
         const sourceDependencyCollector = createDependencyCollector();
         const sourceRuntimeMeta = {};
         try {
-          const computedValue = await evaluateCellWithSearchEmbeddings(
+          let computedValue = await evaluateCellWithSearchEmbeddings(
             formulaEngine,
             storageService,
             sourceSheetId,
@@ -1182,6 +1249,28 @@ export async function computeSheetSnapshot({
               runtimeMeta: sourceRuntimeMeta,
             },
           );
+          if (
+            sourceRuntimeMeta.virtualFormulaInvocation &&
+            sourceRuntimeMeta.virtualFormulaInvocation.pending
+          ) {
+            const run = await ensureRuntimeVirtualFormulaRun({
+              ...sourceRuntimeMeta.virtualFormulaInvocation,
+              sheetDocumentId,
+              activeSheetId: sourceSheetId,
+              rootCellId: sourceCellId,
+              triggerKind: 'runtime-formula',
+              dependencySnapshot: sourceDependencyCollector.snapshot(),
+            });
+            const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
+              run,
+              sourceSheetId,
+              sourceCellId,
+              sourceRuntimeMeta,
+            );
+            if (resolvedRun.hasComputedValue) {
+              computedValue = resolvedRun.computedValue;
+            }
+          }
           const sourceDependencies = sourceDependencyCollector.snapshot();
           const dependencySignature = buildDependencySignature(
             storageService,
@@ -1336,7 +1425,7 @@ export async function computeSheetSnapshot({
           const dependencyCollector = createDependencyCollector();
           const runtimeMeta = {};
           try {
-            const computedValue = await evaluateCellWithSearchEmbeddings(
+            let computedValue = await evaluateCellWithSearchEmbeddings(
               formulaEngine,
               storageService,
               sheetId,
@@ -1349,6 +1438,28 @@ export async function computeSheetSnapshot({
                 runtimeMeta,
               },
             );
+            if (
+              runtimeMeta.virtualFormulaInvocation &&
+              runtimeMeta.virtualFormulaInvocation.pending
+            ) {
+              const run = await ensureRuntimeVirtualFormulaRun({
+                ...runtimeMeta.virtualFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sheetId,
+                rootCellId: cellId,
+                triggerKind: 'runtime-formula',
+                dependencySnapshot: dependencyCollector.snapshot(),
+              });
+              const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
+                run,
+                sheetId,
+                cellId,
+                runtimeMeta,
+              );
+              if (resolvedRun.hasComputedValue) {
+                computedValue = resolvedRun.computedValue;
+              }
+            }
             asyncDependenciesBySheet[sheetId][cellId] =
               dependencyCollector.snapshot();
             asyncComputedValues[sheetId][cellId] = computedValue;
@@ -1469,6 +1580,8 @@ export async function computeSheetSnapshot({
     () => storageService.readTabs(),
     buildCellIds(invalidatedWorkbook),
   );
+  formulaEngine.installedVirtualFormulaDefinitions =
+    await loadInstalledVirtualFormulaDefinitions('local-runtime');
 
   const valuesBySheet = {};
   const errorsBySheet = {};
@@ -1534,7 +1647,7 @@ export async function computeSheetSnapshot({
         const dependencyCollector = createDependencyCollector();
         const runtimeMeta = {};
         try {
-          const computedValue = await evaluateCellWithSearchEmbeddings(
+          let computedValue = await evaluateCellWithSearchEmbeddings(
             formulaEngine,
             storageService,
             sheetId,
@@ -1547,6 +1660,28 @@ export async function computeSheetSnapshot({
               runtimeMeta,
             },
           );
+          if (
+            runtimeMeta.virtualFormulaInvocation &&
+            runtimeMeta.virtualFormulaInvocation.pending
+          ) {
+            const run = await ensureRuntimeVirtualFormulaRun({
+              ...runtimeMeta.virtualFormulaInvocation,
+              sheetDocumentId,
+              activeSheetId: sheetId,
+              rootCellId: cellId,
+              triggerKind: forceRefreshAI ? 'manual-refresh' : 'runtime-formula',
+              dependencySnapshot: dependencyCollector.snapshot(),
+            });
+            const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
+              run,
+              sheetId,
+              cellId,
+              runtimeMeta,
+            );
+            if (resolvedRun.hasComputedValue) {
+              computedValue = resolvedRun.computedValue;
+            }
+          }
           sheetValues[cellId] = computedValue;
           sheetDependencies[cellId] = dependencyCollector.snapshot();
           sheetProcessedEventIds[cellId] = buildProcessedChannelEventIds(
@@ -1666,7 +1801,7 @@ export async function computeSheetSnapshot({
     //
     // Re-run evaluateWorkbook() so valuesBySheet gets the correct (non-'...') values.
     // This also ensures rawStorage is updated for shared-request cases.
-    evaluateWorkbook();
+    await evaluateWorkbook();
     rawStorage.markDependencyGraphAuthoritative(true, 'compute');
 
     await saveSnapshot(valuesBySheet, errorsBySheet, processedEventIdsBySheet);

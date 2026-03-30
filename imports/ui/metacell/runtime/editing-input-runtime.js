@@ -273,25 +273,6 @@ export function bindOverlayEditingInputEvents(app) {
     var overlayRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
     app.syncActiveEditorValue(overlayRaw, { syncOverlay: false });
     if (
-      app.isEditingCell(sourceInput) &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
-    ) {
-      var mentionResult = app.handleCellMentionNavigation(sourceInput, e.key, {
-        jump: false,
-        extendRange: !!e.shiftKey,
-        origin: 'cell',
-      });
-      if (mentionResult && mentionResult.status === 'applied') {
-        e.preventDefault();
-        return;
-      }
-    }
-    if (
       !e.metaKey &&
       !e.ctrlKey &&
       e.key === 'Escape' &&
@@ -322,42 +303,6 @@ export function bindOverlayEditingInputEvents(app) {
       if (typeof e.stopImmediatePropagation === 'function') {
         e.stopImmediatePropagation();
       }
-      return;
-    }
-    if (
-      app.isEditingCell(sourceInput) &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight') &&
-      app.canInsertFormulaMention(getCurrentEditingRaw(app, sourceInput))
-    ) {
-      e.preventDefault();
-      app.handleCellMentionNavigation(sourceInput, e.key, {
-        jump: !!(e.metaKey || e.ctrlKey),
-        extendRange: !!e.shiftKey,
-        origin: 'cell',
-      });
-      app.syncActiveEditorValue(sourceInput.value);
-      return;
-    }
-    if (
-      !e.metaKey &&
-      !e.ctrlKey &&
-      !e.altKey &&
-      !e.shiftKey &&
-      app.isEditingCell(sourceInput) &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
-    ) {
-      e.preventDefault();
-      var overlayArrowRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
-      app.syncActiveEditorValue(overlayArrowRaw, { syncOverlay: false });
-      handleCellEditingArrowNavigate(app, sourceInput, e.key, {
-        origin: 'cell',
-      });
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {

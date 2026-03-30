@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 function TabDocIcon() {
   return (
     <svg
@@ -24,15 +26,36 @@ export function WorkbookTabBar({
   workbookUiState,
   appRef,
   onOpenPublishDialog,
+  onPublishActiveVirtualFormula,
+  activeVirtualFormulaUi,
   publishedMode = false,
   isPreparingPublishDialog = false,
 }) {
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef(null);
   const ui =
     workbookUiState && typeof workbookUiState === 'object'
       ? workbookUiState
       : {};
   const tabs = Array.isArray(ui.tabs) ? ui.tabs : [];
   const tabCount = tabs.length;
+  const canPublishFormula =
+    activeVirtualFormulaUi &&
+    activeVirtualFormulaUi.available === true &&
+    String(activeVirtualFormulaUi.cellId || '').trim();
+
+  useEffect(() => {
+    if (!exportMenuOpen) return undefined;
+    const handlePointerDown = (event) => {
+      const target = event.target;
+      if (exportMenuRef.current && !exportMenuRef.current.contains(target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [exportMenuOpen]);
+
   return (
     <div
       className="tabs-bar"
@@ -114,19 +137,53 @@ export function WorkbookTabBar({
         })}
       </div>
       {!publishedMode ? (
-        <button
-          type="button"
-          className="tabs-publish-button"
-          disabled={isPreparingPublishDialog}
-          onClick={() => {
-            if (isPreparingPublishDialog) return;
-            if (typeof onOpenPublishDialog === 'function') {
-              onOpenPublishDialog();
-            }
-          }}
-        >
-          {isPreparingPublishDialog ? 'Preparing preview...' : 'Publish to hub'}
-        </button>
+        <div className={`tabs-export-menu${exportMenuOpen ? ' is-open' : ''}`} ref={exportMenuRef}>
+          <button
+            type="button"
+            className="tabs-export-button"
+            aria-haspopup="menu"
+            aria-expanded={exportMenuOpen ? 'true' : 'false'}
+            disabled={isPreparingPublishDialog}
+            onClick={() => {
+              if (isPreparingPublishDialog) return;
+              setExportMenuOpen((current) => !current);
+            }}
+          >
+            {isPreparingPublishDialog ? 'Preparing preview...' : 'Export'}
+          </button>
+          {exportMenuOpen ? (
+            <div className="tabs-export-popover" role="menu">
+              <button
+                type="button"
+                className="tabs-export-option"
+                role="menuitem"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  if (typeof onOpenPublishDialog === 'function') {
+                    onOpenPublishDialog();
+                  }
+                }}
+              >
+                Publish workbook
+              </button>
+              {canPublishFormula ? (
+                <button
+                  type="button"
+                  className="tabs-export-option"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    if (typeof onPublishActiveVirtualFormula === 'function') {
+                      onPublishActiveVirtualFormula();
+                    }
+                  }}
+                >
+                  Publish formula
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       <button
         id="delete-tab"

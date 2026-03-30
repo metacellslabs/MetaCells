@@ -1,4 +1,5 @@
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -16,7 +17,7 @@ function formatNestedError(error) {
 }
 
 function logHackerNews(event, payload) {
-  console.log(`[channels.hackernews] ${event}`, payload);
+  logChannelServerMessage('channels.hackernews', event, payload);
 }
 
 function validateHackerNewsSettings(settings) {

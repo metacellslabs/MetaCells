@@ -21,6 +21,7 @@ import {
 } from '../events.js';
 import { getRegisteredChannelHandlerById } from './handlers/index.js';
 import { publishServerEvent } from '../../../../server/ws-events.js';
+import { logChannelServerMessage } from './logging.js';
 
 const activeChannelPolls = new Set();
 const activeChannelSubscriptions = new Map();
@@ -29,7 +30,7 @@ const activeChannelSubscriptionStarts = new Map();
 let channelPollingWorkerStarted = false;
 
 function logChannelRuntime(event, payload) {
-  console.log(`[channels] ${event}`, payload);
+  logChannelServerMessage('channels', event, payload);
 }
 
 function publishChannelEvent(type, channel, payload = {}) {
@@ -295,6 +296,18 @@ async function triggerChannelMentionRecompute(channelLabel) {
   await recomputeSheetsMentioningChannel(label);
 }
 
+async function triggerVirtualFormulaChannelWatchers(channelLabel) {
+  const label = normalizeChannelLabel(channelLabel);
+  if (!label) return { matchedCount: 0, triggeredCount: 0 };
+  const { dispatchWatcherSignals } = await import('../../virtual-formulas/index.js');
+  return (
+    (await dispatchWatcherSignals({
+      signals: [{ kind: 'channel', label }],
+      triggerKind: 'channel-event',
+    })) || { matchedCount: 0, triggeredCount: 0 }
+  );
+}
+
 async function applyChannelEvent(channel, payload, nextUid) {
   const handler = getChannelHandler(channel.connectorId);
   const handled = await handler.normalizeEvent({
@@ -333,6 +346,16 @@ async function applyChannelEvent(channel, payload, nextUid) {
     preview: buildChannelEventPreview(savedEvent),
     nextUid: Number(nextUid) || 0,
   });
+
+  try {
+    await triggerVirtualFormulaChannelWatchers(channel.label);
+  } catch (error) {
+    logChannelRuntime('watcher.dispatch.failed', {
+      channelId: String(channel.id || ''),
+      label: String(channel.label || ''),
+      message: error && error.message ? error.message : String(error),
+    });
+  }
 
   await triggerChannelMentionRecompute(channel.label);
 }
