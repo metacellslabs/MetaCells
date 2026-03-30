@@ -120,6 +120,7 @@ Format row:
 - `data-testid="cell-italic-button"`
 - `data-testid="bind-channel-mode-select"`
 - `data-testid="bind-channel-select"`
+- `data-testid="bind-channel-clear-button"`
 - `data-testid="attach-file-button"`
 - `data-testid="assistant-chat-button"`
 - `data-testid="formula-tracker-button"`

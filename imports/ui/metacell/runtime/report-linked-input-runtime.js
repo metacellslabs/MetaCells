@@ -11,11 +11,26 @@ import {
   startAttachmentSelectionFromSource,
 } from './attachment-selection-facade.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
+import { buildAttachmentHref } from './attachment-render-runtime.js';
 import {
   canPreviewAttachmentFile,
   openAttachmentContentPreview,
   openAttachmentFilePreview,
 } from './attachment-preview-runtime.js';
+
+function triggerAttachmentDownload(name, href) {
+  var link = document.createElement('a');
+  link.href = String(href || '');
+  link.download = String(name || 'Attached file');
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    if (link.parentNode) link.parentNode.removeChild(link);
+  }
+}
 
 export function injectLinkedInputsFromPlaceholders(app, root) {
   if (!root) return;
@@ -128,14 +143,6 @@ export function createLinkedReportFileElement(app, inputResolved) {
     shell.appendChild(choose);
   }
 
-  if (attachment && attachment.name) {
-    var remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'report-file-remove';
-    remove.textContent = '×';
-    remove.title = 'Remove file';
-    shell.appendChild(remove);
-  }
   return shell;
 }
 
@@ -158,6 +165,11 @@ export function handleReportFileShellAction(app, shell, removeOnly) {
 
   var attachment = resolveCellAttachment(app, sheetId, cellId);
   if (attachment) {
+    var downloadHref = buildAttachmentHref(app && app.grid, attachment);
+    if (attachment.generated === true && String(downloadHref || '').trim()) {
+      triggerAttachmentDownload(attachment.name, downloadHref);
+      return;
+    }
     if (canPreviewAttachmentFile(attachment)) {
       openAttachmentFilePreview(app, sheetId, cellId, shell);
       return;

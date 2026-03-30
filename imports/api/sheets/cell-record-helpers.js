@@ -13,6 +13,26 @@ function normalizeChannelBinding(bindingValue) {
   return { id, label, mode, eventMode: mode };
 }
 
+function hasMeaningfulCellPresentation(cellValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : {};
+  return !!(
+    String(cell.format || 'text') !== 'text' ||
+    String(cell.align || 'left') !== 'left' ||
+    cell.wrapText === true ||
+    cell.bold === true ||
+    cell.italic === true ||
+    cell.decimalPlaces != null ||
+    String(cell.backgroundColor || '') !== '' ||
+    String(cell.fontFamily || 'default') !== 'default' ||
+    (Number.isFinite(cell.fontSize) && Number(cell.fontSize) !== 14) ||
+    (isPlainObject(cell.borders) &&
+      (cell.borders.top === true ||
+        cell.borders.right === true ||
+        cell.borders.bottom === true ||
+        cell.borders.left === true))
+  );
+}
+
 export function getWorkbookSheetCells(workbookValue, sheetId) {
   const workbook = isPlainObject(workbookValue) ? workbookValue : {};
   const sheets = isPlainObject(workbook.sheets) ? workbook.sheets : {};
@@ -224,8 +244,21 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   const source = String(cell.source || '');
   const generatedBy = String(cell.generatedBy || '').toUpperCase();
   const isFormula = !!source && /^[='>#]/.test(source);
+  const channelBinding = normalizeChannelBinding(cell.channelBinding);
+  const schedule =
+    cell.schedule && typeof cell.schedule === 'object' ? cell.schedule : null;
 
   if (!source && generatedBy) {
+    return null;
+  }
+
+  if (
+    !source &&
+    !generatedBy &&
+    !schedule &&
+    !channelBinding &&
+    !hasMeaningfulCellPresentation(cell)
+  ) {
     return null;
   }
 
@@ -238,7 +271,7 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
       error: '',
       lastProcessedChannelEventIds: {},
       channelFeedMeta: null,
-      channelBinding: normalizeChannelBinding(cell.channelBinding),
+      channelBinding: channelBinding,
       meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
       computedVersion: 0,
       dependencyVersion: 0,
@@ -255,7 +288,7 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
     error: '',
     lastProcessedChannelEventIds: {},
     channelFeedMeta: null,
-    channelBinding: normalizeChannelBinding(cell.channelBinding),
+    channelBinding: channelBinding,
     computedVersion: nextVersion,
     dependencyVersion: nextVersion,
     dependencySignature: '',

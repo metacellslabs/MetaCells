@@ -1,5 +1,7 @@
 import { normalizeVectorSearchText, getCachedTextEmbedding, setCachedTextEmbedding } from '../../engine/vector-search.js';
 
+const inFlightEmbeddingRequests = new Map();
+
 function rewriteLoopbackBaseUrl(rawUrl) {
   const baseUrl = String(rawUrl || '').trim().replace(/\/+$/, '');
   const alias = String(process.env.METACELLS_CONTAINER_HOST_ALIAS || '').trim();
@@ -105,28 +107,74 @@ export async function ensureCachedSearchEmbeddings(
   if (!values.length) return [];
 
   const missing = [];
+  const waiting = [];
   const seen = new Set();
   for (let i = 0; i < values.length; i += 1) {
     const text = values[i];
     if (!text || seen.has(text)) continue;
     seen.add(text);
-    if (!getCachedTextEmbedding(storageService, text, normalizedType)) {
-      missing.push(text);
+    if (getCachedTextEmbedding(storageService, text, normalizedType)) {
+      continue;
     }
+    const inFlightKey = `${normalizedType}:${text}`;
+    const existingRequest = inFlightEmbeddingRequests.get(inFlightKey);
+    if (existingRequest) {
+      waiting.push(existingRequest);
+      continue;
+    }
+    missing.push(text);
   }
-  if (!missing.length) return values;
+  if (waiting.length) {
+    await Promise.allSettled(waiting);
+  }
+
+  const stillMissing = missing.filter(
+    (text) => !getCachedTextEmbedding(storageService, text, normalizedType),
+  );
+  if (!stillMissing.length) return values;
 
   console.log('[search] embed.cache_miss', {
     inputType: normalizedType,
-    missingCount: missing.length,
-    sample: missing.slice(0, 3),
+    missingCount: stillMissing.length,
+    sample: stillMissing.slice(0, 3),
   });
-  const vectors = await fetchSearchEmbeddings(missing, normalizedType);
-  for (let i = 0; i < missing.length; i += 1) {
-    setCachedTextEmbedding(storageService, missing[i], normalizedType, vectors[i]);
+
+  const deferreds = stillMissing.map((text) => {
+    let resolveDeferred;
+    let rejectDeferred;
+    const promise = new Promise((resolve, reject) => {
+      resolveDeferred = resolve;
+      rejectDeferred = reject;
+    });
+    inFlightEmbeddingRequests.set(`${normalizedType}:${text}`, promise);
+    return {
+      text,
+      resolve: resolveDeferred,
+      reject: rejectDeferred,
+    };
+  });
+
+  try {
+    const vectors = await fetchSearchEmbeddings(stillMissing, normalizedType);
+    for (let i = 0; i < stillMissing.length; i += 1) {
+      setCachedTextEmbedding(storageService, stillMissing[i], normalizedType, vectors[i]);
+    }
+    for (let i = 0; i < deferreds.length; i += 1) {
+      deferreds[i].resolve(true);
+    }
+  } catch (error) {
+    for (let i = 0; i < deferreds.length; i += 1) {
+      deferreds[i].reject(error);
+    }
+    throw error;
+  } finally {
+    for (let i = 0; i < stillMissing.length; i += 1) {
+      inFlightEmbeddingRequests.delete(`${normalizedType}:${stillMissing[i]}`);
+    }
   }
-  for (let i = 0; i < missing.length; i += 1) {
-    if (!getCachedTextEmbedding(storageService, missing[i], normalizedType)) {
+
+  for (let i = 0; i < stillMissing.length; i += 1) {
+    if (!getCachedTextEmbedding(storageService, stillMissing[i], normalizedType)) {
       throw new Error(
         `search.embed cache write failed for ${normalizedType} input ${i + 1}`,
       );

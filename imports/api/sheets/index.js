@@ -780,6 +780,14 @@ function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValue) {
 
     listWorkbookSheetCellEntries(clientWorkbook, sheetId).forEach(
       ({ cellId, cell: clientCell }) => {
+        const normalizedClientCell =
+          clientCell && typeof clientCell === 'object' ? { ...clientCell } : {};
+        if (
+          normalizedClientCell &&
+          !Object.prototype.hasOwnProperty.call(normalizedClientCell, 'channelBinding')
+        ) {
+          normalizedClientCell.channelBinding = null;
+        }
         const previousCell =
           getWorkbookCellRecord(persistedWorkbook, sheetId, cellId) || {};
         setWorkbookCellRecord(
@@ -788,7 +796,7 @@ function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValue) {
           cellId,
           normalizeMergedDocumentCell(previousCell, {
             ...previousCell,
-            ...(clientCell && typeof clientCell === 'object' ? clientCell : {}),
+            ...normalizedClientCell,
           }),
         );
       },
@@ -1811,9 +1819,7 @@ registerMethods({
         expectedRevision,
       });
     }
-    const previousWorkbook = decodeWorkbookDocument(
-      (sheetDocument && sheetDocument.workbook) || {},
-    );
+    const previousWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
     const nextWorkbook = mergeWorkbookDocument(previousWorkbook, clientWorkbook);
     const changes = collectChangedDependencySignals(
       previousWorkbook,

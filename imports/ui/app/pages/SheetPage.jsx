@@ -982,6 +982,16 @@ export function SheetPage({
     appRef.current.applyChannelBindingSelection(channelId, mode);
   };
 
+  const handleClearChannelBindingSelection = () => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.clearChannelBindingSelection !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.clearChannelBindingSelection();
+  };
+
   const handleApplyAIResultMode = (mode) => {
     if (
       !appRef.current ||
@@ -1108,6 +1118,7 @@ export function SheetPage({
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
             onApplyAIResultMode={handleApplyAIResultMode}
             onApplyChannelBindingSelection={handleApplyChannelBindingSelection}
+            onClearChannelBindingSelection={handleClearChannelBindingSelection}
             onHandleRegionRecording={handleRegionRecording}
             onDownloadRegionRecording={handleDownloadRegionRecording}
           />
