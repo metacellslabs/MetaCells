@@ -271,11 +271,21 @@ fn app_data_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
   Ok(path)
 }
 
+fn strip_unc_prefix(path: PathBuf) -> PathBuf {
+  let s = path.to_string_lossy();
+  if let Some(stripped) = s.strip_prefix("\\\\?\\") {
+    PathBuf::from(stripped)
+  } else {
+    path
+  }
+}
+
 fn resource_runtime_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
   let resource_dir = app
     .path()
     .resource_dir()
     .map_err(|error| format!("Failed to resolve resource directory: {error}"))?;
+  let resource_dir = strip_unc_prefix(resource_dir);
   let candidates = [
     resource_dir.join("desktop-runtime"),
     resource_dir.join(".desktop-runtime"),
