@@ -1968,7 +1968,8 @@ registerMethods({
       manualTriggerAI: !!(options && options.manualTriggerAI),
       changedSignals,
       explicitTargetCellMap,
-      persistWorkbook: async (nextWorkbook) => {
+      persistWorkbook: async (nextWorkbook, _persistOptions) => {
+        const suppressEvent = true;
         const normalizedNextWorkbook = decodeWorkbookDocument(nextWorkbook);
         const latestSheetDocument = await Sheets.findOneAsync(
           { _id: sheetId },
@@ -2018,25 +2019,27 @@ registerMethods({
         if (changes.length) {
           await notifyQueuedSheetDependenciesChanged(sheetId, changes);
         }
-        publishWorkbookRuntimeUpdatedEvent({
-          sheetDocumentId: sheetId,
-          activeSheetId,
-          revision: runtimeRevision,
-          documentRevision,
-          runtimeRevision,
-          changedCellIds: changedRuntimeCellIds,
-          cellPatchBySheet: buildCellPatchBySheet(
-            normalizedNextWorkbook,
+        if (!suppressEvent) {
+          publishWorkbookRuntimeUpdatedEvent({
+            sheetDocumentId: sheetId,
             activeSheetId,
-            changedRuntimeCellIds,
-          ),
-          channelLabel: changes.some((change) => change && change.kind === 'channel')
-            ? String(
-                (changes.find((change) => change && change.kind === 'channel') || {})
-                  .label || '',
-              )
-            : '',
-        });
+            revision: runtimeRevision,
+            documentRevision,
+            runtimeRevision,
+            changedCellIds: changedRuntimeCellIds,
+            cellPatchBySheet: buildCellPatchBySheet(
+              normalizedNextWorkbook,
+              activeSheetId,
+              changedRuntimeCellIds,
+            ),
+            channelLabel: changes.some((change) => change && change.kind === 'channel')
+              ? String(
+                  (changes.find((change) => change && change.kind === 'channel') || {})
+                    .label || '',
+                )
+              : '',
+          });
+        }
         await syncWorkbookSchedulesAfterPersist(
           {
             sheetDocumentId: sheetId,
@@ -2077,7 +2080,7 @@ registerMethods({
             return nextWorkbook;
           })()
         : result && result.workbook;
-    if (nextWorkbookAfterChannelHistory && result) {
+    if (nextWorkbookAfterChannelHistory && result && nextWorkbookAfterChannelHistory !== result.workbook) {
       const previousWorkbookBeforeChannelHistory = decodeWorkbookDocument(
         result.workbook || {},
       );
@@ -2099,15 +2102,7 @@ registerMethods({
         },
       });
       runtimeRevision = toWorkbookRevision(persistedAt);
-      publishWorkbookRuntimeUpdatedEvent({
-        sheetDocumentId: sheetId,
-        activeSheetId,
-        revision: runtimeRevision,
-        documentRevision,
-        runtimeRevision,
-        changedCellIds: [],
-        cellPatchBySheet: null,
-      });
+      // Event suppressed — same reason as above (race with RPC response).
       await syncWorkbookSchedulesAfterPersist(
         {
           sheetDocumentId: sheetId,
@@ -2148,22 +2143,12 @@ registerMethods({
           )
         : null;
 
-    if (result && result.values && changedCellIds.length) {
-      const pendingCellIds = changedCellIds.filter((cellId) => {
-        const value = String(result.values[cellId] == null ? '' : result.values[cellId]);
-        return value === '...' || value === '(manual: click Update)';
-      });
-      publishWorkbookRuntimeUpdatedEvent({
-        sheetDocumentId: sheetId,
-        activeSheetId,
-        revision: String(runtimeRevision || documentRevision || ''),
-        documentRevision,
-        runtimeRevision,
-        pendingCellIds,
-        changedCellIds,
-        cellPatchBySheet: runtimePatchBySheet,
-      });
-    }
+    // Event is intentionally NOT published here.
+    // The RPC response delivers the result directly to the calling client.
+    // Publishing a WebSocket event before the HTTP response arrives causes
+    // the client to increment its computeRequestToken (via scheduleRefresh),
+    // which makes it discard the RPC response when it arrives — leading to
+    // an infinite recompute loop for cells with TABLE/spill results.
 
     if (result && result.workbook) {
       result.workbook = stripWorkbookAttachmentInlineData(result.workbook);

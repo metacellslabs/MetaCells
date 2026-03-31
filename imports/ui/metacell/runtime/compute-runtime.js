@@ -96,7 +96,11 @@ function applyServerRuntimePatch(app, sheetId, sheetPatch) {
       sheetPatch[cellId] && typeof sheetPatch[cellId] === 'object'
         ? sheetPatch[cellId]
         : null;
-    if (!patch || patch.clear === true) return false;
+    if (!patch) return false;
+    if (patch.clear === true) {
+      if (!app.storage.applyServerCellPatch(sheetId, cellId, patch)) return false;
+      continue;
+    }
     var localSource = String(app.getRawCellValue(cellId) || '');
     var nextSource = String(patch.source || '');
     if (localSource && localSource !== nextSource) return false;
@@ -399,6 +403,9 @@ export function computeAll(app) {
       : null;
   var isManualTrigger = !!(options && options.manualTriggerAI);
   app.backgroundComputeEnabled = true;
+  if (app._computeAllInFlight && !isManualTrigger) {
+    return;
+  }
   if (app.isReportActive()) {
     app.renderReportLiveValues();
     return;
@@ -454,6 +461,7 @@ export function computeAll(app) {
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
   });
+  app._computeAllInFlight = true;
   rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
@@ -600,6 +608,9 @@ export function computeAll(app) {
       traceCellUpdateClient(trace, 'compute_call.failed', {
         message: String(error && error.message ? error.message : error || ''),
       });
+    })
+    .finally(function () {
+      app._computeAllInFlight = false;
     });
 }
 
@@ -613,7 +624,8 @@ export function refreshVisibleSheetFromServer(app) {
     return Promise.resolve(null);
   }
 
-  var requestToken = ++app.computeRequestToken;
+  if (!app._refreshRequestToken) app._refreshRequestToken = 0;
+  var requestToken = ++app._refreshRequestToken;
   var activeSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
@@ -643,7 +655,7 @@ export function refreshVisibleSheetFromServer(app) {
     targetCellIds: hintedChangedCellIds,
   })
     .then(function (result) {
-      if (requestToken !== app.computeRequestToken) return null;
+      if (requestToken !== app._refreshRequestToken) return null;
       if (activeSheetId !== app.activeSheetId) return null;
       var refreshPatch = getResultSheetPatch(
         result,

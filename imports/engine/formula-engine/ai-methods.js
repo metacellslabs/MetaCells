@@ -438,6 +438,25 @@ export const aiMethods = {
       typeof this.storageService.getCellDisplayValue === 'function'
         ? String(this.storageService.getCellDisplayValue(sheetId, cellId) || '')
         : '';
+    // Attachment cells that are not actively pending/converting should be
+    // treated as resolved for dependency purposes. Their stored state may be
+    // stale 'pending' from a previous session that was never cleared.
+    var attachment = this.parseAttachmentSource
+      ? this.parseAttachmentSource(raw)
+      : null;
+    if (attachment) {
+      // An attachment is genuinely pending only if it has pending/converting
+      // flags AND has something to process (a name, content, or artifact ID).
+      // Empty stubs with pending:true but no file data are dead placeholders
+      // that will never complete — treat them as resolved.
+      var isActivelyProcessing =
+        (attachment.pending === true || attachment.converting === true) &&
+        !!(attachment.name || attachment.content || attachment.contentArtifactId || attachment.binaryArtifactId);
+      if (isActivelyProcessing) {
+        return false;
+      }
+      return true;
+    }
     if (!state) {
       if (!isFormula) return true;
       if (
