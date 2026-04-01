@@ -1430,6 +1430,26 @@ async function resumeRunFromExternalSuccess(run, input = {}) {
     output: asPlainObject(source.output),
   });
   latestRun = completedWait.run;
+  const steps = await listRunStepsInternal(latestRun._id);
+  for (const step of steps) {
+    const stepId = String(step && step.stepId ? step.stepId : '').trim();
+    if (!['eval-output-source', 'await-external', 'materialize-output', 'finalize'].includes(stepId)) {
+      continue;
+    }
+    if (stepId === 'await-external') {
+      continue;
+    }
+    await VirtualFormulaRunSteps.updateAsync(step._id, {
+      $set: {
+        status: 'pending',
+        output: {},
+        error: '',
+        completedAt: null,
+        leaseOwner: '',
+        leaseUntil: null,
+      },
+    });
+  }
   latestRun = await advanceRunByProcessingReadySteps(latestRun);
   return latestRun;
 }

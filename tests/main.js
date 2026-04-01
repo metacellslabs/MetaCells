@@ -928,6 +928,168 @@ describe('metacells', function () {
         pkg.definition.executionGraph.nodes.map((node) => node.kind),
         ['capture-inputs', 'eval-cell', 'await-external', 'materialize-output', 'finalize'],
       );
+      assert.strictEqual(pkg.definition.defaults.portableExecution, null);
+    });
+
+    it('exports portable execution prompt spec for prompt-driven runtime formulas', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Portable Prompt Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              A1: { source: "'translate this into russian: @A1" },
+              F5: {
+                source: '=NEWFORMULA("rus_portable",@A1,@B2,"translate into russian")',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.deepStrictEqual(pkg.definition.defaults.portableExecution, {
+        mode: 'ask',
+        promptTemplate: 'translate this into russian: @A1',
+        rawSource: "'translate this into russian: @A1",
+        sourceRef: {
+          kind: 'local-cell',
+          token: '@A1',
+          sheetId: 'sheet-1',
+          sheetName: 'Sheet 1',
+          cellId: 'A1',
+        },
+      });
+    });
+
+    it('preserves portable named and sheet refs in exported runtime packages', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Portable Ref Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        tabs: [
+          { id: 'sheet-1', name: 'Sheet 1', type: 'sheet' },
+          { id: 'sheet-2', name: 'Ideas', type: 'sheet' },
+          { id: 'report', name: 'Report', type: 'report' },
+        ],
+        activeTabId: 'sheet-1',
+        namedCells: {
+          brief: {
+            sheetId: 'sheet-2',
+            cellId: 'B3',
+          },
+        },
+        sheets: {
+          'sheet-1': {
+            cells: {
+              F5: {
+                source:
+                  '=NEWFORMULA("portable_refs",@brief,@report,"portable refs test")',
+              },
+            },
+          },
+          'sheet-2': {
+            cells: {
+              B3: {
+                source: 'Ship the mobile automation runner.',
+              },
+              C4: {
+                source: 'Additional context',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.deepStrictEqual(pkg.definition.defaults.portableDefinitionRef, {
+        kind: 'local-cell',
+        sheetId: 'sheet-1',
+        sheetName: 'Sheet 1',
+        cellId: 'F5',
+        token: '@F5',
+      });
+      assert.deepStrictEqual(pkg.definition.defaults.portableInputRefs, [
+        {
+          kind: 'named-cell',
+          token: '@brief',
+          name: 'brief',
+          sheetId: 'sheet-2',
+          sheetName: 'Ideas',
+          cellId: 'B3',
+        },
+      ]);
+      assert.deepStrictEqual(pkg.definition.defaults.portableOutputRef, {
+        kind: 'report',
+        token: '@report',
+        reportName: 'report',
+        reportTabId: 'report',
+      });
+    });
+
+    it('preserves portable sheet-qualified refs in exported runtime packages', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Portable Sheet Ref Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        tabs: [
+          { id: 'sheet-1', name: 'Sheet 1', type: 'sheet' },
+          { id: 'sheet-2', name: 'Ideas', type: 'sheet' },
+        ],
+        activeTabId: 'sheet-1',
+        namedCells: {},
+        sheets: {
+          'sheet-1': {
+            cells: {
+              F5: {
+                source:
+                  '=NEWFORMULA("portable_sheet_refs",@\'Ideas\'!B3,@\'Ideas\'!C4,"portable sheet refs test")',
+              },
+            },
+          },
+          'sheet-2': {
+            cells: {
+              B3: {
+                source: 'Input from another sheet',
+              },
+              C4: {
+                source: 'Output target on another sheet',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.deepStrictEqual(pkg.definition.defaults.portableInputRefs, [
+        {
+          kind: 'sheet-cell',
+          token: "@'Ideas'!B3",
+          sheetName: 'Ideas',
+          sheetId: 'sheet-2',
+          cellId: 'B3',
+        },
+      ]);
+      assert.deepStrictEqual(pkg.definition.defaults.portableOutputRef, {
+        kind: 'sheet-cell',
+        token: "@'Ideas'!C4",
+        sheetName: 'Ideas',
+        sheetId: 'sheet-2',
+        cellId: 'C4',
+      });
     });
 
     it('previews indirect attachment dependencies for runtime NEWFORMULA exports', async function () {
