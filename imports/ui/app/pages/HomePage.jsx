@@ -23,6 +23,11 @@ function MarketplaceButtonIcon() {
   );
 }
 
+function isHiddenMobileRunSheet(sheet) {
+  const name = String((sheet && sheet.name) || '').trim();
+  return name.startsWith('Mobile Run:');
+}
+
 export function HomePage() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -45,7 +50,8 @@ export function HomePage() {
         setSheets(
           nextSheets.filter(
             (sheet) =>
-              !removedSheetIds.has(String((sheet && sheet._id) || '')),
+              !removedSheetIds.has(String((sheet && sheet._id) || '')) &&
+              !isHiddenMobileRunSheet(sheet),
           ),
         );
         setIsLoading(false);
@@ -102,6 +108,7 @@ export function HomePage() {
       }
 
       if (type === 'sheets.created') {
+        if (isHiddenMobileRunSheet(payload)) return;
         removedSheetIdsRef.current.delete(sheetId);
         setSheets((current) => {
           const source = Array.isArray(current) ? current : [];

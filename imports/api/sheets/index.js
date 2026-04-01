@@ -1026,7 +1026,28 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         : {},
   });
   const channelPayloads = await getActiveChannelPayloadMap();
-  const rawStorage = new WorkbookStorageAdapter(workbook);
+  const invalidationSignals = []
+    .concat(
+      runtimeInputCells.map((entry) => ({
+        kind: 'cell',
+        sheetId: String(entry && entry.sheetId ? entry.sheetId : '').trim(),
+        cellId: String(entry && entry.cellId ? entry.cellId : '').trim().toUpperCase(),
+      })),
+    )
+    .concat(
+      runtimeResourceCells.map((entry) => ({
+        kind: 'cell',
+        sheetId: String(entry && entry.sheetId ? entry.sheetId : '').trim(),
+        cellId: String(entry && entry.cellId ? entry.cellId : '').trim().toUpperCase(),
+      })),
+    )
+    .filter((entry) => entry.sheetId && entry.cellId);
+  const recalculationWorkbook = rebuildWorkbookDependencyGraph(workbook, channelPayloads);
+  const invalidatedWorkbook = decodeWorkbookDocument(
+    invalidateWorkbookDependencies(recalculationWorkbook, invalidationSignals),
+  );
+  const preparedWorkbook = rebuildWorkbookDependencyGraph(invalidatedWorkbook, channelPayloads);
+  const rawStorage = new WorkbookStorageAdapter(preparedWorkbook);
   const storageService = new StorageService(rawStorage);
   const aiService = new AIService(storageService, () => {}, {
     sheetDocumentId: evaluationSheetDocumentId,
@@ -1081,6 +1102,21 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       pendingInvocation: null,
     };
   }
+  const evaluatedWorkbook = rawStorage.snapshot();
+  const evaluatedCellRecord =
+    getWorkbookCellRecord(evaluatedWorkbook, targetSheetId, targetCellId) || {};
+  const resolvedComputedValue = Object.prototype.hasOwnProperty.call(
+    evaluatedCellRecord,
+    'computedValue',
+  )
+    ? evaluatedCellRecord.computedValue
+    : computedValue;
+  const resolvedDisplayValue = Object.prototype.hasOwnProperty.call(
+    evaluatedCellRecord,
+    'displayValue',
+  )
+    ? evaluatedCellRecord.displayValue
+    : storageService.getCellDisplayValue(targetSheetId, targetCellId);
 
   const pendingAIPrompt = !!(
     !(
@@ -1100,11 +1136,11 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     statusText: String(
       (pendingAIPrompt ? runtimeQueueMeta.statusText : '') ||
       runtimeMeta.displayValue ||
-      storageService.getCellDisplayValue(targetSheetId, targetCellId) ||
+      resolvedDisplayValue ||
       '',
     ).trim(),
-    computedValue,
-    displayValue: storageService.getCellDisplayValue(targetSheetId, targetCellId),
+    computedValue: resolvedComputedValue,
+    displayValue: resolvedDisplayValue,
     spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
     runtimeOutput:
       defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
@@ -1886,52 +1922,73 @@ async function collectAttachmentDependencyEntries(
 
 async function collectRuntimeFormulaFileDependencies(formulaEngine, storageService, definition) {
   const source = definition && typeof definition === 'object' ? definition : null;
-  if (!source || !source.output || typeof source.output !== 'object') return [];
-  const output = source.output;
-  const outputKind = String(output.kind || '').trim().toLowerCase();
-  const outputSheetId = String(output.sheetId || source.sheetId || '').trim();
-  const outputCellId = String(
-    outputKind === 'cell'
-      ? output.cellId || ''
-      : outputKind === 'region' &&
-          formulaEngine &&
-          typeof formulaEngine.findVirtualFormulaRegionSpillSource === 'function'
-        ? formulaEngine.findVirtualFormulaRegionSpillSource(source)
-        : '',
-  )
-    .trim()
-    .toUpperCase();
-  if (!outputSheetId || !outputCellId) return [];
+  if (!source) return [];
 
   const dependencyCollector = createDependencyCollector();
-  try {
-    await evaluateCellWithSearchEmbeddings(
-      formulaEngine,
-      storageService,
-      outputSheetId,
-      outputCellId,
-      {},
-      {
-        forceRefreshAI: false,
-        channelPayloads: {},
-        dependencyCollector,
-        runtimeMeta: {},
-      },
-    );
-  } catch (_error) {
-    // Best effort only; export can still proceed without dependency hints.
+  if (source.output && typeof source.output === 'object') {
+    const output = source.output;
+    const outputKind = String(output.kind || '').trim().toLowerCase();
+    const outputSheetId = String(output.sheetId || source.sheetId || '').trim();
+    const outputCellId = String(
+      outputKind === 'cell'
+        ? output.cellId || ''
+        : outputKind === 'region' &&
+            formulaEngine &&
+            typeof formulaEngine.findVirtualFormulaRegionSpillSource === 'function'
+          ? formulaEngine.findVirtualFormulaRegionSpillSource(source)
+          : '',
+    )
+      .trim()
+      .toUpperCase();
+    if (outputSheetId && outputCellId) {
+      try {
+        await evaluateCellWithSearchEmbeddings(
+          formulaEngine,
+          storageService,
+          outputSheetId,
+          outputCellId,
+          {},
+          {
+            forceRefreshAI: false,
+            channelPayloads: {},
+            dependencyCollector,
+            runtimeMeta: {},
+          },
+        );
+      } catch (_error) {
+        // Best effort only; export can still proceed without dependency hints.
+      }
+    }
   }
 
-  const attachmentDeps = await collectAttachmentDependencyEntries(
+  const dependencyEntries = await collectAttachmentDependencyEntries(
     formulaEngine,
     storageService,
     dependencyCollector.snapshot(),
   );
+  const directInputEntries = [];
+  const runtimeInputs = Array.isArray(source.inputs) ? source.inputs : [];
+  for (let index = 0; index < runtimeInputs.length; index += 1) {
+    const entry = runtimeInputs[index] && typeof runtimeInputs[index] === 'object'
+      ? runtimeInputs[index]
+      : {};
+    const sheetId = String(entry.sheetId || source.sheetId || '').trim();
+    const cellId = String(entry.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId) continue;
+    const attachment = parseAttachmentSourceValue(storageService.getCellValue(sheetId, cellId));
+    if (!attachment) continue;
+    directInputEntries.push({
+      sheetId,
+      cellId,
+      attachment,
+    });
+  }
   const seen = new Set();
   const results = [];
-  for (let index = 0; index < attachmentDeps.length; index += 1) {
-    const entry = attachmentDeps[index] && typeof attachmentDeps[index] === 'object'
-      ? attachmentDeps[index]
+  const attachmentEntries = dependencyEntries.concat(directInputEntries);
+  for (let index = 0; index < attachmentEntries.length; index += 1) {
+    const entry = attachmentEntries[index] && typeof attachmentEntries[index] === 'object'
+      ? attachmentEntries[index]
       : {};
     const sheetId = String(entry.sheetId || '').trim();
     const cellId = String(entry.cellId || '').trim().toUpperCase();
@@ -2003,7 +2060,7 @@ function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optio
         required: true,
         multiplicity: 'one',
         bindingMode: 'cell-attachment',
-        acceptedMimeTypes: String(item.mimeType || '').trim() ? [String(item.mimeType || '').trim()] : [],
+        acceptedMimeTypes: [],
         capabilities: [],
         schema: [],
         description: `Provide a file for ${String(item.description || `${sheetId}!${cellId}`).trim()}`,

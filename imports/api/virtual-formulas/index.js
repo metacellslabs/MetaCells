@@ -501,6 +501,10 @@ function validateInstallationAgainstDefinition(definitionRecord, input) {
         invalidBindings.push(role.roleId);
         errors.push(`Binding for role ${role.roleId} is missing a local target`);
       }
+      const bindingMode = String(role.bindingMode || '').trim().toLowerCase();
+      if (bindingMode === 'cell-attachment') {
+        return;
+      }
       const acceptedMimeTypes = normalizeStringArray(role.acceptedMimeTypes);
       const bindingMimeType = extractBindingMimeType(binding);
       if (

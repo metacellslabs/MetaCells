@@ -10,6 +10,7 @@ import { setupWorkbookWebSocketServer } from './server/ws.js';
 import {
   VirtualFormulaDefinitions,
   VirtualFormulaRuns,
+  VirtualFormulaRunSteps,
 } from './imports/api/virtual-formulas/index.js';
 import { Sheets } from './imports/api/sheets/index.js';
 import { enqueueAIChatRequest } from './imports/api/ai/index.js';
@@ -208,6 +209,63 @@ function looksLikeStepLabel(value) {
   ].includes(normalized);
 }
 
+function isManualPlaceholderValue(value) {
+  const normalized = normalizeMobileText(value).toLowerCase();
+  return normalized === '...' || normalized === '(manual: click update)';
+}
+
+async function summarizeCompletedRunForMobile(run, rootCellRef) {
+  const patchSummary = summarizeResultPatch(
+    asPlainObject(run && run.resultPatch),
+    rootCellRef,
+  );
+  const runId = normalizeMobileText(run && run._id);
+  if (!runId) return patchSummary;
+
+  const evalSteps = await VirtualFormulaRunSteps.find(
+    {
+      runId,
+      stepId: 'eval-output-source',
+      status: 'completed',
+    },
+    { sort: { sequence: -1, createdAt: -1 } },
+  ).fetchAsync();
+  const evalOutput = asPlainObject(evalSteps[0] && evalSteps[0].output);
+  const computedValue = Object.prototype.hasOwnProperty.call(evalOutput, 'computedValue')
+    ? evalOutput.computedValue
+    : null;
+  const displayValue = Object.prototype.hasOwnProperty.call(evalOutput, 'displayValue')
+    ? evalOutput.displayValue
+    : null;
+  const runtimeOutput = asPlainObject(evalOutput.runtimeOutput);
+
+  if (parseAttachmentSourceValue(String(computedValue == null ? '' : computedValue))) {
+    return {
+      resultText: String(computedValue),
+      output: {
+        ...patchSummary.output,
+        runtimeOutput,
+      },
+    };
+  }
+
+  if (
+    isManualPlaceholderValue(patchSummary.resultText) &&
+    !isManualPlaceholderValue(displayValue) &&
+    normalizeMobileText(displayValue)
+  ) {
+    return {
+      resultText: String(displayValue),
+      output: {
+        ...patchSummary.output,
+        runtimeOutput,
+      },
+    };
+  }
+
+  return patchSummary;
+}
+
 function formatPortableRef(ref) {
   const source = asPlainObject(ref);
   const kind = normalizeMobileText(source.kind);
@@ -234,6 +292,46 @@ function formatPortableRef(ref) {
     return `${token || '@report'} -> report output`;
   }
   return token || JSON.stringify(source);
+}
+
+function isMobileRunSheetName(name) {
+  return normalizeMobileText(name).startsWith('Mobile Run:');
+}
+
+async function cleanupMobileRunSheetById(sheetDocumentId) {
+  const sheetId = normalizeMobileText(sheetDocumentId);
+  if (!sheetId) return false;
+  const sheet = await Sheets.findOneAsync({ _id: sheetId }, { fields: { _id: 1, name: 1 } });
+  if (!sheet || !isMobileRunSheetName(sheet.name)) return false;
+  await Sheets.removeAsync({ _id: sheetId });
+  return true;
+}
+
+async function cleanupStaleMobileRunSheetsOnStartup() {
+  const activeRuns = await VirtualFormulaRuns.find(
+    { status: { $in: ['queued', 'running', 'waiting'] } },
+    { fields: { sheetDocumentId: 1 } },
+  ).fetchAsync();
+  const activeSheetIds = new Set(
+    (Array.isArray(activeRuns) ? activeRuns : [])
+      .map((run) => normalizeMobileText(run && run.sheetDocumentId))
+      .filter(Boolean),
+  );
+  const mobileSheets = await Sheets.find(
+    {},
+    { fields: { _id: 1, name: 1 } },
+  ).fetchAsync();
+  let removed = 0;
+  for (const sheet of Array.isArray(mobileSheets) ? mobileSheets : []) {
+    const sheetId = normalizeMobileText(sheet && sheet._id);
+    if (!sheetId || !isMobileRunSheetName(sheet && sheet.name)) continue;
+    if (activeSheetIds.has(sheetId)) continue;
+    await Sheets.removeAsync({ _id: sheetId });
+    removed += 1;
+  }
+  if (removed) {
+    console.log('[mobile] startup.cleaned_mobile_run_sheets', { removed });
+  }
 }
 
 async function extractMobileFilePayload(fileInput) {
@@ -519,6 +617,67 @@ function buildInvocationAttachmentCellRecord(file) {
   };
 }
 
+function normalizeMobileRuntimeDefinitionRecord(definitionRecord) {
+  const source = asPlainObject(definitionRecord);
+  const definition = asPlainObject(source.definition);
+  const defaults = asPlainObject(definition.defaults);
+  const resourceRoles = Array.isArray(definition.resourceRoles) ? definition.resourceRoles : [];
+  const runtimeResourceCells = Array.isArray(defaults.runtimeResourceCells)
+    ? defaults.runtimeResourceCells
+    : [];
+  const runtimeInputCells = Array.isArray(defaults.runtimeInputCells)
+    ? defaults.runtimeInputCells
+    : [];
+  const portableInputRefs = Array.isArray(defaults.portableInputRefs)
+    ? defaults.portableInputRefs
+    : [];
+  const inputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const resourceCellKeys = new Set(
+    runtimeResourceCells
+      .map((entry) => {
+        const sheetId = normalizeMobileText(entry && entry.sheetId);
+        const cellId = normalizeMobileText(entry && entry.cellId).toUpperCase();
+        return sheetId && cellId ? `${sheetId}:${cellId}` : '';
+      })
+      .filter(Boolean),
+  );
+  const keptIndexes = [];
+  const filteredInputs = inputs.filter((entry, index) => {
+    const cell = asPlainObject(runtimeInputCells[index]);
+    const sheetId = normalizeMobileText(cell.sheetId);
+    const cellId = normalizeMobileText(cell.cellId).toUpperCase();
+    if (sheetId && cellId && resourceCellKeys.has(`${sheetId}:${cellId}`)) {
+      return false;
+    }
+    keptIndexes.push(index);
+    return true;
+  });
+
+  return {
+    ...source,
+    definition: {
+      ...definition,
+      inputs: filteredInputs,
+      resourceRoles: resourceRoles.map((entry) => {
+        const role = asPlainObject(entry);
+        if (normalizeMobileText(role.bindingMode).toLowerCase() !== 'cell-attachment') {
+          return role;
+        }
+        return {
+          ...role,
+          acceptedMimeTypes: [],
+        };
+      }),
+      defaults: {
+        ...defaults,
+        runtimeInputCells: keptIndexes.map((index) => runtimeInputCells[index]),
+        portableInputRefs: keptIndexes.map((index) => portableInputRefs[index]),
+        runtimeResourceCells,
+      },
+    },
+  };
+}
+
 async function seedInvocationResourceBindings(sheetDocumentId, extractedFiles, definitionRecord) {
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
@@ -591,7 +750,9 @@ async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
     },
     publishState: 'published',
   });
-  const definition = imported && imported.definition ? imported.definition : null;
+  const definition = imported && imported.definition
+    ? normalizeMobileRuntimeDefinitionRecord(imported.definition)
+    : null;
   const bindingContext = await seedInvocationResourceBindings(
     normalizeMobileText(options.sheetDocumentId),
     asPlainObject(options.extractedFiles),
@@ -781,10 +942,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       };
     }
 
-    const summary = summarizeResultPatch(
-      latestRun && latestRun.resultPatch ? latestRun.resultPatch : {},
-      rootCellRef,
-    );
+    const summary = await summarizeCompletedRunForMobile(latestRun, rootCellRef);
     const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
     const summaryText = normalizeMobileText(summary.resultText);
     const statusText = normalizeMobileText(latestRun && latestRun.statusText);
@@ -825,6 +983,7 @@ async function buildMobileRunStatusResult(runId) {
 
   const status = normalizeMobileText(run.status).toLowerCase();
   if (status === 'failed') {
+    await cleanupMobileRunSheetById(run.sheetDocumentId);
     return {
       ok: false,
       runId: String(run._id || ''),
@@ -847,8 +1006,9 @@ async function buildMobileRunStatusResult(runId) {
     };
   }
 
-  const summary = summarizeResultPatch(asPlainObject(run.resultPatch), '');
+  const summary = await summarizeCompletedRunForMobile(run, '');
   const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+  await cleanupMobileRunSheetById(run.sheetDocumentId);
   return {
     ok: true,
     runId: String(run._id || ''),
@@ -1203,6 +1363,7 @@ async function main() {
   // 3. Initialize data
   await initSettings();
   await initSheets();
+  await cleanupStaleMobileRunSheetsOnStartup();
 
   // 4. Run startup hooks registered by server modules
   await runStartupHooks();
