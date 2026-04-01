@@ -20,6 +20,7 @@ import {
   createTextArtifact,
   getArtifactBinary,
 } from '../artifacts/index.js';
+import { FileConverter } from 'file-converter-md';
 
 const execFile = promisify(execFileCallback);
 const APP_ROOT =
@@ -33,6 +34,7 @@ const FILE_CONVERTER_BIN = path.join(
 );
 const FILE_CONVERTER_TIMEOUT_MS = 60_000;
 const FILE_CONVERTER_MAX_BYTES = 20 * 1024 * 1024;
+const fileConverterNpm = new FileConverter();
 
 function sanitizeFilename(name) {
   const raw = String(name || 'attachment');
@@ -88,6 +90,27 @@ function decodeUtf8Fallback(buffer) {
 }
 
 async function runFileConverter(tempFilePath) {
+  // Primary: use file-converter-md npm package
+  if (FileConverter.isSupported(tempFilePath)) {
+    try {
+      const result = await fileConverterNpm.convert(tempFilePath);
+      const markdown = String((result && result.markdown) || '').trim();
+      if (markdown) {
+        console.log('[files] converter.npm_success', {
+          path: tempFilePath,
+          length: markdown.length,
+        });
+        return markdown;
+      }
+    } catch (error) {
+      console.log('[files] converter.npm_error', {
+        path: tempFilePath,
+        message: error && error.message ? error.message : String(error),
+      });
+    }
+  }
+
+  // Fallback: Swift binary file-converter
   const parsed = path.parse(tempFilePath);
   const markdownFilePath = path.join(parsed.dir, `${parsed.name}.converted.md`);
 
