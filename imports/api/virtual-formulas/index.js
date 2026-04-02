@@ -358,7 +358,7 @@ function extractBindingMimeType(binding) {
     .toLowerCase();
 }
 
-function buildInstallRequirements(definitionRecord) {
+export function buildInstallRequirements(definitionRecord) {
   const definition = asPlainObject(
     definitionRecord && definitionRecord.definition ? definitionRecord.definition : definitionRecord,
   );

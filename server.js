@@ -8,7 +8,9 @@ import { getMethodHandler, getRegisteredMethodNames, invokeMethod } from './lib/
 import { runStartupHooks } from './lib/startup-hooks.js';
 import { setupWorkbookWebSocketServer } from './server/ws.js';
 import {
+  buildInstallRequirements,
   VirtualFormulaDefinitions,
+  VirtualFormulaInstallations,
   VirtualFormulaRuns,
   VirtualFormulaRunSteps,
 } from './imports/api/virtual-formulas/index.js';
@@ -1219,6 +1221,89 @@ async function buildMobileAutomationResult(payload) {
   });
 }
 
+async function buildInstalledAutomationRunResult(payload) {
+  const request = asPlainObject(payload);
+  const installationId = normalizeMobileText(request.installationId);
+  if (!installationId) {
+    throw new Error('Installed automation payload is missing installationId');
+  }
+
+  const existingInstallation = await VirtualFormulaInstallations.findByIdAsync(installationId);
+  if (!existingInstallation || existingInstallation.active === false) {
+    throw new Error('Installed automation was not found');
+  }
+
+  const definitionId = normalizeMobileText(existingInstallation.definitionId);
+  const definitionRecord = await VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': definitionId,
+  });
+  if (!definitionRecord) {
+    throw new Error('Installed automation definition was not found');
+  }
+
+  const normalizedDefinition = normalizeMobileRuntimeDefinitionRecord(definitionRecord);
+  const { extractedFiles } = await extractMobileFiles(request);
+  const tempSheetDocumentId = await createMobileInvocationSheet(
+    normalizeMobileText(request.automationTitle) ||
+      normalizeMobileText(
+        normalizedDefinition &&
+          normalizedDefinition.definition &&
+          normalizedDefinition.definition.name,
+      ) ||
+      'Automation Run',
+  );
+  const bindingContext = await seedInvocationResourceBindings(
+    tempSheetDocumentId,
+    asPlainObject(extractedFiles),
+    normalizedDefinition,
+  );
+  const requirements = buildInstallRequirements(normalizedDefinition);
+  if (
+    Array.isArray(requirements.requiredResourceRoles) &&
+    requirements.requiredResourceRoles.length &&
+    !bindingContext.bindingEntries.length
+  ) {
+    throw new Error(
+      `Missing file input for required resource role ${normalizeMobileText(requirements.requiredResourceRoles[0].roleId)}`,
+    );
+  }
+
+  const installation = await invokeMethod('virtualFormulas.saveInstallation', {
+    definitionId,
+    ownerId: normalizeMobileText(existingInstallation.ownerId) || 'local-runtime',
+    bindingEntries: bindingContext.bindingEntries,
+    configurableCellOverrides: Array.isArray(existingInstallation.configurableCellOverrides)
+      ? existingInstallation.configurableCellOverrides
+      : [],
+  });
+
+  return runVirtualFormulaForMobile(
+    {
+      ...request,
+      automation: {
+        id: definitionId,
+        slug: normalizeMobileText(
+          normalizedDefinition &&
+            normalizedDefinition.manifest &&
+            normalizedDefinition.manifest.id,
+        ),
+        title: normalizeMobileText(request.automationTitle) ||
+          normalizeMobileText(
+            normalizedDefinition &&
+              normalizedDefinition.definition &&
+              normalizedDefinition.definition.name,
+          ),
+      },
+    },
+    {
+      definition: normalizedDefinition,
+      installation,
+      requirements,
+      invocationSheetDocumentId: tempSheetDocumentId,
+    },
+  );
+}
+
 // --- RPC endpoint ---
 app.post('/api/rpc', async (req, res) => {
   const { method, params } = req.body;
@@ -1277,6 +1362,29 @@ app.post('/api/mobile/automations/run', async (req, res) => {
     res.status(500).json({
       error: err && err.message ? err.message : 'Failed to run mobile automation',
       errorType: 'mobile-automation-run-failed',
+      details:
+        err && err.details && typeof err.details === 'object'
+          ? err.details
+          : undefined,
+    });
+  }
+});
+
+app.post('/api/automations/installed/run', async (req, res) => {
+  try {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await buildInstalledAutomationRunResult(payload);
+    res.json(result);
+  } catch (err) {
+    console.error('[web] automation.run.failed', {
+      message: err && err.message ? err.message : String(err),
+      stack: err && err.stack ? err.stack : '',
+      installationId:
+        req && req.body ? normalizeMobileText(req.body.installationId) : '',
+    });
+    res.status(500).json({
+      error: err && err.message ? err.message : 'Failed to run installed automation',
+      errorType: 'web-automation-run-failed',
       details:
         err && err.details && typeof err.details === 'object'
           ? err.details

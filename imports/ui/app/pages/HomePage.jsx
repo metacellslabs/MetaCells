@@ -28,6 +28,227 @@ function isHiddenMobileRunSheet(sheet) {
   return name.startsWith('Mobile Run:');
 }
 
+function inferAutomationFieldKind(inputType) {
+  const normalized = String(inputType || 'string').trim().toLowerCase();
+  if (
+    normalized.includes('attachment') ||
+    normalized.includes('file') ||
+    normalized.includes('image') ||
+    normalized.includes('pdf')
+  ) {
+    return 'file';
+  }
+  if (normalized === 'url' || normalized === 'link') return 'url';
+  if (normalized === 'text' || normalized === 'textarea' || normalized === 'markdown') {
+    return 'textarea';
+  }
+  return 'text';
+}
+
+function looksLikeCellRef(value) {
+  return /^[A-Z]+[0-9]+$/i.test(String(value || '').trim());
+}
+
+function looksLikeFilename(value) {
+  return /\.[a-z0-9]{2,6}$/i.test(String(value || '').trim());
+}
+
+function normalizeAutomationFieldLabel(key, label, kind) {
+  const trimmed = String(label || '').trim();
+  if (kind === 'file') {
+    if (!trimmed || looksLikeCellRef(trimmed) || looksLikeFilename(trimmed)) {
+      return 'Upload file';
+    }
+    return trimmed;
+  }
+  if (!trimmed || looksLikeCellRef(trimmed)) {
+    if (kind === 'url') return 'Link';
+    if (String(key || '').trim().toLowerCase().includes('text')) return 'Text';
+    return 'Input';
+  }
+  return trimmed;
+}
+
+function buildAutomationInputSchema(packageJson) {
+  const pkg = packageJson && typeof packageJson === 'object' ? packageJson : {};
+  const definition = pkg.definition && typeof pkg.definition === 'object' ? pkg.definition : {};
+  const defaults = definition.defaults && typeof definition.defaults === 'object' ? definition.defaults : {};
+  const inputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const resourceRoles = Array.isArray(definition.resourceRoles) ? definition.resourceRoles : [];
+  const runtimeInputCells = Array.isArray(defaults.runtimeInputCells) ? defaults.runtimeInputCells : [];
+  const runtimeResourceCells = Array.isArray(defaults.runtimeResourceCells)
+    ? defaults.runtimeResourceCells
+    : [];
+  const resourceCellIds = runtimeResourceCells
+    .map((entry) => String((entry && entry.cellId) || '').trim().toUpperCase())
+    .filter(Boolean);
+  const hasRequiredFileRole = resourceRoles.some((entry) => {
+    const required = !(entry && entry.required === false);
+    const bindingMode = String((entry && entry.bindingMode) || '').trim().toLowerCase();
+    const acceptedMimeTypes = Array.isArray(entry && entry.acceptedMimeTypes)
+      ? entry.acceptedMimeTypes
+      : [];
+    return (
+      required &&
+      (
+        bindingMode.includes('attachment') ||
+        bindingMode.includes('file') ||
+        acceptedMimeTypes.some((value) => String(value || '').trim())
+      )
+    );
+  });
+
+  const fields = inputs
+    .map((entry, index) => {
+      const item = entry && typeof entry === 'object' ? entry : {};
+      const runtimeInputCellId = String(
+        (
+          runtimeInputCells[index] &&
+          runtimeInputCells[index].cellId
+        ) || '',
+      )
+        .trim()
+        .toUpperCase();
+      if (runtimeInputCellId && resourceCellIds.includes(runtimeInputCellId)) {
+        return null;
+      }
+
+      const key = String(item.id || item.name || `input-${index + 1}`).trim() || `input-${index + 1}`;
+      const inputType = String(item.type || 'string').trim() || 'string';
+      const kind = inferAutomationFieldKind(inputType);
+      const label = normalizeAutomationFieldLabel(key, item.name || key, kind);
+      const looksCellish = looksLikeCellRef(item.name) || looksLikeCellRef(item.id);
+      if (hasRequiredFileRole && kind !== 'file' && looksCellish) {
+        return null;
+      }
+      return {
+        key,
+        label,
+        kind,
+        inputType,
+        required: item.required !== false,
+        placeholder:
+          kind === 'file'
+            ? 'Choose a file'
+            : kind === 'url'
+              ? 'https://example.com'
+              : String(item.description || '').trim(),
+        helpText: String(item.description || '').trim() || `Provide ${inputType}.`,
+      };
+    })
+    .filter(Boolean);
+
+  resourceRoles.forEach((entry) => {
+    const item = entry && typeof entry === 'object' ? entry : {};
+    const required = !(item.required === false);
+    const bindingMode = String(item.bindingMode || '').trim().toLowerCase();
+    const acceptedMimeTypes = Array.isArray(item.acceptedMimeTypes) ? item.acceptedMimeTypes : [];
+    const looksLikeFileRole =
+      bindingMode.includes('attachment') ||
+      bindingMode.includes('file') ||
+      acceptedMimeTypes.some((value) => String(value || '').trim());
+    if (!required || !looksLikeFileRole) return;
+    const key = String(item.id || '').trim();
+    if (!key || fields.some((field) => field.key === key)) return;
+    const mimeHint = acceptedMimeTypes
+      .map((value) => String(value || '').trim())
+      .filter(Boolean)
+      .join(', ');
+    fields.push({
+      key,
+      label: normalizeAutomationFieldLabel('', item.label || item.name || 'File', 'file'),
+      kind: 'file',
+      inputType: 'file',
+      required: true,
+      placeholder: 'Choose a file',
+      helpText: String(item.description || '').trim() || (mimeHint ? `Choose a file: ${mimeHint}.` : 'Choose a file.'),
+    });
+  });
+
+  if (fields.some((field) => field.kind === 'file' && field.required)) {
+    return fields.filter((field) => {
+      if (field.kind === 'file') return true;
+      const normalizedKey = String(field.key || '').trim().toLowerCase();
+      const normalizedLabel = String(field.label || '').trim().toLowerCase();
+      const genericInput =
+        (normalizedKey === 'input' || /^input-\d+$/.test(normalizedKey)) &&
+        (!normalizedLabel || normalizedLabel === 'input' || normalizedLabel.startsWith('input '));
+      return !genericInput;
+    });
+  }
+
+  return fields;
+}
+
+function visibleAutomationInputSchema(automation) {
+  const fields = Array.isArray(automation && automation.inputSchema) ? automation.inputSchema : [];
+  const hasRequiredFile = fields.some((field) => field && field.kind === 'file' && field.required);
+  if (!hasRequiredFile) return fields;
+  return fields.filter((field) => {
+    if (!field || field.kind === 'file') return true;
+    const key = String(field.key || '').trim().toLowerCase();
+    const label = String(field.label || '').trim().toLowerCase();
+    const placeholder = String(field.placeholder || '').trim().toLowerCase();
+    return !(
+      (key === 'input' || /^input-\d+$/.test(key)) &&
+      (!label || label === 'input') &&
+      (!placeholder || placeholder === 'input')
+    );
+  });
+}
+
+function firstAutomationFileField(automation) {
+  return visibleAutomationInputSchema(automation).find((field) => field.kind === 'file') || null;
+}
+
+function emptyAutomationValues(automation) {
+  const next = {};
+  visibleAutomationInputSchema(automation).forEach((field) => {
+    if (field.kind !== 'file') next[field.key] = '';
+  });
+  return next;
+}
+
+function readFileAsDataUrl(file) {
+  if (!file) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read file.'));
+    reader.onload = () =>
+      resolve({
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        size: file.size || 0,
+        dataUrl: String(reader.result || ''),
+      });
+    reader.readAsDataURL(file);
+  });
+}
+
+function pickLocalFile(options = {}) {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  const settings = options && typeof options === 'object' ? options : {};
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    if (settings.accept) input.accept = settings.accept;
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '-9999px';
+    input.addEventListener(
+      'change',
+      () => {
+        const file = input.files && input.files[0] ? input.files[0] : null;
+        input.remove();
+        resolve(file);
+      },
+      { once: true },
+    );
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+
 export function HomePage() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -41,7 +262,17 @@ export function HomePage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [sheets, setSheets] = useState([]);
+  const [automations, setAutomations] = useState([]);
+  const [isLoadingAutomations, setIsLoadingAutomations] = useState(true);
+  const [automationQuery, setAutomationQuery] = useState('');
+  const [selectedAutomationId, setSelectedAutomationId] = useState('');
+  const [automationFormValues, setAutomationFormValues] = useState({});
+  const [selectedAutomationFiles, setSelectedAutomationFiles] = useState({});
+  const [isSubmittingAutomation, setIsSubmittingAutomation] = useState(false);
+  const [automationRunError, setAutomationRunError] = useState('');
+  const [automationRunResult, setAutomationRunResult] = useState(null);
   const removedSheetIdsRef = useRef(new Set());
+  const automationPollTimerRef = useRef(null);
   const loadSheets = useCallback(() => {
     rpc('sheets.list')
       .then((data) => {
@@ -64,6 +295,70 @@ export function HomePage() {
   useEffect(() => {
     loadSheets();
   }, [loadSheets]);
+
+  const loadAutomations = useCallback(() => {
+    setIsLoadingAutomations(true);
+    Promise.all([
+      rpc('virtualFormulas.listDefinitions'),
+      rpc('virtualFormulas.listInstallations', 'local-runtime'),
+    ])
+      .then(([definitions, installations]) => {
+        const definitionById = {};
+        (Array.isArray(definitions) ? definitions : []).forEach((record) => {
+          const definition =
+            record && record.definition && typeof record.definition === 'object'
+              ? record.definition
+              : null;
+          const definitionId = String(definition && definition.id ? definition.id : '').trim();
+          if (!definitionId) return;
+          definitionById[definitionId] = record;
+        });
+        const nextAutomations = (Array.isArray(installations) ? installations : [])
+          .filter((installation) => installation && installation.active !== false)
+          .map((installation) => {
+            const definitionId = String((installation && installation.definitionId) || '').trim();
+            const record = definitionById[definitionId] || {};
+            const definition =
+              record && record.definition && typeof record.definition === 'object'
+                ? record.definition
+                : {};
+            const manifest =
+              record && record.manifest && typeof record.manifest === 'object'
+                ? record.manifest
+                : {};
+            const packageJson =
+              record && record.package && typeof record.package === 'object'
+                ? record.package
+                : record;
+            return {
+              installationId: String((installation && installation._id) || '').trim(),
+              definitionId,
+              title:
+                String(definition.name || manifest.title || definitionId || 'Automation').trim() ||
+                'Automation',
+              description: String(definition.description || manifest.description || '').trim(),
+              inputSchema: buildAutomationInputSchema(packageJson),
+            };
+          })
+          .filter((item) => item.installationId);
+        setAutomations(nextAutomations);
+        setIsLoadingAutomations(false);
+      })
+      .catch((error) => {
+        console.error('Failed to load automations', error);
+        setIsLoadingAutomations(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    loadAutomations();
+  }, [loadAutomations]);
+
+  useEffect(() => () => {
+    if (automationPollTimerRef.current) {
+      window.clearTimeout(automationPollTimerRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = subscribeServerEvents((message) => {
@@ -184,6 +479,132 @@ export function HomePage() {
       });
   };
 
+  const selectedAutomation =
+    automations.find((item) => item.installationId === selectedAutomationId) || null;
+  const visibleAutomations = automations.filter((item) =>
+    String(item.title || '').toLowerCase().includes(String(automationQuery || '').trim().toLowerCase()),
+  );
+  const canRunSelectedAutomation =
+    !!selectedAutomation &&
+    visibleAutomationInputSchema(selectedAutomation).every((field) => {
+      if (!field.required) return true;
+      if (field.kind === 'file') return !!selectedAutomationFiles[field.key];
+      return String(automationFormValues[field.key] || '').trim().length > 0;
+    });
+
+  const resetAutomationComposer = useCallback((automation) => {
+    setSelectedAutomationId(String((automation && automation.installationId) || ''));
+    setAutomationFormValues(automation ? emptyAutomationValues(automation) : {});
+    setSelectedAutomationFiles({});
+    setAutomationRunError('');
+    setAutomationRunResult(null);
+  }, []);
+
+  const openAutomationComposer = useCallback((automation) => {
+    resetAutomationComposer(automation);
+  }, [resetAutomationComposer]);
+
+  const pollAutomationRun = useCallback((runId) => {
+    if (!runId) return;
+    if (automationPollTimerRef.current) {
+      window.clearTimeout(automationPollTimerRef.current);
+    }
+    automationPollTimerRef.current = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/mobile/automations/runs/${encodeURIComponent(runId)}`);
+        const payload = await response.json();
+        if (!response.ok) {
+          throw new Error(String(payload && payload.error ? payload.error : 'Failed to fetch run status'));
+        }
+        if (String(payload.status || '').toLowerCase() === 'completed') {
+          setAutomationRunResult(payload);
+          setIsSubmittingAutomation(false);
+          return;
+        }
+        if (String(payload.status || '').toLowerCase() === 'failed') {
+          setAutomationRunError(String(payload.error || payload.statusText || 'Automation failed'));
+          setAutomationRunResult(payload);
+          setIsSubmittingAutomation(false);
+          return;
+        }
+        setAutomationRunResult(payload);
+        pollAutomationRun(runId);
+      } catch (error) {
+        setAutomationRunError(String(error && error.message ? error.message : error));
+        setIsSubmittingAutomation(false);
+      }
+    }, 1200);
+  }, []);
+
+  const submitAutomationRun = useCallback(async (event) => {
+    event.preventDefault();
+    if (!selectedAutomation || isSubmittingAutomation) return;
+    setIsSubmittingAutomation(true);
+    setAutomationRunError('');
+    setAutomationRunResult(null);
+    try {
+      const uploadedFiles = Object.fromEntries(
+        (
+          await Promise.all(
+            Object.entries(selectedAutomationFiles).map(async ([key, file]) => [key, await readFileAsDataUrl(file)]),
+          )
+        ).filter(([, value]) => value),
+      );
+      const response = await fetch('/api/automations/installed/run', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          installationId: selectedAutomation.installationId,
+          automationTitle: selectedAutomation.title,
+          inputs: automationFormValues,
+          files: uploadedFiles,
+          source: 'web-home-page',
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(String(payload && payload.error ? payload.error : 'Failed to run automation'));
+      }
+      setAutomationRunResult(payload);
+      if (String(payload.status || '').toLowerCase() === 'completed') {
+        setIsSubmittingAutomation(false);
+        return;
+      }
+      if (String(payload.status || '').toLowerCase() === 'failed') {
+        setAutomationRunError(String(payload.error || payload.statusText || 'Automation failed'));
+        setIsSubmittingAutomation(false);
+        return;
+      }
+      pollAutomationRun(String(payload.runId || ''));
+    } catch (error) {
+      setAutomationRunError(String(error && error.message ? error.message : error));
+      setIsSubmittingAutomation(false);
+    }
+  }, [
+    automationFormValues,
+    isSubmittingAutomation,
+    pollAutomationRun,
+    selectedAutomation,
+    selectedAutomationFiles,
+  ]);
+
+  const pickAutomationFile = useCallback(async (automation) => {
+    const fileField = firstAutomationFileField(automation);
+    if (!fileField) {
+      openAutomationComposer(automation);
+      return;
+    }
+    const file = await pickLocalFile();
+    if (!file) return;
+    setSelectedAutomationId(String(automation.installationId || ''));
+    setAutomationFormValues(emptyAutomationValues(automation));
+    setSelectedAutomationFiles({ [fileField.key]: file });
+    setAutomationRunError('');
+    setAutomationRunResult(null);
+  }, [openAutomationComposer]);
+
   return (
     <main className="home-page">
       <section className="home-hero">
@@ -191,11 +612,11 @@ export function HomePage() {
           <div className="home-brand">
             <img className="home-brand-logo" src="/logo.png" alt="MetaCells" />
           </div>
-          <h1>Cells that work for you.</h1>
+          <h1>AI workflows at your fingertips</h1>
           <p className="home-subtitle">
-            Create smart spreadsheets where cells can think, calculate, and help
-            complete tasks automatically. Built-in AI agents can analyze data,
-            generate content, and perform tasks right inside your sheet.
+            Get everyday work done with ready-to-use automations. Use
+            AI-powered cells created by your colleagues or explore workflows
+            from the marketplace - all inside your spreadsheet.
           </p>
           <div className="home-actions">
             <button
@@ -212,7 +633,7 @@ export function HomePage() {
               title="Browse workbooks from the hub marketplace"
             >
               <MarketplaceButtonIcon />
-              Marketplace
+              Workflows hub
             </Link>
             <Link className="home-secondary-link" to="/settings">
               Settings
@@ -228,7 +649,220 @@ export function HomePage() {
 
       <section className="home-card">
         <div className="home-section-head">
-          <h2>Your metacells</h2>
+          <h2>Run automation</h2>
+          <div className="home-actions">
+            <span className="home-meta">
+              {isLoadingAutomations
+                ? 'Loading automations...'
+                : `${automations.length} automation${automations.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
+        </div>
+
+        <div className="automation-home-layout">
+          <div className="automation-home-list">
+            <input
+              className="settings-input automation-search-input"
+              type="search"
+              value={automationQuery}
+              onChange={(event) => setAutomationQuery(event.target.value)}
+              placeholder="Search installed automations"
+            />
+
+            {!isLoadingAutomations && !automations.length ? (
+              <div className="home-empty-card">
+                <p className="home-empty">No automations installed.</p>
+                <p className="home-empty-note">
+                  Add formulas from the marketplace, then run them here.
+                </p>
+              </div>
+            ) : null}
+
+            {!isLoadingAutomations && visibleAutomations.length ? (
+              <div className="automation-list">
+                {visibleAutomations.slice(0, 8).map((automation) => (
+                  <div key={automation.installationId} className="automation-list-row">
+                    <button
+                      type="button"
+                      className="automation-list-main"
+                      onClick={() => openAutomationComposer(automation)}
+                    >
+                      <span className="automation-list-title">{automation.title}</span>
+                      {automation.description ? (
+                        <span className="automation-list-description">
+                          {automation.description}
+                        </span>
+                      ) : null}
+                    </button>
+                    <div className="automation-list-actions">
+                      {firstAutomationFileField(automation) ? (
+                        <button
+                          type="button"
+                          className="home-secondary-button automation-inline-button"
+                          onClick={() => pickAutomationFile(automation)}
+                        >
+                          Choose file
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="home-secondary-button automation-inline-button"
+                        onClick={() => openAutomationComposer(automation)}
+                      >
+                        Run
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="automation-home-composer">
+            {selectedAutomation ? (
+              <form className="automation-composer-card" onSubmit={submitAutomationRun}>
+                <div className="automation-composer-head">
+                  <div>
+                    <h3>{selectedAutomation.title}</h3>
+                    {selectedAutomation.description ? (
+                      <p>{selectedAutomation.description}</p>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="home-secondary-button automation-inline-button"
+                    onClick={() => resetAutomationComposer(null)}
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="automation-fields">
+                  {visibleAutomationInputSchema(selectedAutomation).map((field) =>
+                    field.kind === 'file' ? (
+                      <label key={field.key} className="automation-field">
+                        <span className="automation-field-label">{field.label || 'Upload file'}</span>
+                        <div className="automation-file-picker">
+                          <span className="automation-file-picker-button">Choose file</span>
+                          <span className="automation-file-picker-name">
+                            {selectedAutomationFiles[field.key]
+                              ? selectedAutomationFiles[field.key].name
+                              : 'No file chosen'}
+                          </span>
+                          <input
+                            className="automation-file-picker-input"
+                            type="file"
+                            onChange={(event) => {
+                              const file =
+                                event.currentTarget.files && event.currentTarget.files[0]
+                                  ? event.currentTarget.files[0]
+                                  : null;
+                              setSelectedAutomationFiles((current) => ({
+                                ...current,
+                                [field.key]: file,
+                              }));
+                            }}
+                          />
+                        </div>
+                      </label>
+                    ) : field.kind === 'textarea' ? (
+                      <label key={field.key} className="automation-field">
+                        {field.label && field.label !== 'Input' ? (
+                          <span className="automation-field-label">{field.label}</span>
+                        ) : null}
+                        <textarea
+                          className="settings-input automation-textarea"
+                          rows="7"
+                          value={automationFormValues[field.key] || ''}
+                          placeholder={field.placeholder || field.label || 'Input'}
+                          onChange={(event) =>
+                            setAutomationFormValues((current) => ({
+                              ...current,
+                              [field.key]: event.currentTarget.value,
+                            }))
+                          }
+                        />
+                      </label>
+                    ) : (
+                      <label key={field.key} className="automation-field">
+                        {field.label && field.label !== 'Input' ? (
+                          <span className="automation-field-label">{field.label}</span>
+                        ) : null}
+                        <input
+                          className="settings-input"
+                          type={field.kind === 'url' ? 'url' : 'text'}
+                          value={automationFormValues[field.key] || ''}
+                          placeholder={field.placeholder || field.label || 'Input'}
+                          onChange={(event) =>
+                            setAutomationFormValues((current) => ({
+                              ...current,
+                              [field.key]: event.currentTarget.value,
+                            }))
+                          }
+                        />
+                      </label>
+                    ),
+                  )}
+                </div>
+
+                {automationRunError ? (
+                  <div className="automation-run-error">{automationRunError}</div>
+                ) : null}
+
+                <div className="automation-composer-actions">
+                  <button
+                    type="submit"
+                    className="home-create-button automation-run-button"
+                    disabled={!canRunSelectedAutomation || isSubmittingAutomation}
+                  >
+                    {isSubmittingAutomation ? 'Running...' : 'Run'}
+                  </button>
+                </div>
+
+                {automationRunResult ? (
+                  <div className="automation-run-result">
+                    <div className="automation-run-status">
+                      {String(automationRunResult.statusText || automationRunResult.status || '').trim() || 'Completed'}
+                    </div>
+                    {automationRunResult.resultFileUrl ? (
+                      <div className="automation-result-file">
+                        <span className="automation-result-file-name">
+                          {automationRunResult.resultFileName || 'Result file'}
+                        </span>
+                        <a
+                          className="home-secondary-button automation-inline-button"
+                          href={automationRunResult.resultFileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={automationRunResult.resultFileName || true}
+                        >
+                          Open
+                        </a>
+                      </div>
+                    ) : null}
+                    {automationRunResult.resultText ? (
+                      <pre className="automation-result-text">
+                        {automationRunResult.resultText}
+                      </pre>
+                    ) : null}
+                  </div>
+                ) : null}
+              </form>
+            ) : (
+              <div className="home-empty-card automation-empty-state">
+                <p className="home-empty">Pick an automation to run.</p>
+                <p className="home-empty-note">
+                  Installed formulas appear here and run without opening a worksheet.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="home-card">
+        <div className="home-section-head">
+          <h2>AI Automation Studio</h2>
         </div>
 
         {!isLoading && !sheets.length ? (
