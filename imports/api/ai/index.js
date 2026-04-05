@@ -21,16 +21,27 @@ import {
   getLMStudioBaseUrl,
 } from '../settings/index.js';
 import {
+  Jobs,
+  JOB_STATUS,
   deferJobExecution,
+  enqueueDurableJob,
   enqueueDurableJobAndWait,
   registerJobHandler,
+  waitForJobResult,
 } from '../jobs/index.js';
+import { recordRecomputeTrace } from '../recompute-traces/index.js';
 import { publishWorkbookEvent } from '../sheets/events/events-bus.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import { collectAffectedCellKeysFromSignals } from '../sheets/server/compute.js';
+import {
+  buildWorkbookCellPatchRecordFromCell,
+  getWorkbookCellRecord,
+} from '../sheets/cell-record-helpers.js';
 import { loadInstalledVirtualFormulaDefinitions } from '../virtual-formulas/index.js';
 
 const URL_MARKDOWN_MAX_CHARS = 50000;
+const URL_FETCH_TIMEOUT_MS = 60_000;
+const AI_PROVIDER_FETCH_TIMEOUT_MS = 120_000;
 const AI_QUEUE_CONCURRENCY = 5;
 const AI_QUEUE_MAX_RETRIES = 3;
 const AI_QUEUE_RETRY_DELAY_MS = 750;
@@ -288,6 +299,73 @@ function htmlToMarkdown(html) {
     .trim();
 }
 
+async function fetchUrlAsMarkdown(url) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, URL_FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      log('method.ai.fetchUrlMarkdown.error', {
+        url,
+        status: response.status,
+        body: body.slice(0, 500),
+      });
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const html = await response.text();
+    const markdown = htmlToMarkdown(html);
+    const finalMarkdown =
+      markdown.length > URL_MARKDOWN_MAX_CHARS
+        ? markdown.slice(0, URL_MARKDOWN_MAX_CHARS)
+        : markdown;
+    log('method.ai.fetchUrlMarkdown.success', {
+      url,
+      htmlLength: html.length,
+      markdownLength: finalMarkdown.length,
+      preview: finalMarkdown.slice(0, 500),
+    });
+    return finalMarkdown;
+  } catch (error) {
+    const message = String(error && error.message ? error.message : error || '').trim();
+    if (message === 'This operation was aborted' || error?.name === 'AbortError') {
+      throw new Error(`URL fetch timed out after ${URL_FETCH_TIMEOUT_MS} ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function fetchAIProviderJson(url, options = {}) {
+  const controller = new AbortController();
+  const timeoutMs = Math.max(
+    1_000,
+    Number(options.timeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+  );
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error && error.name === 'AbortError') {
+      throw new Error(`AI provider request timed out after ${timeoutMs}ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 function columnIndexToLabel(index) {
   let n = index;
   let label = '';
@@ -498,9 +576,31 @@ function createQueueIdentity(queueMeta) {
   return [
     queueMeta.sheetDocumentId,
     queueMeta.activeSheetId || '',
-    queueMeta.sourceCellId,
+    String(queueMeta.sourceCellId || '').toUpperCase(),
     queueMeta.formulaKind,
   ].join(':');
+}
+
+function buildQueueMetaJobSelector(queueMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (
+    !meta ||
+    !meta.sheetDocumentId ||
+    !meta.activeSheetId ||
+    !meta.sourceCellId ||
+    !meta.formulaKind
+  ) {
+    return null;
+  }
+  return {
+    type: 'ai.request_chat',
+    'payload.queueMeta.sheetDocumentId': String(meta.sheetDocumentId || '').trim(),
+    'payload.queueMeta.activeSheetId': String(meta.activeSheetId || '').trim(),
+    'payload.queueMeta.sourceCellId': String(meta.sourceCellId || '')
+      .trim()
+      .toUpperCase(),
+    'payload.queueMeta.formulaKind': String(meta.formulaKind || '').trim(),
+  };
 }
 
 function shouldRefreshTaskForChanges(task, changes) {
@@ -616,13 +716,15 @@ async function buildQueuedPayload(queueMeta) {
         promptTemplate,
         runtimeOptions,
       );
+      const cacheKey =
+        'AI_CACHE:' +
+        String(prepared.systemPrompt || '') +
+        '\n---\n' +
+        String(prepared.userPrompt || '');
       return {
-        cacheKey:
-          'AI_CACHE:' +
-          String(prepared.systemPrompt || '') +
-          '\n---\n' +
-          String(prepared.userPrompt || ''),
+        cacheKey: cacheKey,
         cacheKind: 'ask',
+        cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
         messages: [
           { role: 'system', content: prepared.systemPrompt },
           { role: 'user', content: prepared.userContent || prepared.userPrompt },
@@ -718,16 +820,90 @@ async function buildQueuedPayload(queueMeta) {
       role: 'user',
       content: buildUserContent(prepared.userPrompt),
     });
-    return enrich(messages).then((result) => ({
-      ...result,
-      cacheKey:
+    return enrich(messages).then((result) => {
+      const cacheKey =
         'AI_CACHE:' +
         String(prepared.systemPrompt || '') +
         '\n---\n' +
-        String(prepared.userPrompt || ''),
-      cacheKind: 'ask',
-    }));
+        String(prepared.userPrompt || '');
+      return {
+        ...result,
+        cacheKey: cacheKey,
+        cacheKind: 'ask',
+        cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
+      };
+    });
   });
+}
+
+async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
+  var completedEventPatchBySheet = null;
+  if (
+    task.queueMeta &&
+    task.queueMeta.sheetDocumentId &&
+    typeof applyQueuedSheetResultHook === 'function'
+  ) {
+    try {
+      await applyQueuedSheetResultHook(
+        {
+          ...task.queueMeta,
+          dedupeKey: String(task.key || '').trim(),
+        },
+        {
+          content: finalContent,
+          cacheKey: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKey
+            ? String(rebuiltPayloadMeta.cacheKey)
+            : '',
+          cacheKind: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
+            ? String(rebuiltPayloadMeta.cacheKind)
+            : '',
+        },
+      );
+    } catch (hookError) {
+      log('method.ai.requestChat.apply_result.error', {
+        message:
+          hookError && hookError.message
+            ? hookError.message
+            : String(hookError),
+        sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+      });
+    }
+  }
+  if (task.queueMeta && task.queueMeta.sheetDocumentId) {
+    try {
+      var latestWorkbook = await loadWorkbookForQueueMeta(task.queueMeta);
+      var patchSheetId = String(task.queueMeta.activeSheetId || '');
+      var patchCellId = String(task.queueMeta.sourceCellId || '').toUpperCase();
+      var patchCell =
+        latestWorkbook && patchSheetId && patchCellId
+          ? getWorkbookCellRecord(latestWorkbook, patchSheetId, patchCellId)
+          : null;
+      var patchRecord = patchCell
+        ? buildWorkbookCellPatchRecordFromCell(patchCell)
+        : null;
+      if (patchRecord && patchRecord.clear !== true) {
+        completedEventPatchBySheet = {
+          [patchSheetId]: {
+            [patchCellId]: patchRecord,
+          },
+        };
+      }
+    } catch (_error) {}
+    const changedCellIds = await collectChangedCellIdsForQueueMeta(
+      task.queueMeta,
+    );
+    publishWorkbookEvent({
+      type: 'workbook.ai.completed',
+      sheetDocumentId: task.queueMeta.sheetDocumentId,
+      activeSheetId: task.queueMeta.activeSheetId,
+      changedCellIds: changedCellIds,
+      sourceCellId: task.queueMeta.sourceCellId,
+      formulaKind: task.queueMeta.formulaKind,
+      status: 'completed',
+      cellPatchBySheet: completedEventPatchBySheet,
+    });
+  }
+  return finalContent;
 }
 
 async function getResolvedSourceCellValue(queueMeta) {
@@ -871,10 +1047,148 @@ function normalizeQueueMeta(queueMeta) {
   return queueMeta
     ? {
         ...queueMeta,
+        sheetDocumentId: String(queueMeta.sheetDocumentId || '').trim(),
+        activeSheetId: String(queueMeta.activeSheetId || '').trim(),
+        sourceCellId: String(queueMeta.sourceCellId || '').trim().toUpperCase(),
+        formulaKind: String(queueMeta.formulaKind || '').trim(),
         queueIdentity: createQueueIdentity(queueMeta),
         dependencies: normalizeTaskDependencies(queueMeta.dependencies),
       }
     : null;
+}
+
+async function findNewerQueuedJobForQueueIdentity(job, queueMeta) {
+  if (!job || !job.createdAt) return null;
+  const queueIdentity = String(
+    queueMeta && queueMeta.queueIdentity ? queueMeta.queueIdentity : '',
+  ).trim();
+  const stableSelector = buildQueueMetaJobSelector(queueMeta);
+  const selector = queueIdentity
+    ? {
+        $or: [
+          { 'payload.queueMeta.queueIdentity': queueIdentity },
+          ...(stableSelector ? [stableSelector] : []),
+        ],
+      }
+    : stableSelector;
+  if (!selector) return null;
+  const rows = await Jobs.find(
+    {
+      _id: { $ne: String(job._id || '') },
+      ...selector,
+      status: {
+        $in: [
+          JOB_STATUS.QUEUED,
+          JOB_STATUS.LEASED,
+          JOB_STATUS.RUNNING,
+          JOB_STATUS.RETRYING,
+        ],
+      },
+      createdAt: { $gt: job.createdAt },
+    },
+    {
+      sort: { createdAt: -1 },
+      limit: 1,
+      fields: {
+        _id: 1,
+        createdAt: 1,
+        dedupeKey: 1,
+        status: 1,
+      },
+    },
+  ).fetchAsync();
+  return Array.isArray(rows) && rows.length ? rows[0] : null;
+}
+
+async function findLatestActiveJobForQueueMeta(queueMeta, excludeJobId = '') {
+  const selector = buildQueueMetaJobSelector(queueMeta);
+  if (!selector) return null;
+  const rows = await Jobs.find(
+    {
+      ...selector,
+      ...(String(excludeJobId || '').trim()
+        ? { _id: { $ne: String(excludeJobId || '').trim() } }
+        : {}),
+      status: {
+        $in: [
+          JOB_STATUS.QUEUED,
+          JOB_STATUS.LEASED,
+          JOB_STATUS.RUNNING,
+          JOB_STATUS.RETRYING,
+        ],
+      },
+    },
+    {
+      sort: { createdAt: -1, updatedAt: -1 },
+      limit: 1,
+      fields: {
+        _id: 1,
+        dedupeKey: 1,
+        status: 1,
+        attempts: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+  ).fetchAsync();
+  return Array.isArray(rows) && rows.length ? rows[0] : null;
+}
+
+async function cancelSupersededActiveJobs(queueMeta, keepDedupeKey = '') {
+  const selector = buildQueueMetaJobSelector(queueMeta);
+  if (!selector) return 0;
+  const normalizedKeepDedupeKey = String(keepDedupeKey || '').trim();
+  const cancelledAt = new Date();
+  const activeSelector = {
+    ...selector,
+    status: {
+      $in: [
+        JOB_STATUS.QUEUED,
+        JOB_STATUS.LEASED,
+        JOB_STATUS.RUNNING,
+        JOB_STATUS.RETRYING,
+      ],
+    },
+  };
+  if (normalizedKeepDedupeKey) {
+    activeSelector.dedupeKey = { $ne: normalizedKeepDedupeKey };
+  }
+  const existing = await Jobs.find(
+    activeSelector,
+    {
+      fields: {
+        _id: 1,
+        dedupeKey: 1,
+        status: 1,
+      },
+    },
+  ).fetchAsync();
+  if (!Array.isArray(existing) || !existing.length) return 0;
+  await Jobs.updateAsync(
+    activeSelector,
+    {
+      $set: {
+        status: JOB_STATUS.CANCELLED,
+        updatedAt: cancelledAt,
+        completedAt: cancelledAt,
+        lastError: 'Superseded by newer AI job for the same source cell',
+        lockUntil: null,
+      },
+      $unset: {
+        leaseTimeoutMs: '',
+        heartbeatIntervalMs: '',
+        lockToken: '',
+      },
+    },
+    { multi: true },
+  );
+  log('method.ai.requestChat.cancel_superseded', {
+    queueIdentity: String(queueMeta?.queueIdentity || ''),
+    sourceCellId: String(queueMeta?.sourceCellId || '').toUpperCase(),
+    cancelled: existing.length,
+    keepDedupeKey: normalizedKeepDedupeKey,
+  });
+  return existing.length;
 }
 
 async function drainQueue() {
@@ -967,6 +1281,8 @@ async function drainQueue() {
 
 async function runAIChatJob(job) {
   const task = {
+    _id: String((job && job._id) || ''),
+    createdAt: job && job.createdAt ? job.createdAt : null,
     key: String(
       job && job.dedupeKey
         ? job.dedupeKey
@@ -989,6 +1305,18 @@ async function runAIChatJob(job) {
     task.queueMeta &&
     String(task.queueMeta.formulaKind || '') !== 'channel-feed'
   ) {
+    const newerJob = await findNewerQueuedJobForQueueIdentity(job, task.queueMeta);
+    if (newerJob) {
+      log('method.ai.requestChat.skip_superseded', {
+        jobId: String(task._id || ''),
+        dedupeKey: String(task.key || ''),
+        newerJobId: String(newerJob._id || ''),
+        newerDedupeKey: String(newerJob.dedupeKey || ''),
+        sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+      });
+      const currentValue = await getResolvedSourceCellValue(task.queueMeta);
+      return String(currentValue || '');
+    }
     const formulaKind = String(task.queueMeta.formulaKind || '');
     const canSkipResolved =
       formulaKind === 'ask' || formulaKind === 'formula-fallback';
@@ -1018,6 +1346,20 @@ async function runAIChatJob(job) {
     }
   }
 
+  if (
+    rebuiltPayloadMeta &&
+    rebuiltPayloadMeta.cacheKind === 'ask' &&
+    String(rebuiltPayloadMeta.cachedContent || '').trim() &&
+    !(task.queueMeta && task.queueMeta.forceRefresh === true)
+  ) {
+    const cachedContent = String(rebuiltPayloadMeta.cachedContent || '').trim();
+    log('method.ai.requestChat.cache_hit', {
+      sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+      cacheKey: String(rebuiltPayloadMeta.cacheKey || ''),
+    });
+    return applyTaskResult(task, rebuiltPayloadMeta, cachedContent);
+  }
+
   try {
     const model = await fetchModelFromServer();
     const provider = await getActiveAIProvider();
@@ -1026,6 +1368,11 @@ async function runAIChatJob(job) {
       : stripUnsupportedImageParts(task.payload.messages || []);
     log('method.ai.requestChat.start', {
       model,
+      workbook: String(task.queueMeta?.sheetDocumentId || ''),
+      sheet: String(task.queueMeta?.activeSheetId || ''),
+      cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+      why: String(task.queueMeta?.triggerReason || ''),
+      who: String(task.queueMeta?.triggeredBy || ''),
       messages: effectiveMessages.map((message) => ({
         role: message.role,
         preview: String(
@@ -1041,6 +1388,32 @@ async function runAIChatJob(job) {
       dependencies: normalizeTaskDependencies(
         task.queueMeta && task.queueMeta.dependencies,
       ).length,
+    });
+    await recordRecomputeTrace({
+      kind: 'ai-start',
+      reason: String(task.queueMeta?.triggerReason || ''),
+      strategy: 'ai.requestChat',
+      sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
+      activeSheetId: String(task.queueMeta?.activeSheetId || ''),
+      sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+      forceRefreshAI: true,
+      manualTriggerAI: String(task.queueMeta?.triggeredBy || '') === 'manual',
+      triggeredBy: String(task.queueMeta?.triggeredBy || ''),
+      queueIdentity: String(task.queueMeta?.queueIdentity || ''),
+      cacheKey: String(task.queueMeta?.cacheKey || ''),
+      messagePreview: effectiveMessages
+        .map((message) => {
+          const content = Array.isArray(message.content)
+            ? message.content
+                .map((part) =>
+                  typeof part === 'string' ? part : (part && part.text) || '',
+                )
+                .join('')
+            : message.content;
+          return String(content || '');
+        })
+        .join('\n')
+        .slice(0, 200),
     });
 
     const requestBaseUrl =
@@ -1080,10 +1453,14 @@ async function runAIChatJob(job) {
       url: requestUrl,
       body: requestBody,
     });
-    const response = await fetch(requestUrl, {
+    const response = await fetchAIProviderJson(requestUrl, {
       method: 'POST',
       headers: requestHeaders,
       body: requestBody,
+      timeoutMs: Math.max(
+        AI_PROVIDER_FETCH_TIMEOUT_MS,
+        Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+      ),
     });
 
     if (!response.ok) {
@@ -1131,52 +1508,7 @@ async function runAIChatJob(job) {
       preview: finalContent.slice(0, 500),
       length: finalContent.length,
     });
-    if (
-      task.queueMeta &&
-      task.queueMeta.sheetDocumentId &&
-      typeof applyQueuedSheetResultHook === 'function'
-    ) {
-      try {
-        await applyQueuedSheetResultHook(
-          {
-            ...task.queueMeta,
-            dedupeKey: String(task.key || '').trim(),
-          },
-          {
-            content: finalContent,
-            cacheKey: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKey
-              ? String(rebuiltPayloadMeta.cacheKey)
-              : '',
-            cacheKind: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
-              ? String(rebuiltPayloadMeta.cacheKind)
-              : '',
-          },
-        );
-      } catch (hookError) {
-        log('method.ai.requestChat.apply_result.error', {
-          message:
-            hookError && hookError.message
-              ? hookError.message
-              : String(hookError),
-          sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
-        });
-      }
-    }
-    if (task.queueMeta && task.queueMeta.sheetDocumentId) {
-      const changedCellIds = await collectChangedCellIdsForQueueMeta(
-        task.queueMeta,
-      );
-      publishWorkbookEvent({
-        type: 'workbook.ai.completed',
-        sheetDocumentId: task.queueMeta.sheetDocumentId,
-        activeSheetId: task.queueMeta.activeSheetId,
-        changedCellIds: changedCellIds,
-        sourceCellId: task.queueMeta.sourceCellId,
-        formulaKind: task.queueMeta.formulaKind,
-        status: 'completed',
-      });
-    }
-    return finalContent;
+    return applyTaskResult(task, rebuiltPayloadMeta, finalContent);
   } catch (error) {
     if (task.queueMeta && task.queueMeta.sheetDocumentId) {
       if (
@@ -1258,7 +1590,29 @@ registerJobHandler('ai.request_chat', {
   run: runAIChatJob,
 });
 
+registerJobHandler('ai.fetch_url_markdown', {
+  description: 'Durable fetch of remote URL content converted to markdown',
+  concurrency: () => getEffectiveAIChatConcurrencySync(),
+  retryPolicy: {
+    maxAttempts: () => getJobSettingsSync().aiChatMaxAttempts,
+    retryDelayMs: () => getJobSettingsSync().aiChatRetryDelayMs,
+  },
+  timeoutMs: () => Math.max(URL_FETCH_TIMEOUT_MS, getJobSettingsSync().aiChatTimeoutMs),
+  leaseTimeoutMs: () => getJobSettingsSync().aiChatLeaseTimeoutMs,
+  heartbeatIntervalMs: () => getJobSettingsSync().aiChatHeartbeatIntervalMs,
+  payloadSchema: {
+    url: String,
+  },
+  payloadSchemaDescription: 'Object with url string',
+  idempotencyStrategy: 'dedupeKey is the normalized URL',
+  run: async (job) => {
+    const payload = job && job.payload ? job.payload : {};
+    return fetchUrlAsMarkdown(String(payload.url || ''));
+  },
+});
+
 export async function enqueueAIChatRequest(messages, queueMeta, options = {}) {
+  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
   const payload = {
     messages: Array.isArray(messages)
       ? messages.map((message) => ({
@@ -1269,22 +1623,56 @@ export async function enqueueAIChatRequest(messages, queueMeta, options = {}) {
               : '',
         }))
       : [],
-    queueMeta: queueMeta || null,
+    queueMeta: normalizedMeta,
   };
-  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
-  return enqueueDurableJobAndWait(
-    {
-      type: 'ai.request_chat',
-      payload,
-      dedupeKey: createTaskKey('chat', payload, normalizedMeta),
-      maxAttempts: AI_QUEUE_MAX_RETRIES,
-      retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+  const dedupeKey = createTaskKey('chat', payload, normalizedMeta);
+  const waitOptions = {
+    timeoutMs:
+      Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 180_000,
+  };
+  const formulaKind = String(normalizedMeta?.formulaKind || '');
+  const canReuseActiveJob =
+    normalizedMeta &&
+    normalizedMeta.forceRefresh !== true &&
+    formulaKind !== 'channel-feed' &&
+    formulaKind !== 'channel-batch';
+  if (canReuseActiveJob) {
+    const activeJob = await findLatestActiveJobForQueueMeta(normalizedMeta);
+    if (activeJob && activeJob._id) {
+      log('method.ai.requestChat.reuse_active', {
+        jobId: String(activeJob._id || ''),
+        dedupeKey: String(activeJob.dedupeKey || ''),
+        status: String(activeJob.status || ''),
+        attempts: Number(activeJob.attempts) || 0,
+        sourceCellId: String(normalizedMeta.sourceCellId || '').toUpperCase(),
+      });
+      return waitForJobResult(activeJob._id, waitOptions);
+    }
+  }
+  const existingExact = await Jobs.findOneAsync({
+    type: 'ai.request_chat',
+    dedupeKey,
+    status: {
+      $in: [
+        JOB_STATUS.QUEUED,
+        JOB_STATUS.LEASED,
+        JOB_STATUS.RUNNING,
+        JOB_STATUS.RETRYING,
+      ],
     },
-    {
-      timeoutMs:
-        Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 180_000,
-    },
-  );
+  });
+  await cancelSupersededActiveJobs(normalizedMeta, dedupeKey);
+  if (existingExact && existingExact._id) {
+    return waitForJobResult(existingExact._id, waitOptions);
+  }
+  const job = await enqueueDurableJob({
+    type: 'ai.request_chat',
+    payload,
+    dedupeKey,
+    maxAttempts: AI_QUEUE_MAX_RETRIES,
+    retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+  });
+  return waitForJobResult(job && job._id, waitOptions);
 }
 
 export async function notifyQueuedSheetDependenciesChanged(
@@ -1379,30 +1767,20 @@ registerMethods({
     check(url, String);
 
     log('method.ai.fetchUrlMarkdown.start', { url });
-    const response = await fetch(url);
-    if (!response.ok) {
-      const body = await response.text();
-      log('method.ai.fetchUrlMarkdown.error', {
-        url,
-        status: response.status,
-        body: body.slice(0, 500),
-      });
-      throw new Error(`HTTP ${response.status}`);
-    }
-
-    const html = await response.text();
-    const markdown = htmlToMarkdown(html);
-    const finalMarkdown =
-      markdown.length > URL_MARKDOWN_MAX_CHARS
-        ? markdown.slice(0, URL_MARKDOWN_MAX_CHARS)
-        : markdown;
-    log('method.ai.fetchUrlMarkdown.success', {
-      url,
-      htmlLength: html.length,
-      markdownLength: finalMarkdown.length,
-      preview: finalMarkdown.slice(0, 500),
-    });
-    return finalMarkdown;
+    return enqueueDurableJobAndWait(
+      {
+        type: 'ai.fetch_url_markdown',
+        payload: {
+          url: String(url || '').trim(),
+        },
+        dedupeKey: `ai.fetch_url_markdown:${String(url || '').trim()}`,
+        maxAttempts: Math.max(1, AI_QUEUE_MAX_RETRIES),
+        retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+      },
+      {
+        timeoutMs: Math.max(URL_FETCH_TIMEOUT_MS, 180_000),
+      },
+    );
   },
 
   async 'ai.fetchProviderModels'(providerType, baseUrl, apiKey) {

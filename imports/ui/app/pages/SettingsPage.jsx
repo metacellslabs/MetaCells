@@ -21,6 +21,13 @@ import {
   buildProviderDrafts,
 } from './settings-page-utils.js';
 import { Link, useSearchParam } from '../router.jsx';
+import {
+  buildInstalledFormulaRecords,
+  fetchSettingsCached,
+  fetchVirtualFormulasCached,
+  invalidateSettingsCache,
+  invalidateVirtualFormulasCache,
+} from './ui-data-cache.js';
 
 const SETTINGS_TABS = [
   { id: 'ai', label: '🤖 AI Providers' },
@@ -104,6 +111,7 @@ export function SettingsPage() {
   const [savingJobSettings, setSavingJobSettings] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(null);
+  const [communicationChannels, setCommunicationChannels] = useState([]);
   const [channelActivity, setChannelActivity] = useState([]);
   const [jobActivity, setJobActivity] = useState([]);
   const [installedFormulas, setInstalledFormulas] = useState([]);
@@ -117,72 +125,17 @@ export function SettingsPage() {
   });
 
   const reloadSettings = () =>
-    rpc('settings.get').then((data) => {
+    fetchSettingsCached({ force: true }).then((data) => {
       setSettings(data);
+      setCommunicationChannels(
+        Array.isArray(data && data.communicationChannels) ? data.communicationChannels : [],
+      );
       return data;
     });
 
   const reloadInstalledFormulas = () =>
-    Promise.all([
-      rpc('virtualFormulas.listDefinitions'),
-      rpc('virtualFormulas.listInstallations', 'local-runtime'),
-    ]).then(([definitions, installations]) => {
-      const definitionById = {};
-      (Array.isArray(definitions) ? definitions : []).forEach((record) => {
-        const definition =
-          record && record.definition && typeof record.definition === 'object'
-            ? record.definition
-            : null;
-        const definitionId = String(definition && definition.id ? definition.id : '').trim();
-        if (!definitionId) return;
-        definitionById[definitionId] = definition;
-      });
-      const nextInstalled = (Array.isArray(installations) ? installations : []).map(
-        (installation) => {
-          const item = installation && typeof installation === 'object' ? installation : {};
-          const definitionId = String(item.definitionId || '').trim();
-          const definition = definitionById[definitionId] || null;
-          const inputs =
-            definition && Array.isArray(definition.inputs) ? definition.inputs : [];
-          const outputs =
-            definition && Array.isArray(definition.outputs) ? definition.outputs : [];
-          const outputKind =
-            definition &&
-            definition.defaults &&
-            definition.defaults.runtimeOutput &&
-            typeof definition.defaults.runtimeOutput === 'object'
-              ? String(definition.defaults.runtimeOutput.kind || '').trim().toLowerCase()
-              : outputs[0] && outputs[0].type
-                ? String(outputs[0].type || '').trim().toLowerCase()
-                : '';
-          const signature = `${String(
-            definition && definition.name ? definition.name : definitionId,
-          ).trim()}(${inputs
-            .map((entry, index) =>
-              String(
-                (entry && (entry.name || entry.id)) || `arg${index + 1}`,
-              ).trim(),
-            )
-            .filter(Boolean)
-            .join(', ')})`;
-          return {
-            installationId: String(item._id || '').trim(),
-            definitionId,
-            ownerId: String(item.ownerId || '').trim(),
-            active: item.active !== false,
-            updatedAt: item.updatedAt || item.createdAt || null,
-            name: String(definition && definition.name ? definition.name : definitionId).trim(),
-            description: String(
-              definition && definition.description ? definition.description : '',
-            ).trim(),
-            tags: [],
-            inputCount: inputs.length,
-            outputCount: outputs.length,
-            outputKind: outputKind || 'cell',
-            signature,
-          };
-        },
-      );
+    fetchVirtualFormulasCached({ force: true }).then((bundle) => {
+      const nextInstalled = buildInstalledFormulaRecords(bundle);
       setInstalledFormulas(nextInstalled);
       return nextInstalled;
     });
@@ -211,17 +164,25 @@ export function SettingsPage() {
   }, [activeSettingsTab, setTabParam, tabParam]);
 
   useEffect(() => {
-    reloadSettings()
+    fetchSettingsCached()
       .then((data) => {
+        setSettings(data);
+        setCommunicationChannels(
+          Array.isArray(data && data.communicationChannels) ? data.communicationChannels : [],
+        );
         setIsLoading(false);
       })
       .catch((err) => {
         console.error('Failed to load settings', err);
         setIsLoading(false);
       });
-    reloadInstalledFormulas().catch((err) => {
-      console.error('Failed to load installed formulas', err);
-    });
+    fetchVirtualFormulasCached()
+      .then((bundle) => {
+        setInstalledFormulas(buildInstalledFormulaRecords(bundle));
+      })
+      .catch((err) => {
+        console.error('Failed to load installed formulas', err);
+      });
   }, []);
 
   useEffect(() => {
@@ -248,16 +209,12 @@ export function SettingsPage() {
 
       if (!channelId) return;
 
-      setSettings((current) => {
-        if (
-          !current ||
-          !Array.isArray(current.communicationChannels) ||
-          !current.communicationChannels.length
-        ) {
+      setCommunicationChannels((current) => {
+        if (!Array.isArray(current) || !current.length) {
           return current;
         }
         let changed = false;
-        const nextChannels = current.communicationChannels.map((channel) => {
+        const nextChannels = current.map((channel) => {
           if (!channel || String(channel.id || '') !== channelId) return channel;
           const nextChannel = { ...channel };
           if (Object.prototype.hasOwnProperty.call(payload, 'status')) {
@@ -294,10 +251,7 @@ export function SettingsPage() {
           return nextChannel;
         });
         if (!changed) return current;
-        return {
-          ...current,
-          communicationChannels: nextChannels,
-        };
+        return nextChannels;
       });
 
       setChannelDrafts((current) => {
@@ -473,17 +427,11 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    const providers = Array.isArray(settings && settings.aiProviders)
-      ? settings.aiProviders
-      : [];
-    const channels = Array.isArray(settings && settings.communicationChannels)
-      ? settings.communicationChannels
-      : [];
+    const providers = Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [];
     const nextActiveId = (settings && settings.activeAIProviderId) || defaultProviderId;
     setActiveProviderId(nextActiveId);
     setSelectedChipId(nextActiveId);
     setProviderDrafts(buildProviderDrafts(registeredProviders, providers));
-    setChannelDrafts(buildChannelDrafts(registeredChannelConnectors, channels));
     setJobSettingsDraft(
       buildJobSettingsDraft(settings && settings.jobSettings, DEFAULT_JOB_SETTINGS),
     );
@@ -515,6 +463,15 @@ export function SettingsPage() {
         ),
     });
   }, [settings && settings.updatedAt ? new Date(settings.updatedAt).getTime() : 0]);
+
+  useEffect(() => {
+    setChannelDrafts(
+      buildChannelDrafts(
+        registeredChannelConnectors,
+        Array.isArray(communicationChannels) ? communicationChannels : [],
+      ),
+    );
+  }, [communicationChannels, registeredChannelConnectors]);
 
   const handleProviderDraftChange = (providerId, fieldKey, value) => {
     setProviderDrafts((current) => ({
@@ -589,6 +546,7 @@ export function SettingsPage() {
     rpc('settings.upsertAIProvider', nextProvider)
       .then(() => rpc('settings.setActiveAIProvider', providerId))
       .then(() => {
+        invalidateSettingsCache();
         setSavingProviderId('');
         setActiveProviderId(providerId);
         setSettings((current) => {
@@ -614,6 +572,7 @@ export function SettingsPage() {
     setSavingProviderId(providerId);
     rpc('settings.upsertAIProvider', nextProvider)
       .then(() => {
+        invalidateSettingsCache();
         setSavingProviderId('');
         setSettings((current) => {
           if (!current || typeof current !== 'object') return current;
@@ -652,7 +611,10 @@ export function SettingsPage() {
     if (addingChannel) return;
     setAddingChannel(connectorId);
     rpc('settings.addCommunicationChannel', connectorId)
-      .then(() => reloadSettings())
+      .then(() => {
+        invalidateSettingsCache();
+        return reloadSettings();
+      })
       .then(() => setAddingChannel(''))
       .catch((error) => {
         setAddingChannel('');
@@ -691,7 +653,10 @@ export function SettingsPage() {
       enabled: draft.enabled !== false,
       settings: draft.settings || {},
     })
-      .then(() => setSavingChannelId(''))
+      .then(() => {
+        invalidateSettingsCache();
+        setSavingChannelId('');
+      })
       .catch((error) => {
         setSavingChannelId('');
         window.alert(
@@ -774,6 +739,7 @@ export function SettingsPage() {
       token: String(hubPublishDraft.token || '').trim(),
     })
       .then((nextHubPublish) => {
+        invalidateSettingsCache();
         setSavingHubPublishSettings(false);
         setSettings((current) => ({
           ...(current || {}),
@@ -803,6 +769,7 @@ export function SettingsPage() {
       showDebugConsole: workbookUiDraft.showDebugConsole === true,
     })
       .then((nextWorkbookUi) => {
+        invalidateSettingsCache();
         setSavingWorkbookUiSettings(false);
         setSettings((current) => ({
           ...(current || {}),
@@ -856,7 +823,10 @@ export function SettingsPage() {
         Number(jobSettingsDraft.fileExtractHeartbeatIntervalMs) ||
         DEFAULT_JOB_SETTINGS.fileExtractHeartbeatIntervalMs,
     })
-      .then(() => setSavingJobSettings(false))
+      .then(() => {
+        invalidateSettingsCache();
+        setSavingJobSettings(false);
+      })
       .catch((error) => {
         setSavingJobSettings(false);
         window.alert(error.reason || error.message || 'Failed to save job settings');
@@ -872,7 +842,10 @@ export function SettingsPage() {
     }
     setRemovingInstallationId(normalizedInstallationId);
     rpc('virtualFormulas.removeInstallation', normalizedInstallationId)
-      .then(() => reloadInstalledFormulas())
+      .then(() => {
+        invalidateVirtualFormulasCache();
+        return reloadInstalledFormulas();
+      })
       .then(() => {
         setRemovingInstallationId('');
       })
@@ -886,9 +859,6 @@ export function SettingsPage() {
 
   const aiProviders = Array.isArray(settings && settings.aiProviders)
     ? settings.aiProviders
-    : [];
-  const communicationChannels = Array.isArray(settings && settings.communicationChannels)
-    ? settings.communicationChannels
     : [];
   const activeProviderLabel = (
     aiProviders.find((provider) => provider && provider.id === activeProviderId) ||

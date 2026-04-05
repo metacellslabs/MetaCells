@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {
+  describeViolation,
   printViolationsAndExit,
-  relativeFile,
   resolveFiles,
   rootDir,
 } from './guard-utils.mjs';
@@ -27,7 +27,9 @@ for (const file of resolveFiles(scanRoots)) {
   const source = readFileSync(file, 'utf8');
   if (!/\bsetRawCellValue\s*\(/.test(source)) continue;
   if (/\bcaptureHistorySnapshot\s*\(/.test(source)) continue;
-  violations.push(relativeFile(file));
+  const lines = source.split('\n');
+  const lineNumber = lines.findIndex((line) => /\bsetRawCellValue\s*\(/.test(line)) + 1;
+  violations.push(describeViolation(file, lineNumber || 1, 'setRawCellValue without captureHistorySnapshot'));
 }
 
 printViolationsAndExit(

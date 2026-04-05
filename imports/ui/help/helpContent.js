@@ -46,6 +46,15 @@ export const HELP_SECTIONS = [
       '`VECLOOKUPS(region, value, columnToReturn, [numberOfResults])` ranks rows by semantic similarity and spills the selected return column',
     ],
   },
+  {
+    title: 'Debugging',
+    items: [
+      '`app.getClientCellDebugSnapshot(["D1", "D7"])` returns the client-side internal state for selected cells from current workbook storage and rendered runtime',
+      '`app.getWebSocketDebugSnapshot()` returns the current `/ws` socket state, subscriptions, listener counts, reconnect flags, and last seen event sequences',
+      '`rpc("sheets.debugCellState", sheetDocumentId, activeSheetId, ["D1", "D7"])` returns the raw server runtime cell record, runtime snapshot, and effective state without relying on rendered UI output',
+      '`Cmd/Ctrl+C` on a selection still copies the combined CLIENT / SERVER / DIFF debug bundle for quick comparison',
+    ],
+  },
   buildFormulaHelpSection(),
   buildChannelHelpSection(),
   {

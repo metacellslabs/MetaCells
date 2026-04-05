@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link, useNavigate } from '../router.jsx';
+import {
+  buildVirtualFormulaDefinitionMap,
+  fetchVirtualFormulasCached,
+} from './ui-data-cache.js';
 
 function MarketplaceButtonIcon() {
   return (
@@ -225,6 +229,55 @@ function readFileAsDataUrl(file) {
   });
 }
 
+function waitForNextFrame() {
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
+const MAX_AUTOMATION_FILE_SIZE_BYTES = 8 * 1024 * 1024;
+const MAX_AUTOMATION_TOTAL_FILE_SIZE_BYTES = 16 * 1024 * 1024;
+
+async function encodeAutomationFilesForUpload(selectedFiles, options = {}) {
+  const entries = Object.entries(
+    selectedFiles && typeof selectedFiles === 'object' ? selectedFiles : {},
+  ).filter(([, value]) => !!value);
+  const totalBytes = entries.reduce(
+    (sum, [, file]) => sum + Number(file && file.size ? file.size : 0),
+    0,
+  );
+
+  if (totalBytes > MAX_AUTOMATION_TOTAL_FILE_SIZE_BYTES) {
+    throw new Error('Selected files are too large. Keep total upload size under 16 MB.');
+  }
+
+  const onProgress =
+    options && typeof options.onProgress === 'function' ? options.onProgress : null;
+  const uploadedFiles = {};
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const [key, file] = entries[index];
+    const fileSize = Number(file && file.size ? file.size : 0);
+    if (fileSize > MAX_AUTOMATION_FILE_SIZE_BYTES) {
+      throw new Error(`File "${String(file && file.name ? file.name : key)}" is too large. Keep each file under 8 MB.`);
+    }
+    if (onProgress) {
+      onProgress({
+        current: index + 1,
+        total: entries.length,
+        name: String(file && file.name ? file.name : key),
+      });
+    }
+    uploadedFiles[key] = await readFileAsDataUrl(file);
+    await waitForNextFrame();
+  }
+
+  return uploadedFiles;
+}
+
 function pickLocalFile(options = {}) {
   if (typeof document === 'undefined') return Promise.resolve(null);
   const settings = options && typeof options === 'object' ? options : {};
@@ -269,6 +322,7 @@ export function HomePage() {
   const [automationFormValues, setAutomationFormValues] = useState({});
   const [selectedAutomationFiles, setSelectedAutomationFiles] = useState({});
   const [isSubmittingAutomation, setIsSubmittingAutomation] = useState(false);
+  const [automationSubmitPhase, setAutomationSubmitPhase] = useState('');
   const [automationRunError, setAutomationRunError] = useState('');
   const [automationRunResult, setAutomationRunResult] = useState(null);
   const removedSheetIdsRef = useRef(new Set());
@@ -298,22 +352,10 @@ export function HomePage() {
 
   const loadAutomations = useCallback(() => {
     setIsLoadingAutomations(true);
-    Promise.all([
-      rpc('virtualFormulas.listDefinitions'),
-      rpc('virtualFormulas.listInstallations', 'local-runtime'),
-    ])
-      .then(([definitions, installations]) => {
-        const definitionById = {};
-        (Array.isArray(definitions) ? definitions : []).forEach((record) => {
-          const definition =
-            record && record.definition && typeof record.definition === 'object'
-              ? record.definition
-              : null;
-          const definitionId = String(definition && definition.id ? definition.id : '').trim();
-          if (!definitionId) return;
-          definitionById[definitionId] = record;
-        });
-        const nextAutomations = (Array.isArray(installations) ? installations : [])
+    fetchVirtualFormulasCached()
+      .then((bundle) => {
+        const definitionById = buildVirtualFormulaDefinitionMap(bundle && bundle.definitions);
+        const nextAutomations = (Array.isArray(bundle && bundle.installations) ? bundle.installations : [])
           .filter((installation) => installation && installation.active !== false)
           .map((installation) => {
             const definitionId = String((installation && installation.definitionId) || '').trim();
@@ -518,19 +560,23 @@ export function HomePage() {
         }
         if (String(payload.status || '').toLowerCase() === 'completed') {
           setAutomationRunResult(payload);
+          setAutomationSubmitPhase('');
           setIsSubmittingAutomation(false);
           return;
         }
         if (String(payload.status || '').toLowerCase() === 'failed') {
           setAutomationRunError(String(payload.error || payload.statusText || 'Automation failed'));
           setAutomationRunResult(payload);
+          setAutomationSubmitPhase('');
           setIsSubmittingAutomation(false);
           return;
         }
         setAutomationRunResult(payload);
+        setAutomationSubmitPhase('Automation is running...');
         pollAutomationRun(runId);
       } catch (error) {
         setAutomationRunError(String(error && error.message ? error.message : error));
+        setAutomationSubmitPhase('');
         setIsSubmittingAutomation(false);
       }
     }, 1200);
@@ -540,16 +586,18 @@ export function HomePage() {
     event.preventDefault();
     if (!selectedAutomation || isSubmittingAutomation) return;
     setIsSubmittingAutomation(true);
+    setAutomationSubmitPhase('');
     setAutomationRunError('');
     setAutomationRunResult(null);
     try {
-      const uploadedFiles = Object.fromEntries(
-        (
-          await Promise.all(
-            Object.entries(selectedAutomationFiles).map(async ([key, file]) => [key, await readFileAsDataUrl(file)]),
-          )
-        ).filter(([, value]) => value),
-      );
+      const uploadedFiles = await encodeAutomationFilesForUpload(selectedAutomationFiles, {
+        onProgress: ({ current, total, name }) => {
+          setAutomationSubmitPhase(
+            `Preparing file ${current}/${total}: ${name}`,
+          );
+        },
+      });
+      setAutomationSubmitPhase('Starting automation...');
       const response = await fetch('/api/automations/installed/run', {
         method: 'POST',
         headers: {
@@ -569,17 +617,21 @@ export function HomePage() {
       }
       setAutomationRunResult(payload);
       if (String(payload.status || '').toLowerCase() === 'completed') {
+        setAutomationSubmitPhase('');
         setIsSubmittingAutomation(false);
         return;
       }
       if (String(payload.status || '').toLowerCase() === 'failed') {
         setAutomationRunError(String(payload.error || payload.statusText || 'Automation failed'));
+        setAutomationSubmitPhase('');
         setIsSubmittingAutomation(false);
         return;
       }
+      setAutomationSubmitPhase('Automation is running...');
       pollAutomationRun(String(payload.runId || ''));
     } catch (error) {
       setAutomationRunError(String(error && error.message ? error.message : error));
+      setAutomationSubmitPhase('');
       setIsSubmittingAutomation(false);
     }
   }, [
@@ -757,10 +809,20 @@ export function HomePage() {
                                 event.currentTarget.files && event.currentTarget.files[0]
                                   ? event.currentTarget.files[0]
                                   : null;
+                              if (
+                                file &&
+                                Number(file.size || 0) > MAX_AUTOMATION_FILE_SIZE_BYTES
+                              ) {
+                                setAutomationRunError(
+                                  `File "${String(file.name || field.key)}" is too large. Keep each file under 8 MB.`,
+                                );
+                                return;
+                              }
                               setSelectedAutomationFiles((current) => ({
                                 ...current,
                                 [field.key]: file,
                               }));
+                              setAutomationRunError('');
                             }}
                           />
                         </div>
@@ -807,6 +869,10 @@ export function HomePage() {
 
                 {automationRunError ? (
                   <div className="automation-run-error">{automationRunError}</div>
+                ) : null}
+
+                {isSubmittingAutomation && automationSubmitPhase ? (
+                  <div className="home-empty-note">{automationSubmitPhase}</div>
                 ) : null}
 
                 <div className="automation-composer-actions">
@@ -864,6 +930,20 @@ export function HomePage() {
         <div className="home-section-head">
           <h2>AI Automation Studio</h2>
         </div>
+
+        {isLoading ? (
+          <div className="home-loading-card" aria-live="polite">
+            <div className="home-loading-header">Loading metacells...</div>
+            <div className="home-loading-list" aria-hidden="true">
+              {Array.from({ length: 4 }).map((_, index) => (
+                <div key={`sheet-loading-${index + 1}`} className="home-loading-row">
+                  <span className="home-loading-bar home-loading-bar-title" />
+                  <span className="home-loading-bar home-loading-bar-action" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {!isLoading && !sheets.length ? (
           <div className="home-empty-card">

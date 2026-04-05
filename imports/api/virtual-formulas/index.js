@@ -442,7 +442,9 @@ export function buildInstallRequirements(definitionRecord) {
   };
 }
 
-function validateInstallationAgainstDefinition(definitionRecord, input) {
+function validateInstallationAgainstDefinition(definitionRecord, input, options = {}) {
+  const opts = asPlainObject(options);
+  const allowPendingBindings = opts.allowPendingBindings === true;
   const requirements = buildInstallRequirements(definitionRecord);
   const definition = asPlainObject(
     definitionRecord && definitionRecord.definition ? definitionRecord.definition : definitionRecord,
@@ -490,7 +492,9 @@ function validateInstallationAgainstDefinition(definitionRecord, input) {
     const roleBindings = bindingsByRoleId[String(role.roleId || '').trim()] || [];
     if (role.required && !roleBindings.length) {
       missingBindings.push(role.roleId);
-      errors.push(`Missing required ${role.roleType} binding: ${role.roleId}`);
+      if (!allowPendingBindings) {
+        errors.push(`Missing required ${role.roleType} binding: ${role.roleId}`);
+      }
     }
     if (role.multiplicity !== 'many' && roleBindings.length > 1) {
       invalidBindings.push(role.roleId);
@@ -614,7 +618,9 @@ async function upsertInstallationRecord(definitionRecord, input) {
       ? definitionRecord.definition.id
       : '',
   ).trim();
-  const validation = validateInstallationAgainstDefinition(definitionRecord, input);
+  const validation = validateInstallationAgainstDefinition(definitionRecord, input, {
+    allowPendingBindings: input && input.allowPendingBindings === true,
+  });
   if (!validation.ok) {
     throw new AppError(
       'virtual-formula-invalid-installation',
@@ -2776,6 +2782,7 @@ registerMethods({
       definitionId: String,
       bindingEntries: Match.Maybe([Object]),
       configurableCellOverrides: Match.Maybe([Object]),
+      allowPendingBindings: Match.Maybe(Boolean),
     });
     const definition = await VirtualFormulaDefinitions.findOneAsync({
       'definition.id': String(input.definitionId || '').trim(),
@@ -2786,7 +2793,9 @@ registerMethods({
         'Cannot validate installation for a missing virtual formula definition',
       );
     }
-    return validateInstallationAgainstDefinition(definition, input);
+    return validateInstallationAgainstDefinition(definition, input, {
+      allowPendingBindings: input.allowPendingBindings === true,
+    });
   },
 
   async 'virtualFormulas.saveDefinition'(input) {
@@ -2825,6 +2834,7 @@ registerMethods({
       bindingEntries: Match.Maybe([Object]),
       configurableCellOverrides: Match.Maybe([Object]),
       active: Match.Maybe(Boolean),
+      allowPendingBindings: Match.Maybe(Boolean),
     });
 
     const definitionId = String(input.definitionId || '').trim();
@@ -2848,6 +2858,7 @@ registerMethods({
       bindingEntries: Match.Maybe([Object]),
       configurableCellOverrides: Match.Maybe([Object]),
       active: Match.Maybe(Boolean),
+      allowPendingBindings: Match.Maybe(Boolean),
     });
 
     const definition = await upsertDefinitionRecord(input.package, input.publishState);
@@ -2858,6 +2869,7 @@ registerMethods({
         ? input.configurableCellOverrides
         : [],
       active: input.active !== false,
+      allowPendingBindings: input.allowPendingBindings === true,
     });
     return {
       definition,

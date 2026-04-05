@@ -520,6 +520,7 @@ registerMethods({
       bindingEntries: Match.Maybe([Object]),
       configurableCellOverrides: Match.Maybe([Object]),
       publishState: Match.Maybe(String),
+      allowPendingBindings: Match.Maybe(Boolean),
     });
 
     const solution = input && input.solution ? input.solution : {};
@@ -613,6 +614,7 @@ registerMethods({
       configurableCellOverrides: Array.isArray(input.configurableCellOverrides)
         ? input.configurableCellOverrides
         : [],
+      allowPendingBindings: input.allowPendingBindings === true,
     });
   },
 

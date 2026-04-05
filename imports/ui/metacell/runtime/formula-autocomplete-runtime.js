@@ -1,5 +1,6 @@
 import { getRegisteredFormulas } from '../../../engine/formulas/index.js';
 import { rpc } from '../../../../lib/rpc-client.js';
+import { getAutocompleteRuntimeCache } from './runtime-cache-facade.js';
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import {
   buildFormulaAutocompleteUiState,
@@ -141,6 +142,7 @@ function buildInstalledFormulaAutocompleteItems(definitions, installations) {
 
 export function refreshInstalledFormulaAutocompleteItems(app) {
   if (!app) return Promise.resolve([]);
+  var autocompleteCache = getAutocompleteRuntimeCache(app);
   return Promise.all([
     rpc('virtualFormulas.listDefinitions'),
     rpc('virtualFormulas.listInstallations', 'local-runtime'),
@@ -178,7 +180,7 @@ export function refreshInstalledFormulaAutocompleteItems(app) {
           installation: item,
         };
       });
-      app.installedFormulaAutocompleteItems = items;
+      autocompleteCache.installedFormulaItems = items;
       if (app.formulaEngine && typeof app.formulaEngine === 'object') {
         app.formulaEngine.installedVirtualFormulaDefinitions = installedByName;
       }
@@ -189,7 +191,7 @@ export function refreshInstalledFormulaAutocompleteItems(app) {
     })
     .catch(function (error) {
       console.warn('Failed to load installed formula autocomplete items', error);
-      app.installedFormulaAutocompleteItems = [];
+      autocompleteCache.installedFormulaItems = [];
       return [];
     });
 }
@@ -207,8 +209,8 @@ function getAvailableFormulaAutocompleteItems(app) {
 
   REGISTERED_FORMULA_ITEMS.forEach(addItem);
   buildRuntimeFormulaAutocompleteItems(app).forEach(addItem);
-  (Array.isArray(app && app.installedFormulaAutocompleteItems)
-    ? app.installedFormulaAutocompleteItems
+  (Array.isArray(getAutocompleteRuntimeCache(app).installedFormulaItems)
+    ? getAutocompleteRuntimeCache(app).installedFormulaItems
     : []
   ).forEach(addItem);
 

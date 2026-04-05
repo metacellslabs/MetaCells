@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { printViolationsAndExit, relativeFile, resolveFiles } from './guard-utils.mjs';
+import {
+  describeViolation,
+  printViolationsAndExit,
+  relativeFile,
+  resolveFiles,
+} from './guard-utils.mjs';
 
 const scanRoots = [
   'imports/api/sheets',
@@ -30,7 +35,10 @@ for (const file of resolveFiles(scanRoots)) {
   if (!/\bstate\s*:/.test(source)) continue;
   if (!/\bvalue\s*:/.test(source)) continue;
   if (/\bdisplayValue\s*:/.test(source)) continue;
-  violations.push(relativePath);
+  const lines = source.split('\n');
+  const lineNumber =
+    lines.findIndex((line) => /\bstate\s*:/.test(line) || /\bvalue\s*:/.test(line)) + 1;
+  violations.push(describeViolation(file, lineNumber || 1, 'attachment patch missing displayValue sync'));
 }
 
 printViolationsAndExit(

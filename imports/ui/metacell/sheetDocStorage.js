@@ -12,7 +12,17 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
     this.localRevision = 0;
     this.persistedRevision = 0;
     this.saveInFlight = false;
+    this.nextMutationId = 0;
+    this.lastAcknowledgedMutationId = 0;
     this.documentRevision = String(opts.initialDocumentRevision || '');
+    this.onRuntimeRevisionAcknowledged =
+      typeof opts.onRuntimeRevisionAcknowledged === 'function'
+        ? opts.onRuntimeRevisionAcknowledged
+        : null;
+    this.onMutationAcknowledged =
+      typeof opts.onMutationAcknowledged === 'function'
+        ? opts.onMutationAcknowledged
+        : null;
     this.onDocumentRevisionChange =
       typeof opts.onDocumentRevisionChange === 'function'
         ? opts.onDocumentRevisionChange
@@ -65,6 +75,7 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
         return;
       }
       this.saveInFlight = true;
+      const clientMutationId = ++this.nextMutationId;
       const documentSnapshot = buildClientWorkbookSnapshot(this.snapshot());
       documentSnapshot.caches = {};
       rpc(
@@ -73,6 +84,7 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
         documentSnapshot,
         {
           expectedRevision: this.getDocumentRevision(),
+          clientMutationId,
         },
       )
         .then((result) => {
@@ -80,8 +92,26 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
             this.persistedRevision,
             targetRevision,
           );
-          if (result && result.revision) {
+          if (result && result.documentRevision) {
+            this.setDocumentRevision(result.documentRevision);
+          } else if (result && result.revision) {
             this.setDocumentRevision(result.revision);
+          }
+          if (
+            result &&
+            result.runtimeRevision &&
+            typeof this.onRuntimeRevisionAcknowledged === 'function'
+          ) {
+            this.onRuntimeRevisionAcknowledged(String(result.runtimeRevision || ''));
+          }
+          if (result && Number.isFinite(Number(result.acknowledgedClientMutationId))) {
+            this.lastAcknowledgedMutationId = Math.max(
+              this.lastAcknowledgedMutationId,
+              Number(result.acknowledgedClientMutationId || 0),
+            );
+            if (typeof this.onMutationAcknowledged === 'function') {
+              this.onMutationAcknowledged(this.lastAcknowledgedMutationId);
+            }
           }
           return result;
         })

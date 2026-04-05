@@ -9,6 +9,49 @@ import { fallbackMethods } from './formula-engine/fallback-methods.js';
 import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
 import { buildFormulaContext } from './formulas/index.js';
 
+const cellContextPrototypeCache = new WeakMap();
+
+function buildCellContextGetter(cellId) {
+  return function getCellReferenceValue() {
+    var runtime =
+      this && this.__cellContextRuntime && typeof this.__cellContextRuntime === 'object'
+        ? this.__cellContextRuntime
+        : null;
+    var engine = runtime && runtime.engine ? runtime.engine : null;
+    if (!engine) return '';
+    engine.recordDependencyCell(runtime.options, runtime.sheetId, cellId);
+    return engine.evaluateCell(
+      runtime.sheetId,
+      cellId,
+      runtime.stack,
+      runtime.options,
+    );
+  };
+}
+
+function getCellContextPrototype(cellIds) {
+  if (!Array.isArray(cellIds)) return Object.prototype;
+  var existing = cellContextPrototypeCache.get(cellIds);
+  if (existing) return existing;
+  var prototype = Object.create(Object.prototype);
+  for (var i = 0; i < cellIds.length; i += 1) {
+    var id = String(cellIds[i] || '').toUpperCase();
+    if (!id) continue;
+    Object.defineProperty(prototype, id, {
+      enumerable: false,
+      configurable: false,
+      get: buildCellContextGetter(id),
+    });
+    Object.defineProperty(prototype, id.toLowerCase(), {
+      enumerable: false,
+      configurable: false,
+      get: buildCellContextGetter(id),
+    });
+  }
+  cellContextPrototypeCache.set(cellIds, prototype);
+  return prototype;
+}
+
 export class FormulaEngine {
   constructor(storageService, aiService, getTabs, cellIds) {
     this.storageService = storageService;
@@ -445,7 +488,19 @@ export class FormulaEngine {
       formulaBehavior && typeof formulaBehavior === 'object'
         ? formulaBehavior
         : null;
-    var context = {
+    var context = Object.create(getCellContextPrototype(this.cellIds));
+    Object.defineProperty(context, '__cellContextRuntime', {
+      enumerable: false,
+      configurable: true,
+      writable: true,
+      value: {
+        engine: this,
+        sheetId: sheetId,
+        stack: stack,
+        options: options,
+      },
+    });
+    Object.assign(context, {
       askAI: (text) => {
         var dependencies = this.collectAIPromptDependencies(sheetId, text);
         this.recordAIPromptDependencies(options, dependencies);
@@ -602,7 +657,7 @@ export class FormulaEngine {
           true,
         );
       },
-    };
+    });
 
     Object.assign(
       context,
@@ -617,23 +672,6 @@ export class FormulaEngine {
       context,
       this.buildRuntimeFormulaContext(sheetId, cellId, stack, options),
     );
-
-    this.cellIds.forEach((id) => {
-      Object.defineProperty(context, id, {
-        enumerable: false,
-        get: () => {
-          this.recordDependencyCell(options, sheetId, id);
-          return this.evaluateCell(sheetId, id, stack, options);
-        },
-      });
-      Object.defineProperty(context, id.toLowerCase(), {
-        enumerable: false,
-        get: () => {
-          this.recordDependencyCell(options, sheetId, id);
-          return this.evaluateCell(sheetId, id, stack, options);
-        },
-      });
-    });
 
     return context;
   }

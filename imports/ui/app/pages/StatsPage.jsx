@@ -81,7 +81,7 @@ export function StatsPage() {
   }, []);
 
   useEffect(() => {
-    rpc('jobs.manager.listActive', 200)
+    rpc('jobs.listActive', 200)
       .then((records) => {
         setJobs(
           (Array.isArray(records) ? records : []).map((item) =>
@@ -107,19 +107,20 @@ export function StatsPage() {
         typeof message.event === 'object'
           ? message.event
           : null;
-      if (!event || String(event.scope || '') !== 'jobs_manager') return;
+      if (!event || String(event.scope || '') !== 'jobs') return;
       const jobId = String(event.jobId || '');
       if (!jobId) return;
-      const payload =
-        event.payload && typeof event.payload === 'object' ? event.payload : null;
-      if (!payload) return;
-
-      if (payload.active === false) {
+      const status = String(event.jobStatus || '').toLowerCase();
+      if (status === 'completed' || status === 'failed' || status === 'cancelled') {
         setJobs((current) => removeJobRecord(current, jobId));
         return;
       }
-
-      setJobs((current) => upsertJobRecord(current, payload));
+      rpc('jobs.view', jobId)
+        .then((job) => {
+          if (!job) return;
+          setJobs((current) => upsertJobRecord(current, job));
+        })
+        .catch(() => {});
     });
     return unsubscribe;
   }, []);

@@ -27,6 +27,7 @@ const activeChannelPolls = new Set();
 const activeChannelSubscriptions = new Map();
 const activeChannelSubscriptionKeys = new Map();
 const activeChannelSubscriptionStarts = new Map();
+const CHANNEL_POLL_CONCURRENCY = 4;
 let channelPollingWorkerStarted = false;
 
 function logChannelRuntime(event, payload) {
@@ -551,10 +552,20 @@ async function pollEnabledChannels() {
     labels: channels.map((channel) => String((channel && channel.label) || '')),
   });
 
-  const results = [];
-  for (let i = 0; i < channels.length; i += 1) {
-    results.push(await pollSingleChannel(channels[i]));
-  }
+  const results = new Array(channels.length);
+  let cursor = 0;
+  const workerCount = Math.max(
+    1,
+    Math.min(CHANNEL_POLL_CONCURRENCY, channels.length || 1),
+  );
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < channels.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await pollSingleChannel(channels[index]);
+    }
+  });
+  await Promise.all(workers);
 
   const summary = {
     total: channels.length,

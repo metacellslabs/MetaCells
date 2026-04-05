@@ -100,22 +100,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   }, [overlayUi && overlayUi.visible, overlayCellId]);
 
   useEffect(() => {
-    const isVisible = !!(overlayUi && overlayUi.visible);
-    if (!isVisible) return undefined;
-    let timerId = null;
-    const syncDraftValue = () => {
-      const input = inputRef.current;
-      const nextValue = input ? String(input.value || '') : '';
-      setDraftValue((prev) => (prev === nextValue ? prev : nextValue));
-      timerId = window.setTimeout(syncDraftValue, 120);
-    };
-    syncDraftValue();
-    return () => {
-      if (timerId) window.clearTimeout(timerId);
-    };
-  }, [overlayUi && overlayUi.visible, overlayCellId]);
-
-  useEffect(() => {
     if (!(overlayUi && overlayUi.visible)) {
       setSaveReady(false);
       return undefined;
@@ -615,9 +599,6 @@ function summarizeServerEventMessage(message) {
       detail,
       ['job', String(event.jobId || ''), type, label, detail].join('|'),
     );
-  }
-  if (type === 'jobs.manager.updated') {
-    return null;
   }
   if (type.indexOf('channels.') === 0) {
     return buildDebugEntry(

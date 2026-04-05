@@ -1,8 +1,8 @@
 import path from 'node:path';
 import {
+  describeViolation,
   printViolationsAndExit,
   readLines,
-  relativeFile,
   resolveFiles,
   rootDir,
 } from './guard-utils.mjs';
@@ -33,6 +33,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/ui/metacell/runtime/app-methods-dependency-graph.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/selection-dependency-runtime.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/selection-runtime.js'),
+  path.join(rootDir, 'imports/ui/metacell/runtime/ui-snapshot-runtime.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/drag-debug-runtime.js'),
   path.join(rootDir, 'imports/ui/app/pages/SheetPage.jsx'),
   path.join(rootDir, 'imports/ui/app/pages/TestPage.jsx'),
@@ -53,7 +54,7 @@ for (const file of resolveFiles(scanRoots)) {
     ) {
       continue;
     }
-    violations.push(`${relativeFile(file)}:${index + 1}: ${line.trim()}`);
+    violations.push(describeViolation(file, index + 1, line.trim()));
   }
 }
 

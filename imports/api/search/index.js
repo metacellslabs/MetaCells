@@ -1,6 +1,33 @@
+import { createHash } from 'node:crypto';
 import { normalizeVectorSearchText, getCachedTextEmbedding, setCachedTextEmbedding } from '../../engine/vector-search.js';
+import { enqueueDurableJobAndWait, registerJobHandler } from '../jobs/index.js';
 
 const inFlightEmbeddingRequests = new Map();
+const SEARCH_EMBED_TIMEOUT_MS = 60_000;
+
+function normalizeEmbeddingInputType(inputType) {
+  return String(inputType || 'passage').trim().toLowerCase() === 'query'
+    ? 'query'
+    : 'passage';
+}
+
+function normalizeEmbeddingInputs(inputs) {
+  return Array.isArray(inputs)
+    ? inputs.map((item) => normalizeVectorSearchText(item)).filter(Boolean)
+    : [];
+}
+
+function buildEmbeddingDedupeKey(values, inputType) {
+  const hash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        inputType,
+        values,
+      }),
+    )
+    .digest('hex');
+  return `search.embed:${inputType}:${hash}`;
+}
 
 function rewriteLoopbackBaseUrl(rawUrl) {
   const baseUrl = String(rawUrl || '').trim().replace(/\/+$/, '');
@@ -30,33 +57,42 @@ export function isVectorEmbeddingMissingError(error) {
   return /(^|:\s*)#VECTOR_EMBEDDING_MISSING(?:$|\s)/.test(message);
 }
 
-export async function fetchSearchEmbeddings(inputs, inputType) {
-  const values = Array.isArray(inputs)
-    ? inputs.map((item) => normalizeVectorSearchText(item)).filter(Boolean)
-    : [];
+async function fetchSearchEmbeddingsViaHttp(inputs, inputType) {
+  const values = normalizeEmbeddingInputs(inputs);
   if (!values.length) return [];
+  const normalizedType = normalizeEmbeddingInputType(inputType);
 
   const baseUrl = getSearchServiceBaseUrl();
   console.log('[search] embed.request', {
     baseUrl,
-    inputType:
-      String(inputType || 'passage').trim().toLowerCase() === 'query'
-        ? 'query'
-        : 'passage',
+    inputType: normalizedType,
     count: values.length,
     sample: values.slice(0, 3),
   });
-  const response = await fetch(`${baseUrl}/embed`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      inputs: values,
-      input_type:
-        String(inputType || 'passage').trim().toLowerCase() === 'query'
-          ? 'query'
-          : 'passage',
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, SEARCH_EMBED_TIMEOUT_MS);
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/embed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inputs: values,
+        input_type: normalizedType,
+      }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    const message = String(error && error.message ? error.message : error || '').trim();
+    if (message === 'This operation was aborted' || error?.name === 'AbortError') {
+      throw new Error(`search.embed timed out after ${SEARCH_EMBED_TIMEOUT_MS} ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (!response.ok) {
     const body = await response.text();
@@ -92,18 +128,59 @@ export async function fetchSearchEmbeddings(inputs, inputType) {
   return vectors;
 }
 
+registerJobHandler('search.embed', {
+  description: 'Durable embedding request to the local search service',
+  concurrency: 4,
+  retryPolicy: {
+    maxAttempts: 2,
+    retryDelayMs: 1_000,
+  },
+  timeoutMs: SEARCH_EMBED_TIMEOUT_MS + 15_000,
+  leaseTimeoutMs: SEARCH_EMBED_TIMEOUT_MS + 30_000,
+  heartbeatIntervalMs: 5_000,
+  payloadSchema: {
+    inputs: [String],
+    inputType: String,
+  },
+  payloadSchemaDescription: 'Object with normalized inputs array and inputType',
+  idempotencyStrategy: 'dedupeKey is derived from normalized input type and input texts',
+  run: async (job) => {
+    const payload = job && job.payload ? job.payload : {};
+    return fetchSearchEmbeddingsViaHttp(
+      Array.isArray(payload.inputs) ? payload.inputs : [],
+      payload.inputType,
+    );
+  },
+});
+
+export async function fetchSearchEmbeddings(inputs, inputType) {
+  const values = normalizeEmbeddingInputs(inputs);
+  if (!values.length) return [];
+  const normalizedType = normalizeEmbeddingInputType(inputType);
+  return enqueueDurableJobAndWait(
+    {
+      type: 'search.embed',
+      payload: {
+        inputs: values,
+        inputType: normalizedType,
+      },
+      dedupeKey: buildEmbeddingDedupeKey(values, normalizedType),
+      maxAttempts: 2,
+      retryDelayMs: 1_000,
+    },
+    {
+      timeoutMs: SEARCH_EMBED_TIMEOUT_MS + 20_000,
+    },
+  );
+}
+
 export async function ensureCachedSearchEmbeddings(
   storageService,
   inputs,
   inputType,
 ) {
-  const normalizedType =
-    String(inputType || 'passage').trim().toLowerCase() === 'query'
-      ? 'query'
-      : 'passage';
-  const values = Array.isArray(inputs)
-    ? inputs.map((item) => normalizeVectorSearchText(item)).filter(Boolean)
-    : [];
+  const normalizedType = normalizeEmbeddingInputType(inputType);
+  const values = normalizeEmbeddingInputs(inputs);
   if (!values.length) return [];
 
   const missing = [];

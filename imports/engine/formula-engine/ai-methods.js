@@ -1070,6 +1070,13 @@ export const aiMethods = {
             : {}),
           formulaKind: 'list',
           sourceCellId: sourceCellId,
+          triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
+          triggeredBy:
+            options && options.manualTriggerAI
+              ? 'user'
+              : options && options.forceRefreshAI
+                ? 'refresh'
+                : 'auto',
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           count: total,
           dependencies: dependencies,
@@ -1148,6 +1155,13 @@ export const aiMethods = {
             : {}),
           formulaKind: 'table',
           sourceCellId: sourceCellId,
+          triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
+          triggeredBy:
+            options && options.manualTriggerAI
+              ? 'user'
+              : options && options.forceRefreshAI
+                ? 'refresh'
+                : 'auto',
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           colsLimit: cols,
           rowsLimit: rows,

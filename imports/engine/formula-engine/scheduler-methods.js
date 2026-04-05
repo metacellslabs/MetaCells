@@ -1,4 +1,41 @@
 export const schedulerMethods = {
+  getSheetEvaluationCellIds(sheetId) {
+    var targetSheetId = String(sheetId || '');
+    var ids =
+      this.storageService &&
+      this.storageService.storage &&
+      typeof this.storageService.storage.listCellIds === 'function'
+        ? this.storageService.storage.listCellIds(targetSheetId)
+        : this.storageService &&
+            typeof this.storageService.listAllCellIds === 'function'
+          ? this.storageService
+              .listAllCellIds()
+              .filter((entry) => String((entry && entry.sheetId) || '') === targetSheetId)
+              .map((entry) => String((entry && entry.cellId) || '').toUpperCase())
+          : [];
+    ids = Array.isArray(ids)
+      ? ids.map((id) => String(id || '').toUpperCase()).filter(Boolean)
+      : [];
+    if (!ids.length) {
+      ids = Array.isArray(this.cellIds)
+        ? this.cellIds
+            .map((id) => String(id || '').toUpperCase())
+            .filter(Boolean)
+        : [];
+    }
+    ids.sort((left, right) => {
+      var a = this.parseCellId(left);
+      var b = this.parseCellId(right);
+      if (!a && !b) return String(left).localeCompare(String(right));
+      if (!a) return 1;
+      if (!b) return -1;
+      if (a.row !== b.row) return a.row - b.row;
+      if (a.col !== b.col) return a.col - b.col;
+      return 0;
+    });
+    return ids;
+  },
+
   expandDependencyToCells(dependency) {
     if (!dependency || !dependency.kind) return [];
     if (dependency.kind === 'cell' && dependency.sheetId && dependency.cellId) {
@@ -177,7 +214,7 @@ export const schedulerMethods = {
 
   buildEvaluationPlan(sheetId) {
     var targetSheetId = String(sheetId || '');
-    var order = this.cellIds.slice();
+    var order = this.getSheetEvaluationCellIds(targetSheetId);
     var indegree = {};
     var outgoing = {};
     var known = {};

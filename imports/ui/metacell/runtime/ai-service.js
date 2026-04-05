@@ -8,7 +8,7 @@ import {
 } from './ai-prompts.js';
 import { buildAttachmentLinksMarkdown } from '../../../api/channels/mentioning.js';
 
-var SHARED_AI_PENDING = {}; // cacheKey → Promise (for requestTable) or true (for requestAsk/List)
+var SHARED_AI_PENDING = {}; // cacheKey → Promise shared between concurrent AI requests
 var SHARED_AI_RESULT_CACHE = {}; // cacheKey → answer, shared between concurrent server-side requests
 
 export class AIService {
@@ -69,6 +69,7 @@ export class AIService {
     var source = meta || {};
     var activeSheetId = '';
     var workbookSnapshot = null;
+    var inferredTriggeredBy = '';
     try {
       activeSheetId = String(this.getQueueActiveSheetId() || '');
     } catch (e) {}
@@ -82,12 +83,25 @@ export class AIService {
     } catch (e) {
       workbookSnapshot = null;
     }
+    if (String(source.triggeredBy || '').trim()) {
+      inferredTriggeredBy = String(source.triggeredBy || '').trim();
+    } else if (source.manualTriggerAI === true || this.manualTrigger) {
+      inferredTriggeredBy = 'user';
+    } else if (source.forceRefresh === true || this.forceRefresh) {
+      inferredTriggeredBy = 'refresh';
+    } else {
+      inferredTriggeredBy = 'auto';
+    }
     return {
       ...source,
       sheetDocumentId: this.sheetDocumentId,
       activeSheetId: activeSheetId,
       sourceCellId: String(source.sourceCellId || ''),
       formulaKind: String(source.formulaKind || ''),
+      triggerReason: String(
+        source.triggerReason || source.computeReasonAI || source.reason || '',
+      ).trim(),
+      triggeredBy: inferredTriggeredBy,
       workbookSnapshot:
         workbookSnapshot && typeof workbookSnapshot === 'object'
           ? workbookSnapshot
@@ -556,8 +570,6 @@ export class AIService {
       }
     }
 
-    this.pending[cacheKey] = true;
-
     var done = () => {
       delete this.pending[cacheKey];
       delete SHARED_AI_PENDING[cacheKey];
@@ -610,6 +622,18 @@ export class AIService {
     userContent,
     queueMeta,
   ) {
+    if (
+      this.pending[cacheKey] &&
+      typeof this.pending[cacheKey].then === 'function'
+    ) {
+      return this.pending[cacheKey];
+    }
+    if (
+      SHARED_AI_PENDING[cacheKey] &&
+      typeof SHARED_AI_PENDING[cacheKey].then === 'function'
+    ) {
+      return SHARED_AI_PENDING[cacheKey];
+    }
     if (this.pending[cacheKey] || SHARED_AI_PENDING[cacheKey]) {
       return;
     }
@@ -620,9 +644,6 @@ export class AIService {
         return;
       }
     }
-
-    this.pending[cacheKey] = true;
-    SHARED_AI_PENDING[cacheKey] = true;
 
     var done = () => {
       delete this.pending[cacheKey];
@@ -664,7 +685,10 @@ export class AIService {
         if (typeof onResult === 'function') onResult(this.cache[cacheKey]);
         return done();
       });
+    this.pending[cacheKey] = requestPromise;
+    SHARED_AI_PENDING[cacheKey] = requestPromise;
     this._trackPromise(requestPromise);
+    return requestPromise;
   }
 
   requestTable(

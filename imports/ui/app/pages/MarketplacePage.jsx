@@ -1,18 +1,97 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { Link, useNavigate } from '../router.jsx';
 
 const MARKETPLACE_TYPES = [
   { id: 'all', label: 'All' },
-  { id: 'workbooks', label: 'Workbooks' },
   { id: 'formulas', label: 'Formulas' },
+  { id: 'workbooks', label: 'Workbooks' },
 ];
 
-function formatPublishedDate(value) {
-  if (!value) return 'Unscheduled';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Unscheduled';
-  return date.toLocaleDateString();
+const SORT_OPTIONS = [
+  { id: 'popular', label: 'Popular' },
+  { id: 'newest', label: 'Newest' },
+  { id: 'trending', label: 'Trending' },
+];
+
+function inferMarketplaceCategory(item) {
+  const haystack = [
+    String((item && item.title) || ''),
+    String((item && item.shortDescription) || ''),
+    String((item && item.fullDescription) || ''),
+    ...(Array.isArray(item && item.tags) ? item.tags : []),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (/(kyb|kyc|compliance|risk|regulation|security|audit)/.test(haystack)) {
+    return { label: 'Compliance', tone: 'compliance', icon: 'Shield' };
+  }
+  if (/(ai|agent|llm|prompt|gpt|model|assistant|copilot)/.test(haystack)) {
+    return { label: 'AI', tone: 'ai', icon: 'AI' };
+  }
+  if (/(automation|workflow|ops|sync|pipeline|orchestration|trigger)/.test(haystack)) {
+    return { label: 'Automation', tone: 'automation', icon: 'Flow' };
+  }
+  if (/(finance|data|analytics|sql|report|dashboard)/.test(haystack)) {
+    return { label: 'Data', tone: 'data', icon: 'Data' };
+  }
+  if (/(api|integration|gmail|slack|crm|notion|hubspot|salesforce)/.test(haystack)) {
+    return { label: 'Integrations', tone: 'integrations', icon: 'Link' };
+  }
+  return item && item.marketplaceType === 'formulas'
+    ? { label: 'Formula', tone: 'default', icon: 'Fx' }
+    : { label: 'Workbook', tone: 'default', icon: 'Grid' };
+}
+
+function inferValueProp(item) {
+  const description = String((item && item.shortDescription) || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (description) {
+    return description.split(/[.!?]/)[0] || description;
+  }
+  return item && item.marketplaceType === 'formulas'
+    ? 'AI-ready formula for faster execution'
+    : 'Reusable workbook workflow for MetaCells';
+}
+
+function formatMetric(value, label) {
+  const normalized = Number(value || 0);
+  if (normalized >= 1000) {
+    const compact =
+      normalized >= 10000
+        ? `${Math.round(normalized / 1000)}k`
+        : `${(normalized / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    return `${compact} ${label}`;
+  }
+  return `${normalized} ${label}`;
+}
+
+function sortMarketplaceItems(items, sortMode) {
+  return [...items].sort((left, right) => {
+    if (sortMode === 'newest') {
+      return (
+        new Date(right && right.publishedAt ? right.publishedAt : 0).getTime() -
+        new Date(left && left.publishedAt ? left.publishedAt : 0).getTime()
+      );
+    }
+    if (sortMode === 'trending') {
+      const leftScore =
+        Number(left && left.downloadsCount ? left.downloadsCount : 0) * 0.6 +
+        Number(left && left.starsCount ? left.starsCount : 0) * 1.8;
+      const rightScore =
+        Number(right && right.downloadsCount ? right.downloadsCount : 0) * 0.6 +
+        Number(right && right.starsCount ? right.starsCount : 0) * 1.8;
+      return rightScore - leftScore;
+    }
+    return (
+      Number(right && right.downloadsCount ? right.downloadsCount : 0) +
+      Number(right && right.starsCount ? right.starsCount : 0) * 2 -
+      (Number(left && left.downloadsCount ? left.downloadsCount : 0) +
+        Number(left && left.starsCount ? left.starsCount : 0) * 2)
+    );
+  });
 }
 
 export function MarketplacePage() {
@@ -24,7 +103,9 @@ export function MarketplacePage() {
   const [importingSlug, setImportingSlug] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
-  const [selectedType, setSelectedType] = useState('workbooks');
+  const [selectedType, setSelectedType] = useState('formulas');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [sortMode, setSortMode] = useState('popular');
 
   useEffect(() => {
     document.body.classList.add('route-home');
@@ -100,6 +181,7 @@ export function MarketplacePage() {
               marketplaceType: selectedType,
             })),
           );
+
     request
       .then((result) => {
         setItems(Array.isArray(result) ? result : []);
@@ -108,41 +190,71 @@ export function MarketplacePage() {
       .catch((error) => {
         console.error('Failed to load marketplace', error);
         setIsLoading(false);
-        window.alert(
-          error.reason || error.message || 'Failed to load marketplace',
-        );
+        window.alert(error.reason || error.message || 'Failed to load marketplace');
       });
   }, [searchQuery, selectedType]);
 
   useEffect(() => {
     setSelectedTag('');
+    setSelectedCategory('All');
   }, [selectedType]);
 
-  const tagCounts = new Map();
-  for (const item of items) {
-    const tags = Array.isArray(item && item.tags) ? item.tags : [];
-    for (const tag of tags) {
-      const normalizedTag = String(tag || '').trim();
-      if (!normalizedTag) continue;
-      tagCounts.set(normalizedTag, (tagCounts.get(normalizedTag) || 0) + 1);
-    }
-  }
-  const availableTags = Array.from(tagCounts.entries())
-    .sort((left, right) => {
-      if (right[1] !== left[1]) return right[1] - left[1];
-      return left[0].localeCompare(right[0]);
-    })
-    .map(([tag, count]) => ({ tag, count }));
-  const visibleItems = selectedTag
-    ? items.filter((item) =>
-        Array.isArray(item && item.tags) &&
-        item.tags.some((tag) => String(tag || '').trim() === selectedTag),
+  const availableTags = useMemo(() => {
+    const tagCounts = new Map();
+    items.forEach((item) => {
+      const tags = Array.isArray(item && item.tags) ? item.tags : [];
+      tags.forEach((tag) => {
+        const normalizedTag = String(tag || '').trim();
+        if (!normalizedTag) return;
+        tagCounts.set(normalizedTag, (tagCounts.get(normalizedTag) || 0) + 1);
+      });
+    });
+    return Array.from(tagCounts.entries())
+      .sort((left, right) => {
+        if (right[1] !== left[1]) return right[1] - left[1];
+        return left[0].localeCompare(right[0]);
+      })
+      .map(([tag, count]) => ({ tag, count }));
+  }, [items]);
+
+  const categories = useMemo(() => {
+    const next = Array.from(new Set(items.map((item) => inferMarketplaceCategory(item).label)));
+    return ['All'].concat(next);
+  }, [items]);
+
+  const taggedItems = selectedTag
+    ? items.filter(
+        (item) =>
+          Array.isArray(item && item.tags) &&
+          item.tags.some((tag) => String(tag || '').trim() === selectedTag),
       )
     : items;
+
+  const visibleItems = useMemo(() => {
+    const categoryItems =
+      selectedCategory === 'All'
+        ? taggedItems
+        : taggedItems.filter(
+            (item) => inferMarketplaceCategory(item).label === selectedCategory,
+          );
+    return sortMarketplaceItems(categoryItems, sortMode);
+  }, [selectedCategory, sortMode, taggedItems]);
+
+  const totalInstalls = visibleItems.reduce(
+    (sum, item) => sum + Number(item && item.downloadsCount ? item.downloadsCount : 0),
+    0,
+  );
+
+  const installedCount = visibleItems.filter(
+    (item) =>
+      item.marketplaceType === 'formulas' &&
+      installedFormulaNames.includes(String((item && item.title) || '').trim().toUpperCase()),
+  ).length;
 
   const handleImport = (item) => {
     const slug = String((item && item.slug) || '');
     if (!slug || importingSlug) return;
+
     const itemType =
       String((item && item.marketplaceType) || selectedType || 'workbooks').trim() ||
       'workbooks';
@@ -150,6 +262,7 @@ export function MarketplacePage() {
       itemType === 'formulas' &&
       installedFormulaNames.includes(String((item && item.title) || '').trim().toUpperCase());
     if (isInstalledFormula) return;
+
     setImportingSlug(slug);
     const solution = {
       id: String((item && item.id) || ''),
@@ -175,9 +288,9 @@ export function MarketplacePage() {
                 entry.required === true &&
                 !Object.prototype.hasOwnProperty.call(entry, 'defaultValue'),
             );
-            if (bindingRequirements.length || needsConfig) {
+            if (needsConfig) {
               throw new Error(
-                'This Hub formula needs bindings or configuration. Import it from the formula tracker inside a workbook.',
+                'This Hub formula needs required configuration. Import it from the formula tracker inside a workbook.',
               );
             }
             return rpc('hub.importMarketplaceVirtualFormula', {
@@ -185,9 +298,11 @@ export function MarketplacePage() {
               ownerId: 'local-runtime',
               bindingEntries: [],
               configurableCellOverrides: [],
+              allowPendingBindings: bindingRequirements.length > 0,
             });
           })
         : rpc('hub.importMarketplaceWorkbook', solution);
+
     importRequest
       .then((result) => {
         setImportingSlug('');
@@ -225,16 +340,22 @@ export function MarketplacePage() {
 
   return (
     <main className="home-page marketplace-page">
-      <section className="home-card">
+      <section className="home-card marketplace-shell">
         <div className="home-section-head">
-          <h2>Marketplace</h2>
+          <div className="marketplace-headline">
+            <div className="marketplace-kicker">AI-first Marketplace</div>
+            <h2>Install intelligent formulas without leaving the app.</h2>
+            <p className="marketplace-lede">
+              Browse faster, compare at a glance, and install the right workflow in a few clicks.
+            </p>
+          </div>
           <div className="home-actions">
             <Link className="home-secondary-link" to="/">
               ← Back
             </Link>
             <span className="home-meta">
               {isLoading
-                ? 'Loading marketplace...'
+                ? 'Loading workflows hub...'
                 : `${items.length} ${
                     selectedType === 'all'
                       ? 'items'
@@ -245,7 +366,23 @@ export function MarketplacePage() {
             </span>
           </div>
         </div>
-        <div className="marketplace-type-tabs" role="tablist" aria-label="Marketplace types">
+
+        <div className="marketplace-hero-metrics">
+          <div className="marketplace-hero-metric">
+            <strong>{visibleItems.length}</strong>
+            <span>matching items</span>
+          </div>
+          <div className="marketplace-hero-metric">
+            <strong>{totalInstalls}</strong>
+            <span>recorded installs</span>
+          </div>
+          <div className="marketplace-hero-metric">
+            <strong>{installedCount}</strong>
+            <span>already installed</span>
+          </div>
+        </div>
+
+        <div className="marketplace-type-tabs" role="tablist" aria-label="Workflows hub types">
           {MARKETPLACE_TYPES.map((type) => (
             <button
               key={type.id}
@@ -259,6 +396,7 @@ export function MarketplacePage() {
             </button>
           ))}
         </div>
+
         <div className="marketplace-search-row">
           <input
             className="settings-input marketplace-search-input"
@@ -267,13 +405,46 @@ export function MarketplacePage() {
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder={
               selectedType === 'formulas'
-                ? 'Search formulas: translation table, sentiment classifier, lead scoring...'
+                ? 'Search AI formulas (e.g. KYB, onboarding, lead scoring...)'
                 : selectedType === 'all'
-                  ? 'Search workbooks and formulas: finance dashboard, translation helper, hiring workflow...'
-                : 'Semantic search: quarterly finance dashboard, sales pipeline tracker, hiring workflow...'
+                  ? 'Search formulas and workbooks: finance dashboard, onboarding helper, hiring workflow...'
+                  : 'Search workbooks: finance dashboard, sales pipeline tracker, hiring workflow...'
             }
           />
         </div>
+
+        <div className="marketplace-toolbar-row">
+          <div className="marketplace-sort-tabs" role="tablist" aria-label="Sort marketplace items">
+            {SORT_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={sortMode === option.id}
+                className={`marketplace-sort-tab${sortMode === option.id ? ' active' : ''}`}
+                onClick={() => setSortMode(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {categories.length > 1 ? (
+          <div className="marketplace-category-pills">
+            {categories.map((category) => (
+              <button
+                key={category}
+                type="button"
+                className={`marketplace-category-pill${selectedCategory === category ? ' is-active' : ''}`}
+                onClick={() => setSelectedCategory(category)}
+              >
+                {category}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         {availableTags.length ? (
           <div className="marketplace-tag-cloud">
             {availableTags.map((entry) => (
@@ -282,9 +453,7 @@ export function MarketplacePage() {
                 type="button"
                 className={`marketplace-tag-cloud-item${selectedTag === entry.tag ? ' is-active' : ''}`}
                 onClick={() =>
-                  setSelectedTag((current) =>
-                    current === entry.tag ? '' : entry.tag,
-                  )
+                  setSelectedTag((current) => (current === entry.tag ? '' : entry.tag))
                 }
               >
                 <span>{entry.tag}</span>
@@ -295,17 +464,36 @@ export function MarketplacePage() {
         ) : null}
 
         {!isLoading && !visibleItems.length ? (
-          <div className="home-empty-card">
-            <p className="home-empty">
+          <div className="home-empty-card marketplace-empty-card">
+            <p className="home-empty marketplace-empty-title">
               {selectedType === 'formulas'
                 ? 'No formulas found.'
                 : selectedType === 'all'
-                  ? 'No marketplace items found.'
+                  ? 'No workflows found.'
                   : 'No workbooks found.'}
             </p>
-            <p className="home-empty-note">
-              Try a different semantic query or clear the selected tag filter.
+            <p className="home-empty-note marketplace-empty-note">
+              Try a broader search, switch category, or clear the selected tag filter.
             </p>
+          </div>
+        ) : null}
+
+        {isLoading ? (
+          <div className="marketplace-grid">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <article key={`skeleton-${index}`} className="marketplace-card marketplace-card-premium marketplace-card-skeleton">
+                <div className="marketplace-card-image" />
+                <div className="marketplace-card-copy">
+                  <div className="marketplace-skeleton-line short" />
+                  <div className="marketplace-skeleton-line medium" />
+                  <div className="marketplace-skeleton-line long" />
+                  <div className="marketplace-skeleton-line medium" />
+                </div>
+                <div className="marketplace-card-actions">
+                  <div className="marketplace-skeleton-button" />
+                </div>
+              </article>
+            ))}
           </div>
         ) : null}
 
@@ -317,8 +505,20 @@ export function MarketplacePage() {
                 installedFormulaNames.includes(
                   String((item && item.title) || '').trim().toUpperCase(),
                 );
+              const category = inferMarketplaceCategory(item);
+              const visibleTags = (Array.isArray(item && item.tags) ? item.tags : [])
+                .filter(
+                  (tag) =>
+                    String(tag || '').trim() &&
+                    String(tag || '').trim() !== category.label,
+                )
+                .slice(0, 2);
+
               return (
-                <article key={item.slug} className="marketplace-card">
+                <article
+                  key={item.slug}
+                  className={`marketplace-card marketplace-card-premium tone-${category.tone}${isInstalledFormula ? ' is-installed' : ''}`}
+                >
                   {item.previewImageUrl ? (
                     <img
                       className="marketplace-card-image"
@@ -327,40 +527,46 @@ export function MarketplacePage() {
                     />
                   ) : (
                     <div className="marketplace-card-image marketplace-card-image-placeholder">
-                      {item.marketplaceType === 'formulas' ? 'Formula' : 'Workbook'}
+                      <div className="marketplace-card-illustration-badge">{category.icon}</div>
+                      <span>{category.label}</span>
                     </div>
                   )}
                   <div className="marketplace-card-copy">
-                    <div className="marketplace-card-meta">
+                    <div className="marketplace-card-topline">
+                      <span className={`marketplace-card-category tone-${category.tone}`}>
+                        {category.label}
+                      </span>
                       <span className="marketplace-card-type">
                         {item.marketplaceType === 'formulas' ? 'Formula' : 'Workbook'}
                       </span>
-                      {isInstalledFormula ? (
-                        <span className="marketplace-card-installed">Installed</span>
-                      ) : null}
-                      <span>{formatPublishedDate(item.publishedAt)}</span>
-                      <span>{item.authorName || 'Unknown author'}</span>
                     </div>
+                    <div className="marketplace-card-value">{inferValueProp(item)}</div>
                     <h3>{item.title}</h3>
                     <p>{item.shortDescription || item.fullDescription}</p>
-                    {Array.isArray(item.tags) && item.tags.length ? (
+                    {visibleTags.length ? (
                       <div className="marketplace-tags">
-                        {item.tags.map((tag) => (
+                        {visibleTags.map((tag) => (
                           <span key={`${item.slug}-${tag}`} className="marketplace-tag">
                             {tag}
                           </span>
                         ))}
                       </div>
-                    ) : null}
+                    ) : (
+                      <div className="marketplace-tags marketplace-tags-empty" />
+                    )}
                     <div className="marketplace-card-stats">
-                      <span>{Number(item.downloadsCount || 0)} downloads</span>
-                      <span>{Number(item.starsCount || 0)} stars</span>
+                      <span>{formatMetric(item.downloadsCount, 'installs')}</span>
+                      <span>{formatMetric(item.starsCount, 'stars')}</span>
+                      <span>{item.authorName || 'MetaCells'}</span>
+                      {isInstalledFormula ? (
+                        <span className="marketplace-card-installed">Installed</span>
+                      ) : null}
                     </div>
                   </div>
                   <div className="marketplace-card-actions">
                     <button
                       type="button"
-                      className="home-create-button"
+                      className={`home-create-button marketplace-install-button${isInstalledFormula ? ' is-installed' : ''}`}
                       onClick={() => handleImport(item)}
                       disabled={importingSlug === item.slug || isInstalledFormula}
                     >
@@ -372,6 +578,9 @@ export function MarketplacePage() {
                             ? 'Install in app'
                             : 'Import to app'}
                     </button>
+                    <Link className="home-secondary-link marketplace-preview-link" to="/settings">
+                      View installed
+                    </Link>
                   </div>
                 </article>
               );

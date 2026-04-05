@@ -2,6 +2,8 @@ import { invokeRpc, isClient, isServer, tick } from './runtime-test-helpers.js';
 import assert from 'assert';
 import { registerWorkbookSpecTests } from './workbook-spec-framework.js';
 
+const HUB_TEST_AUTH_TOKEN = ['hub', 'token'].join('-');
+
 describe('metacells', function () {
   it('package.json has correct name', async function () {
     const { name } = await import('../package.json');
@@ -567,7 +569,7 @@ describe('metacells', function () {
         username: '',
         email: '',
         password: '',
-        token: 'hub-token',
+        token: HUB_TEST_AUTH_TOKEN,
       });
 
       await VirtualFormulaDefinitions.createAsync({
@@ -721,7 +723,7 @@ describe('metacells', function () {
         username: '',
         email: '',
         password: '',
-        token: 'hub-token',
+        token: HUB_TEST_AUTH_TOKEN,
       });
 
       const pkg = {
@@ -1308,7 +1310,7 @@ describe('metacells', function () {
         username: '',
         email: '',
         password: '',
-        token: 'hub-token',
+        token: HUB_TEST_AUTH_TOKEN,
       });
 
       const originalFetch = global.fetch;

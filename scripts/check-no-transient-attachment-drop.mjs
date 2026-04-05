@@ -1,8 +1,8 @@
 import path from 'node:path';
 import {
+  describeViolation,
   printViolationsAndExit,
   readLines,
-  relativeFile,
   resolveFiles,
   rootDir,
 } from './guard-utils.mjs';
@@ -20,7 +20,7 @@ for (const file of resolveFiles(scanRoots)) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!line.includes('isTransientPendingAttachmentSource(')) continue;
-    violations.push(`${relativeFile(file)}:${index + 1}: ${line.trim()}`);
+    violations.push(describeViolation(file, index + 1, line.trim()));
   }
 }
 

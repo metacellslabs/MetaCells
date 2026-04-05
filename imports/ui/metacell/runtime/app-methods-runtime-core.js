@@ -17,6 +17,8 @@ import {
   startUncomputedMonitor as startUncomputedMonitorRuntime,
   renderCurrentSheetFromStorage as renderCurrentSheetFromStorageRuntime,
 } from './compute-runtime.js';
+import { getWorkbookSocketDebugSnapshot } from '../../../../lib/transport/ws-client.js';
+import { getClientCellDebugSnapshot as getClientCellDebugSnapshotRuntime } from './drag-debug-runtime.js';
 import {
   clearActiveInput as clearActiveInputRuntime,
   setActiveInput as setActiveInputRuntime,
@@ -112,5 +114,17 @@ export function installRuntimeCoreMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.startUncomputedMonitor = function () {
     startUncomputedMonitorRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.getClientCellDebugSnapshot = function (cellIds) {
+    return getClientCellDebugSnapshotRuntime(
+      this,
+      Array.isArray(cellIds) ? cellIds : [],
+      arguments.length > 1 ? arguments[1] : {},
+    );
+  };
+
+  SpreadsheetApp.prototype.getWebSocketDebugSnapshot = function () {
+    return getWorkbookSocketDebugSnapshot();
   };
 }

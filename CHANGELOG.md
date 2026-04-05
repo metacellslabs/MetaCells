@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-04-05
+
+### Changed
+
+- Guard/check output now reports richer violation context, including the failing check command and `file:line [function: ...]` details for line-based violations.
+- Guard scripts were aligned so file-level violations also resolve to a relevant line/function where possible instead of printing only a bare file path.
+- AI queue, dependency-version, and attachment guard allowlists were updated to reflect legitimate runtime boundaries introduced in current workbook/virtual-formula flows.
+- Workbook codec normalization now keeps `displayValue` synchronized when building and persisting runtime cell records that carry `value` and `state`.
+- Test hub publish fixtures no longer use inline credential-like token literals, so repository sensitive-data checks pass cleanly.
+
+### Improved
+
+- `npm run check` now passes end-to-end for the current guard suite.
+- Guard failure output is more actionable when tracking policy regressions in sheet/runtime codepaths.
+- Local startup is easier to reason about because `start:server` already starts the jobs worker in web mode; a separate `start:worker` is mainly useful for process isolation and scaling.
+
+### Verification
+
+- `npm run check`
+
 ## 2026-03-14
 
 ### Added

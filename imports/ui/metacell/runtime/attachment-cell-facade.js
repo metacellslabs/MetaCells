@@ -58,12 +58,14 @@ function resolveEvaluatedGeneratedAttachment(app, sheetId, cellId, rawValue) {
   var raw = String(rawValue || '').trim();
   if (!/^\s*=\s*(PDF|DOCX|FILE)\s*\(/i.test(raw)) return null;
   try {
-    var evaluated = app.formulaEngine.evaluateCell(
-      String(sheetId || ''),
-      String(cellId || '').toUpperCase(),
-      {},
-      { forceRefreshAI: false },
-    );
+    var evaluated = app.runWithAISuppressed(function () {
+      return app.formulaEngine.evaluateCell(
+        String(sheetId || ''),
+        String(cellId || '').toUpperCase(),
+        {},
+        { forceRefreshAI: false },
+      );
+    });
     return app.parseAttachmentSource(evaluated);
   } catch (_error) {
     return null;

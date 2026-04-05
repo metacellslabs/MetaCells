@@ -8,7 +8,9 @@ import { StorageService } from './storage-service.js';
 import { AIService } from './ai-service.js';
 import { FormulaEngine } from './formula-engine.js';
 import { GridManager } from './grid-manager.js';
+import { requestRecompute } from './command-recompute-facade.js';
 import { ensureEditingSession } from './editing-session-runtime.js';
+import { ensureRuntimeCache } from './runtime-cache-facade.js';
 import { ensureSelectionModel } from './selection-model.js';
 
 export function initializeSpreadsheetAppState(app, opts) {
@@ -61,7 +63,18 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.formulaMentionPreview = null;
 
   app.aiService = new AIService(app.storage, function () {
-    return app.computeAll();
+    if (typeof app.recomputeVisibleSheetFromCache === 'function') {
+      return app.recomputeVisibleSheetFromCache();
+    }
+    return requestRecompute(app, {
+      reason: 'ai-invalidate',
+      preferServerRefresh: true,
+      computeOptions: {
+        bypassPendingEdit: true,
+        forceRefreshAI: false,
+        skipExpectedRevision: true,
+      },
+    });
   }, {
     sheetDocumentId: app.sheetDocumentId,
     getActiveSheetId: function () {
@@ -92,14 +105,10 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.mentionAutocompleteState = null;
   app.formulaAutocompleteState = null;
   app.formulaAutocompleteUiState = null;
-  app.installedFormulaAutocompleteItems = [];
+  ensureRuntimeCache(app);
   app.crossTabMentionContext = null;
   app.suppressBlurCommitOnce = false;
   app.suppressFormulaBarBlurCommitOnce = false;
-  app.computedValuesBySheet = {};
-  app.computeRequestToken = 0;
-  app.refreshVisibleSheetRequest = null;
-  app.manualUpdateRequestToken = 0;
   app.isManualAIUpdating = false;
   app.currentServerEditLockKey = '';
   app.displayMode =
@@ -118,6 +127,7 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.serverPushEventsEnabled = false;
   app.serverPushConnectionState = 'disconnected';
   app.serverWorkbookRevision = String(opts.initialWorkbookRevision || '');
+  app.bulkRecomputeActive = false;
   app.floatingAttachmentPreview = null;
   app.floatingAttachmentPreviewUiState = null;
   app.attachmentContentUiState = null;

@@ -15,7 +15,7 @@ import {
   registerJobHandler,
   enqueueDurableJob,
 } from '../jobs/index.js';
-import { Sheets } from '../sheets/index.js';
+import { Sheets, applyRuntimeWorkbookMutation } from '../sheets/index.js';
 import {
   decodeWorkbookDocument,
   encodeWorkbookForDocument,
@@ -514,12 +514,11 @@ async function recomputeScheduledCell(scheduleDoc) {
       const persistedNextWorkbook = stripWorkbookAttachmentInlineData(
         decodeWorkbookDocument(nextWorkbook),
       );
-      await updateSheetRuntimeFields(sheetDocumentId, {
-        set: {
-          runtimeWorkbook: encodeWorkbookForDocument(persistedNextWorkbook),
-          runtimeUpdatedAt: new Date(),
-        },
-        unset: { storage: '' },
+      await applyRuntimeWorkbookMutation({
+        sheetDocumentId,
+        activeSheetId: sheetId,
+        previousWorkbook: hydratedWorkbook,
+        nextWorkbook: persistedNextWorkbook,
       });
       await syncWorkbookSchedulesOnSave({
         sheetDocumentId,

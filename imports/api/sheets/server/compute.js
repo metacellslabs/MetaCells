@@ -34,8 +34,25 @@ function columnLabelToIndex(label) {
   return result;
 }
 
-function buildCellIds(workbookData) {
+const cellIdGridCache = new Map();
+
+function getCachedGridCellIds(maxRow, maxCol) {
+  const normalizedMaxRow = Math.max(1, parseInt(maxRow, 10) || GRID_ROWS);
+  const normalizedMaxCol = Math.max(1, parseInt(maxCol, 10) || GRID_COLS);
+  const cacheKey = `${normalizedMaxRow}:${normalizedMaxCol}`;
+  const existing = cellIdGridCache.get(cacheKey);
+  if (existing) return existing;
   const ids = [];
+  for (let row = 1; row <= normalizedMaxRow; row += 1) {
+    for (let col = 1; col <= normalizedMaxCol; col += 1) {
+      ids.push(`${columnIndexToLabel(col)}${row}`);
+    }
+  }
+  cellIdGridCache.set(cacheKey, ids);
+  return ids;
+}
+
+function buildCellIds(workbookData) {
   let maxRow = GRID_ROWS;
   let maxCol = GRID_COLS;
   const workbook =
@@ -64,13 +81,7 @@ function buildCellIds(workbookData) {
     });
   });
 
-  for (let row = 1; row <= maxRow; row += 1) {
-    for (let col = 1; col <= maxCol; col += 1) {
-      ids.push(`${columnIndexToLabel(col)}${row}`);
-    }
-  }
-
-  return ids;
+  return getCachedGridCellIds(maxRow, maxCol);
 }
 
 function makeCellGraphKey(sheetId, cellId) {
@@ -93,6 +104,81 @@ function buildChangedCellKeySet(changedSignals) {
     result[makeCellGraphKey(signal.sheetId, signal.cellId)] = true;
   }
   return result;
+}
+
+function readDependencySignatureForScan(storageService, sheetId, cellId) {
+  if (!storageService || typeof storageService.getCellVersionInfo !== 'function') {
+    return null;
+  }
+  try {
+    const versionInfo = storageService.getCellVersionInfo(sheetId, cellId) || null;
+    const raw = String(
+      versionInfo && versionInfo.dependencySignature
+        ? versionInfo.dependencySignature
+        : '',
+    ).trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function dependencySignatureMentionsCell(signature, targetSheetId, targetCellId) {
+  const source = signature && typeof signature === 'object' ? signature : null;
+  const cells = Array.isArray(source && source.cells) ? source.cells : [];
+  for (let index = 0; index < cells.length; index += 1) {
+    const item = cells[index] && typeof cells[index] === 'object' ? cells[index] : null;
+    if (!item) continue;
+    if (String(item.sheetId || '') !== String(targetSheetId || '')) continue;
+    if (String(item.cellId || '').toUpperCase() !== String(targetCellId || '').toUpperCase()) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function scanDependentCellKeysFromSignatures(workbookData, targetSheetId, targetCellId) {
+  const normalizedSheetId = String(targetSheetId || '');
+  const normalizedCellId = String(targetCellId || '').toUpperCase();
+  if (!normalizedSheetId || !normalizedCellId) return [];
+  const rawStorage = new MemoryWorkbookStorage(workbookData);
+  const storageService = new StorageService(rawStorage);
+  const cells =
+    typeof storageService.listAllCellIds === 'function'
+      ? storageService.listAllCellIds()
+      : [];
+  const results = [];
+  const seen = Object.create(null);
+
+  for (let index = 0; index < cells.length; index += 1) {
+    const entry = cells[index] && typeof cells[index] === 'object' ? cells[index] : null;
+    if (!entry || !entry.sheetId || !entry.cellId) continue;
+    const sourceSheetId = String(entry.sheetId || '');
+    const sourceCellId = String(entry.cellId || '').toUpperCase();
+    const signature = readDependencySignatureForScan(
+      storageService,
+      sourceSheetId,
+      sourceCellId,
+    );
+    if (
+      !dependencySignatureMentionsCell(
+        signature,
+        normalizedSheetId,
+        normalizedCellId,
+      )
+    ) {
+      continue;
+    }
+    const key = makeCellGraphKey(sourceSheetId, sourceCellId);
+    if (seen[key]) continue;
+    seen[key] = true;
+    results.push(key);
+  }
+
+  return results;
 }
 
 function applyFormulaSpillRuntimeMeta(
@@ -632,12 +718,14 @@ export function collectAffectedCellKeysFromSignals(
   if (!signals.length) return null;
 
   const graph = getWorkbookDependencyGraph(workbookData);
-  if (!graph || !Object.keys(graph.byCell).length) return null;
-  if (!isDependencyGraphAuthoritative(workbookData)) return null;
-
-  const reverseGraph = graph;
   const queue = [];
   const affected = {};
+  const reverseGraph =
+    graph && typeof graph === 'object' && graph.byCell && Object.keys(graph.byCell).length
+      ? graph
+      : null;
+  const canUseAuthoritativeGraph =
+    !!reverseGraph && isDependencyGraphAuthoritative(workbookData);
 
   const enqueue = (cellKey) => {
     const normalizedKey = String(cellKey || '');
@@ -653,15 +741,23 @@ export function collectAffectedCellKeysFromSignals(
     if (signal.kind === 'cell') {
       const signalKey = makeCellGraphKey(signal.sheetId, signal.cellId);
       enqueue(signalKey);
-      const cellDependents = reverseGraph.dependentsByCell[signalKey] || [];
-      const attachmentDependents =
-        reverseGraph.dependentsByAttachment[signalKey] || [];
-      cellDependents.forEach(enqueue);
-      attachmentDependents.forEach(enqueue);
+      if (canUseAuthoritativeGraph) {
+        const cellDependents = reverseGraph.dependentsByCell[signalKey] || [];
+        const attachmentDependents =
+          reverseGraph.dependentsByAttachment[signalKey] || [];
+        cellDependents.forEach(enqueue);
+        attachmentDependents.forEach(enqueue);
+      }
+      scanDependentCellKeysFromSignatures(
+        workbookData,
+        signal.sheetId,
+        signal.cellId,
+      ).forEach(enqueue);
       continue;
     }
 
     if (signal.kind === 'named-ref') {
+      if (!canUseAuthoritativeGraph) return null;
       const dependents =
         reverseGraph.dependentsByNamedRef[String(signal.name || '').trim()] ||
         [];
@@ -670,6 +766,7 @@ export function collectAffectedCellKeysFromSignals(
     }
 
     if (signal.kind === 'channel') {
+      if (!canUseAuthoritativeGraph) return null;
       const dependents =
         reverseGraph.dependentsByChannel[String(signal.label || '').trim()] ||
         [];
@@ -680,13 +777,23 @@ export function collectAffectedCellKeysFromSignals(
     return null;
   }
 
-  while (queue.length) {
-    const currentKey = queue.shift();
-    const downstream = reverseGraph.dependentsByCell[currentKey] || [];
-    downstream.forEach(enqueue);
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const currentKey = queue[cursor];
+    if (canUseAuthoritativeGraph) {
+      const downstream = reverseGraph.dependentsByCell[currentKey] || [];
+      downstream.forEach(enqueue);
+    }
+    const separatorIndex = currentKey.indexOf(':');
+    if (separatorIndex !== -1) {
+      scanDependentCellKeysFromSignatures(
+        workbookData,
+        currentKey.slice(0, separatorIndex),
+        currentKey.slice(separatorIndex + 1),
+      ).forEach(enqueue);
+    }
   }
 
-  return affected;
+  return Object.keys(affected).length ? affected : null;
 }
 
 export function buildTargetCellMap(workbookData, changedSignals) {
@@ -879,6 +986,9 @@ function inferComputedCellState(rawValue, computedValue) {
   if (attachment && (attachment.pending === true || attachment.converting === true)) {
     return 'pending';
   }
+  if (attachment && String(attachment.error || '').trim()) {
+    return 'error';
+  }
   if (value === '#REF!' || value === '#ERROR' || value === '#SELECT_FILE')
     return 'error';
   if (value.indexOf('#AI_ERROR:') === 0) return 'error';
@@ -970,6 +1080,28 @@ function buildProcessedChannelEventIds(dependencies, channelPayloads) {
   return result;
 }
 
+function buildProcessedChannelEventIdsCached(
+  dependencies,
+  channelPayloads,
+  cache,
+  payloadSignature,
+) {
+  const targetCache = cache instanceof Map ? cache : null;
+  if (!targetCache) {
+    return buildProcessedChannelEventIds(dependencies, channelPayloads);
+  }
+  const dependencyKey = JSON.stringify(
+    dependencies && typeof dependencies === 'object' ? dependencies : {},
+  );
+  const cacheKey = `${String(payloadSignature || '')}::processed::${dependencyKey}`;
+  if (targetCache.has(cacheKey)) {
+    return targetCache.get(cacheKey);
+  }
+  const result = buildProcessedChannelEventIds(dependencies, channelPayloads);
+  targetCache.set(cacheKey, result);
+  return result;
+}
+
 function buildDependencySignature(
   storageService,
   dependencies,
@@ -1047,6 +1179,54 @@ function buildDependencySignature(
   return JSON.stringify(normalized);
 }
 
+function buildChannelPayloadSignature(channelPayloads) {
+  const payloads =
+    channelPayloads && typeof channelPayloads === 'object'
+      ? channelPayloads
+      : {};
+  return JSON.stringify(
+    Object.keys(payloads)
+      .sort()
+      .map((label) => {
+        const payload = payloads[label] || null;
+        return {
+          label: String(label || '').trim(),
+          eventId:
+            payload && (payload.eventId || payload._id)
+              ? String(payload.eventId || payload._id)
+              : '',
+        };
+      }),
+  );
+}
+
+function buildDependencySignatureCached(
+  storageService,
+  dependencies,
+  channelPayloads,
+  cache,
+  payloadSignature,
+) {
+  const targetCache = cache instanceof Map ? cache : null;
+  if (!targetCache) {
+    return buildDependencySignature(storageService, dependencies, channelPayloads);
+  }
+  const dependencyKey = JSON.stringify(
+    dependencies && typeof dependencies === 'object' ? dependencies : {},
+  );
+  const cacheKey = `${String(payloadSignature || '')}::${dependencyKey}`;
+  if (targetCache.has(cacheKey)) {
+    return targetCache.get(cacheKey);
+  }
+  const signature = buildDependencySignature(
+    storageService,
+    dependencies,
+    channelPayloads,
+  );
+  targetCache.set(cacheKey, signature);
+  return signature;
+}
+
 function canReuseComputedCell(
   storageService,
   sheetId,
@@ -1093,9 +1273,26 @@ export async function computeSheetSnapshot({
   channelPayloads = {},
   forceRefreshAI = false,
   manualTriggerAI = false,
+  computeReasonAI = '',
   changedSignals = [],
   explicitTargetCellMap = null,
 }) {
+  const dependencySignatureCache = new Map();
+  const channelPayloadSignature = buildChannelPayloadSignature(channelPayloads);
+  const rebuiltWorkbookCache = new WeakMap();
+  const getRebuiltWorkbook = (sourceWorkbook) => {
+    const normalizedSource =
+      sourceWorkbook && typeof sourceWorkbook === 'object' ? sourceWorkbook : {};
+    if (rebuiltWorkbookCache.has(normalizedSource)) {
+      return rebuiltWorkbookCache.get(normalizedSource);
+    }
+    const rebuilt = rebuildWorkbookDependencyGraph(
+      normalizedSource,
+      channelPayloads,
+    );
+    rebuiltWorkbookCache.set(normalizedSource, rebuilt);
+    return rebuilt;
+  };
   const invalidatedWorkbook = invalidateWorkbookDependencies(
     workbookData,
     changedSignals,
@@ -1125,51 +1322,9 @@ export async function computeSheetSnapshot({
     computedProcessedEventIds,
   ) => {
     if (typeof persistWorkbook !== 'function') return;
-    if (computedValues && typeof computedValues === 'object') {
-      Object.keys(computedValues).forEach((sheetId) => {
-        const sheetValues = computedValues[sheetId];
-        if (!sheetValues || typeof sheetValues !== 'object') return;
-        Object.keys(sheetValues).forEach((cellId) => {
-          const rawValue = storageService.getCellValue(sheetId, cellId);
-          const versionInfo = storageService.getCellVersionInfo(sheetId, cellId);
-          const errorMessage =
-            computedErrors &&
-            computedErrors[sheetId] &&
-            Object.prototype.hasOwnProperty.call(
-              computedErrors[sheetId],
-              cellId,
-            )
-              ? computedErrors[sheetId][cellId]
-              : '';
-          storageService.setComputedCellValue(
-            sheetId,
-            cellId,
-            sheetValues[cellId],
-            inferComputedCellState(rawValue, sheetValues[cellId]),
-            errorMessage,
-            {
-              displayValue: storageService.getCellDisplayValue(sheetId, cellId),
-              dependencySignature: String(
-                (versionInfo && versionInfo.dependencySignature) || '',
-              ),
-            },
-          );
-          if (
-            computedProcessedEventIds &&
-            computedProcessedEventIds[sheetId] &&
-            Object.prototype.hasOwnProperty.call(
-              computedProcessedEventIds[sheetId],
-              cellId,
-            )
-          ) {
-            storageService.setCellRuntimeState(sheetId, cellId, {
-              lastProcessedChannelEventIds:
-                computedProcessedEventIds[sheetId][cellId],
-            });
-          }
-        });
-      });
-    }
+    void computedValues;
+    void computedErrors;
+    void computedProcessedEventIds;
     try {
       await persistWorkbook(rawStorage.snapshot());
     } catch (error) {
@@ -1180,59 +1335,48 @@ export async function computeSheetSnapshot({
     }
   };
 
-  const aiService = new AIService(
-    storageService,
-    async (queueMeta) => {
-      const sourceSheetId =
-        queueMeta && queueMeta.sourceCellId
-          ? String(queueMeta.activeSheetId || activeSheetId || '')
-          : '';
-      const sourceCellId =
-        queueMeta && queueMeta.sourceCellId
-          ? String(queueMeta.sourceCellId || '').toUpperCase()
-          : '';
-      const asyncChangedSignals =
-        queueMeta && queueMeta.sourceCellId
-          ? [
-              {
-                kind: 'cell',
-                sheetId: sourceSheetId,
-                cellId: sourceCellId,
-              },
-            ]
-          : [];
-      if (
-        sourceSheetId &&
-        sourceCellId &&
-        typeof reloadWorkbookData === 'function'
-      ) {
-        const latestWorkbook = await reloadWorkbookData();
-        if (latestWorkbook) {
-          await computeSheetSnapshot({
-            sheetDocumentId,
-            workbookData: latestWorkbook,
-            activeSheetId: sourceSheetId || activeSheetId,
-            persistWorkbook,
-            reloadWorkbookData,
-            channelPayloads,
-            forceRefreshAI: false,
-            manualTriggerAI: false,
-            changedSignals: asyncChangedSignals,
-            explicitTargetCellMap: null,
-          });
-          return;
-        }
-      }
+  const queuedAIInvalidationSignals = new Map();
+  let queuedAIInvalidationPromise = null;
+
+  const enqueueAIInvalidationSignal = (queueMeta) => {
+    const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+    const sheetId = meta ? String(meta.activeSheetId || activeSheetId || '') : '';
+    const cellId = meta ? String(meta.sourceCellId || '').toUpperCase() : '';
+    if (!sheetId || !cellId) return;
+    queuedAIInvalidationSignals.set(`${sheetId}:${cellId}`, {
+      sheetId,
+      cellId,
+    });
+  };
+
+  const flushQueuedAIInvalidations = async () => {
+    while (queuedAIInvalidationSignals.size) {
+      const sourceEntries = Array.from(queuedAIInvalidationSignals.values());
+      queuedAIInvalidationSignals.clear();
+      const asyncChangedSignals = sourceEntries.map(({ sheetId, cellId }) => ({
+        kind: 'cell',
+        sheetId,
+        cellId,
+      }));
 
       const asyncComputedValues = {};
       const asyncComputedErrors = {};
       const asyncProcessedEventIds = {};
       const asyncDependenciesBySheet = {};
-      if (sourceSheetId && sourceCellId) {
-        asyncComputedValues[sourceSheetId] = {};
-        asyncComputedErrors[sourceSheetId] = {};
-        asyncProcessedEventIds[sourceSheetId] = {};
-        asyncDependenciesBySheet[sourceSheetId] = {};
+      const sourceCellKeySet = new Set(
+        sourceEntries.map(({ sheetId, cellId }) => `${sheetId}:${cellId}`),
+      );
+
+      for (let sourceIndex = 0; sourceIndex < sourceEntries.length; sourceIndex += 1) {
+        const sourceEntry = sourceEntries[sourceIndex];
+        const sourceSheetId = sourceEntry.sheetId;
+        const sourceCellId = sourceEntry.cellId;
+        asyncComputedValues[sourceSheetId] = asyncComputedValues[sourceSheetId] || {};
+        asyncComputedErrors[sourceSheetId] = asyncComputedErrors[sourceSheetId] || {};
+        asyncProcessedEventIds[sourceSheetId] =
+          asyncProcessedEventIds[sourceSheetId] || {};
+        asyncDependenciesBySheet[sourceSheetId] =
+          asyncDependenciesBySheet[sourceSheetId] || {};
         const sourceDependencyCollector = createDependencyCollector();
         const sourceRuntimeMeta = {};
         try {
@@ -1244,6 +1388,7 @@ export async function computeSheetSnapshot({
             {},
             {
               forceRefreshAI: false,
+              computeReasonAI: 'ai-invalidate',
               channelPayloads,
               dependencyCollector: sourceDependencyCollector,
               runtimeMeta: sourceRuntimeMeta,
@@ -1272,10 +1417,12 @@ export async function computeSheetSnapshot({
             }
           }
           const sourceDependencies = sourceDependencyCollector.snapshot();
-          const dependencySignature = buildDependencySignature(
+          const dependencySignature = buildDependencySignatureCached(
             storageService,
             sourceDependencies,
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
           applyFormulaSpillRuntimeMeta(
             formulaEngine,
@@ -1313,7 +1460,12 @@ export async function computeSheetSnapshot({
             },
           );
           asyncProcessedEventIds[sourceSheetId][sourceCellId] =
-            buildProcessedChannelEventIds(sourceDependencies, channelPayloads);
+            buildProcessedChannelEventIdsCached(
+              sourceDependencies,
+              channelPayloads,
+              dependencySignatureCache,
+              channelPayloadSignature,
+            );
           storageService.setCellRuntimeState(sourceSheetId, sourceCellId, {
             lastProcessedChannelEventIds:
               asyncProcessedEventIds[sourceSheetId][sourceCellId],
@@ -1324,10 +1476,12 @@ export async function computeSheetSnapshot({
             storageService.getCellValue(sourceSheetId, sourceCellId),
           );
           const sourceDependencies = sourceDependencyCollector.snapshot();
-          const dependencySignature = buildDependencySignature(
+          const dependencySignature = buildDependencySignatureCached(
             storageService,
             sourceDependencies,
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
           asyncComputedValues[sourceSheetId][sourceCellId] = failure.value;
           asyncComputedErrors[sourceSheetId][sourceCellId] = failure.error;
@@ -1342,26 +1496,27 @@ export async function computeSheetSnapshot({
             { dependencySignature },
           );
           asyncProcessedEventIds[sourceSheetId][sourceCellId] =
-            buildProcessedChannelEventIds(sourceDependencies, channelPayloads);
+            buildProcessedChannelEventIdsCached(
+              sourceDependencies,
+              channelPayloads,
+              dependencySignatureCache,
+              channelPayloadSignature,
+            );
           storageService.setCellRuntimeState(sourceSheetId, sourceCellId, {
             lastProcessedChannelEventIds:
               asyncProcessedEventIds[sourceSheetId][sourceCellId],
           });
         }
-        if (typeof persistWorkbook === 'function') {
-          try {
-            await persistWorkbook(rawStorage.snapshot());
-          } catch (error) {
-            if (isConflictError(error)) {
-              return;
-            }
-            throw error;
-          }
-        }
       }
+
+      const asyncTargetWorkbook =
+        !explicitTargetCellMap &&
+        !isDependencyGraphAuthoritative(rawStorage.snapshot())
+          ? getRebuiltWorkbook(rawStorage.snapshot())
+          : rawStorage.snapshot();
       const asyncTargetCellMap =
-          explicitTargetCellMap ||
-          buildTargetCellMap(rawStorage.snapshot(), asyncChangedSignals);
+        explicitTargetCellMap ||
+        buildTargetCellMap(asyncTargetWorkbook, asyncChangedSignals);
       for (let i = 0; i < orderedSheetIds.length; i += 1) {
         const sheetId = orderedSheetIds[i];
         const evaluationPlan =
@@ -1377,26 +1532,24 @@ export async function computeSheetSnapshot({
         asyncProcessedEventIds[sheetId] = asyncProcessedEventIds[sheetId] || {};
         asyncDependenciesBySheet[sheetId] =
           asyncDependenciesBySheet[sheetId] || {};
-        for (
-          let cellIndex = 0;
-          cellIndex < evaluationPlan.length;
-          cellIndex += 1
-        ) {
+        for (let cellIndex = 0; cellIndex < evaluationPlan.length; cellIndex += 1) {
           const cellId = evaluationPlan[cellIndex];
           if (asyncTargetCellMap && !targetCells?.[cellId]) {
             continue;
           }
-          if (sheetId === sourceSheetId && cellId === sourceCellId) {
+          if (sourceCellKeySet.has(`${sheetId}:${cellId}`)) {
             continue;
           }
           const storedDependencies = storageService.getCellDependencies(
             sheetId,
             cellId,
           );
-          const storedDependencySignature = buildDependencySignature(
+          const storedDependencySignature = buildDependencySignatureCached(
             storageService,
             storedDependencies,
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
           const mustReevaluateAsyncTarget = !!(
             asyncTargetCellMap && targetCells?.[cellId]
@@ -1416,9 +1569,11 @@ export async function computeSheetSnapshot({
               storageService.getCellComputedValue(sheetId, cellId);
             asyncDependenciesBySheet[sheetId][cellId] = storedDependencies;
             asyncProcessedEventIds[sheetId][cellId] =
-              buildProcessedChannelEventIds(
+              buildProcessedChannelEventIdsCached(
                 storedDependencies,
                 channelPayloads,
+                dependencySignatureCache,
+                channelPayloadSignature,
               );
             continue;
           }
@@ -1433,6 +1588,7 @@ export async function computeSheetSnapshot({
               {},
               {
                 forceRefreshAI: false,
+                computeReasonAI: 'ai-invalidate',
                 channelPayloads,
                 dependencyCollector,
                 runtimeMeta,
@@ -1463,10 +1619,12 @@ export async function computeSheetSnapshot({
             asyncDependenciesBySheet[sheetId][cellId] =
               dependencyCollector.snapshot();
             asyncComputedValues[sheetId][cellId] = computedValue;
-            const dependencySignature = buildDependencySignature(
+            const dependencySignature = buildDependencySignatureCached(
               storageService,
               asyncDependenciesBySheet[sheetId][cellId],
               channelPayloads,
+              dependencySignatureCache,
+              channelPayloadSignature,
             );
             applyFormulaSpillRuntimeMeta(
               formulaEngine,
@@ -1501,9 +1659,11 @@ export async function computeSheetSnapshot({
               },
             );
             asyncProcessedEventIds[sheetId][cellId] =
-              buildProcessedChannelEventIds(
+              buildProcessedChannelEventIdsCached(
                 asyncDependenciesBySheet[sheetId][cellId],
                 channelPayloads,
+                dependencySignatureCache,
+                channelPayloadSignature,
               );
             storageService.setCellRuntimeState(sheetId, cellId, {
               lastProcessedChannelEventIds:
@@ -1518,10 +1678,12 @@ export async function computeSheetSnapshot({
             asyncComputedErrors[sheetId][cellId] = failure.error;
             asyncDependenciesBySheet[sheetId][cellId] =
               dependencyCollector.snapshot();
-            const dependencySignature = buildDependencySignature(
+            const dependencySignature = buildDependencySignatureCached(
               storageService,
               asyncDependenciesBySheet[sheetId][cellId],
               channelPayloads,
+              dependencySignatureCache,
+              channelPayloadSignature,
             );
             storageService.setComputedCellValue(
               sheetId,
@@ -1532,9 +1694,11 @@ export async function computeSheetSnapshot({
               { dependencySignature },
             );
             asyncProcessedEventIds[sheetId][cellId] =
-              buildProcessedChannelEventIds(
+              buildProcessedChannelEventIdsCached(
                 asyncDependenciesBySheet[sheetId][cellId],
                 channelPayloads,
+                dependencySignatureCache,
+                channelPayloadSignature,
               );
             storageService.setCellRuntimeState(sheetId, cellId, {
               lastProcessedChannelEventIds:
@@ -1554,19 +1718,34 @@ export async function computeSheetSnapshot({
         });
       });
       rawStorage.markDependencyGraphAuthoritative(true, 'async-compute');
-      saveSnapshot(
+      await saveSnapshot(
         asyncComputedValues,
         asyncComputedErrors,
         asyncProcessedEventIds,
-      ).catch((error) => {
-        if (isConflictError(error)) {
-          return;
-        }
-        console.error(
-          '[sheet.compute] failed to persist async AI update',
-          error,
-        );
-      });
+      );
+    }
+  };
+
+  const aiService = new AIService(
+    storageService,
+    async (queueMeta) => {
+      enqueueAIInvalidationSignal(queueMeta);
+      if (!queuedAIInvalidationPromise) {
+        queuedAIInvalidationPromise = flushQueuedAIInvalidations()
+          .catch((error) => {
+            if (isConflictError(error)) {
+              return;
+            }
+            console.error(
+              '[sheet.compute] failed to persist async AI update',
+              error,
+            );
+          })
+          .finally(() => {
+            queuedAIInvalidationPromise = null;
+          });
+      }
+      return queuedAIInvalidationPromise;
     },
     {
       sheetDocumentId,
@@ -1587,9 +1766,15 @@ export async function computeSheetSnapshot({
   const errorsBySheet = {};
   const dependenciesBySheet = {};
   const processedEventIdsBySheet = {};
+  const targetWorkbookData =
+    !forceRefreshAI &&
+    !explicitTargetCellMap &&
+    !isDependencyGraphAuthoritative(workbookData)
+      ? getRebuiltWorkbook(workbookData)
+      : workbookData;
   const targetCellMap = forceRefreshAI
     ? null
-    : explicitTargetCellMap || buildTargetCellMap(workbookData, changedSignals);
+    : explicitTargetCellMap || buildTargetCellMap(targetWorkbookData, changedSignals);
 
   const evaluateWorkbook = async () => {
     for (
@@ -1618,10 +1803,12 @@ export async function computeSheetSnapshot({
           sheetId,
           cellId,
         );
-        const storedDependencySignature = buildDependencySignature(
+        const storedDependencySignature = buildDependencySignatureCached(
           storageService,
           storedDependencies,
           channelPayloads,
+          dependencySignatureCache,
+          channelPayloadSignature,
         );
         if (
           canReuseComputedCell(
@@ -1638,9 +1825,11 @@ export async function computeSheetSnapshot({
             cellId,
           );
           sheetDependencies[cellId] = storedDependencies;
-          sheetProcessedEventIds[cellId] = buildProcessedChannelEventIds(
+          sheetProcessedEventIds[cellId] = buildProcessedChannelEventIdsCached(
             storedDependencies,
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
           continue;
         }
@@ -1655,6 +1844,7 @@ export async function computeSheetSnapshot({
             {},
             {
               forceRefreshAI,
+              computeReasonAI,
               channelPayloads,
               dependencyCollector,
               runtimeMeta,
@@ -1684,14 +1874,18 @@ export async function computeSheetSnapshot({
           }
           sheetValues[cellId] = computedValue;
           sheetDependencies[cellId] = dependencyCollector.snapshot();
-          sheetProcessedEventIds[cellId] = buildProcessedChannelEventIds(
+          sheetProcessedEventIds[cellId] = buildProcessedChannelEventIdsCached(
             sheetDependencies[cellId],
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
-          const dependencySignature = buildDependencySignature(
+          const dependencySignature = buildDependencySignatureCached(
             storageService,
             sheetDependencies[cellId],
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
           applyFormulaSpillRuntimeMeta(
             formulaEngine,
@@ -1736,14 +1930,18 @@ export async function computeSheetSnapshot({
           sheetValues[cellId] = failure.value;
           sheetErrors[cellId] = failure.error;
           sheetDependencies[cellId] = dependencyCollector.snapshot();
-          sheetProcessedEventIds[cellId] = buildProcessedChannelEventIds(
+          sheetProcessedEventIds[cellId] = buildProcessedChannelEventIdsCached(
             sheetDependencies[cellId],
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
-          const dependencySignature = buildDependencySignature(
+          const dependencySignature = buildDependencySignatureCached(
             storageService,
             sheetDependencies[cellId],
             channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
           );
           storageService.setComputedCellValue(
             sheetId,

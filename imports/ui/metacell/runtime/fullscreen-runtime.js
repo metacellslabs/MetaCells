@@ -1,4 +1,5 @@
 import { AI_MODE } from './constants.js';
+import { requestRecompute } from './command-recompute-facade.js';
 import {
   getWindowOrigin,
   openExternalWindow,
@@ -332,7 +333,11 @@ export function runFormulaForCell(app, input) {
   if (app.aiService.getMode() !== AI_MODE.manual) return;
   var raw = app.getRawCellValue(input.id);
   if (!raw || (raw.charAt(0) !== '=' && raw.charAt(0) !== '>')) return;
-  app.computeAll({ forceRefreshAI: true });
+  requestRecompute(app, {
+    reason: 'manual-ai',
+    localMutation: true,
+    computeOptions: { forceRefreshAI: true },
+  });
 }
 
 export function openFullscreenCell(app, input) {

@@ -6,6 +6,10 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function stableSerialize(value) {
+  return JSON.stringify(value == null ? null : value);
+}
+
 function deepClone(value) {
   return JSON.parse(JSON.stringify(value || {}));
 }
@@ -25,6 +29,12 @@ function isPendingAttachmentSource(source) {
   var attachment = parseAttachmentSource(source);
   if (!attachment) return false;
   return attachment.pending === true || attachment.converting === true;
+}
+
+function getAttachmentErrorText(source) {
+  var attachment = parseAttachmentSource(source);
+  if (!attachment) return '';
+  return String(attachment.error || '').trim();
 }
 
 function normalizeChannelFeedMeta(meta) {
@@ -88,40 +98,19 @@ function getRawChannelLabel(rawValue) {
 
 function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   var meta = isPlainObject(metaValue) ? metaValue : {};
-  var previous = isPlainObject(previousMeta) ? previousMeta : {};
   var aiMode =
     meta.ai && typeof meta.ai === 'object' && meta.ai.resultMode
       ? String(meta.ai.resultMode || '').trim().toLowerCase()
-      : previous.ai && typeof previous.ai === 'object' && previous.ai.resultMode
-        ? String(previous.ai.resultMode || '').trim().toLowerCase()
-        : getRawAIResultMode(rawValue);
+      : getRawAIResultMode(rawValue);
   if (aiMode !== 'table' && aiMode !== 'list' && aiMode !== 'value') {
     aiMode = '';
   }
-  var channelBinding =
-    normalizeChannelBinding(meta.channel) ||
-    normalizeChannelBinding(previous.channel) ||
-    normalizeChannelBinding(previousBinding);
-  var rawChannelLabel = getRawChannelLabel(rawValue);
-  if (rawChannelLabel && (!channelBinding || !channelBinding.label)) {
-    channelBinding = normalizeChannelBinding({
-      id: channelBinding && channelBinding.id ? channelBinding.id : '',
-      label: rawChannelLabel,
-      mode: channelBinding && channelBinding.mode ? channelBinding.mode : 'incoming',
-    });
-  }
-  var result = {
-    kind: aiMode ? 'ai' : 'cell',
-    ai: aiMode ? { resultMode: aiMode } : null,
-    channel: channelBinding
-      ? {
-          id: String(channelBinding.id || ''),
-          label: String(channelBinding.label || ''),
-          eventMode: String(channelBinding.mode || 'incoming'),
-        }
-      : null,
+  void previousMeta;
+  void previousBinding;
+  if (!aiMode) return null;
+  return {
+    ai: { resultMode: aiMode },
   };
-  return result;
 }
 
 function normalizeCellPresentationValue(cellValue) {
@@ -297,14 +286,21 @@ function normalizeCellRecord(source, previousCell) {
     runtime.state = 'stale';
     runtime.error = '';
     runtime.value = String(prev.value || '');
-    runtime.displayValue = String(prev.displayValue || '');
+    runtime.displayValue = String(
+      runtime.displayValue != null ? runtime.displayValue : prev.displayValue || '',
+    );
     runtime.computedVersion = 0;
     runtime.dependencyVersion = 0;
     runtime.dependencySignature = '';
     runtime.channelFeedMeta = null;
   } else if (sourceType === 'raw') {
-    runtime.state = isPendingAttachment ? 'pending' : 'resolved';
-    runtime.error = '';
+    var attachmentError = getAttachmentErrorText(nextSource);
+    runtime.state = isPendingAttachment
+      ? 'pending'
+      : attachmentError
+        ? 'error'
+        : 'resolved';
+    runtime.error = attachmentError;
     runtime.value = nextSource;
     runtime.displayValue = nextSource;
     runtime.computedVersion = sourceVersion;
@@ -316,7 +312,6 @@ function normalizeCellRecord(source, previousCell) {
   return {
     source: nextSource,
     sourceType: sourceType,
-    meta: meta,
     presentation: deepClone(presentation),
     runtime: deepClone(runtime),
     format: presentation.format,
@@ -330,13 +325,11 @@ function normalizeCellRecord(source, previousCell) {
     fontSize: presentation.fontSize,
     borders: deepClone(presentation.borders),
     value: runtime.value,
-    displayValue: runtime.displayValue,
     state: runtime.state,
-    error: runtime.error,
     generatedBy: runtime.generatedBy,
     lastProcessedChannelEventIds: deepClone(runtime.lastProcessedChannelEventIds),
     channelFeedMeta: normalizeChannelFeedMeta(runtime.channelFeedMeta),
-    channelBinding: channelBinding || normalizeChannelBinding(meta.channel),
+    channelBinding: channelBinding,
     sourceVersion: sourceVersion,
     computedVersion: computedVersion,
     dependencyVersion: dependencyVersion,
@@ -345,6 +338,7 @@ function normalizeCellRecord(source, previousCell) {
         ? String(prev.dependencySignature || '')
         : '',
     schedule: normalizeCellSchedule(prev.schedule) || null,
+    meta: meta,
     version: sourceVersion,
   };
 }
@@ -541,15 +535,14 @@ export class WorkbookStorageAdapter {
     ) {
       return String(runtime.displayValue == null ? '' : runtime.displayValue);
     }
-    if (String(cell.displayValue == null ? '' : cell.displayValue) !== '') {
-      return String(cell.displayValue == null ? '' : cell.displayValue);
-    }
     return String(
       runtime && Object.prototype.hasOwnProperty.call(runtime, 'value')
         ? runtime.value
-        : cell.value == null
-          ? ''
-          : cell.value,
+        : cell.displayValue != null
+          ? cell.displayValue
+          : cell.value == null
+            ? ''
+            : cell.value,
     );
   }
 
@@ -648,16 +641,15 @@ export class WorkbookStorageAdapter {
   getCellChannelBinding(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return null;
-    var meta = isPlainObject(cell.meta) ? cell.meta : {};
-    return normalizeChannelBinding(meta.channel) || normalizeChannelBinding(cell.channelBinding);
+    return normalizeChannelBinding(cell.channelBinding);
   }
 
   getCellMeta(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return null;
     return normalizeCellMeta(
-      cell.meta,
-      cell.meta,
+      null,
+      null,
       cell.source,
       cell.channelBinding,
     );
@@ -733,15 +725,7 @@ export class WorkbookStorageAdapter {
 
     next.error = '';
     next.runtime.error = '';
-    next.meta = normalizeCellMeta(
-      (meta && meta.meta) || next.meta,
-      previous && previous.meta,
-      next.source,
-      next.channelBinding,
-    );
-    next.channelBinding =
-      normalizeChannelBinding(next.meta && next.meta.channel) ||
-      normalizeChannelBinding(next.channelBinding);
+    next.meta = null;
     sheet.cells[id] = next;
     if (next.sourceType === 'raw') {
       warmTextEmbeddingCache(this, next.source);
@@ -755,24 +739,9 @@ export class WorkbookStorageAdapter {
   }
 
   setCellMeta(sheetId, cellId, metaPatch) {
-    var sheet = this.ensureSheet(sheetId);
-    if (!sheet) return;
-    var id = String(cellId || '').toUpperCase();
-    var cell = this.getCellRecord(sheetId, id);
-    if (!cell) {
-      if (!isPlainObject(metaPatch)) return;
-      cell = normalizeCellRecord('', null);
-    }
-    var nextMeta = normalizeCellMeta(
-      Object.assign({}, cell.meta || {}, isPlainObject(metaPatch) ? metaPatch : {}),
-      cell.meta,
-      cell.source,
-      cell.channelBinding,
-    );
-    cell.meta = nextMeta;
-    cell.channelBinding =
-      normalizeChannelBinding(nextMeta.channel) || normalizeChannelBinding(cell.channelBinding);
-    sheet.cells[id] = cell;
+    void sheetId;
+    void cellId;
+    void metaPatch;
   }
 
   setCellFormat(sheetId, cellId, format) {
@@ -918,7 +887,6 @@ export class WorkbookStorageAdapter {
     }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'channelBinding')) {
       cell.channelBinding = normalizeChannelBinding(nextPresentation.channelBinding);
-      cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, cell.channelBinding);
     }
     if (
       !cell.source &&
@@ -994,7 +962,6 @@ export class WorkbookStorageAdapter {
       cell = normalizeCellRecord('', null);
     }
     cell.channelBinding = binding;
-    cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, binding);
     if (
       !cell.source &&
       !cell.generatedBy &&
@@ -1031,22 +998,33 @@ export class WorkbookStorageAdapter {
     if (!isPlainObject(cell.runtime)) {
       cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
     }
-    cell.value = String(value == null ? '' : value);
-    cell.runtime.value = cell.value;
-    if (Object.prototype.hasOwnProperty.call(details, 'displayValue')) {
-      cell.displayValue = String(details.displayValue == null ? '' : details.displayValue);
-    } else {
-      cell.displayValue = String(value == null ? '' : value);
+    var nextValue = String(value == null ? '' : value);
+    var nextState = String(state || 'resolved');
+    var nextError = String(errorMessage || '');
+    var nextDisplayValue = Object.prototype.hasOwnProperty.call(details, 'displayValue')
+      ? String(details.displayValue == null ? '' : details.displayValue)
+      : nextValue;
+    var nextSignature = Object.prototype.hasOwnProperty.call(details, 'dependencySignature')
+      ? String(details.dependencySignature || '')
+      : String(cell.dependencySignature || '');
+    var noComputedChange =
+      String(cell.value || '') === nextValue &&
+      String((cell.runtime && cell.runtime.displayValue) || '') === nextDisplayValue &&
+      String(cell.state || '') === nextState &&
+      String((cell.runtime && cell.runtime.error) || '') === nextError &&
+      String(cell.dependencySignature || '') === nextSignature;
+    if (noComputedChange) {
+      return;
     }
-    cell.runtime.displayValue = cell.displayValue;
-    cell.state = String(state || 'resolved');
+    cell.value = nextValue;
+    cell.runtime.value = cell.value;
+    cell.runtime.displayValue = nextDisplayValue;
+    cell.state = nextState;
     cell.runtime.state = cell.state;
-    cell.error = String(errorMessage || '');
-    cell.runtime.error = cell.error;
+    cell.runtime.error = nextError;
     cell.computedVersion = Math.max(1, (Number(cell.computedVersion) || 0) + 1);
     cell.runtime.computedVersion = cell.computedVersion;
     if (Object.prototype.hasOwnProperty.call(details, 'dependencySignature')) {
-      var nextSignature = String(details.dependencySignature || '');
       if (cell.dependencySignature !== nextSignature) {
         cell.dependencyVersion = Math.max(
           1,
@@ -1058,7 +1036,7 @@ export class WorkbookStorageAdapter {
     cell.runtime.dependencyVersion = cell.dependencyVersion;
     cell.runtime.dependencySignature = cell.dependencySignature;
     sheet.cells[id] = cell;
-    warmTextEmbeddingCache(this, cell.displayValue || cell.value);
+    warmTextEmbeddingCache(this, cell.runtime.displayValue || cell.value);
   }
 
   setCellRuntimeState(sheetId, cellId, updates) {
@@ -1071,23 +1049,95 @@ export class WorkbookStorageAdapter {
     if (!isPlainObject(cell.runtime)) {
       cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
     }
+    var currentProcessedIds = isPlainObject(cell.lastProcessedChannelEventIds)
+      ? cell.lastProcessedChannelEventIds
+      : {};
+    var currentFeedMeta = normalizeChannelFeedMeta(cell.channelFeedMeta);
+    var hasRuntimeChange = false;
+    if (Object.prototype.hasOwnProperty.call(next, 'value')) {
+      if (String(cell.value || '') !== String(next.value == null ? '' : next.value)) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'displayValue')) {
+      if (
+        String((cell.runtime && cell.runtime.displayValue) || '') !==
+        String(next.displayValue == null ? '' : next.displayValue)
+      ) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'state')) {
+      if (String(cell.state || '') !== String(next.state || '')) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'error')) {
+      if (String((cell.runtime && cell.runtime.error) || '') !== String(next.error || '')) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'lastProcessedChannelEventIds')) {
+      if (
+        stableSerialize(currentProcessedIds) !==
+        stableSerialize(
+          isPlainObject(next.lastProcessedChannelEventIds)
+            ? next.lastProcessedChannelEventIds
+            : {},
+        )
+      ) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'channelFeedMeta')) {
+      if (
+        stableSerialize(currentFeedMeta) !==
+        stableSerialize(normalizeChannelFeedMeta(next.channelFeedMeta))
+      ) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'channelBinding')) {
+      if (
+        stableSerialize(cell.channelBinding || null) !==
+        stableSerialize(normalizeChannelBinding(next.channelBinding))
+      ) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'computedVersion')) {
+      if ((Number(cell.computedVersion) || 0) !== (Number(next.computedVersion) || 0)) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'dependencyVersion')) {
+      if ((Number(cell.dependencyVersion) || 0) !== (Number(next.dependencyVersion) || 0)) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'dependencySignature')) {
+      if (String(cell.dependencySignature || '') !== String(next.dependencySignature || '')) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (!hasRuntimeChange) {
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(next, 'value')) {
       cell.value = String(next.value == null ? '' : next.value);
       cell.runtime.value = cell.value;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'displayValue')) {
-      cell.displayValue = String(
+      cell.runtime.displayValue = String(
         next.displayValue == null ? '' : next.displayValue,
       );
-      cell.runtime.displayValue = cell.displayValue;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'state')) {
       cell.state = String(next.state || '');
       cell.runtime.state = cell.state;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'error')) {
-      cell.error = String(next.error || '');
-      cell.runtime.error = cell.error;
+      cell.runtime.error = String(next.error || '');
     }
     if (
       Object.prototype.hasOwnProperty.call(next, 'lastProcessedChannelEventIds')
@@ -1107,7 +1157,6 @@ export class WorkbookStorageAdapter {
     }
     if (Object.prototype.hasOwnProperty.call(next, 'channelBinding')) {
       cell.channelBinding = normalizeChannelBinding(next.channelBinding);
-      cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, cell.channelBinding);
     }
     if (Object.prototype.hasOwnProperty.call(next, 'computedVersion')) {
       cell.computedVersion = Number(next.computedVersion) || 0;
@@ -1153,14 +1202,12 @@ export class WorkbookStorageAdapter {
       cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
     }
     cell.runtime.value = cell.value;
-    cell.displayValue = String(
+    cell.runtime.displayValue = String(
       sourcePatch.displayValue == null ? sourcePatch.value || '' : sourcePatch.displayValue,
     );
-    cell.runtime.displayValue = cell.displayValue;
     cell.state = String(sourcePatch.state || '');
     cell.runtime.state = cell.state;
-    cell.error = String(sourcePatch.error || '');
-    cell.runtime.error = cell.error;
+    cell.runtime.error = String(sourcePatch.error || '');
     if (Object.prototype.hasOwnProperty.call(sourcePatch, 'sourceVersion')) {
       cell.sourceVersion = Number(sourcePatch.sourceVersion || 0);
     }
@@ -1178,7 +1225,6 @@ export class WorkbookStorageAdapter {
     }
     if (Object.prototype.hasOwnProperty.call(sourcePatch, 'channelBinding')) {
       cell.channelBinding = normalizeChannelBinding(sourcePatch.channelBinding);
-      cell.meta = normalizeCellMeta(cell.meta, cell.meta, cell.source, cell.channelBinding);
     }
     sheet.cells[id] = cell;
     return true;
@@ -1203,7 +1249,7 @@ export class WorkbookStorageAdapter {
     var graph = this.ensureDependencyGraph();
     var key = makeDependencyGraphKey(sheetId, cellId);
     var entry = isPlainObject(dependencies) ? deepClone(dependencies) : {};
-    graph.byCell[key] = {
+    var nextEntry = {
       cells: Array.isArray(entry.cells) ? entry.cells : [],
       namedRefs: Array.isArray(entry.namedRefs) ? entry.namedRefs : [],
       channelLabels: Array.isArray(entry.channelLabels)
@@ -1211,6 +1257,11 @@ export class WorkbookStorageAdapter {
         : [],
       attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
     };
+    var currentEntry = isPlainObject(graph.byCell[key]) ? graph.byCell[key] : null;
+    if (stableSerialize(currentEntry || null) === stableSerialize(nextEntry)) {
+      return;
+    }
+    graph.byCell[key] = nextEntry;
     this.rebuildReverseDependencyGraph();
   }
 

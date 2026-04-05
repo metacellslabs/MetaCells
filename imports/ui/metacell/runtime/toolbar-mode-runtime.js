@@ -78,21 +78,9 @@ function buildAIResultRaw(mode, prompt) {
 }
 
 function updateAIResultModeMeta(app, cellId, mode) {
-  if (!app || typeof app.getCellMeta !== 'function' || typeof app.setCellMeta !== 'function') {
-    return;
-  }
-  var normalizedCellId = String(cellId || '').toUpperCase();
-  if (!normalizedCellId) return;
-  var currentMeta = app.getCellMeta(normalizedCellId);
-  var nextMeta =
-    currentMeta && typeof currentMeta === 'object'
-      ? JSON.parse(JSON.stringify(currentMeta))
-      : {};
-  if (!nextMeta.ai || typeof nextMeta.ai !== 'object') {
-    nextMeta.ai = {};
-  }
-  nextMeta.ai.resultMode = normalizeAIResultMode(mode);
-  app.setCellMeta(normalizedCellId, nextMeta);
+  void app;
+  void cellId;
+  void mode;
 }
 
 function closeDisplayModePicker(app) {

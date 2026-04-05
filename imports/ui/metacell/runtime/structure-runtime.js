@@ -104,10 +104,7 @@ export function sortRowsByColumn(app, colIndex, direction, skipCompute) {
     var keyCellId = app.cellIdFrom(colIndex, rowIndex);
     var keyValue;
     try {
-      var cache = app.computedValuesBySheet[app.activeSheetId] || {};
-      keyValue = Object.prototype.hasOwnProperty.call(cache, keyCellId)
-        ? cache[keyCellId]
-        : app.getRawCellValue(keyCellId);
+      keyValue = app.readCellComputedValue(app.activeSheetId, keyCellId);
     } catch (e) {
       keyValue = app.getRawCellValue(keyCellId);
     }

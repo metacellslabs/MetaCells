@@ -1,4 +1,5 @@
 import {
+  describeViolation,
   printViolationsAndExit,
   relativeFile,
   resolveFiles,
@@ -25,7 +26,10 @@ for (const file of resolveFiles(scanRoots)) {
   if (!/\bstate\s*:/.test(source)) continue;
   if (!/\bvalue\s*:/.test(source)) continue;
   if (/\bdisplayValue\s*:/.test(source)) continue;
-  violations.push(relativePath);
+  const lines = source.split('\n');
+  const lineNumber =
+    lines.findIndex((line) => /\bstate\s*:/.test(line) || /\bvalue\s*:/.test(line)) + 1;
+  violations.push(describeViolation(file, lineNumber || 1, 'missing displayValue sync'));
 }
 
 printViolationsAndExit(

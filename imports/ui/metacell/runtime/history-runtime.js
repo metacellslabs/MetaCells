@@ -1,3 +1,9 @@
+import {
+  collectVisibleFormulaTargetCellIds,
+  requestRecompute,
+} from './command-recompute-facade.js';
+import { getRequestRuntimeCache } from './runtime-cache-facade.js';
+
 export function createHistoryEntry(app) {
   var workbook = app.getWorkbookSnapshot();
   if (!workbook) return null;
@@ -63,7 +69,7 @@ export function applyWorkbookHistorySnapshot(app, serialized) {
         ? app.activeInput.id
         : 'A1';
   app.isApplyingHistory = true;
-  app.computeRequestToken += 1;
+  getRequestRuntimeCache(app).computeToken += 1;
   app.clearSelectionRange();
   app.crossTabMentionContext = null;
   app.pendingAttachmentContext = null;
@@ -112,10 +118,15 @@ export function applyWorkbookHistorySnapshot(app, serialized) {
     app.clearActiveInput();
   }
 
-  app.computedValuesBySheet = {};
   resetHistoryGrouping(app);
   app.isApplyingHistory = false;
-  app.computeAll();
+  requestRecompute(app, {
+    reason: 'history',
+    localMutation: true,
+    computeOptions: {
+      targetCellIds: collectVisibleFormulaTargetCellIds(app),
+    },
+  });
   if (app.isReportActive()) {
     app.renderReportLiveValues(true);
   } else {

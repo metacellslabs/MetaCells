@@ -1,5 +1,5 @@
 import { AppError } from '../../../lib/app-error.js';
-import { check } from '../../../lib/check.js';
+import { Match, check } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { randomUUID } from 'node:crypto';
 import { execFile as execFileCallback } from 'node:child_process';
@@ -33,6 +33,14 @@ const FILE_CONVERTER_BIN = path.join(
 );
 const FILE_CONVERTER_TIMEOUT_MS = 60_000;
 const FILE_CONVERTER_MAX_BYTES = 20 * 1024 * 1024;
+const queueMetaMatch = Match.Maybe({
+  sheetDocumentId: String,
+  activeSheetId: String,
+  sourceCellId: String,
+});
+const extractOptionsMatch = Match.Maybe({
+  queueMeta: queueMetaMatch,
+});
 
 function sanitizeFilename(name) {
   const raw = String(name || 'attachment');
@@ -85,6 +93,20 @@ function decodeUtf8Fallback(buffer) {
   } catch (error) {
     return '';
   }
+}
+
+function normalizeQueueMeta(input) {
+  const source = input && typeof input === 'object' ? input : null;
+  if (!source) return null;
+  const sheetDocumentId = String(source.sheetDocumentId || '').trim();
+  const activeSheetId = String(source.activeSheetId || '').trim();
+  const sourceCellId = String(source.sourceCellId || '').trim().toUpperCase();
+  if (!sheetDocumentId || !activeSheetId || !sourceCellId) return null;
+  return {
+    sheetDocumentId,
+    activeSheetId,
+    sourceCellId,
+  };
 }
 
 async function runFileConverter(tempFilePath) {
@@ -241,8 +263,9 @@ registerJobHandler('files.extract_content', {
     getJobSettingsSync().fileExtractHeartbeatIntervalMs,
   payloadSchema: {
     binaryArtifactId: String,
+    queueMeta: queueMetaMatch,
   },
-  payloadSchemaDescription: 'Object with binaryArtifactId',
+  payloadSchemaDescription: 'Object with binaryArtifactId and optional queueMeta',
   idempotencyStrategy: 'dedupeKey is the binary artifact id',
   run: async (job) => {
     const payload = job && job.payload ? job.payload : {};
@@ -258,11 +281,13 @@ registerJobHandler('files.extract_content', {
   },
 });
 
-async function extractContentFromBase64(fileName, mimeType, base64Data) {
+async function extractContentFromBase64(fileName, mimeType, base64Data, options = null) {
+  const queueMeta = normalizeQueueMeta(options && options.queueMeta);
   console.log('[files] extract.request', {
     fileName: String(fileName || ''),
     mimeType: String(mimeType || ''),
     base64Length: String(base64Data || '').length,
+    queueMeta,
   });
   const dedupeHash = createHash('sha256')
     .update(
@@ -270,14 +295,23 @@ async function extractContentFromBase64(fileName, mimeType, base64Data) {
     )
     .digest('hex');
 
-  const owner = {
-    ownerType: 'workbook-attachment',
-    ownerId: createHash('sha256')
-      .update(
-        `${String(fileName || '')}\n${String(mimeType || '')}\n${String(base64Data || '')}`,
-      )
-      .digest('hex'),
-  };
+  const owner = queueMeta
+    ? {
+        ownerType: 'workbook-cell',
+        ownerId: [
+          String(queueMeta.sheetDocumentId || ''),
+          String(queueMeta.activeSheetId || ''),
+          String(queueMeta.sourceCellId || '').toUpperCase(),
+        ].join(':'),
+      }
+    : {
+        ownerType: 'workbook-attachment',
+        ownerId: createHash('sha256')
+          .update(
+            `${String(fileName || '')}\n${String(mimeType || '')}\n${String(base64Data || '')}`,
+          )
+          .digest('hex'),
+      };
 
   const binaryArtifact = await createBinaryArtifact({
     base64Data,
@@ -298,6 +332,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data) {
         type: 'files.extract_content',
         payload: {
           binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+          queueMeta,
         },
         dedupeKey: `files.extract_content:${dedupeHash}`,
         maxAttempts: 3,
@@ -349,12 +384,13 @@ async function extractContentFromBase64(fileName, mimeType, base64Data) {
 }
 
 registerMethods({
-    async 'files.extractContent'(fileName, mimeType, base64Data) {
+    async 'files.extractContent'(fileName, mimeType, base64Data, options) {
       check(fileName, String);
       check(mimeType, String);
       check(base64Data, String);
+      check(options, extractOptionsMatch);
       try {
-        return await extractContentFromBase64(fileName, mimeType, base64Data);
+        return await extractContentFromBase64(fileName, mimeType, base64Data, options);
       } catch (error) {
         console.log('[files] extract.rpc_error', {
           fileName: String(fileName || ''),
@@ -364,8 +400,9 @@ registerMethods({
         throw error;
       }
     },
-    async 'files.extractContentFromPath'(filePathOrUrl) {
+    async 'files.extractContentFromPath'(filePathOrUrl, options) {
       check(filePathOrUrl, String);
+      check(options, extractOptionsMatch);
       console.log('[files] extract.path_request', {
         filePathOrUrl: String(filePathOrUrl || ''),
       });
@@ -400,7 +437,7 @@ registerMethods({
 
       const base64Data = Buffer.from(binary).toString('base64');
       try {
-        return await extractContentFromBase64(fileName, mimeType, base64Data);
+        return await extractContentFromBase64(fileName, mimeType, base64Data, options);
       } catch (error) {
         console.log('[files] extract.path_error', {
           filePathOrUrl: String(filePathOrUrl || ''),

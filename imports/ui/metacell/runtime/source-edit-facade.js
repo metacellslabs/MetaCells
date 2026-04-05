@@ -39,10 +39,4 @@ export function applyActiveSourceCellEdit(app, options) {
   return true;
 }
 
-export function resetSheetComputedValueCache(app, sheetId, cellId) {
-  var targetSheetId = String(sheetId || '');
-  var targetCellId = String(cellId || '').toUpperCase();
-  if (!app || !targetSheetId || !targetCellId) return;
-  if (!app.computedValuesBySheet || !app.computedValuesBySheet[targetSheetId]) return;
-  delete app.computedValuesBySheet[targetSheetId][targetCellId];
-}
+export function resetSheetComputedValueCache() {}

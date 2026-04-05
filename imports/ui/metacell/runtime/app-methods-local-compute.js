@@ -10,16 +10,23 @@ import {
   recomputeFromRawEdit,
   shouldForceServerRecomputeForRawEdit,
 } from './recompute-from-edit-facade.js';
+import {
+  buildSelectiveTargetCellIds,
+  collectTargetCellIdsFromSourceKeys,
+  requestRecompute,
+} from './command-recompute-facade.js';
+import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 
 export function installLocalComputeMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
 
   function invalidatePendingComputeResponses(app) {
     if (!app) return;
-    app.computeRequestToken = (Number(app.computeRequestToken) || 0) + 1;
+    var requestCache = getRequestRuntimeCache(app);
+    requestCache.computeToken = (Number(requestCache.computeToken) || 0) + 1;
     if (app.isManualAIUpdating) {
       app.isManualAIUpdating = false;
-      app.manualUpdateRequestToken = 0;
+      requestCache.manualUpdateToken = 0;
       app.syncAIModeUI();
     }
   }
@@ -71,12 +78,14 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     if (!parsed) return;
     try {
       var runtimeMeta = {};
-      var value = app.formulaEngine.evaluateCell(
-        parsed.sheetId,
-        parsed.cellId,
-        {},
-        { forceRefreshAI: false, runtimeMeta: runtimeMeta },
-      );
+      var value = app.runWithAISuppressed(function () {
+        return app.formulaEngine.evaluateCell(
+          parsed.sheetId,
+          parsed.cellId,
+          {},
+          { forceRefreshAI: false, runtimeMeta: runtimeMeta },
+        );
+      });
       var nextValue = String(value == null ? '' : value);
       if (Object.prototype.hasOwnProperty.call(runtimeMeta, 'spillMatrix')) {
         app.storage.clearGeneratedCellsBySource(parsed.sheetId, parsed.cellId);
@@ -233,6 +242,37 @@ export function installLocalComputeMethods(SpreadsheetApp) {
       return true;
     };
 
+  SpreadsheetApp.prototype.recomputeVisibleSheetFromCache =
+    function recomputeVisibleSheetFromCache() {
+      if (this.isReportActive()) return false;
+      var mountedInputs =
+        typeof this.getMountedInputs === 'function'
+          ? this.getMountedInputs()
+          : this.inputs || [];
+      var sheetId =
+        typeof this.getVisibleSheetId === 'function'
+          ? this.getVisibleSheetId()
+          : this.activeSheetId;
+      var recomputed = false;
+
+      for (var i = 0; i < mountedInputs.length; i++) {
+        var input = mountedInputs[i];
+        if (!input || !input.id) continue;
+        var raw = String(this.getRawCellValue(input.id) || '');
+        if (!this.isFormulaLikeRawValue(raw)) continue;
+        applyLocalSyncTarget(
+          this,
+          String(sheetId || '') + ':' + String(input.id || '').toUpperCase(),
+        );
+        recomputed = true;
+      }
+
+      if (recomputed && typeof this.renderCurrentSheetFromStorage === 'function') {
+        this.renderCurrentSheetFromStorage();
+      }
+      return recomputed;
+    };
+
   SpreadsheetApp.prototype.recomputeLocalSyncTargetsBatched =
     function recomputeLocalSyncTargetsBatched(sourceKeys, options) {
       var app = this;
@@ -351,10 +391,36 @@ export function installLocalComputeMethods(SpreadsheetApp) {
             raw,
           )
         ) {
-          self.computeAll({
-            trace: trace,
-            bypassPendingEdit: true,
-            skipExpectedRevision: true,
+          var targetCellIds = buildSelectiveTargetCellIds(
+            self,
+            [normalizedCellId],
+            { sheetId: self.activeSheetId },
+          );
+          var localTargetCellIds = collectTargetCellIdsFromSourceKeys(
+            self,
+            localTargets,
+            { sheetId: self.activeSheetId },
+          );
+          var serverTargetCellIds = collectTargetCellIdsFromSourceKeys(
+            self,
+            serverTargets,
+            { sheetId: self.activeSheetId },
+          );
+          var mergedTargetCellIds = targetCellIds
+            .concat(localTargetCellIds)
+            .concat(serverTargetCellIds)
+            .filter(function (cellId, index, list) {
+              return list.indexOf(cellId) === index;
+            });
+          requestRecompute(self, {
+            reason: 'edit-commit',
+            localMutation: true,
+            computeOptions: {
+              trace: trace,
+              bypassPendingEdit: true,
+              skipExpectedRevision: true,
+              targetCellIds: mergedTargetCellIds,
+            },
           });
           return;
         }
