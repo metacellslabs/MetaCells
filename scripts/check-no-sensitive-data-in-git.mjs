@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { printViolationsAndExit, rootDir } from './guard-utils.mjs';
+import { describeViolation, printViolationsAndExit, rootDir } from './guard-utils.mjs';
 
 const ignoredPathPrefixes = [
   '.git/',
@@ -128,7 +128,11 @@ for (const relativePath of trackedFiles) {
   for (const pattern of suspiciousFilePatterns) {
     if (!pattern.test(normalizedPath)) continue;
     violations.push(
-      `${normalizedPath}: suspicious tracked filename (${pattern})`,
+      describeViolation(
+        absolutePath,
+        1,
+        `suspicious tracked filename (${pattern})`,
+      ),
     );
     break;
   }
@@ -148,7 +152,11 @@ for (const relativePath of trackedFiles) {
       rule.regex.lastIndex = 0;
       if (!rule.regex.test(line)) continue;
       violations.push(
-        `${normalizedPath}:${index + 1}: [${rule.severity}] ${rule.reason}: ${clip(line)}`,
+        describeViolation(
+          absolutePath,
+          index + 1,
+          `[${rule.severity}] ${rule.reason}: ${clip(line)}`,
+        ),
       );
     }
   }

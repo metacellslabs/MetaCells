@@ -33,9 +33,7 @@ export function applyDocumentCellSource(app, options) {
     app.applyRawCellUpdate(sheetId, cellId, rawValue, meta);
   });
 
-  if (clearComputed && app.computedValuesBySheet && app.computedValuesBySheet[sheetId]) {
-    delete app.computedValuesBySheet[sheetId][cellId];
-  }
+  void clearComputed;
 
   if (renderMode === 'sheet') {
     if (typeof app.renderCurrentSheetFromStorage === 'function') {

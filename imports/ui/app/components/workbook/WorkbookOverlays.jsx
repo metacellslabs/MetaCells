@@ -4,9 +4,16 @@ import {
   subscribeWorkbookEvents,
   subscribeWorkbookSocketStatus,
 } from '../../../../../lib/transport/ws-client.js';
-import { buildFormulaBarRawValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
+import {
+  buildFormulaBarRawValue,
+  getFormulaBarDisplayValue,
+} from '../../../metacell/runtime/formula-bar-display-runtime.js';
 
 export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
+  const toolbarUi =
+    workbookUiState && workbookUiState.toolbarUi ? workbookUiState.toolbarUi : null;
+  const formulaBarUi =
+    toolbarUi && toolbarUi.formulaBarUi ? toolbarUi.formulaBarUi : null;
   const overlayUi =
     workbookUiState && workbookUiState.editorOverlayUi
       ? workbookUiState.editorOverlayUi
@@ -48,6 +55,27 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
         }
       : undefined;
   const overlayCellId = overlayUi ? String(overlayUi.cellId || '') : '';
+  const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
+  const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
+  const channelDisabled = !!(formulaBarUi && formulaBarUi.channelDisabled);
+  const channelMode = formulaBarUi ? String(formulaBarUi.channelMode || 'incoming') : 'incoming';
+  const currentChannelLabel = formulaBarUi ? String(formulaBarUi.channelLabel || '') : '';
+  const rawChannelOptions =
+    formulaBarUi && Array.isArray(formulaBarUi.channelOptions)
+      ? formulaBarUi.channelOptions
+      : [];
+  const channelOptions = rawChannelOptions.some(
+    (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
+  )
+    ? rawChannelOptions
+    : currentChannelLabel
+      ? rawChannelOptions.concat([{ id: '', label: currentChannelLabel }])
+      : rawChannelOptions;
+  const selectedChannel =
+    channelOptions.find(
+      (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
+    ) || null;
+  const selectedChannelId = selectedChannel ? String(selectedChannel.id || '') : '';
 
   useEffect(() => {
     const input = inputRef.current;
@@ -69,22 +97,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     setBaselineValue(normalized);
     setDraftValue(normalized);
     setSaveReady(false);
-  }, [overlayUi && overlayUi.visible, overlayCellId]);
-
-  useEffect(() => {
-    const isVisible = !!(overlayUi && overlayUi.visible);
-    if (!isVisible) return undefined;
-    let timerId = null;
-    const syncDraftValue = () => {
-      const input = inputRef.current;
-      const nextValue = input ? String(input.value || '') : '';
-      setDraftValue((prev) => (prev === nextValue ? prev : nextValue));
-      timerId = window.setTimeout(syncDraftValue, 120);
-    };
-    syncDraftValue();
-    return () => {
-      if (timerId) window.clearTimeout(timerId);
-    };
   }, [overlayUi && overlayUi.visible, overlayCellId]);
 
   useEffect(() => {
@@ -166,6 +178,37 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     };
   }, []);
 
+  const handleAIResultModeChange = (event) => {
+    const app = appRef?.current;
+    if (!app || typeof app.applyAIResultMode !== 'function') return;
+    app.applyAIResultMode(String(event.target.value || 'none'));
+  };
+
+  const handleChannelChange = (event) => {
+    const app = appRef?.current;
+    if (!app) return;
+    const nextChannelId = String(event.target.value || '');
+    if (!nextChannelId) {
+      if (typeof app.clearChannelBindingSelection === 'function') {
+        app.clearChannelBindingSelection();
+      }
+      return;
+    }
+    if (typeof app.applyChannelBindingSelection === 'function') {
+      app.applyChannelBindingSelection(nextChannelId, channelMode || 'incoming');
+    }
+  };
+
+  const handleChannelModeChange = (event) => {
+    const app = appRef?.current;
+    if (!app || typeof app.applyChannelBindingSelection !== 'function') return;
+    if (!selectedChannel || !selectedChannel.id) return;
+    app.applyChannelBindingSelection(
+      String(selectedChannel.id || ''),
+      String(event.target.value || 'incoming'),
+    );
+  };
+
   return (
     <div
       className={`cell-editor-overlay${overlayMentionMode ? ' is-mention-mode' : ''}`}
@@ -202,6 +245,44 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           <div className="cell-editor-overlay-head-actions">
             <button
               type="button"
+              className="cell-editor-overlay-fullscreen"
+              title="Open fullscreen editor"
+              aria-label="Open fullscreen editor"
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+              onClick={() => {
+                const app = appRef?.current;
+                if (!app || !overlayCellId || typeof app.openFullscreenCell !== 'function') {
+                  return;
+                }
+                const input =
+                  typeof app.getCellInput === 'function'
+                    ? app.getCellInput(overlayCellId)
+                    : app.inputById && overlayCellId
+                      ? app.inputById[overlayCellId]
+                      : null;
+                if (!input) return;
+                app.openFullscreenCell(input);
+              }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+                <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+              </svg>
+            </button>
+            <button
+              type="button"
               className="app-dialog-button app-dialog-button-primary cell-editor-overlay-save"
               disabled={!saveReady}
               onMouseDown={(event) => {
@@ -234,6 +315,50 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           </div>
         </div>
         <div className="cell-editor-overlay-body">
+          <div className="cell-editor-overlay-controls">
+            <label className="cell-editor-overlay-field">
+              <span className="cell-editor-overlay-field-label">Prompt type</span>
+              <select
+                className="cell-editor-overlay-select"
+                value={aiResultMode}
+                disabled={aiResultModeDisabled}
+                onChange={handleAIResultModeChange}
+              >
+                <option value="none">Plain</option>
+                <option value="value">Value</option>
+                <option value="list">List</option>
+                <option value="table">Table</option>
+              </select>
+            </label>
+            <label className="cell-editor-overlay-field">
+              <span className="cell-editor-overlay-field-label">Channel</span>
+              <select
+                className="cell-editor-overlay-select"
+                value={selectedChannelId}
+                disabled={channelDisabled}
+                onChange={handleChannelChange}
+              >
+                <option value="">None</option>
+                {channelOptions.map((option) => (
+                  <option key={`${option.id || option.label}`} value={String(option.id || '')}>
+                    {String(option.label || '')}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="cell-editor-overlay-field">
+              <span className="cell-editor-overlay-field-label">Mode</span>
+              <select
+                className="cell-editor-overlay-select"
+                value={channelMode}
+                disabled={channelDisabled || !currentChannelLabel}
+                onChange={handleChannelModeChange}
+              >
+                <option value="incoming">Incoming</option>
+                <option value="send">Send</option>
+              </select>
+            </label>
+          </div>
           <textarea
             ref={inputRef}
             id={
@@ -248,10 +373,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               const app = appRef?.current;
               if (!app) return;
               const input = event.currentTarget;
-              const sourceInput =
-                typeof app.getActiveCellInput === 'function'
-                  ? app.getActiveCellInput()
-                  : app.activeInput;
               if (
                 app.mentionAutocompleteState &&
                 app.handleMentionAutocompleteKeydown &&
@@ -259,31 +380,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               ) {
                 event.preventDefault();
                 event.stopPropagation();
-                return;
-              }
-              if (
-                sourceInput &&
-                app.isEditingCell &&
-                app.isEditingCell(sourceInput) &&
-                (event.key === 'ArrowUp' ||
-                  event.key === 'ArrowDown' ||
-                  event.key === 'ArrowLeft' ||
-                  event.key === 'ArrowRight') &&
-                app.handleCellMentionNavigation
-              ) {
-                const mentionResult = app.handleCellMentionNavigation(
-                  sourceInput,
-                  event.key,
-                  {
-                    jump: !!(event.metaKey || event.ctrlKey),
-                    extendRange: !!event.shiftKey,
-                    origin: 'cell',
-                  },
-                );
-                if (mentionResult && mentionResult.status === 'applied') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }
               }
             }}
             onKeyDown={(event) => {
@@ -503,9 +599,6 @@ function summarizeServerEventMessage(message) {
       detail,
       ['job', String(event.jobId || ''), type, label, detail].join('|'),
     );
-  }
-  if (type === 'jobs.manager.updated') {
-    return null;
   }
   if (type.indexOf('channels.') === 0) {
     return buildDebugEntry(
@@ -1284,6 +1377,10 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
 }
 
 export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
+  const toolbarUi =
+    workbookUiState && workbookUiState.toolbarUi ? workbookUiState.toolbarUi : null;
+  const formulaBarUi =
+    toolbarUi && toolbarUi.formulaBarUi ? toolbarUi.formulaBarUi : null;
   const fullscreenUi =
     workbookUiState && workbookUiState.fullscreenUi
       ? workbookUiState.fullscreenUi
@@ -1295,6 +1392,38 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
     : 'value';
   const cellId = fullscreenUi ? String(fullscreenUi.cellId || '') : '';
   const draftValue = fullscreenUi ? String(fullscreenUi.draft || '') : '';
+  const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
+  const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
+  const channelDisabled = !!(formulaBarUi && formulaBarUi.channelDisabled);
+  const channelMode = formulaBarUi ? String(formulaBarUi.channelMode || 'incoming') : 'incoming';
+  const currentChannelLabel = formulaBarUi ? String(formulaBarUi.channelLabel || '') : '';
+  const rawChannelOptions =
+    formulaBarUi && Array.isArray(formulaBarUi.channelOptions)
+      ? formulaBarUi.channelOptions
+      : [];
+  const channelOptions = rawChannelOptions.some(
+    (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
+  )
+    ? rawChannelOptions
+    : currentChannelLabel
+      ? rawChannelOptions.concat([{ id: '', label: currentChannelLabel }])
+      : rawChannelOptions;
+  const selectedChannel =
+    channelOptions.find(
+      (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
+    ) || null;
+  const selectedChannelId = selectedChannel ? String(selectedChannel.id || '') : '';
+
+  const syncFullscreenDraftFromRaw = () => {
+    const app = appRef?.current;
+    if (!app || !cellId || typeof app.setFullscreenDraft !== 'function') return;
+    if (editMode === 'formula' && typeof app.getRawCellValue === 'function') {
+      const nextRaw = String(app.getRawCellValue(cellId) || '');
+      app.setFullscreenDraft(getFormulaBarDisplayValue(app, nextRaw, cellId));
+      return;
+    }
+    app.setFullscreenDraft(draftValue);
+  };
 
   const handleClose = () => {
     if (appRef?.current?.closeFullscreenCell) {
@@ -1338,6 +1467,39 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
     if (appRef?.current?.setFullscreenDraft) {
       appRef.current.setFullscreenDraft(event.target.value);
     }
+  };
+
+  const handleAIResultModeChange = (event) => {
+    const app = appRef?.current;
+    if (!app || typeof app.applyAIResultMode !== 'function') return;
+    app.applyAIResultMode(String(event.target.value || 'none'));
+    requestAnimationFrame(syncFullscreenDraftFromRaw);
+  };
+
+  const handleChannelChange = (event) => {
+    const app = appRef?.current;
+    if (!app) return;
+    const nextChannelId = String(event.target.value || '');
+    if (!nextChannelId) {
+      if (typeof app.clearChannelBindingSelection === 'function') {
+        app.clearChannelBindingSelection();
+      }
+      requestAnimationFrame(syncFullscreenDraftFromRaw);
+      return;
+    }
+    if (typeof app.applyChannelBindingSelection === 'function') {
+      app.applyChannelBindingSelection(nextChannelId, channelMode || 'incoming');
+    }
+    requestAnimationFrame(syncFullscreenDraftFromRaw);
+  };
+
+  const handleChannelModeChange = (event) => {
+    const app = appRef?.current;
+    if (!app || typeof app.applyChannelBindingSelection !== 'function') return;
+    const nextMode = String(event.target.value || 'incoming');
+    if (!selectedChannel || !selectedChannel.id) return;
+    app.applyChannelBindingSelection(String(selectedChannel.id || ''), nextMode);
+    requestAnimationFrame(syncFullscreenDraftFromRaw);
   };
 
   return (
@@ -1396,6 +1558,53 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
                   <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
                 </svg>
               </button>
+            </div>
+            <div className="fullscreen-inline-controls">
+              <label className="fullscreen-inline-field">
+                <span className="fullscreen-inline-label">Prompt type</span>
+                <select
+                  className="fullscreen-inline-select"
+                  value={aiResultMode}
+                  disabled={aiResultModeDisabled}
+                  onChange={handleAIResultModeChange}
+                >
+                  <option value="none">Plain</option>
+                  <option value="value">Value</option>
+                  <option value="list">List</option>
+                  <option value="table">Table</option>
+                </select>
+              </label>
+              <label className="fullscreen-inline-field">
+                <span className="fullscreen-inline-label">Channel</span>
+                <select
+                  className="fullscreen-inline-select"
+                  value={selectedChannelId}
+                  disabled={channelDisabled}
+                  onChange={handleChannelChange}
+                >
+                  <option value="">None</option>
+                  {channelOptions.map((option) => (
+                    <option
+                      key={`${option.id || option.label}`}
+                      value={String(option.id || '')}
+                    >
+                      {String(option.label || '')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="fullscreen-inline-field">
+                <span className="fullscreen-inline-label">Mode</span>
+                <select
+                  className="fullscreen-inline-select"
+                  value={channelMode}
+                  disabled={channelDisabled || !currentChannelLabel}
+                  onChange={handleChannelModeChange}
+                >
+                  <option value="incoming">Incoming</option>
+                  <option value="send">Send</option>
+                </select>
+              </label>
             </div>
             <button type="button" className="fullscreen-md-button" data-cmd="heading" title="Heading" onClick={() => handleMarkdownCommand('heading')}>H</button>
             <button type="button" className="fullscreen-md-button" data-cmd="bold" title="Bold" onClick={() => handleMarkdownCommand('bold')}>B</button>
@@ -1473,6 +1682,65 @@ export function WorkbookMentionAutocomplete({ workbookUiState, appRef }) {
             }}
           >
             {item.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function WorkbookFormulaAutocomplete({ workbookUiState, appRef }) {
+  const ui =
+    workbookUiState && workbookUiState.formulaAutocompleteUi
+      ? workbookUiState.formulaAutocompleteUi
+      : null;
+  const mentionUi =
+    workbookUiState && workbookUiState.mentionAutocompleteUi
+      ? workbookUiState.mentionAutocompleteUi
+      : null;
+  if (mentionUi && mentionUi.visible && ui && ui.visible) return null;
+  const style = ui
+    ? {
+        display: ui.visible ? 'block' : 'none',
+        left: `${Number(ui.left || 0)}px`,
+        top: `${Number(ui.top || 0)}px`,
+        minWidth: `${Number(ui.minWidth || 0)}px`,
+      }
+    : { display: 'none' };
+  const items = ui && Array.isArray(ui.items) ? ui.items : [];
+
+  return (
+    <div
+      className={`formula-autocomplete${
+        ui && ui.sourceKind === 'formula-bar' ? ' is-formula-bar' : ''
+      }`}
+      style={style}
+    >
+      <div className="formula-autocomplete-list">
+        {items.map((item, index) => (
+          <button
+            key={`${item.name || item.signature || 'formula'}:${index}`}
+            type="button"
+            className={`formula-autocomplete-item${
+              ui && ui.activeIndex === index ? ' active' : ''
+            }`}
+            data-index={String(index)}
+            onMouseDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!appRef || !appRef.current) return;
+              appRef.current.applyFormulaAutocompleteSelection(index);
+            }}
+          >
+            <span className="formula-autocomplete-item-name">
+              {item.name}
+            </span>
+            <span className="formula-autocomplete-item-signature">
+              {item.signatureSuffix || item.signature}
+            </span>
+            <span className="formula-autocomplete-item-summary">
+              {item.summary}
+            </span>
           </button>
         ))}
       </div>

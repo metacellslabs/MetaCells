@@ -18,6 +18,10 @@ import {
   resolveSelectionSourceCellIds,
 } from './selection-source-runtime.js';
 import { getSelectionRangeState } from './selection-range-facade.js';
+import {
+  buildSelectiveTargetCellIds,
+  requestRecompute,
+} from './command-recompute-facade.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 
 export {
@@ -256,7 +260,16 @@ export function applyPastedText(app, text) {
   }
 
   app.aiService.notifyActiveCellChanged();
-  app.computeAll();
+  requestRecompute(app, {
+    reason: 'paste',
+    localMutation: true,
+    computeOptions: {
+      targetCellIds: buildSelectiveTargetCellIds(
+        app,
+        Object.keys(changed || {}),
+      ),
+    },
+  });
 }
 
 export function clearSelectedCells(app) {
@@ -302,5 +315,11 @@ export function clearSelectedCells(app) {
 
   app.aiService.notifyActiveCellChanged();
   app.renderCurrentSheetFromStorage();
-  app.computeAll();
+  requestRecompute(app, {
+    reason: 'clear',
+    localMutation: true,
+    computeOptions: {
+      targetCellIds: buildSelectiveTargetCellIds(app, sourceIds),
+    },
+  });
 }

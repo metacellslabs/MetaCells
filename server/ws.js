@@ -71,6 +71,7 @@ export function setupWorkbookWebSocketServer(server) {
 
   wss.on('connection', (socket) => {
     socket.__metacellsSubscriptions = new Set();
+    socket.__metacellsAckByDocument = new Map();
     try {
       socket.send(
         JSON.stringify({
@@ -84,6 +85,18 @@ export function setupWorkbookWebSocketServer(server) {
       if (!payload || typeof payload !== 'object') return;
       const action = String(payload.type || '');
       const sheetDocumentId = String(payload.sheetDocumentId || '');
+      if (action === 'workbook.ack') {
+        if (!sheetDocumentId) return;
+        const sequence = Number(payload.sequence || 0);
+        if (!Number.isFinite(sequence) || sequence <= 0) return;
+        const previous = Number(
+          socket.__metacellsAckByDocument.get(sheetDocumentId) || 0,
+        );
+        if (sequence > previous) {
+          socket.__metacellsAckByDocument.set(sheetDocumentId, sequence);
+        }
+        return;
+      }
       if (!sheetDocumentId) return;
       if (action === 'workbook.subscribe') {
         socket.__metacellsSubscriptions.add(sheetDocumentId);

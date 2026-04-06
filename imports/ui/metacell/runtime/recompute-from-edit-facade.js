@@ -1,3 +1,9 @@
+import {
+  buildSelectiveTargetCellIds,
+  collectTargetCellIdsFromSourceKeys,
+  requestRecompute,
+} from './command-recompute-facade.js';
+
 function readPendingAttachmentMeta(rawValue) {
   var raw = String(rawValue == null ? '' : rawValue);
   if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
@@ -112,12 +118,29 @@ export function recomputeFromRawEdit(app, options) {
 
   if (
     (needsServer ||
-      shouldForceServerRecomputeForRawEdit(app, sheetId, cellId, raw)) &&
-    typeof app.computeAll === 'function'
+      shouldForceServerRecomputeForRawEdit(app, sheetId, cellId, raw))
   ) {
-    app.computeAll({
-      bypassPendingEdit: true,
-      skipExpectedRevision: true,
+    var targetCellIds = buildSelectiveTargetCellIds(app, [cellId], {
+      sheetId: sheetId,
+    });
+    var serverTargetCellIds = collectTargetCellIdsFromSourceKeys(
+      app,
+      serverTargets,
+      { sheetId: sheetId },
+    );
+    for (var st = 0; st < serverTargetCellIds.length; st++) {
+      if (targetCellIds.indexOf(serverTargetCellIds[st]) === -1) {
+        targetCellIds.push(serverTargetCellIds[st]);
+      }
+    }
+    requestRecompute(app, {
+      reason: 'raw-edit',
+      localMutation: true,
+      computeOptions: {
+        bypassPendingEdit: true,
+        skipExpectedRevision: true,
+        targetCellIds: targetCellIds,
+      },
     });
   }
 

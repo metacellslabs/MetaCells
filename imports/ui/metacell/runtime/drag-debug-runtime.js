@@ -492,6 +492,23 @@ function buildClientDebugEntryLine(app, currentSheetId, sheetId, cellId) {
   );
 }
 
+function normalizeDebugCellTargets(app, cellIds, sheetId) {
+  var visibleSheetId = getVisibleSheetId(app);
+  var targetSheetId = String(sheetId || visibleSheetId || '');
+  var normalizedCellIds = Array.isArray(cellIds)
+    ? cellIds
+        .map(function (cellId) {
+          return String(cellId || '').trim().toUpperCase();
+        })
+        .filter(Boolean)
+    : [];
+  return {
+    visibleSheetId: visibleSheetId,
+    targetSheetId: targetSheetId,
+    cellIds: normalizedCellIds,
+  };
+}
+
 function collectSelectedDebugEntries(app) {
   var ids = typeof app.getSelectedCellIds === 'function' ? app.getSelectedCellIds() : [];
   if (!ids.length) return [];
@@ -662,6 +679,28 @@ export function getSelectedRangeDebugText(app) {
       );
     })
     .join('\n');
+}
+
+export function getClientCellDebugSnapshot(app, cellIds, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var target = normalizeDebugCellTargets(app, cellIds, opts.sheetId);
+  return {
+    sheetDocumentId: String((app && app.sheetDocumentId) || ''),
+    activeSheetId: String((app && app.activeSheetId) || ''),
+    visibleSheetId: String(target.visibleSheetId || ''),
+    targetSheetId: String(target.targetSheetId || ''),
+    runtimeRevision: String((app && app.serverWorkbookRevision) || ''),
+    serverPushEnabled: !!(app && app.serverPushEventsEnabled),
+    serverPushState: String((app && app.serverPushConnectionState) || ''),
+    cells: target.cellIds.map(function (cellId) {
+      return buildClientDebugEntryData(
+        app,
+        target.visibleSheetId,
+        target.targetSheetId,
+        cellId,
+      );
+    }),
+  };
 }
 
 async function getSelectedRangeDebugBundleText(app) {

@@ -1,7 +1,7 @@
 import {
+  describeViolation,
   printViolationsAndExit,
   readLines,
-  relativeFile,
   resolveFiles,
 } from './guard-utils.mjs';
 
@@ -16,7 +16,7 @@ for (const file of resolveFiles(scanRoots)) {
     for (const pattern of patterns) {
       pattern.lastIndex = 0;
       if (!pattern.test(line)) continue;
-      violations.push(`${relativeFile(file)}:${index + 1}: ${line.trim()}`);
+      violations.push(describeViolation(file, index + 1, line.trim()));
       break;
     }
   }

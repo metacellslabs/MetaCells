@@ -42,6 +42,10 @@ function normalizeWorkbookEvent(event) {
         ),
         state: String(patch.state || ''),
         error: String(patch.error || ''),
+        sourceVersion: Number(patch.sourceVersion || 0),
+        computedVersion: Number(patch.computedVersion || 0),
+        dependencyVersion: Number(patch.dependencyVersion || 0),
+        dependencySignature: String(patch.dependencySignature || ''),
       };
     });
     if (Object.keys(normalizedSheetPatch).length) {
@@ -53,6 +57,8 @@ function normalizeWorkbookEvent(event) {
     sheetDocumentId,
     activeSheetId: String(source.activeSheetId || ''),
     revision: String(source.revision || ''),
+    documentRevision: String(source.documentRevision || ''),
+    runtimeRevision: String(source.runtimeRevision || ''),
     sequence: Number.isFinite(source.sequence)
       ? Number(source.sequence)
       : nextWorkbookEventSequence(sheetDocumentId),

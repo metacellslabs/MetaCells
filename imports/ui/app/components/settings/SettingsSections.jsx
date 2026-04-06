@@ -567,6 +567,125 @@ export function SettingsChannelsSection(props) {
   );
 }
 
+export function SettingsFormulasSection({
+  installedFormulas,
+  removingInstallationId,
+  onRemoveInstallation,
+}) {
+  const items = Array.isArray(installedFormulas) ? installedFormulas : [];
+  const activeCount = items.filter((item) => item && item.active !== false).length;
+
+  return (
+    <>
+      <div className="home-section-head">
+        <h2>Formulas</h2>
+      </div>
+      <div className="settings-section-copy">
+        <p>
+          Manage formulas installed from Hub into the local runtime. Removing an
+          installation hides it from autocomplete and stops new invocations from resolving.
+        </p>
+      </div>
+
+      <div className="settings-formulas-summary">
+        <div className="settings-formulas-summary-card">
+          <span className="settings-label">Installed</span>
+          <strong>{items.length}</strong>
+        </div>
+        <div className="settings-formulas-summary-card">
+          <span className="settings-label">Active</span>
+          <strong>{activeCount}</strong>
+        </div>
+      </div>
+
+      {!items.length ? (
+        <p className="home-empty-note">No Hub formulas installed yet.</p>
+      ) : (
+        <div className="settings-formulas-grid">
+          {items.map((item) => {
+            const installationId = String(item.installationId || '');
+            const isRemoving = removingInstallationId === installationId;
+            return (
+              <div key={installationId} className="settings-provider-card settings-formula-card">
+                <div className="settings-formula-card-head">
+                  <div className="settings-formula-card-head-main">
+                    <div className="settings-formula-badge">
+                      ={item.name || item.definitionId || 'FORMULA'}
+                    </div>
+                    <div className="settings-provider-title-copy">
+                      <strong className="settings-formula-title">
+                        {item.name || item.definitionId || 'Unnamed formula'}
+                      </strong>
+                      <span className="settings-provider-subtitle">
+                        {item.description || 'Installed Hub formula'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="settings-formula-card-head-side">
+                    <span
+                      className={`settings-status settings-status-${
+                        item.active === false ? 'pending' : 'resolved'
+                      }`}
+                    >
+                      {item.active === false ? 'Inactive' : 'Installed'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="settings-formula-signature-wrap">
+                  <code className="settings-formula-signature">
+                    {item.signature || item.name || item.definitionId || 'FORMULA()'}
+                  </code>
+                </div>
+
+                <div className="settings-formula-meta-row">
+                  <span className="settings-formula-chip">
+                    {Number(item.inputCount || 0)} input{Number(item.inputCount || 0) === 1 ? '' : 's'}
+                  </span>
+                  <span className="settings-formula-chip">
+                    {String(item.outputKind || 'cell')}
+                  </span>
+                  <span className="settings-formula-chip">
+                    owner: {item.ownerId || '—'}
+                  </span>
+                </div>
+
+                <div className="settings-formula-detail-grid">
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Definition ID</span>
+                    <strong>{item.definitionId || '—'}</strong>
+                  </div>
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Installation ID</span>
+                    <strong>{installationId || '—'}</strong>
+                  </div>
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Updated</span>
+                    <strong>
+                      {item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '—'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="settings-actions settings-formula-actions">
+                  <button
+                    type="button"
+                    className="settings-formula-remove-button"
+                    onClick={() => onRemoveInstallation(installationId, item.name)}
+                    disabled={isRemoving}
+                  >
+                    {isRemoving ? 'Removing...' : 'Remove'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function SettingsGeneralSection({
   activeProviderLabel,
   registeredProviders,

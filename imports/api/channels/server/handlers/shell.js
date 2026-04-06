@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,7 +44,7 @@ function formatNestedError(error) {
 }
 
 function logShell(event, payload) {
-  console.log(`[channels.shell] ${event}`, payload);
+  logChannelServerMessage('channels.shell', event, payload);
 }
 
 async function runShellCommand(validated, command) {

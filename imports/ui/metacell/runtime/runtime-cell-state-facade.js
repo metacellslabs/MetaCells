@@ -1,11 +1,3 @@
-function ensureComputedCache(app, sheetId) {
-  if (!app || !sheetId) return null;
-  if (!app.computedValuesBySheet[sheetId]) {
-    app.computedValuesBySheet[sheetId] = {};
-  }
-  return app.computedValuesBySheet[sheetId];
-}
-
 export function applyPendingRuntimeState(app, options) {
   var opts = options && typeof options === 'object' ? options : {};
   if (!app || !app.storage) return false;
@@ -19,8 +11,6 @@ export function applyPendingRuntimeState(app, options) {
     state: String(opts.state || 'pending'),
     error: String(opts.error || ''),
   });
-  var cache = ensureComputedCache(app, sheetId);
-  if (cache) cache[cellId] = placeholder;
   return true;
 }
 
@@ -40,8 +30,6 @@ export function applyResolvedRuntimeState(app, options) {
     state: String(opts.state || 'resolved'),
     error: String(opts.error || ''),
   });
-  var cache = ensureComputedCache(app, sheetId);
-  if (cache) cache[cellId] = value;
   return true;
 }
 
@@ -61,8 +49,6 @@ export function applyErrorRuntimeState(app, options) {
     state: 'error',
     error: String(opts.error || value),
   });
-  var cache = ensureComputedCache(app, sheetId);
-  if (cache) cache[cellId] = value;
   return true;
 }
 

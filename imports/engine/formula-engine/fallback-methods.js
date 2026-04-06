@@ -335,6 +335,13 @@ export const fallbackMethods = {
       queueMeta: {
         formulaKind: 'formula-fallback',
         sourceCellId: String(cellId || '').toUpperCase(),
+        triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
+        triggeredBy:
+          options && options.manualTriggerAI
+            ? 'user'
+            : options && options.forceRefreshAI
+              ? 'refresh'
+              : 'auto',
         promptTemplate: formulaSource,
         dependencies: payload.dependencies,
         forceRefresh: !!opts.forceRefreshAI,

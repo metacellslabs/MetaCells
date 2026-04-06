@@ -4,6 +4,7 @@ export function getAttachmentDisplayLabel(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
   var name = String(meta.name || '').trim();
   if (name) return name;
+  if (String(meta.error || '').trim()) return 'Attachment failed';
   if (meta.converting) return 'Converting file...';
   if (meta.pending) return 'Choose file';
   return 'Attached file';
@@ -11,6 +12,9 @@ export function getAttachmentDisplayLabel(attachment) {
 
 export function getAttachmentStatusLabel(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
+  var error = String(meta.error || '').trim();
+  if (error) return error;
+  if (String(meta.statusText || '').trim()) return String(meta.statusText || '').trim();
   if (meta.converting) return 'Converting file...';
   if (meta.pending) return 'Choose file';
   return '';
@@ -19,6 +23,7 @@ export function getAttachmentStatusLabel(attachment) {
 export function renderAttachmentValue(grid, attachment) {
   var meta = attachment || {};
   var pending = !!meta.pending;
+  var failed = !!String(meta.error || '').trim();
   var label = getAttachmentDisplayLabel(meta);
   var status = getAttachmentStatusLabel(meta);
   var name = grid.escapeHtml(String(label || ''));
@@ -30,11 +35,13 @@ export function renderAttachmentValue(grid, attachment) {
   var generated = meta.generated === true;
   var isImage =
     String(meta.type || '').toLowerCase().indexOf('image/') === 0 && !!previewUrl;
-  if (pending) {
+  if (pending || failed) {
     var escapedStatus = grid.escapeHtml(String(status || 'Choose file'));
     var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
     return (
-      "<div class='attachment-chip pending full' data-full-name='" +
+      "<div class='attachment-chip " +
+      (failed ? 'failed' : 'pending') +
+      " full' data-full-name='" +
       (name || 'Attached file') +
       "'><button type='button' class='attachment-select'>" +
       "<span class='attachment-select-icon' aria-hidden='true'>" +

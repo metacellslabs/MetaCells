@@ -1,0 +1,61 @@
+{
+  "name": "Runtime Virtual Formula Table",
+  "workbook": {
+    "activeTabId": "sheet-1",
+    "tabs": [
+      {
+        "id": "sheet-1",
+        "name": "Sheet 1",
+        "type": "sheet",
+        "cells": [
+          { "address": "C5", "value": "hello" },
+          {
+            "address": "F5",
+            "formula": "=NEWFORMULA(\"langs\",@C5,@C9:D14,\"view a translation in 5 languages. table 5\")"
+          },
+          { "address": "C8", "formula": "# in 5 languages @'Sheet 1'!C5" }
+        ]
+      }
+    ]
+  },
+  "aiMocks": [
+    {
+      "match": { "prompt": "in 5 languages hello" },
+      "response": "| Language | Hello |\n| :--- | :--- |\n| English | Hello |\n| Spanish | Hola |\n| French | Bonjour |\n| German | Hallo |\n| Italian | Ciao |",
+      "delayMs": 25
+    },
+    {
+      "match": { "prompt": "in 5 languages blue birds?" },
+      "response": "| Language | blue birds? |\n| :--- | :--- |\n| English | blue birds? |\n| Spanish | pajaros azules? |\n| French | oiseaux bleus ? |\n| German | blaue vogel? |\n| Italian | uccelli blu? |",
+      "delayMs": 25
+    }
+  ],
+  "tests": [
+    {
+      "name": "rebuilds queued table prompts with runtime formula argument overrides",
+      "steps": [
+        { "waitMs": 250 },
+        { "expect": { "target": "C9", "value": "Language", "state": "resolved" } },
+        { "expect": { "target": "D10", "value": "Hello", "state": "resolved" } },
+        { "set": { "target": "F11", "value": "=langs(\"blue birds?\")" } },
+        { "waitMs": 250 },
+        { "expect": { "target": "F11", "value": "", "state": "resolved" } },
+        { "expect": { "target": "F12", "value": "Language", "state": "resolved" } },
+        { "expect": { "target": "G12", "value": "blue birds?", "state": "resolved" } },
+        { "expect": { "target": "G13", "value": "blue birds?", "state": "resolved" } },
+        { "expect": { "target": "G14", "value": "pajaros azules?", "state": "resolved" } }
+      ]
+    },
+    {
+      "name": "uses the invocation argument instead of the persisted internal spill values",
+      "steps": [
+        { "set": { "target": "F10", "value": "have a good day" } },
+        { "set": { "target": "F11", "value": "=langs(@F10)" } },
+        { "waitMs": 250 },
+        { "expect": { "target": "G12", "value": "Phrase", "state": "resolved" } },
+        { "expect": { "target": "F13", "value": "English", "state": "resolved" } },
+        { "expect": { "target": "G13", "value": "Have a good day", "state": "resolved" } }
+      ]
+    }
+  ]
+}

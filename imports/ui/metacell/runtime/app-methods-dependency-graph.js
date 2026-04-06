@@ -1,3 +1,37 @@
+function readDependencySignatureForScan(app, sheetId, cellId) {
+  if (!app || !app.storage || typeof app.storage.getCellVersionInfo !== 'function') {
+    return null;
+  }
+  try {
+    var versionInfo = app.storage.getCellVersionInfo(sheetId, cellId) || null;
+    var raw = String(
+      versionInfo && versionInfo.dependencySignature
+        ? versionInfo.dependencySignature
+        : '',
+    ).trim();
+    if (!raw) return null;
+    var parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function dependencySignatureMentionsCell(signature, targetSheetId, targetCellId) {
+  var source = signature && typeof signature === 'object' ? signature : null;
+  var cells = Array.isArray(source && source.cells) ? source.cells : [];
+  for (var i = 0; i < cells.length; i++) {
+    var item = cells[i] && typeof cells[i] === 'object' ? cells[i] : null;
+    if (!item) continue;
+    if (String(item.sheetId || '') !== String(targetSheetId || '')) continue;
+    if (String(item.cellId || '').toUpperCase() !== String(targetCellId || '').toUpperCase()) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function installDependencyGraphMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
 
@@ -183,6 +217,18 @@ export function installDependencyGraphMethods(SpreadsheetApp) {
         if (String(dependency.cellId || '').toUpperCase() !== targetCellId) continue;
         matches = true;
         break;
+      }
+      if (!matches) {
+        var dependencySignature = readDependencySignatureForScan(
+          this,
+          sourceSheetId,
+          sourceCellId,
+        );
+        matches = dependencySignatureMentionsCell(
+          dependencySignature,
+          targetSheetId,
+          targetCellId,
+        );
       }
       if (!matches) {
         var body =

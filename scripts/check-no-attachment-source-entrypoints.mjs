@@ -1,8 +1,8 @@
 import path from 'node:path';
 import {
+  describeViolation,
   printViolationsAndExit,
   readLines,
-  relativeFile,
   resolveFiles,
   rootDir,
 } from './guard-utils.mjs';
@@ -34,7 +34,7 @@ for (const file of resolveFiles(scanRoots)) {
       line.includes("return '__ATTACHMENT__:'") ||
       line.includes('return `__ATTACHMENT__:');
     if (!writesAttachmentSource) continue;
-    violations.push(`${relativeFile(file)}:${index + 1}: ${line.trim()}`);
+    violations.push(describeViolation(file, index + 1, line.trim()));
   }
 }
 

@@ -199,6 +199,8 @@ export class GridManager {
     var output = getDirectGridCellChild(input.parentElement, 'cell-output');
     var statusNode = getDirectGridCellChild(input.parentElement, 'cell-status');
     var opts = options || {};
+    var normalizedValue = value == null ? '' : String(value);
+    var formulaBadgeMatch = /^__FORMULA_BADGE__:(.+)$/.exec(normalizedValue);
     var aiSkeletonVariant = String(opts.aiSkeletonVariant || 'default');
     var scheduleNode = getDirectGridCellChild(
       input.parentElement,
@@ -242,9 +244,13 @@ export class GridManager {
             '</span>';
         }
       } else {
-        output.innerHTML = opts.literal
-          ? this.escapeHtml(value == null ? '' : value).replace(/\r\n?/g, '<br>')
-          : this.renderMarkdown(value);
+        output.innerHTML = formulaBadgeMatch
+          ? "<span class='cell-formula-badge'>FX:" +
+            this.escapeHtml(String(formulaBadgeMatch[1] || '').trim()) +
+            '</span>'
+          : opts.literal
+            ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
+            : this.renderMarkdown(value);
       }
     }
     input.style.fontSize = opts.fontSize ? String(opts.fontSize) + 'px' : '';

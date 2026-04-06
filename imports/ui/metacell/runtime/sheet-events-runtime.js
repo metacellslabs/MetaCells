@@ -5,6 +5,7 @@ import {
 } from '../../../../lib/transport/ws-client.js';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { renderChangedCellIds } from './compute-runtime.js';
+import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 
 function getStoredCellSource(app, sheetId, cellId) {
   if (
@@ -117,8 +118,9 @@ function applyWorkbookEventCellPatch(app, event, visibleSheetId, changedCellIds)
 }
 
 function hasMatchingRefreshRequest(app, visibleSheetId, changedCellIds, forceRefreshAI) {
-  if (!app || !app.refreshVisibleSheetRequest) return false;
-  const request = app.refreshVisibleSheetRequest;
+  if (!app) return false;
+  const request = getRequestRuntimeCache(app).refreshVisibleSheetRequest;
+  if (!request) return false;
   const signature = JSON.stringify({
     sheetId: String(visibleSheetId || ''),
     forceRefreshAI: forceRefreshAI === true,
@@ -137,6 +139,7 @@ export function attachSheetEventSubscription(app) {
   let refreshRevisionCheckToken = 0;
   let lastSeenRevision = String(app.serverWorkbookRevision || '');
   let lastSeenSequence = 0;
+  let lastSocketConnected = false;
   const clearRefreshTimer = () => {
     if (refreshTimer && typeof window !== 'undefined') {
       window.clearTimeout(refreshTimer);
@@ -148,6 +151,7 @@ export function attachSheetEventSubscription(app) {
     const opts = options && typeof options === 'object' ? options : {};
     const forceRefreshAI = opts.forceRefreshAI === true;
     const forceFetchIfRevisionSeen = opts.forceFetchIfRevisionSeen === true;
+    const preferFullSnapshot = opts.preferFullSnapshot === true;
     if (
       !app ||
       typeof app.computeAll !== 'function' ||
@@ -161,6 +165,7 @@ export function attachSheetEventSubscription(app) {
         ? String(app.getVisibleSheetId() || '')
         : String(app.activeSheetId || '');
     if (
+      !forceFetchIfRevisionSeen &&
       hasMatchingRefreshRequest(
         app,
         currentVisibleSheetId,
@@ -174,8 +179,18 @@ export function attachSheetEventSubscription(app) {
     refreshTimer = window.setTimeout(() => {
       refreshTimer = null;
       if (app.hasPendingLocalEdit && app.hasPendingLocalEdit()) return;
-      const knownRevision = String(app.serverWorkbookRevision || lastSeenRevision || '');
+      const knownRevision = String(
+        opts.knownRevisionOverride || app.serverWorkbookRevision || lastSeenRevision || '',
+      );
       const hintedRevision = String(eventRevision || '');
+      const reloadSnapshot = function () {
+        return app.refreshVisibleSheetFromServer({
+          bypassPendingEdit: true,
+          fullSnapshot: true,
+          forceRefreshAI: forceRefreshAI,
+          targetCellIds: changedCellIds,
+        });
+      };
       if (hintedRevision && hintedRevision === knownRevision && !forceFetchIfRevisionSeen) {
         lastSeenRevision = hintedRevision;
         return;
@@ -188,28 +203,19 @@ export function attachSheetEventSubscription(app) {
             result && result.runtimeRevision ? result.runtimeRevision : '',
           );
           if (!nextRevision) {
-            app.refreshVisibleSheetFromServer({
-              bypassPendingEdit: true,
-              forceRefreshAI: forceRefreshAI,
-              targetCellIds: changedCellIds,
-            });
+            reloadSnapshot();
             return;
           }
           lastSeenRevision = nextRevision;
           if (nextRevision === knownRevision) {
             return;
           }
-          if (nextRevision === hintedRevision) {
-            if (nextRevision !== knownRevision) {
-              app.serverWorkbookRevision = nextRevision;
-            }
-            if (forceFetchIfRevisionSeen) {
-              app.refreshVisibleSheetFromServer({
-                bypassPendingEdit: true,
-                forceRefreshAI: forceRefreshAI,
-                targetCellIds: changedCellIds,
-              });
-            }
+          if (
+            nextRevision !== knownRevision ||
+            forceFetchIfRevisionSeen ||
+            preferFullSnapshot
+          ) {
+            reloadSnapshot();
             return;
           }
           app.refreshVisibleSheetFromServer({
@@ -220,6 +226,10 @@ export function attachSheetEventSubscription(app) {
         })
         .catch(() => {
           if (revisionCheckToken !== refreshRevisionCheckToken) return;
+          if (preferFullSnapshot) {
+            reloadSnapshot();
+            return;
+          }
           app.refreshVisibleSheetFromServer({
             bypassPendingEdit: true,
             forceRefreshAI: forceRefreshAI,
@@ -231,9 +241,19 @@ export function attachSheetEventSubscription(app) {
 
   const unsubscribeStatus = subscribeWorkbookSocketStatus((status) => {
     const nextConnected = !!(status && status.connected);
+    const didReconnect = nextConnected && !lastSocketConnected;
+    lastSocketConnected = nextConnected;
     app.serverPushEventsEnabled = nextConnected;
     app.serverPushConnectionState = status && status.state ? String(status.state) : 'disconnected';
     if (typeof app.publishUiState === 'function') app.publishUiState();
+    if (didReconnect) {
+      scheduleRefresh('', [], {
+        forceRefreshAI: false,
+        forceFetchIfRevisionSeen: true,
+        preferFullSnapshot: true,
+        knownRevisionOverride: String(app.serverWorkbookRevision || lastSeenRevision || ''),
+      });
+    }
   });
   const unsubscribeEvents = subscribeWorkbookEvents((message) => {
     if (!message || message.type !== 'workbook.event') return;
@@ -242,6 +262,11 @@ export function attachSheetEventSubscription(app) {
     }
     const event = message.event && typeof message.event === 'object' ? message.event : {};
     const eventType = String(event.type || '');
+    if (eventType === 'workbook.recompute.started') {
+      app.bulkRecomputeActive = true;
+      if (typeof app.publishUiState === 'function') app.publishUiState();
+      return;
+    }
     const eventRevision = String(
       event.runtimeRevision ||
         (eventType === 'workbook.runtime.updated' ? event.revision || '' : ''),
@@ -256,6 +281,9 @@ export function attachSheetEventSubscription(app) {
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')
         : String(app.activeSheetId || '');
+    const previousKnownRevision = String(
+      app.serverWorkbookRevision || lastSeenRevision || '',
+    );
     if (Number.isFinite(eventSequence) && eventSequence > 0) {
       if (eventSequence <= lastSeenSequence) return;
       lastSeenSequence = eventSequence;
@@ -284,6 +312,20 @@ export function attachSheetEventSubscription(app) {
     if (eventRevision) {
       lastSeenRevision = eventRevision;
     }
+    if (
+      eventType === 'workbook.recompute.completed' ||
+      eventType === 'workbook.recompute.failed'
+    ) {
+      app.bulkRecomputeActive = false;
+      if (typeof app.publishUiState === 'function') app.publishUiState();
+      scheduleRefresh(eventRevision, changedCellIds, {
+        forceRefreshAI: false,
+        forceFetchIfRevisionSeen: true,
+        preferFullSnapshot: true,
+        knownRevisionOverride: previousKnownRevision,
+      });
+      return;
+    }
     if (appliedPatch && eventRevision) {
       app.serverWorkbookRevision = eventRevision;
     }
@@ -297,12 +339,13 @@ export function attachSheetEventSubscription(app) {
     }
     if (
       eventType === 'workbook.runtime.updated' ||
-      eventType === 'workbook.document.updated' ||
       eventType === 'workbook.ai.completed' ||
       eventType === 'workbook.ai.failed'
     ) {
+      if (app.bulkRecomputeActive) {
+        return;
+      }
       if (
-        eventType !== 'workbook.document.updated' &&
         eventSheetId &&
         visibleSheetId &&
         eventSheetId !== visibleSheetId
@@ -311,7 +354,8 @@ export function attachSheetEventSubscription(app) {
       }
       if (
         appliedPatch &&
-        eventType === 'workbook.runtime.updated'
+        eventType === 'workbook.runtime.updated' &&
+        (!eventRevision || eventRevision === previousKnownRevision)
       ) {
         return;
       }
@@ -322,6 +366,10 @@ export function attachSheetEventSubscription(app) {
           eventType === 'workbook.ai.failed'
             ? true
             : !appliedPatch,
+        preferFullSnapshot:
+          !!eventRevision &&
+          eventRevision !== previousKnownRevision,
+        knownRevisionOverride: previousKnownRevision,
       });
     }
   });

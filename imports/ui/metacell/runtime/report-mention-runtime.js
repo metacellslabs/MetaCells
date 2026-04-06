@@ -1,3 +1,7 @@
+
+import { readLinkedReportInputValue } from './report-input-facade.js';
+import { resolveCellAttachment } from './attachment-cell-facade.js';
+
 export function parseReportControlToken(app, token, prefix) {
   var source = String(token == null ? '' : token);
   var body =
@@ -95,9 +99,8 @@ export function resolveReportMention(app, token) {
 }
 
 function resolveAttachmentMention(app, sheetId, cellId, value) {
-  if (!app || !app.parseAttachmentSource || !app.storage) return null;
-  var raw = app.storage.getCellValue(sheetId, cellId);
-  var attachment = app.parseAttachmentSource(raw);
+  if (!app || !app.storage) return null;
+  var attachment = resolveCellAttachment(app, sheetId, cellId);
   if (!attachment) return null;
   return {
     type: 'attachment',
@@ -388,4 +391,3 @@ export function parseListItemsFromMentionValue(app, value) {
 export function readLinkedInputValue(app, sheetId, cellId) {
   return readLinkedReportInputValue(app, sheetId, cellId);
 }
-import { readLinkedReportInputValue } from './report-input-facade.js';

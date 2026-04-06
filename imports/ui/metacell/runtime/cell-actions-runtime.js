@@ -393,9 +393,6 @@ function removeCellAttachment(app, context) {
   if (typeof app.applyRawCellUpdate === 'function') {
     app.applyRawCellUpdate(sheetId, cellId, '');
   }
-  if (app.computedValuesBySheet && app.computedValuesBySheet[sheetId]) {
-    delete app.computedValuesBySheet[sheetId][cellId];
-  }
 
   if (typeof app.renderCurrentSheetFromStorage === 'function') {
     app.renderCurrentSheetFromStorage();

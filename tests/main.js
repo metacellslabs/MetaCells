@@ -2,6 +2,8 @@ import { invokeRpc, isClient, isServer, tick } from './runtime-test-helpers.js';
 import assert from 'assert';
 import { registerWorkbookSpecTests } from './workbook-spec-framework.js';
 
+const HUB_TEST_AUTH_TOKEN = ['hub', 'token'].join('-');
+
 describe('metacells', function () {
   it('package.json has correct name', async function () {
     const { name } = await import('../package.json');
@@ -189,6 +191,2748 @@ describe('metacells', function () {
       assert.strictEqual(isClient, false);
     });
 
+    it('normalizes a virtual formula package with portable dependencies', async function () {
+      const { normalizeVirtualFormulaPackage } = await import(
+        '../imports/api/virtual-formulas/index.js'
+      );
+
+      const normalized = normalizeVirtualFormulaPackage({
+        manifest: {
+          title: 'Support Triage',
+          tags: ['support', 'triage'],
+        },
+        definition: {
+          inputs: [{ name: 'prompt', type: 'string' }],
+          outputs: [{ name: 'table', type: 'table' }],
+          sourceRoles: [
+            {
+              id: 'customer_messages',
+              label: 'Customer messages',
+              capabilities: [{ name: 'message.text' }],
+            },
+          ],
+          resourceRoles: [
+            {
+              id: 'tone_rules',
+              kind: 'file',
+              bindingMode: 'user-provided',
+              acceptedMimeTypes: ['text/markdown'],
+            },
+          ],
+          bundledResources: [
+            {
+              name: 'prompt-template.md',
+              mimeType: 'text/markdown',
+              content: '# Prompt',
+            },
+          ],
+          configurableCells: [
+            {
+              configKey: 'triage_prompt',
+              sheetId: 'sheet-1',
+              cellId: 'C8',
+            },
+          ],
+          executionSteps: [{ kind: 'await-ai', label: 'Ask AI' }],
+        },
+      });
+
+      assert.strictEqual(normalized.manifest.format, 'metacells-virtual-formula-package');
+      assert.strictEqual(normalized.definition.name, 'Support Triage');
+      assert.strictEqual(normalized.definition.sourceRoles[0].id, 'customer_messages');
+      assert.strictEqual(normalized.definition.resourceRoles[0].bindingMode, 'user-provided');
+      assert.strictEqual(normalized.definition.bundledResources[0].name, 'prompt-template.md');
+      assert.strictEqual(normalized.definition.configurableCells[0].cellId, 'C8');
+      assert.strictEqual(normalized.definition.executionGraph.nodes[0].kind, 'await-ai');
+    });
+
+    it('stores virtual formula runs, watchers, and commit status', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaWatchers,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaWatchers.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Langs' },
+          definition: {
+            name: 'Langs',
+            inputs: [{ name: 'text', type: 'string' }],
+            outputs: [{ name: 'table', type: 'table' }],
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-1',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+      });
+      const commitResult = await invokeRpc(
+        'virtualFormulas.commitRun',
+        run._id,
+        'Waiting for AI response',
+      );
+      const watcher = await invokeRpc('virtualFormulas.upsertWatcher', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-1',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        channelLabels: ['support'],
+        inputRefs: ['sheet-1:F10'],
+      });
+
+      assert.strictEqual(run.status, 'queued');
+      assert.strictEqual(commitResult.run.statusText, 'Waiting for AI response');
+      assert.strictEqual(commitResult.commit.message, 'Waiting for AI response');
+      assert.strictEqual(watcher.rootCellId, 'F11');
+      assert.deepStrictEqual(watcher.channelLabels, ['support']);
+    });
+
+    it('summarizes install requirements for portable virtual formula packages', async function () {
+      const { VirtualFormulaDefinitions } = await import(
+        '../imports/api/virtual-formulas/index.js'
+      );
+
+      await VirtualFormulaDefinitions.removeAsync({});
+
+      await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Support Triage' },
+          definition: {
+            name: 'Support Triage',
+            sourceRoles: [
+              {
+                id: 'customer_messages',
+                label: 'Customer messages',
+                required: true,
+                capabilities: [{ name: 'message.text' }],
+              },
+            ],
+            resourceRoles: [
+              {
+                id: 'tone_rules',
+                label: 'Tone rules',
+                kind: 'file',
+                required: true,
+                bindingMode: 'user-provided',
+                acceptedMimeTypes: ['text/markdown'],
+              },
+            ],
+            bundledResources: [
+              {
+                id: 'prompt-template',
+                name: 'prompt-template.md',
+                mimeType: 'text/markdown',
+                content: '# Prompt',
+              },
+            ],
+            configurableCells: [
+              {
+                configKey: 'triage_prompt',
+                sheetId: 'sheet-1',
+                cellId: 'C8',
+                label: 'Triage prompt',
+                required: true,
+              },
+            ],
+          },
+        },
+      });
+
+      const requirements = await invokeRpc(
+        'virtualFormulas.getInstallationRequirements',
+        'support-triage',
+      );
+
+      assert.strictEqual(requirements.definitionId, 'support-triage');
+      assert.strictEqual(requirements.requiredSourceRoles.length, 1);
+      assert.strictEqual(requirements.requiredSourceRoles[0].roleId, 'customer_messages');
+      assert.strictEqual(requirements.requiredResourceRoles[0].roleId, 'tone_rules');
+      assert.strictEqual(requirements.bundledResources[0].installMode, 'bundled');
+      assert.strictEqual(requirements.configurableCells[0].configKey, 'triage_prompt');
+    });
+
+    it('validates installation bindings and configurable overrides before saving', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+
+      await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Install Validation' },
+          definition: {
+            name: 'Install Validation',
+            sourceRoles: [
+              {
+                id: 'customer_messages',
+                label: 'Customer messages',
+                required: true,
+              },
+            ],
+            resourceRoles: [
+              {
+                id: 'tone_rules',
+                label: 'Tone rules',
+                kind: 'file',
+                required: true,
+                acceptedMimeTypes: ['text/markdown'],
+              },
+            ],
+            configurableCells: [
+              {
+                configKey: 'triage_prompt',
+                sheetId: 'sheet-1',
+                cellId: 'C8',
+                required: true,
+              },
+            ],
+          },
+        },
+      });
+
+      const invalid = await invokeRpc('virtualFormulas.validateInstallation', {
+        definitionId: 'install-validation',
+        bindingEntries: [
+          {
+            roleId: 'tone_rules',
+            bindingType: 'user-provided',
+            localResourceId: 'file-1',
+            config: { mimeType: 'application/pdf' },
+          },
+        ],
+        configurableCellOverrides: [],
+      });
+
+      assert.strictEqual(invalid.ok, false);
+      assert.strictEqual(invalid.missingBindings.includes('customer_messages'), true);
+      assert.strictEqual(invalid.invalidBindings.includes('tone_rules'), true);
+      assert.strictEqual(
+        invalid.missingConfigurableCells.includes('triage_prompt'),
+        true,
+      );
+
+      const saved = await invokeRpc('virtualFormulas.saveInstallation', {
+        definitionId: 'install-validation',
+        ownerId: 'user-1',
+        bindingEntries: [
+          {
+            roleId: 'customer_messages',
+            bindingType: 'channel',
+            localResourceId: 'channel-support',
+          },
+          {
+            roleId: 'tone_rules',
+            bindingType: 'user-provided',
+            localResourceId: 'file-1',
+            config: { mimeType: 'text/markdown' },
+          },
+        ],
+        configurableCellOverrides: [
+          {
+            configKey: 'triage_prompt',
+            value: '# classify support issue',
+          },
+        ],
+      });
+
+      assert.strictEqual(saved.validation.ok, true);
+      assert.deepStrictEqual(saved.validation.invalidBindings, []);
+    });
+
+    it('exports, previews, imports, and installs portable virtual formula packages', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+
+      await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: {
+            title: 'Hub Langs',
+            tags: ['translation', 'hub'],
+          },
+          definition: {
+            name: 'Hub Langs',
+            sourceRoles: [
+              {
+                id: 'customer_messages',
+                label: 'Customer messages',
+                required: true,
+              },
+            ],
+            resourceRoles: [
+              {
+                id: 'tone_rules',
+                label: 'Tone rules',
+                kind: 'file',
+                required: true,
+                acceptedMimeTypes: ['text/markdown'],
+              },
+            ],
+            bundledResources: [
+              {
+                id: 'prompt-template',
+                name: 'prompt-template.md',
+                mimeType: 'text/markdown',
+                content: '# Prompt',
+              },
+            ],
+            configurableCells: [
+              {
+                configKey: 'prompt_cell',
+                sheetId: 'sheet-1',
+                cellId: 'C8',
+                required: true,
+              },
+            ],
+          },
+        },
+        publishState: 'draft',
+      });
+
+      const exportedPkg = await invokeRpc(
+        'virtualFormulas.exportDefinition',
+        'hub-langs',
+      );
+      assert.strictEqual(exportedPkg.manifest.id, 'hub-langs');
+      assert.ok(exportedPkg.manifest.exportedAt);
+      assert.deepStrictEqual(exportedPkg.manifest.tags, ['translation', 'hub']);
+
+      const preview = await invokeRpc(
+        'virtualFormulas.previewImportPackage',
+        exportedPkg,
+      );
+      assert.strictEqual(preview.package.definition.id, 'hub-langs');
+      assert.strictEqual(preview.requirements.bindingRequirements.length, 2);
+      assert.strictEqual(preview.requirements.bundledResources.length, 1);
+
+      const importedDefinition = await invokeRpc('virtualFormulas.importDefinition', {
+        package: exportedPkg,
+        publishState: 'published',
+      });
+      assert.strictEqual(importedDefinition.publishState, 'published');
+
+      const installResult = await invokeRpc('virtualFormulas.installPackage', {
+        package: exportedPkg,
+        publishState: 'published',
+        ownerId: 'user-2',
+        bindingEntries: [
+          {
+            roleId: 'customer_messages',
+            bindingType: 'channel',
+            localResourceId: 'channel-1',
+          },
+          {
+            roleId: 'tone_rules',
+            bindingType: 'user-provided',
+            localResourceId: 'file-1',
+            config: { mimeType: 'text/markdown' },
+          },
+        ],
+        configurableCellOverrides: [
+          {
+            configKey: 'prompt_cell',
+            value: '# Translate this text',
+          },
+        ],
+      });
+
+      assert.strictEqual(installResult.definition.definition.id, 'hub-langs');
+      assert.strictEqual(installResult.installation.ownerId, 'user-2');
+      assert.strictEqual(installResult.installation.validation.ok, true);
+      assert.strictEqual(installResult.requirements.bundledResources[0].name, 'prompt-template.md');
+    });
+
+    it('publishes virtual formula packages to hub as formula solutions', async function () {
+      const { VirtualFormulaDefinitions } = await import(
+        '../imports/api/virtual-formulas/index.js'
+      );
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await invokeRpc('settings.updateHubPublishSettings', {
+        apiBaseUrl: 'https://hub.example.test',
+        username: '',
+        email: '',
+        password: '',
+        token: HUB_TEST_AUTH_TOKEN,
+      });
+
+      await VirtualFormulaDefinitions.createAsync({
+        package: {
+          manifest: {
+            format: 'metacells-virtual-formula-package',
+            version: 1,
+            id: 'hub-publish-formula',
+            packageVersion: 3,
+            title: 'Hub Publish Formula',
+            exportedAt: '',
+            description: 'Formula for hub publish testing',
+            tags: ['translation'],
+          },
+          definition: {
+            id: 'hub-publish-formula',
+            name: 'Hub Publish Formula',
+            version: 3,
+            description: 'Formula for hub publish testing',
+            inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+            outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+            sourceRoles: [],
+            resourceRoles: [],
+            bundledResources: [],
+            configurableCells: [],
+            defaults: {},
+            executionGraph: {
+              version: 1,
+              nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+            },
+          },
+          metadata: {},
+        },
+        definition: {
+          id: 'hub-publish-formula',
+          name: 'Hub Publish Formula',
+          version: 3,
+          description: 'Formula for hub publish testing',
+          inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+          outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+          sourceRoles: [],
+          resourceRoles: [],
+          bundledResources: [],
+          configurableCells: [],
+          capabilities: [],
+          defaults: {},
+          executionGraph: {
+            version: 1,
+            nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+          },
+        },
+        manifest: {
+          format: 'metacells-virtual-formula-package',
+          version: 1,
+          id: 'hub-publish-formula',
+          packageVersion: 3,
+          title: 'Hub Publish Formula',
+          exportedAt: '',
+          description: 'Formula for hub publish testing',
+          tags: ['translation'],
+        },
+        metadata: {},
+        publishState: 'draft',
+      });
+
+      const originalFetch = global.fetch;
+      const calls = [];
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        calls.push({
+          url: target,
+          method: String(options.method || 'GET').toUpperCase(),
+          body: typeof options.body === 'string' ? JSON.parse(options.body) : null,
+        });
+        if (target === 'https://hub.example.test/api/uploads') {
+          return {
+            ok: true,
+            async json() {
+              return {
+                url: '/uploads/formula-package.zip',
+                size: 4096,
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/solutions') {
+          return {
+            ok: true,
+            async json() {
+              return {
+                id: 'solution-formula-1',
+                slug: 'hub-publish-formula',
+                status: 'NEW',
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/solutions/solution-formula-1/submit') {
+          return {
+            ok: true,
+            async json() {
+              return {
+                status: 'REVIEW',
+              };
+            },
+          };
+        }
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        const result = await invokeRpc('hub.publishVirtualFormula', {
+          definitionId: 'hub-publish-formula',
+          title: 'Hub Publish Formula',
+          description: 'This is a publishable virtual formula for hub integration tests.',
+          tags: ['translation'],
+          images: [],
+        });
+
+        assert.strictEqual(result.ok, true);
+        assert.strictEqual(result.solutionId, 'solution-formula-1');
+
+        const createCall = calls.find(
+          (call) => call.url === 'https://hub.example.test/api/solutions'
+        );
+        assert.ok(createCall);
+        assert.strictEqual(createCall.body.type, 'FORMULA');
+        assert.deepStrictEqual(createCall.body.tags, [
+          'translation',
+          'virtual-formula',
+          'hub-publish-formula',
+        ]);
+        assert.strictEqual(createCall.body.files[0].fileKind, 'JS_PACKAGE');
+        assert.strictEqual(createCall.body.files[0].version, '3');
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it('imports marketplace virtual formula packages from hub', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const JSZip = (await import('jszip')).default;
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+      await invokeRpc('settings.updateHubPublishSettings', {
+        apiBaseUrl: 'https://hub.example.test',
+        username: '',
+        email: '',
+        password: '',
+        token: HUB_TEST_AUTH_TOKEN,
+      });
+
+      const pkg = {
+        manifest: {
+          format: 'metacells-virtual-formula-package',
+          version: 1,
+          id: 'hub-import-formula',
+          packageVersion: 2,
+          title: 'Hub Import Formula',
+          exportedAt: new Date().toISOString(),
+          description: 'Import package',
+          tags: ['hub', 'formula'],
+        },
+        definition: {
+          id: 'hub-import-formula',
+          name: 'Hub Import Formula',
+          version: 2,
+          description: 'Import package',
+          inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+          outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+          sourceRoles: [
+            {
+              id: 'customer_messages',
+              label: 'Customer Messages',
+              kind: 'source',
+              required: true,
+              multiplicity: 'one',
+              schema: [],
+              capabilities: [],
+            },
+          ],
+          resourceRoles: [],
+          bundledResources: [],
+          configurableCells: [
+            {
+              configKey: 'prompt_cell',
+              sheetId: 'sheet-1',
+              cellId: 'C8',
+              label: 'Prompt',
+              required: true,
+              inputType: 'text',
+            },
+          ],
+          capabilities: [],
+          defaults: {},
+          executionGraph: {
+            version: 1,
+            nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+          },
+        },
+        metadata: {},
+      };
+
+      const zip = new JSZip();
+      zip.file(
+        'manifest.json',
+        JSON.stringify(
+          {
+            format: 'metacells-hub-package',
+            kind: 'virtual-formula',
+            version: 1,
+            title: 'Hub Import Formula',
+          },
+          null,
+          2,
+        ),
+      );
+      zip.file('virtual-formula.package.json', JSON.stringify(pkg, null, 2));
+      const zipBuffer = await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+      });
+
+      const originalFetch = global.fetch;
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        if (
+          target === 'https://hub.example.test/api/solutions/solution-import-1/download' &&
+          String(options.method || 'GET').toUpperCase() === 'POST'
+        ) {
+          return {
+            ok: true,
+            async json() {
+              return {
+                url: '/uploads/hub-import-formula.zip',
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/uploads/hub-import-formula.zip') {
+          return {
+            ok: true,
+            async arrayBuffer() {
+              return zipBuffer;
+            },
+          };
+        }
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        const previewOnly = await invokeRpc('hub.importMarketplaceVirtualFormula', {
+          solution: {
+            id: 'solution-import-1',
+            slug: 'hub-import-formula',
+            title: 'Hub Import Formula',
+          },
+        });
+        assert.strictEqual(previewOnly.package.definition.id, 'hub-import-formula');
+        assert.strictEqual(previewOnly.requirements.bindingRequirements.length, 1);
+
+        const installed = await invokeRpc('hub.importMarketplaceVirtualFormula', {
+          solution: {
+            id: 'solution-import-1',
+            slug: 'hub-import-formula',
+            title: 'Hub Import Formula',
+          },
+          ownerId: 'user-hub',
+          bindingEntries: [
+            {
+              roleId: 'customer_messages',
+              bindingType: 'channel',
+              localResourceId: 'channel-1',
+            },
+          ],
+          configurableCellOverrides: [
+            {
+              configKey: 'prompt_cell',
+              value: 'Translate this',
+            },
+          ],
+        });
+
+        assert.strictEqual(installed.definition.definition.id, 'hub-import-formula');
+        assert.strictEqual(installed.installation.ownerId, 'user-hub');
+        assert.strictEqual(installed.installation.validation.ok, true);
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it('exports runtime NEWFORMULA definitions as portable packages', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              C5: { source: 'hello' },
+              F5: {
+                source:
+                  '=NEWFORMULA("langs",@C5,@C9:D14,"view a translation in 5 languages. table 5")',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.strictEqual(pkg.definition.name, 'LANGS');
+      assert.strictEqual(pkg.definition.defaults.runtimeDefinitionCell.cellId, 'F5');
+      assert.strictEqual(pkg.definition.defaults.runtimeInputCells[0].cellId, 'C5');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutput.kind, 'region');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutputSourceCellId, 'F5');
+      assert.deepStrictEqual(
+        pkg.definition.executionGraph.nodes.map((node) => node.kind),
+        ['capture-inputs', 'eval-cell', 'await-external', 'materialize-output', 'finalize'],
+      );
+    });
+
+    it('exports runtime NEWFORMULA definitions when the output cell is still empty', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Empty Output');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              C5: { source: 'hello' },
+              F5: {
+                source: '=NEWFORMULA("summary",@C5,@B20,"summarise the input")',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.strictEqual(pkg.definition.name, 'SUMMARY');
+      assert.strictEqual(pkg.definition.defaults.runtimeDefinitionCell.cellId, 'F5');
+      assert.strictEqual(pkg.definition.defaults.runtimeInputCells[0].cellId, 'C5');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutput.kind, 'cell');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutput.cellId, 'B20');
+      assert.deepStrictEqual(
+        pkg.definition.executionGraph.nodes.map((node) => node.kind),
+        ['capture-inputs', 'eval-cell', 'await-external', 'materialize-output', 'finalize'],
+      );
+      assert.strictEqual(pkg.definition.defaults.portableExecution, null);
+    });
+
+    it('exports portable execution prompt spec for prompt-driven runtime formulas', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Portable Prompt Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              A1: { source: "'translate this into russian: @A1" },
+              F5: {
+                source: '=NEWFORMULA("rus_portable",@A1,@B2,"translate into russian")',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.deepStrictEqual(pkg.definition.defaults.portableExecution, {
+        mode: 'ask',
+        promptTemplate: 'translate this into russian: @A1',
+        rawSource: "'translate this into russian: @A1",
+        sourceRef: {
+          kind: 'local-cell',
+          token: '@A1',
+          sheetId: 'sheet-1',
+          sheetName: 'Sheet 1',
+          cellId: 'A1',
+        },
+      });
+    });
+
+    it('preserves portable named and sheet refs in exported runtime packages', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Portable Ref Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        tabs: [
+          { id: 'sheet-1', name: 'Sheet 1', type: 'sheet' },
+          { id: 'sheet-2', name: 'Ideas', type: 'sheet' },
+          { id: 'report', name: 'Report', type: 'report' },
+        ],
+        activeTabId: 'sheet-1',
+        namedCells: {
+          brief: {
+            sheetId: 'sheet-2',
+            cellId: 'B3',
+          },
+        },
+        sheets: {
+          'sheet-1': {
+            cells: {
+              F5: {
+                source:
+                  '=NEWFORMULA("portable_refs",@brief,@report,"portable refs test")',
+              },
+            },
+          },
+          'sheet-2': {
+            cells: {
+              B3: {
+                source: 'Ship the mobile automation runner.',
+              },
+              C4: {
+                source: 'Additional context',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.deepStrictEqual(pkg.definition.defaults.portableDefinitionRef, {
+        kind: 'local-cell',
+        sheetId: 'sheet-1',
+        sheetName: 'Sheet 1',
+        cellId: 'F5',
+        token: '@F5',
+      });
+      assert.deepStrictEqual(pkg.definition.defaults.portableInputRefs, [
+        {
+          kind: 'named-cell',
+          token: '@brief',
+          name: 'brief',
+          sheetId: 'sheet-2',
+          sheetName: 'Ideas',
+          cellId: 'B3',
+        },
+      ]);
+      assert.deepStrictEqual(pkg.definition.defaults.portableOutputRef, {
+        kind: 'report',
+        token: '@report',
+        reportName: 'report',
+        reportTabId: 'report',
+      });
+    });
+
+    it('preserves portable sheet-qualified refs in exported runtime packages', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Portable Sheet Ref Export');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        tabs: [
+          { id: 'sheet-1', name: 'Sheet 1', type: 'sheet' },
+          { id: 'sheet-2', name: 'Ideas', type: 'sheet' },
+        ],
+        activeTabId: 'sheet-1',
+        namedCells: {},
+        sheets: {
+          'sheet-1': {
+            cells: {
+              F5: {
+                source:
+                  '=NEWFORMULA("portable_sheet_refs",@\'Ideas\'!B3,@\'Ideas\'!C4,"portable sheet refs test")',
+              },
+            },
+          },
+          'sheet-2': {
+            cells: {
+              B3: {
+                source: 'Input from another sheet',
+              },
+              C4: {
+                source: 'Output target on another sheet',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.deepStrictEqual(pkg.definition.defaults.portableInputRefs, [
+        {
+          kind: 'sheet-cell',
+          token: "@'Ideas'!B3",
+          sheetName: 'Ideas',
+          sheetId: 'sheet-2',
+          cellId: 'B3',
+        },
+      ]);
+      assert.deepStrictEqual(pkg.definition.defaults.portableOutputRef, {
+        kind: 'sheet-cell',
+        token: "@'Ideas'!C4",
+        sheetName: 'Ideas',
+        sheetId: 'sheet-2',
+        cellId: 'C4',
+      });
+    });
+
+    it('previews indirect attachment dependencies for runtime NEWFORMULA exports', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula File Preview');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              F4: {
+                source:
+                  '__ATTACHMENT__:{"name":"policy.txt","type":"text/plain","content":"Policy body"}',
+              },
+              G4: {
+                source: '= @F4',
+              },
+              G10: {
+                source: "' summarise it: @G4, in Russian",
+              },
+              G16: {
+                source: '=NEWFORMULA("file_test",@F4,@G10,"file test formula")',
+              },
+            },
+          },
+        },
+      });
+
+      await invokeRpc('sheets.computeGrid', sheetId, {
+        workbook: {
+          sheets: {
+            'sheet-1': {
+              cells: {
+                F4: {
+                  source:
+                    '__ATTACHMENT__:{"name":"policy.txt","type":"text/plain","content":"Policy body"}',
+                },
+                G4: {
+                  source: '= @F4',
+                },
+                G10: {
+                  source: "' summarise it: @G4, in Russian",
+                },
+                G16: {
+                  source: '=NEWFORMULA("file_test",@F4,@G10,"file test formula")',
+                },
+              },
+            },
+          },
+        },
+        activeSheetId: 'sheet-1',
+      });
+
+      const preview = await invokeRpc(
+        'sheets.previewRuntimeVirtualFormulaPackageExport',
+        sheetId,
+        'sheet-1',
+        'G16',
+      );
+
+      assert.ok(Array.isArray(preview.fileDependencies));
+      assert.strictEqual(preview.fileDependencies.length, 1);
+      assert.strictEqual(preview.fileDependencies[0].cellId, 'F4');
+      assert.strictEqual(preview.fileDependencies[0].name, 'policy.txt');
+    });
+
+    it('recognizes installed Hub formulas as formula invocations', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+        loadInstalledVirtualFormulaDefinitions,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+      const { StorageService } = await import('../imports/engine/storage-service.js');
+      const { WorkbookStorageAdapter } = await import(
+        '../imports/engine/workbook-storage-adapter.js'
+      );
+      const { AIService } = await import('../imports/ui/metacell/runtime/ai-service.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+
+      const installed = await invokeRpc('virtualFormulas.installPackage', {
+        package: {
+          manifest: {
+            title: 'Hello',
+          },
+          definition: {
+            id: 'hello',
+            name: 'HELLO',
+            inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+            outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+            executionGraph: {
+              version: 1,
+              nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+            },
+          },
+        },
+        ownerId: 'local-runtime',
+        bindingEntries: [],
+        configurableCellOverrides: [],
+      });
+
+      assert.strictEqual(installed.installation.ownerId, 'local-runtime');
+
+      const workbook = {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              D11: { source: '=HELLO("bad guy")' },
+            },
+          },
+        },
+      };
+      const storageService = new StorageService(new WorkbookStorageAdapter(workbook));
+      const aiService = new AIService(storageService, () => {}, {
+        sheetDocumentId: 'sheet-doc-installed-formula',
+        getActiveSheetId: () => 'sheet-1',
+      });
+      const formulaEngine = new FormulaEngine(
+        storageService,
+        aiService,
+        () => storageService.readTabs(),
+        ['D11'],
+      );
+      formulaEngine.installedVirtualFormulaDefinitions =
+        await loadInstalledVirtualFormulaDefinitions('local-runtime');
+
+      const invocation = formulaEngine.parseRuntimeFormulaInvocationSource(
+        '=HELLO("bad guy")',
+      );
+
+      assert.ok(invocation);
+      assert.strictEqual(invocation.definition.kind, 'installed');
+      assert.strictEqual(invocation.definition.definitionId, 'hello');
+      assert.deepStrictEqual(invocation.args, ['"bad guy"']);
+    });
+
+    it('uses completed installed formula result patches instead of finalized status labels', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { computeSheetSnapshot } = await import(
+        '../imports/api/sheets/server/compute.js'
+      );
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      await invokeRpc('virtualFormulas.installPackage', {
+        package: {
+          manifest: {
+            title: 'Hello',
+          },
+          definition: {
+            id: 'hello',
+            name: 'HELLO',
+            inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+            outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'finalise',
+                  dependsOn: [],
+                  config: {
+                    resultPatch: {
+                      cells: {
+                        'sheet-1:D8': 'HELLO room',
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        ownerId: 'local-runtime',
+        bindingEntries: [],
+        configurableCellOverrides: [],
+      });
+
+      const result = await computeSheetSnapshot({
+        sheetDocumentId: 'sheet-doc-installed-formula-compute',
+        workbookData: {
+          sheets: {
+            'sheet-1': {
+              cells: {
+                D8: { source: '=HELLO("room")' },
+              },
+            },
+          },
+        },
+        activeSheetId: 'sheet-1',
+      });
+
+      assert.strictEqual(result.valuesBySheet['sheet-1'].D8, 'HELLO room');
+      assert.strictEqual(
+        result.workbook.sheets['sheet-1'].cells.D8.displayValue,
+        'HELLO room',
+      );
+      assert.notStrictEqual(
+        result.workbook.sheets['sheet-1'].cells.D8.displayValue,
+        'finalise',
+      );
+    });
+
+    it('publishes virtual formula packages directly to hub from package payloads', async function () {
+      await invokeRpc('settings.updateHubPublishSettings', {
+        apiBaseUrl: 'https://hub.example.test',
+        username: '',
+        email: '',
+        password: '',
+        token: HUB_TEST_AUTH_TOKEN,
+      });
+
+      const originalFetch = global.fetch;
+      const calls = [];
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        calls.push({
+          url: target,
+          method: String(options.method || 'GET').toUpperCase(),
+          body: typeof options.body === 'string' ? JSON.parse(options.body) : null,
+        });
+        if (target === 'https://hub.example.test/api/uploads') {
+          return {
+            ok: true,
+            async json() {
+              return {
+                url: '/uploads/runtime-package.zip',
+                size: 2048,
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/solutions') {
+          return {
+            ok: true,
+            async json() {
+              return {
+                id: 'solution-package-1',
+                slug: 'runtime-package',
+                status: 'NEW',
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/solutions/solution-package-1/submit') {
+          return {
+            ok: true,
+            async json() {
+              return {
+                status: 'REVIEW',
+              };
+            },
+          };
+        }
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        const result = await invokeRpc('hub.publishVirtualFormulaPackage', {
+          package: {
+            manifest: {
+              format: 'metacells-virtual-formula-package',
+              version: 1,
+              id: 'runtime-package',
+              packageVersion: 7,
+              title: 'Runtime Package',
+              exportedAt: new Date().toISOString(),
+              description: 'Runtime package',
+              tags: ['runtime'],
+            },
+            definition: {
+              id: 'runtime-package',
+              name: 'Runtime Package',
+              version: 7,
+              inputs: [],
+              outputs: [],
+              sourceRoles: [],
+              resourceRoles: [],
+              bundledResources: [],
+              configurableCells: [],
+              defaults: {},
+              executionGraph: {
+                version: 1,
+                nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+              },
+            },
+            metadata: {},
+          },
+          title: 'Runtime Package',
+          description: 'This package was published directly from a package payload.',
+          tags: ['runtime'],
+          images: [],
+        });
+
+        assert.strictEqual(result.ok, true);
+        assert.strictEqual(result.solutionId, 'solution-package-1');
+
+        const createCall = calls.find(
+          (call) => call.url === 'https://hub.example.test/api/solutions'
+        );
+        assert.ok(createCall);
+        assert.deepStrictEqual(createCall.body.tags, [
+          'runtime',
+          'virtual-formula',
+          'runtime-package',
+        ]);
+        assert.strictEqual(createCall.body.files[0].version, '7');
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it('maps workbook dependency changes into watcher dispatch signals', async function () {
+      const { buildWatcherSignalsFromDependencyChanges } = await import(
+        '../imports/api/sheets/index.js'
+      );
+
+      const signals = buildWatcherSignalsFromDependencyChanges([
+        { kind: 'cell', sheetId: 'sheet-1', cellId: 'F10' },
+        { kind: 'named-ref', name: 'tone_rules' },
+        { kind: 'channel', label: 'support' },
+        { kind: 'cell', sheetId: 'sheet-1', cellId: 'F10' },
+      ]);
+
+      assert.deepStrictEqual(signals, [
+        { kind: 'cell', sheetId: 'sheet-1', cellId: 'F10' },
+        { kind: 'resource', ref: 'attachment:sheet-1:F10' },
+        { kind: 'resource', ref: 'named:tone_rules' },
+        { kind: 'channel', label: 'support' },
+      ]);
+    });
+
+    it('plans, claims, checkpoints, and completes durable virtual-formula steps', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        VirtualFormulaRunCheckpoints,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await VirtualFormulaRunCheckpoints.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Durable Langs' },
+          definition: {
+            name: 'Durable Langs',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'commit-ready',
+                  kind: 'commit',
+                  label: 'Ready',
+                  config: { message: 'Ready to ask AI' },
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Done',
+                  dependsOn: ['commit-ready'],
+                  config: { resultPatch: { cells: { F12: 'ok' } } },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-1',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=durable_langs(@F10)',
+      });
+
+      const steps = await invokeRpc('virtualFormulas.planRun', run._id);
+      assert.strictEqual(steps.length, 2);
+      assert.strictEqual(steps[0].kind, 'commit');
+      assert.strictEqual(steps[1].kind, 'finalize');
+
+      const claimedCommit = await invokeRpc(
+        'virtualFormulas.claimNextRunStep',
+        run._id,
+        'worker-1',
+        { leaseMs: 5000 },
+      );
+      assert.strictEqual(claimedCommit.stepId, 'commit-ready');
+
+      const commitResult = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        claimedCommit.stepId,
+      );
+      assert.strictEqual(commitResult.run.statusText, 'Ready to ask AI');
+      assert.strictEqual(commitResult.commit.message, 'Ready to ask AI');
+
+      const claimedFinalize = await invokeRpc(
+        'virtualFormulas.claimNextRunStep',
+        run._id,
+        'worker-1',
+        { leaseMs: 5000 },
+      );
+      assert.strictEqual(claimedFinalize.stepId, 'finalize');
+
+      const finalizeResult = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        claimedFinalize.stepId,
+      );
+      assert.strictEqual(finalizeResult.run.status, 'completed');
+      assert.deepStrictEqual(finalizeResult.run.resultPatch, {
+        cells: { F12: 'ok' },
+      });
+
+      const checkpoints = await invokeRpc('virtualFormulas.listRunCheckpoints', run._id);
+      assert.strictEqual(checkpoints.length >= 3, true);
+      assert.strictEqual(
+        checkpoints.some((entry) => entry.statusText === 'Ready to ask AI'),
+        true,
+      );
+    });
+
+    it('starts generic durable runs through a single auto-advance entrypoint', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Auto Start Formula' },
+          definition: {
+            name: 'Auto Start Formula',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'commit-ready',
+                  kind: 'commit',
+                  label: 'Ready',
+                  config: { message: 'Ready to ask AI' },
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Done',
+                  dependsOn: ['commit-ready'],
+                  config: { resultPatch: { cells: { F12: 'ok' } } },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-auto-start',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=auto_start(@F10)',
+      });
+
+      const startedRun = await invokeRpc('virtualFormulas.startRun', run._id);
+      assert.strictEqual(startedRun.status, 'completed');
+      assert.strictEqual(startedRun.statusText, 'Done');
+      assert.deepStrictEqual(startedRun.resultPatch, {
+        cells: { F12: 'ok' },
+      });
+
+      const steps = await VirtualFormulaRunSteps.find(
+        { runId: startedRun._id },
+        { sort: { sequence: 1 } },
+      ).fetchAsync();
+      assert.deepStrictEqual(
+        steps.map((entry) => entry.status),
+        ['completed', 'completed'],
+      );
+    });
+
+    it('can create and auto-start a generic run in one call', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Create Auto Start Formula' },
+          definition: {
+            name: 'Create Auto Start Formula',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'commit-ready',
+                  kind: 'commit',
+                  label: 'Ready',
+                  config: { message: 'Ready to ask AI' },
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Done',
+                  dependsOn: ['commit-ready'],
+                  config: { resultPatch: { cells: { F13: 'done' } } },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-create-auto-start',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F12',
+        invocationFormula: '=create_auto_start(@F10)',
+        autoStart: true,
+      });
+
+      assert.strictEqual(run.status, 'completed');
+      assert.deepStrictEqual(run.resultPatch, {
+        cells: { F13: 'done' },
+      });
+
+      const steps = await VirtualFormulaRunSteps.find(
+        { runId: run._id },
+        { sort: { sequence: 1 } },
+      ).fetchAsync();
+      assert.deepStrictEqual(
+        steps.map((entry) => entry.status),
+        ['completed', 'completed'],
+      );
+    });
+
+    it('processes resource, channel snapshot, fetch-url, and materialize step kinds', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Step Processors' },
+          definition: {
+            name: 'Step Processors',
+            resourceRoles: [
+              {
+                id: 'tone_rules',
+                kind: 'file',
+                required: true,
+                acceptedMimeTypes: ['text/markdown'],
+              },
+            ],
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture' },
+                {
+                  id: 'resolve-resource',
+                  kind: 'resolve-resource',
+                  label: 'Resolve resources',
+                  dependsOn: ['capture-inputs'],
+                  config: { roleId: 'tone_rules' },
+                },
+                {
+                  id: 'snapshot-channel',
+                  kind: 'snapshot-channel',
+                  label: 'Snapshot support',
+                  dependsOn: ['resolve-resource'],
+                  config: { label: 'support' },
+                },
+                {
+                  id: 'fetch-url',
+                  kind: 'fetch-url',
+                  label: 'Fetch data URL',
+                  dependsOn: ['snapshot-channel'],
+                  config: { url: 'data:text/plain,hello%20world' },
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize',
+                  dependsOn: ['fetch-url'],
+                  config: {
+                    outputKind: 'cell',
+                    resultPatch: { cells: { F12: 'done' } },
+                  },
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Done',
+                  dependsOn: ['materialize-output'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const installation = await invokeRpc('virtualFormulas.saveInstallation', {
+        definitionId: definition.definition.id,
+        ownerId: 'user-steps',
+        bindingEntries: [
+          {
+            roleId: 'tone_rules',
+            bindingType: 'user-provided',
+            localResourceId: 'file-1',
+            config: { mimeType: 'text/markdown' },
+          },
+        ],
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        installationId: installation._id,
+        sheetDocumentId: 'sheet-doc-steps',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=step_processors(@F10)',
+        snapshot: {
+          channels: [{ label: 'support' }],
+        },
+      });
+
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      const capture = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'capture-inputs',
+      );
+      assert.strictEqual(capture.step.output.inputCount, 0);
+
+      const resolved = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'resolve-resource',
+      );
+      assert.strictEqual(resolved.step.output.resources[0].roleId, 'tone_rules');
+      assert.strictEqual(resolved.step.output.resources[0].sourceKind, 'binding');
+
+      const snapshotted = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'snapshot-channel',
+      );
+      assert.deepStrictEqual(snapshotted.step.output.labels, ['support']);
+
+      const fetched = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'fetch-url',
+      );
+      assert.strictEqual(fetched.step.output.ok, true);
+      assert.strictEqual(fetched.step.output.body, 'hello world');
+
+      const materialized = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'materialize-output',
+      );
+      assert.deepStrictEqual(materialized.run.resultPatch, {
+        cells: { F12: 'done' },
+      });
+
+      const finalized = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'finalize',
+      );
+      assert.strictEqual(finalized.run.status, 'completed');
+    });
+
+    it('processes eval-cell steps through the registered runtime hook', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Eval Cell Step' },
+          definition: {
+            name: 'Eval Cell Step',
+            defaults: {
+              runtimeInputCells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+            },
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  config: { sheetId: 'sheet-1', cellId: 'C8' },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-eval',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      await VirtualFormulaRuns.updateAsync(run._id, {
+        $set: {
+          invocationArgs: ['world'],
+        },
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async (input) => ({
+          pending: true,
+          statusText: 'Waiting for AI response',
+          computedValue: '...',
+          displayValue: 'Waiting for AI response',
+          spillMatrix: [['Language', 'Word'], ['English', 'Hello']],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: {
+            definitionName: 'LANGS',
+          },
+          echoedArgs: input.invocationArgs,
+        }),
+      });
+
+      const result = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'eval-output-source',
+      );
+
+      assert.strictEqual(result.step.output.pending, true);
+      assert.strictEqual(result.step.output.computedValue, '...');
+      assert.strictEqual(result.step.output.dependencySnapshot.cells[0].cellId, 'C5');
+      assert.strictEqual(result.step.output.spillMatrix.length, 2);
+      assert.strictEqual(result.step.output.runtimeOutput.kind, 'region');
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('processes await-external and derives runtime materialized output from eval-cell output', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Materialize Step' },
+          definition: {
+            name: 'Runtime Materialize Step',
+            defaults: {
+              runtimeInputCells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+            },
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  config: { sheetId: 'sheet-1', cellId: 'C8' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await AI',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize runtime output',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-materialize',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      await VirtualFormulaRuns.updateAsync(run._id, {
+        $set: {
+          invocationArgs: ['world'],
+        },
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: true,
+          statusText: 'Waiting for AI response',
+          computedValue: '...',
+          displayValue: 'Waiting for AI response',
+          spillMatrix: [['Language', 'Greeting'], ['English', 'Hello']],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: {
+            definitionName: 'LANGS',
+            waitingOn: ['ai.request_chat'],
+          },
+        }),
+      });
+
+      const evaluated = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'eval-output-source',
+      );
+      assert.strictEqual(evaluated.step.output.pending, true);
+
+      const awaited = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'await-external',
+      );
+      assert.strictEqual(awaited.run.status, 'waiting');
+      assert.deepStrictEqual(awaited.run.waitingOn, ['ai.request_chat']);
+      assert.strictEqual(awaited.step.output.waiting, true);
+
+      await VirtualFormulaRunSteps.updateAsync(
+        { runId: run._id, stepId: 'await-external' },
+        {
+          $set: {
+            status: 'completed',
+            output: {
+              waiting: false,
+              ready: true,
+            },
+            error: '',
+            completedAt: new Date(),
+          },
+        },
+      );
+
+      const materialized = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'materialize-output',
+      );
+      assert.deepStrictEqual(materialized.run.resultPatch, {
+        cells: {
+          'sheet-1:F12': 'Language',
+          'sheet-1:G12': 'Greeting',
+          'sheet-1:F13': 'English',
+          'sheet-1:G13': 'Hello',
+        },
+      });
+      assert.deepStrictEqual(materialized.step.output.derivedResultPatch, {
+        cells: {
+          'sheet-1:F12': 'Language',
+          'sheet-1:G12': 'Greeting',
+          'sheet-1:F13': 'English',
+          'sheet-1:G13': 'Hello',
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('fails blocked fetch-url steps deterministically', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Blocked Fetch' },
+          definition: {
+            name: 'Blocked Fetch',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'fetch-url',
+                  kind: 'fetch-url',
+                  label: 'Fetch blocked',
+                  config: { url: 'http://localhost:3000/private' },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-fetch',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      const result = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'fetch-url',
+      );
+      assert.strictEqual(result.run.status, 'failed');
+      assert.strictEqual(
+        /allowed http, https, or data URL/i.test(result.run.error),
+        true,
+      );
+    });
+
+    it('tracks runtime NEWFORMULA invocations as durable runs through queue completion', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        VirtualFormulaWatchers,
+        ensureRuntimeVirtualFormulaRun,
+        completeRuntimeVirtualFormulaRun,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await VirtualFormulaWatchers.removeAsync({});
+
+      const waitingRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-2',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          description: 'Runtime langs formula',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['have a good day'],
+        statusText: 'Waiting for AI response',
+        waitingOn: ['ai.request_chat'],
+        dependencySnapshot: {
+          cells: [
+            { sheetId: 'sheet-1', cellId: 'F10' },
+            { sheetId: 'sheet-1', cellId: 'C5' },
+          ],
+          channelLabels: ['support'],
+          attachments: [{ sheetId: 'sheet-1', cellId: 'B3' }],
+          namedRefs: ['tone_rules'],
+        },
+      });
+
+      assert.strictEqual(waitingRun.status, 'waiting');
+      assert.strictEqual(waitingRun.currentStepId, 'await-external');
+      const waitingSteps = await VirtualFormulaRunSteps.find(
+        { runId: waitingRun._id },
+        { sort: { sequence: 1 } },
+      ).fetchAsync();
+      assert.deepStrictEqual(
+        waitingSteps.map((entry) => entry.stepId),
+        [
+          'capture-inputs',
+          'eval-output-source',
+          'await-external',
+          'materialize-output',
+          'finalize',
+        ],
+      );
+      assert.strictEqual(waitingSteps[0].status, 'completed');
+      assert.strictEqual(waitingSteps[2].status, 'waiting');
+      const watcher = await VirtualFormulaWatchers.findOneAsync({
+        sheetDocumentId: 'sheet-doc-2',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      assert.deepStrictEqual(watcher.channelLabels, ['support']);
+      assert.deepStrictEqual(watcher.inputRefs.sort(), ['sheet-1:C5', 'sheet-1:F10']);
+      assert.deepStrictEqual(
+        watcher.resourceRefs.sort(),
+        ['attachment:sheet-1:B3', 'named:tone_rules'],
+      );
+      assert.strictEqual(watcher.lastRunId, waitingRun._id);
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: false,
+          statusText: 'Materialized output',
+          computedValue: '',
+          displayValue: '',
+          spillMatrix: [['Language', 'Hello'], ['English', 'Hello']],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: null,
+        }),
+      });
+
+      const completedRun = await completeRuntimeVirtualFormulaRun(
+        {
+          sheetDocumentId: 'sheet-doc-2',
+          activeSheetId: 'sheet-1',
+          sourceCellId: 'F11',
+          virtualFormula: {
+            definitionName: 'LANGS',
+            statusText: 'AI result received',
+          },
+        },
+        {
+          cacheKey: 'AI_TABLE_CACHE:test',
+          cacheKind: 'table',
+        },
+      );
+
+      assert.strictEqual(completedRun.status, 'completed');
+      assert.deepStrictEqual(completedRun.resultPatch, {
+        cells: {
+          'sheet-1:F12': 'Language',
+          'sheet-1:G12': 'Hello',
+          'sheet-1:F13': 'English',
+          'sheet-1:G13': 'Hello',
+        },
+      });
+      const completedSteps = await VirtualFormulaRunSteps.find(
+        { runId: completedRun._id },
+        { sort: { sequence: 1 } },
+      ).fetchAsync();
+      assert.deepStrictEqual(
+        completedSteps.map((entry) => entry.status),
+        ['completed', 'completed', 'completed', 'completed', 'completed'],
+      );
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('resumes external success/failure through generic run RPCs', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        ensureRuntimeVirtualFormulaRun,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: false,
+          statusText: 'Materialized output',
+          computedValue: '',
+          displayValue: '',
+          spillMatrix: [['Language', 'Hello'], ['English', 'Hello']],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: null,
+        }),
+      });
+
+      const successRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-generic-external-success',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+      });
+
+      const resumedSuccess = await invokeRpc(
+        'virtualFormulas.resumeRunExternalSuccess',
+        successRun._id,
+        {
+          statusText: 'AI result received',
+          output: {
+            waiting: false,
+            ready: true,
+          },
+        },
+      );
+      assert.strictEqual(resumedSuccess.status, 'completed');
+      assert.deepStrictEqual(resumedSuccess.resultPatch, {
+        cells: {
+          'sheet-1:F12': 'Language',
+          'sheet-1:G12': 'Hello',
+          'sheet-1:F13': 'English',
+          'sheet-1:G13': 'Hello',
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: true,
+          statusText: 'Waiting for AI response',
+          computedValue: '...',
+          displayValue: 'Waiting for AI response',
+          spillMatrix: [],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: {
+            definitionName: 'LANGS',
+            waitingOn: ['ai.request_chat'],
+          },
+        }),
+      });
+
+      const failedRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-generic-external-failed',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+      });
+
+      const resumedFailure = await invokeRpc(
+        'virtualFormulas.failRunExternal',
+        failedRun._id,
+        {
+          statusText: 'AI request failed',
+          error: 'Provider timeout',
+          output: { failed: true },
+        },
+      );
+      assert.strictEqual(resumedFailure.status, 'failed');
+      assert.strictEqual(resumedFailure.error, 'Provider timeout');
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('resumes queued external success/failure by generic queue meta runId', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        ensureRuntimeVirtualFormulaRun,
+        resumeQueuedExternalRun,
+        failQueuedExternalRun,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: false,
+          statusText: 'Materialized output',
+          computedValue: '',
+          displayValue: '',
+          spillMatrix: [['Language', 'Hello'], ['English', 'Hello']],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: null,
+        }),
+      });
+
+      const successRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-queued-runid-success',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+      });
+
+      const resumedSuccess = await resumeQueuedExternalRun(
+        { runId: successRun._id },
+        {
+          waiting: false,
+          ready: true,
+        },
+      );
+      assert.strictEqual(resumedSuccess.status, 'completed');
+      assert.deepStrictEqual(resumedSuccess.resultPatch, {
+        cells: {
+          'sheet-1:F12': 'Language',
+          'sheet-1:G12': 'Hello',
+          'sheet-1:F13': 'English',
+          'sheet-1:G13': 'Hello',
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: true,
+          statusText: 'Waiting for AI response',
+          computedValue: '...',
+          displayValue: 'Waiting for AI response',
+          spillMatrix: [],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: {
+            definitionName: 'LANGS',
+            waitingOn: ['ai.request_chat'],
+          },
+        }),
+      });
+
+      const failedRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-queued-runid-failed',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+      });
+
+      const resumedFailure = await failQueuedExternalRun(
+        { runId: failedRun._id },
+        {
+          error: 'Provider timeout',
+          failed: true,
+        },
+      );
+      assert.strictEqual(resumedFailure.status, 'failed');
+      assert.strictEqual(resumedFailure.error, 'Provider timeout');
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('resumes queued external success by generic externalKey metadata', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        ensureRuntimeVirtualFormulaRun,
+        resumeQueuedExternalRun,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: false,
+          statusText: 'Materialized output',
+          computedValue: '',
+          displayValue: '',
+          spillMatrix: [['Language', 'Hello'], ['English', 'Hello']],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: null,
+        }),
+      });
+
+      const successRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-queued-external-key',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+      });
+
+      assert.ok(String(successRun.externalKey || '').trim());
+
+      const resumedSuccess = await resumeQueuedExternalRun(
+        { externalKey: successRun.externalKey },
+        {
+          waiting: false,
+          ready: true,
+        },
+      );
+      assert.strictEqual(resumedSuccess.status, 'completed');
+      assert.deepStrictEqual(resumedSuccess.resultPatch, {
+        cells: {
+          'sheet-1:F12': 'Language',
+          'sheet-1:G12': 'Hello',
+          'sheet-1:F13': 'English',
+          'sheet-1:G13': 'Hello',
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('marks runtime NEWFORMULA runs as failed when queued AI work fails', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        ensureRuntimeVirtualFormulaRun,
+        failRuntimeVirtualFormulaRun,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const waitingRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-3',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          output: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+          },
+        },
+        outputKind: 'region',
+        outputSourceCellId: 'C8',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+      });
+
+      assert.strictEqual(waitingRun.status, 'waiting');
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: true,
+          statusText: 'Waiting for AI response',
+          computedValue: '...',
+          displayValue: 'Waiting for AI response',
+          spillMatrix: [],
+          runtimeOutput: {
+            kind: 'region',
+            sheetId: 'sheet-1',
+            startCellId: 'C9',
+            endCellId: 'D14',
+            sourceCellId: 'C8',
+          },
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          pendingInvocation: {
+            definitionName: 'LANGS',
+            waitingOn: ['ai.request_chat'],
+          },
+        }),
+      });
+
+      const failedRun = await failRuntimeVirtualFormulaRun(
+        {
+          sheetDocumentId: 'sheet-doc-3',
+          activeSheetId: 'sheet-1',
+          sourceCellId: 'F11',
+          virtualFormula: {
+            definitionName: 'LANGS',
+          },
+        },
+        {
+          message: 'Provider timeout',
+        },
+      );
+
+      assert.strictEqual(failedRun.status, 'failed');
+      assert.strictEqual(failedRun.statusText, 'AI request failed');
+      assert.strictEqual(failedRun.error, 'Provider timeout');
+      const failedSteps = await VirtualFormulaRunSteps.find(
+        { runId: failedRun._id },
+        { sort: { sequence: 1 } },
+      ).fetchAsync();
+      assert.deepStrictEqual(
+        failedSteps.map((entry) => entry.status),
+        ['completed', 'completed', 'failed', 'pending', 'pending'],
+      );
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('triggers watcher reruns by superseding the previous active run', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        VirtualFormulaWatchers,
+        ensureRuntimeVirtualFormulaRun,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await VirtualFormulaWatchers.removeAsync({});
+
+      const waitingRun = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-4',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+        },
+        outputKind: 'region',
+        args: ['hello'],
+        statusText: 'Waiting for AI response',
+        dependencySnapshot: {
+          cells: [{ sheetId: 'sheet-1', cellId: 'F10' }],
+          channelLabels: ['support'],
+        },
+      });
+
+      const watcher = await VirtualFormulaWatchers.findOneAsync({
+        sheetDocumentId: 'sheet-doc-4',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+
+      const triggerResult = await invokeRpc(
+        'virtualFormulas.triggerWatcher',
+        watcher._id,
+        { triggerKind: 'channel-event' },
+      );
+
+      assert.strictEqual(triggerResult.run.status, 'waiting');
+      assert.strictEqual(triggerResult.run.currentStepId, 'await-external');
+      assert.strictEqual(triggerResult.run.triggerKind, 'channel-event');
+      assert.notStrictEqual(triggerResult.run._id, waitingRun._id);
+      assert.strictEqual(triggerResult.watcher.lastRunId, triggerResult.run._id);
+      assert.ok(triggerResult.watcher.lastTriggeredAt);
+
+      const supersededRun = await VirtualFormulaRuns.findByIdAsync(waitingRun._id);
+      assert.strictEqual(supersededRun.status, 'superseded');
+      assert.strictEqual(supersededRun.supersededByRunId, triggerResult.run._id);
+    });
+
+    it('dispatches dependency signals to matching watchers and dedupes by root cell', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        VirtualFormulaWatchers,
+        ensureRuntimeVirtualFormulaRun,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await VirtualFormulaWatchers.removeAsync({});
+
+      const runA = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-5',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+        },
+        outputKind: 'region',
+        args: ['hello'],
+        dependencySnapshot: {
+          cells: [{ sheetId: 'sheet-1', cellId: 'F10' }],
+          channelLabels: ['support'],
+          attachments: [{ sheetId: 'sheet-1', cellId: 'B3' }],
+        },
+      });
+
+      const runB = await ensureRuntimeVirtualFormulaRun({
+        sheetDocumentId: 'sheet-doc-5',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F12',
+        invocationFormula: '=langs(@F20)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+        },
+        outputKind: 'region',
+        args: ['world'],
+        dependencySnapshot: {
+          cells: [{ sheetId: 'sheet-1', cellId: 'F20' }],
+          channelLabels: ['ops'],
+        },
+      });
+
+      const dispatchResult = await invokeRpc(
+        'virtualFormulas.dispatchWatcherSignals',
+        {
+          sheetDocumentId: 'sheet-doc-5',
+          triggerKind: 'signal-dispatch',
+          signals: [
+            { kind: 'cell', sheetId: 'sheet-1', cellId: 'F10' },
+            { kind: 'channel', label: 'support' },
+            { kind: 'resource', ref: 'attachment:sheet-1:B3' },
+          ],
+        },
+      );
+
+      assert.strictEqual(dispatchResult.triggered.length, 1);
+      const newRun = await VirtualFormulaRuns.findByIdAsync(
+        dispatchResult.triggered[0].runId,
+      );
+      assert.strictEqual(newRun.triggerKind, 'signal-dispatch');
+      assert.strictEqual(newRun.rootCellId, 'F11');
+      assert.strictEqual(newRun.status, 'waiting');
+      assert.strictEqual(newRun.currentStepId, 'await-external');
+
+      const supersededRunA = await VirtualFormulaRuns.findByIdAsync(runA._id);
+      const untouchedRunB = await VirtualFormulaRuns.findByIdAsync(runB._id);
+      assert.strictEqual(supersededRunA.status, 'superseded');
+      assert.strictEqual(untouchedRunB.status, 'waiting');
+    });
+
+    it('refreshes runtime watcher reruns from the latest invocation context when available', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        VirtualFormulaWatchers,
+        ensureRuntimeVirtualFormulaRun,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await VirtualFormulaWatchers.removeAsync({});
+
+      const waitingRun = await ensureRuntimeVirtualFormulaRun({
+        installationId: 'install-1',
+        sheetDocumentId: 'sheet-doc-6',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+        invocationFormula: '=langs(@F10)',
+        definitionName: 'LANGS',
+        definition: {
+          name: 'LANGS',
+          sheetId: 'sheet-1',
+          cellId: 'F5',
+          inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+        },
+        outputKind: 'region',
+        args: ['hello'],
+        dependencySnapshot: {
+          cells: [{ sheetId: 'sheet-1', cellId: 'F10' }],
+          channelLabels: ['support'],
+        },
+      });
+
+      const watcher = await VirtualFormulaWatchers.findOneAsync({
+        sheetDocumentId: 'sheet-doc-6',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        refreshRuntimeInvocation: async () => ({
+          pending: true,
+          installationId: 'install-1',
+          sheetDocumentId: 'sheet-doc-6',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'F11',
+          invocationFormula: '=langs(@F10)',
+          definitionName: 'LANGS',
+          definition: {
+            name: 'LANGS',
+            sheetId: 'sheet-1',
+            cellId: 'F5',
+            inputs: [{ sheetId: 'sheet-1', cellId: 'C5' }],
+          },
+          outputKind: 'region',
+          args: ['world'],
+          waitingOn: ['ai.request_chat'],
+          statusText: 'Waiting for AI response',
+          dependencySnapshot: {
+            cells: [{ sheetId: 'sheet-1', cellId: 'F20' }],
+            channelLabels: ['ops'],
+            attachments: [{ sheetId: 'sheet-1', cellId: 'B3' }],
+            namedRefs: ['tone_rules'],
+          },
+          snapshot: {
+            workbookRevision: 'rev-2',
+            cells: [{ sheetId: 'sheet-1', cellId: 'F20' }],
+            channels: [{ label: 'ops' }],
+            resources: [{ kind: 'attachment', sheetId: 'sheet-1', cellId: 'B3' }],
+            configurableCells: [],
+          },
+        }),
+      });
+
+      const triggerResult = await invokeRpc(
+        'virtualFormulas.triggerWatcher',
+        watcher._id,
+        { triggerKind: 'channel-event' },
+      );
+
+      assert.notStrictEqual(triggerResult.run._id, waitingRun._id);
+      assert.deepStrictEqual(triggerResult.run.invocationArgs, ['world']);
+      assert.strictEqual(
+        triggerResult.run.snapshot.workbookRevision,
+        'rev-2',
+      );
+      assert.strictEqual(triggerResult.run.installationId, 'install-1');
+
+      const updatedWatcher = await VirtualFormulaWatchers.findByIdAsync(watcher._id);
+      assert.deepStrictEqual(updatedWatcher.channelLabels, ['ops']);
+      assert.deepStrictEqual(updatedWatcher.inputRefs, ['sheet-1:F20']);
+      assert.deepStrictEqual(
+        updatedWatcher.resourceRefs.sort(),
+        ['attachment:sheet-1:B3', 'named:tone_rules'],
+      );
+      assert.strictEqual(updatedWatcher.installationId, 'install-1');
+
+      registerVirtualFormulaRuntimeHooks({
+        refreshRuntimeInvocation: async () => null,
+      });
+    });
+
     it('builds a topological evaluation plan for same-sheet dependencies', async function () {
       const { FormulaEngine } =
         await import('../imports/engine/formula-engine.js');
@@ -259,6 +3003,8 @@ describe('metacells', function () {
     it('evaluates registered spreadsheet formulas from file-based modules', async function () {
       const { FormulaEngine } =
         await import('../imports/engine/formula-engine.js');
+      const { setCachedTextEmbedding } =
+        await import('../imports/engine/vector-search.js');
 
       const cells = {
         A1: '10',
@@ -272,6 +3018,7 @@ describe('metacells', function () {
         D1: '9',
         D2: '19',
         E1: '=VLOOKUP("Pro", C1:D2, 2)',
+        E4: '=VECSEARCH(C1:D2, "pro plan")',
         E2: '=COUNT(A1:A3)',
         E3: '=COUNTA(A1:A3)',
         F1: '=LEN("hello")',
@@ -283,13 +3030,24 @@ describe('metacells', function () {
         H3: '=DATEDIF("2024-01-01", "2024-01-11", "D")',
         I1: '=FILTER(C1:D2, C1:C2, "Pro")',
         I2: '=TODAY()',
+        I3: '=VECLOOKUPS(C1:D2, "professional", 2, 2)',
       };
       const storageService = {
+        caches: {},
         getCellValue(sheetId, cellId) {
           return cells[cellId] || '';
         },
         getCellState() {
           return 'resolved';
+        },
+        getGeneratedCellSource() {
+          return '';
+        },
+        getCacheValue(key) {
+          return this.caches[key];
+        },
+        setCacheValue(key, value) {
+          this.caches[key] = value;
         },
         resolveNamedCell() {
           return null;
@@ -301,6 +3059,12 @@ describe('metacells', function () {
         () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
         Object.keys(cells),
       );
+      setCachedTextEmbedding(storageService, 'pro plan', 'query', [1, 0]);
+      setCachedTextEmbedding(storageService, 'professional', 'query', [1, 0]);
+      setCachedTextEmbedding(storageService, 'Basic', 'passage', [0, 1]);
+      setCachedTextEmbedding(storageService, 'Pro', 'passage', [1, 0]);
+      setCachedTextEmbedding(storageService, '9', 'passage', [0.2, 0.1]);
+      setCachedTextEmbedding(storageService, '19', 'passage', [0.9, 0.05]);
 
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'B1', {}), 60);
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'B2', {}), 20);
@@ -309,6 +3073,7 @@ describe('metacells', function () {
         'yes',
       );
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E1', {}), '19');
+      assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E4', {}), 'Pro');
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E2', {}), 3);
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'E3', {}), 3);
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'F1', {}), 5);
@@ -325,6 +3090,7 @@ describe('metacells', function () {
         formulaEngine.evaluateCell('sheet-1', 'I1', {}),
         'Pro,19',
       );
+      assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'I3', {}), 19);
       assert.match(
         String(formulaEngine.evaluateCell('sheet-1', 'I2', {})),
         /^\d{4}-\d{2}-\d{2}$/,
@@ -961,6 +3727,103 @@ describe('metacells', function () {
           String(item).includes('FILTER(range, criteriaRange, criteria)'),
         ),
       );
+      assert.ok(
+        builtins.items.some((item) =>
+          String(item).includes('VECSEARCH(region, value)'),
+        ),
+      );
+      assert.ok(
+        builtins.items.some((item) =>
+          String(item).includes(
+            'VECLOOKUPS(region, value, columnToReturn, [numberOfResults])',
+          ),
+        ),
+      );
+    });
+
+    it('records dependencies and spill metadata for VECLOOKUPS', async function () {
+      const { FormulaEngine } =
+        await import('../imports/engine/formula-engine.js');
+      const { setCachedTextEmbedding } =
+        await import('../imports/engine/vector-search.js');
+
+      const cells = {
+        A1: 'basic',
+        B1: 'Starter plan',
+        A2: 'pro',
+        B2: 'Professional plan',
+        A3: 'enterprise',
+        B3: 'Enterprise rollout',
+        C1: '=VECLOOKUPS(A1:B3, "professional", 2, 2)',
+      };
+      const storageService = {
+        caches: {},
+        getCellValue(sheetId, cellId) {
+          return cells[cellId] || '';
+        },
+        getCellState() {
+          return 'resolved';
+        },
+        getGeneratedCellSource() {
+          return '';
+        },
+        getCacheValue(key) {
+          return this.caches[key];
+        },
+        setCacheValue(key, value) {
+          this.caches[key] = value;
+        },
+        resolveNamedCell() {
+          return null;
+        },
+      };
+      const dependencyCollector = {
+        cells: [],
+        addCell(sheetId, cellId) {
+          this.cells.push({
+            sheetId: String(sheetId || ''),
+            cellId: String(cellId || '').toUpperCase(),
+          });
+        },
+        addNamedRef() {},
+        addChannel() {},
+        addAttachment() {},
+        snapshot() {
+          return { cells: this.cells.slice() };
+        },
+      };
+      const formulaEngine = new FormulaEngine(
+        storageService,
+        {},
+        () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        Object.keys(cells),
+      );
+      setCachedTextEmbedding(storageService, 'professional', 'query', [1, 0]);
+      setCachedTextEmbedding(storageService, 'basic', 'passage', [0.1, 0.9]);
+      setCachedTextEmbedding(storageService, 'Starter plan', 'passage', [0.2, 0.8]);
+      setCachedTextEmbedding(storageService, 'pro', 'passage', [0.95, 0.05]);
+      setCachedTextEmbedding(storageService, 'Professional plan', 'passage', [1, 0]);
+      setCachedTextEmbedding(storageService, 'enterprise', 'passage', [0.5, 0.5]);
+      setCachedTextEmbedding(storageService, 'Enterprise rollout', 'passage', [0.4, 0.6]);
+      const runtimeMeta = {};
+
+      const value = formulaEngine.evaluateCell('sheet-1', 'C1', {}, {
+        dependencyCollector,
+        runtimeMeta,
+      });
+
+      assert.strictEqual(value, 'Professional plan');
+      assert.ok(Array.isArray(runtimeMeta.spillMatrix));
+      assert.strictEqual(runtimeMeta.spillMatrix.length, 1);
+      assert.ok(String(runtimeMeta.spillMatrix[0][0] || '').trim());
+      assert.deepStrictEqual(dependencyCollector.snapshot().cells, [
+        { sheetId: 'sheet-1', cellId: 'A1' },
+        { sheetId: 'sheet-1', cellId: 'B1' },
+        { sheetId: 'sheet-1', cellId: 'A2' },
+        { sheetId: 'sheet-1', cellId: 'B2' },
+        { sheetId: 'sheet-1', cellId: 'A3' },
+        { sheetId: 'sheet-1', cellId: 'B3' },
+      ]);
     });
 
     it('discovers file-based AI providers automatically', async function () {

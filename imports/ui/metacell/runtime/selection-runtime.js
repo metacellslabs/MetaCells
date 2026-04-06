@@ -142,6 +142,9 @@ export function setActiveInput(app, input) {
   app.syncCellPresentationControls();
   app.syncAIDraftLock();
   app.syncAttachButtonState();
+  if (typeof app.hideFormulaAutocomplete === 'function') {
+    app.hideFormulaAutocomplete();
+  }
   if (typeof app.syncChannelBindingControl === 'function') {
     app.syncChannelBindingControl();
   }
@@ -171,6 +174,9 @@ export function clearActiveInput(app) {
   app.syncCellPresentationControls();
   app.syncAIDraftLock();
   app.syncAttachButtonState();
+  if (typeof app.hideFormulaAutocomplete === 'function') {
+    app.hideFormulaAutocomplete();
+  }
   if (typeof app.syncChannelBindingControl === 'function') {
     app.syncChannelBindingControl();
   }

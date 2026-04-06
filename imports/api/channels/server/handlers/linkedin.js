@@ -1,4 +1,5 @@
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -16,7 +17,7 @@ function formatNestedError(error) {
 }
 
 function logLinkedIn(event, payload) {
-  console.log(`[channels.linkedin] ${event}`, payload);
+  logChannelServerMessage('channels.linkedin', event, payload);
 }
 
 function validateLinkedInSettings(settings) {

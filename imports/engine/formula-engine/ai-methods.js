@@ -1084,8 +1084,18 @@ export const aiMethods = {
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
         queueMeta: {
+          ...(options && options.virtualFormulaQueueMeta
+            ? { virtualFormula: options.virtualFormulaQueueMeta }
+            : {}),
           formulaKind: 'list',
           sourceCellId: sourceCellId,
+          triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
+          triggeredBy:
+            options && options.manualTriggerAI
+              ? 'user'
+              : options && options.forceRefreshAI
+                ? 'refresh'
+                : 'auto',
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           count: total,
           dependencies: dependencies,
@@ -1159,8 +1169,18 @@ export const aiMethods = {
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
         queueMeta: {
+          ...(options && options.virtualFormulaQueueMeta
+            ? { virtualFormula: options.virtualFormulaQueueMeta }
+            : {}),
           formulaKind: 'table',
           sourceCellId: sourceCellId,
+          triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
+          triggeredBy:
+            options && options.manualTriggerAI
+              ? 'user'
+              : options && options.forceRefreshAI
+                ? 'refresh'
+                : 'auto',
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           colsLimit: cols,
           rowsLimit: rows,

@@ -38,6 +38,8 @@ for (const [command, args] of checks) {
     cwd: process.cwd(),
   });
   if (result.status !== 0) {
+    const label = [command, ...args].join(' ');
+    console.error(`\nCheck failed: ${label}`);
     process.exit(result.status || 1);
   }
 }

@@ -441,6 +441,23 @@ function buildCellRecord(source, previousCell) {
   const nextVersion = sourceChanged
     ? (Number(previous.version) || 0) + 1
     : Number(previous.version) || 1;
+  const nextValue =
+    nextSourceType === 'formula' ? String(previous.value || '') : nextSource;
+  const nextDisplayValue =
+    nextSourceType === 'formula'
+      ? String(
+          previous.runtime &&
+            Object.prototype.hasOwnProperty.call(previous.runtime, 'displayValue')
+            ? previous.runtime.displayValue == null
+              ? previous.value || ''
+              : previous.runtime.displayValue
+            : Object.prototype.hasOwnProperty.call(previous, 'displayValue')
+              ? previous.displayValue == null
+                ? previous.value || ''
+                : previous.displayValue
+              : previous.value || '',
+        )
+      : nextSource;
 
   return {
     source: nextSource,
@@ -457,8 +474,8 @@ function buildCellRecord(source, previousCell) {
       previous && previous.runtime && typeof previous.runtime === 'object'
         ? { ...previous.runtime }
         : null,
-    value:
-      nextSourceType === 'formula' ? String(previous.value || '') : nextSource,
+    value: nextValue,
+    displayValue: nextDisplayValue,
     state:
       nextSourceType === 'formula'
         ? sourceChanged
@@ -667,7 +684,11 @@ export function buildWorkbookFromFlatStorage(
         : '';
       const persistedValue = String(cell.value ?? fallbackValue);
       const persistedDisplayValue = String(
-        cell.displayValue ?? persistedValue,
+        Object.prototype.hasOwnProperty.call(cell, 'displayValue')
+          ? cell.displayValue == null
+            ? persistedValue
+            : cell.displayValue
+          : persistedValue,
       );
       nextCells[cellId] = {
         source: sourceValue,
@@ -677,7 +698,6 @@ export function buildWorkbookFromFlatStorage(
         state: String(
           cell.state || (cell.sourceType === 'formula' ? 'stale' : 'resolved'),
         ),
-        error: String(cell.error || ''),
         generatedBy,
         lastProcessedChannelEventIds: isPlainObject(
           cell.lastProcessedChannelEventIds,

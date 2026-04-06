@@ -13,6 +13,26 @@ function normalizeChannelBinding(bindingValue) {
   return { id, label, mode, eventMode: mode };
 }
 
+function hasMeaningfulCellPresentation(cellValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : {};
+  return !!(
+    String(cell.format || 'text') !== 'text' ||
+    String(cell.align || 'left') !== 'left' ||
+    cell.wrapText === true ||
+    cell.bold === true ||
+    cell.italic === true ||
+    cell.decimalPlaces != null ||
+    String(cell.backgroundColor || '') !== '' ||
+    String(cell.fontFamily || 'default') !== 'default' ||
+    (Number.isFinite(cell.fontSize) && Number(cell.fontSize) !== 14) ||
+    (isPlainObject(cell.borders) &&
+      (cell.borders.top === true ||
+        cell.borders.right === true ||
+        cell.borders.bottom === true ||
+        cell.borders.left === true))
+  );
+}
+
 export function getWorkbookSheetCells(workbookValue, sheetId) {
   const workbook = isPlainObject(workbookValue) ? workbookValue : {};
   const sheets = isPlainObject(workbook.sheets) ? workbook.sheets : {};
@@ -87,6 +107,13 @@ export function getCellRuntimeValueText(cellValue) {
 export function getCellDisplayValueText(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   if (!cell) return '';
+  if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'displayValue')) {
+    return String(
+      cell.runtime.displayValue == null
+        ? cell.value || ''
+        : cell.runtime.displayValue,
+    );
+  }
   return String(
     Object.prototype.hasOwnProperty.call(cell, 'displayValue')
       ? cell.displayValue
@@ -106,6 +133,9 @@ export function getCellStateText(cellValue) {
 
 export function getCellErrorText(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
+  if (cell && cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'error')) {
+    return String(cell.runtime.error || '');
+  }
   return cell ? String(cell.error || '') : '';
 }
 
@@ -119,7 +149,6 @@ export function buildWorkbookCellPatchRecordFromCell(cellValue) {
     displayValue: getCellDisplayValueText(cell),
     state: getCellStateText(cell),
     error: getCellErrorText(cell),
-    meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
     channelBinding: normalizeChannelBinding(cell.channelBinding),
   };
 }
@@ -134,7 +163,6 @@ export function normalizeRuntimeCellForDiffRecord(cellValue) {
     displayValue: getCellDisplayValueText(cell),
     state: getCellStateText(cell),
     error: getCellErrorText(cell),
-    meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
     channelBinding: normalizeChannelBinding(cell.channelBinding),
   };
 }
@@ -153,16 +181,20 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
   if (Object.prototype.hasOwnProperty.call(cell, 'value')) {
     snapshot.value = String(cell.value == null ? '' : cell.value);
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'displayValue')) {
-    snapshot.displayValue = String(
-      cell.displayValue == null ? cell.value || '' : cell.displayValue,
-    );
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'displayValue')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'displayValue')
+  ) {
+    snapshot.displayValue = getCellDisplayValueText(cell);
   }
   if (Object.prototype.hasOwnProperty.call(cell, 'state')) {
     snapshot.state = String(cell.state || '');
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'error')) {
-    snapshot.error = String(cell.error || '');
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'error')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'error')
+  ) {
+    snapshot.error = getCellErrorText(cell);
   }
   if (
     cell.lastProcessedChannelEventIds &&
@@ -179,9 +211,6 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
   }
   if (cell.channelBinding && typeof cell.channelBinding === 'object') {
     snapshot.channelBinding = normalizeChannelBinding(cell.channelBinding);
-  }
-  if (cell.meta && typeof cell.meta === 'object') {
-    snapshot.meta = { ...cell.meta };
   }
   if (Object.prototype.hasOwnProperty.call(cell, 'computedVersion')) {
     snapshot.computedVersion = Number(cell.computedVersion || 0);
@@ -205,7 +234,6 @@ export function hasRuntimeCellFields(cellValue) {
     String(cell.error || '') ||
     String(cell.displayValue || '') ||
     String(cell.value || '') ||
-    cell.meta ||
     cell.channelBinding ||
     cell.channelFeedMeta ||
     (cell.lastProcessedChannelEventIds &&
@@ -224,22 +252,32 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   const source = String(cell.source || '');
   const generatedBy = String(cell.generatedBy || '').toUpperCase();
   const isFormula = !!source && /^[='>#]/.test(source);
+  const channelBinding = normalizeChannelBinding(cell.channelBinding);
+  const schedule =
+    cell.schedule && typeof cell.schedule === 'object' ? cell.schedule : null;
 
   if (!source && generatedBy) {
     return null;
   }
 
+  if (
+    !source &&
+    !generatedBy &&
+    !schedule &&
+    !channelBinding &&
+    !hasMeaningfulCellPresentation(cell)
+  ) {
+    return null;
+  }
+
   if (isFormula) {
     return {
-      ...cell,
-      value: '',
-      displayValue: '',
-      state: 'stale',
-      error: '',
-      lastProcessedChannelEventIds: {},
-      channelFeedMeta: null,
-      channelBinding: normalizeChannelBinding(cell.channelBinding),
-      meta: isPlainObject(cell.meta) ? { ...cell.meta } : null,
+    ...cell,
+    value: '',
+    state: 'stale',
+    lastProcessedChannelEventIds: {},
+    channelFeedMeta: null,
+      channelBinding: channelBinding,
       computedVersion: 0,
       dependencyVersion: 0,
       dependencySignature: '',
@@ -250,12 +288,10 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   return {
     ...cell,
     value: source,
-    displayValue: source,
     state: source ? 'resolved' : '',
-    error: '',
     lastProcessedChannelEventIds: {},
     channelFeedMeta: null,
-    channelBinding: normalizeChannelBinding(cell.channelBinding),
+    channelBinding: channelBinding,
     computedVersion: nextVersion,
     dependencyVersion: nextVersion,
     dependencySignature: '',

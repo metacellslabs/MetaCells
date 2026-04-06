@@ -1,6 +1,6 @@
 // Description: reference methods extracted from FormulaEngine for smaller logical modules.
 export const referenceMethods = {
-  regionToRawCsv(sheetId, startCellId, endCellId) {
+  regionToRawCsv(sheetId, startCellId, endCellId, options) {
     var start = this.parseCellId(startCellId);
     var end = this.parseCellId(endCellId);
     if (!start || !end) return '';
@@ -15,7 +15,7 @@ export const referenceMethods = {
       var rowValues = [];
       for (var c = colStart; c <= colEnd; c++) {
         var cellId = this.columnIndexToLabel(c) + r;
-        var raw = this.storageService.getCellValue(sheetId, cellId);
+        var raw = this.getCellSourceValue(sheetId, cellId, options);
         rowValues.push(this.escapeCsv(raw == null ? '' : String(raw)));
       }
       rows.push(rowValues.join(','));
@@ -24,7 +24,7 @@ export const referenceMethods = {
     return rows.join('\n');
   },
 
-  regionToCsv(sheetId, startCellId, endCellId, stack) {
+  regionToCsv(sheetId, startCellId, endCellId, stack, options) {
     var start = this.parseCellId(startCellId);
     var end = this.parseCellId(endCellId);
     if (!start || !end) return '';
@@ -39,7 +39,7 @@ export const referenceMethods = {
       var rowValues = [];
       for (var c = colStart; c <= colEnd; c++) {
         var cellId = this.columnIndexToLabel(c) + r;
-        var value = this.evaluateCell(sheetId, cellId, stack);
+        var value = this.evaluateCell(sheetId, cellId, stack, options);
         rowValues.push(this.escapeCsv(value == null ? '' : String(value)));
       }
       rows.push(rowValues.join(','));
@@ -102,6 +102,23 @@ export const referenceMethods = {
 
   escapeForDoubleQuotedString(text) {
     return String(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  },
+
+  enumerateRegionCellIds(startCellId, endCellId) {
+    var start = this.parseCellId(startCellId);
+    var end = this.parseCellId(endCellId);
+    if (!start || !end) return [];
+    var rowStart = Math.min(start.row, end.row);
+    var rowEnd = Math.max(start.row, end.row);
+    var colStart = Math.min(start.col, end.col);
+    var colEnd = Math.max(start.col, end.col);
+    var cellIds = [];
+    for (var row = rowStart; row <= rowEnd; row += 1) {
+      for (var col = colStart; col <= colEnd; col += 1) {
+        cellIds.push(this.columnIndexToLabel(col) + row);
+      }
+    }
+    return cellIds;
   },
 
   coerce(value) {

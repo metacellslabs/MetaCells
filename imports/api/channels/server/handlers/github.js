@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { defineChannelHandler } from '../handler-definition.js';
+import { logChannelServerMessage } from '../logging.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -20,7 +21,7 @@ function formatNestedError(error) {
 }
 
 function logGitHub(event, payload) {
-  console.log(`[channels.github] ${event}`, payload);
+  logChannelServerMessage('channels.github', event, payload);
 }
 
 function validateGitHubSettings(settings) {

@@ -114,12 +114,16 @@ export function restoreLocalAttachmentRuntimeState(app, entries) {
   }
 }
 
-export function getRenderTargetsForComputeResult(app, computedValues, didResort) {
+export function getRenderTargetsForComputeResult(app, changedCellIds, didResort) {
   var allInputs = Array.isArray(app.inputs) ? app.inputs : [];
   if (didResort) return allInputs;
-  var values =
-    computedValues && typeof computedValues === 'object' ? computedValues : {};
-  var ids = Object.keys(values);
+  var ids = Array.isArray(changedCellIds)
+    ? changedCellIds
+        .map(function (cellId) {
+          return String(cellId || '').toUpperCase();
+        })
+        .filter(Boolean)
+    : [];
   if (!ids.length) return [];
   if (ids.length >= allInputs.length) return allInputs;
   var targets = [];

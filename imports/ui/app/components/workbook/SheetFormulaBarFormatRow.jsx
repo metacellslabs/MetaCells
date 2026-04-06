@@ -63,6 +63,7 @@ export function SheetFormulaBarFormatRow({
   onToggleFormulaTrackerPanel,
   onApplyAIResultMode,
   onApplyChannelBindingSelection,
+  onClearChannelBindingSelection,
   onHandleRegionRecording,
   onDownloadRegionRecording,
 }) {
@@ -95,6 +96,7 @@ export function SheetFormulaBarFormatRow({
   const channelModeLabel =
     formulaBarUi.channelMode === 'send' ? 'Send' : 'Incoming';
   const currentChannelLabel = String(formulaBarUi.channelLabel || '').trim().toLowerCase();
+  const hasChannelBinding = !!currentChannelLabel;
   const channelButtonLabel = formulaBarUi.channelLabel
     ? `/${formulaBarUi.channelLabel} ${channelModeLabel}`
     : 'Connect to channel';
@@ -698,6 +700,30 @@ export function SheetFormulaBarFormatRow({
         </button>
           {channelMenuOpen ? (
             <div className="toolbar-channel-popover" role="menu">
+              {hasChannelBinding ? (
+                <div className="toolbar-channel-popover-item is-active">
+                  <div className="toolbar-channel-popover-copy">
+                    <strong>Current</strong>
+                  </div>
+                  <div className="toolbar-channel-popover-actions">
+                    <button
+                      type="button"
+                      data-testid="bind-channel-clear-button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onClearChannelBindingSelection();
+                        setChannelMenuOpen(false);
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault();
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {Array.isArray(formulaBarUi.channelOptions) &&
               formulaBarUi.channelOptions.length ? (
                 formulaBarUi.channelOptions.map((channel) => {

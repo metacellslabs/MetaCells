@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {
+  describeViolation,
   printViolationsAndExit,
-  relativeFile,
   resolveFiles,
   rootDir,
 } from './guard-utils.mjs';
@@ -35,7 +35,22 @@ for (const file of resolveFiles(scanRoots)) {
   if (!touchesSelection) continue;
   const touchesMutation = mutationPatterns.some((pattern) => pattern.test(source));
   if (!touchesMutation) continue;
-  violations.push(relativeFile(file));
+  const lines = source.split('\n');
+  const lineNumber = lines.findIndex(
+    (line) =>
+      selectionPatterns.some((pattern) => pattern.test(line)) &&
+      mutationPatterns.some((pattern) => pattern.test(line)),
+  ) + 1;
+  const fallbackLineNumber =
+    lineNumber ||
+    lines.findIndex((line) => mutationPatterns.some((pattern) => pattern.test(line))) + 1;
+  violations.push(
+    describeViolation(
+      file,
+      fallbackLineNumber || 1,
+      'selection mutation path uses raw selected ids',
+    ),
+  );
 }
 
 printViolationsAndExit(

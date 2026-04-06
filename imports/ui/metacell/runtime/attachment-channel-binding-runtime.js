@@ -177,6 +177,68 @@ function buildChannelBindingRaw(app, rawValue, channelId, channelLabel, mode) {
   return '# /' + normalizedLabel + ' ' + prompt;
 }
 
+function buildClearedChannelBindingRaw(app, rawValue, channelLabel, bindingMode) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  if (!raw.trim()) return raw;
+  if (raw.trim().charAt(0) === '=') {
+    return stripSpecificChannelMention(raw, channelLabel);
+  }
+
+  var channelMode = getChannelBindingMode(app, raw);
+  if (channelMode === 'log') return '';
+
+  var prompt = stripSpecificChannelMention(
+    getChannelBindingPrompt(app, raw),
+    channelLabel,
+  );
+  if (!prompt) return '';
+
+  if (channelMode === 'note') return "' " + prompt;
+
+  if (
+    channelMode === 'list' &&
+    app &&
+    app.formulaEngine &&
+    typeof app.formulaEngine.parseListShortcutSpec === 'function'
+  ) {
+    var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
+    var listPrefix = '';
+    if (listSpec && listSpec.includeAttachments) {
+      listPrefix = '+' + (listSpec.days && listSpec.days > 1 ? String(listSpec.days) : '');
+    }
+    return '> ' + (listPrefix ? listPrefix + ' ' : '') + prompt;
+  }
+
+  if (
+    channelMode === 'table' &&
+    app &&
+    app.formulaEngine &&
+    typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function'
+  ) {
+    var feedSpec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
+    if (feedSpec) {
+      var feedPrefix =
+        (feedSpec.includeAttachments ? '+' : '') +
+        (feedSpec.days && feedSpec.days > 1 ? String(feedSpec.days) : '');
+      return '# ' + (feedPrefix ? feedPrefix + ' ' : '') + prompt;
+    }
+  }
+
+  if (
+    channelMode === 'table' &&
+    app &&
+    app.formulaEngine &&
+    typeof app.formulaEngine.parseTablePromptSpec === 'function'
+  ) {
+    var tableSpec = app.formulaEngine.parseTablePromptSpec(raw);
+    if (tableSpec && tableSpec.cols && tableSpec.rows) {
+      return '# ' + prompt + ';' + tableSpec.cols + ';' + tableSpec.rows;
+    }
+  }
+
+  return stripSpecificChannelMention(raw, channelLabel);
+}
+
 function focusFormulaInputAtEnd(app) {
   if (!app || !app.formulaInput) return;
   app.formulaInput.focus();
@@ -288,6 +350,46 @@ export function applyChannelBindingSelection(app, channelId, selectedMode) {
         : null;
     app.commitRawCellEdit(activeCellId, nextRaw, trace, {
       origin: 'toolbar-channel-binding',
+    });
+  }
+  if (typeof app.syncActiveEditorValue === 'function') {
+    app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
+  }
+  focusFormulaInputAtEnd(app);
+  syncChannelBindingControl(app);
+}
+
+export function clearChannelBindingSelection(app) {
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
+  if (!activeCellId) {
+    syncChannelBindingControl(app);
+    return;
+  }
+
+  var currentRaw = getFormulaBarRawValue(app, activeCellId);
+  var storedBinding = getStoredChannelBinding(app, activeCellId);
+  var currentLabel =
+    String((storedBinding && storedBinding.label) || '').trim() ||
+    getBoundChannelLabel(app, currentRaw);
+  var currentMode =
+    String((storedBinding && storedBinding.mode) || '').trim().toLowerCase() ||
+    'incoming';
+  var nextRaw = buildClearedChannelBindingRaw(
+    app,
+    currentRaw,
+    currentLabel,
+    currentMode,
+  );
+
+  app.setCellChannelBinding(activeCellId, null);
+
+  if (nextRaw !== currentRaw && typeof app.commitRawCellEdit === 'function') {
+    var trace =
+      typeof app.beginCellUpdateTrace === 'function'
+        ? app.beginCellUpdateTrace(activeCellId, nextRaw)
+        : null;
+    app.commitRawCellEdit(activeCellId, nextRaw, trace, {
+      origin: 'toolbar-channel-binding-clear',
     });
   }
   if (typeof app.syncActiveEditorValue === 'function') {

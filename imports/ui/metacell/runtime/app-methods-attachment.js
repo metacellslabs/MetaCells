@@ -44,6 +44,12 @@ export function installAttachmentMethods(SpreadsheetApp) {
     );
   };
 
+  SpreadsheetApp.prototype.clearChannelBindingSelection = function () {
+    return loadAttachmentRuntime().then(({ channelBinding }) =>
+      channelBinding.clearChannelBindingSelection(this),
+    );
+  };
+
   SpreadsheetApp.prototype.readAttachedFileContent = function (file, preparedBase64) {
     return loadAttachmentRuntime().then(({ upload }) =>
       upload.readAttachedFileContent(this, file, preparedBase64),

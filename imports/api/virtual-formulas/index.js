@@ -1,0 +1,3340 @@
+import crypto from 'crypto';
+import { AppError } from '../../../lib/app-error.js';
+import { check, Match } from '../../../lib/check.js';
+import { registerMethods } from '../../../lib/rpc.js';
+import { defineModel } from '../../../lib/orm.js';
+import { getActiveChannelPayloadMap } from '../channels/runtime-state.js';
+
+export const VirtualFormulaDefinitions = defineModel(
+  'virtual_formula_definitions',
+);
+export const VirtualFormulaInstallations = defineModel(
+  'virtual_formula_installations',
+);
+export const VirtualFormulaRuns = defineModel('virtual_formula_runs');
+export const VirtualFormulaWatchers = defineModel('virtual_formula_watchers');
+export const VirtualFormulaRunCommits = defineModel(
+  'virtual_formula_run_commits',
+);
+export const VirtualFormulaRunSteps = defineModel('virtual_formula_run_steps');
+export const VirtualFormulaRunCheckpoints = defineModel(
+  'virtual_formula_run_checkpoints',
+);
+
+let refreshRuntimeInvocationHook = null;
+let evaluateRuntimeCellHook = null;
+
+function sha1(value) {
+  return crypto.createHash('sha1').update(String(value || '')).digest('hex');
+}
+
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function normalizeStringArray(value) {
+  return (Array.isArray(value) ? value : [])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+}
+
+function normalizeExternalSelectorValue(value) {
+  return String(value || '').trim();
+}
+
+function mapRuntimeOutputKindToFormulaKind(outputKind) {
+  const normalized = String(outputKind || '').trim().toLowerCase();
+  if (normalized === 'region') return 'table';
+  if (normalized === 'cell') return 'ask';
+  if (normalized === 'report') return 'formula-fallback';
+  return normalized || 'ask';
+}
+
+function buildRuntimeExternalSelectorFields(source, definitionId, invocationHash) {
+  const input = asPlainObject(source);
+  const sheetDocumentId = String(input.sheetDocumentId || '').trim();
+  const activeSheetId = String(input.activeSheetId || '').trim();
+  const rootCellId = String(input.rootCellId || '').trim().toUpperCase();
+  const normalizedDefinitionId = String(definitionId || '').trim();
+  const normalizedInvocationHash = String(invocationHash || '').trim();
+  const formulaKind = String(
+    input.formulaKind || mapRuntimeOutputKindToFormulaKind(input.outputKind),
+  )
+    .trim()
+    .toLowerCase();
+  const queueIdentity =
+    sheetDocumentId && rootCellId && formulaKind
+      ? [sheetDocumentId, activeSheetId, rootCellId, formulaKind].join(':')
+      : '';
+  const externalKey =
+    sheetDocumentId &&
+    activeSheetId &&
+    rootCellId &&
+    normalizedDefinitionId &&
+    normalizedInvocationHash
+      ? [
+          'vf',
+          sheetDocumentId,
+          activeSheetId,
+          rootCellId,
+          normalizedDefinitionId,
+          normalizedInvocationHash,
+        ].join(':')
+      : '';
+
+  return {
+    externalKey,
+    externalQueueIdentity: String(input.queueIdentity || queueIdentity).trim(),
+    externalDedupeKey: String(input.dedupeKey || '').trim(),
+  };
+}
+
+function normalizePackageId(value, fallbackPrefix) {
+  const raw = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (raw) return raw;
+  return `${String(fallbackPrefix || 'vf').trim() || 'vf'}-${sha1(
+    Date.now(),
+  ).slice(0, 10)}`;
+}
+
+function normalizeSchemaField(value, index) {
+  const field = asPlainObject(value);
+  return {
+    id: normalizePackageId(field.id || field.name || `field-${index + 1}`, 'field'),
+    name: String(field.name || field.id || `Field ${index + 1}`).trim(),
+    type: String(field.type || 'string').trim().toLowerCase() || 'string',
+    required: field.required !== false,
+    description: String(field.description || '').trim(),
+    defaultValue: Object.prototype.hasOwnProperty.call(field, 'defaultValue')
+      ? field.defaultValue
+      : null,
+  };
+}
+
+function normalizeCapability(value, index) {
+  const item = asPlainObject(value);
+  return {
+    id: normalizePackageId(item.id || item.name || `capability-${index + 1}`, 'cap'),
+    name: String(item.name || item.id || `Capability ${index + 1}`).trim(),
+    required: item.required !== false,
+    description: String(item.description || '').trim(),
+  };
+}
+
+function normalizeRole(value, index, kind) {
+  const item = asPlainObject(value);
+  return {
+    id: normalizePackageId(item.id || item.roleId || `${kind}-${index + 1}`, kind),
+    label: String(item.label || item.name || item.id || '').trim(),
+    kind: String(item.kind || kind).trim().toLowerCase() || kind,
+    required: item.required !== false,
+    multiplicity:
+      String(item.multiplicity || item.cardinality || 'one').trim().toLowerCase() ===
+      'many'
+        ? 'many'
+        : 'one',
+    bindingMode: String(item.bindingMode || '').trim().toLowerCase(),
+    acceptedMimeTypes: normalizeStringArray(item.acceptedMimeTypes),
+    capabilities: (Array.isArray(item.capabilities) ? item.capabilities : []).map(
+      normalizeCapability,
+    ),
+    schema: (Array.isArray(item.schema) ? item.schema : []).map(normalizeSchemaField),
+    description: String(item.description || '').trim(),
+  };
+}
+
+function normalizeBundledResource(value, index) {
+  const item = asPlainObject(value);
+  return {
+    id: normalizePackageId(item.id || item.name || `bundled-${index + 1}`, 'bundled'),
+    name: String(item.name || item.id || `Bundled Resource ${index + 1}`).trim(),
+    mimeType: String(item.mimeType || item.type || 'application/octet-stream').trim(),
+    encoding:
+      String(item.encoding || 'utf8').trim().toLowerCase() === 'base64'
+        ? 'base64'
+        : 'utf8',
+    content: String(item.content || ''),
+    description: String(item.description || '').trim(),
+  };
+}
+
+function normalizeConfigurableCell(value, index) {
+  const item = asPlainObject(value);
+  return {
+    id: normalizePackageId(item.id || item.configKey || `config-${index + 1}`, 'config'),
+    configKey: normalizePackageId(
+      item.configKey || item.id || `config-${index + 1}`,
+      'config',
+    ),
+    sheetId: String(item.sheetId || '').trim(),
+    cellId: String(item.cellId || '').trim().toUpperCase(),
+    label: String(item.label || item.configKey || item.cellId || '').trim(),
+    description: String(item.description || '').trim(),
+    inputType: String(item.inputType || 'text').trim().toLowerCase() || 'text',
+    required: item.required === true,
+    defaultValue: Object.prototype.hasOwnProperty.call(item, 'defaultValue')
+      ? item.defaultValue
+      : null,
+  };
+}
+
+function normalizeExecutionStep(value, index) {
+  const item = asPlainObject(value);
+  return {
+    id: normalizePackageId(item.id || `step-${index + 1}`, 'step'),
+    kind: String(item.kind || 'eval-cell').trim().toLowerCase() || 'eval-cell',
+    label: String(item.label || item.id || '').trim(),
+    dependsOn: normalizeStringArray(item.dependsOn),
+    nodeRef: String(item.nodeRef || '').trim(),
+    config: asPlainObject(item.config),
+  };
+}
+
+function normalizeRunStepRecord(value, index) {
+  const item = asPlainObject(value);
+  return {
+    stepId: normalizePackageId(item.stepId || item.id || `step-${index + 1}`, 'step'),
+    sequence: Math.max(1, Number(item.sequence) || index + 1),
+    kind: String(item.kind || 'eval-cell').trim().toLowerCase() || 'eval-cell',
+    label: String(item.label || item.stepId || item.id || '').trim(),
+    dependsOn: normalizeStringArray(item.dependsOn),
+    nodeRef: String(item.nodeRef || '').trim(),
+    config: asPlainObject(item.config),
+  };
+}
+
+export function normalizeVirtualFormulaPackage(value) {
+  const input = asPlainObject(value);
+  const manifest = asPlainObject(input.manifest);
+  const definition = asPlainObject(input.definition);
+  const metadata = asPlainObject(input.metadata);
+  const normalizedId = normalizePackageId(
+    manifest.id || definition.id || metadata.id || definition.name || manifest.title,
+    'vf',
+  );
+  const normalizedVersion = Math.max(1, Number(manifest.version || definition.version) || 1);
+  const normalizedName = String(
+    definition.name || manifest.title || metadata.title || normalizedId,
+  ).trim();
+
+  const sourceRoles = (Array.isArray(definition.sourceRoles)
+    ? definition.sourceRoles
+    : []
+  ).map((entry, index) => normalizeRole(entry, index, 'source'));
+  const resourceRoles = (Array.isArray(definition.resourceRoles)
+    ? definition.resourceRoles
+    : []
+  ).map((entry, index) => normalizeRole(entry, index, 'resource'));
+  const bundledResources = (Array.isArray(definition.bundledResources)
+    ? definition.bundledResources
+    : []
+  ).map(normalizeBundledResource);
+  const configurableCells = (Array.isArray(definition.configurableCells)
+    ? definition.configurableCells
+    : []
+  ).map(normalizeConfigurableCell);
+
+  return {
+    manifest: {
+      format: 'metacells-virtual-formula-package',
+      version: 1,
+      id: normalizedId,
+      packageVersion: normalizedVersion,
+      title: normalizedName,
+      exportedAt: String(manifest.exportedAt || '').trim(),
+      description: String(manifest.description || definition.description || '').trim(),
+      tags: normalizeStringArray(manifest.tags || metadata.tags),
+    },
+    definition: {
+      id: normalizedId,
+      name: normalizedName,
+      version: normalizedVersion,
+      description: String(definition.description || manifest.description || '').trim(),
+      inputs: (Array.isArray(definition.inputs) ? definition.inputs : []).map(
+        normalizeSchemaField,
+      ),
+      outputs: (Array.isArray(definition.outputs) ? definition.outputs : []).map(
+        normalizeSchemaField,
+      ),
+      sourceRoles,
+      resourceRoles,
+      bundledResources,
+      configurableCells,
+      capabilities: (Array.isArray(definition.capabilities)
+        ? definition.capabilities
+        : []
+      ).map(normalizeCapability),
+      defaults: asPlainObject(definition.defaults),
+      executionGraph: {
+        version: Math.max(
+          1,
+          Number(
+            asPlainObject(definition.executionGraph).version ||
+              asPlainObject(definition.executionSpec).version,
+          ) || 1,
+        ),
+        nodes: (Array.isArray(asPlainObject(definition.executionGraph).nodes)
+          ? asPlainObject(definition.executionGraph).nodes
+          : Array.isArray(definition.executionSteps)
+            ? definition.executionSteps
+            : []
+        ).map(normalizeExecutionStep),
+      },
+    },
+    metadata: {
+      authorName: String(metadata.authorName || '').trim(),
+      authorId: String(metadata.authorId || '').trim(),
+      sourceWorkbookId: String(metadata.sourceWorkbookId || '').trim(),
+      sourceSheetId: String(metadata.sourceSheetId || '').trim(),
+    },
+  };
+}
+
+function assertPackageSemantics(pkg) {
+  const definition = asPlainObject(pkg.definition);
+  if (!String(definition.name || '').trim()) {
+    throw new AppError(
+      'virtual-formula-invalid-package',
+      'Virtual formula package requires a name',
+    );
+  }
+  const configurableCells = Array.isArray(definition.configurableCells)
+    ? definition.configurableCells
+    : [];
+  configurableCells.forEach((entry) => {
+    if (!String(entry.sheetId || '').trim() || !String(entry.cellId || '').trim()) {
+      throw new AppError(
+        'virtual-formula-invalid-package',
+        'Configurable cells require both sheetId and cellId',
+      );
+    }
+  });
+}
+
+function normalizeBindingEntry(value, index) {
+  const item = asPlainObject(value);
+  return {
+    roleId: normalizePackageId(item.roleId || item.id || `binding-${index + 1}`, 'role'),
+    bindingType: String(item.bindingType || 'user-provided').trim().toLowerCase(),
+    localResourceId: String(item.localResourceId || '').trim(),
+    localSheetId: String(item.localSheetId || '').trim(),
+    localCellId: String(item.localCellId || '').trim().toUpperCase(),
+    config: asPlainObject(item.config),
+  };
+}
+
+function normalizeConfigOverride(value, index) {
+  const item = asPlainObject(value);
+  return {
+    configKey: normalizePackageId(
+      item.configKey || item.id || `override-${index + 1}`,
+      'config',
+    ),
+    value: Object.prototype.hasOwnProperty.call(item, 'value') ? item.value : null,
+  };
+}
+
+function hasBindingTarget(binding) {
+  if (String(binding.localResourceId || '').trim()) return true;
+  if (
+    String(binding.localSheetId || '').trim() &&
+    String(binding.localCellId || '').trim()
+  ) {
+    return true;
+  }
+  return Object.keys(asPlainObject(binding.config)).length > 0;
+}
+
+function extractBindingMimeType(binding) {
+  const config = asPlainObject(binding.config);
+  return String(
+    config.mimeType || config.attachedMimeType || config.type || '',
+  )
+    .trim()
+    .toLowerCase();
+}
+
+export function buildInstallRequirements(definitionRecord) {
+  const definition = asPlainObject(
+    definitionRecord && definitionRecord.definition ? definitionRecord.definition : definitionRecord,
+  );
+  const sourceRoles = Array.isArray(definition.sourceRoles) ? definition.sourceRoles : [];
+  const resourceRoles = Array.isArray(definition.resourceRoles)
+    ? definition.resourceRoles
+    : [];
+  const bundledResources = Array.isArray(definition.bundledResources)
+    ? definition.bundledResources
+    : [];
+  const configurableCells = Array.isArray(definition.configurableCells)
+    ? definition.configurableCells
+    : [];
+
+  const bindingRequirements = sourceRoles
+    .map((role) => ({
+      roleId: role.id,
+      roleType: 'source',
+      label: String(role.label || role.id || '').trim(),
+      required: role.required !== false,
+      multiplicity:
+        String(role.multiplicity || 'one').trim().toLowerCase() === 'many'
+          ? 'many'
+          : 'one',
+      bindingMode: String(role.bindingMode || '').trim().toLowerCase(),
+      acceptedMimeTypes: normalizeStringArray(role.acceptedMimeTypes),
+      capabilities: Array.isArray(role.capabilities) ? role.capabilities : [],
+      schema: Array.isArray(role.schema) ? role.schema : [],
+      description: String(role.description || '').trim(),
+    }))
+    .concat(
+      resourceRoles.map((role) => ({
+        roleId: role.id,
+        roleType: 'resource',
+        label: String(role.label || role.id || '').trim(),
+        required: role.required !== false,
+        multiplicity:
+          String(role.multiplicity || 'one').trim().toLowerCase() === 'many'
+            ? 'many'
+            : 'one',
+        bindingMode: String(role.bindingMode || '').trim().toLowerCase(),
+        acceptedMimeTypes: normalizeStringArray(role.acceptedMimeTypes),
+        capabilities: Array.isArray(role.capabilities) ? role.capabilities : [],
+        schema: Array.isArray(role.schema) ? role.schema : [],
+        description: String(role.description || '').trim(),
+      })),
+    );
+
+  return {
+    definitionId: String(definition.id || '').trim(),
+    name: String(definition.name || '').trim(),
+    version: Number(definition.version) || 1,
+    requiredSourceRoles: bindingRequirements.filter(
+      (entry) => entry.roleType === 'source' && entry.required,
+    ),
+    requiredResourceRoles: bindingRequirements.filter(
+      (entry) => entry.roleType === 'resource' && entry.required,
+    ),
+    bindingRequirements,
+    bundledResources: bundledResources.map((item) => ({
+      id: item.id,
+      name: item.name,
+      mimeType: item.mimeType,
+      encoding: item.encoding,
+      description: item.description,
+      installMode: 'bundled',
+    })),
+    configurableCells: configurableCells.map((item) => ({
+      id: item.id,
+      configKey: item.configKey,
+      sheetId: item.sheetId,
+      cellId: item.cellId,
+      label: item.label,
+      description: item.description,
+      inputType: item.inputType,
+      required: item.required === true,
+      defaultValue: Object.prototype.hasOwnProperty.call(item, 'defaultValue')
+        ? item.defaultValue
+        : null,
+    })),
+  };
+}
+
+function validateInstallationAgainstDefinition(definitionRecord, input, options = {}) {
+  const opts = asPlainObject(options);
+  const allowPendingBindings = opts.allowPendingBindings === true;
+  const requirements = buildInstallRequirements(definitionRecord);
+  const definition = asPlainObject(
+    definitionRecord && definitionRecord.definition ? definitionRecord.definition : definitionRecord,
+  );
+  const roles = {};
+  requirements.bindingRequirements.forEach((role) => {
+    roles[String(role.roleId || '').trim()] = role;
+  });
+
+  const bindings = (Array.isArray(input.bindingEntries) ? input.bindingEntries : []).map(
+    normalizeBindingEntry,
+  );
+  const overrides = (
+    Array.isArray(input.configurableCellOverrides) ? input.configurableCellOverrides : []
+  ).map(normalizeConfigOverride);
+
+  const bindingsByRoleId = {};
+  bindings.forEach((binding) => {
+    const roleId = String(binding.roleId || '').trim();
+    if (!bindingsByRoleId[roleId]) bindingsByRoleId[roleId] = [];
+    bindingsByRoleId[roleId].push(binding);
+  });
+
+  const overrideByKey = {};
+  overrides.forEach((entry) => {
+    overrideByKey[String(entry.configKey || '').trim()] = entry;
+  });
+
+  const errors = [];
+  const warnings = [];
+  const missingBindings = [];
+  const invalidBindings = [];
+  const missingConfigurableCells = [];
+  const unknownRoleIds = [];
+  const unknownConfigKeys = [];
+
+  Object.keys(bindingsByRoleId).forEach((roleId) => {
+    if (!roles[roleId]) {
+      unknownRoleIds.push(roleId);
+      warnings.push(`Unknown binding role: ${roleId}`);
+    }
+  });
+
+  requirements.bindingRequirements.forEach((role) => {
+    const roleBindings = bindingsByRoleId[String(role.roleId || '').trim()] || [];
+    if (role.required && !roleBindings.length) {
+      missingBindings.push(role.roleId);
+      if (!allowPendingBindings) {
+        errors.push(`Missing required ${role.roleType} binding: ${role.roleId}`);
+      }
+    }
+    if (role.multiplicity !== 'many' && roleBindings.length > 1) {
+      invalidBindings.push(role.roleId);
+      errors.push(`Role ${role.roleId} accepts only one binding`);
+    }
+    roleBindings.forEach((binding) => {
+      if (!hasBindingTarget(binding)) {
+        invalidBindings.push(role.roleId);
+        errors.push(`Binding for role ${role.roleId} is missing a local target`);
+      }
+      const bindingMode = String(role.bindingMode || '').trim().toLowerCase();
+      if (bindingMode === 'cell-attachment') {
+        return;
+      }
+      const acceptedMimeTypes = normalizeStringArray(role.acceptedMimeTypes);
+      const bindingMimeType = extractBindingMimeType(binding);
+      if (
+        acceptedMimeTypes.length &&
+        bindingMimeType &&
+        !acceptedMimeTypes.includes(bindingMimeType)
+      ) {
+        invalidBindings.push(role.roleId);
+        errors.push(
+          `Binding for role ${role.roleId} has incompatible mime type ${bindingMimeType}`,
+        );
+      }
+    });
+  });
+
+  const configurableCells = Array.isArray(definition.configurableCells)
+    ? definition.configurableCells
+    : [];
+  configurableCells.forEach((entry) => {
+    const configKey = String(entry.configKey || '').trim();
+    const hasDefault = Object.prototype.hasOwnProperty.call(entry, 'defaultValue');
+    const override = overrideByKey[configKey];
+    if (entry.required === true && !hasDefault && !override) {
+      missingConfigurableCells.push(configKey);
+      errors.push(`Missing required configurable cell override: ${configKey}`);
+    }
+  });
+
+  Object.keys(overrideByKey).forEach((configKey) => {
+    const exists = configurableCells.some(
+      (entry) => String(entry.configKey || '').trim() === configKey,
+    );
+    if (!exists) {
+      unknownConfigKeys.push(configKey);
+      warnings.push(`Unknown configurable cell override: ${configKey}`);
+    }
+  });
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    missingBindings,
+    invalidBindings: [...new Set(invalidBindings)],
+    missingConfigurableCells,
+    unknownRoleIds,
+    unknownConfigKeys,
+    bindingEntries: bindings,
+    configurableCellOverrides: overrides,
+    requirements,
+  };
+}
+
+async function upsertDefinitionRecord(normalizedPackage, publishState) {
+  const normalized = normalizeVirtualFormulaPackage(normalizedPackage);
+  const definitionId = String(normalized.definition.id || '').trim();
+  const existing = await VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': definitionId,
+  });
+  const payload = {
+    package: normalized,
+    definition: normalized.definition,
+    manifest: normalized.manifest,
+    metadata: normalized.metadata,
+    publishState: String(publishState || 'draft').trim().toLowerCase() || 'draft',
+  };
+
+  if (existing && existing._id) {
+    await VirtualFormulaDefinitions.updateAsync(existing._id, {
+      $set: payload,
+    });
+    return VirtualFormulaDefinitions.findOneAsync(existing._id);
+  }
+
+  return VirtualFormulaDefinitions.createAsync(payload);
+}
+
+function buildExportedPackage(definitionRecord, options) {
+  const source = asPlainObject(definitionRecord);
+  const pkg = normalizeVirtualFormulaPackage(source.package || source);
+  const opts = asPlainObject(options);
+  return {
+    ...pkg,
+    manifest: {
+      ...pkg.manifest,
+      exportedAt:
+        String(opts.exportedAt || '').trim() || new Date().toISOString(),
+      description:
+        String(opts.description || '').trim() || String(pkg.manifest.description || '').trim(),
+      tags: normalizeStringArray(
+        Array.isArray(opts.tags) ? opts.tags : pkg.manifest.tags,
+      ),
+    },
+    metadata: {
+      ...pkg.metadata,
+      exportedFromDefinitionId: String(pkg.definition.id || '').trim(),
+      exportedFromRecordId: String(source._id || '').trim(),
+    },
+  };
+}
+
+async function upsertInstallationRecord(definitionRecord, input) {
+  const definitionId = String(
+    definitionRecord &&
+      definitionRecord.definition &&
+      definitionRecord.definition.id
+      ? definitionRecord.definition.id
+      : '',
+  ).trim();
+  const validation = validateInstallationAgainstDefinition(definitionRecord, input, {
+    allowPendingBindings: input && input.allowPendingBindings === true,
+  });
+  if (!validation.ok) {
+    throw new AppError(
+      'virtual-formula-invalid-installation',
+      validation.errors.join('; '),
+    );
+  }
+
+  const payload = {
+    definitionId,
+    ownerId: String(input.ownerId || '').trim(),
+    bindingEntries: validation.bindingEntries,
+    configurableCellOverrides: validation.configurableCellOverrides,
+    active: input.active !== false,
+    definitionVersion:
+      Number(definitionRecord.definition && definitionRecord.definition.version) || 1,
+    validation: {
+      ok: validation.ok,
+      warnings: validation.warnings,
+      missingBindings: validation.missingBindings,
+      invalidBindings: validation.invalidBindings,
+      missingConfigurableCells: validation.missingConfigurableCells,
+      unknownRoleIds: validation.unknownRoleIds,
+      unknownConfigKeys: validation.unknownConfigKeys,
+    },
+  };
+
+  const existing = await VirtualFormulaInstallations.findOneAsync({
+    definitionId,
+    ownerId: payload.ownerId,
+  });
+  if (existing && existing._id) {
+    await VirtualFormulaInstallations.updateAsync(existing._id, {
+      $set: payload,
+    });
+    return VirtualFormulaInstallations.findOneAsync(existing._id);
+  }
+
+  return VirtualFormulaInstallations.createAsync(payload);
+}
+
+function normalizeRunSnapshot(value) {
+  const item = asPlainObject(value);
+  return {
+    cells: Array.isArray(item.cells) ? item.cells : [],
+    channels: Array.isArray(item.channels) ? item.channels : [],
+    resources: Array.isArray(item.resources) ? item.resources : [],
+    configurableCells: Array.isArray(item.configurableCells)
+      ? item.configurableCells
+      : [],
+    workbookRevision: String(item.workbookRevision || '').trim(),
+  };
+}
+
+export async function loadInstalledVirtualFormulaDefinitions(ownerId = 'local-runtime') {
+  const normalizedOwnerId = String(ownerId || '').trim();
+  const installations = await VirtualFormulaInstallations.find(
+    {
+      ownerId: normalizedOwnerId,
+      active: { $ne: false },
+    },
+    { sort: { updatedAt: -1 } },
+  ).fetchAsync();
+  if (!Array.isArray(installations) || !installations.length) return {};
+
+  const definitionIds = installations
+    .map((item) => String(item && item.definitionId ? item.definitionId : '').trim())
+    .filter(Boolean);
+  if (!definitionIds.length) return {};
+
+  const definitions = await VirtualFormulaDefinitions.find(
+    { 'definition.id': { $in: definitionIds } },
+    { sort: { updatedAt: -1 } },
+  ).fetchAsync();
+  const definitionById = {};
+  (Array.isArray(definitions) ? definitions : []).forEach((item) => {
+    const definitionId = String(
+      item && item.definition && item.definition.id ? item.definition.id : '',
+    ).trim();
+    if (!definitionId) return;
+    definitionById[definitionId] = item;
+  });
+
+  const byName = {};
+  installations.forEach((installation) => {
+    const definitionId = String(
+      installation && installation.definitionId ? installation.definitionId : '',
+    ).trim();
+    const definitionRecord = definitionById[definitionId];
+    const definition =
+      definitionRecord &&
+      definitionRecord.definition &&
+      typeof definitionRecord.definition === 'object'
+        ? definitionRecord.definition
+        : null;
+    const name = String(definition && definition.name ? definition.name : '')
+      .trim()
+      .toUpperCase();
+    if (!name) return;
+    byName[name] = {
+      kind: 'installed',
+      name,
+      definitionId,
+      installationId: String(installation && installation._id ? installation._id : '').trim(),
+      definition,
+      installation,
+    };
+  });
+
+  return byName;
+}
+
+function buildRunStatusPayload(run, input) {
+  const patch = asPlainObject(input);
+  return {
+    status: String(patch.status || run.status || 'queued').trim().toLowerCase() || 'queued',
+    statusText: String(
+      Object.prototype.hasOwnProperty.call(patch, 'statusText')
+        ? patch.statusText
+        : run.statusText || '',
+    ).trim(),
+    currentStepId: String(
+      Object.prototype.hasOwnProperty.call(patch, 'currentStepId')
+        ? patch.currentStepId
+        : run.currentStepId || '',
+    ).trim(),
+    currentPhase: String(
+      Object.prototype.hasOwnProperty.call(patch, 'currentPhase')
+        ? patch.currentPhase
+        : run.currentPhase || '',
+    ).trim(),
+    waitingOn: normalizeStringArray(
+      Object.prototype.hasOwnProperty.call(patch, 'waitingOn')
+        ? patch.waitingOn
+        : run.waitingOn,
+    ),
+    resultPatch: asPlainObject(
+      Object.prototype.hasOwnProperty.call(patch, 'resultPatch')
+        ? patch.resultPatch
+        : run.resultPatch,
+    ),
+    error: String(
+      Object.prototype.hasOwnProperty.call(patch, 'error')
+        ? patch.error
+        : run.error || '',
+    ).trim(),
+    leaseOwner: String(
+      Object.prototype.hasOwnProperty.call(patch, 'leaseOwner')
+        ? patch.leaseOwner
+        : run.leaseOwner || '',
+    ).trim(),
+    leaseUntil: patch.leaseUntil || run.leaseUntil || null,
+    resumedAt: patch.resumedAt || null,
+  };
+}
+
+function buildCheckpointPayload(value) {
+  const item = asPlainObject(value);
+  return {
+    cursor: String(item.cursor || '').trim(),
+    phase: String(item.phase || '').trim(),
+    stepId: String(item.stepId || '').trim(),
+    statusText: String(item.statusText || '').trim(),
+    payload: asPlainObject(item.payload),
+    sequence: Number(item.sequence) || Date.now(),
+  };
+}
+
+async function appendRunCheckpointInternal(runId, value) {
+  const payload = buildCheckpointPayload(value);
+  return VirtualFormulaRunCheckpoints.createAsync({
+    runId,
+    cursor: payload.cursor,
+    phase: payload.phase,
+    stepId: payload.stepId,
+    statusText: payload.statusText,
+    payload: payload.payload,
+    sequence: payload.sequence,
+  });
+}
+
+async function getDefinitionRecordForRun(run) {
+  return VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': String(run && run.definitionId ? run.definitionId : '').trim(),
+  });
+}
+
+async function getInstallationRecordForRun(run) {
+  const installationId = String(run && run.installationId ? run.installationId : '').trim();
+  if (!installationId) return null;
+  return VirtualFormulaInstallations.findByIdAsync(installationId);
+}
+
+function buildCompletedStepOutputMap(steps) {
+  const result = {};
+  const source = Array.isArray(steps) ? steps : [];
+  for (let index = 0; index < source.length; index += 1) {
+    const step = source[index] || {};
+    if (String(step.status || '').trim().toLowerCase() !== 'completed') continue;
+    result[String(step.stepId || '').trim()] = asPlainObject(step.output);
+  }
+  return result;
+}
+
+function shiftCellIdByRows(cellId, rowOffset) {
+  const match = /^([A-Z]+)([0-9]+)$/.exec(String(cellId || '').trim().toUpperCase());
+  if (!match) return '';
+  return `${match[1]}${Math.max(1, (parseInt(match[2], 10) || 1) + (Number(rowOffset) || 0))}`;
+}
+
+function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run) {
+  const output = asPlainObject(runtimeOutput);
+  const evaluation = asPlainObject(evalOutput);
+  const kind = String(output.kind || '').trim().toLowerCase();
+  const runtimeRun = asPlainObject(run);
+  const runtimeSheetId = String(
+    runtimeRun.activeSheetId || runtimeRun.sheetId || output.sheetId || '',
+  ).trim();
+  const runtimeRootCellId = String(runtimeRun.rootCellId || '').trim().toUpperCase();
+  if (kind === 'cell' && (runtimeSheetId || output.sheetId) && (runtimeRootCellId || output.cellId)) {
+    return {
+      cells: {
+        [`${runtimeSheetId || String(output.sheetId).trim()}:${runtimeRootCellId || String(output.cellId).trim().toUpperCase()}`]:
+          Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
+            ? evaluation.computedValue
+            : '',
+      },
+    };
+  }
+  const regionSheetId = runtimeSheetId || String(output.sheetId || '').trim();
+  const regionStartCellId =
+    runtimeRootCellId && String(output.sourceCellId || '').trim().toUpperCase()
+      ? shiftCellIdByRows(runtimeRootCellId, 1)
+      : String(output.startCellId || '').trim().toUpperCase();
+  if (kind === 'region' && regionSheetId && regionStartCellId && Array.isArray(evaluation.spillMatrix)) {
+    const matrix = evaluation.spillMatrix;
+    const startCellId = regionStartCellId;
+    const match = /^([A-Z]+)([0-9]+)$/.exec(startCellId);
+    if (!match) return {};
+    const startColLabel = match[1];
+    const startRow = parseInt(match[2], 10) || 1;
+    let startCol = 0;
+    for (let i = 0; i < startColLabel.length; i += 1) {
+      startCol = startCol * 26 + (startColLabel.charCodeAt(i) - 64);
+    }
+    const cells = {};
+    for (let rowIndex = 0; rowIndex < matrix.length; rowIndex += 1) {
+      const row = Array.isArray(matrix[rowIndex]) ? matrix[rowIndex] : [matrix[rowIndex]];
+      for (let colIndex = 0; colIndex < row.length; colIndex += 1) {
+        let col = startCol + colIndex;
+        let label = '';
+        while (col > 0) {
+          const rem = (col - 1) % 26;
+          label = String.fromCharCode(65 + rem) + label;
+          col = Math.floor((col - 1) / 26);
+        }
+        cells[`${regionSheetId}:${label}${startRow + rowIndex}`] =
+          row[colIndex];
+      }
+    }
+    return { cells };
+  }
+  return {};
+}
+
+function pickStepConfigRoleIds(step) {
+  const config = asPlainObject(step && step.config);
+  return normalizeStringArray(
+    Array.isArray(config.roleIds)
+      ? config.roleIds
+      : config.roleId
+        ? [config.roleId]
+        : [],
+  );
+}
+
+function pickStepConfigChannelLabels(step, run) {
+  const config = asPlainObject(step && step.config);
+  const explicit = normalizeStringArray(
+    Array.isArray(config.labels)
+      ? config.labels
+      : config.label
+        ? [config.label]
+        : [],
+  );
+  if (explicit.length) return explicit;
+  const snapshot = asPlainObject(run && run.snapshot);
+  const channels = Array.isArray(snapshot.channels) ? snapshot.channels : [];
+  return channels
+    .map((item) =>
+      String(item && typeof item === 'object' ? item.label || item.id || '' : item || '').trim(),
+    )
+    .filter(Boolean);
+}
+
+function buildBundledResourceLookup(definitionRecord) {
+  const definition = asPlainObject(definitionRecord && definitionRecord.definition);
+  const bundled = Array.isArray(definition.bundledResources) ? definition.bundledResources : [];
+  const lookup = {};
+  bundled.forEach((item) => {
+    const id = String(item && item.id ? item.id : '').trim();
+    const name = String(item && item.name ? item.name : '').trim();
+    if (id) lookup[id] = item;
+    if (name && !lookup[name]) lookup[name] = item;
+  });
+  return lookup;
+}
+
+function resolveResourceEntries(definitionRecord, installationRecord, step) {
+  const definition = asPlainObject(definitionRecord && definitionRecord.definition);
+  const resourceRoles = Array.isArray(definition.resourceRoles) ? definition.resourceRoles : [];
+  const roleMap = {};
+  resourceRoles.forEach((role) => {
+    const id = String(role && role.id ? role.id : '').trim();
+    if (id) roleMap[id] = role;
+  });
+  const bundledLookup = buildBundledResourceLookup(definitionRecord);
+  const bindings = Array.isArray(installationRecord && installationRecord.bindingEntries)
+    ? installationRecord.bindingEntries
+    : [];
+  const roleIds = pickStepConfigRoleIds(step);
+  const selectedRoleIds = roleIds.length
+    ? roleIds
+    : resourceRoles
+        .map((role) => String(role && role.id ? role.id : '').trim())
+        .filter(Boolean);
+
+  return selectedRoleIds.map((roleId) => {
+    const role = asPlainObject(roleMap[roleId]);
+    const roleBindings = bindings.filter(
+      (entry) => String(entry && entry.roleId ? entry.roleId : '').trim() === roleId,
+    );
+    const bundled =
+      bundledLookup[roleId] ||
+      bundledLookup[String(asPlainObject(step && step.config).bundledResourceId || '').trim()] ||
+      null;
+    const preferredBinding = roleBindings[0] || null;
+    const sourceKind = bundled ? 'bundled' : preferredBinding ? 'binding' : 'missing';
+    return {
+      roleId,
+      role,
+      sourceKind,
+      binding: preferredBinding,
+      bundledResource: bundled,
+      resolvedValue: bundled
+        ? {
+            id: String(bundled.id || '').trim(),
+            name: String(bundled.name || '').trim(),
+            mimeType: String(bundled.mimeType || '').trim(),
+            encoding: String(bundled.encoding || '').trim(),
+            content: String(bundled.content || ''),
+          }
+        : preferredBinding
+          ? {
+              roleId,
+              bindingType: String(preferredBinding.bindingType || '').trim(),
+              localResourceId: String(preferredBinding.localResourceId || '').trim(),
+              localSheetId: String(preferredBinding.localSheetId || '').trim(),
+              localCellId: String(preferredBinding.localCellId || '').trim().toUpperCase(),
+              config: asPlainObject(preferredBinding.config),
+            }
+          : null,
+    };
+  });
+}
+
+function isAllowedFetchUrl(rawUrl) {
+  const value = String(rawUrl || '').trim();
+  if (!value) return false;
+  if (value.startsWith('data:')) return true;
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch (_error) {
+    return false;
+  }
+  const protocol = String(parsed.protocol || '').toLowerCase();
+  if (protocol !== 'http:' && protocol !== 'https:') return false;
+  const hostname = String(parsed.hostname || '').toLowerCase();
+  if (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname.endsWith('.localhost')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function fetchStepUrl(step) {
+  const config = asPlainObject(step && step.config);
+  const url = String(config.url || '').trim();
+  if (!isAllowedFetchUrl(url)) {
+    throw new AppError(
+      'virtual-formula-fetch-url-blocked',
+      'URL fetch step requires an allowed http, https, or data URL',
+    );
+  }
+  const method = String(config.method || 'GET').trim().toUpperCase() || 'GET';
+  const timeoutMs = Math.max(1000, Math.min(30000, Number(config.timeoutMs) || 10000));
+  const maxChars = Math.max(256, Math.min(1_000_000, Number(config.maxChars) || 100_000));
+  const headers = {};
+  Object.keys(asPlainObject(config.headers)).forEach((key) => {
+    headers[String(key)] = String(config.headers[key] == null ? '' : config.headers[key]);
+  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body:
+        Object.prototype.hasOwnProperty.call(config, 'body') && config.body != null
+          ? String(config.body)
+          : undefined,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    return {
+      ok: response.ok,
+      status: Number(response.status) || 0,
+      statusText: String(response.statusText || '').trim(),
+      url: String(response.url || url),
+      contentType: String(response.headers.get('content-type') || '').trim(),
+      body: String(text || '').slice(0, maxChars),
+      fetchedAt: new Date().toISOString(),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function listRunStepsInternal(runId) {
+  return VirtualFormulaRunSteps.find(
+    { runId },
+    { sort: { sequence: 1, createdAt: 1 } },
+  ).fetchAsync();
+}
+
+function isStepReady(step, completedStepIds) {
+  const dependsOn = Array.isArray(step.dependsOn) ? step.dependsOn : [];
+  return dependsOn.every((item) => completedStepIds.has(String(item || '').trim()));
+}
+
+async function completeRunStepInternal(run, step, patch) {
+  const next = asPlainObject(patch);
+  const nextStatus = String(next.status || 'completed').trim().toLowerCase() || 'completed';
+  const nextOutput = asPlainObject(next.output);
+  const nextError = String(next.error || '').trim();
+  const nextWaitingOn = normalizeStringArray(next.waitingOn);
+  const nextResultPatch = asPlainObject(next.resultPatch);
+  const nextStatusText = String(next.statusText || '').trim();
+
+  await VirtualFormulaRunSteps.updateAsync(step._id, {
+    $set: {
+      status: nextStatus,
+      output: nextOutput,
+      error: nextError,
+      leaseOwner: '',
+      leaseUntil: null,
+      completedAt: nextStatus === 'completed' ? new Date() : null,
+    },
+  });
+
+  const steps = await listRunStepsInternal(run._id);
+  const allCompleted = steps.every(
+    (item) => String(item.status || '').trim().toLowerCase() === 'completed',
+  );
+  const nextCursor =
+    steps.find((item) => String(item.status || '').trim().toLowerCase() !== 'completed') ||
+    null;
+
+  await VirtualFormulaRuns.updateAsync(run._id, {
+    $set: {
+      status:
+        nextStatus === 'failed'
+          ? 'failed'
+          : nextStatus === 'waiting'
+            ? 'waiting'
+            : allCompleted
+              ? 'completed'
+              : 'running',
+      statusText: nextStatusText || run.statusText || '',
+      currentStepId: nextCursor ? nextCursor.stepId : '',
+      currentPhase: allCompleted ? 'completed' : step.kind,
+      waitingOn: nextStatus === 'waiting' ? nextWaitingOn : [],
+      checkpointCursor: nextCursor ? nextCursor.stepId : '',
+      resultPatch:
+        nextStatus === 'completed' && Object.keys(nextResultPatch).length
+          ? nextResultPatch
+          : run.resultPatch || {},
+      error: nextError,
+      leaseOwner: '',
+      leaseUntil: null,
+      completedAt:
+        nextStatus !== 'failed' && allCompleted ? new Date() : run.completedAt || null,
+      failedAt: nextStatus === 'failed' ? new Date() : run.failedAt || null,
+    },
+  });
+
+  await appendRunCheckpointInternal(run._id, {
+    cursor: nextCursor ? nextCursor.stepId : '',
+    phase: allCompleted ? 'completed' : step.kind,
+    stepId: step.stepId,
+    statusText: nextStatusText || run.statusText || '',
+    payload: {
+      stepStatus: nextStatus,
+      waitingOn: nextWaitingOn,
+      output: nextOutput,
+      error: nextError,
+    },
+  });
+
+  return {
+    run: await VirtualFormulaRuns.findByIdAsync(run._id),
+    step: await VirtualFormulaRunSteps.findByIdAsync(step._id),
+  };
+}
+
+async function markRunStepWaiting(run, step, input = {}) {
+  const source = asPlainObject(input);
+  return completeRunStepInternal(run, step, {
+    status: 'waiting',
+    statusText: String(source.statusText || step.label || run.statusText || '').trim(),
+    waitingOn: normalizeStringArray(source.waitingOn),
+    output: asPlainObject(source.output),
+  });
+}
+
+async function markRunStepCompleted(run, step, input = {}) {
+  const source = asPlainObject(input);
+  return completeRunStepInternal(run, step, {
+    status: 'completed',
+    statusText: String(source.statusText || step.label || run.statusText || '').trim(),
+    resultPatch: asPlainObject(source.resultPatch),
+    output: asPlainObject(source.output),
+  });
+}
+
+async function markRunStepFailed(run, step, input = {}) {
+  const source = asPlainObject(input);
+  const error = String(source.error || '').trim();
+  return completeRunStepInternal(run, step, {
+    status: 'failed',
+    statusText: String(source.statusText || error || step.label || 'Step failed').trim(),
+    error,
+    output: asPlainObject(source.output),
+  });
+}
+
+function buildRuntimeDefinitionId(name) {
+  return `runtime-${normalizePackageId(name || 'runtime-formula', 'vf')}`;
+}
+
+function buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults = {}) {
+  const normalizedOutputKind =
+    String(outputKind || 'region').trim().toLowerCase() || 'region';
+  const normalizedInputs = Array.isArray(inputs) ? inputs : [];
+  const defaults = asPlainObject(runtimeDefaults);
+  const nodes = [
+    {
+      id: 'capture-inputs',
+      kind: 'capture-inputs',
+      label: 'Capture invocation inputs',
+      config: {
+        inputCount: normalizedInputs.length,
+      },
+    },
+  ];
+  const outputSheetId = String(defaults.outputSheetId || '').trim();
+  const outputSourceCellId = String(defaults.outputSourceCellId || '').trim().toUpperCase();
+  const outputCellId = String(defaults.outputCellId || '').trim().toUpperCase();
+  const evalTargetCellId = outputSourceCellId || outputCellId;
+  if (outputSheetId && evalTargetCellId) {
+    nodes.push({
+      id: 'eval-output-source',
+      kind: 'eval-cell',
+      label: 'Evaluate virtual formula source cell',
+      dependsOn: ['capture-inputs'],
+      config: {
+        sheetId: outputSheetId,
+        cellId: evalTargetCellId,
+        role: outputSourceCellId ? 'output-source' : 'output-cell',
+      },
+    });
+  }
+  nodes.push({
+    id: 'await-external',
+    kind: 'await-external',
+    label: 'Wait for async result',
+    dependsOn: [nodes[nodes.length - 1].id],
+  });
+
+  if (normalizedOutputKind === 'region') {
+    nodes.push({
+      id: 'materialize-output',
+      kind: 'materialize-output',
+      label: 'Materialize spill output',
+      dependsOn: ['await-external'],
+      config: {
+        outputKind: normalizedOutputKind,
+      },
+    });
+  } else if (normalizedOutputKind === 'report') {
+    nodes.push({
+      id: 'materialize-output',
+      kind: 'materialize-output',
+      label: 'Materialize report output',
+      dependsOn: ['await-external'],
+      config: {
+        outputKind: normalizedOutputKind,
+      },
+    });
+  } else {
+    nodes.push({
+      id: 'materialize-output',
+      kind: 'materialize-output',
+      label: 'Resolve output cell',
+      dependsOn: ['await-external'],
+      config: {
+        outputKind: normalizedOutputKind,
+      },
+    });
+  }
+
+  nodes.push({
+    id: 'finalize',
+    kind: 'finalize',
+    label: 'Finalize run',
+    dependsOn: ['materialize-output'],
+  });
+
+  return nodes;
+}
+
+function buildRuntimeVirtualFormulaPackage(invocation) {
+  const source = asPlainObject(invocation);
+  const definition = asPlainObject(source.definition);
+  const normalizedName = String(definition.name || source.definitionName || 'Runtime Formula').trim();
+  const definitionId = buildRuntimeDefinitionId(normalizedName);
+  const inputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const output = asPlainObject(definition.output);
+  const outputKind = String(source.outputKind || 'region').trim().toLowerCase() || 'region';
+  const runtimeDefaults = {
+    outputSheetId: String(output.sheetId || '').trim(),
+    outputCellId: String(output.cellId || '').trim().toUpperCase(),
+    outputSourceCellId: String(source.outputSourceCellId || '').trim().toUpperCase(),
+  };
+  return normalizeVirtualFormulaPackage({
+    manifest: {
+      id: definitionId,
+      title: normalizedName,
+      description: String(definition.description || '').trim(),
+      tags: ['runtime-formula'],
+    },
+    definition: {
+      id: definitionId,
+      name: normalizedName,
+      description: String(definition.description || '').trim(),
+      inputs: inputs.map((entry, index) => ({
+        id: entry && entry.cellId ? String(entry.cellId).toUpperCase() : `input-${index + 1}`,
+        name: entry && entry.cellId ? String(entry.cellId).toUpperCase() : `Input ${index + 1}`,
+        type: 'cell',
+      })),
+      outputs: [{ name: outputKind, type: outputKind }],
+      executionGraph: {
+        version: 1,
+        nodes: buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults),
+      },
+      defaults: {
+        runtimeDefinitionCell: {
+          sheetId: String(definition.sheetId || '').trim(),
+          cellId: String(definition.cellId || '').trim().toUpperCase(),
+        },
+        runtimeInputCells: inputs.map((entry) => ({
+          sheetId: String(entry && entry.sheetId ? entry.sheetId : '').trim(),
+          cellId: String(entry && entry.cellId ? entry.cellId : '').trim().toUpperCase(),
+        })),
+        runtimeOutput: {
+          kind: String(output.kind || outputKind).trim().toLowerCase(),
+          sheetId: String(output.sheetId || '').trim(),
+          cellId: String(output.cellId || '').trim().toUpperCase(),
+          startCellId: String(output.startCellId || '').trim().toUpperCase(),
+          endCellId: String(output.endCellId || '').trim().toUpperCase(),
+          reportTabId: String(output.reportTabId || '').trim(),
+          sourceCellId: String(source.outputSourceCellId || '').trim().toUpperCase(),
+        },
+      },
+    },
+    metadata: {
+      sourceSheetId: String(definition.sheetId || '').trim(),
+    },
+  });
+}
+
+async function ensureDefinitionRecordForPackage(pkg) {
+  const normalized = normalizeVirtualFormulaPackage(pkg);
+  const definitionId = String(normalized.definition.id || '').trim();
+  const existing = await VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': definitionId,
+  });
+  const payload = {
+    package: normalized,
+    definition: normalized.definition,
+    manifest: normalized.manifest,
+    metadata: normalized.metadata,
+    publishState: 'runtime',
+  };
+  if (existing && existing._id) {
+    await VirtualFormulaDefinitions.updateAsync(existing._id, { $set: payload });
+    return VirtualFormulaDefinitions.findByIdAsync(existing._id);
+  }
+  return VirtualFormulaDefinitions.createAsync(payload);
+}
+
+async function createRunRecord(input) {
+  const source = asPlainObject(input);
+  return VirtualFormulaRuns.createAsync({
+    definitionId: String(source.definitionId || '').trim(),
+    definitionVersion: Number(source.definitionVersion) || 1,
+    executionGraphVersion: Number(source.executionGraphVersion) || 1,
+    installationId: String(source.installationId || '').trim(),
+    sheetDocumentId: String(source.sheetDocumentId || '').trim(),
+    activeSheetId: String(source.activeSheetId || '').trim(),
+    rootCellId: String(source.rootCellId || '').trim().toUpperCase(),
+    invocationFormula: String(source.invocationFormula || '').trim(),
+    invocationHash: String(source.invocationHash || '').trim(),
+    invocationArgs: Array.isArray(source.invocationArgs) ? source.invocationArgs : [],
+    externalKey: normalizeExternalSelectorValue(source.externalKey),
+    externalQueueIdentity: normalizeExternalSelectorValue(
+      source.externalQueueIdentity,
+    ),
+    externalDedupeKey: normalizeExternalSelectorValue(source.externalDedupeKey),
+    triggerKind: String(source.triggerKind || 'manual').trim().toLowerCase() || 'manual',
+    status: String(source.status || 'queued').trim().toLowerCase() || 'queued',
+    statusText: String(source.statusText || '').trim(),
+    currentStepId: String(source.currentStepId || '').trim(),
+    currentPhase: String(source.currentPhase || 'queued').trim(),
+    waitingOn: normalizeStringArray(source.waitingOn),
+    checkpointCursor: String(source.checkpointCursor || '').trim(),
+    snapshot: normalizeRunSnapshot(source.snapshot),
+    resultPatch: asPlainObject(source.resultPatch),
+    error: String(source.error || '').trim(),
+    leaseOwner: String(source.leaseOwner || '').trim(),
+    leaseUntil: source.leaseUntil || null,
+    supersededByRunId: String(source.supersededByRunId || '').trim(),
+    completedAt: source.completedAt || null,
+    failedAt: source.failedAt || null,
+  });
+}
+
+async function updateRunLifecycleState(run, input = {}) {
+  const source = asPlainObject(input);
+  const nextStatus = String(source.status || run.status || '').trim().toLowerCase();
+  const nextStatusText = String(source.statusText || run.statusText || '').trim();
+  const nextError = String(source.error || '').trim();
+  const nextWaitingOn = normalizeStringArray(
+    Object.prototype.hasOwnProperty.call(source, 'waitingOn') ? source.waitingOn : run.waitingOn,
+  );
+  const patch = {
+    status: nextStatus,
+    statusText: nextStatusText,
+    error: nextError,
+    currentStepId: String(
+      Object.prototype.hasOwnProperty.call(source, 'currentStepId')
+        ? source.currentStepId
+        : run.currentStepId || '',
+    ).trim(),
+    currentPhase: String(
+      Object.prototype.hasOwnProperty.call(source, 'currentPhase')
+        ? source.currentPhase
+        : run.currentPhase || '',
+    ).trim(),
+    waitingOn: nextWaitingOn,
+    checkpointCursor: String(
+      Object.prototype.hasOwnProperty.call(source, 'checkpointCursor')
+        ? source.checkpointCursor
+        : run.checkpointCursor || '',
+    ).trim(),
+    leaseOwner: '',
+    leaseUntil: null,
+    supersededByRunId: String(
+      Object.prototype.hasOwnProperty.call(source, 'supersededByRunId')
+        ? source.supersededByRunId
+        : run.supersededByRunId || '',
+    ).trim(),
+  };
+
+  if (nextStatus === 'failed') {
+    patch.failedAt = source.failedAt || new Date();
+  }
+  if (nextStatus === 'completed') {
+    patch.completedAt = source.completedAt || new Date();
+  }
+
+  await VirtualFormulaRuns.updateAsync(run._id, { $set: patch });
+  return VirtualFormulaRuns.findByIdAsync(run._id);
+}
+
+async function findWaitingExternalStep(run) {
+  const steps = await listRunStepsInternal(run._id);
+  return (
+    steps.find((entry) => String(entry.status || '').trim().toLowerCase() === 'waiting') ||
+    steps.find((entry) => String(entry.stepId || '') === 'await-external') ||
+    null
+  );
+}
+
+async function resumeRunFromExternalSuccess(run, input = {}) {
+  const source = asPlainObject(input);
+  let latestRun = await advanceRunByProcessingReadySteps(run);
+  const waitStep = await findWaitingExternalStep(latestRun);
+  if (!waitStep) return latestRun;
+
+  const completedWait = await markRunStepCompleted(latestRun, waitStep, {
+    statusText: String(source.statusText || 'External result received').trim(),
+    output: asPlainObject(source.output),
+  });
+  latestRun = completedWait.run;
+  const steps = await listRunStepsInternal(latestRun._id);
+  for (const step of steps) {
+    const stepId = String(step && step.stepId ? step.stepId : '').trim();
+    if (!['eval-output-source', 'await-external', 'materialize-output', 'finalize'].includes(stepId)) {
+      continue;
+    }
+    if (stepId === 'await-external') {
+      continue;
+    }
+    await VirtualFormulaRunSteps.updateAsync(step._id, {
+      $set: {
+        status: 'pending',
+        output: {},
+        error: '',
+        completedAt: null,
+        leaseOwner: '',
+        leaseUntil: null,
+      },
+    });
+  }
+  latestRun = await advanceRunByProcessingReadySteps(latestRun);
+  return latestRun;
+}
+
+async function failRunFromExternalError(run, input = {}) {
+  const source = asPlainObject(input);
+  let latestRun = await advanceRunByProcessingReadySteps(run);
+  const activeStep = await findWaitingExternalStep(latestRun);
+
+  if (!activeStep) {
+    return updateRunLifecycleState(latestRun, {
+      status: 'failed',
+      statusText: String(source.statusText || 'External request failed').trim(),
+      error: String(source.error || '').trim(),
+      currentPhase: 'failed',
+      waitingOn: [],
+      failedAt: source.failedAt || new Date(),
+    });
+  }
+
+  const failed = await markRunStepFailed(latestRun, activeStep, {
+    statusText: String(source.statusText || 'External request failed').trim(),
+    error: String(source.error || '').trim(),
+    output: asPlainObject(source.output),
+  });
+  return failed.run;
+}
+
+async function findRunByExternalMeta(queueMeta) {
+  const meta = asPlainObject(queueMeta);
+  const runId = String(meta.runId || '').trim();
+  if (runId) {
+    const run = await VirtualFormulaRuns.findByIdAsync(runId);
+    if (!run) return null;
+    const status = String(run.status || '').trim().toLowerCase();
+    return ['queued', 'running', 'waiting'].includes(status) ? run : null;
+  }
+
+  const externalKey = String(meta.externalKey || '').trim();
+  if (externalKey) {
+    return VirtualFormulaRuns.findOneAsync(
+      {
+        externalKey,
+        status: { $in: ['queued', 'running', 'waiting'] },
+      },
+      { sort: { updatedAt: -1 } },
+    );
+  }
+
+  const externalQueueIdentity = String(meta.queueIdentity || '').trim();
+  if (externalQueueIdentity) {
+    return VirtualFormulaRuns.findOneAsync(
+      {
+        externalQueueIdentity,
+        status: { $in: ['queued', 'running', 'waiting'] },
+      },
+      { sort: { updatedAt: -1 } },
+    );
+  }
+
+  const externalDedupeKey = String(meta.dedupeKey || '').trim();
+  if (externalDedupeKey) {
+    return VirtualFormulaRuns.findOneAsync(
+      {
+        externalDedupeKey,
+        status: { $in: ['queued', 'running', 'waiting'] },
+      },
+      { sort: { updatedAt: -1 } },
+    );
+  }
+
+  const explicitDefinitionId = String(meta.definitionId || '').trim();
+  const explicitSheetDocumentId = String(meta.sheetDocumentId || '').trim();
+  const explicitActiveSheetId = String(meta.activeSheetId || '').trim();
+  const explicitRootCellId = String(meta.rootCellId || meta.sourceCellId || '')
+    .trim()
+    .toUpperCase();
+  if (explicitDefinitionId && explicitSheetDocumentId && explicitActiveSheetId && explicitRootCellId) {
+    return VirtualFormulaRuns.findOneAsync(
+      {
+        definitionId: explicitDefinitionId,
+        sheetDocumentId: explicitSheetDocumentId,
+        activeSheetId: explicitActiveSheetId,
+        rootCellId: explicitRootCellId,
+        status: { $in: ['queued', 'running', 'waiting'] },
+      },
+      { sort: { updatedAt: -1 } },
+    );
+  }
+
+  const virtualFormula = asPlainObject(meta.virtualFormula);
+  const virtualFormulaDefinitionId = String(
+    virtualFormula.definitionId || '',
+  ).trim();
+  const virtualFormulaSheetDocumentId = String(
+    virtualFormula.sheetDocumentId || meta.sheetDocumentId || '',
+  ).trim();
+  const virtualFormulaActiveSheetId = String(
+    virtualFormula.activeSheetId || meta.activeSheetId || '',
+  ).trim();
+  const virtualFormulaRootCellId = String(
+    virtualFormula.rootCellId || '',
+  )
+    .trim()
+    .toUpperCase();
+  if (
+    virtualFormulaDefinitionId &&
+    virtualFormulaSheetDocumentId &&
+    virtualFormulaActiveSheetId &&
+    virtualFormulaRootCellId
+  ) {
+    return VirtualFormulaRuns.findOneAsync(
+      {
+        definitionId: virtualFormulaDefinitionId,
+        sheetDocumentId: virtualFormulaSheetDocumentId,
+        activeSheetId: virtualFormulaActiveSheetId,
+        rootCellId: virtualFormulaRootCellId,
+        status: { $in: ['queued', 'running', 'waiting'] },
+      },
+      { sort: { updatedAt: -1 } },
+    );
+  }
+
+  const sheetDocumentId = String(meta.sheetDocumentId || '').trim();
+  const activeSheetId = String(meta.activeSheetId || '').trim();
+  const rootCellId = String(meta.sourceCellId || '').trim().toUpperCase();
+  if (!sheetDocumentId || !activeSheetId || !rootCellId || !virtualFormula.definitionName) {
+    return null;
+  }
+
+  const definitionId = buildRuntimeDefinitionId(virtualFormula.definitionName);
+  return VirtualFormulaRuns.findOneAsync(
+    {
+      definitionId,
+      sheetDocumentId,
+      activeSheetId,
+      rootCellId,
+      status: { $in: ['queued', 'running', 'waiting'] },
+    },
+    { sort: { updatedAt: -1 } },
+  );
+}
+
+export async function resumeQueuedExternalRun(queueMeta, payload) {
+  const meta = asPlainObject(queueMeta);
+  const virtualFormula = asPlainObject(meta.virtualFormula);
+  const run = await findRunByExternalMeta(meta);
+  if (!run) return null;
+  return resumeRunFromExternalSuccess(run, {
+    statusText: String(virtualFormula.statusText || 'External result received').trim(),
+    output: asPlainObject(payload),
+  });
+}
+
+export async function failQueuedExternalRun(queueMeta, payload) {
+  const meta = asPlainObject(queueMeta);
+  const virtualFormula = asPlainObject(meta.virtualFormula);
+  const failure = asPlainObject(payload);
+  const run = await findRunByExternalMeta(meta);
+  if (!run) return null;
+  return failRunFromExternalError(run, {
+    statusText: String(virtualFormula.statusText || 'External request failed').trim(),
+    error: String(failure.message || failure.error || '').trim(),
+    output: failure,
+  });
+}
+
+async function planRunForRecord(run, definitionRecord) {
+  const existingSteps = await listRunStepsInternal(run._id);
+  if (existingSteps.length) return existingSteps;
+
+  const graph = asPlainObject(definitionRecord.definition && definitionRecord.definition.executionGraph);
+  const nodes = Array.isArray(graph.nodes) && graph.nodes.length
+    ? graph.nodes
+    : [{ id: 'finalize', kind: 'finalize', label: 'Finalize run' }];
+  for (let index = 0; index < nodes.length; index += 1) {
+    const step = normalizeRunStepRecord(nodes[index], index);
+    await VirtualFormulaRunSteps.createAsync({
+      runId: run._id,
+      definitionId: run.definitionId,
+      stepId: step.stepId,
+      sequence: step.sequence,
+      kind: step.kind,
+      label: step.label,
+      dependsOn: step.dependsOn,
+      nodeRef: step.nodeRef,
+      config: step.config,
+      status: 'pending',
+      attempts: 0,
+      leaseOwner: '',
+      leaseUntil: null,
+      output: {},
+      error: '',
+      completedAt: null,
+    });
+  }
+  return listRunStepsInternal(run._id);
+}
+
+function buildRuntimeWatcherPayload(source, definitionId, runId) {
+  const snapshot = asPlainObject(source.dependencySnapshot);
+  const cells = Array.isArray(snapshot.cells) ? snapshot.cells : [];
+  const attachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+  const namedRefs = Array.isArray(snapshot.namedRefs) ? snapshot.namedRefs : [];
+  const rootCellKey = `${String(source.activeSheetId || '')}:${String(source.rootCellId || '').trim().toUpperCase()}`;
+
+  const inputRefs = cells
+    .map((item) => {
+      const sheetId = String(item && item.sheetId || '').trim();
+      const cellId = String(item && item.cellId || '').trim().toUpperCase();
+      if (!sheetId || !cellId) return '';
+      const key = `${sheetId}:${cellId}`;
+      if (key === rootCellKey) return '';
+      return key;
+    })
+    .filter(Boolean);
+
+  const resourceRefs = attachments
+    .map((item) => {
+      const sheetId = String(item && item.sheetId || '').trim();
+      const cellId = String(item && item.cellId || '').trim().toUpperCase();
+      if (!sheetId || !cellId) return '';
+      return `attachment:${sheetId}:${cellId}`;
+    })
+    .concat(
+      namedRefs
+        .map((name) => String(name || '').trim())
+        .filter(Boolean)
+        .map((name) => `named:${name}`),
+    )
+    .filter(Boolean);
+
+  return {
+    definitionId,
+    installationId: String(source.installationId || '').trim(),
+    sheetDocumentId: String(source.sheetDocumentId || '').trim(),
+    activeSheetId: String(source.activeSheetId || '').trim(),
+    rootCellId: String(source.rootCellId || '').trim().toUpperCase(),
+    channelLabels: normalizeStringArray(snapshot.channelLabels),
+    resourceRefs: normalizeStringArray(resourceRefs),
+    inputRefs: normalizeStringArray(inputRefs),
+    active: true,
+    lastTriggeredAt: null,
+    lastRunId: String(runId || '').trim(),
+  };
+}
+
+async function upsertWatcherInternal(input) {
+  const payload = {
+    definitionId: String(input.definitionId || '').trim(),
+    installationId: String(input.installationId || '').trim(),
+    sheetDocumentId: String(input.sheetDocumentId || '').trim(),
+    activeSheetId: String(input.activeSheetId || '').trim(),
+    rootCellId: String(input.rootCellId || '').trim().toUpperCase(),
+    channelLabels: normalizeStringArray(input.channelLabels),
+    resourceRefs: normalizeStringArray(input.resourceRefs),
+    inputRefs: normalizeStringArray(input.inputRefs),
+    active: input.active !== false,
+    lastTriggeredAt: input.lastTriggeredAt || null,
+    lastRunId: String(input.lastRunId || '').trim(),
+  };
+
+  const existing = await VirtualFormulaWatchers.findOneAsync({
+    sheetDocumentId: payload.sheetDocumentId,
+    activeSheetId: payload.activeSheetId,
+    rootCellId: payload.rootCellId,
+  });
+  if (existing && existing._id) {
+    await VirtualFormulaWatchers.updateAsync(existing._id, { $set: payload });
+    return VirtualFormulaWatchers.findByIdAsync(existing._id);
+  }
+  return VirtualFormulaWatchers.createAsync(payload);
+}
+
+async function supersedeActiveRunsForRoot(selector, nextRunId) {
+  const activeRuns = await VirtualFormulaRuns.find(
+    {
+      ...selector,
+      status: { $in: ['queued', 'running', 'waiting'] },
+    },
+    { sort: { updatedAt: -1 } },
+  ).fetchAsync();
+
+  for (let index = 0; index < activeRuns.length; index += 1) {
+    const run = activeRuns[index];
+    if (!run || !run._id || String(run._id) === String(nextRunId || '')) continue;
+    await updateRunLifecycleState(run, {
+      status: 'superseded',
+      currentPhase: 'superseded',
+      waitingOn: [],
+      supersededByRunId: String(nextRunId || '').trim(),
+    });
+    await appendRunCheckpointInternal(run._id, {
+      cursor: '',
+      phase: 'superseded',
+      stepId: '',
+      statusText: 'Superseded by newer run',
+      payload: {
+        supersededByRunId: String(nextRunId || '').trim(),
+      },
+    });
+  }
+}
+
+async function cloneRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
+  const definitionRecord = await VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': String(sourceRun.definitionId || '').trim(),
+  });
+  if (!definitionRecord) {
+    throw new AppError(
+      'virtual-formula-not-found',
+      'Virtual formula definition not found for watcher trigger',
+    );
+  }
+
+  const nextRun = await createRunRecord({
+    definitionId: String(sourceRun.definitionId || '').trim(),
+    definitionVersion: Number(sourceRun.definitionVersion) || 1,
+    executionGraphVersion: Number(sourceRun.executionGraphVersion) || 1,
+    installationId: String(sourceRun.installationId || '').trim(),
+    sheetDocumentId: String(watcher.sheetDocumentId || sourceRun.sheetDocumentId || '').trim(),
+    activeSheetId: String(watcher.activeSheetId || sourceRun.activeSheetId || '').trim(),
+    rootCellId: String(watcher.rootCellId || sourceRun.rootCellId || '').trim().toUpperCase(),
+    invocationFormula: String(sourceRun.invocationFormula || '').trim(),
+    invocationHash: String(sourceRun.invocationHash || '').trim(),
+    invocationArgs: Array.isArray(sourceRun.invocationArgs) ? sourceRun.invocationArgs : [],
+    externalKey: String(sourceRun.externalKey || '').trim(),
+    externalQueueIdentity: String(sourceRun.externalQueueIdentity || '').trim(),
+    externalDedupeKey: String(sourceRun.externalDedupeKey || '').trim(),
+    triggerKind: String(triggerKind || 'watcher').trim().toLowerCase(),
+    status: 'queued',
+    statusText: 'Queued from watcher trigger',
+    currentStepId: '',
+    currentPhase: 'queued',
+    waitingOn: [],
+    checkpointCursor: '',
+    snapshot: normalizeRunSnapshot(sourceRun.snapshot),
+    resultPatch: {},
+    error: '',
+    leaseOwner: '',
+    leaseUntil: null,
+    supersededByRunId: '',
+    completedAt: null,
+    failedAt: null,
+  });
+
+  await appendRunCheckpointInternal(nextRun._id, {
+    cursor: 'capture-inputs',
+    phase: 'queued',
+    stepId: '',
+    statusText: 'Queued from watcher trigger',
+    payload: {
+      sourceRunId: String(sourceRun._id || '').trim(),
+      watcherId: String(watcher._id || '').trim(),
+    },
+  });
+  const startedRun = await startRunExecutionInternal(nextRun, {
+    stopAtStepIds: ['await-external'],
+  });
+  const waitStep = await VirtualFormulaRunSteps.findOneAsync({
+    runId: nextRun._id,
+    stepId: 'await-external',
+  });
+  if (
+    waitStep &&
+    String(waitStep.status || '').trim().toLowerCase() === 'pending'
+  ) {
+    const waitResult = await markRunStepWaiting(startedRun || nextRun, waitStep, {
+      statusText: String(sourceRun.statusText || 'Waiting for async result').trim(),
+      waitingOn: normalizeStringArray(sourceRun.waitingOn),
+      output: {
+        waiting: true,
+        waitingOn: normalizeStringArray(sourceRun.waitingOn),
+        invocationArgs: Array.isArray(sourceRun.invocationArgs) ? sourceRun.invocationArgs : [],
+      },
+    });
+    return waitResult.run;
+  }
+  return VirtualFormulaRuns.findByIdAsync(nextRun._id);
+}
+
+function findNextReadyPendingStep(steps) {
+  const source = Array.isArray(steps) ? steps : [];
+  const completedStepIds = new Set(
+    source
+      .filter((step) => String(step.status || '').trim().toLowerCase() === 'completed')
+      .map((step) => String(step.stepId || '').trim()),
+  );
+  return (
+    source.find((step) => {
+      const status = String(step.status || '').trim().toLowerCase();
+      if (status !== 'pending') return false;
+      return isStepReady(step, completedStepIds);
+    }) || null
+  );
+}
+
+async function advanceRunByProcessingReadySteps(run, options = {}) {
+  const opts = asPlainObject(options);
+  const stopAtStepIds = new Set(normalizeStringArray(opts.stopAtStepIds));
+  const maxIterations = Math.max(1, Number(opts.maxIterations) || 20);
+  let latestRun = run;
+
+  for (let index = 0; index < maxIterations; index += 1) {
+    latestRun = await VirtualFormulaRuns.findByIdAsync(String(latestRun._id || '').trim());
+    if (!latestRun) return null;
+    const runStatus = String(latestRun.status || '').trim().toLowerCase();
+    if (runStatus === 'failed' || runStatus === 'completed') return latestRun;
+
+    const steps = await listRunStepsInternal(latestRun._id);
+    const nextStep = findNextReadyPendingStep(steps);
+    if (!nextStep) return latestRun;
+    if (stopAtStepIds.has(String(nextStep.stepId || '').trim())) return latestRun;
+
+    const result = await processRunStepRecordInternal(latestRun, nextStep);
+    latestRun = result.run;
+    const nextStatus = String(latestRun && latestRun.status ? latestRun.status : '').trim().toLowerCase();
+    if (nextStatus === 'waiting' || nextStatus === 'failed' || nextStatus === 'completed') {
+      return latestRun;
+    }
+  }
+
+  return latestRun;
+}
+
+async function startRunExecutionInternal(run, options = {}) {
+  const currentRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
+  if (!currentRun) {
+    throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+  }
+  const definition = await VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': String(currentRun.definitionId || '').trim(),
+  });
+  if (!definition) {
+    throw new AppError(
+      'virtual-formula-not-found',
+      'Virtual formula definition not found for run start',
+    );
+  }
+  await planRunForRecord(currentRun, definition);
+  const latestRun = await VirtualFormulaRuns.findByIdAsync(currentRun._id);
+  return advanceRunByProcessingReadySteps(latestRun, options);
+}
+
+export function registerVirtualFormulaRuntimeHooks(hooks = {}) {
+  const nextHooks = asPlainObject(hooks);
+  refreshRuntimeInvocationHook =
+    typeof nextHooks.refreshRuntimeInvocation === 'function'
+      ? nextHooks.refreshRuntimeInvocation
+      : refreshRuntimeInvocationHook;
+  evaluateRuntimeCellHook =
+    typeof nextHooks.evaluateRuntimeCell === 'function'
+      ? nextHooks.evaluateRuntimeCell
+      : evaluateRuntimeCellHook;
+}
+
+async function buildRefreshedRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
+  if (typeof refreshRuntimeInvocationHook !== 'function') return null;
+  const refreshed = await refreshRuntimeInvocationHook({
+    definitionId: String(watcher.definitionId || sourceRun.definitionId || '').trim(),
+    installationId: String(watcher.installationId || sourceRun.installationId || '').trim(),
+    sheetDocumentId: String(watcher.sheetDocumentId || sourceRun.sheetDocumentId || '').trim(),
+    activeSheetId: String(watcher.activeSheetId || sourceRun.activeSheetId || '').trim(),
+    rootCellId: String(watcher.rootCellId || sourceRun.rootCellId || '').trim().toUpperCase(),
+    sourceRunId: String(sourceRun._id || '').trim(),
+    watcherId: String(watcher._id || '').trim(),
+  });
+  const context = asPlainObject(refreshed);
+  if (context.pending !== true) return null;
+  return ensureRuntimeVirtualFormulaRun({
+    ...context,
+    installationId:
+      String(context.installationId || watcher.installationId || sourceRun.installationId || '').trim(),
+    triggerKind,
+    forceNewRun: true,
+  });
+}
+
+async function triggerWatcherInternal(watcher, options) {
+  const opts = asPlainObject(options);
+  const sourceRun =
+    (watcher.lastRunId
+      ? await VirtualFormulaRuns.findByIdAsync(String(watcher.lastRunId || '').trim())
+      : null) ||
+    (await VirtualFormulaRuns.findOneAsync(
+      {
+        definitionId: String(watcher.definitionId || '').trim(),
+        sheetDocumentId: String(watcher.sheetDocumentId || '').trim(),
+        activeSheetId: String(watcher.activeSheetId || '').trim(),
+        rootCellId: String(watcher.rootCellId || '').trim().toUpperCase(),
+      },
+      { sort: { updatedAt: -1 } },
+    ));
+
+  if (!sourceRun) {
+    throw new AppError(
+      'virtual-formula-run-not-found',
+      'Cannot trigger watcher without a source run',
+    );
+  }
+
+  const normalizedTriggerKind = String(opts.triggerKind || 'watcher')
+    .trim()
+    .toLowerCase();
+  const nextRun =
+    (await buildRefreshedRunForWatcherTrigger(
+      watcher,
+      sourceRun,
+      normalizedTriggerKind,
+    )) ||
+    (await cloneRunForWatcherTrigger(
+      watcher,
+      sourceRun,
+      normalizedTriggerKind,
+    ));
+
+  await supersedeActiveRunsForRoot(
+    {
+      definitionId: String(watcher.definitionId || '').trim(),
+      sheetDocumentId: String(watcher.sheetDocumentId || '').trim(),
+      activeSheetId: String(watcher.activeSheetId || '').trim(),
+      rootCellId: String(watcher.rootCellId || '').trim().toUpperCase(),
+    },
+    nextRun._id,
+  );
+
+  await VirtualFormulaWatchers.updateAsync(watcher._id, {
+    $set: {
+      lastTriggeredAt: new Date(),
+      lastRunId: String(nextRun._id || '').trim(),
+    },
+  });
+
+  return {
+    watcher: await VirtualFormulaWatchers.findByIdAsync(watcher._id),
+    run: nextRun,
+  };
+}
+
+export async function dispatchWatcherSignals(input) {
+  const source = asPlainObject(input);
+  const normalizedSheetDocumentId = String(source.sheetDocumentId || '').trim();
+  const triggerKind = String(source.triggerKind || 'watcher-dispatch')
+    .trim()
+    .toLowerCase();
+  const signals = Array.isArray(source.signals) ? source.signals : [];
+  const selector = normalizedSheetDocumentId
+    ? { sheetDocumentId: normalizedSheetDocumentId, active: true }
+    : { active: true };
+  const watchers = await VirtualFormulaWatchers.find(
+    selector,
+    { sort: { updatedAt: -1 } },
+  ).fetchAsync();
+
+  const matched = [];
+  const triggered = [];
+  const seenRoots = {};
+
+  for (let index = 0; index < watchers.length; index += 1) {
+    const watcher = watchers[index];
+    if (!watcherMatchesSignals(watcher, signals)) continue;
+    matched.push(String(watcher._id || ''));
+
+    const dedupeKey = [
+      String(watcher.sheetDocumentId || '').trim(),
+      String(watcher.activeSheetId || '').trim(),
+      String(watcher.rootCellId || '').trim().toUpperCase(),
+    ].join(':');
+    if (seenRoots[dedupeKey]) continue;
+    seenRoots[dedupeKey] = true;
+
+    const result = await triggerWatcherInternal(watcher, {
+      triggerKind,
+    });
+    triggered.push({
+      watcherId: String(watcher._id || ''),
+      runId: String(result.run && result.run._id ? result.run._id : ''),
+      rootCellId: String(watcher.rootCellId || '').trim().toUpperCase(),
+    });
+  }
+
+  return {
+    ok: true,
+    matchedCount: matched.length,
+    triggeredCount: triggered.length,
+    matched,
+    triggered,
+  };
+}
+
+function normalizeWatcherSignal(value) {
+  const item = asPlainObject(value);
+  const kind = String(item.kind || '').trim().toLowerCase();
+  if (kind === 'channel') {
+    return {
+      kind: 'channel',
+      label: String(item.label || '').trim(),
+    };
+  }
+  if (kind === 'resource') {
+    return {
+      kind: 'resource',
+      ref: String(item.ref || '').trim(),
+    };
+  }
+  if (kind === 'input') {
+    return {
+      kind: 'input',
+      ref: String(item.ref || '').trim(),
+    };
+  }
+  if (kind === 'cell') {
+    const sheetId = String(item.sheetId || '').trim();
+    const cellId = String(item.cellId || '').trim().toUpperCase();
+    return {
+      kind: 'input',
+      ref: sheetId && cellId ? `${sheetId}:${cellId}` : '',
+    };
+  }
+  return {
+    kind: '',
+    label: '',
+    ref: '',
+  };
+}
+
+function watcherMatchesSignals(watcher, signals) {
+  const normalizedSignals = (Array.isArray(signals) ? signals : [])
+    .map(normalizeWatcherSignal)
+    .filter((item) => item.kind);
+  if (!normalizedSignals.length) return false;
+
+  const watcherChannels = normalizeStringArray(watcher.channelLabels);
+  const watcherInputs = normalizeStringArray(watcher.inputRefs);
+  const watcherResources = normalizeStringArray(watcher.resourceRefs);
+
+  return normalizedSignals.some((signal) => {
+    if (signal.kind === 'channel') {
+      return watcherChannels.indexOf(String(signal.label || '').trim()) !== -1;
+    }
+    if (signal.kind === 'input') {
+      return watcherInputs.indexOf(String(signal.ref || '').trim()) !== -1;
+    }
+    if (signal.kind === 'resource') {
+      return watcherResources.indexOf(String(signal.ref || '').trim()) !== -1;
+    }
+    return false;
+  });
+}
+
+export async function ensureRuntimeVirtualFormulaRun(invocation) {
+  const source = asPlainObject(invocation);
+  const sheetDocumentId = String(source.sheetDocumentId || '').trim();
+  const activeSheetId = String(source.activeSheetId || '').trim();
+  const rootCellId = String(source.rootCellId || '').trim().toUpperCase();
+  if (!sheetDocumentId || !activeSheetId || !rootCellId) return null;
+
+  const explicitDefinitionId = String(source.definitionId || '').trim();
+  if (explicitDefinitionId) {
+    const definitionRecord = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': explicitDefinitionId,
+    });
+    if (!definitionRecord) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Installed virtual formula definition not found for invocation',
+      );
+    }
+
+    const invocationFormula = String(source.invocationFormula || '').trim();
+    const waitingOn = normalizeStringArray(
+      source.waitingOn && source.waitingOn.length ? source.waitingOn : ['virtual-formula.run'],
+    );
+    const statusText = String(source.statusText || 'Waiting for formula result').trim();
+    const invocationArgs = Array.isArray(source.args) ? source.args : [];
+    const invocationHash = sha1(
+      JSON.stringify({
+        formula: invocationFormula,
+        args: invocationArgs,
+        definitionId: explicitDefinitionId,
+      }),
+    );
+    const externalSelectors = buildRuntimeExternalSelectorFields(
+      {
+        ...source,
+        formulaKind: 'virtual-formula',
+      },
+      explicitDefinitionId,
+      invocationHash,
+    );
+
+    const existing =
+      source.forceNewRun === true
+        ? null
+        : await VirtualFormulaRuns.findOneAsync(
+            {
+              definitionId: explicitDefinitionId,
+              installationId: String(source.installationId || '').trim(),
+              sheetDocumentId,
+              activeSheetId,
+              rootCellId,
+              status: { $in: ['queued', 'running', 'waiting'] },
+              invocationHash,
+            },
+            { sort: { updatedAt: -1 } },
+          );
+
+    let run = existing;
+    if (!run) {
+      run = await createRunRecord({
+        definitionId: explicitDefinitionId,
+        definitionVersion: Number(definitionRecord.definition && definitionRecord.definition.version) || 1,
+        executionGraphVersion:
+          Number(
+            definitionRecord.definition &&
+              definitionRecord.definition.executionGraph &&
+              definitionRecord.definition.executionGraph.version,
+          ) || 1,
+        installationId: String(source.installationId || '').trim(),
+        sheetDocumentId,
+        activeSheetId,
+        rootCellId,
+        invocationFormula,
+        invocationHash,
+        invocationArgs,
+        externalKey: externalSelectors.externalKey,
+        externalQueueIdentity: externalSelectors.externalQueueIdentity,
+        externalDedupeKey: externalSelectors.externalDedupeKey,
+        triggerKind: String(source.triggerKind || 'installed-formula').trim().toLowerCase(),
+        status: 'queued',
+        statusText: '',
+        currentStepId: '',
+        currentPhase: 'queued',
+        waitingOn: [],
+        checkpointCursor: '',
+        snapshot: normalizeRunSnapshot(source.snapshot),
+        resultPatch: {},
+        error: '',
+        leaseOwner: '',
+        leaseUntil: null,
+        supersededByRunId: '',
+        completedAt: null,
+        failedAt: null,
+      });
+    }
+
+    await VirtualFormulaRuns.updateAsync(run._id, {
+      $set: {
+        definitionVersion: Number(definitionRecord.definition && definitionRecord.definition.version) || 1,
+        executionGraphVersion:
+          Number(
+            definitionRecord.definition &&
+              definitionRecord.definition.executionGraph &&
+              definitionRecord.definition.executionGraph.version,
+          ) || 1,
+        installationId: String(source.installationId || '').trim(),
+        invocationFormula,
+        invocationHash,
+        invocationArgs,
+        externalKey: externalSelectors.externalKey,
+        externalQueueIdentity: externalSelectors.externalQueueIdentity,
+        externalDedupeKey: externalSelectors.externalDedupeKey,
+        snapshot: normalizeRunSnapshot(source.snapshot),
+        error: '',
+      },
+    });
+
+    await appendRunCheckpointInternal(run._id, {
+      cursor: '',
+      phase: 'queued',
+      stepId: '',
+      statusText,
+      payload: {
+        definitionId: explicitDefinitionId,
+        installationId: String(source.installationId || '').trim(),
+      },
+    });
+
+    const latestRun = await startRunExecutionInternal(run, {
+      stopAtStepIds: ['await-external'],
+    });
+
+    const waitStep = await VirtualFormulaRunSteps.findOneAsync({
+      runId: run._id,
+      stepId: 'await-external',
+    });
+    if (
+      waitStep &&
+      String(waitStep.status || '').trim().toLowerCase() === 'pending'
+    ) {
+      const steps = await listRunStepsInternal(run._id);
+      const outputs = buildCompletedStepOutputMap(steps);
+      const evalOutput = asPlainObject(outputs['eval-output-source']);
+      const pendingInvocation = asPlainObject(evalOutput.pendingInvocation);
+      if (Object.keys(pendingInvocation).length) {
+        const resolvedWaitingOn = normalizeStringArray(
+          pendingInvocation.waitingOn && pendingInvocation.waitingOn.length
+            ? pendingInvocation.waitingOn
+            : waitingOn,
+        );
+        const waitResult = await markRunStepWaiting(latestRun || run, waitStep, {
+          statusText,
+          waitingOn: resolvedWaitingOn,
+          output: {
+            waiting: true,
+            waitingOn: resolvedWaitingOn,
+            invocationArgs,
+            definitionName: String(source.definitionName || '').trim(),
+            pendingInvocation,
+          },
+        });
+        return waitResult.run;
+      }
+
+      const completedWait = await markRunStepCompleted(latestRun || run, waitStep, {
+        statusText: String(waitStep.label || 'Async result ready').trim(),
+        output: {
+          waiting: false,
+          previousOutputs: outputs,
+        },
+      });
+      return advanceRunByProcessingReadySteps(completedWait.run);
+    }
+
+    if (source.dependencySnapshot && typeof source.dependencySnapshot === 'object') {
+      await upsertWatcherInternal(
+        buildRuntimeWatcherPayload(source, explicitDefinitionId, run._id),
+      );
+    }
+
+    return VirtualFormulaRuns.findByIdAsync(String((latestRun && latestRun._id) || run._id));
+  }
+
+  const definitionRecord = await ensureDefinitionRecordForPackage(
+    buildRuntimeVirtualFormulaPackage(source),
+  );
+  const definitionId = String(definitionRecord.definition.id || '').trim();
+  const invocationFormula = String(source.invocationFormula || '').trim();
+  const waitingOn = normalizeStringArray(source.waitingOn && source.waitingOn.length
+    ? source.waitingOn
+    : ['ai.request_chat']);
+  const statusText = String(source.statusText || 'Waiting for AI response').trim();
+  const invocationArgs = Array.isArray(source.args) ? source.args : [];
+  const invocationHash = sha1(
+    JSON.stringify({
+      formula: invocationFormula,
+      args: invocationArgs,
+      definitionCellId:
+        definitionRecord.definition &&
+        definitionRecord.definition.defaults &&
+        definitionRecord.definition.defaults.runtimeDefinitionCell
+          ? definitionRecord.definition.defaults.runtimeDefinitionCell.cellId
+          : '',
+    }),
+  );
+  const externalSelectors = buildRuntimeExternalSelectorFields(
+    source,
+    definitionId,
+    invocationHash,
+  );
+
+  const existing =
+    source.forceNewRun === true
+      ? null
+      : await VirtualFormulaRuns.findOneAsync(
+          {
+            definitionId,
+            sheetDocumentId,
+            activeSheetId,
+            rootCellId,
+            status: { $in: ['queued', 'running', 'waiting'] },
+            invocationHash,
+          },
+          { sort: { updatedAt: -1 } },
+        );
+
+  let run = existing;
+  let created = false;
+  if (!run) {
+    created = true;
+    run = await createRunRecord({
+      definitionId,
+      definitionVersion: Number(definitionRecord.definition.version) || 1,
+      executionGraphVersion:
+        Number(
+          definitionRecord.definition &&
+            definitionRecord.definition.executionGraph &&
+            definitionRecord.definition.executionGraph.version,
+        ) || 1,
+      installationId: String(source.installationId || '').trim(),
+      sheetDocumentId,
+      activeSheetId,
+      rootCellId,
+      invocationFormula,
+      invocationHash,
+      invocationArgs,
+      externalKey: externalSelectors.externalKey,
+      externalQueueIdentity: externalSelectors.externalQueueIdentity,
+      externalDedupeKey: externalSelectors.externalDedupeKey,
+      triggerKind: String(source.triggerKind || 'runtime-formula').trim().toLowerCase(),
+      status: 'queued',
+      statusText: '',
+      currentStepId: '',
+      currentPhase: 'queued',
+      waitingOn: [],
+      checkpointCursor: '',
+      snapshot: normalizeRunSnapshot(source.snapshot),
+      resultPatch: {},
+      error: '',
+      leaseOwner: '',
+      leaseUntil: null,
+      supersededByRunId: '',
+      completedAt: null,
+      failedAt: null,
+    });
+  }
+
+  const plannedSteps = await planRunForRecord(run, definitionRecord);
+  const evalStep =
+    plannedSteps.find((entry) => String(entry.stepId || '') === 'eval-output-source') ||
+    null;
+  const captureInputsStep =
+    plannedSteps.find((entry) => String(entry.stepId || '') === 'capture-inputs') ||
+    null;
+  const waitStep =
+    plannedSteps.find((entry) => String(entry.stepId || '') === 'await-external') ||
+    plannedSteps[0] ||
+    null;
+
+  await VirtualFormulaRuns.updateAsync(run._id, {
+    $set: {
+      definitionVersion: Number(definitionRecord.definition.version) || 1,
+      executionGraphVersion:
+        Number(
+          definitionRecord.definition &&
+            definitionRecord.definition.executionGraph &&
+            definitionRecord.definition.executionGraph.version,
+        ) || 1,
+      invocationFormula,
+      invocationHash,
+      invocationArgs,
+      externalKey: externalSelectors.externalKey,
+      externalQueueIdentity: externalSelectors.externalQueueIdentity,
+      externalDedupeKey: externalSelectors.externalDedupeKey,
+      status: created ? 'running' : run.status,
+      statusText: created ? '' : statusText,
+      currentStepId: created ? '' : waitStep ? waitStep.stepId : '',
+      currentPhase: created ? 'planned' : 'await-external',
+      waitingOn: created ? [] : waitingOn,
+      checkpointCursor: created ? '' : waitStep ? waitStep.stepId : '',
+      snapshot: normalizeRunSnapshot(source.snapshot),
+      error: '',
+      leaseOwner: '',
+      leaseUntil: null,
+      completedAt: null,
+      failedAt: null,
+    },
+  });
+
+  let latestRun = await VirtualFormulaRuns.findByIdAsync(run._id);
+  if (created) {
+    latestRun = await advanceRunByProcessingReadySteps(latestRun, {
+      stopAtStepIds: evalStep ? [] : waitStep ? [waitStep.stepId] : [],
+    });
+    if (!evalStep && waitStep) {
+      const createdWaitStep = await VirtualFormulaRunSteps.findOneAsync({
+        runId: latestRun._id,
+        stepId: String(waitStep.stepId || '').trim(),
+      });
+      if (createdWaitStep) {
+        const waitResult = await markRunStepWaiting(latestRun, createdWaitStep, {
+          statusText,
+          waitingOn,
+          output: {
+            waiting: true,
+            waitingOn,
+            invocationArgs,
+            definitionName: String(source.definitionName || '').trim(),
+          },
+        });
+        latestRun = waitResult.run;
+      }
+    }
+  }
+
+  await upsertWatcherInternal(
+    buildRuntimeWatcherPayload(source, definitionId, run._id),
+  );
+
+  return VirtualFormulaRuns.findByIdAsync(latestRun._id);
+}
+
+export async function completeRuntimeVirtualFormulaRun(queueMeta, resultPayload) {
+  const meta = asPlainObject(queueMeta);
+  const virtualFormula = asPlainObject(meta.virtualFormula);
+  return resumeQueuedExternalRun(meta, {
+    waiting: false,
+    ready: true,
+    cacheKey: String(resultPayload && resultPayload.cacheKey ? resultPayload.cacheKey : ''),
+    cacheKind: String(resultPayload && resultPayload.cacheKind ? resultPayload.cacheKind : ''),
+    statusText: String(virtualFormula.statusText || 'AI result received').trim(),
+  });
+}
+
+export async function failRuntimeVirtualFormulaRun(queueMeta, errorPayload) {
+  return failQueuedExternalRun(queueMeta, {
+    message: String(errorPayload && errorPayload.message ? errorPayload.message : '').trim(),
+    failed: true,
+  });
+}
+
+async function processRunStepRecordInternal(run, step) {
+  try {
+    if (String(step.kind || '').trim().toLowerCase() === 'commit') {
+      const message = String(
+        (step.config && step.config.message) || step.label || 'Progress updated',
+      ).trim();
+      const commit = await appendRunCommitInternal(run, message, {
+        stepId: step.stepId,
+      });
+      const result = await markRunStepCompleted(run, step, {
+        statusText: message,
+        output: {
+          committed: true,
+          message,
+        },
+      });
+      return {
+        ...result,
+        commit,
+      };
+    }
+
+    if (step.kind === 'capture-inputs') {
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Captured inputs').trim(),
+        output: {
+          invocationFormula: String(run.invocationFormula || '').trim(),
+          invocationArgs: Array.isArray(run.invocationArgs) ? run.invocationArgs : [],
+          inputCount: Array.isArray(run.invocationArgs) ? run.invocationArgs.length : 0,
+          snapshot: asPlainObject(run.snapshot),
+        },
+      });
+    }
+
+    if (step.kind === 'snapshot-channel') {
+      const labels = pickStepConfigChannelLabels(step, run);
+      const payloadMap = await getActiveChannelPayloadMap();
+      const byLabel = {};
+      labels.forEach((label) => {
+        const normalized = String(label || '').trim();
+        byLabel[normalized] = payloadMap[normalized] || null;
+      });
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Snapshotted channels').trim(),
+        output: {
+          labels,
+          byLabel,
+          snapshotAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    if (step.kind === 'eval-cell') {
+      if (typeof evaluateRuntimeCellHook !== 'function') {
+        return markRunStepCompleted(run, step, {
+          statusText: String(step.label || 'Evaluated cell').trim(),
+          output: {
+            skipped: true,
+            reason: 'missing-runtime-cell-hook',
+          },
+        });
+      }
+      const definitionRecord = await getDefinitionRecordForRun(run);
+      const installationRecord = await getInstallationRecordForRun(run);
+      const evaluation = await evaluateRuntimeCellHook({
+        runId: String(run._id || '').trim(),
+        sheetDocumentId: String(run.sheetDocumentId || '').trim(),
+        activeSheetId: String(run.activeSheetId || '').trim(),
+        rootCellId: String(run.rootCellId || '').trim().toUpperCase(),
+        invocationFormula: String(run.invocationFormula || '').trim(),
+        invocationArgs: Array.isArray(run.invocationArgs) ? run.invocationArgs : [],
+        definition: definitionRecord ? asPlainObject(definitionRecord.definition) : {},
+        metadata: definitionRecord ? asPlainObject(definitionRecord.metadata) : {},
+        installation: installationRecord ? asPlainObject(installationRecord) : {},
+        step: {
+          stepId: String(step.stepId || '').trim(),
+          kind: String(step.kind || '').trim(),
+          config: asPlainObject(step.config),
+        },
+      });
+      const nextStatusText =
+        String(
+          evaluation && evaluation.pending
+            ? evaluation.statusText || `Pending ${String(step.label || '').trim()}`
+            : evaluation && evaluation.statusText
+              ? evaluation.statusText
+                : String(step.label || 'Evaluated cell').trim(),
+        ).trim();
+      return markRunStepCompleted(run, step, {
+        statusText: nextStatusText,
+        output: {
+          computedValue:
+            evaluation && Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
+              ? evaluation.computedValue
+              : null,
+          displayValue:
+            evaluation && Object.prototype.hasOwnProperty.call(evaluation, 'displayValue')
+              ? evaluation.displayValue
+              : null,
+          dependencySnapshot: asPlainObject(
+            evaluation && evaluation.dependencySnapshot ? evaluation.dependencySnapshot : {},
+          ),
+          pending: !!(evaluation && evaluation.pending),
+          pendingInvocation: asPlainObject(
+            evaluation && evaluation.pendingInvocation ? evaluation.pendingInvocation : {},
+          ),
+          spillMatrix:
+            evaluation && Array.isArray(evaluation.spillMatrix)
+              ? evaluation.spillMatrix
+              : [],
+          runtimeOutput: asPlainObject(
+            evaluation && evaluation.runtimeOutput ? evaluation.runtimeOutput : {},
+          ),
+        },
+      });
+    }
+
+    if (step.kind === 'await-external') {
+      const steps = await listRunStepsInternal(run._id);
+      const outputs = buildCompletedStepOutputMap(steps);
+      const dependsOn = normalizeStringArray(step.dependsOn);
+      const upstreamOutput = dependsOn.length
+        ? asPlainObject(outputs[dependsOn[dependsOn.length - 1]])
+        : asPlainObject(outputs['eval-output-source']);
+      const pendingInvocation = asPlainObject(upstreamOutput.pendingInvocation);
+      const waitingOn = normalizeStringArray(
+        pendingInvocation.waitingOn && pendingInvocation.waitingOn.length
+          ? pendingInvocation.waitingOn
+          : run.waitingOn,
+      );
+      const statusText = String(
+        upstreamOutput.displayValue ||
+          pendingInvocation.statusText ||
+          run.statusText ||
+          step.label ||
+          'Waiting for async result',
+      ).trim();
+
+      if (Object.keys(pendingInvocation).length) {
+        return markRunStepWaiting(run, step, {
+          statusText,
+          waitingOn,
+          output: {
+            waiting: true,
+            waitingOn,
+            pendingInvocation,
+            previousOutputs: outputs,
+          },
+        });
+      }
+
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Async result ready').trim(),
+        output: {
+          waiting: false,
+          previousOutputs: outputs,
+        },
+      });
+    }
+
+    if (step.kind === 'resolve-resource') {
+      const definitionRecord = await getDefinitionRecordForRun(run);
+      if (!definitionRecord) {
+        throw new AppError(
+          'virtual-formula-not-found',
+          'Virtual formula definition not found for resource resolution',
+        );
+      }
+      const installationRecord = await getInstallationRecordForRun(run);
+      const resources = resolveResourceEntries(definitionRecord, installationRecord, step);
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Resolved resources').trim(),
+        output: {
+          resources,
+        },
+      });
+    }
+
+    if (step.kind === 'fetch-url') {
+      const fetched = await fetchStepUrl(step);
+      if (!fetched.ok) {
+        return markRunStepFailed(run, step, {
+          statusText: `Fetch failed [${fetched.status}]`,
+          error: `HTTP ${fetched.status} ${fetched.statusText}`.trim(),
+          output: fetched,
+        });
+      }
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Fetched URL').trim(),
+        output: fetched,
+      });
+    }
+
+    if (step.kind === 'materialize-output') {
+      const steps = await listRunStepsInternal(run._id);
+      const outputs = buildCompletedStepOutputMap(steps);
+      const config = asPlainObject(step.config);
+      const evalOutput = asPlainObject(
+        outputs['eval-output-source'] ||
+          outputs[
+            normalizeStringArray(step.dependsOn)[normalizeStringArray(step.dependsOn).length - 1]
+          ],
+      );
+      const derivedPatch = buildResultPatchFromRuntimeOutput(
+        asPlainObject(evalOutput.runtimeOutput),
+        evalOutput,
+        run,
+      );
+      const resultPatch = Object.keys(asPlainObject(config.resultPatch)).length
+        ? asPlainObject(config.resultPatch)
+        : Object.keys(derivedPatch).length
+          ? derivedPatch
+          : asPlainObject(run.resultPatch);
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Materialized output').trim(),
+        resultPatch,
+        output: {
+          materialized: true,
+          outputKind: String(config.outputKind || '').trim().toLowerCase(),
+          derivedResultPatch: derivedPatch,
+          previousOutputs: outputs,
+        },
+      });
+    }
+
+    if (step.kind === 'finalize') {
+      return markRunStepCompleted(run, step, {
+        statusText: String(step.label || 'Completed').trim(),
+        resultPatch: asPlainObject(step.config.resultPatch),
+        output: { finalized: true },
+      });
+    }
+
+    return markRunStepCompleted(run, step, {
+      statusText: String(step.label || '').trim(),
+      output: { autoCompleted: true },
+    });
+  } catch (error) {
+    const message = String(
+      (error && (error.reason || error.message)) || error || 'Step processing failed',
+    ).trim();
+    return markRunStepFailed(run, step, {
+      statusText: message || `${String(step.label || step.kind || 'Step').trim()} failed`,
+      error: message,
+      output: { failed: true },
+    });
+  }
+}
+
+const packageMatch = Match.Where((value) => {
+  assertPackageSemantics(normalizeVirtualFormulaPackage(value));
+  return true;
+});
+
+registerMethods({
+  'virtualFormulas.validatePackage'(pkg) {
+    check(pkg, packageMatch);
+    return normalizeVirtualFormulaPackage(pkg);
+  },
+
+  async 'virtualFormulas.exportDefinition'(definitionId, options) {
+    check(definitionId, String);
+    check(options, Match.Maybe(Object));
+    const definition = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': String(definitionId || '').trim(),
+    });
+    if (!definition) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Virtual formula definition not found',
+      );
+    }
+    return buildExportedPackage(definition, options);
+  },
+
+  'virtualFormulas.previewImportPackage'(pkg) {
+    check(pkg, packageMatch);
+    const normalized = normalizeVirtualFormulaPackage(pkg);
+    return {
+      package: normalized,
+      requirements: buildInstallRequirements(normalized.definition),
+    };
+  },
+
+  async 'virtualFormulas.importDefinition'(input) {
+    check(input, {
+      package: packageMatch,
+      publishState: Match.Maybe(String),
+    });
+    return upsertDefinitionRecord(input.package, input.publishState);
+  },
+
+  async 'virtualFormulas.getInstallationRequirements'(definitionId) {
+    check(definitionId, String);
+    const definition = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': String(definitionId || '').trim(),
+    });
+    if (!definition) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Virtual formula definition not found',
+      );
+    }
+    return buildInstallRequirements(definition);
+  },
+
+  async 'virtualFormulas.validateInstallation'(input) {
+    check(input, {
+      definitionId: String,
+      bindingEntries: Match.Maybe([Object]),
+      configurableCellOverrides: Match.Maybe([Object]),
+      allowPendingBindings: Match.Maybe(Boolean),
+    });
+    const definition = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': String(input.definitionId || '').trim(),
+    });
+    if (!definition) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Cannot validate installation for a missing virtual formula definition',
+      );
+    }
+    return validateInstallationAgainstDefinition(definition, input, {
+      allowPendingBindings: input.allowPendingBindings === true,
+    });
+  },
+
+  async 'virtualFormulas.saveDefinition'(input) {
+    check(input, {
+      package: packageMatch,
+      publishState: Match.Maybe(String),
+    });
+    return upsertDefinitionRecord(input.package, input.publishState);
+  },
+
+  async 'virtualFormulas.listDefinitions'() {
+    return VirtualFormulaDefinitions.find(
+      {},
+      { sort: { updatedAt: -1 } },
+    ).fetchAsync();
+  },
+
+  async 'virtualFormulas.getDefinition'(definitionId) {
+    check(definitionId, String);
+    const item = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': String(definitionId || '').trim(),
+    });
+    if (!item) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Virtual formula definition not found',
+      );
+    }
+    return item;
+  },
+
+  async 'virtualFormulas.saveInstallation'(input) {
+    check(input, {
+      definitionId: String,
+      ownerId: Match.Maybe(String),
+      bindingEntries: Match.Maybe([Object]),
+      configurableCellOverrides: Match.Maybe([Object]),
+      active: Match.Maybe(Boolean),
+      allowPendingBindings: Match.Maybe(Boolean),
+    });
+
+    const definitionId = String(input.definitionId || '').trim();
+    const definition = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': definitionId,
+    });
+    if (!definition) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Cannot create installation for a missing virtual formula definition',
+      );
+    }
+    return upsertInstallationRecord(definition, input);
+  },
+
+  async 'virtualFormulas.installPackage'(input) {
+    check(input, {
+      package: packageMatch,
+      publishState: Match.Maybe(String),
+      ownerId: Match.Maybe(String),
+      bindingEntries: Match.Maybe([Object]),
+      configurableCellOverrides: Match.Maybe([Object]),
+      active: Match.Maybe(Boolean),
+      allowPendingBindings: Match.Maybe(Boolean),
+    });
+
+    const definition = await upsertDefinitionRecord(input.package, input.publishState);
+    const installation = await upsertInstallationRecord(definition, {
+      ownerId: String(input.ownerId || '').trim(),
+      bindingEntries: Array.isArray(input.bindingEntries) ? input.bindingEntries : [],
+      configurableCellOverrides: Array.isArray(input.configurableCellOverrides)
+        ? input.configurableCellOverrides
+        : [],
+      active: input.active !== false,
+      allowPendingBindings: input.allowPendingBindings === true,
+    });
+    return {
+      definition,
+      installation,
+      requirements: buildInstallRequirements(definition),
+    };
+  },
+
+  async 'virtualFormulas.listInstallations'(ownerId) {
+    check(ownerId, Match.Maybe(String));
+    const selector = String(ownerId || '').trim() ? { ownerId: String(ownerId).trim() } : {};
+    return VirtualFormulaInstallations.find(
+      selector,
+      { sort: { updatedAt: -1 } },
+    ).fetchAsync();
+  },
+
+  async 'virtualFormulas.removeInstallation'(installationId) {
+    check(installationId, String);
+    const normalizedInstallationId = String(installationId || '').trim();
+    if (!normalizedInstallationId) {
+      throw new AppError(
+        'virtual-formula-installation-not-found',
+        'Virtual formula installation not found',
+      );
+    }
+    const installation = await VirtualFormulaInstallations.findByIdAsync(
+      normalizedInstallationId,
+    );
+    if (!installation) {
+      throw new AppError(
+        'virtual-formula-installation-not-found',
+        'Virtual formula installation not found',
+      );
+    }
+
+    await VirtualFormulaWatchers.removeAsync({
+      installationId: normalizedInstallationId,
+    });
+    await VirtualFormulaInstallations.removeAsync(normalizedInstallationId);
+    return { ok: true, installationId: normalizedInstallationId };
+  },
+
+  async 'virtualFormulas.createRun'(input) {
+    check(input, {
+      definitionId: String,
+      installationId: Match.Maybe(String),
+      sheetDocumentId: String,
+      activeSheetId: String,
+      rootCellId: String,
+      invocationFormula: Match.Maybe(String),
+      snapshot: Match.Maybe(Object),
+      triggerKind: Match.Maybe(String),
+      externalKey: Match.Maybe(String),
+      externalQueueIdentity: Match.Maybe(String),
+      externalDedupeKey: Match.Maybe(String),
+      autoStart: Match.Maybe(Boolean),
+      startOptions: Match.Maybe(Object),
+    });
+
+    const definitionId = String(input.definitionId || '').trim();
+    const definition = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': definitionId,
+    });
+    if (!definition) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Cannot create run for a missing virtual formula definition',
+      );
+    }
+
+    const run = await createRunRecord({
+      definitionId,
+      definitionVersion: Number(definition.definition && definition.definition.version) || 1,
+      executionGraphVersion:
+        Number(
+          definition.definition &&
+            definition.definition.executionGraph &&
+            definition.definition.executionGraph.version,
+        ) || 1,
+      installationId: String(input.installationId || '').trim(),
+      sheetDocumentId: String(input.sheetDocumentId || '').trim(),
+      activeSheetId: String(input.activeSheetId || '').trim(),
+      rootCellId: String(input.rootCellId || '').trim().toUpperCase(),
+      invocationFormula: String(input.invocationFormula || '').trim(),
+      externalKey: String(input.externalKey || '').trim(),
+      externalQueueIdentity: String(input.externalQueueIdentity || '').trim(),
+      externalDedupeKey: String(input.externalDedupeKey || '').trim(),
+      triggerKind: String(input.triggerKind || 'manual').trim().toLowerCase() || 'manual',
+      status: 'queued',
+      statusText: '',
+      currentStepId: '',
+      currentPhase: 'queued',
+      waitingOn: [],
+      checkpointCursor: '',
+      snapshot: normalizeRunSnapshot(input.snapshot),
+      resultPatch: {},
+      error: '',
+      leaseOwner: '',
+      leaseUntil: null,
+      supersededByRunId: '',
+      completedAt: null,
+      failedAt: null,
+    });
+    if (input.autoStart === true) {
+      return startRunExecutionInternal(run, input.startOptions);
+    }
+    return run;
+  },
+
+  async 'virtualFormulas.setRunStatus'(runId, patch) {
+    check(runId, String);
+    check(patch, Object);
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    const next = buildRunStatusPayload(run, patch);
+    if (next.status === 'completed' && !next.resultPatch) {
+      next.resultPatch = asPlainObject(run.resultPatch);
+    }
+    if (next.status === 'completed' && !run.completedAt) {
+      next.completedAt = new Date();
+    }
+    if (next.status === 'failed' && !run.failedAt) {
+      next.failedAt = new Date();
+    }
+    await VirtualFormulaRuns.updateAsync(run._id, { $set: next });
+    return VirtualFormulaRuns.findByIdAsync(run._id);
+  },
+
+  async 'virtualFormulas.planRun'(runId) {
+    check(runId, String);
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    const definition = await VirtualFormulaDefinitions.findOneAsync({
+      'definition.id': String(run.definitionId || '').trim(),
+    });
+    if (!definition) {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Virtual formula definition not found for run planning',
+      );
+    }
+
+    const existingSteps = await listRunStepsInternal(run._id);
+    if (existingSteps.length) {
+      return existingSteps;
+    }
+
+    const graph = asPlainObject(definition.definition && definition.definition.executionGraph);
+    const planNodes = Array.isArray(graph.nodes) && graph.nodes.length
+      ? graph.nodes
+      : [
+          {
+            id: 'finalize',
+            kind: 'finalize',
+            label: 'Finalize run',
+            dependsOn: [],
+            config: {},
+          },
+        ];
+
+    for (let index = 0; index < planNodes.length; index += 1) {
+      const step = normalizeRunStepRecord(planNodes[index], index);
+      await VirtualFormulaRunSteps.createAsync({
+        runId: run._id,
+        definitionId: run.definitionId,
+        stepId: step.stepId,
+        sequence: step.sequence,
+        kind: step.kind,
+        label: step.label,
+        dependsOn: step.dependsOn,
+        nodeRef: step.nodeRef,
+        config: step.config,
+        status: 'pending',
+        attempts: 0,
+        leaseOwner: '',
+        leaseUntil: null,
+        output: {},
+        error: '',
+        completedAt: null,
+      });
+    }
+
+    const plannedSteps = await listRunStepsInternal(run._id);
+    await VirtualFormulaRuns.updateAsync(run._id, {
+      $set: {
+        status: run.status === 'queued' ? 'running' : run.status,
+        currentPhase: 'planned',
+        checkpointCursor: plannedSteps.length ? plannedSteps[0].stepId : '',
+      },
+    });
+    await appendRunCheckpointInternal(run._id, {
+      cursor: plannedSteps.length ? plannedSteps[0].stepId : '',
+      phase: 'planned',
+      stepId: '',
+      statusText: run.statusText || '',
+      payload: { plannedStepCount: plannedSteps.length },
+    });
+
+    return plannedSteps;
+  },
+
+  async 'virtualFormulas.startRun'(runId, options) {
+    check(runId, String);
+    check(options, Match.Maybe(Object));
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    return startRunExecutionInternal(run, options);
+  },
+
+  async 'virtualFormulas.resumeRunExternalSuccess'(runId, payload) {
+    check(runId, String);
+    check(payload, Match.Maybe(Object));
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    return resumeRunFromExternalSuccess(run, payload);
+  },
+
+  async 'virtualFormulas.failRunExternal'(runId, payload) {
+    check(runId, String);
+    check(payload, Match.Maybe(Object));
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    return failRunFromExternalError(run, payload);
+  },
+
+  async 'virtualFormulas.listRunSteps'(runId) {
+    check(runId, String);
+    return listRunStepsInternal(String(runId || '').trim());
+  },
+
+  async 'virtualFormulas.appendRunCheckpoint'(runId, checkpoint) {
+    check(runId, String);
+    check(checkpoint, Object);
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    const saved = await appendRunCheckpointInternal(run._id, checkpoint);
+    if (saved.cursor) {
+      await VirtualFormulaRuns.updateAsync(run._id, {
+        $set: {
+          checkpointCursor: saved.cursor,
+        },
+      });
+    }
+    return saved;
+  },
+
+  async 'virtualFormulas.listRunCheckpoints'(runId) {
+    check(runId, String);
+    return VirtualFormulaRunCheckpoints.find(
+      { runId: String(runId || '').trim() },
+      { sort: { sequence: 1, createdAt: 1 } },
+    ).fetchAsync();
+  },
+
+  async 'virtualFormulas.claimNextRunStep'(runId, leaseOwner, options) {
+    check(runId, String);
+    check(leaseOwner, String);
+    check(options, Match.Maybe(Object));
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+
+    const opts = asPlainObject(options);
+    const now = new Date();
+    const leaseMs = Math.max(1000, Number(opts.leaseMs) || 30000);
+    const steps = await listRunStepsInternal(run._id);
+    const completedStepIds = new Set(
+      steps
+        .filter((step) => String(step.status || '').trim().toLowerCase() === 'completed')
+        .map((step) => String(step.stepId || '').trim()),
+    );
+    const candidate = steps.find((step) => {
+      const status = String(step.status || '').trim().toLowerCase();
+      const leaseExpired =
+        !step.leaseUntil || new Date(step.leaseUntil).getTime() <= now.getTime();
+      if (status === 'completed' || status === 'failed') return false;
+      if (!isStepReady(step, completedStepIds)) return false;
+      return status === 'pending' || ((status === 'running' || status === 'waiting') && leaseExpired);
+    });
+
+    if (!candidate) return null;
+
+    const claimResult = await VirtualFormulaRunSteps.rawCollection().findOneAndUpdate(
+      {
+        _id: candidate._id,
+        $or: [
+          { status: 'pending' },
+          { status: 'running', leaseUntil: { $lte: now } },
+          { status: 'waiting', leaseUntil: { $lte: now } },
+          { status: 'running', leaseUntil: { $exists: false } },
+          { status: 'waiting', leaseUntil: { $exists: false } },
+        ],
+      },
+      {
+        $set: {
+          status: 'running',
+          leaseOwner: String(leaseOwner || '').trim(),
+          leaseUntil: new Date(now.getTime() + leaseMs),
+        },
+        $inc: {
+          attempts: 1,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+
+    const claimed = claimResult && claimResult.value ? claimResult.value : null;
+    if (!claimed) return null;
+
+    await VirtualFormulaRuns.updateAsync(run._id, {
+      $set: {
+        status: 'running',
+        currentStepId: claimed.stepId,
+        currentPhase: claimed.kind,
+        leaseOwner: String(leaseOwner || '').trim(),
+        leaseUntil: claimed.leaseUntil,
+      },
+    });
+
+    return claimed;
+  },
+
+  async 'virtualFormulas.completeRunStep'(runId, stepId, patch) {
+    check(runId, String);
+    check(stepId, String);
+    check(patch, Object);
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    const step = await VirtualFormulaRunSteps.findOneAsync({
+      runId: run._id,
+      stepId: String(stepId || '').trim(),
+    });
+    if (!step) {
+      throw new AppError('virtual-formula-step-not-found', 'Virtual formula step not found');
+    }
+    return completeRunStepInternal(run, step, patch);
+  },
+
+  async 'virtualFormulas.processRunStep'(runId, stepId) {
+    check(runId, String);
+    check(stepId, String);
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    const step = await VirtualFormulaRunSteps.findOneAsync({
+      runId: run._id,
+      stepId: String(stepId || '').trim(),
+    });
+    if (!step) {
+      throw new AppError('virtual-formula-step-not-found', 'Virtual formula step not found');
+    }
+    return processRunStepRecordInternal(run, step);
+  },
+
+  async 'virtualFormulas.commitRun'(runId, message, options) {
+    check(runId, String);
+    check(message, String);
+    check(options, Match.Maybe(Object));
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    const opts = asPlainObject(options);
+    const commit = await VirtualFormulaRunCommits.createAsync({
+      runId: run._id,
+      stepId: String(opts.stepId || '').trim(),
+      phase: String(opts.phase || run.currentPhase || '').trim(),
+      message: String(message || '').trim(),
+      sequence: Number(opts.sequence) || Date.now(),
+    });
+    await VirtualFormulaRuns.updateAsync(run._id, {
+      $set: {
+        statusText: String(message || '').trim(),
+        lastCommitAt: new Date(),
+      },
+    });
+    await appendRunCheckpointInternal(run._id, {
+      cursor: run.checkpointCursor || '',
+      phase: String(opts.phase || run.currentPhase || '').trim(),
+      stepId: String(opts.stepId || '').trim(),
+      statusText: String(message || '').trim(),
+      payload: { kind: 'commitRun' },
+      sequence: Number(opts.sequence) || Date.now(),
+    });
+    return {
+      run: await VirtualFormulaRuns.findByIdAsync(run._id),
+      commit,
+    };
+  },
+
+  async 'virtualFormulas.upsertWatcher'(input) {
+    check(input, {
+      definitionId: String,
+      installationId: Match.Maybe(String),
+      sheetDocumentId: String,
+      activeSheetId: String,
+      rootCellId: String,
+      channelLabels: Match.Maybe([String]),
+      resourceRefs: Match.Maybe([String]),
+      inputRefs: Match.Maybe([String]),
+      active: Match.Maybe(Boolean),
+    });
+
+    return upsertWatcherInternal({
+      definitionId: String(input.definitionId || '').trim(),
+      installationId: String(input.installationId || '').trim(),
+      sheetDocumentId: String(input.sheetDocumentId || '').trim(),
+      activeSheetId: String(input.activeSheetId || '').trim(),
+      rootCellId: String(input.rootCellId || '').trim().toUpperCase(),
+      channelLabels: normalizeStringArray(input.channelLabels),
+      resourceRefs: normalizeStringArray(input.resourceRefs),
+      inputRefs: normalizeStringArray(input.inputRefs),
+      active: input.active !== false,
+      lastTriggeredAt: null,
+      lastRunId: '',
+    });
+  },
+
+  async 'virtualFormulas.listWatchers'(sheetDocumentId) {
+    check(sheetDocumentId, Match.Maybe(String));
+    const selector = String(sheetDocumentId || '').trim()
+      ? { sheetDocumentId: String(sheetDocumentId).trim() }
+      : {};
+    return VirtualFormulaWatchers.find(
+      selector,
+      { sort: { updatedAt: -1 } },
+    ).fetchAsync();
+  },
+
+  async 'virtualFormulas.triggerWatcher'(watcherId, options) {
+    check(watcherId, String);
+    check(options, Match.Maybe(Object));
+    const watcher = await VirtualFormulaWatchers.findByIdAsync(String(watcherId || '').trim());
+    if (!watcher) {
+      throw new AppError('virtual-formula-watcher-not-found', 'Virtual formula watcher not found');
+    }
+    if (watcher.active === false) {
+      throw new AppError('virtual-formula-watcher-inactive', 'Virtual formula watcher is inactive');
+    }
+    return triggerWatcherInternal(watcher, options);
+  },
+
+  async 'virtualFormulas.dispatchWatcherSignals'(input) {
+    check(input, {
+      sheetDocumentId: Match.Maybe(String),
+      signals: [Object],
+      triggerKind: Match.Maybe(String),
+    });
+    return dispatchWatcherSignals(input);
+  },
+});

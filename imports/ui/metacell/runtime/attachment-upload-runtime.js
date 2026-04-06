@@ -1,5 +1,9 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 import {
+  buildSelectiveTargetCellIds,
+  requestRecompute,
+} from './command-recompute-facade.js';
+import {
   canPreviewAttachmentFile,
   openAttachmentContentPreview,
   openAttachmentFilePreview,
@@ -28,6 +32,38 @@ function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
     ? String(app.getVisibleSheetId() || '')
     : String(app.activeSheetId || '');
+}
+
+var ATTACHMENT_RPC_TIMEOUT_MS = 185000;
+
+function buildAttachmentQueueMeta(app, ctx) {
+  var sourceApp = app && typeof app === 'object' ? app : {};
+  var sourceCtx = ctx && typeof ctx === 'object' ? ctx : {};
+  var sheetDocumentId = String(sourceApp.sheetDocumentId || '').trim();
+  var activeSheetId = String(sourceCtx.sheetId || '').trim();
+  var sourceCellId = String(sourceCtx.cellId || '').toUpperCase().trim();
+  if (!sheetDocumentId || !activeSheetId || !sourceCellId) return null;
+  return {
+    sheetDocumentId: sheetDocumentId,
+    activeSheetId: activeSheetId,
+    sourceCellId: sourceCellId,
+  };
+}
+
+function withClientTimeout(promise, timeoutMs, errorMessage) {
+  var settled = false;
+  return Promise.race([
+    Promise.resolve(promise).then(function (value) {
+      settled = true;
+      return value;
+    }),
+    new Promise(function (_, reject) {
+      setTimeout(function () {
+        if (settled) return;
+        reject(new Error(String(errorMessage || 'Request timed out')));
+      }, Math.max(1000, Number(timeoutMs) || ATTACHMENT_RPC_TIMEOUT_MS));
+    }),
+  ]);
 }
 
 function getAttachmentDisplayValue(app, rawValue) {
@@ -253,6 +289,12 @@ async function applyAttachmentFileToCell(app, ctx, file) {
       payload: {
         name: file.name || 'Attached file',
         type: file.type || '',
+        statusText: 'Converting file...',
+        error: '',
+        startedAt: new Date().toISOString(),
+        sheetDocumentId: String((app && app.sheetDocumentId) || ''),
+        sheetId: String((ctx && ctx.sheetId) || ''),
+        cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
         pending: true,
         converting: true,
       },
@@ -268,7 +310,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
     var base64 = await file.arrayBuffer().then(function (buffer) {
       return arrayBufferToBase64(app, buffer);
     });
-    var extracted = await readAttachedFileContent(app, file, base64);
+    var extracted = await readAttachedFileContent(app, file, base64, ctx);
     setResolvedAttachmentCell(app, {
       sheetId: ctx.sheetId,
       cellId: ctx.cellId,
@@ -280,16 +322,28 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         binaryArtifactId: extracted && extracted.binaryArtifactId,
         downloadUrl: extracted && extracted.downloadUrl,
         previewUrl: extracted && extracted.previewUrl,
+        statusText: '',
+        error: '',
+        startedAt: '',
+        sheetDocumentId: String((app && app.sheetDocumentId) || ''),
+        sheetId: String((ctx && ctx.sheetId) || ''),
+        cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
         pending: false,
+        converting: false,
       },
     });
-    if (typeof app.computeAll === 'function') {
-      app.computeAll({
+    requestRecompute(app, {
+      reason: 'attachment',
+      localMutation: true,
+      computeOptions: {
         bypassPendingEdit: true,
         skipExpectedRevision: true,
         forceRefreshAI: true,
-      });
-    }
+        targetCellIds: buildSelectiveTargetCellIds(app, [ctx.cellId], {
+          sheetId: ctx.sheetId,
+        }),
+      },
+    });
     syncActiveAttachmentValue(
       app,
       ctx.cellId,
@@ -335,16 +389,28 @@ async function applyAttachmentResultToCell(app, ctx, result) {
       binaryArtifactId: result && result.binaryArtifactId,
       downloadUrl: result && result.downloadUrl,
       previewUrl: result && result.previewUrl,
+      statusText: '',
+      error: '',
+      startedAt: '',
+      sheetDocumentId: String((app && app.sheetDocumentId) || ''),
+      sheetId: String((ctx && ctx.sheetId) || ''),
+      cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
       pending: false,
+      converting: false,
     },
   });
-  if (typeof app.computeAll === 'function') {
-    app.computeAll({
+  requestRecompute(app, {
+    reason: 'attachment',
+    localMutation: true,
+    computeOptions: {
       bypassPendingEdit: true,
       skipExpectedRevision: true,
       forceRefreshAI: true,
-    });
-  }
+      targetCellIds: buildSelectiveTargetCellIds(app, [ctx.cellId], {
+        sheetId: ctx.sheetId,
+      }),
+    },
+  });
   syncActiveAttachmentValue(
     app,
     ctx.cellId,
@@ -422,7 +488,7 @@ export function arrayBufferToBase64(app, buffer) {
   return window.btoa(binary);
 }
 
-export function readAttachedFileContent(app, file, preparedBase64) {
+export function readAttachedFileContent(app, file, preparedBase64, ctx) {
   if (!file || typeof file.arrayBuffer !== 'function') {
     return Promise.reject(new Error('Failed to read file'));
   }
@@ -434,11 +500,18 @@ export function readAttachedFileContent(app, file, preparedBase64) {
         });
   return base64Promise
     .then(function (base64) {
-      return rpc(
-        'files.extractContent',
-        String(file.name || 'Attached file'),
-        String(file.type || ''),
-        base64,
+      return withClientTimeout(
+        rpc(
+          'files.extractContent',
+          String(file.name || 'Attached file'),
+          String(file.type || ''),
+          base64,
+          {
+            queueMeta: buildAttachmentQueueMeta(app, ctx),
+          },
+        ),
+        ATTACHMENT_RPC_TIMEOUT_MS,
+        'File conversion timed out',
       );
     })
     .then(function (result) {
@@ -476,6 +549,12 @@ export function handleAttachmentPaste(app, input, clipboardData) {
       cellId: ctx.cellId,
       payload: {
         name: inferredName || 'Attached file',
+        statusText: 'Converting file...',
+        error: '',
+        startedAt: new Date().toISOString(),
+        sheetDocumentId: String((app && app.sheetDocumentId) || ''),
+        sheetId: String((ctx && ctx.sheetId) || ''),
+        cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
         pending: true,
         converting: true,
       },
@@ -488,7 +567,13 @@ export function handleAttachmentPaste(app, input, clipboardData) {
     revealAttachmentCell(app, ctx.sheetId, ctx.cellId);
     forceRenderAttachmentCell(app, ctx.sheetId, ctx.cellId);
     refreshAttachmentUi(app, ctx.sheetId);
-    void rpc('files.extractContentFromPath', fileUrl)
+    void withClientTimeout(
+      rpc('files.extractContentFromPath', fileUrl, {
+        queueMeta: buildAttachmentQueueMeta(app, ctx),
+      }),
+      ATTACHMENT_RPC_TIMEOUT_MS,
+      'File conversion timed out',
+    )
       .then(function (result) {
         if (!result) return false;
         return applyAttachmentResultToCell(app, ctx, result);
@@ -596,9 +681,6 @@ export function setupAttachmentUploadControls(app) {
         }
         if (typeof app.applyRawCellUpdate === 'function') {
           app.applyRawCellUpdate(visibleSheetId, removeCellId, '');
-        }
-        if (app.computedValuesBySheet && app.computedValuesBySheet[visibleSheetId]) {
-          delete app.computedValuesBySheet[visibleSheetId][removeCellId];
         }
         syncActiveAttachmentValue(app, input.id, '');
         revealAttachmentCell(app, visibleSheetId, removeCellId);

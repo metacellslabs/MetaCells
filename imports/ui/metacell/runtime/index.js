@@ -17,6 +17,7 @@ import { installCellUpdateMethods } from './app-methods-cell-update.js';
 import { installClipboardMethods } from './app-methods-clipboard.js';
 import { installDependencyGraphMethods } from './app-methods-dependency-graph.js';
 import { installEditorMethods } from './app-methods-editor.js';
+import { installFormulaAutocompleteMethods } from './app-methods-formula-autocomplete.js';
 import { installFullscreenMethods } from './app-methods-fullscreen.js';
 import { installGeneratedResultMethods } from './app-methods-generated-results.js';
 import { installGridStructureMethods } from './app-methods-grid-structure.js';
@@ -35,6 +36,7 @@ import {
   getSelectionRangeState,
   hasSelectionRange,
 } from './selection-range-facade.js';
+import { requestRecompute } from './command-recompute-facade.js';
 import {
   buildChannelSendAttachmentsFromPreparedPrompt,
   buildChannelSendBodyFromPreparedPrompt,
@@ -295,6 +297,12 @@ export class SpreadsheetApp {
         binaryArtifactId: String((payload && payload.binaryArtifactId) || ''),
         downloadUrl: String((payload && payload.downloadUrl) || ''),
         previewUrl: String((payload && payload.previewUrl) || ''),
+        statusText: String((payload && payload.statusText) || ''),
+        error: String((payload && payload.error) || ''),
+        startedAt: String((payload && payload.startedAt) || ''),
+        sheetDocumentId: String((payload && payload.sheetDocumentId) || ''),
+        sheetId: String((payload && payload.sheetId) || ''),
+        cellId: String((payload && payload.cellId) || '').toUpperCase(),
         pending: !!(payload && payload.pending),
         converting: !!(payload && payload.converting),
       })
@@ -680,10 +688,14 @@ export class SpreadsheetApp {
     if (this.hasPendingLocalEdit()) {
       this.commitFormulaBarValue();
     }
-    this.computeAll({
-      bypassPendingEdit: true,
-      manualTriggerAI: true,
-      forceRefreshAI: !!opts.forceRefreshAI,
+    requestRecompute(this, {
+      reason: 'manual-ai',
+      localMutation: true,
+      computeOptions: {
+        bypassPendingEdit: true,
+        manualTriggerAI: true,
+        forceRefreshAI: !!opts.forceRefreshAI,
+      },
     });
   }
 
@@ -832,12 +844,14 @@ export class SpreadsheetApp {
     ) {
       return String(raw);
     }
-    var cache = this.computedValuesBySheet[sheetId];
-    if (cache && Object.prototype.hasOwnProperty.call(cache, normalizedId)) {
-      return String(cache[normalizedId] == null ? '' : cache[normalizedId]);
+    var storedComputed = this.storage.getCellComputedValue(sheetId, normalizedId);
+    if (String(storedComputed == null ? '' : storedComputed) !== '') {
+      return String(storedComputed == null ? '' : storedComputed);
     }
     try {
-      var value = this.formulaEngine.evaluateCell(sheetId, normalizedId, {});
+      var value = this.runWithAISuppressed(() =>
+        this.formulaEngine.evaluateCell(sheetId, normalizedId, {})
+      );
       return String(value == null ? '' : value);
     } catch (e) {
       return String(raw == null ? '' : raw);
@@ -864,6 +878,7 @@ installCellUpdateMethods(SpreadsheetApp);
 installClipboardMethods(SpreadsheetApp);
 installDependencyGraphMethods(SpreadsheetApp);
 installEditorMethods(SpreadsheetApp);
+installFormulaAutocompleteMethods(SpreadsheetApp);
 installFullscreenMethods(SpreadsheetApp);
 installGeneratedResultMethods(SpreadsheetApp);
 installGridStructureMethods(SpreadsheetApp);

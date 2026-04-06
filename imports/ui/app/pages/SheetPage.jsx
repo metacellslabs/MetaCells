@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { createCellContentStore } from '../../metacell/runtime/cell-content-store.js';
+import { requestRecompute } from '../../metacell/runtime/command-recompute-facade.js';
 import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDialog.jsx';
+import { VirtualFormulaPublishDialog } from '../components/workbook/VirtualFormulaPublishDialog.jsx';
 import { Link, useNavigate, useParams } from '../router.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
@@ -32,6 +34,10 @@ const publishPreviewGifWorkerUrl = new URL(
   '../../../../node_modules/gif.js/dist/gif.worker.js',
   import.meta.url,
 ).toString();
+
+function isNewFormulaDefinitionRaw(rawValue) {
+  return /^=\s*NEWFORMULA\s*\(/i.test(String(rawValue || '').trim());
+}
 
 function parseAttachmentSource(rawValue) {
   const raw = String(rawValue || '');
@@ -248,6 +254,7 @@ export function SheetPage({
   const lastWorkbookSyncKeyRef = useRef('');
   const pendingWorkbookDocumentRef = useRef(null);
   const pendingWorkbookSyncKeyRef = useRef('');
+  const channelRefreshTimerRef = useRef(null);
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
   const [isRenaming, setIsRenaming] = useState(false);
@@ -260,6 +267,9 @@ export function SheetPage({
   const [isPreparingPublishDialog, setIsPreparingPublishDialog] = useState(false);
   const [publishDialogInitialImages, setPublishDialogInitialImages] = useState([]);
   const [publishSuccessResult, setPublishSuccessResult] = useState(null);
+  const [virtualFormulaPublishDialogState, setVirtualFormulaPublishDialogState] =
+    useState(null);
+  const [isPublishingVirtualFormula, setIsPublishingVirtualFormula] = useState(false);
 
   if (!cellContentStoreRef.current) {
     cellContentStoreRef.current = createCellContentStore();
@@ -283,8 +293,9 @@ export function SheetPage({
     return true;
   };
 
-  const applyRemoteWorkbookDocument = (workbookDocument, syncKey) => {
+  const applyRemoteWorkbookDocument = (workbookDocument, revisions) => {
     if (!appRef.current || !storageRef.current) return false;
+    const revisionInfo = revisions && typeof revisions === 'object' ? revisions : {};
     const decodeWorkbookDocument = storageRef.current.decodeWorkbookDocument;
     if (typeof decodeWorkbookDocument !== 'function') return false;
     const nextWorkbook = preserveMoreCompleteLocalAttachments(
@@ -292,20 +303,45 @@ export function SheetPage({
       decodeWorkbookDocument(workbookDocument),
     );
     lastWorkbookDocumentRef.current = workbookDocument;
-    lastWorkbookSyncKeyRef.current = syncKey;
+    lastWorkbookSyncKeyRef.current = String(
+      revisionInfo.runtimeRevision || revisionInfo.documentRevision || '',
+    );
     pendingWorkbookDocumentRef.current = null;
     pendingWorkbookSyncKeyRef.current = '';
     if (
       typeof storageRef.current.setDocumentRevision === 'function' &&
-      syncKey
+      revisionInfo.documentRevision
     ) {
-      storageRef.current.setDocumentRevision(syncKey);
+      storageRef.current.setDocumentRevision(String(revisionInfo.documentRevision || ''));
+    }
+    if (appRef.current && revisionInfo.runtimeRevision) {
+      appRef.current.serverWorkbookRevision = String(revisionInfo.runtimeRevision || '');
     }
     storageRef.current.replaceAll(nextWorkbook);
     if (typeof appRef.current.renderCurrentSheetFromStorage === 'function') {
       appRef.current.renderCurrentSheetFromStorage();
     } else {
-      appRef.current.computeAll();
+      requestRecompute(appRef.current, {
+        reason: 'remote-sync',
+        preferServerRefresh: true,
+        computeOptions: {
+          forceRefreshAI: false,
+        },
+      });
+    }
+    if (
+      typeof appRef.current.hasUncomputedCells === 'function' &&
+      appRef.current.hasUncomputedCells()
+    ) {
+      requestRecompute(appRef.current, {
+        reason: 'remote-sync',
+        preferServerRefresh: true,
+        computeOptions: {
+          bypassPendingEdit: true,
+          forceRefreshAI: false,
+          skipExpectedRevision: true,
+        },
+      });
     }
     return true;
   };
@@ -315,7 +351,15 @@ export function SheetPage({
     if (!canApplyRemoteWorkbook()) return false;
     return applyRemoteWorkbookDocument(
       pendingWorkbookDocumentRef.current,
-      pendingWorkbookSyncKeyRef.current,
+      {
+        documentRevision: String(
+          (storageRef.current &&
+            typeof storageRef.current.getDocumentRevision === 'function' &&
+            storageRef.current.getDocumentRevision()) ||
+            '',
+        ),
+        runtimeRevision: String(pendingWorkbookSyncKeyRef.current || ''),
+      },
     );
   };
 
@@ -347,7 +391,6 @@ export function SheetPage({
             ? nextSheet.runtimeUpdatedAt
             : ''),
     );
-
     if (
       storageRef.current &&
       typeof storageRef.current.setDocumentRevision === 'function' &&
@@ -362,12 +405,15 @@ export function SheetPage({
     if (!nextWorkbookDocument) return false;
     if (!canApplyRemoteWorkbook()) {
       pendingWorkbookDocumentRef.current = nextWorkbookDocument;
-      pendingWorkbookSyncKeyRef.current = nextDocumentRevision;
+      pendingWorkbookSyncKeyRef.current = nextRuntimeRevision || nextDocumentRevision || '';
       return false;
     }
     return applyRemoteWorkbookDocument(
       nextWorkbookDocument,
-      nextDocumentRevision,
+      {
+        documentRevision: nextDocumentRevision,
+        runtimeRevision: nextRuntimeRevision || nextDocumentRevision,
+      },
     );
   };
 
@@ -399,6 +445,15 @@ export function SheetPage({
   }, [sheetId]);
 
   useEffect(() => {
+    return () => {
+      if (channelRefreshTimerRef.current) {
+        window.clearTimeout(channelRefreshTimerRef.current);
+        channelRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const unsubscribe = subscribeServerEvents((message) => {
       const event =
         message &&
@@ -412,10 +467,26 @@ export function SheetPage({
       if (String(event.scope || '') === 'channels') {
         if (
           String(event.type || '') === 'channels.event.received' &&
-          appRef.current &&
-          typeof appRef.current.computeAll === 'function'
+          appRef.current
         ) {
-          appRef.current.computeAll({ forceRefreshAI: true });
+          if (channelRefreshTimerRef.current) {
+            window.clearTimeout(channelRefreshTimerRef.current);
+          }
+          channelRefreshTimerRef.current = window.setTimeout(() => {
+            channelRefreshTimerRef.current = null;
+            if (!appRef.current) {
+              return;
+            }
+            requestRecompute(appRef.current, {
+              reason: 'channel-event',
+              preferServerRefresh: true,
+              computeOptions: {
+                bypassPendingEdit: true,
+                forceRefreshAI: true,
+                skipExpectedRevision: true,
+              },
+            });
+          }, 120);
         }
         return;
       }
@@ -449,17 +520,26 @@ export function SheetPage({
     return unsubscribe;
   }, [navigate, sheetId]);
 
-  const availableChannels = Array.isArray(
-    settings && settings.communicationChannels,
-  )
-    ? settings.communicationChannels
-        .filter((channel) => channel && channel.enabled !== false)
-        .map((channel) => ({
-          id: String(channel.id || ''),
-          label: String(channel.label || '').trim(),
-        }))
-        .filter((channel) => channel.label)
-    : [];
+  const availableChannels = useMemo(
+    () =>
+      Array.isArray(settings && settings.communicationChannels)
+        ? settings.communicationChannels
+            .filter((channel) => channel && channel.enabled !== false)
+            .map((channel) => ({
+              id: String(channel.id || ''),
+              label: String(channel.label || '').trim(),
+            }))
+            .filter((channel) => channel.label)
+        : [],
+    [settings],
+  );
+  const availableChannelsSignature = useMemo(
+    () =>
+      availableChannels
+        .map((channel) => `${String(channel.id || '')}:${String(channel.label || '')}`)
+        .join('|'),
+    [availableChannels],
+  );
 
   useEffect(() => {
     if (!sheet) return;
@@ -495,7 +575,7 @@ export function SheetPage({
   useEffect(() => {
     if (isLoading || !sheet || appRef.current) return;
     let cancelled = false;
-    let mountRetryTimer = null;
+    let mountRetryFrame = null;
 
     loadWorkbookRuntimeDeps()
       .then(
@@ -508,7 +588,7 @@ export function SheetPage({
           const tryMountRuntime = () => {
             if (cancelled || appRef.current) return;
             if (!isWorkbookHostReady()) {
-              mountRetryTimer = window.setTimeout(tryMountRuntime, 16);
+              mountRetryFrame = window.requestAnimationFrame(tryMountRuntime);
               return;
             }
             const workbookDocument = sheet.workbook || {};
@@ -533,6 +613,11 @@ export function SheetPage({
             );
             const storage = createSheetDocStorage(sheetId, workbook, {
               initialDocumentRevision: initialDocumentRevision,
+              onRuntimeRevisionAcknowledged: (nextRuntimeRevision) => {
+                if (appRef.current && nextRuntimeRevision) {
+                  appRef.current.serverWorkbookRevision = String(nextRuntimeRevision || '');
+                }
+              },
               onRevisionConflict: (error) => {
                 const conflictRevision = String(
                   (error &&
@@ -559,7 +644,8 @@ export function SheetPage({
             storage.decodeWorkbookDocument = decodeWorkbookDocument;
             storageRef.current = storage;
             lastWorkbookDocumentRef.current = workbookDocument;
-            lastWorkbookSyncKeyRef.current = initialDocumentRevision;
+            lastWorkbookSyncKeyRef.current =
+              initialRuntimeRevision || initialDocumentRevision;
             appRef.current = mountSpreadsheetApp({
               storage: storageRef.current,
               cellContentStore: cellContentStoreRef.current,
@@ -599,9 +685,9 @@ export function SheetPage({
 
     return () => {
       cancelled = true;
-      if (mountRetryTimer) {
-        clearTimeout(mountRetryTimer);
-        mountRetryTimer = null;
+      if (mountRetryFrame) {
+        window.cancelAnimationFrame(mountRetryFrame);
+        mountRetryFrame = null;
       }
       if (appRef.current && typeof appRef.current.destroy === 'function') {
         appRef.current.destroy();
@@ -650,7 +736,7 @@ export function SheetPage({
       return;
     }
     appRef.current.setAvailableChannels(availableChannels);
-  }, [JSON.stringify(availableChannels)]);
+  }, [availableChannels, availableChannelsSignature]);
 
   useEffect(() => {
     if (!appRef.current || !initialTabId) return;
@@ -673,7 +759,8 @@ export function SheetPage({
 
     const nextWorkbookDocument = sheet.workbook || {};
     const nextWorkbookSyncKey = String(
-      (sheet && sheet.documentRevision) ||
+      (sheet && sheet.runtimeRevision) ||
+        (sheet && sheet.documentRevision) ||
         (sheet && sheet.updatedAt && typeof sheet.updatedAt.getTime === 'function'
           ? sheet.updatedAt.getTime()
           : sheet && sheet.updatedAt
@@ -974,6 +1061,121 @@ export function SheetPage({
     appRef.current.toggleFormulaTrackerPanel();
   };
 
+  const activeVirtualFormulaUi =
+    workbookUiState &&
+    isNewFormulaDefinitionRaw(workbookUiState.formulaValue) &&
+    String(workbookUiState.activeCellId || '').trim() &&
+    String(workbookUiState.visibleSheetId || '').trim()
+      ? {
+          available: true,
+          cellId: String(workbookUiState.activeCellId || '').toUpperCase(),
+          sheetId: String(workbookUiState.visibleSheetId || ''),
+          raw: String(workbookUiState.formulaValue || ''),
+        }
+      : { available: false, cellId: '', sheetId: '', raw: '' };
+
+  const exportActiveVirtualFormulaPackage = async () => {
+    if (!activeVirtualFormulaUi.available) return null;
+    const pkg = await rpc(
+      'sheets.exportRuntimeVirtualFormulaPackage',
+      sheetId,
+      activeVirtualFormulaUi.sheetId,
+      activeVirtualFormulaUi.cellId,
+    );
+    if (appRef.current) {
+      appRef.current.formulaTrackerLastExportedPackage = pkg;
+    }
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(JSON.stringify(pkg, null, 2));
+      }
+    } catch (_error) {
+      // Keep export usable even if clipboard is unavailable.
+    }
+    return pkg;
+  };
+
+  const handlePublishActiveVirtualFormula = async () => {
+    if (!activeVirtualFormulaUi.available) return;
+    try {
+      const preview = await rpc(
+        'sheets.previewRuntimeVirtualFormulaPackageExport',
+        sheetId,
+        activeVirtualFormulaUi.sheetId,
+        activeVirtualFormulaUi.cellId,
+      );
+      const pkg = preview && preview.package ? preview.package : null;
+      const manifest =
+        pkg && typeof pkg === 'object' && pkg.manifest && typeof pkg.manifest === 'object'
+          ? pkg.manifest
+          : {};
+      setVirtualFormulaPublishDialogState({
+        sheetId: String(activeVirtualFormulaUi.sheetId || ''),
+        cellId: String(activeVirtualFormulaUi.cellId || '').toUpperCase(),
+        initialTitle: String(
+          manifest.title || manifest.id || activeVirtualFormulaUi.cellId || '',
+        ).trim(),
+        initialDescription: 'Virtual formula package exported from the current workbook.',
+        initialTags:
+          Array.isArray(manifest.tags) && manifest.tags.length
+            ? manifest.tags
+            : ['virtual-formula'],
+        fileDependencies: Array.isArray(preview && preview.fileDependencies)
+          ? preview.fileDependencies
+          : [],
+      });
+    } catch (error) {
+      window.alert(
+        error && error.message ? error.message : 'Failed to publish virtual formula',
+      );
+    }
+  };
+
+  const handleSubmitVirtualFormulaPublishDialog = async (values) => {
+    if (!virtualFormulaPublishDialogState) return;
+    setIsPublishingVirtualFormula(true);
+    try {
+      const title = String((values && values.title) || '').trim();
+      const description = String((values && values.description) || '').trim();
+      const tags = Array.isArray(values && values.tags)
+        ? values.tags.map((item) => String(item || '').trim()).filter(Boolean)
+        : [];
+      const pkg = await rpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        String(virtualFormulaPublishDialogState.sheetId || ''),
+        String(virtualFormulaPublishDialogState.cellId || '').toUpperCase(),
+        {
+          fileDependencies: Array.isArray(values && values.fileDependencies)
+            ? values.fileDependencies
+            : [],
+        },
+      );
+      const result = await rpc('hub.publishVirtualFormulaPackage', {
+        package: pkg,
+        title,
+        description,
+        tags,
+        images: [],
+      });
+      setVirtualFormulaPublishDialogState(null);
+      setPublishSuccessResult({
+        title,
+        dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
+      });
+    } catch (error) {
+      window.alert(
+        error && error.message ? error.message : 'Failed to publish virtual formula',
+      );
+    } finally {
+      setIsPublishingVirtualFormula(false);
+    }
+  };
+
   const handleApplyChannelBindingSelection = (channelId, mode) => {
     if (
       !appRef.current ||
@@ -982,6 +1184,16 @@ export function SheetPage({
       return;
     }
     appRef.current.applyChannelBindingSelection(channelId, mode);
+  };
+
+  const handleClearChannelBindingSelection = () => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.clearChannelBindingSelection !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.clearChannelBindingSelection();
   };
 
   const handleApplyAIResultMode = (mode) => {
@@ -1084,6 +1296,8 @@ export function SheetPage({
             onApplyAIMode={handleApplyAIMode}
             onToggleDisplayModePicker={handleToggleDisplayModePicker}
             onApplyDisplayMode={handleApplyDisplayMode}
+            onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
+            activeVirtualFormulaUi={activeVirtualFormulaUi}
           />
           <SheetFormulaBarFormatRow
             workbookUiState={workbookUiState}
@@ -1110,6 +1324,7 @@ export function SheetPage({
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
             onApplyAIResultMode={handleApplyAIResultMode}
             onApplyChannelBindingSelection={handleApplyChannelBindingSelection}
+            onClearChannelBindingSelection={handleClearChannelBindingSelection}
             onHandleRegionRecording={handleRegionRecording}
             onDownloadRegionRecording={handleDownloadRegionRecording}
           />
@@ -1128,6 +1343,8 @@ export function SheetPage({
           publishedMode={publishedMode}
           isPreparingPublishDialog={isPreparingPublishDialog}
           onOpenPublishDialog={handleOpenPublishDialog}
+          onPublishActiveVirtualFormula={handlePublishActiveVirtualFormula}
+          activeVirtualFormulaUi={activeVirtualFormulaUi}
         />
         <WorkbookPublishDialog
           isOpen={isPublishDialogOpen}
@@ -1136,6 +1353,36 @@ export function SheetPage({
           submitting={isPublishingWorkbook}
           onClose={() => setIsPublishDialogOpen(false)}
           onSubmit={handleSubmitPublishDialog}
+        />
+        <VirtualFormulaPublishDialog
+          isOpen={!!virtualFormulaPublishDialogState}
+          initialTitle={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialTitle
+              : ''
+          }
+          initialDescription={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialDescription
+              : ''
+          }
+          initialTags={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialTags
+              : []
+          }
+          initialFileDependencies={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.fileDependencies
+              : []
+          }
+          submitting={isPublishingVirtualFormula}
+          onClose={() => {
+            if (!isPublishingVirtualFormula) {
+              setVirtualFormulaPublishDialogState(null);
+            }
+          }}
+          onSubmit={handleSubmitVirtualFormulaPublishDialog}
         />
         {publishSuccessResult ? (
           <div

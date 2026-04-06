@@ -4,9 +4,18 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import http from 'http';
 import { connectToDatabase } from './lib/db.js';
-import { getMethodHandler, getRegisteredMethodNames } from './lib/rpc.js';
+import { getMethodHandler, getRegisteredMethodNames, invokeMethod } from './lib/rpc.js';
 import { runStartupHooks } from './lib/startup-hooks.js';
 import { setupWorkbookWebSocketServer } from './server/ws.js';
+import {
+  buildInstallRequirements,
+  VirtualFormulaDefinitions,
+  VirtualFormulaInstallations,
+  VirtualFormulaRuns,
+  VirtualFormulaRunSteps,
+} from './imports/api/virtual-formulas/index.js';
+import { Sheets } from './imports/api/sheets/index.js';
+import { enqueueAIChatRequest } from './imports/api/ai/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -49,6 +58,12 @@ import {
   isWebRuntime,
   isWorkerRuntime,
 } from './imports/startup/server/runtime-role.js';
+import {
+  buildArtifactPath,
+  createBinaryArtifact,
+  parseAttachmentSourceValue,
+} from './imports/api/artifacts/index.js';
+import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
 
 // --- Build Express app ---
 const app = express();
@@ -56,6 +71,1238 @@ const server = http.createServer(app);
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+function normalizeMobileText(value) {
+  return String(value || '').trim();
+}
+
+const MOBILE_RESOURCE_BINDING_CELL_IDS = [
+  'Z1',
+  'Z2',
+  'Z3',
+  'Z4',
+  'Z5',
+  'Z6',
+  'Z7',
+  'Z8',
+];
+const MOBILE_BACKEND_BASE_URL = 'http://localhost:3400';
+
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function sortCellEntries(entries) {
+  return entries.sort((left, right) => {
+    const leftKey = String(left[0] || '');
+    const rightKey = String(right[0] || '');
+    const leftParts = leftKey.split(':');
+    const rightParts = rightKey.split(':');
+    if (leftParts[0] !== rightParts[0]) return leftParts[0].localeCompare(rightParts[0]);
+    const leftCell = leftParts[1] || '';
+    const rightCell = rightParts[1] || '';
+    const leftMatch = /^([A-Z]+)([0-9]+)$/i.exec(leftCell);
+    const rightMatch = /^([A-Z]+)([0-9]+)$/i.exec(rightCell);
+    if (!leftMatch || !rightMatch) return leftCell.localeCompare(rightCell);
+    const leftRow = parseInt(leftMatch[2], 10) || 0;
+    const rightRow = parseInt(rightMatch[2], 10) || 0;
+    if (leftRow !== rightRow) return leftRow - rightRow;
+    return leftMatch[1].localeCompare(rightMatch[1]);
+  });
+}
+
+function summarizeResultPatch(resultPatch, rootCellRef) {
+  const patch = asPlainObject(resultPatch);
+  const cells = asPlainObject(patch.cells);
+  const entries = sortCellEntries(Object.entries(cells));
+  if (!entries.length) {
+    return {
+      resultText: '',
+      output: {},
+    };
+  }
+
+  const normalizedRootCellRef = String(rootCellRef || '').trim();
+  const directMatch = normalizedRootCellRef ? cells[normalizedRootCellRef] : undefined;
+  if (directMatch != null && !Array.isArray(directMatch) && typeof directMatch !== 'object') {
+    return {
+      resultText: String(directMatch),
+      output: {
+        cells,
+      },
+    };
+  }
+
+  const lines = entries.map(([cellRef, value]) => `${cellRef}: ${String(value == null ? '' : value)}`);
+  return {
+    resultText: lines.join('\n'),
+    output: {
+      cells,
+    },
+  };
+}
+
+async function buildMobileAttachmentResult(rawValue, output = {}) {
+  const normalizedOutput = asPlainObject(output);
+  const cells = asPlainObject(normalizedOutput.cells);
+  const cellValues = Object.values(cells);
+  const directAttachment =
+    parseAttachmentSourceValue(rawValue) ||
+    cellValues
+      .map((value) => parseAttachmentSourceValue(String(value == null ? '' : value)))
+      .find(Boolean) ||
+    null;
+  const attachment = directAttachment;
+  if (!attachment) return null;
+  let binaryArtifactId = normalizeMobileText(attachment.binaryArtifactId);
+  const fallbackUrl = normalizeMobileText(attachment.downloadUrl);
+  const mimeType = normalizeMobileText(attachment.type) || 'application/octet-stream';
+  const generatedAs = normalizeMobileText(attachment.generatedAs).toUpperCase();
+  const attachmentName = normalizeMobileText(attachment.name) || 'Generated file';
+
+  if (!binaryArtifactId && generatedAs === 'PDF') {
+    const pdfBase64 = buildSimplePdfBase64(String(attachment.content || ''));
+    const artifact = await createBinaryArtifact({
+      base64Data: pdfBase64,
+      mimeType: 'application/pdf',
+      fileName: attachmentName,
+      owner: {
+        ownerType: 'mobile_automation_result',
+        ownerId: attachmentName,
+        scope: 'generated_pdf',
+      },
+    });
+    binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+  }
+
+  const absoluteUrl = binaryArtifactId
+    ? `${MOBILE_BACKEND_BASE_URL}${buildArtifactPath(binaryArtifactId)}`
+    : fallbackUrl
+      ? `${MOBILE_BACKEND_BASE_URL}${fallbackUrl.startsWith('/') ? '' : '/'}${fallbackUrl}`
+      : '';
+  return {
+    resultText: attachmentName,
+    resultFileUrl: absoluteUrl,
+    resultFileName: attachmentName,
+    resultFileMimeType: mimeType,
+    output: {
+      attachment: {
+        ...attachment,
+        binaryArtifactId,
+      },
+    },
+  };
+}
+
+function looksLikeStepLabel(value) {
+  const normalized = normalizeMobileText(value).toLowerCase();
+  if (!normalized) return true;
+  return [
+    'finalize',
+    'done',
+    'materialize-output',
+    'materialize output',
+    'await-external',
+    'await external',
+    'capture-inputs',
+    'capture inputs',
+    'resolve output cell',
+    'finalize run',
+  ].includes(normalized);
+}
+
+function isManualPlaceholderValue(value) {
+  const normalized = normalizeMobileText(value).toLowerCase();
+  return normalized === '...' || normalized === '(manual: click update)';
+}
+
+async function summarizeCompletedRunForMobile(run, rootCellRef) {
+  const patchSummary = summarizeResultPatch(
+    asPlainObject(run && run.resultPatch),
+    rootCellRef,
+  );
+  const runId = normalizeMobileText(run && run._id);
+  if (!runId) return patchSummary;
+
+  const evalSteps = await VirtualFormulaRunSteps.find(
+    {
+      runId,
+      stepId: 'eval-output-source',
+      status: 'completed',
+    },
+    { sort: { sequence: -1, createdAt: -1 } },
+  ).fetchAsync();
+  const evalOutput = asPlainObject(evalSteps[0] && evalSteps[0].output);
+  const computedValue = Object.prototype.hasOwnProperty.call(evalOutput, 'computedValue')
+    ? evalOutput.computedValue
+    : null;
+  const displayValue = Object.prototype.hasOwnProperty.call(evalOutput, 'displayValue')
+    ? evalOutput.displayValue
+    : null;
+  const runtimeOutput = asPlainObject(evalOutput.runtimeOutput);
+
+  if (parseAttachmentSourceValue(String(computedValue == null ? '' : computedValue))) {
+    return {
+      resultText: String(computedValue),
+      output: {
+        ...patchSummary.output,
+        runtimeOutput,
+      },
+    };
+  }
+
+  if (
+    isManualPlaceholderValue(patchSummary.resultText) &&
+    !isManualPlaceholderValue(displayValue) &&
+    normalizeMobileText(displayValue)
+  ) {
+    return {
+      resultText: String(displayValue),
+      output: {
+        ...patchSummary.output,
+        runtimeOutput,
+      },
+    };
+  }
+
+  return patchSummary;
+}
+
+function formatPortableRef(ref) {
+  const source = asPlainObject(ref);
+  const kind = normalizeMobileText(source.kind);
+  const token = normalizeMobileText(source.token);
+  if (kind === 'named-cell') {
+    return `${token || '@' + normalizeMobileText(source.name)} -> named cell ${normalizeMobileText(source.name)} (${normalizeMobileText(source.sheetName)}:${normalizeMobileText(source.cellId)})`;
+  }
+  if (kind === 'named-region') {
+    return `${token || '@' + normalizeMobileText(source.name)} -> named region ${normalizeMobileText(source.name)} (${normalizeMobileText(source.sheetName)}:${normalizeMobileText(source.startCellId)}:${normalizeMobileText(source.endCellId)})`;
+  }
+  if (kind === 'sheet-cell') {
+    return `${token || `${normalizeMobileText(source.sheetName)}!${normalizeMobileText(source.cellId)}`} -> sheet cell`;
+  }
+  if (kind === 'sheet-region') {
+    return `${token || `${normalizeMobileText(source.sheetName)}!${normalizeMobileText(source.startCellId)}:${normalizeMobileText(source.endCellId)}`} -> sheet region`;
+  }
+  if (kind === 'local-cell') {
+    return `${token || '@' + normalizeMobileText(source.cellId)} -> local cell`;
+  }
+  if (kind === 'local-region') {
+    return `${token || `@${normalizeMobileText(source.startCellId)}:${normalizeMobileText(source.endCellId)}`} -> local region`;
+  }
+  if (kind === 'report') {
+    return `${token || '@report'} -> report output`;
+  }
+  return token || JSON.stringify(source);
+}
+
+function isMobileRunSheetName(name) {
+  return normalizeMobileText(name).startsWith('Mobile Run:');
+}
+
+async function cleanupMobileRunSheetById(sheetDocumentId) {
+  const sheetId = normalizeMobileText(sheetDocumentId);
+  if (!sheetId) return false;
+  const sheet = await Sheets.findOneAsync({ _id: sheetId }, { fields: { _id: 1, name: 1 } });
+  if (!sheet || !isMobileRunSheetName(sheet.name)) return false;
+  await Sheets.removeAsync({ _id: sheetId });
+  return true;
+}
+
+async function cleanupStaleMobileRunSheetsOnStartup() {
+  const activeRuns = await VirtualFormulaRuns.find(
+    { status: { $in: ['queued', 'running', 'waiting'] } },
+    { fields: { sheetDocumentId: 1 } },
+  ).fetchAsync();
+  const activeSheetIds = new Set(
+    (Array.isArray(activeRuns) ? activeRuns : [])
+      .map((run) => normalizeMobileText(run && run.sheetDocumentId))
+      .filter(Boolean),
+  );
+  const mobileSheets = await Sheets.find(
+    {},
+    { fields: { _id: 1, name: 1 } },
+  ).fetchAsync();
+  let removed = 0;
+  for (const sheet of Array.isArray(mobileSheets) ? mobileSheets : []) {
+    const sheetId = normalizeMobileText(sheet && sheet._id);
+    if (!sheetId || !isMobileRunSheetName(sheet && sheet.name)) continue;
+    if (activeSheetIds.has(sheetId)) continue;
+    await Sheets.removeAsync({ _id: sheetId });
+    removed += 1;
+  }
+  if (removed) {
+    console.log('[mobile] startup.cleaned_mobile_run_sheets', { removed });
+  }
+}
+
+async function extractMobileFilePayload(fileInput) {
+  const source = asPlainObject(fileInput);
+  const fileName = normalizeMobileText(source.name) || 'attachment';
+  const mimeType =
+    normalizeMobileText(source.mimeType || source.type) || 'application/octet-stream';
+  const dataUrl = String(source.dataUrl || source.data_url || '').trim();
+  const base64Data = dataUrl.startsWith('data:')
+    ? dataUrl.slice(dataUrl.indexOf(',') + 1).trim()
+    : dataUrl;
+  if (!base64Data) return null;
+
+  const extracted = await invokeMethod('files.extractContent', fileName, mimeType, base64Data);
+  if (!extracted || typeof extracted !== 'object') return null;
+
+  return {
+    name: fileName,
+    mimeType,
+    size: Number(source.size) || 0,
+    dataUrl,
+    content: normalizeMobileText(extracted.content),
+    binaryArtifactId: normalizeMobileText(extracted.binaryArtifactId),
+    contentArtifactId: normalizeMobileText(extracted.contentArtifactId),
+    downloadUrl: normalizeMobileText(extracted.downloadUrl),
+    previewUrl: normalizeMobileText(extracted.previewUrl),
+  };
+}
+
+async function extractMobileFiles(payload) {
+  const request = asPlainObject(payload);
+  const files =
+    request.files && typeof request.files === 'object' && !Array.isArray(request.files)
+      ? request.files
+      : {};
+  const extractedFiles = {};
+  for (const [inputId, fileValue] of Object.entries(files)) {
+    const extracted = await extractMobileFilePayload(fileValue);
+    if (extracted) {
+      extractedFiles[inputId] = extracted;
+    }
+  }
+  return {
+    files,
+    extractedFiles,
+  };
+}
+
+async function buildMobileInputCandidates(payload, definitionRecord) {
+  const request = asPlainObject(payload);
+  const inputs = asPlainObject(request.inputs);
+  const { files, extractedFiles } = await extractMobileFiles(payload);
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const declaredInputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const invocationArgs = declaredInputs.map((entry, index) => {
+    const input = asPlainObject(entry);
+    const inputId = normalizeMobileText(input.id || input.name) || `input-${index + 1}`;
+    const inputType = normalizeMobileText(input.type).toLowerCase();
+    const scalarValue = normalizeMobileText(inputs[inputId]);
+    const uploadedFile =
+      files[inputId] && typeof files[inputId] === 'object' ? files[inputId] : null;
+    if (
+      inputType.includes('file') ||
+      inputType.includes('image') ||
+      inputType.includes('attachment') ||
+      inputType.includes('document') ||
+      inputType.includes('pdf')
+    ) {
+      const extractedFile =
+        extractedFiles[inputId] && typeof extractedFiles[inputId] === 'object'
+          ? extractedFiles[inputId]
+          : null;
+      if (extractedFile && normalizeMobileText(extractedFile.content)) {
+        return normalizeMobileText(extractedFile.content);
+      }
+      if (uploadedFile && normalizeMobileText(uploadedFile.name)) {
+        return `[file:${inputId}] ${normalizeMobileText(uploadedFile.name)} (${normalizeMobileText(uploadedFile.mimeType) || 'application/octet-stream'})`;
+      }
+      return scalarValue;
+    }
+    return scalarValue;
+  });
+
+  if (!declaredInputs.length) {
+    Object.values(inputs)
+      .filter((value) => value != null && typeof value !== 'object')
+      .map((value) => String(value).trim())
+      .filter(Boolean)
+      .forEach((value) => invocationArgs.push(value));
+  }
+
+  return {
+    inputs,
+    files,
+    extractedFiles,
+    invocationArgs,
+  };
+}
+
+function buildPortableValueMap(definitionRecord, invocationArgs) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const defaults = asPlainObject(definition.defaults);
+  const portableInputRefs = Array.isArray(defaults.portableInputRefs) ? defaults.portableInputRefs : [];
+  const runtimeInputCells = Array.isArray(defaults.runtimeInputCells) ? defaults.runtimeInputCells : [];
+  const result = new Map();
+
+  invocationArgs.forEach((rawValue, index) => {
+    const ref =
+      portableInputRefs[index] && typeof portableInputRefs[index] === 'object'
+        ? asPlainObject(portableInputRefs[index])
+        : buildPortableRefFromRuntimeCell(defaults, index, runtimeInputCells[index]);
+    const value = String(invocationArgs[index] == null ? '' : invocationArgs[index]);
+    const tokens = [
+      normalizeMobileText(ref.token),
+      ref.kind === 'named-cell' || ref.kind === 'named-region'
+        ? `@${normalizeMobileText(ref.name)}`
+        : '',
+      ref.kind === 'named-cell' || ref.kind === 'named-region'
+        ? `@@${normalizeMobileText(ref.name)}`
+        : '',
+      ref.kind === 'local-cell' ? `@${normalizeMobileText(ref.cellId)}` : '',
+      ref.kind === 'local-cell' ? `@@${normalizeMobileText(ref.cellId)}` : '',
+      ref.kind === 'sheet-cell'
+        ? `@'${normalizeMobileText(ref.sheetName)}'!${normalizeMobileText(ref.cellId)}`
+        : '',
+      ref.kind === 'sheet-cell'
+        ? `@@'${normalizeMobileText(ref.sheetName)}'!${normalizeMobileText(ref.cellId)}`
+        : '',
+    ].filter(Boolean);
+
+    tokens.forEach((token) => {
+      result.set(token, value);
+    });
+  });
+
+  return result;
+}
+
+function renderPortablePromptTemplate(template, valueMap) {
+  let output = String(template || '');
+  Array.from(valueMap.entries())
+    .sort((left, right) => right[0].length - left[0].length)
+    .forEach(([token, value]) => {
+      output = output.split(token).join(String(value == null ? '' : value));
+    });
+  return output.replace(/\s{2,}/g, ' ').trim();
+}
+
+function classifyPortableExecutionPromptFromRaw(rawValue) {
+  const raw = normalizeMobileText(rawValue);
+  if (!raw) return null;
+  if (raw.startsWith("'")) {
+    return {
+      mode: 'ask',
+      promptTemplate: raw.slice(1).trim(),
+      rawSource: raw,
+    };
+  }
+  if (raw.startsWith('>')) {
+    return {
+      mode: 'list',
+      promptTemplate: raw.slice(1).trim(),
+      rawSource: raw,
+    };
+  }
+  if (raw.startsWith('#')) {
+    const payload = raw.slice(1).trim();
+    const parts = payload.split(';');
+    if (parts.length >= 3) {
+      const maybeRows = parseInt(parts[parts.length - 1].trim(), 10);
+      const maybeCols = parseInt(parts[parts.length - 2].trim(), 10);
+      if (Number.isFinite(maybeRows) && Number.isFinite(maybeCols)) {
+        return {
+          mode: 'table',
+          promptTemplate: parts.slice(0, -2).join(';').trim(),
+          colsLimit: maybeCols,
+          rowsLimit: maybeRows,
+          rawSource: raw,
+        };
+      }
+    }
+    return {
+      mode: 'table',
+      promptTemplate: payload,
+      rawSource: raw,
+    };
+  }
+  return null;
+}
+
+function buildPortableRefFromRuntimeCell(defaults, index, cell) {
+  const portableInputRefs = Array.isArray(defaults.portableInputRefs) ? defaults.portableInputRefs : [];
+  const runtimeInputCells = Array.isArray(defaults.runtimeInputCells) ? defaults.runtimeInputCells : [];
+  const portable = portableInputRefs[index];
+  if (portable && typeof portable === 'object') return portable;
+  return {
+    kind: 'local-cell',
+    sheetId: normalizeMobileText(cell && cell.sheetId),
+    sheetName: '',
+    cellId: normalizeMobileText(cell && cell.cellId).toUpperCase(),
+    token: `@${normalizeMobileText(cell && cell.cellId).toUpperCase()}`,
+  };
+}
+
+async function derivePortableExecutionFromSourceWorkbook(definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
+  const defaults = asPlainObject(definition.defaults);
+  const sourceWorkbookId = normalizeMobileText(metadata.sourceWorkbookId);
+  if (!sourceWorkbookId) return null;
+  const sourceWorkbookDoc = await invokeMethod('sheets.one', sourceWorkbookId);
+  const workbook = asPlainObject(sourceWorkbookDoc && sourceWorkbookDoc.workbook);
+  const runtimeInputCells = Array.isArray(defaults.runtimeInputCells) ? defaults.runtimeInputCells : [];
+
+  for (let index = 0; index < runtimeInputCells.length; index += 1) {
+    const cell = asPlainObject(runtimeInputCells[index]);
+    const workbookCell = getWorkbookCellRecord(workbook, cell.sheetId, cell.cellId);
+    const parsed = classifyPortableExecutionPromptFromRaw(
+      normalizeMobileText(workbookCell && workbookCell.source),
+    );
+    if (!parsed) continue;
+    return {
+      ...parsed,
+      sourceRef: buildPortableRefFromRuntimeCell(defaults, index, cell),
+    };
+  }
+
+  return null;
+}
+
+function buildAttachmentSourceValueForMobileFile(file) {
+  const source = asPlainObject(file);
+  return `__ATTACHMENT__:${JSON.stringify({
+    name: normalizeMobileText(source.name) || 'attachment',
+    type: normalizeMobileText(source.mimeType) || 'application/octet-stream',
+    content: String(source.content || ''),
+    contentArtifactId: normalizeMobileText(source.contentArtifactId),
+    binaryArtifactId: normalizeMobileText(source.binaryArtifactId),
+    downloadUrl: normalizeMobileText(source.downloadUrl),
+    previewUrl: normalizeMobileText(source.previewUrl),
+    pending: false,
+    converting: false,
+  })}`;
+}
+
+function buildInvocationAttachmentCellRecord(file) {
+  const source = asPlainObject(file);
+  const extractedText = String(source.content || '');
+  const attachmentMeta = {
+    name: normalizeMobileText(source.name) || 'attachment',
+    type: normalizeMobileText(source.mimeType) || 'application/octet-stream',
+    pending: false,
+    converting: false,
+    binaryArtifactId: normalizeMobileText(source.binaryArtifactId),
+    contentArtifactId: normalizeMobileText(source.contentArtifactId),
+    downloadUrl: normalizeMobileText(source.downloadUrl),
+    previewUrl: normalizeMobileText(source.previewUrl),
+  };
+
+  return {
+    source: buildAttachmentSourceValueForMobileFile(source),
+    value: extractedText,
+    displayValue: extractedText,
+    computedValue: extractedText,
+    shownOutput: attachmentMeta.name,
+    shownHtml: attachmentMeta.name,
+    state: 'resolved',
+    error: '',
+    attachmentMeta,
+    sourceVersion: 1,
+    computedVersion: 1,
+    dependencyVersion: 1,
+    dependencySignature: '',
+  };
+}
+
+function normalizeMobileRuntimeDefinitionRecord(definitionRecord) {
+  const source = asPlainObject(definitionRecord);
+  const definition = asPlainObject(source.definition);
+  const defaults = asPlainObject(definition.defaults);
+  const resourceRoles = Array.isArray(definition.resourceRoles) ? definition.resourceRoles : [];
+  const runtimeResourceCells = Array.isArray(defaults.runtimeResourceCells)
+    ? defaults.runtimeResourceCells
+    : [];
+  const runtimeInputCells = Array.isArray(defaults.runtimeInputCells)
+    ? defaults.runtimeInputCells
+    : [];
+  const portableInputRefs = Array.isArray(defaults.portableInputRefs)
+    ? defaults.portableInputRefs
+    : [];
+  const inputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const resourceCellKeys = new Set(
+    runtimeResourceCells
+      .map((entry) => {
+        const sheetId = normalizeMobileText(entry && entry.sheetId);
+        const cellId = normalizeMobileText(entry && entry.cellId).toUpperCase();
+        return sheetId && cellId ? `${sheetId}:${cellId}` : '';
+      })
+      .filter(Boolean),
+  );
+  const keptIndexes = [];
+  const filteredInputs = inputs.filter((entry, index) => {
+    const cell = asPlainObject(runtimeInputCells[index]);
+    const sheetId = normalizeMobileText(cell.sheetId);
+    const cellId = normalizeMobileText(cell.cellId).toUpperCase();
+    if (sheetId && cellId && resourceCellKeys.has(`${sheetId}:${cellId}`)) {
+      return false;
+    }
+    keptIndexes.push(index);
+    return true;
+  });
+
+  return {
+    ...source,
+    definition: {
+      ...definition,
+      inputs: filteredInputs,
+      resourceRoles: resourceRoles.map((entry) => {
+        const role = asPlainObject(entry);
+        if (normalizeMobileText(role.bindingMode).toLowerCase() !== 'cell-attachment') {
+          return role;
+        }
+        return {
+          ...role,
+          acceptedMimeTypes: [],
+        };
+      }),
+      defaults: {
+        ...defaults,
+        runtimeInputCells: keptIndexes.map((index) => runtimeInputCells[index]),
+        portableInputRefs: keptIndexes.map((index) => portableInputRefs[index]),
+        runtimeResourceCells,
+      },
+    },
+  };
+}
+
+async function seedInvocationResourceBindings(sheetDocumentId, extractedFiles, definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const resourceRoles = Array.isArray(definition.resourceRoles) ? definition.resourceRoles : [];
+  const requiredRoles = resourceRoles.filter((role) => role && role.required !== false);
+  const extractedMap = asPlainObject(extractedFiles);
+  const extractedEntries = Object.entries(extractedMap);
+  if (!requiredRoles.length || !extractedEntries.length) {
+    return {
+      bindingEntries: [],
+    };
+  }
+
+  const activeSheetId = 'sheet-1';
+  const cells = {};
+  const bindingEntries = [];
+
+  requiredRoles.forEach((role, index) => {
+    const roleId = normalizeMobileText(role && role.id);
+    const directFile =
+      extractedMap[roleId] && typeof extractedMap[roleId] === 'object'
+        ? extractedMap[roleId]
+        : null;
+    const fileEntry = extractedEntries[index];
+    const file = directFile || (fileEntry ? fileEntry[1] : null);
+    if (!file) return;
+    const cellId = MOBILE_RESOURCE_BINDING_CELL_IDS[index] || `Z${index + 1}`;
+    cells[cellId] = buildInvocationAttachmentCellRecord(file);
+    bindingEntries.push({
+      roleId,
+      bindingType: 'cell-attachment',
+      localSheetId: activeSheetId,
+      localCellId: cellId,
+      config: {
+        mimeType: normalizeMobileText(file && file.mimeType),
+      },
+    });
+  });
+
+  if (Object.keys(cells).length) {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, {
+      sheets: {
+        [activeSheetId]: {
+          cells,
+        },
+      },
+    });
+  }
+
+  return {
+    bindingEntries,
+  };
+}
+
+async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
+  const request = asPlainObject(payload);
+  const automation = asPlainObject(request.automation);
+  const solutionId = normalizeMobileText(automation.id);
+  if (!solutionId) {
+    throw new Error('Mobile automation payload is missing automation.id');
+  }
+
+  const imported = await invokeMethod('hub.importMarketplaceVirtualFormula', {
+    solution: {
+      id: solutionId,
+      slug: normalizeMobileText(automation.slug),
+      title: normalizeMobileText(automation.title),
+    },
+    publishState: 'published',
+  });
+  const definition = imported && imported.definition
+    ? normalizeMobileRuntimeDefinitionRecord(imported.definition)
+    : null;
+  const bindingContext = await seedInvocationResourceBindings(
+    normalizeMobileText(options.sheetDocumentId),
+    asPlainObject(options.extractedFiles),
+    definition,
+  );
+  if (
+    imported &&
+    imported.requirements &&
+    Array.isArray(imported.requirements.requiredResourceRoles) &&
+    imported.requirements.requiredResourceRoles.length &&
+    !bindingContext.bindingEntries.length
+  ) {
+    throw new Error(
+      `Missing mobile file input for required resource role ${normalizeMobileText(imported.requirements.requiredResourceRoles[0].roleId)}`,
+    );
+  }
+
+  const installation = await invokeMethod('virtualFormulas.saveInstallation', {
+    definitionId:
+      definition && definition.definition && definition.definition.id
+        ? normalizeMobileText(definition.definition.id)
+        : normalizeMobileText(definition && definition._id),
+    ownerId: 'local-runtime',
+    bindingEntries: bindingContext.bindingEntries,
+    configurableCellOverrides: [],
+  });
+
+  return {
+    definition,
+    installation,
+    requirements: imported && imported.requirements ? imported.requirements : null,
+  };
+}
+
+function definitionNeedsRuntimeWorkbook(definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const nodes =
+    definition.executionGraph && Array.isArray(definition.executionGraph.nodes)
+      ? definition.executionGraph.nodes
+      : [];
+  return nodes.some((node) => normalizeMobileText(node && node.kind) === 'eval-cell');
+}
+
+function getWorkbookCellRecord(workbook, sheetId, cellId) {
+  const normalizedSheetId = normalizeMobileText(sheetId);
+  const normalizedCellId = normalizeMobileText(cellId).toUpperCase();
+  if (!normalizedSheetId || !normalizedCellId) return null;
+  const source = asPlainObject(workbook);
+  const sheets = asPlainObject(source.sheets);
+  const sheet = asPlainObject(sheets[normalizedSheetId]);
+  const cells = asPlainObject(sheet.cells);
+  const cell = cells[normalizedCellId];
+  return cell && typeof cell === 'object' ? cell : null;
+}
+
+async function resolveRuntimeWorkbookAvailability(definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
+  const defaults = asPlainObject(definition.defaults);
+  const sourceWorkbookId = normalizeMobileText(metadata.sourceWorkbookId);
+  if (!sourceWorkbookId) {
+    return {
+      sourceWorkbookId: '',
+      sourceWorkbookPresent: false,
+      hasRunnableOutputTarget: false,
+      reason: 'runtime package is missing metadata.sourceWorkbookId',
+    };
+  }
+
+  const sourceWorkbook = await invokeMethod('sheets.one', sourceWorkbookId);
+  if (!sourceWorkbook || !sourceWorkbook.workbook) {
+    return {
+      sourceWorkbookId,
+      sourceWorkbookPresent: false,
+      hasRunnableOutputTarget: false,
+      reason: `runtime package source workbook ${sourceWorkbookId} is not available on this backend`,
+    };
+  }
+
+  const workbook = asPlainObject(sourceWorkbook.workbook);
+  const runtimeOutput = asPlainObject(defaults.runtimeOutput);
+  const runtimeDefinitionCell = asPlainObject(defaults.runtimeDefinitionCell);
+  const outputSheetId =
+    normalizeMobileText(runtimeOutput.sheetId) ||
+    normalizeMobileText(runtimeDefinitionCell.sheetId) ||
+    'sheet-1';
+  const outputCellId = normalizeMobileText(runtimeOutput.cellId).toUpperCase();
+  const outputSourceCellId = normalizeMobileText(runtimeOutput.sourceCellId).toUpperCase();
+  const evalTargetCellId = outputSourceCellId || outputCellId;
+  const evalTargetCell = evalTargetCellId
+    ? getWorkbookCellRecord(workbook, outputSheetId, evalTargetCellId)
+    : null;
+
+  return {
+    sourceWorkbookId,
+    sourceWorkbookPresent: true,
+    hasRunnableOutputTarget: !!(
+      evalTargetCell &&
+      (
+        normalizeMobileText(evalTargetCell.source) ||
+        normalizeMobileText(evalTargetCell.displayValue) ||
+        normalizeMobileText(evalTargetCell.value)
+      )
+    ),
+    reason: evalTargetCellId
+      ? `runtime execution target ${outputSheetId}:${evalTargetCellId} is missing from source workbook ${sourceWorkbookId}`
+      : 'runtime package is missing defaults.runtimeOutput.sourceCellId and defaults.runtimeOutput.cellId',
+  };
+}
+
+async function createMobileInvocationSheet(title) {
+  const name = normalizeMobileText(title) || 'Mobile Automation Run';
+  return invokeMethod('sheets.create', `Mobile Run: ${name}`);
+}
+
+async function runVirtualFormulaForMobile(payload, installResult) {
+  const definitionRecord = installResult && installResult.definition ? installResult.definition : null;
+  const installationRecord = installResult && installResult.installation ? installResult.installation : null;
+  if (!definitionRecord || !definitionRecord.definition) {
+    throw new Error('Virtual formula definition was not installed');
+  }
+
+  const definition = definitionRecord.definition;
+  const metadata = asPlainObject(definitionRecord.metadata);
+  const defaults = asPlainObject(definition.defaults);
+  const request = asPlainObject(payload);
+  const automation = asPlainObject(request.automation);
+  const activeSheetId =
+    normalizeMobileText(
+      (defaults.runtimeDefinitionCell && defaults.runtimeDefinitionCell.sheetId) ||
+        metadata.sourceSheetId,
+    ) || 'sheet-1';
+  const rootCellId = 'A1';
+  const sheetDocumentId =
+    normalizeMobileText(installResult && installResult.invocationSheetDocumentId) ||
+    (await createMobileInvocationSheet(
+      normalizeMobileText(automation.title || automation.slug) || definition.name,
+    ));
+  const rootCellRef = `${activeSheetId}:${rootCellId}`;
+  let shouldCleanupSheet = false;
+
+  try {
+    const run = await invokeMethod('virtualFormulas.createRun', {
+      definitionId: normalizeMobileText(definition.id),
+      installationId: normalizeMobileText(installationRecord && installationRecord._id),
+      sheetDocumentId,
+      activeSheetId,
+      rootCellId,
+      invocationFormula: `=${normalizeMobileText(definition.name || automation.slug || 'automation')}()`,
+    });
+
+    const inputPayload = await buildMobileInputCandidates(payload, definitionRecord);
+    await VirtualFormulaRuns.updateAsync(run._id, {
+      $set: {
+        invocationArgs: inputPayload.invocationArgs,
+      },
+    });
+
+    const startedRun = await invokeMethod('virtualFormulas.startRun', run._id);
+    const latestRun = await VirtualFormulaRuns.findByIdAsync(startedRun._id);
+    if (!latestRun) {
+      throw new Error('Virtual formula run did not start correctly');
+    }
+    if (latestRun.status === 'failed') {
+      shouldCleanupSheet = true;
+      throw new Error(
+        normalizeMobileText(latestRun.error) ||
+          normalizeMobileText(latestRun.statusText) ||
+          'Virtual formula run failed',
+      );
+    }
+    if (['queued', 'running', 'waiting'].includes(normalizeMobileText(latestRun.status).toLowerCase())) {
+      return {
+        ok: true,
+        runId: String(latestRun._id || ''),
+        status: normalizeMobileText(latestRun.status).toLowerCase() || 'running',
+        statusText: normalizeMobileText(latestRun.statusText) || 'Running automation',
+        usedRunner: 'virtual-formulas',
+        resultText: '',
+        output: {},
+      };
+    }
+
+    const summary = await summarizeCompletedRunForMobile(latestRun, rootCellRef);
+    const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+    const summaryText = normalizeMobileText(summary.resultText);
+    const statusText = normalizeMobileText(latestRun && latestRun.statusText);
+    if (!summaryText && looksLikeStepLabel(statusText)) {
+      shouldCleanupSheet = true;
+      throw new Error('Virtual formula run completed without a materialized user result');
+    }
+    shouldCleanupSheet = true;
+
+    return {
+      ok: latestRun && latestRun.status === 'completed',
+      runId: String(latestRun._id || ''),
+      status: normalizeMobileText(latestRun.status).toLowerCase() || 'completed',
+      statusText,
+      run: latestRun,
+      usedRunner: 'virtual-formulas',
+      resultText:
+        (attachmentResult && attachmentResult.resultText) ||
+        summaryText ||
+        statusText ||
+        'Automation completed.',
+      resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
+      resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
+      output: attachmentResult ? attachmentResult.output : summary.output,
+    };
+  } finally {
+    if (shouldCleanupSheet) {
+      await Sheets.removeAsync({ _id: sheetDocumentId });
+    }
+  }
+}
+
+async function buildMobileRunStatusResult(runId) {
+  const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+  if (!run) {
+    throw new Error('Mobile automation run was not found');
+  }
+
+  const status = normalizeMobileText(run.status).toLowerCase();
+  if (status === 'failed') {
+    await cleanupMobileRunSheetById(run.sheetDocumentId);
+    return {
+      ok: false,
+      runId: String(run._id || ''),
+      status,
+      statusText: normalizeMobileText(run.statusText),
+      error: normalizeMobileText(run.error) || normalizeMobileText(run.statusText) || 'Automation failed',
+      resultText: '',
+      output: {},
+    };
+  }
+
+  if (status !== 'completed') {
+    return {
+      ok: true,
+      runId: String(run._id || ''),
+      status: status || 'running',
+      statusText: normalizeMobileText(run.statusText) || 'Running automation',
+      resultText: '',
+      output: {},
+    };
+  }
+
+  const summary = await summarizeCompletedRunForMobile(run, '');
+  const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+  await cleanupMobileRunSheetById(run.sheetDocumentId);
+  return {
+    ok: true,
+    runId: String(run._id || ''),
+    status: 'completed',
+    statusText: normalizeMobileText(run.statusText) || 'Completed',
+    resultText:
+      (attachmentResult && attachmentResult.resultText) ||
+      normalizeMobileText(summary.resultText),
+    resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
+    resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
+    output: attachmentResult ? attachmentResult.output : summary.output,
+  };
+}
+
+async function runPortableExecutionForMobile(payload, installResult) {
+  const definitionRecord = installResult && installResult.definition ? installResult.definition : null;
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const defaults = asPlainObject(definition.defaults);
+  const portableExecution =
+    defaults.portableExecution && typeof defaults.portableExecution === 'object'
+      ? defaults.portableExecution
+      : await derivePortableExecutionFromSourceWorkbook(definitionRecord);
+  if (!portableExecution || !normalizeMobileText(portableExecution.promptTemplate)) {
+    return null;
+  }
+
+  const request = asPlainObject(payload);
+  const automation = asPlainObject(request.automation);
+  const { inputs, files, extractedFiles, invocationArgs } = await buildMobileInputCandidates(
+    payload,
+    definitionRecord,
+  );
+  const valueMap = buildPortableValueMap(definitionRecord, invocationArgs);
+  const renderedPrompt = renderPortablePromptTemplate(
+    normalizeMobileText(portableExecution.promptTemplate),
+    valueMap,
+  );
+
+  if (!renderedPrompt) {
+    return null;
+  }
+
+  const portableInputRefs = Array.isArray(defaults.portableInputRefs) ? defaults.portableInputRefs : [];
+  const portableOutputRef =
+    defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
+      ? defaults.portableOutputRef
+      : null;
+
+  const promptLines = [
+    `Automation: ${normalizeMobileText(definition.name || automation.title || automation.slug) || 'Automation'}`,
+    normalizeMobileText(definition.description) ? `Description: ${normalizeMobileText(definition.description)}` : '',
+    portableExecution.mode ? `Execution mode: ${normalizeMobileText(portableExecution.mode)}` : '',
+    portableExecution.sourceRef ? `Execution source: ${formatPortableRef(portableExecution.sourceRef)}` : '',
+    portableInputRefs.length
+      ? `Portable input refs:\n${portableInputRefs.map((entry) => `- ${formatPortableRef(entry)}`).join('\n')}`
+      : '',
+    portableOutputRef ? `Portable output ref:\n- ${formatPortableRef(portableOutputRef)}` : '',
+    `Resolved prompt:\n${renderedPrompt}`,
+    Object.keys(inputs).length
+      ? `Raw mobile inputs:\n${Object.entries(inputs)
+          .map(([key, value]) => `${key}: ${String(value == null ? '' : value)}`)
+          .join('\n')}`
+      : '',
+    Object.keys(extractedFiles).length
+      ? `Attached files:\n${Object.entries(extractedFiles)
+          .map(([key, file]) =>
+            `${key}: ${normalizeMobileText(file && file.name)} (${normalizeMobileText(file && file.mimeType)}, ${Number(file && file.size) || 0} bytes)` +
+            `${normalizeMobileText(file && file.binaryArtifactId) ? ` [binaryArtifactId=${normalizeMobileText(file && file.binaryArtifactId)}]` : ''}` +
+            `${normalizeMobileText(file && file.contentArtifactId) ? ` [contentArtifactId=${normalizeMobileText(file && file.contentArtifactId)}]` : ''}` +
+            `${normalizeMobileText(file && file.content) ? `\n${normalizeMobileText(file && file.content)}` : ''}`
+          )
+          .join('\n')}`
+      : '',
+    'Execute this portable MetaCells formula and return only the final user-facing result.',
+  ].filter(Boolean);
+
+  const resultText = await enqueueAIChatRequest(
+    [
+      {
+        role: 'system',
+        content:
+          'You are executing a portable MetaCells formula for the mobile app. Use the resolved prompt and refs as the source of truth. Return only the final result for the user.',
+      },
+      {
+        role: 'user',
+        content: promptLines.join('\n\n'),
+      },
+    ],
+    null,
+    { timeoutMs: 180_000 },
+  );
+
+  return {
+    ok: true,
+    usedRunner: 'portable-execution',
+    resultText: String(resultText || '').trim(),
+    output: {
+      text: String(resultText || '').trim(),
+      prompt: renderedPrompt,
+      mode: normalizeMobileText(portableExecution.mode),
+    },
+  };
+}
+
+async function runMobileAutomationViaPrompt(payload, installResult, reason) {
+  const request = asPlainObject(payload);
+  const automation = asPlainObject(request.automation);
+  const definitionRecord = installResult && installResult.definition ? installResult.definition : null;
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const defaults = asPlainObject(definition.defaults);
+  const { inputs, files, extractedFiles, invocationArgs } = await buildMobileInputCandidates(
+    payload,
+    definitionRecord,
+  );
+  const title = normalizeMobileText(definition.name || automation.title || automation.slug) || 'Automation';
+  const description = normalizeMobileText(definition.description || automation.description);
+  const tags = Array.isArray(automation.tags) ? automation.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : [];
+  const portableInputRefs = Array.isArray(defaults.portableInputRefs) ? defaults.portableInputRefs : [];
+  const portableOutputRef = defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
+    ? defaults.portableOutputRef
+    : null;
+
+  const promptLines = [
+    `Automation: ${title}`,
+    description ? `Description: ${description}` : '',
+    tags.length ? `Tags: ${tags.join(', ')}` : '',
+    portableInputRefs.length
+      ? `Portable input refs:\n${portableInputRefs.map((entry) => `- ${formatPortableRef(entry)}`).join('\n')}`
+      : '',
+    portableOutputRef ? `Portable output ref:\n- ${formatPortableRef(portableOutputRef)}` : '',
+    invocationArgs.length ? `Invocation args:\n${invocationArgs.map((value, index) => `${index + 1}. ${value}`).join('\n')}` : '',
+    Object.keys(inputs).length
+      ? `Raw mobile inputs:\n${Object.entries(inputs)
+          .map(([key, value]) => `${key}: ${String(value == null ? '' : value)}`)
+          .join('\n')}`
+      : '',
+    Object.keys(extractedFiles).length
+      ? `Attached files:\n${Object.entries(extractedFiles)
+          .map(([key, file]) =>
+            `${key}: ${normalizeMobileText(file && file.name)} (${normalizeMobileText(file && file.mimeType)}, ${Number(file && file.size) || 0} bytes)` +
+            `${normalizeMobileText(file && file.binaryArtifactId) ? ` [binaryArtifactId=${normalizeMobileText(file && file.binaryArtifactId)}]` : ''}` +
+            `${normalizeMobileText(file && file.contentArtifactId) ? ` [contentArtifactId=${normalizeMobileText(file && file.contentArtifactId)}]` : ''}` +
+            `${normalizeMobileText(file && file.content) ? `\n${normalizeMobileText(file && file.content)}` : ''}`
+          )
+          .join('\n')}`
+      : '',
+    'Run this automation from the provided description and inputs. Return only the final user-facing result text.',
+  ].filter(Boolean);
+
+  const resultText = await enqueueAIChatRequest(
+    [
+      {
+        role: 'system',
+        content:
+          'You are executing a MetaCells mobile automation. Follow the provided automation description and input values exactly. Return only the final result text for the user.',
+      },
+      {
+        role: 'user',
+        content: promptLines.join('\n\n'),
+      },
+    ],
+    null,
+    { timeoutMs: 180_000 },
+  );
+
+  return {
+    ok: true,
+    usedRunner: 'ai-fallback',
+    fallbackReason: normalizeMobileText(reason),
+    resultText: String(resultText || '').trim(),
+    output: {
+      text: String(resultText || '').trim(),
+    },
+  };
+}
+
+async function buildMobileAutomationResult(payload) {
+  const request = asPlainObject(payload);
+  const { extractedFiles } = await extractMobileFiles(request);
+  const tempSheetDocumentId = await createMobileInvocationSheet(
+    normalizeMobileText(asPlainObject(request.automation).title || asPlainObject(request.automation).slug) ||
+      'Mobile Automation Run',
+  );
+  const installResult = await ensureMobileVirtualFormulaInstallation(request, {
+    sheetDocumentId: tempSheetDocumentId,
+    extractedFiles,
+  });
+  const definitionRecord = installResult.definition;
+  const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
+  if (needsRuntimeWorkbook) {
+    const runtimeAvailability = await resolveRuntimeWorkbookAvailability(definitionRecord);
+    if (!(runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget)) {
+      throw new Error(
+        runtimeAvailability.reason ||
+          'Virtual formula runtime workbook is not directly runnable on this backend',
+      );
+    }
+  }
+  return runVirtualFormulaForMobile(request, {
+    ...installResult,
+    invocationSheetDocumentId: tempSheetDocumentId,
+  });
+}
+
+async function buildInstalledAutomationRunResult(payload) {
+  const request = asPlainObject(payload);
+  const installationId = normalizeMobileText(request.installationId);
+  if (!installationId) {
+    throw new Error('Installed automation payload is missing installationId');
+  }
+
+  const existingInstallation = await VirtualFormulaInstallations.findByIdAsync(installationId);
+  if (!existingInstallation || existingInstallation.active === false) {
+    throw new Error('Installed automation was not found');
+  }
+
+  const definitionId = normalizeMobileText(existingInstallation.definitionId);
+  const definitionRecord = await VirtualFormulaDefinitions.findOneAsync({
+    'definition.id': definitionId,
+  });
+  if (!definitionRecord) {
+    throw new Error('Installed automation definition was not found');
+  }
+
+  const normalizedDefinition = normalizeMobileRuntimeDefinitionRecord(definitionRecord);
+  const { extractedFiles } = await extractMobileFiles(request);
+  const tempSheetDocumentId = await createMobileInvocationSheet(
+    normalizeMobileText(request.automationTitle) ||
+      normalizeMobileText(
+        normalizedDefinition &&
+          normalizedDefinition.definition &&
+          normalizedDefinition.definition.name,
+      ) ||
+      'Automation Run',
+  );
+  const bindingContext = await seedInvocationResourceBindings(
+    tempSheetDocumentId,
+    asPlainObject(extractedFiles),
+    normalizedDefinition,
+  );
+  const requirements = buildInstallRequirements(normalizedDefinition);
+  if (
+    Array.isArray(requirements.requiredResourceRoles) &&
+    requirements.requiredResourceRoles.length &&
+    !bindingContext.bindingEntries.length
+  ) {
+    throw new Error(
+      `Missing file input for required resource role ${normalizeMobileText(requirements.requiredResourceRoles[0].roleId)}`,
+    );
+  }
+
+  const installation = await invokeMethod('virtualFormulas.saveInstallation', {
+    definitionId,
+    ownerId: normalizeMobileText(existingInstallation.ownerId) || 'local-runtime',
+    bindingEntries: bindingContext.bindingEntries,
+    configurableCellOverrides: Array.isArray(existingInstallation.configurableCellOverrides)
+      ? existingInstallation.configurableCellOverrides
+      : [],
+  });
+
+  return runVirtualFormulaForMobile(
+    {
+      ...request,
+      automation: {
+        id: definitionId,
+        slug: normalizeMobileText(
+          normalizedDefinition &&
+            normalizedDefinition.manifest &&
+            normalizedDefinition.manifest.id,
+        ),
+        title: normalizeMobileText(request.automationTitle) ||
+          normalizeMobileText(
+            normalizedDefinition &&
+              normalizedDefinition.definition &&
+              normalizedDefinition.definition.name,
+          ),
+      },
+    },
+    {
+      definition: normalizedDefinition,
+      installation,
+      requirements,
+      invocationSheetDocumentId: tempSheetDocumentId,
+    },
+  );
+}
 
 // --- RPC endpoint ---
 app.post('/api/rpc', async (req, res) => {
@@ -88,6 +1335,80 @@ app.post('/api/rpc', async (req, res) => {
   }
 });
 
+app.post('/api/mobile/automations/run', async (req, res) => {
+  try {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await buildMobileAutomationResult(payload);
+    res.json(result);
+  } catch (err) {
+    console.error('[mobile] automation.run.failed', {
+      message: err && err.message ? err.message : String(err),
+      stack: err && err.stack ? err.stack : '',
+      automationId:
+        req &&
+        req.body &&
+        req.body.automation &&
+        typeof req.body.automation === 'object'
+          ? normalizeMobileText(req.body.automation.id)
+          : '',
+      automationSlug:
+        req &&
+        req.body &&
+        req.body.automation &&
+        typeof req.body.automation === 'object'
+          ? normalizeMobileText(req.body.automation.slug)
+          : '',
+    });
+    res.status(500).json({
+      error: err && err.message ? err.message : 'Failed to run mobile automation',
+      errorType: 'mobile-automation-run-failed',
+      details:
+        err && err.details && typeof err.details === 'object'
+          ? err.details
+          : undefined,
+    });
+  }
+});
+
+app.post('/api/automations/installed/run', async (req, res) => {
+  try {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await buildInstalledAutomationRunResult(payload);
+    res.json(result);
+  } catch (err) {
+    console.error('[web] automation.run.failed', {
+      message: err && err.message ? err.message : String(err),
+      stack: err && err.stack ? err.stack : '',
+      installationId:
+        req && req.body ? normalizeMobileText(req.body.installationId) : '',
+    });
+    res.status(500).json({
+      error: err && err.message ? err.message : 'Failed to run installed automation',
+      errorType: 'web-automation-run-failed',
+      details:
+        err && err.details && typeof err.details === 'object'
+          ? err.details
+          : undefined,
+    });
+  }
+});
+
+app.get('/api/mobile/automations/runs/:runId', async (req, res) => {
+  try {
+    const result = await buildMobileRunStatusResult(req.params.runId);
+    res.json(result);
+  } catch (err) {
+    console.error('[mobile] automation.run_status.failed', {
+      message: err && err.message ? err.message : String(err),
+      stack: err && err.stack ? err.stack : '',
+      runId: req && req.params ? normalizeMobileText(req.params.runId) : '',
+    });
+    res.status(500).json({
+      error: err && err.message ? err.message : 'Internal server error',
+    });
+  }
+});
+
 // --- Static asset routes ---
 app.use(createArtifactMiddleware());
 app.use(createChannelEventAttachmentMiddleware());
@@ -102,7 +1423,8 @@ async function setupFrontend() {
 }
 
 // --- Start server ---
-const PORT = parseInt(process.env.PORT || '3400', 10);
+const DEFAULT_PORT = isWorkerRuntime() ? '3410' : '3400';
+const PORT = parseInt(process.env.PORT || DEFAULT_PORT, 10);
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
 function getDatabasePath() {
@@ -121,6 +1443,7 @@ async function main() {
     marker: SERVER_STARTUP_MARKER,
     role: getRuntimeRole(),
     port: PORT,
+    searchApiUrl: String(process.env.METACELLS_SEARCH_API_URL || ''),
   });
   // 1. Connect to MongoDB
   const databasePath = getDatabasePath();
@@ -148,6 +1471,7 @@ async function main() {
   // 3. Initialize data
   await initSettings();
   await initSheets();
+  await cleanupStaleMobileRunSheetsOnStartup();
 
   // 4. Run startup hooks registered by server modules
   await runStartupHooks();

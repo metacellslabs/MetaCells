@@ -18,6 +18,8 @@ import {
   applyComputedCellRender,
   clearComputedCellRenderState,
 } from './compute-render-runtime.js';
+import { requestRecompute } from './command-recompute-facade.js';
+import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 
 function getInputRowIndex(app, input) {
   if (!input) return 0;
@@ -229,7 +231,7 @@ function applyFullWorkbookSnapshot(app, workbook) {
   return true;
 }
 
-function fetchAndApplyFullWorkbookSnapshot(app) {
+export function fetchAndApplyFullWorkbookSnapshot(app) {
   if (!app || !app.sheetDocumentId) return Promise.resolve(false);
   return rpc('sheets.one', app.sheetDocumentId)
     .then(function (sheetData) {
@@ -439,36 +441,46 @@ export function computeAll(app) {
   app.updateCalcProgress(0, formulaCount);
 
   var didResort = app.applyAutoResort();
-  var requestToken = ++app.computeRequestToken;
+  var requestCache = getRequestRuntimeCache(app);
+  var requestToken = ++requestCache.computeToken;
   var activeSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
       : app.activeSheetId;
   if (isManualTrigger) {
     app.isManualAIUpdating = true;
-    app.manualUpdateRequestToken = requestToken;
+    requestCache.manualUpdateToken = requestToken;
     app.syncAIModeUI();
   }
   var finishManualUpdate = function () {
     if (!isManualTrigger) return;
-    if (app.manualUpdateRequestToken !== requestToken) return;
+    if (requestCache.manualUpdateToken !== requestToken) return;
     app.isManualAIUpdating = false;
-    app.manualUpdateRequestToken = 0;
+    requestCache.manualUpdateToken = 0;
     app.syncAIModeUI();
   };
   traceCellUpdateClient(trace, 'compute_call.start', {
     activeSheetId: activeSheetId,
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
+    targetCellIds: Array.isArray(options.targetCellIds)
+      ? options.targetCellIds.length
+      : 0,
   });
-  app._computeAllInFlight = true;
+  var hintedTargetCellIds = normalizeChangedCellIds(options.targetCellIds);
   rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
     traceId: trace && trace.id ? trace.id : '',
+    computeReason: String(options.computeReason || options.computeReasonAI || ''),
+    computeDispatchStrategy: String(options.computeDispatchStrategy || 'computeAll'),
+    computeLocalMutation: options.computeLocalMutation === true,
+    computePreferServerRefresh: options.computePreferServerRefresh === true,
+    bulkRecompute: options.bulkRecompute === true,
     expectedRevision: shouldSendExpectedRevisionForCompute(app, options)
       ? getExpectedDocumentRevision(app)
       : '',
+    targetCellIds: hintedTargetCellIds,
     workbookSnapshot:
       app.storage &&
       app.storage.storage &&
@@ -487,7 +499,7 @@ export function computeAll(app) {
           result && result.values ? Object.keys(result.values).length : 0,
         hasRuntimePatch: !!selectivePatch,
       });
-      if (requestToken !== app.computeRequestToken) {
+      if (requestToken !== requestCache.computeToken) {
         finishManualUpdate();
         return;
       }
@@ -528,8 +540,6 @@ export function computeAll(app) {
         app.ensureGridCapacityForCellIds(selectiveChangedCellIds);
       }
 
-      app.computedValuesBySheet[activeSheetId] =
-        result && result.values ? result.values : {};
       if (appliedSelectivePatch) {
         renderCurrentSheetFromStorage(app);
         finishManualUpdate();
@@ -540,10 +550,9 @@ export function computeAll(app) {
           finishManualUpdate();
         });
       }
-      var computedValues = app.computedValuesBySheet[activeSheetId] || {};
       var renderTargets = getRenderTargetsForComputeResult(
         app,
-        computedValues,
+        selectiveChangedCellIds,
         didResort,
       );
       var renderFn = function () {
@@ -623,15 +632,18 @@ export function refreshVisibleSheetFromServer(app) {
   if (!options.bypassPendingEdit && app.hasPendingLocalEdit()) {
     return Promise.resolve(null);
   }
+  if (options.fullSnapshot === true) {
+    return fetchAndApplyFullWorkbookSnapshot(app);
+  }
 
-  if (!app._refreshRequestToken) app._refreshRequestToken = 0;
-  var requestToken = ++app._refreshRequestToken;
+  var requestCache = getRequestRuntimeCache(app);
+  var requestToken = ++requestCache.computeToken;
   var activeSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
       : app.activeSheetId;
   var forceRefreshAI =
-    options.forceRefreshAI === undefined ? true : !!options.forceRefreshAI;
+    options.forceRefreshAI === undefined ? false : !!options.forceRefreshAI;
   var hintedChangedCellIds = normalizeChangedCellIds(options.targetCellIds);
   var requestSignature = JSON.stringify({
     sheetId: String(activeSheetId || ''),
@@ -639,23 +651,30 @@ export function refreshVisibleSheetFromServer(app) {
     targetCellIds: hintedChangedCellIds,
   });
   if (
-    app.refreshVisibleSheetRequest &&
-    app.refreshVisibleSheetRequest.promise &&
-    app.refreshVisibleSheetRequest.signature === requestSignature
+    requestCache.refreshVisibleSheetRequest &&
+    requestCache.refreshVisibleSheetRequest.promise &&
+    requestCache.refreshVisibleSheetRequest.signature === requestSignature
   ) {
-    return app.refreshVisibleSheetRequest.promise;
+    return requestCache.refreshVisibleSheetRequest.promise;
   }
 
   var requestPromise = rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: forceRefreshAI,
     manualTriggerAI: false,
+    computeReason: String(options.computeReason || options.computeReasonAI || ''),
+    computeDispatchStrategy: String(
+      options.computeDispatchStrategy || 'refreshVisibleSheetFromServer'
+    ),
+    computeLocalMutation: options.computeLocalMutation === true,
+    computePreferServerRefresh: options.computePreferServerRefresh === true,
+    bulkRecompute: options.bulkRecompute === true,
     expectedRevision: shouldSendExpectedRevisionForCompute(app, options)
       ? getExpectedDocumentRevision(app)
       : '',
     targetCellIds: hintedChangedCellIds,
   })
     .then(function (result) {
-      if (requestToken !== app._refreshRequestToken) return null;
+      if (requestToken !== requestCache.computeToken) return null;
       if (activeSheetId !== app.activeSheetId) return null;
       var refreshPatch = getResultSheetPatch(
         result,
@@ -694,8 +713,6 @@ export function refreshVisibleSheetFromServer(app) {
       ) {
         app.ensureGridCapacityForCellIds(refreshChangedCellIds);
       }
-      app.computedValuesBySheet[activeSheetId] =
-        result && result.values ? result.values : {};
       var changedCellIds =
         result && Array.isArray(result.changedCellIds) && result.changedCellIds.length
           ? result.changedCellIds
@@ -711,10 +728,9 @@ export function refreshVisibleSheetFromServer(app) {
         });
       }
 
-      var computedValues = app.computedValuesBySheet[activeSheetId] || {};
       var renderTargets = getRenderTargetsForComputeResult(
         app,
-        computedValues,
+        changedCellIds,
         false,
       );
       renderTargets.forEach(function (input) {
@@ -766,13 +782,13 @@ export function refreshVisibleSheetFromServer(app) {
     })
     .finally(function () {
       if (
-        app.refreshVisibleSheetRequest &&
-        app.refreshVisibleSheetRequest.signature === requestSignature
+        requestCache.refreshVisibleSheetRequest &&
+        requestCache.refreshVisibleSheetRequest.signature === requestSignature
       ) {
-        app.refreshVisibleSheetRequest = null;
+        requestCache.refreshVisibleSheetRequest = null;
       }
     });
-  app.refreshVisibleSheetRequest = {
+  requestCache.refreshVisibleSheetRequest = {
     signature: requestSignature,
     promise: requestPromise,
   };
@@ -837,6 +853,35 @@ export function hasUncomputedCells(app) {
   return false;
 }
 
+function hasVisibleExplicitAsyncSkeletonCells(app) {
+  if (!app || app.isReportActive()) return false;
+  var sheetId =
+    typeof app.getVisibleSheetId === 'function'
+      ? app.getVisibleSheetId()
+      : app.activeSheetId;
+  for (var i = 0; i < app.inputs.length; i++) {
+    var input = app.inputs[i];
+    if (!input || !input.id) continue;
+    var raw =
+      typeof app.getRawCellValue === 'function'
+        ? String(app.getRawCellValue(input.id) || '')
+        : '';
+    if (
+      !raw ||
+      !app ||
+      typeof app.isExplicitAsyncFormulaRaw !== 'function' ||
+      !app.isExplicitAsyncFormulaRaw(raw)
+    ) {
+      continue;
+    }
+    var state = String(app.storage.getCellState(sheetId, input.id) || '');
+    if (state === 'pending' || state === 'stale') {
+      return true;
+    }
+  }
+  return false;
+}
+
 function scheduleUncomputedCheck(app) {
   if (!app || typeof window === 'undefined') return;
   if (app.uncomputedMonitorId && typeof window.clearTimeout === 'function') {
@@ -847,6 +892,10 @@ function scheduleUncomputedCheck(app) {
   app.uncomputedMonitorId = window.setTimeout(function () {
     app.uncomputedMonitorId = null;
     if (!app.backgroundComputeEnabled) return;
+    if (app.bulkRecomputeActive) {
+      scheduleUncomputedCheck(app);
+      return;
+    }
     if (app.hasPendingLocalEdit()) return;
     if (!app.serverPushEventsEnabled && app.aiService.hasInFlightWork()) {
       scheduleUncomputedCheck(app);
@@ -856,7 +905,37 @@ function scheduleUncomputedCheck(app) {
       scheduleUncomputedCheck(app);
       return;
     }
-    Promise.resolve(app.computeAll()).finally(function () {
+    var hasPendingPersistence = !!(
+      app.storage &&
+      app.storage.storage &&
+      typeof app.storage.storage.hasPendingPersistence === 'function' &&
+      app.storage.storage.hasPendingPersistence()
+    );
+    if (hasPendingPersistence) {
+      scheduleUncomputedCheck(app);
+      return;
+    }
+    var refreshPromise = null;
+    if (
+      app.serverPushEventsEnabled &&
+      hasVisibleExplicitAsyncSkeletonCells(app)
+    ) {
+      refreshPromise = app.refreshVisibleSheetFromServer({
+        bypassPendingEdit: true,
+        fullSnapshot: true,
+      });
+    } else {
+      refreshPromise = requestRecompute(app, {
+        reason: 'monitor',
+        preferServerRefresh: true,
+        computeOptions: {
+          bypassPendingEdit: true,
+          forceRefreshAI: false,
+          skipExpectedRevision: true,
+        },
+      });
+    }
+    Promise.resolve(refreshPromise).finally(function () {
       scheduleUncomputedCheck(app);
     });
   }, delayMs);

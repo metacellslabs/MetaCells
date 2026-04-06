@@ -4,7 +4,6 @@ import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import crypto from 'crypto';
 import { publishServerEvent } from '../../../server/ws-events.js';
-import { syncManagedJobFromLowLevelEvent } from './manager.js';
 
 export const Jobs = defineModel('jobs');
 export const JobLogs = defineModel('job_logs');
@@ -36,6 +35,7 @@ const jobPayloadMatch = Match.Where(
 const jobHandlers = new Map();
 const activeCountsByType = new Map();
 const heartbeatTimersByJobId = new Map();
+const jobChangeWaitersByJobId = new Map();
 let jobsWorkerStarted = false;
 let isWorkerEnabledHook = null;
 let recoverySweepTimer = null;
@@ -46,10 +46,11 @@ function log(event, payload) {
 
 function publishJobEvent(type, job, payload = {}) {
   const source = job && typeof job === 'object' ? job : {};
+  const jobId = String(source._id || source.jobId || '');
   const result = publishServerEvent({
     type,
     scope: 'jobs',
-    jobId: String(source._id || source.jobId || ''),
+    jobId,
     jobType: String(source.type || ''),
     jobStatus: String(source.status || ''),
     payload: {
@@ -58,14 +59,118 @@ function publishJobEvent(type, job, payload = {}) {
       ...payload,
     },
   });
-  syncManagedJobFromLowLevelEvent(type, source, payload).catch((error) => {
-    log('manager.sync_error', {
-      type,
-      jobId: String(source._id || source.jobId || ''),
-      message: toErrorMessage(error),
-    });
-  });
+  if (jobId) {
+    const waiters = jobChangeWaitersByJobId.get(jobId);
+    if (Array.isArray(waiters) && waiters.length) {
+      waiters.slice().forEach((resolve) => {
+        try {
+          resolve({
+            type,
+            jobId,
+            status: String(payload.status || source.status || ''),
+          });
+        } catch (_error) {}
+      });
+      jobChangeWaitersByJobId.delete(jobId);
+    }
+  }
   return result;
+}
+
+function deriveJobOwner(sourceJob) {
+  const job = sourceJob && typeof sourceJob === 'object' ? sourceJob : {};
+  const payload = job.payload && typeof job.payload === 'object' ? job.payload : {};
+  const queueMeta =
+    payload.queueMeta && typeof payload.queueMeta === 'object'
+      ? payload.queueMeta
+      : {};
+
+  if (
+    queueMeta.sheetDocumentId &&
+    queueMeta.activeSheetId &&
+    queueMeta.sourceCellId
+  ) {
+    const sheetDocumentId = String(queueMeta.sheetDocumentId || '').trim();
+    const sheetId = String(queueMeta.activeSheetId || '').trim();
+    const cellId = String(queueMeta.sourceCellId || '').trim().toUpperCase();
+    return {
+      ownerType: 'workbook-cell',
+      ownerId: `${sheetDocumentId}:${sheetId}:${cellId}`,
+      sheetDocumentId,
+      sheetId,
+      cellId,
+    };
+  }
+
+  if (job.type === 'files.extract_content' && payload.binaryArtifactId) {
+    return {
+      ownerType: 'attachment-artifact',
+      ownerId: String(payload.binaryArtifactId || '').trim(),
+      sheetDocumentId: '',
+      sheetId: '',
+      cellId: '',
+    };
+  }
+
+  return {
+    ownerType: '',
+    ownerId: '',
+    sheetDocumentId: '',
+    sheetId: '',
+    cellId: '',
+  };
+}
+
+function toLiveJobView(job) {
+  const source = job && typeof job === 'object' ? job : {};
+  const owner = deriveJobOwner(source);
+  return {
+    _id: String(source._id || ''),
+    jobId: String(source._id || ''),
+    type: String(source.type || ''),
+    status: String(source.status || '').toLowerCase(),
+    attempts: Number(source.attempts) || 0,
+    maxAttempts: Number(source.maxAttempts) || 0,
+    dedupeKey: String(source.dedupeKey || ''),
+    error: String(source.lastError || ''),
+    active: true,
+    ownerType: owner.ownerType,
+    ownerId: owner.ownerId,
+    sheetDocumentId: owner.sheetDocumentId,
+    sheetId: owner.sheetId,
+    cellId: owner.cellId,
+    createdAt: source.createdAt || null,
+    updatedAt: source.updatedAt || null,
+    startedAt: source.startedAt || null,
+    finishedAt: source.completedAt || null,
+  };
+}
+
+function waitForJobStateChange(jobId, timeoutMs) {
+  const normalizedJobId = String(jobId || '').trim();
+  if (!normalizedJobId) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const timeout = Math.max(25, parseInt(timeoutMs, 10) || DEFAULT_POLL_INTERVAL_MS);
+    const current = jobChangeWaitersByJobId.get(normalizedJobId) || [];
+    const wrappedResolve = (value) => {
+      clearTimeout(timer);
+      const remaining = jobChangeWaitersByJobId.get(normalizedJobId) || [];
+      const next = remaining.filter((entry) => entry !== wrappedResolve);
+      if (next.length) {
+        jobChangeWaitersByJobId.set(normalizedJobId, next);
+      } else {
+        jobChangeWaitersByJobId.delete(normalizedJobId);
+      }
+      resolve(value || null);
+    };
+    const timer = setTimeout(() => {
+      wrappedResolve(null);
+    }, timeout);
+    current.push(wrappedResolve);
+    jobChangeWaitersByJobId.set(normalizedJobId, current);
+  });
 }
 
 function nowDate() {
@@ -1061,7 +1166,8 @@ export async function waitForJobResult(jobId, options = {}) {
     if (job.status === JOB_STATUS.CANCELLED) {
       throw new Error(String(job.lastError || 'Job cancelled'));
     }
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    const remainingMs = Math.max(0, timeoutMs - (Date.now() - startedAt));
+    await waitForJobStateChange(jobId, Math.min(pollIntervalMs, remainingMs));
   }
 
   throw new Error(`Timed out waiting for job ${jobId}`);
@@ -1107,6 +1213,36 @@ export function registerJobsRuntimeHooks(hooks) {
 }
 
 registerMethods({
+  async 'jobs.listActive'(limit = 200) {
+    check(limit, Match.Optional(Number));
+    const records = await Jobs.find(
+      {
+        $or: [
+          {
+            status: {
+              $in: ['queued', 'retrying'],
+            },
+          },
+          {
+            status: {
+              $in: ['leased', 'running'],
+            },
+            lockUntil: { $gt: new Date() },
+          },
+        ],
+      },
+      {
+        sort: { updatedAt: -1, createdAt: -1 },
+        limit: Math.max(1, Math.min(1000, parseInt(limit, 10) || 200)),
+      },
+    ).fetchAsync();
+    return (Array.isArray(records) ? records : []).map((item) => toLiveJobView(item));
+  },
+  async 'jobs.view'(jobId) {
+    check(jobId, String);
+    const job = await Jobs.findOneAsync(jobId);
+    return job ? toLiveJobView(job) : null;
+  },
   async 'jobs.get'(jobId) {
     check(jobId, String);
     return Jobs.findOneAsync(jobId);

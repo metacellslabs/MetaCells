@@ -20,6 +20,7 @@ import _LOWER from './LOWER.js';
 import _MATCH from './MATCH.js';
 import _MAX from './MAX.js';
 import _MIN from './MIN.js';
+import _NEWFORMULA from './NEWFORMULA.js';
 import _OR from './OR.js';
 import _PDF from './PDF.js';
 import _RIGHT from './RIGHT.js';
@@ -29,6 +30,8 @@ import _SUMIF from './SUMIF.js';
 import _TODAY from './TODAY.js';
 import _TRIM from './TRIM.js';
 import _UPPER from './UPPER.js';
+import _VECLOOKUPS from './VECLOOKUPS.js';
+import _VECSEARCH from './VECSEARCH.js';
 import _VLOOKUP from './VLOOKUP.js';
 import _XLOOKUP from './XLOOKUP.js';
 
@@ -52,6 +55,7 @@ const ALL_MODULES = {
   './MATCH.js': { default: _MATCH },
   './MAX.js': { default: _MAX },
   './MIN.js': { default: _MIN },
+  './NEWFORMULA.js': { default: _NEWFORMULA },
   './OR.js': { default: _OR },
   './PDF.js': { default: _PDF },
   './RIGHT.js': { default: _RIGHT },
@@ -61,6 +65,8 @@ const ALL_MODULES = {
   './TODAY.js': { default: _TODAY },
   './TRIM.js': { default: _TRIM },
   './UPPER.js': { default: _UPPER },
+  './VECLOOKUPS.js': { default: _VECLOOKUPS },
+  './VECSEARCH.js': { default: _VECSEARCH },
   './VLOOKUP.js': { default: _VLOOKUP },
   './XLOOKUP.js': { default: _XLOOKUP },
 };

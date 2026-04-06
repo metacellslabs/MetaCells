@@ -421,6 +421,9 @@ export function handleCellInputDraft(app, input, options) {
   });
   app.syncAIDraftLock();
   app.updateMentionAutocomplete(opts.mentionInput || input);
+  if (typeof app.updateFormulaAutocomplete === 'function') {
+    app.updateFormulaAutocomplete(opts.mentionInput || input);
+  }
   return { status: 'synced', raw: nextRaw };
 }
 

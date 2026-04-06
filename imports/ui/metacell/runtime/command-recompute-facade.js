@@ -1,13 +1,274 @@
+function hasPendingPersistence(app) {
+  return !!(
+    app &&
+    app.storage &&
+    app.storage.storage &&
+    typeof app.storage.storage.hasPendingPersistence === 'function' &&
+    app.storage.storage.hasPendingPersistence()
+  );
+}
+
+function shouldDeferUntilPersistenceSettles(reason, localMutation) {
+  if (!localMutation) return false;
+  return reason === 'edit-commit' || reason === 'raw-edit';
+}
+
+function scheduleDeferredRecompute(app, reason, options) {
+  if (!app) return false;
+  if (!app.deferredRecomputeTimers) {
+    app.deferredRecomputeTimers = {};
+  }
+  var key = String(reason || 'unknown');
+  if (app.deferredRecomputeTimers[key]) return true;
+  app.deferredRecomputeTimers[key] = setTimeout(function () {
+    if (app && app.deferredRecomputeTimers) {
+      delete app.deferredRecomputeTimers[key];
+    }
+    requestRecompute(app, options);
+  }, 80);
+  return true;
+}
+
+function shouldLogRecomputeDiagnostics() {
+  if (typeof window === 'undefined') return false;
+  return !!window.__METACELLS_DEBUG_RECOMPUTE__;
+}
+
+function recordRecomputeDiagnostics(app, payload) {
+  if (!app) return;
+  if (!app.recomputeDiagnostics) {
+    app.recomputeDiagnostics = {
+      total: 0,
+      byReason: {},
+      recent: [],
+    };
+  }
+  var store = app.recomputeDiagnostics;
+  store.total += 1;
+  var reason = String((payload && payload.reason) || 'unknown');
+  store.byReason[reason] = (Number(store.byReason[reason]) || 0) + 1;
+  store.recent.push({
+    ts: Date.now(),
+    ...payload,
+  });
+  if (store.recent.length > 50) {
+    store.recent.splice(0, store.recent.length - 50);
+  }
+  if (shouldLogRecomputeDiagnostics()) {
+    console.debug('[recompute]', payload);
+  }
+}
+
+export function collectTargetCellIdsFromSourceKeys(app, sourceKeys, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var targetSheetId = String(
+    opts.sheetId || (app && app.activeSheetId) || '',
+  );
+  var keys = Array.isArray(sourceKeys) ? sourceKeys : [];
+  var result = {};
+  for (var i = 0; i < keys.length; i++) {
+    var sourceKey = String(keys[i] || '');
+    var separatorIndex = sourceKey.indexOf(':');
+    if (separatorIndex === -1) continue;
+    var sheetId = sourceKey.slice(0, separatorIndex);
+    if (targetSheetId && String(sheetId || '') !== targetSheetId) continue;
+    var cellId = sourceKey.slice(separatorIndex + 1).toUpperCase();
+    if (cellId) result[cellId] = true;
+  }
+  return Object.keys(result);
+}
+
+export function buildSelectiveTargetCellIds(app, changedCellIds, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var includeDownstream = opts.includeDownstream !== false;
+  var targetSheetId = String(
+    opts.sheetId || (app && app.activeSheetId) || '',
+  );
+  var result = {};
+  var ids = Array.isArray(changedCellIds) ? changedCellIds : [];
+  for (var i = 0; i < ids.length; i++) {
+    var cellId = String(ids[i] || '').toUpperCase();
+    if (!cellId) continue;
+    result[cellId] = true;
+    if (
+      includeDownstream &&
+      app &&
+      typeof app.getTransitiveDependentSourceKeysForCell === 'function'
+    ) {
+      var downstream = app.getTransitiveDependentSourceKeysForCell(
+        targetSheetId,
+        cellId,
+      );
+      var downstreamCellIds = collectTargetCellIdsFromSourceKeys(app, downstream, {
+        sheetId: targetSheetId,
+      });
+      for (var d = 0; d < downstreamCellIds.length; d++) {
+        result[downstreamCellIds[d]] = true;
+      }
+    }
+  }
+  return Object.keys(result);
+}
+
+export function collectVisibleFormulaTargetCellIds(app) {
+  if (!app) return [];
+  var mountedInputs =
+    typeof app.getMountedInputs === 'function' ? app.getMountedInputs() : app.inputs || [];
+  var result = {};
+  for (var i = 0; i < mountedInputs.length; i++) {
+    var input = mountedInputs[i];
+    if (!input || !input.id) continue;
+    var raw =
+      typeof app.getRawCellValue === 'function'
+        ? String(app.getRawCellValue(input.id) || '')
+        : '';
+    if (
+      raw &&
+      typeof app.isFormulaLikeRawValue === 'function' &&
+      app.isFormulaLikeRawValue(raw)
+    ) {
+      result[String(input.id || '').toUpperCase()] = true;
+    }
+  }
+  return Object.keys(result);
+}
+
+function shouldPreferServerRefresh(reason, localMutation, explicitValue) {
+  if (explicitValue === true) return true;
+  if (explicitValue === false) return false;
+  if (localMutation) return false;
+  return (
+    reason === 'startup' ||
+    reason === 'channel-event' ||
+    reason === 'ai-invalidate' ||
+    reason === 'monitor' ||
+    reason === 'remote-sync'
+  );
+}
+
+export function requestRecompute(app, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  if (!app) return false;
+  var reason = String(opts.reason || '').trim().toLowerCase();
+  var localMutation = opts.localMutation === true;
+  if (
+    shouldDeferUntilPersistenceSettles(reason, localMutation) &&
+    hasPendingPersistence(app)
+  ) {
+    recordRecomputeDiagnostics(app, {
+      reason: reason || 'unknown',
+      strategy: 'deferred-until-persisted',
+      localMutation,
+      preferServerRefresh: false,
+      forceRefreshAI: !!(
+        opts.computeOptions &&
+        typeof opts.computeOptions === 'object' &&
+        opts.computeOptions.forceRefreshAI
+      ),
+      manualTriggerAI: !!(
+        opts.computeOptions &&
+        typeof opts.computeOptions === 'object' &&
+        opts.computeOptions.manualTriggerAI
+      ),
+      bypassPendingEdit: !!(
+        opts.computeOptions &&
+        typeof opts.computeOptions === 'object' &&
+        opts.computeOptions.bypassPendingEdit
+      ),
+      skipExpectedRevision: !!(
+        opts.computeOptions &&
+        typeof opts.computeOptions === 'object' &&
+        opts.computeOptions.skipExpectedRevision
+      ),
+      targetCellIds:
+        opts.computeOptions &&
+        typeof opts.computeOptions === 'object' &&
+        Array.isArray(opts.computeOptions.targetCellIds)
+          ? opts.computeOptions.targetCellIds.length
+          : 0,
+    });
+    return scheduleDeferredRecompute(app, reason, opts);
+  }
+  var computeOptionsSource =
+    opts.computeOptions && typeof opts.computeOptions === 'object'
+      ? opts.computeOptions
+      : {};
+  var computeOptions = {
+    ...computeOptionsSource,
+    computeReason:
+      computeOptionsSource.computeReason !== undefined
+        ? computeOptionsSource.computeReason
+        : reason,
+    computeReasonAI:
+      computeOptionsSource.computeReasonAI !== undefined
+        ? computeOptionsSource.computeReasonAI
+        : reason,
+  };
+  var preferServerRefresh =
+    shouldPreferServerRefresh(
+      reason,
+      localMutation,
+      opts.preferServerRefresh,
+    );
+  var targetCellIds = Array.isArray(computeOptions.targetCellIds)
+    ? computeOptions.targetCellIds
+    : [];
+  var strategy =
+    preferServerRefresh &&
+    !hasPendingPersistence(app) &&
+    typeof app.refreshVisibleSheetFromServer === 'function'
+      ? 'refreshVisibleSheetFromServer'
+      : 'computeAll';
+  computeOptions.computeDispatchStrategy =
+    computeOptionsSource.computeDispatchStrategy !== undefined
+      ? computeOptionsSource.computeDispatchStrategy
+      : strategy;
+  computeOptions.computeLocalMutation =
+    computeOptionsSource.computeLocalMutation !== undefined
+      ? computeOptionsSource.computeLocalMutation
+      : localMutation;
+  computeOptions.computePreferServerRefresh =
+    computeOptionsSource.computePreferServerRefresh !== undefined
+      ? computeOptionsSource.computePreferServerRefresh
+      : preferServerRefresh;
+  recordRecomputeDiagnostics(app, {
+    reason: reason || 'unknown',
+    strategy,
+    localMutation,
+    preferServerRefresh,
+    forceRefreshAI: !!computeOptions.forceRefreshAI,
+    manualTriggerAI: !!computeOptions.manualTriggerAI,
+    bypassPendingEdit: !!computeOptions.bypassPendingEdit,
+    skipExpectedRevision: !!computeOptions.skipExpectedRevision,
+    targetCellIds: targetCellIds.length,
+  });
+  if (
+    preferServerRefresh &&
+    !hasPendingPersistence(app) &&
+    typeof app.refreshVisibleSheetFromServer === 'function'
+  ) {
+    app.refreshVisibleSheetFromServer(computeOptions);
+    return true;
+  }
+  if (typeof app.computeAll !== 'function') return false;
+  app.computeAll(computeOptions);
+  return true;
+}
+
 export function runCommandRecompute(app, options) {
   var opts = options && typeof options === 'object' ? options : {};
-  if (!app || typeof app.computeAll !== 'function') return false;
 
   var execute = function () {
     var computeOptions =
       opts.computeOptions && typeof opts.computeOptions === 'object'
         ? opts.computeOptions
         : undefined;
-    app.computeAll(computeOptions);
+    requestRecompute(app, {
+      reason: String(opts.reason || '').trim().toLowerCase(),
+      computeOptions: computeOptions,
+      localMutation: opts.localMutation === true,
+      preferServerRefresh: opts.preferServerRefresh,
+    });
   };
 
   if (opts.defer === true && typeof setTimeout === 'function') {

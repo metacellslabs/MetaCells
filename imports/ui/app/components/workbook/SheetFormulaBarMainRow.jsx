@@ -35,6 +35,8 @@ export function SheetFormulaBarMainRow({
   onApplyAIMode,
   onToggleDisplayModePicker,
   onApplyDisplayMode,
+  onToggleFormulaTrackerPanel,
+  activeVirtualFormulaUi,
 }) {
   const namedCellJumpRef = useRef(null);
   const aiModePickerRef = useRef(null);
@@ -86,7 +88,14 @@ export function SheetFormulaBarMainRow({
   const showAddressZone = isVisible('namedCellInput');
   const showEditorZone = isVisible('formulaInput');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
-  const showActionsZone = isVisible('updateAi') || isVisible('help');
+  const showAutomationActions =
+    !!(
+      activeVirtualFormulaUi &&
+      activeVirtualFormulaUi.available === true &&
+      activeVirtualFormulaUi.cellId
+    );
+  const showActionsZone =
+    isVisible('updateAi') || isVisible('help') || !ui.isReportActive || showAutomationActions;
 
   useEffect(() => {
     const handleToolbarMenuOpen = (event) => {
@@ -490,6 +499,16 @@ export function SheetFormulaBarMainRow({
           ) : null}
           {showActionsZone ? (
             <div className="formula-cluster formula-cluster-actions">
+              {!ui.isReportActive ? (
+                <button
+                  type="button"
+                  className="formula-toolbar-action"
+                  data-testid="automation-button"
+                  onClick={onToggleFormulaTrackerPanel}
+                >
+                  Automation
+                </button>
+              ) : null}
               {isVisible('updateAi') ? (
                 <button
                   id="update-ai"

@@ -68,6 +68,16 @@ export function bindCellInputEditingEvents(app, input) {
       return;
     }
     if (
+      typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+      app.handleFormulaAutocompleteKeydown(e, input)
+    ) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (
       (e.key === 'ArrowUp' ||
         e.key === 'ArrowDown' ||
         e.key === 'ArrowLeft' ||
@@ -121,6 +131,9 @@ export function bindCellInputEditingEvents(app, input) {
   input.addEventListener('input', function () {
     if (!app.isEditingCell(input)) return;
     app.handleCellInputDraft(input, { origin: 'cell' });
+    if (typeof app.updateFormulaAutocomplete === 'function') {
+      app.updateFormulaAutocomplete(input);
+    }
   });
 
   input.addEventListener('blur', function () {
@@ -134,6 +147,9 @@ export function bindCellInputEditingEvents(app, input) {
       return;
     }
     app.hideMentionAutocompleteSoon();
+    if (typeof app.hideFormulaAutocompleteSoon === 'function') {
+      app.hideFormulaAutocompleteSoon();
+    }
   });
 
   input.addEventListener('paste', function (e) {
@@ -245,6 +261,9 @@ export function bindOverlayEditingInputEvents(app) {
       });
       app.syncAIDraftLock();
       app.hideMentionAutocompleteSoon();
+      if (typeof app.hideFormulaAutocompleteSoon === 'function') {
+        app.hideFormulaAutocompleteSoon();
+      }
     }, 150);
   });
 
@@ -253,25 +272,6 @@ export function bindOverlayEditingInputEvents(app) {
     if (!sourceInput) return;
     var overlayRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
     app.syncActiveEditorValue(overlayRaw, { syncOverlay: false });
-    if (
-      app.isEditingCell(sourceInput) &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
-    ) {
-      var mentionResult = app.handleCellMentionNavigation(sourceInput, e.key, {
-        jump: false,
-        extendRange: !!e.shiftKey,
-        origin: 'cell',
-      });
-      if (mentionResult && mentionResult.status === 'applied') {
-        e.preventDefault();
-        return;
-      }
-    }
     if (
       !e.metaKey &&
       !e.ctrlKey &&
@@ -296,39 +296,13 @@ export function bindOverlayEditingInputEvents(app) {
       return;
     }
     if (
-      app.isEditingCell(sourceInput) &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight') &&
-      app.canInsertFormulaMention(getCurrentEditingRaw(app, sourceInput))
+      typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+      app.handleFormulaAutocompleteKeydown(e, overlayInput)
     ) {
-      e.preventDefault();
-      app.handleCellMentionNavigation(sourceInput, e.key, {
-        jump: !!(e.metaKey || e.ctrlKey),
-        extendRange: !!e.shiftKey,
-        origin: 'cell',
-      });
-      app.syncActiveEditorValue(sourceInput.value);
-      return;
-    }
-    if (
-      !e.metaKey &&
-      !e.ctrlKey &&
-      !e.altKey &&
-      !e.shiftKey &&
-      app.isEditingCell(sourceInput) &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
-    ) {
-      e.preventDefault();
-      var overlayArrowRaw = getOverlayDraftRaw(app, sourceInput, overlayInput);
-      app.syncActiveEditorValue(overlayArrowRaw, { syncOverlay: false });
-      handleCellEditingArrowNavigate(app, sourceInput, e.key, {
-        origin: 'cell',
-      });
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {
@@ -350,6 +324,9 @@ export function bindOverlayEditingInputEvents(app) {
       mentionInput: overlayInput,
       rawValue: overlayRaw,
     });
+    if (typeof app.updateFormulaAutocomplete === 'function') {
+      app.updateFormulaAutocomplete(overlayInput);
+    }
   });
 
   overlayInput.addEventListener('paste', function (e) {

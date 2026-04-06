@@ -4,6 +4,7 @@ import {
   writeGeneratedResultCell,
 } from './generated-result-facade.js';
 import { applyPendingRuntimeState } from './runtime-cell-state-facade.js';
+import { requestRecompute } from './command-recompute-facade.js';
 
 export function installGeneratedResultMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
@@ -11,18 +12,26 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
   function runManualPromptCompute(app, options) {
     var opts = options && typeof options === 'object' ? options : {};
     if (!app || !app.aiService) {
-      app.computeAll({
-        bypassPendingEdit: true,
-        manualTriggerAI: true,
-        forceRefreshAI: !!opts.forceRefreshAI,
+      requestRecompute(app, {
+        reason: 'manual-ai',
+        localMutation: true,
+        computeOptions: {
+          bypassPendingEdit: true,
+          manualTriggerAI: true,
+          forceRefreshAI: !!opts.forceRefreshAI,
+        },
       });
       return;
     }
     app.aiService.withManualTrigger(() =>
-      app.computeAll({
-        bypassPendingEdit: true,
-        manualTriggerAI: true,
-        forceRefreshAI: !!opts.forceRefreshAI,
+      requestRecompute(app, {
+        reason: 'manual-ai',
+        localMutation: true,
+        computeOptions: {
+          bypassPendingEdit: true,
+          manualTriggerAI: true,
+          forceRefreshAI: !!opts.forceRefreshAI,
+        },
       }),
     );
   }
@@ -70,7 +79,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       }
       if (raw.charAt(0) !== '=') return false;
       var expression = raw.substring(1);
-      return /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update)\s*\(/i.test(expression);
+      return /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(expression);
     };
 
   SpreadsheetApp.prototype.isGeneratedAIResultSourceRaw =
@@ -79,7 +88,9 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       if (!raw) return false;
       if (raw.charAt(0) === '>' || raw.charAt(0) === '#') return true;
       if (raw.charAt(0) !== '=') return false;
-      return /(^|[^A-Za-z0-9_])(listAI|tableAI)\s*\(/i.test(raw.substring(1));
+      return /(^|[^A-Za-z0-9_])(listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
+        raw.substring(1),
+      );
     };
 
   SpreadsheetApp.prototype.runQuotedPromptForCell = function runQuotedPromptForCell(
@@ -99,7 +110,10 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
         withHistory: true,
         inputElement: inputElement,
       });
-      this.computeAll();
+      requestRecompute(this, {
+        reason: 'quoted-empty',
+        localMutation: true,
+      });
       return true;
     }
 
@@ -350,10 +364,8 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
         sourceCellId,
         rawValue,
       );
-      var computedCache = this.computedValuesBySheet[sheetId];
       for (var i = 0; i < generatedIds.length; i++) {
         var targetCellId = String(generatedIds[i] || '').toUpperCase();
-        if (computedCache) delete computedCache[targetCellId];
         clearGeneratedResultCell(this, {
           sheetId: sheetId,
           cellId: targetCellId,

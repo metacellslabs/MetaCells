@@ -1,6 +1,6 @@
 {
   "title": "MetaCells System States",
-  "summary": "Architecture view of workbook storage, dependency propagation, WebSocket transport, server compute, and managed jobs.",
+  "summary": "Architecture view of workbook storage, dependency propagation, WebSocket transport, server compute, and durable jobs.",
   "lanes": [
     {
       "id": "client",
@@ -43,7 +43,7 @@
       "tag": "state",
       "summary": "SheetDocStorage + WorkbookStorageAdapter snapshot of tabs, cells, formats, runtime state, and named cells.",
       "points": [
-        "Persists source, value, displayValue, state, error",
+        "Persists source, value, and runtime lifecycle",
         "Keeps dependency graph and generated cell ownership",
         "Flushes workbook snapshot through sheets.saveWorkbook"
       ]
@@ -106,7 +106,8 @@
       "points": [
         "Subscribes active workbook document IDs",
         "Deduplicates workbook.event sequences per document",
-        "Separately dispatches workbook.event and server.event"
+        "Separately dispatches workbook.event and server.event",
+        "Exposes getWebSocketDebugSnapshot() for live socket, subscription, and sequence inspection"
       ]
     },
     {
@@ -116,7 +117,7 @@
       "tag": "transport",
       "summary": "Applies cellPatchBySheet payloads and live server activity into client storage and UI.",
       "points": [
-        "Consumes workbook.runtime.updated and workbook.document.updated",
+        "Consumes workbook.runtime.updated and lifecycle events",
         "Writes server patches into workbook storage",
         "Refreshes indicators, formulas, reports, and overlays"
       ]
@@ -130,7 +131,8 @@
       "points": [
         "Receives committed workbook snapshots from the client",
         "Starts compute and settings workflows",
-        "Acts as synchronous control plane beside WS"
+        "Acts as synchronous control plane beside WS",
+        "Provides sheets.debugCellState(...) for raw server-side cell runtime inspection"
       ]
     },
     {
@@ -150,11 +152,11 @@
       "laneId": "server",
       "title": "Managed Jobs",
       "tag": "jobs",
-      "summary": "Live projection of low-level jobs into managed_jobs with workbook-cell ownership.",
+      "summary": "Live durable jobs with workbook-cell ownership derived directly from job payloads.",
       "points": [
         "Tracks queued, leased, running, retrying activity",
         "Maps queueMeta to sheetDocumentId, sheetId, and source cell",
-        "Publishes jobs.manager.updated as server.event"
+        "Publishes jobs.state and job lifecycle events as server.event"
       ]
     },
     {

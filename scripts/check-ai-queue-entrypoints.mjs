@@ -1,8 +1,8 @@
 import path from 'node:path';
 import {
+  describeViolation,
   printViolationsAndExit,
   readLines,
-  relativeFile,
   resolveFiles,
   rootDir,
 } from './guard-utils.mjs';
@@ -12,6 +12,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/api/ai/index.js'),
   path.join(rootDir, 'imports/api/sheets/index.js'),
   path.join(rootDir, 'imports/api/schedules/index.js'),
+  path.join(rootDir, 'imports/api/virtual-formulas/index.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/ai-service.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/app-methods-generated-results.js'),
 ]);
@@ -33,7 +34,7 @@ for (const file of resolveFiles(scanRoots)) {
     for (const pattern of patterns) {
       pattern.lastIndex = 0;
       if (!pattern.test(line)) continue;
-      violations.push(`${relativeFile(file)}:${index + 1}: ${line.trim()}`);
+      violations.push(describeViolation(file, index + 1, line.trim()));
       break;
     }
   }

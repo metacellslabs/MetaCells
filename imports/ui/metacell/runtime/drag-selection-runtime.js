@@ -2,6 +2,10 @@ import {
   getSelectionRangeState,
   setSelectionFillRangeState,
 } from './selection-range-facade.js';
+import {
+  buildSelectiveTargetCellIds,
+  requestRecompute,
+} from './command-recompute-facade.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 
@@ -376,5 +380,14 @@ export function finishFillDrag(app) {
   app.fillDrag = null;
   clearFillRangeHighlight(app);
   app.aiService.notifyActiveCellChanged();
-  app.computeAll();
+  requestRecompute(app, {
+    reason: 'fill-drag',
+    localMutation: true,
+    computeOptions: {
+      targetCellIds: buildSelectiveTargetCellIds(
+        app,
+        Object.keys(changed || {}),
+      ),
+    },
+  });
 }

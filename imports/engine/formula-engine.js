@@ -6,7 +6,51 @@ import { parserMethods } from './formula-engine/parser-methods.js';
 import { referenceMethods } from './formula-engine/reference-methods.js';
 import { schedulerMethods } from './formula-engine/scheduler-methods.js';
 import { fallbackMethods } from './formula-engine/fallback-methods.js';
+import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
 import { buildFormulaContext } from './formulas/index.js';
+
+const cellContextPrototypeCache = new WeakMap();
+
+function buildCellContextGetter(cellId) {
+  return function getCellReferenceValue() {
+    var runtime =
+      this && this.__cellContextRuntime && typeof this.__cellContextRuntime === 'object'
+        ? this.__cellContextRuntime
+        : null;
+    var engine = runtime && runtime.engine ? runtime.engine : null;
+    if (!engine) return '';
+    engine.recordDependencyCell(runtime.options, runtime.sheetId, cellId);
+    return engine.evaluateCell(
+      runtime.sheetId,
+      cellId,
+      runtime.stack,
+      runtime.options,
+    );
+  };
+}
+
+function getCellContextPrototype(cellIds) {
+  if (!Array.isArray(cellIds)) return Object.prototype;
+  var existing = cellContextPrototypeCache.get(cellIds);
+  if (existing) return existing;
+  var prototype = Object.create(Object.prototype);
+  for (var i = 0; i < cellIds.length; i += 1) {
+    var id = String(cellIds[i] || '').toUpperCase();
+    if (!id) continue;
+    Object.defineProperty(prototype, id, {
+      enumerable: false,
+      configurable: false,
+      get: buildCellContextGetter(id),
+    });
+    Object.defineProperty(prototype, id.toLowerCase(), {
+      enumerable: false,
+      configurable: false,
+      get: buildCellContextGetter(id),
+    });
+  }
+  cellContextPrototypeCache.set(cellIds, prototype);
+  return prototype;
+}
 
 export class FormulaEngine {
   constructor(storageService, aiService, getTabs, cellIds) {
@@ -26,7 +70,12 @@ export class FormulaEngine {
     stack[token] = true;
 
     try {
-      var raw = this.storageService.getCellValue(sheetId, cellId);
+      var override = this.getFormulaCellOverride(options, sheetId, cellId);
+      if (override && override.exists) {
+        return override.value;
+      }
+      var raw = this.getCellSourceValue(sheetId, cellId, options);
+      raw = raw == null ? '' : raw;
       var generatedBy = this.storageService.getGeneratedCellSource(
         sheetId,
         cellId,
@@ -78,6 +127,9 @@ export class FormulaEngine {
           options,
         );
         var queueMeta = {
+          ...(options && options.virtualFormulaQueueMeta
+            ? { virtualFormula: options.virtualFormulaQueueMeta }
+            : {}),
           formulaKind: 'ask',
           sourceCellId: cellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(promptRaw),
@@ -436,7 +488,19 @@ export class FormulaEngine {
       formulaBehavior && typeof formulaBehavior === 'object'
         ? formulaBehavior
         : null;
-    var context = {
+    var context = Object.create(getCellContextPrototype(this.cellIds));
+    Object.defineProperty(context, '__cellContextRuntime', {
+      enumerable: false,
+      configurable: true,
+      writable: true,
+      value: {
+        engine: this,
+        sheetId: sheetId,
+        stack: stack,
+        options: options,
+      },
+    });
+    Object.assign(context, {
       askAI: (text) => {
         var dependencies = this.collectAIPromptDependencies(sheetId, text);
         this.recordAIPromptDependencies(options, dependencies);
@@ -487,7 +551,7 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, sheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(sheetId, startCellId, endCellId, stack);
+        return this.regionToCsv(sheetId, startCellId, endCellId, stack, options);
       },
       sheetRegionRef: (sheetName, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
@@ -496,21 +560,21 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, refSheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(refSheetId, startCellId, endCellId, stack);
+        return this.regionToCsv(refSheetId, startCellId, endCellId, stack, options);
       },
       mentionRegionRef: (startCellId, endCellId) => {
         var regionCellIds = this.enumerateRegionCellIds(startCellId, endCellId);
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, sheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(sheetId, startCellId, endCellId, stack);
+        return this.regionToCsv(sheetId, startCellId, endCellId, stack, options);
       },
       mentionRawRegionRef: (startCellId, endCellId) => {
         var regionCellIds = this.enumerateRegionCellIds(startCellId, endCellId);
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, sheetId, regionCellIds[i]);
         }
-        return this.regionToRawCsv(sheetId, startCellId, endCellId);
+        return this.regionToRawCsv(sheetId, startCellId, endCellId, options);
       },
       mentionSheetRegionRef: (sheetName, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
@@ -519,7 +583,7 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, refSheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(refSheetId, startCellId, endCellId, stack);
+        return this.regionToCsv(refSheetId, startCellId, endCellId, stack, options);
       },
       mentionRawSheetRegionRef: (sheetName, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
@@ -528,7 +592,7 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, refSheetId, regionCellIds[i]);
         }
-        return this.regionToRawCsv(refSheetId, startCellId, endCellId);
+        return this.regionToRawCsv(refSheetId, startCellId, endCellId, options);
       },
       namedRef: (cellName) => {
         this.recordDependencyNamedRef(options, cellName);
@@ -593,7 +657,7 @@ export class FormulaEngine {
           true,
         );
       },
-    };
+    });
 
     Object.assign(
       context,
@@ -604,23 +668,10 @@ export class FormulaEngine {
         options,
       }),
     );
-
-    this.cellIds.forEach((id) => {
-      Object.defineProperty(context, id, {
-        enumerable: false,
-        get: () => {
-          this.recordDependencyCell(options, sheetId, id);
-          return this.evaluateCell(sheetId, id, stack, options);
-        },
-      });
-      Object.defineProperty(context, id.toLowerCase(), {
-        enumerable: false,
-        get: () => {
-          this.recordDependencyCell(options, sheetId, id);
-          return this.evaluateCell(sheetId, id, stack, options);
-        },
-      });
-    });
+    Object.assign(
+      context,
+      this.buildRuntimeFormulaContext(sheetId, cellId, stack, options),
+    );
 
     return context;
   }
@@ -635,4 +686,5 @@ Object.assign(
   referenceMethods,
   schedulerMethods,
   fallbackMethods,
+  virtualFormulaMethods,
 );

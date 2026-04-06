@@ -21,15 +21,17 @@ import {
 } from '../events.js';
 import { getRegisteredChannelHandlerById } from './handlers/index.js';
 import { publishServerEvent } from '../../../../server/ws-events.js';
+import { logChannelServerMessage } from './logging.js';
 
 const activeChannelPolls = new Set();
 const activeChannelSubscriptions = new Map();
 const activeChannelSubscriptionKeys = new Map();
 const activeChannelSubscriptionStarts = new Map();
+const CHANNEL_POLL_CONCURRENCY = 4;
 let channelPollingWorkerStarted = false;
 
 function logChannelRuntime(event, payload) {
-  console.log(`[channels] ${event}`, payload);
+  logChannelServerMessage('channels', event, payload);
 }
 
 function publishChannelEvent(type, channel, payload = {}) {
@@ -295,6 +297,18 @@ async function triggerChannelMentionRecompute(channelLabel) {
   await recomputeSheetsMentioningChannel(label);
 }
 
+async function triggerVirtualFormulaChannelWatchers(channelLabel) {
+  const label = normalizeChannelLabel(channelLabel);
+  if (!label) return { matchedCount: 0, triggeredCount: 0 };
+  const { dispatchWatcherSignals } = await import('../../virtual-formulas/index.js');
+  return (
+    (await dispatchWatcherSignals({
+      signals: [{ kind: 'channel', label }],
+      triggerKind: 'channel-event',
+    })) || { matchedCount: 0, triggeredCount: 0 }
+  );
+}
+
 async function applyChannelEvent(channel, payload, nextUid) {
   const handler = getChannelHandler(channel.connectorId);
   const handled = await handler.normalizeEvent({
@@ -333,6 +347,16 @@ async function applyChannelEvent(channel, payload, nextUid) {
     preview: buildChannelEventPreview(savedEvent),
     nextUid: Number(nextUid) || 0,
   });
+
+  try {
+    await triggerVirtualFormulaChannelWatchers(channel.label);
+  } catch (error) {
+    logChannelRuntime('watcher.dispatch.failed', {
+      channelId: String(channel.id || ''),
+      label: String(channel.label || ''),
+      message: error && error.message ? error.message : String(error),
+    });
+  }
 
   await triggerChannelMentionRecompute(channel.label);
 }
@@ -528,10 +552,20 @@ async function pollEnabledChannels() {
     labels: channels.map((channel) => String((channel && channel.label) || '')),
   });
 
-  const results = [];
-  for (let i = 0; i < channels.length; i += 1) {
-    results.push(await pollSingleChannel(channels[i]));
-  }
+  const results = new Array(channels.length);
+  let cursor = 0;
+  const workerCount = Math.max(
+    1,
+    Math.min(CHANNEL_POLL_CONCURRENCY, channels.length || 1),
+  );
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < channels.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await pollSingleChannel(channels[index]);
+    }
+  });
+  await Promise.all(workers);
 
   const summary = {
     total: channels.length,

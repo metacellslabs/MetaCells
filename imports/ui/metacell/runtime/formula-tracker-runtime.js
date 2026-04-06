@@ -1,5 +1,6 @@
 import { parseChannelSendCommand } from '../../../api/channels/commands.js';
 import { describeCellSchedule } from '../../../lib/cell-schedule.js';
+import { rpc } from '../../../../lib/rpc-client.js';
 
 function parseCellId(cellId) {
   var match = /^([A-Za-z]+)([0-9]+)$/.exec(String(cellId || '').toUpperCase());
@@ -80,7 +81,12 @@ function getTrackerEntries(app) {
     var raw = String(app.storage.getCellValue(sheetId, cellId) || '');
     var schedule = app.storage.getCellSchedule(sheetId, cellId);
     var channelSpec = getChannelSpec(app, raw);
-    if (!schedule && !channelSpec) continue;
+    var virtualFormulaDefinition =
+      app.formulaEngine &&
+      typeof app.formulaEngine.parseNewFormulaDefinitionSource === 'function'
+        ? app.formulaEngine.parseNewFormulaDefinitionSource(sheetId, cellId, raw)
+        : null;
+    if (!schedule && !channelSpec && !virtualFormulaDefinition) continue;
     var parsed = parseCellId(cellId) || { row: 0, col: 0 };
     var tags = [];
     if (channelSpec) {
@@ -93,6 +99,12 @@ function getTrackerEntries(app) {
     if (schedule) {
       tags.push(describeCellSchedule(schedule));
     }
+    if (virtualFormulaDefinition) {
+      tags.push('virtual formula');
+      if (virtualFormulaDefinition.output && virtualFormulaDefinition.output.kind) {
+        tags.push(String(virtualFormulaDefinition.output.kind));
+      }
+    }
     entries.push({
       sheetId: sheetId,
       sheetName: getSheetName(app, sheetId),
@@ -100,6 +112,7 @@ function getTrackerEntries(app) {
       raw: raw,
       schedule: schedule,
       channelSpec: channelSpec,
+      virtualFormulaDefinition: virtualFormulaDefinition,
       tags: tags,
       row: parsed.row,
       col: parsed.col,
@@ -128,10 +141,307 @@ function getTrackerEntries(app) {
   return entries;
 }
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildTrackerItemMarkup(entry, isActive) {
+  var title = entry.virtualFormulaDefinition
+    ? String(entry.virtualFormulaDefinition.name || entry.cellId || '')
+    : String(entry.cellId || '');
+  var subtitle = entry.virtualFormulaDefinition
+    ? String(entry.virtualFormulaDefinition.description || '').trim() ||
+      (entry.sheetName + '!' + entry.cellId)
+    : String(entry.raw || '').trim() || entry.sheetName + '!' + entry.cellId;
+  var tagMarkup = (Array.isArray(entry.tags) ? entry.tags : [])
+    .map(function (tag) {
+      return "<span class='formula-tracker-tag'>" + escapeHtml(tag) + '</span>';
+    })
+    .join('');
+  var actionsMarkup = entry.virtualFormulaDefinition
+    ? "<div class='formula-tracker-actions'>" +
+      "<button type='button' class='formula-tracker-action' data-action='export-package'>Export package</button>" +
+      "<button type='button' class='formula-tracker-action' data-action='publish-hub'>Publish to Hub</button>" +
+      '</div>'
+    : '';
+  return (
+    "<button type='button' class='formula-tracker-item" +
+    (isActive ? ' active' : '') +
+    "' data-sheet-id='" +
+    escapeHtml(entry.sheetId) +
+    "' data-cell-id='" +
+    escapeHtml(entry.cellId) +
+    "'>" +
+    "<span class='formula-tracker-item-title'>" +
+    escapeHtml(title) +
+    '</span>' +
+    "<span class='formula-tracker-item-subtitle'>" +
+    escapeHtml(subtitle) +
+    '</span>' +
+    (tagMarkup
+      ? "<span class='formula-tracker-item-tags'>" + tagMarkup + '</span>'
+      : '') +
+    actionsMarkup +
+    '</button>'
+  );
+}
+
+function buildTrackerImportMarkup() {
+  return (
+    "<button type='button' class='formula-tracker-import' data-action='import-hub'>" +
+    "<span class='formula-tracker-import-title'>Import formula from Hub</span>" +
+    "<span class='formula-tracker-import-subtitle'>Search published formula packages and install simple ones directly.</span>" +
+    '</button>'
+  );
+}
+
+function buildTrackerNoticeMarkup(app) {
+  var notice =
+    app && app.formulaTrackerNotice && typeof app.formulaTrackerNotice === 'object'
+      ? app.formulaTrackerNotice
+      : null;
+  if (!notice || !String(notice.message || '').trim()) return '';
+  return (
+    "<div class='formula-tracker-notice is-" +
+    escapeHtml(String(notice.kind || 'info').toLowerCase()) +
+    "'>" +
+    escapeHtml(String(notice.message || '').trim()) +
+    '</div>'
+  );
+}
+
 function renderTrackerEntries(app) {
   var entries = getTrackerEntries(app);
   app.formulaTrackerEntries = entries;
+  if (
+    !app.useReactShellControls &&
+    app.formulaTrackerPanelList
+  ) {
+    if (!entries.length) {
+      app.formulaTrackerPanelList.innerHTML =
+        buildTrackerImportMarkup() +
+        buildTrackerNoticeMarkup(app) +
+        "<div class='formula-tracker-empty'>No tracked formulas, channels, or schedules.</div>";
+    } else {
+      var activeSheetId =
+        typeof app.getVisibleSheetId === 'function'
+          ? String(app.getVisibleSheetId() || '')
+          : String(app.activeSheetId || '');
+      var activeCellId =
+        typeof app.getSelectionActiveCellId === 'function'
+          ? String(app.getSelectionActiveCellId() || '')
+          : String(app.activeCellId || '');
+      app.formulaTrackerPanelList.innerHTML =
+        buildTrackerImportMarkup() +
+        buildTrackerNoticeMarkup(app) +
+        entries
+          .map(function (entry) {
+            return buildTrackerItemMarkup(
+              entry,
+              String(entry.sheetId || '') === activeSheetId &&
+                String(entry.cellId || '') === activeCellId,
+            );
+          })
+          .join('');
+    }
+  }
   if (app && typeof app.publishUiState === 'function') app.publishUiState();
+}
+
+function navigateToTrackerEntry(app, sheetId, cellId) {
+  if (!app) return;
+  var normalizedSheetId = String(sheetId || '');
+  var normalizedCellId = String(cellId || '').toUpperCase();
+  if (!normalizedSheetId || !normalizedCellId) return;
+  if (typeof app.switchToSheet === 'function') {
+    app.switchToSheet(normalizedSheetId);
+  }
+  var targetInput =
+    typeof app.getCellInput === 'function'
+      ? app.getCellInput(normalizedCellId)
+      : app.inputById && app.inputById[normalizedCellId];
+  if (targetInput && typeof app.setActiveInput === 'function') {
+    app.setActiveInput(targetInput);
+    if (typeof targetInput.focus === 'function') targetInput.focus();
+  }
+}
+
+function setTrackerNotice(app, kind, message) {
+  if (!app) return;
+  app.formulaTrackerNotice = {
+    kind: String(kind || 'info'),
+    message: String(message || '').trim(),
+    updatedAt: Date.now(),
+  };
+  if (typeof app.publishUiState === 'function') app.publishUiState();
+}
+
+async function exportRuntimeVirtualFormulaEntry(app, sheetId, cellId) {
+  var pkg = await rpc(
+    'sheets.exportRuntimeVirtualFormulaPackage',
+    String(app.sheetDocumentId || ''),
+    String(sheetId || ''),
+    String(cellId || '').toUpperCase(),
+  );
+  app.formulaTrackerLastExportedPackage = pkg;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      await navigator.clipboard.writeText(JSON.stringify(pkg, null, 2));
+      setTrackerNotice(app, 'success', 'Formula package copied to clipboard');
+    } else {
+      setTrackerNotice(app, 'success', 'Formula package exported in memory');
+    }
+  } catch (_error) {
+    setTrackerNotice(app, 'success', 'Formula package exported in memory');
+  }
+  return pkg;
+}
+
+async function publishRuntimeVirtualFormulaEntry(app, sheetId, cellId) {
+  var pkg = await exportRuntimeVirtualFormulaEntry(app, sheetId, cellId);
+  var manifest = pkg && typeof pkg === 'object' ? pkg.manifest || {} : {};
+  var defaultTitle = String(manifest.title || manifest.id || cellId || '').trim();
+  var title = window.prompt('Hub title', defaultTitle);
+  if (title == null) return null;
+  title = String(title || '').trim();
+  if (!title) return null;
+  var description = window.prompt(
+    'Hub description',
+    'Virtual formula package exported from the current workbook.',
+  );
+  if (description == null) return null;
+  description = String(description || '').trim();
+  if (!description) return null;
+  var tagsText = window.prompt(
+    'Hub tags (comma separated)',
+    Array.isArray(manifest.tags) ? manifest.tags.join(', ') : 'virtual-formula',
+  );
+  if (tagsText == null) return null;
+  var tags = String(tagsText || '')
+    .split(',')
+    .map(function (item) {
+      return String(item || '').trim();
+    })
+    .filter(Boolean);
+  var result = await rpc('hub.publishVirtualFormulaPackage', {
+    package: pkg,
+    title: title,
+    description: description,
+    tags: tags,
+    images: [],
+  });
+  setTrackerNotice(
+    app,
+    'success',
+    'Published to Hub: ' + String(result && result.slug ? result.slug : title),
+  );
+  return result;
+}
+
+async function importVirtualFormulaFromHub(app) {
+  var query = window.prompt('Search Hub formulas', '');
+  if (query == null) return null;
+  query = String(query || '').trim();
+  var matches = await rpc('hub.listMarketplaceVirtualFormulas', query);
+  if (!Array.isArray(matches) || !matches.length) {
+    setTrackerNotice(app, 'info', 'No matching Hub formulas found');
+    return null;
+  }
+
+  var selected = null;
+  if (matches.length === 1) {
+    selected = matches[0];
+  } else {
+    var choice = window.prompt(
+      'Choose formula number:\n' +
+        matches
+          .slice(0, 9)
+          .map(function (item, index) {
+            return String(index + 1) + '. ' + String(item.title || item.slug || item.id || '');
+          })
+          .join('\n'),
+      '1',
+    );
+    if (choice == null) return null;
+    var index = parseInt(choice, 10);
+    if (isNaN(index) || index < 1 || index > Math.min(matches.length, 9)) {
+      setTrackerNotice(app, 'error', 'Invalid formula selection');
+      return null;
+    }
+    selected = matches[index - 1];
+  }
+  if (!selected) return null;
+
+  var preview = await rpc('hub.importMarketplaceVirtualFormula', {
+    solution: {
+      id: String(selected.id || ''),
+      slug: String(selected.slug || ''),
+      title: String(selected.title || ''),
+    },
+  });
+  var requirements =
+    preview && preview.requirements && typeof preview.requirements === 'object'
+      ? preview.requirements
+      : {};
+  var bindingRequirements = Array.isArray(requirements.bindingRequirements)
+    ? requirements.bindingRequirements
+    : [];
+  var configurableCells = Array.isArray(requirements.configurableCells)
+    ? requirements.configurableCells
+    : [];
+  var requiredConfigCount = configurableCells.filter(function (item) {
+    return item && item.required === true && !Object.prototype.hasOwnProperty.call(item, 'defaultValue');
+  }).length;
+
+  if (!bindingRequirements.length && requiredConfigCount === 0) {
+    var installed = await rpc('hub.importMarketplaceVirtualFormula', {
+      solution: {
+        id: String(selected.id || ''),
+        slug: String(selected.slug || ''),
+        title: String(selected.title || ''),
+      },
+      ownerId: 'local-runtime',
+      bindingEntries: [],
+      configurableCellOverrides: [],
+    });
+    setTrackerNotice(
+      app,
+      'success',
+      'Installed Hub formula: ' +
+        String(
+          installed &&
+            installed.definition &&
+            installed.definition.definition &&
+            installed.definition.definition.name
+            ? installed.definition.definition.name
+            : selected.title || selected.slug || selected.id || 'formula',
+        ),
+    );
+    if (typeof app.refreshInstalledFormulaAutocompleteItems === 'function') {
+      app.refreshInstalledFormulaAutocompleteItems();
+    }
+    return installed;
+  }
+
+  setTrackerNotice(
+    app,
+    'info',
+    'Imported formula definition. Installation still needs ' +
+      String(bindingRequirements.length) +
+      ' binding(s) and ' +
+      String(requiredConfigCount) +
+      ' required configurable value(s).',
+  );
+  return preview;
 }
 
 function updatePanelOffset(app) {
@@ -165,6 +475,10 @@ export function getFormulaTrackerUiState(app) {
     open: !!(app && app.formulaTrackerOpen),
     withAssistantOffset: !!(app && app.formulaTrackerWithAssistantOffset),
     entries: entries,
+    notice:
+      app && app.formulaTrackerNotice && typeof app.formulaTrackerNotice === 'object'
+        ? { ...app.formulaTrackerNotice }
+        : null,
     activeSheetId: activeSheetId,
     activeCellId: activeCellId,
   };
@@ -177,6 +491,67 @@ export function setupFormulaTrackerPanel(app) {
     ? app.formulaTrackerEntries
     : [];
   app.formulaTrackerWithAssistantOffset = false;
+  app.formulaTrackerNotice =
+    app.formulaTrackerNotice && typeof app.formulaTrackerNotice === 'object'
+      ? app.formulaTrackerNotice
+      : null;
+  if (!app.useReactShellControls && app.formulaTrackerPanelList) {
+    app.formulaTrackerPanelList.addEventListener('click', function (event) {
+      var importButton =
+        event.target && event.target.closest
+          ? event.target.closest('.formula-tracker-import')
+          : null;
+      if (importButton) {
+        event.preventDefault();
+        importVirtualFormulaFromHub(app).catch(function (error) {
+          setTrackerNotice(
+            app,
+            'error',
+            error && error.message ? error.message : String(error),
+          );
+        });
+        return;
+      }
+      var actionButton =
+        event.target && event.target.closest
+          ? event.target.closest('.formula-tracker-action')
+          : null;
+      var item =
+        event.target && event.target.closest
+          ? event.target.closest('.formula-tracker-item')
+          : null;
+      if (!item) return;
+      var sheetId = String(item.getAttribute('data-sheet-id') || '');
+      var cellId = String(item.getAttribute('data-cell-id') || '').toUpperCase();
+      if (actionButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        var action = String(actionButton.getAttribute('data-action') || '');
+        if (action === 'export-package') {
+          exportRuntimeVirtualFormulaEntry(app, sheetId, cellId).catch(function (error) {
+            setTrackerNotice(
+              app,
+              'error',
+              error && error.message ? error.message : String(error),
+            );
+          });
+          return;
+        }
+        if (action === 'publish-hub') {
+          publishRuntimeVirtualFormulaEntry(app, sheetId, cellId).catch(function (error) {
+            setTrackerNotice(
+              app,
+              'error',
+              error && error.message ? error.message : String(error),
+            );
+          });
+        }
+        return;
+      }
+      event.preventDefault();
+      navigateToTrackerEntry(app, sheetId, cellId);
+    });
+  }
   document.addEventListener('click', function (event) {
     if (!app.formulaTrackerOpen) return;
     if (
