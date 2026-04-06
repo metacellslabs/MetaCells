@@ -3,6 +3,10 @@ import { AIService } from '../../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../../engine/storage-service.js';
 import { GRID_COLS, GRID_ROWS } from '../../../engine/constants.js';
 import {
+  applyCardsFormulaRuntimeMeta,
+  resolveCardsFormulaInvocation,
+} from '../../cards/index.js';
+import {
   ensureRuntimeVirtualFormulaRun,
   loadInstalledVirtualFormulaDefinitions,
 } from '../../virtual-formulas/index.js';
@@ -262,6 +266,17 @@ function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
   }
 
   return { hasComputedValue: false, computedValue: '' };
+}
+
+function resolvePendingCardsFormulaResult(result, runtimeMeta) {
+  const output = result && typeof result === 'object' ? result : {};
+  applyCardsFormulaRuntimeMeta(output, runtimeMeta);
+  return {
+    hasComputedValue: Object.prototype.hasOwnProperty.call(output, 'computedValue'),
+    computedValue: output.computedValue,
+    state: String(output.state || '').trim().toLowerCase(),
+    error: String(output.error || '').trim(),
+  };
 }
 
 function isVectorFormulaRaw(rawValue) {
@@ -1379,6 +1394,7 @@ export async function computeSheetSnapshot({
           asyncDependenciesBySheet[sourceSheetId] || {};
         const sourceDependencyCollector = createDependencyCollector();
         const sourceRuntimeMeta = {};
+        let sourceCardsResult = null;
         try {
           let computedValue = await evaluateCellWithSearchEmbeddings(
             formulaEngine,
@@ -1416,6 +1432,23 @@ export async function computeSheetSnapshot({
               computedValue = resolvedRun.computedValue;
             }
           }
+          if (
+            sourceRuntimeMeta.cardsFormulaInvocation &&
+            sourceRuntimeMeta.cardsFormulaInvocation.pending
+          ) {
+            sourceCardsResult = resolvePendingCardsFormulaResult(
+              await resolveCardsFormulaInvocation({
+                ...sourceRuntimeMeta.cardsFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sourceSheetId,
+                rootCellId: sourceCellId,
+              }),
+              sourceRuntimeMeta,
+            );
+            if (sourceCardsResult.hasComputedValue) {
+              computedValue = sourceCardsResult.computedValue;
+            }
+          }
           const sourceDependencies = sourceDependencyCollector.snapshot();
           const dependencySignature = buildDependencySignatureCached(
             storageService,
@@ -1438,11 +1471,13 @@ export async function computeSheetSnapshot({
             sourceSheetId,
             sourceCellId,
             computedValue,
-            inferComputedCellState(
-              storageService.getCellValue(sourceSheetId, sourceCellId),
-              computedValue,
-            ),
-            '',
+            sourceCardsResult && sourceCardsResult.state
+              ? sourceCardsResult.state
+              : inferComputedCellState(
+                  storageService.getCellValue(sourceSheetId, sourceCellId),
+                  computedValue,
+                ),
+            sourceCardsResult ? String(sourceCardsResult.error || '') : '',
             {
               dependencySignature,
               ...(Object.prototype.hasOwnProperty.call(
@@ -1579,6 +1614,7 @@ export async function computeSheetSnapshot({
           }
           const dependencyCollector = createDependencyCollector();
           const runtimeMeta = {};
+          let cardsResult = null;
           try {
             let computedValue = await evaluateCellWithSearchEmbeddings(
               formulaEngine,
@@ -1616,6 +1652,23 @@ export async function computeSheetSnapshot({
                 computedValue = resolvedRun.computedValue;
               }
             }
+            if (
+              runtimeMeta.cardsFormulaInvocation &&
+              runtimeMeta.cardsFormulaInvocation.pending
+            ) {
+              cardsResult = resolvePendingCardsFormulaResult(
+                await resolveCardsFormulaInvocation({
+                  ...runtimeMeta.cardsFormulaInvocation,
+                  sheetDocumentId,
+                  activeSheetId: sheetId,
+                  rootCellId: cellId,
+                }),
+                runtimeMeta,
+              );
+              if (cardsResult.hasComputedValue) {
+                computedValue = cardsResult.computedValue;
+              }
+            }
             asyncDependenciesBySheet[sheetId][cellId] =
               dependencyCollector.snapshot();
             asyncComputedValues[sheetId][cellId] = computedValue;
@@ -1637,11 +1690,13 @@ export async function computeSheetSnapshot({
               sheetId,
               cellId,
               computedValue,
-              inferComputedCellState(
-                storageService.getCellValue(sheetId, cellId),
-                computedValue,
-              ),
-              '',
+              cardsResult && cardsResult.state
+                ? cardsResult.state
+                : inferComputedCellState(
+                    storageService.getCellValue(sheetId, cellId),
+                    computedValue,
+                  ),
+              cardsResult ? String(cardsResult.error || '') : '',
               {
                 dependencySignature,
                 ...(Object.prototype.hasOwnProperty.call(
@@ -1833,9 +1888,10 @@ export async function computeSheetSnapshot({
           );
           continue;
         }
-        const dependencyCollector = createDependencyCollector();
-        const runtimeMeta = {};
-        try {
+          const dependencyCollector = createDependencyCollector();
+          const runtimeMeta = {};
+          let cardsResult = null;
+          try {
           let computedValue = await evaluateCellWithSearchEmbeddings(
             formulaEngine,
             storageService,
@@ -1872,6 +1928,23 @@ export async function computeSheetSnapshot({
               computedValue = resolvedRun.computedValue;
             }
           }
+          if (
+            runtimeMeta.cardsFormulaInvocation &&
+            runtimeMeta.cardsFormulaInvocation.pending
+          ) {
+            cardsResult = resolvePendingCardsFormulaResult(
+              await resolveCardsFormulaInvocation({
+                ...runtimeMeta.cardsFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sheetId,
+                rootCellId: cellId,
+              }),
+              runtimeMeta,
+            );
+            if (cardsResult.hasComputedValue) {
+              computedValue = cardsResult.computedValue;
+            }
+          }
           sheetValues[cellId] = computedValue;
           sheetDependencies[cellId] = dependencyCollector.snapshot();
           sheetProcessedEventIds[cellId] = buildProcessedChannelEventIdsCached(
@@ -1898,11 +1971,13 @@ export async function computeSheetSnapshot({
             sheetId,
             cellId,
             computedValue,
-            inferComputedCellState(
-              storageService.getCellValue(sheetId, cellId),
-              computedValue,
-            ),
-            '',
+            cardsResult && cardsResult.state
+              ? cardsResult.state
+              : inferComputedCellState(
+                  storageService.getCellValue(sheetId, cellId),
+                  computedValue,
+                ),
+            cardsResult ? String(cardsResult.error || '') : '',
             {
               dependencySignature,
               ...(Object.prototype.hasOwnProperty.call(

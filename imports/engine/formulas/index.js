@@ -4,6 +4,7 @@ import { validateFormulaDefinition } from './definition.js';
 import _ABS from './ABS.js';
 import _AND from './AND.js';
 import _AVERAGE from './AVERAGE.js';
+import _CARD from './CARD.js';
 import _COUNT from './COUNT.js';
 import _COUNTA from './COUNTA.js';
 import _COUNTIF from './COUNTIF.js';
@@ -39,6 +40,7 @@ const ALL_MODULES = {
   './ABS.js': { default: _ABS },
   './AND.js': { default: _AND },
   './AVERAGE.js': { default: _AVERAGE },
+  './CARD.js': { default: _CARD },
   './COUNT.js': { default: _COUNT },
   './COUNTA.js': { default: _COUNTA },
   './COUNTIF.js': { default: _COUNTIF },

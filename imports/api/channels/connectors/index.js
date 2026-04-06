@@ -1,6 +1,7 @@
 import { validateChannelConnectorDefinition } from './definition.js';
 
 import _CLAUDE_CODE from './CLAUDE_CODE.js';
+import _CARDS from './CARDS.js';
 import _DEEPSEEK from './DEEPSEEK.js';
 import _FACEBOOK from './FACEBOOK.js';
 import _GITHUB from './GITHUB.js';
@@ -18,6 +19,7 @@ import _TWITTER from './TWITTER.js';
 
 const ALL_MODULES = {
   './CLAUDE_CODE.js': { default: _CLAUDE_CODE },
+  './CARDS.js': { default: _CARDS },
   './DEEPSEEK.js': { default: _DEEPSEEK },
   './FACEBOOK.js': { default: _FACEBOOK },
   './GITHUB.js': { default: _GITHUB },
