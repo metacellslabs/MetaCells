@@ -753,9 +753,12 @@ export class AIService {
         return done().then(() => matrix);
       })
       .catch((error) => {
-        return done().then(() => {
-          throw error;
-        });
+        var errorMatrix = [['#AI_ERROR: ' + (error && error.message ? error.message : String(error))]];
+        this.cache[cacheKey] = errorMatrix;
+        this.storageService.setCacheValue(cacheKey, JSON.stringify(errorMatrix));
+        SHARED_AI_RESULT_CACHE[cacheKey] = errorMatrix;
+        if (typeof onResult === 'function') onResult(errorMatrix);
+        return done().then(() => errorMatrix);
       });
 
     this.pending[cacheKey] = requestPromise;
