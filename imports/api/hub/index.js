@@ -31,11 +31,29 @@ function normalizeTagList(tags) {
 function buildAbsoluteHubUrl(apiBaseUrl, rawUrl) {
   const value = String(rawUrl || '').trim();
   if (!value) return '';
+  let apiOrigin = '';
+  try {
+    apiOrigin = new URL(apiBaseUrl).origin;
+  } catch (_error) {
+    apiOrigin = '';
+  }
+  const normalizeUploadPath = (pathname) => {
+    const normalized = String(pathname || '').replace(/\/api\/api\/uploads\//i, '/api/uploads/');
+    if (/^\/uploads\//i.test(normalized)) {
+      return `/api${normalized}`;
+    }
+    return normalized;
+  };
   if (/^https?:\/\//i.test(value)) {
     try {
       const parsed = new URL(value);
-      if (parsed.pathname.startsWith('/uploads/')) {
-        parsed.pathname = `/api${parsed.pathname}`;
+      const normalizedPathname = normalizeUploadPath(parsed.pathname);
+      if (normalizedPathname !== parsed.pathname || /^\/api\/uploads\//i.test(normalizedPathname)) {
+        parsed.pathname = normalizedPathname;
+        if (apiOrigin) {
+          parsed.protocol = new URL(apiOrigin).protocol;
+          parsed.host = new URL(apiOrigin).host;
+        }
         return parsed.toString();
       }
     } catch (_error) {
@@ -43,7 +61,7 @@ function buildAbsoluteHubUrl(apiBaseUrl, rawUrl) {
     }
     return value;
   }
-  const normalizedValue = value.startsWith('/uploads/') ? `/api${value}` : value;
+  const normalizedValue = normalizeUploadPath(value);
   return `${apiBaseUrl}${normalizedValue.startsWith('/') ? '' : '/'}${normalizedValue}`;
 }
 

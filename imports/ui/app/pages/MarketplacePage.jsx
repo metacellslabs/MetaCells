@@ -14,6 +14,159 @@ const SORT_OPTIONS = [
   { id: 'trending', label: 'Trending' },
 ];
 
+function MarketplaceIcon({ name }) {
+  if (name === 'Shield') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M12 2.5 19 5.4v5.7c0 4.5-2.8 8.6-7 10.4-4.2-1.8-7-5.9-7-10.4V5.4l7-2.9Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path
+          d="m8.6 12.2 2.2 2.2 4.6-4.9"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (name === 'Data') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <ellipse
+          cx="12"
+          cy="6"
+          rx="6.5"
+          ry="2.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M5.5 6v5c0 1.5 2.9 2.8 6.5 2.8s6.5-1.3 6.5-2.8V6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M5.5 11v5c0 1.5 2.9 2.8 6.5 2.8s6.5-1.3 6.5-2.8v-5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+      </svg>
+    );
+  }
+  if (name === 'Fx') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M5 18 10.2 6h2.1L7.1 18H5Z"
+          fill="currentColor"
+        />
+        <path
+          d="m13.5 7.3 5 0"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        <path
+          d="m16 7.3-3 9.4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        <path
+          d="m12.7 16.7 5 0"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (name === 'AI') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path
+          d="M12 3.5v3M12 17.5v3M20.5 12h-3M6.5 12h-3M18 6l-2.1 2.1M8.1 15.9 6 18M18 18l-2.1-2.1M8.1 8.1 6 6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (name === 'Flow') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3.5" y="4" width="6" height="4.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <rect x="14.5" y="4" width="6" height="4.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <rect x="9" y="15.5" width="6" height="4.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path
+          d="M6.5 8.5v2.2c0 1.2 1 2.2 2.2 2.2h6.6c1.2 0 2.2-1 2.2-2.2V8.5M12 12.9v2.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (name === 'Link') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M10 14 8.3 15.7a3.2 3.2 0 1 1-4.5-4.5L7 8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M14 10 15.7 8.3a3.2 3.2 0 1 1 4.5 4.5L17 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="m9 15 6-6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M4 5.5h16v13H4zM12 5.5v13M4 12h16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function inferMarketplaceCategory(item) {
   const haystack = [
     String((item && item.title) || ''),
@@ -42,18 +195,6 @@ function inferMarketplaceCategory(item) {
   return item && item.marketplaceType === 'formulas'
     ? { label: 'Formula', tone: 'default', icon: 'Fx' }
     : { label: 'Workbook', tone: 'default', icon: 'Grid' };
-}
-
-function inferValueProp(item) {
-  const description = String((item && item.shortDescription) || '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (description) {
-    return description.split(/[.!?]/)[0] || description;
-  }
-  return item && item.marketplaceType === 'formulas'
-    ? 'AI-ready formula for faster execution'
-    : 'Reusable workbook workflow for MetaCells';
 }
 
 function formatMetric(value, label) {
@@ -527,7 +668,9 @@ export function MarketplacePage() {
                     />
                   ) : (
                     <div className="marketplace-card-image marketplace-card-image-placeholder">
-                      <div className="marketplace-card-illustration-badge">{category.icon}</div>
+                      <div className="marketplace-card-illustration-badge" aria-hidden="true">
+                        <MarketplaceIcon name={category.icon} />
+                      </div>
                       <span>{category.label}</span>
                     </div>
                   )}
@@ -540,7 +683,6 @@ export function MarketplacePage() {
                         {item.marketplaceType === 'formulas' ? 'Formula' : 'Workbook'}
                       </span>
                     </div>
-                    <div className="marketplace-card-value">{inferValueProp(item)}</div>
                     <h3>{item.title}</h3>
                     <p>{item.shortDescription || item.fullDescription}</p>
                     {visibleTags.length ? (

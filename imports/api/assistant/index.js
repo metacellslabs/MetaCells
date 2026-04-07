@@ -68,6 +68,95 @@ function createConversationMessage(role, content, extraFields) {
   };
 }
 
+function isReportTab(tab) {
+  return !!tab && (tab.type === 'report' || String(tab.id || '') === 'report');
+}
+
+function detectAssistantOutputMode(userMessage) {
+  const text = String(userMessage || '').trim().toLowerCase();
+  const wantsLinkOnly =
+    /\b(link|url)\s+only\b/.test(text) ||
+    /\bonly\s+(the\s+)?(link|url)\b/.test(text) ||
+    /\bno other text\b/.test(text) ||
+    /\bnothing else\b/.test(text);
+  return {
+    linkOnly: wantsLinkOnly,
+  };
+}
+
+function extractFirstUrl(text) {
+  const match = String(text || '').match(/https?:\/\/[^\s)]+/i);
+  return match ? String(match[0] || '').trim() : '';
+}
+
+function buildAssistantReportUrl(sheetDocumentId, workbook) {
+  const normalized = decodeWorkbookDocument(workbook || {});
+  const workbookId = String(sheetDocumentId || '').trim();
+  const tabs = Array.isArray(normalized.tabs) ? normalized.tabs : [];
+  const activeTabId = String(normalized && normalized.activeTabId ? normalized.activeTabId : '').trim();
+  const activeReportTab =
+    tabs.find((tab) => isReportTab(tab) && String(tab.id || '') === activeTabId) || null;
+  const fallbackReportTab = tabs.find((tab) => isReportTab(tab)) || null;
+  const reportTabId = String(
+    (activeReportTab && activeReportTab.id) || (fallbackReportTab && fallbackReportTab.id) || '',
+  ).trim();
+  if (!workbookId || !reportTabId) return '';
+  return `http://localhost:3400/report/${encodeURIComponent(workbookId)}/${encodeURIComponent(reportTabId)}`;
+}
+
+function finalizeAssistantMessage(message, sheetDocumentId, workbook, userMessage) {
+  const mode = detectAssistantOutputMode(userMessage);
+  const rawMessage = String(message || '').trim();
+  if (!mode.linkOnly) {
+    return rawMessage;
+  }
+  const explicitUrl = extractFirstUrl(rawMessage);
+  if (explicitUrl) {
+    return explicitUrl;
+  }
+  const derivedUrl = buildAssistantReportUrl(sheetDocumentId, workbook);
+  if (derivedUrl) {
+    return derivedUrl;
+  }
+  return rawMessage;
+}
+
+function appendApiKeyQuery(url, apiKey) {
+  const value = String(apiKey || '').trim();
+  if (!value) return String(url || '');
+  try {
+    const parsed = new URL(String(url || ''));
+    if (!parsed.searchParams.get('key')) {
+      parsed.searchParams.set('key', value);
+    }
+    return parsed.toString();
+  } catch (_error) {
+    return String(url || '');
+  }
+}
+
+function extractGeminiResponseText(data) {
+  const candidates =
+    data && Array.isArray(data.candidates) ? data.candidates : [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    const parts =
+      candidate &&
+      candidate.content &&
+      Array.isArray(candidate.content.parts)
+        ? candidate.content.parts
+        : [];
+    const text = parts
+      .map((part) => String((part && part.text) || ''))
+      .join('')
+      .trim();
+    if (text) {
+      return text;
+    }
+  }
+  return '';
+}
+
 async function loadAssistantConversationDoc(sheetDocumentId) {
   return (
     (await AssistantConversations.findOneAsync({
@@ -696,6 +785,18 @@ async function buildAssistantManifest(sheetDocumentId, workbook) {
     reports: {
       supported: true,
       note: 'Reports are stored as report tabs with HTML/markdown-like rich content.',
+      syntaxGuidance: [
+        'Use plain mentions like @\'Sheet 1\'!B4 when you want to display a computed value in a report.',
+        'Use Input:@\'Sheet 1\'!B2 when you want an editable report input bound to a sheet cell.',
+        'Use File:@\'Sheet 1\'!C6 when you want a file picker or linked file control in a report.',
+        'When a sheet name contains spaces, always quote it in report references, for example @\'Sheet 1\'!B2.',
+        'Do not use plain @Sheet 1!B2 for editable report fields. That displays a value, not an input.',
+        'If the user asks for a public report link, provide the full published report URL in the format http://localhost:3400/report/{sheetDocumentId}/{reportTabId}.',
+        'Use the workbook id as sheetDocumentId and the target report tab id as reportTabId when constructing a report link.',
+      ],
+      examples: [
+        '# Cafe Financial Summary\n## Assumptions\n- Monthly Revenue: Input:@\'Sheet 1\'!B2\n- Monthly Costs: Input:@\'Sheet 1\'!B3\n## Results\n- Calculated Net Profit: @\'Sheet 1\'!B4',
+      ],
     },
     workbookSummary: summarizeWorkbook(workbook),
     tools: buildAssistantToolsManifest(channelManifest),
@@ -709,6 +810,12 @@ function buildAssistantSystemPrompt(manifest) {
     'Use tools for any workbook mutation. Do not claim changes unless the tool call succeeded.',
     'You receive a manifest describing formulas, channels, schedules, reports, formatting, and tools.',
     'Pay close attention to formulaLanguage in the manifest. It explains AI shortcut syntax, mentions, and examples.',
+    'Pay close attention to reports.syntaxGuidance in the manifest when editing report content.',
+    'For editable report fields, use Input:@\'Sheet Name\'!B2 syntax. Plain @\'Sheet Name\'!B2 only displays a value.',
+    'When a sheet name contains spaces, quote it in report references, for example @\'Sheet 1\'!B2.',
+    'If the user asks to share, publish, or send a public report link, provide the full URL as http://localhost:3400/report/{sheetDocumentId}/{reportTabId} using the workbook id and the chosen report tab id.',
+    'If the user asks for link only, URL only, no other text, or equivalent, the final message must contain only the absolute URL and nothing else.',
+    'After tool execution, preserve the requested output format exactly. Do not add summaries, intros, confirmations, or follow-up questions when the user asked for only a link.',
     'Pay close attention to channelLanguage and channels in the manifest. They describe configured live channels, their labels, and examples.',
     'You also receive the current workbook JSON with every user message.',
     'The user payload also includes workbookContext. Use workbookContext.fileCells first when the user refers to a document, attachment, or file cell like C3.',
@@ -880,6 +987,10 @@ async function callProviderChat(messages) {
   );
   const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
   const requestHeaders = { 'Content-Type': 'application/json' };
+  let requestUrl =
+    provider.type === 'gemini'
+      ? `${requestBaseUrl}/models/${encodeURIComponent(model)}:generateContent`
+      : `${requestBaseUrl}/chat/completions`;
   if (
     (
       provider.type === 'deepseek' ||
@@ -892,18 +1003,36 @@ async function callProviderChat(messages) {
   ) {
     requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
   }
-  const response = await fetch(`${requestBaseUrl}/chat/completions`, {
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestHeaders['X-goog-api-key'] = provider.apiKey;
+    requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+  }
+  const response = await fetch(requestUrl, {
     method: 'POST',
     headers: requestHeaders,
-    body: JSON.stringify({
-      model,
-      messages: Array.isArray(messages)
-        ? messages.map((message) => ({
-            role: String(message.role || 'user'),
-            content: toPlainTextContent(message.content),
-          }))
-        : [],
-    }),
+    body: JSON.stringify(
+      provider.type === 'gemini'
+        ? {
+            contents: Array.isArray(messages)
+              ? messages.map((message) => ({
+                  role:
+                    String(message && message.role || 'user').trim().toLowerCase() === 'assistant'
+                      ? 'model'
+                      : 'user',
+                  parts: [{ text: toPlainTextContent(message && message.content) }],
+                }))
+              : [],
+          }
+        : {
+            model,
+            messages: Array.isArray(messages)
+              ? messages.map((message) => ({
+                  role: String(message.role || 'user'),
+                  content: toPlainTextContent(message.content),
+                }))
+              : [],
+          },
+    ),
   });
   if (!response.ok) {
     const errorText = String(await response.text()).trim();
@@ -914,6 +1043,9 @@ async function callProviderChat(messages) {
     );
   }
   const data = await response.json();
+  if (provider.type === 'gemini') {
+    return String(extractGeminiResponseText(data) || '');
+  }
   const message =
     data && data.choices && data.choices[0] && data.choices[0].message;
   return toPlainTextContent(message && message.content);
@@ -1507,7 +1639,7 @@ async function handleAssistantChat({
       role: 'user',
       content: JSON.stringify({
         message:
-          'Tool results for the previous assistant action. Use these results to continue, summarize, or issue the next tool calls if needed.',
+          'Tool results for the previous assistant action. Return the final user-facing output now unless another tool call is strictly necessary. Preserve the user requested output format exactly. If the user asked for only a link or only a URL, return only that absolute URL and nothing else.',
         workbook,
         workbookContext: buildWorkbookPromptContext(workbook),
         channelContext: buildChannelPromptContext(manifest),
@@ -1518,7 +1650,7 @@ async function handleAssistantChat({
   }
 
   return {
-    message: assistantMessage,
+    message: finalizeAssistantMessage(assistantMessage, sheetId, workbook, message),
     workbook,
     manifest,
     activity,

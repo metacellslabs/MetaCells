@@ -309,6 +309,17 @@ async function applyAttachmentFileToCell(app, ctx, file) {
 
     var base64 = await file.arrayBuffer().then(function (buffer) {
       return arrayBufferToBase64(app, buffer);
+    }).catch(function (error) {
+      var message = String(error && error.message ? error.message : error || '');
+      if (
+        String(error && error.name || '').trim() === 'NotReadableError' ||
+        /requested file could not be read|permission problems/i.test(message)
+      ) {
+        throw new Error(
+          'The selected file could not be read. Re-select the file and try again. If it is in iCloud, Downloads, or another protected folder, copy it to a local folder first.',
+        );
+      }
+      throw error;
     });
     var extracted = await readAttachedFileContent(app, file, base64, ctx);
     setResolvedAttachmentCell(app, {

@@ -7,6 +7,34 @@ export function getLiveAttachFileInput(app) {
   return input || (app && app.attachFileInput) || null;
 }
 
+function cloneSelectedFile(file) {
+  if (!file || typeof file.arrayBuffer !== 'function') {
+    return Promise.resolve(file || null);
+  }
+  return file
+    .arrayBuffer()
+    .then(function (buffer) {
+      try {
+        return new File([buffer], String(file.name || 'Attached file'), {
+          type: String(file.type || ''),
+          lastModified:
+            typeof file.lastModified === 'number' ? file.lastModified : Date.now(),
+        });
+      } catch (_error) {
+        var blob = new Blob([buffer], {
+          type: String(file.type || ''),
+        });
+        blob.name = String(file.name || 'Attached file');
+        blob.lastModified =
+          typeof file.lastModified === 'number' ? file.lastModified : Date.now();
+        return blob;
+      }
+    })
+    .catch(function () {
+      return file;
+    });
+}
+
 export function ensureAttachFileInputBinding(app) {
   var input = getLiveAttachFileInput(app);
   if (!input || input.__metacellsAttachmentBound) return input;
@@ -61,7 +89,9 @@ export function ensureAttachFileInputBinding(app) {
       app.pendingAttachmentPickerState.changeSeen = true;
     }
     if (typeof app.commitPendingAttachmentSelection === 'function') {
-      void app.commitPendingAttachmentSelection(file || null);
+      void cloneSelectedFile(file || null).then(function (safeFile) {
+        return app.commitPendingAttachmentSelection(safeFile || null);
+      });
     }
   });
   return input;

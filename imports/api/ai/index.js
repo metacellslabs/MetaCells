@@ -366,6 +366,20 @@ async function fetchAIProviderJson(url, options = {}) {
   }
 }
 
+function appendApiKeyQuery(url, apiKey) {
+  const value = String(apiKey || '').trim();
+  if (!value) return String(url || '');
+  try {
+    const parsed = new URL(String(url || ''));
+    if (!parsed.searchParams.get('key')) {
+      parsed.searchParams.set('key', value);
+    }
+    return parsed.toString();
+  } catch (_error) {
+    return String(url || '');
+  }
+}
+
 function columnIndexToLabel(index) {
   let n = index;
   let label = '';
@@ -1420,10 +1434,13 @@ async function runAIChatJob(job) {
       provider.type === 'lm_studio'
         ? provider.baseUrl
         : String(provider.baseUrl || '');
-    const requestUrl =
+    let requestUrl =
       provider.type === 'gemini'
         ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
         : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
+    if (provider.type === 'gemini' && provider.apiKey) {
+      requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+    }
     const requestHeaders = { 'Content-Type': 'application/json' };
     if (
       (
@@ -1834,7 +1851,11 @@ registerMethods({
       url: effectiveUrl,
     });
 
-    const response = await fetch(`${effectiveUrl}/models`, {
+    const modelsUrl =
+      normalizedType === 'gemini' && apiKey
+        ? appendApiKeyQuery(`${effectiveUrl}/models`, apiKey)
+        : `${effectiveUrl}/models`;
+    const response = await fetch(modelsUrl, {
       method: 'GET',
       headers,
     });
@@ -1951,10 +1972,13 @@ registerMethods({
       throw new AppError('invalid-model', 'Model is required');
     }
 
-    const testUrl =
+    let testUrl =
       normalizedType === 'gemini'
         ? `${effectiveUrl}/models/${encodeURIComponent(normalizedModel)}:generateContent`
         : `${effectiveUrl}/chat/completions`;
+    if (normalizedType === 'gemini' && apiKey) {
+      testUrl = appendApiKeyQuery(testUrl, apiKey);
+    }
     const body = JSON.stringify(
       normalizedType === 'gemini'
         ? {

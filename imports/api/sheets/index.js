@@ -5043,7 +5043,7 @@ registerMethods({
         forceRefreshAI: false,
         manualTriggerAI: false,
         computeReasonAI: 'save-workbook-auto',
-        changedSignals,
+        changedSignals: changedFormulaSignals,
         explicitTargetCellMap,
         persistWorkbook: async (nextWorkbook) => {
           const latestSheetDocument = await Sheets.findOneAsync(

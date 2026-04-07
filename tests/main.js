@@ -865,6 +865,119 @@ describe('metacells', function () {
       }
     });
 
+    it('imports marketplace virtual formula packages from hub when download URLs are malformed', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const JSZip = (await import('jszip')).default;
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+      await invokeRpc('settings.updateHubPublishSettings', {
+        apiBaseUrl: 'https://hub.example.test',
+        username: '',
+        email: '',
+        password: '',
+        token: HUB_TEST_AUTH_TOKEN,
+      });
+
+      const pkg = {
+        manifest: {
+          format: 'metacells-virtual-formula-package',
+          version: 1,
+          id: 'hub-import-formula-bad-url',
+          packageVersion: 3,
+          title: 'Hub Import Formula Bad URL',
+          exportedAt: new Date().toISOString(),
+          description: 'Import package with malformed hub upload URL',
+          tags: ['hub', 'formula'],
+        },
+        definition: {
+          id: 'hub-import-formula-bad-url',
+          name: 'Hub Import Formula Bad URL',
+          version: 3,
+          description: 'Import package with malformed hub upload URL',
+          inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+          outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+          sourceRoles: [],
+          resourceRoles: [],
+          bundledResources: [],
+          configurableCells: [],
+          capabilities: [],
+          defaults: {},
+          executionGraph: {
+            version: 1,
+            nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+          },
+        },
+        metadata: {},
+      };
+
+      const zip = new JSZip();
+      zip.file(
+        'manifest.json',
+        JSON.stringify(
+          {
+            format: 'metacells-hub-package',
+            kind: 'virtual-formula',
+            version: 1,
+            title: 'Hub Import Formula Bad URL',
+          },
+          null,
+          2,
+        ),
+      );
+      zip.file('virtual-formula.package.json', JSON.stringify(pkg, null, 2));
+      const zipBuffer = await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+      });
+
+      const originalFetch = global.fetch;
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        if (
+          target === 'https://hub.example.test/api/solutions/solution-import-origin/download' &&
+          String(options.method || 'GET').toUpperCase() === 'POST'
+        ) {
+          return {
+            ok: true,
+            async json() {
+              return {
+                url: 'https://hub.example.test/api/api/uploads/hub-import-formula-origin.zip',
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/uploads/hub-import-formula-origin.zip') {
+          return {
+            ok: true,
+            async arrayBuffer() {
+              return zipBuffer;
+            },
+          };
+        }
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        const previewOnly = await invokeRpc('hub.importMarketplaceVirtualFormula', {
+          solution: {
+            id: 'solution-import-origin',
+            slug: 'hub-import-formula-bad-url',
+            title: 'Hub Import Formula Bad URL',
+          },
+        });
+        assert.strictEqual(
+          previewOnly.package.definition.id,
+          'hub-import-formula-bad-url',
+        );
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
     it('exports runtime NEWFORMULA definitions as portable packages', async function () {
       const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Export');
       await invokeRpc('sheets.saveWorkbook', sheetId, {

@@ -7358,8 +7358,13 @@ body.route-sheet .formula-bar {
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.86);
   box-shadow: 0 10px 24px rgba(39, 48, 73, 0.08);
-  font-size: 13px;
-  text-transform: uppercase;
+  color: #233347;
+}
+
+.marketplace-card-illustration-badge svg {
+  width: 24px;
+  height: 24px;
+  display: block;
 }
 
 .marketplace-card-copy {
@@ -7391,14 +7396,6 @@ body.route-sheet .formula-bar {
   color: #547263;
   font-size: 12px;
   font-weight: 700;
-}
-
-.marketplace-card-value {
-  color: #2d5dd7;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .marketplace-card-category {

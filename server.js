@@ -92,6 +92,46 @@ function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
+function buildAppAbsoluteUrl(routePath) {
+  const normalizedPath = String(routePath || '').trim();
+  if (!normalizedPath) return MOBILE_BACKEND_BASE_URL;
+  return `${MOBILE_BACKEND_BASE_URL}${normalizedPath.startsWith('/') ? '' : '/'}${normalizedPath}`;
+}
+
+function isReportTab(tab) {
+  return !!tab && (tab.type === 'report' || normalizeMobileText(tab.id) === 'report');
+}
+
+function buildWorkbookLinks(sheetDocumentId, workbook) {
+  const workbookId = normalizeMobileText(sheetDocumentId);
+  const normalizedWorkbook = asPlainObject(workbook);
+  const tabs = Array.isArray(normalizedWorkbook.tabs) ? normalizedWorkbook.tabs : [];
+  const activeTabId = normalizeMobileText(normalizedWorkbook.activeTabId);
+  const activeReportTab =
+    tabs.find((tab) => isReportTab(tab) && normalizeMobileText(tab.id) === activeTabId) || null;
+  const fallbackReportTab = tabs.find((tab) => isReportTab(tab)) || null;
+  const reportTabId = normalizeMobileText(
+    (activeReportTab && activeReportTab.id) || (fallbackReportTab && fallbackReportTab.id),
+  );
+  return {
+    workbookUrl: workbookId
+      ? buildAppAbsoluteUrl(`/metacell/${encodeURIComponent(workbookId)}`)
+      : '',
+    reportUrl:
+      workbookId && reportTabId
+        ? buildAppAbsoluteUrl(
+            `/report/${encodeURIComponent(workbookId)}/${encodeURIComponent(reportTabId)}`,
+          )
+        : '',
+  };
+}
+
+function buildAssistantWorkbookName(prompt) {
+  const text = normalizeMobileText(prompt).replace(/\s+/g, ' ');
+  if (!text) return 'AI Workbook';
+  return text.length > 80 ? `${text.slice(0, 77).trimEnd()}...` : text;
+}
+
 function sortCellEntries(entries) {
   return entries.sort((left, right) => {
     const leftKey = String(left[0] || '');
@@ -1389,6 +1429,70 @@ app.post('/api/automations/installed/run', async (req, res) => {
         err && err.details && typeof err.details === 'object'
           ? err.details
           : undefined,
+    });
+  }
+});
+
+app.post('/api/assistant/create-workbook', async (req, res) => {
+  try {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const prompt = normalizeMobileText(
+      payload.prompt || payload.text || payload.message,
+    );
+    if (!prompt) {
+      return res.status(400).json({
+        error: 'Prompt is required',
+        statusCode: 400,
+      });
+    }
+
+    const workbookName =
+      normalizeMobileText(payload.name) || buildAssistantWorkbookName(prompt);
+    const sheetDocumentId = await invokeMethod('sheets.create', workbookName);
+    const assistantResult = await invokeMethod('assistant.chat', {
+      sheetDocumentId: String(sheetDocumentId || ''),
+      message: prompt,
+    });
+    const sheetDocument = await invokeMethod(
+      'sheets.one',
+      String(sheetDocumentId || ''),
+    );
+    const workbook =
+      sheetDocument &&
+      sheetDocument.workbook &&
+      typeof sheetDocument.workbook === 'object'
+        ? sheetDocument.workbook
+        : assistantResult &&
+            assistantResult.workbook &&
+            typeof assistantResult.workbook === 'object'
+          ? assistantResult.workbook
+          : {};
+    const links = buildWorkbookLinks(sheetDocumentId, workbook);
+
+    res.json({
+      ok: true,
+      sheetDocumentId: String(sheetDocumentId || ''),
+      workbookUrl: links.workbookUrl,
+      reportUrl: links.reportUrl,
+      hasReport: !!String(links.reportUrl || ''),
+      assistantMessage:
+        assistantResult && assistantResult.message != null
+          ? String(assistantResult.message)
+          : '',
+    });
+  } catch (err) {
+    const statusCode = err.statusCode || (err.error ? 400 : 500);
+    res.status(statusCode).json({
+      error:
+        err && (err.reason || err.message)
+          ? err.reason || err.message
+          : 'Failed to create assistant workbook',
+      errorType: err && err.error ? err.error : undefined,
+      details:
+        err && err.details && typeof err.details === 'object'
+          ? err.details
+          : undefined,
+      statusCode,
     });
   }
 });

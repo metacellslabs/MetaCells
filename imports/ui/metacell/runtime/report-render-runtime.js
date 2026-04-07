@@ -28,8 +28,8 @@ export function renderReportLiveValues(app, forceRender) {
   if (app.reportMode !== 'view' && !forceRender) return;
   var root = document.createElement('div');
   root.innerHTML = app.reportEditor.innerHTML || '';
-  app.replaceMentionNodes(root);
   app.renderReportMarkdownNodes(root);
+  app.replaceMentionNodes(root);
   var html = root.innerHTML.trim();
   var isEmpty = isReportLiveContentEmpty(root);
   var nextHtml = html
