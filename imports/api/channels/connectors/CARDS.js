@@ -60,10 +60,17 @@ export default defineChannelConnector({
       defaultValue: 'http://localhost:3400',
     },
     {
-      key: 'kycUrlTemplate',
-      label: 'KYC URL template',
+      key: 'sumsubSdkUrl',
+      label: 'Sumsub SDK script URL',
       type: 'text',
-      placeholder: 'https://provider.example/kyc?token={token}',
+      placeholder: 'https://static.sumsub.com/idensic/static/sns-websdk-builder.js',
+      defaultValue: 'https://static.sumsub.com/idensic/static/sns-websdk-builder.js',
+    },
+    {
+      key: 'webhookSecret',
+      label: 'Webhook secret',
+      type: 'password',
+      placeholder: 'optional-shared-secret',
       defaultValue: '',
     },
     {
@@ -96,8 +103,10 @@ export default defineChannelConnector({
   help: [
     'Configure Leadtone API base URL, API key, and API secret before using the CARDS channel.',
     '`=CARD("John Doe")` starts or resumes KYC/card issuance for a matching Leadtone user and eventually stores card data in the formula cell.',
-    'The formula returns a MetaCells KYC handoff link. If your provider gave you a hosted KYC URL template, configure `kycUrlTemplate` with `{token}`.',
-    'When a cell is bound to the `cards` channel in incoming mode, new card transactions are fed into the workbook through channel events.',
-    'If Leadtone users do not expose OTP phone fields through `/users`, configure default OTP phone values on the channel.',
+    'The formula returns a MetaCells KYC handoff link that launches the embedded Sumsub WebSDK using the token returned by `/api/v1/compliance/kyc/start`.',
+    'Configure `sumsubSdkUrl` only if you need to override the default Sumsub WebSDK script URL.',
+    'When a cell is bound to the `cards` channel in incoming mode, new card transactions are fed into the workbook through channel events. Polling remains enabled, and `/cards/webhook` can refresh transactions immediately after balance webhooks.',
+    'OTP phone values are not expected from `GET /api/v1/users`. Provide the phone number your product binds to the card, either per issuance or through the channel defaults.',
+    'Repeated `POST /api/v1/cards` calls are treated as separate card creations by the provider. MetaCells avoids duplicates only after a card ID has already been stored for the issuance record.',
   ],
 });

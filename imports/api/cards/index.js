@@ -6,6 +6,10 @@ import {
   ensureDefaultSettings,
 } from '../settings/index.js';
 import { normalizeChannelLabel } from '../channels/mentioning.js';
+import {
+  buildChannelEventPreview,
+  insertChannelEvent,
+} from '../channels/events.js';
 
 export const CardIssuances = defineModel('card_issuances');
 
@@ -42,7 +46,10 @@ function normalizeSettings(settings) {
     publicBaseUrl:
       normalizeText(source.publicBaseUrl).replace(/\/+$/, '') ||
       DEFAULT_PUBLIC_BASE_URL,
-    kycUrlTemplate: normalizeText(source.kycUrlTemplate),
+    sumsubSdkUrl:
+      normalizeText(source.sumsubSdkUrl) ||
+      'https://static.sumsub.com/idensic/static/sns-websdk-builder.js',
+    webhookSecret: normalizeText(source.webhookSecret),
     defaultUserId: Number(source.defaultUserId) || 0,
     defaultOtpPhoneNumberDialCode: normalizeDigits(
       source.defaultOtpPhoneNumberDialCode,
@@ -237,11 +244,116 @@ function buildKycHandoffUrl(settings, issuanceId) {
   return `${settings.publicBaseUrl}/cards/kyc/${encodeURIComponent(issuanceId)}`;
 }
 
-function buildProviderKycUrl(settings, token) {
-  const template = normalizeText(settings.kycUrlTemplate);
-  const normalizedToken = normalizeText(token);
-  if (!template || !normalizedToken) return '';
-  return template.replace(/\{token\}/g, encodeURIComponent(normalizedToken));
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildJsonScriptValue(value) {
+  return JSON.stringify(value == null ? '' : value).replace(/</g, '\\u003c');
+}
+
+function extractNestedValue(source, path) {
+  const keys = Array.isArray(path) ? path : [];
+  let current = source;
+  for (let index = 0; index < keys.length; index += 1) {
+    if (!current || typeof current !== 'object') return '';
+    current = current[keys[index]];
+  }
+  return current;
+}
+
+function extractWebhookSecret(req) {
+  const headers = req && req.headers ? req.headers : {};
+  return firstNonEmpty(
+    headers['x-webhook-secret'],
+    headers['x-cards-webhook-secret'],
+    headers['x-signature-secret'],
+    String(headers.authorization || '').replace(/^Bearer\s+/i, ''),
+  );
+}
+
+function normalizeWebhookPayload(body) {
+  return asPlainObject(body);
+}
+
+function extractWebhookEventName(payload) {
+  return firstNonEmpty(
+    payload.event,
+    payload.eventType,
+    payload.type,
+    payload.name,
+    extractNestedValue(payload, ['data', 'event']),
+    extractNestedValue(payload, ['data', 'type']),
+    'card.balance.changed',
+  );
+}
+
+function extractWebhookCardId(payload) {
+  return firstNonEmpty(
+    payload.cardId,
+    payload.card_id,
+    extractNestedValue(payload, ['data', 'cardId']),
+    extractNestedValue(payload, ['data', 'card_id']),
+    extractNestedValue(payload, ['payload', 'cardId']),
+    extractNestedValue(payload, ['payload', 'card_id']),
+  );
+}
+
+function extractWebhookUserId(payload) {
+  const raw = firstNonEmpty(
+    payload.userId,
+    payload.user_id,
+    extractNestedValue(payload, ['data', 'userId']),
+    extractNestedValue(payload, ['data', 'user_id']),
+    extractNestedValue(payload, ['payload', 'userId']),
+    extractNestedValue(payload, ['payload', 'user_id']),
+  );
+  return Number(raw) || 0;
+}
+
+async function findConfiguredCardsChannelById(channelId = '') {
+  const channels = await loadCardsChannels();
+  return (
+    channels.find((channel) => normalizeText(channel && channel.id) === normalizeText(channelId)) ||
+    null
+  );
+}
+
+async function updateCardsChannelRuntimeState(channel, eventDoc) {
+  const channelId = normalizeText(channel && channel.id);
+  if (!channelId || !eventDoc) return;
+  const uid = Number(eventDoc.uid) || Date.now();
+  await AppSettings.updateAsync(
+    { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': channelId },
+    {
+      $set: {
+        'communicationChannels.$.status': 'connected',
+        'communicationChannels.$.watchError': '',
+        'communicationChannels.$.lastEventId': normalizeText(eventDoc && eventDoc._id),
+        'communicationChannels.$.lastEventPreview': buildChannelEventPreview(eventDoc),
+        'communicationChannels.$.lastEventAt': new Date(),
+        'communicationChannels.$.lastSeenUid': uid,
+        'communicationChannels.$.lastPolledAt': new Date(),
+        updatedAt: new Date(),
+      },
+    },
+  );
+}
+
+async function storeCardsChannelEvent(channel, payload) {
+  const savedEvent = await insertChannelEvent({
+    ...(payload && typeof payload === 'object' ? payload : {}),
+    channelId: normalizeText(channel && channel.id),
+    label: normalizeText(channel && channel.label) || 'cards',
+    connectorId: CARDS_CONNECTOR_ID,
+  });
+  await updateCardsChannelRuntimeState(channel, savedEvent);
+  return savedEvent;
 }
 
 function buildCardSummaryValue(record) {
@@ -271,7 +383,6 @@ function buildCardDisplayValue(record) {
 function buildPendingKycDisplayValue(record) {
   return firstNonEmpty(
     normalizeText(record.kycUrl),
-    normalizeText(record.providerKycUrl),
     'Complete KYC',
   );
 }
@@ -458,7 +569,6 @@ export async function resolveCardsFormulaInvocation(input) {
       kycSubStatus: '',
       kycToken: '',
       kycUrl: '',
-      providerKycUrl: '',
       issueError: '',
       lastTransactionCreatedAt: '',
       seenTransactionIds: [],
@@ -517,14 +627,12 @@ export async function resolveCardsFormulaInvocation(input) {
       );
     }
 
-    const providerKycUrl = buildProviderKycUrl(settings, kycToken);
     const kycUrl = buildKycHandoffUrl(settings, record._id);
     record = await persistIssuanceRecord(record, {
       kycStatus,
       kycSubStatus,
       kycToken,
       kycUrl,
-      providerKycUrl,
       issueError: '',
     });
 
@@ -741,7 +849,7 @@ export async function getCardsKycStatusPayload(issuanceId) {
     kycStatus: normalizeText(record.kycStatus),
     kycSubStatus: normalizeText(record.kycSubStatus),
     kycUrl: normalizeText(record.kycUrl),
-    providerKycUrl: normalizeText(record.providerKycUrl),
+    kycToken: normalizeText(record.kycToken),
     cardId: normalizeText(record.cardId),
     cardStatus: normalizeText(record.cardStatus),
     displayValue: normalizeText(record.cardId)
@@ -754,9 +862,154 @@ export async function getCardsKycStatusPayload(issuanceId) {
   };
 }
 
+async function refreshCardsKycToken(issuanceId) {
+  const issuance = await CardIssuances.findOneAsync({ _id: normalizeText(issuanceId) });
+  if (!issuance) return null;
+  const channel = await findConfiguredCardsChannelById(issuance.channelId);
+  const settings = normalizeSettings((channel && channel.settings) || {});
+  let record = issuance;
+  const currentStatus = normalizeText(record.kycStatus);
+  if (currentStatus !== 'PASSED') {
+    const started = await startKyc(settings, record.userId);
+    record = await persistIssuanceRecord(record, {
+      kycStatus: normalizeText(started && started.status) || currentStatus || 'IN_PROGRESS',
+      kycSubStatus: normalizeText(started && started.subStatus),
+      kycToken: firstNonEmpty(
+        started && started.providerMeta && started.providerMeta.token,
+        record.kycToken,
+      ),
+      issueError: '',
+    });
+  }
+  return {
+    issuanceId: normalizeText(record._id),
+    kycStatus: normalizeText(record.kycStatus),
+    kycSubStatus: normalizeText(record.kycSubStatus),
+    kycToken: normalizeText(record.kycToken),
+  };
+}
+
+async function locateWebhookIssuance(payload) {
+  const cardId = extractWebhookCardId(payload);
+  const userId = extractWebhookUserId(payload);
+  if (cardId) {
+    const byCardId = await CardIssuances.findOneAsync({ cardId: normalizeText(cardId) });
+    if (byCardId) return byCardId;
+  }
+  if (userId) {
+    return CardIssuances.findOneAsync(
+      { userId: Number(userId) || 0 },
+      { sort: { updatedAt: -1, _id: -1 } },
+    );
+  }
+  return null;
+}
+
+async function syncIssuanceEventsToChannel(record, settings) {
+  const source = asPlainObject(record);
+  const channel = await findConfiguredCardsChannelById(source.channelId);
+  if (!channel) {
+    return { record: source, inserted: 0, eventIds: [] };
+  }
+  const result = await syncSingleIssuanceRecord(source, settings);
+  const fresh = Array.isArray(result && result.events) ? result.events : [];
+  const eventIds = [];
+  for (let index = 0; index < fresh.length; index += 1) {
+    const saved = await storeCardsChannelEvent(channel, fresh[index]);
+    eventIds.push(normalizeText(saved && saved._id));
+  }
+  return {
+    record: result && result.record ? result.record : source,
+    inserted: fresh.length,
+    eventIds,
+  };
+}
+
+async function processCardsWebhook(body) {
+  const payload = normalizeWebhookPayload(body);
+  const issuance = await locateWebhookIssuance(payload);
+  if (!issuance) {
+    return {
+      ok: true,
+      matched: false,
+      event: extractWebhookEventName(payload),
+      insertedEvents: 0,
+    };
+  }
+  const channel = await findConfiguredCardsChannelById(issuance.channelId);
+  const settings = normalizeSettings((channel && channel.settings) || {});
+  const synced = await syncIssuanceEventsToChannel(issuance, settings);
+
+  const summaryEvent = {
+    uid: Date.now(),
+    event: 'card.balance.webhook',
+    messageId: `card.balance.webhook:${normalizeText(issuance._id)}:${Date.now()}`,
+    subject: `Balance webhook: ${normalizeText(issuance.cardName) || 'Card'}`,
+    text: `${extractWebhookEventName(payload)} received`,
+    date: new Date().toISOString(),
+    data: {
+      issuanceId: normalizeText(issuance._id),
+      cardId: normalizeText((synced.record && synced.record.cardId) || issuance.cardId),
+      userId: Number((synced.record && synced.record.userId) || issuance.userId) || 0,
+      webhookEvent: extractWebhookEventName(payload),
+      payload,
+    },
+  };
+
+  let summaryEventId = '';
+  if (channel) {
+    const saved = await storeCardsChannelEvent(channel, summaryEvent);
+    summaryEventId = normalizeText(saved && saved._id);
+  }
+
+  return {
+    ok: true,
+    matched: true,
+    issuanceId: normalizeText(issuance._id),
+    cardId: normalizeText((synced.record && synced.record.cardId) || issuance.cardId),
+    event: extractWebhookEventName(payload),
+    insertedEvents: Number(synced.inserted) || 0,
+    eventIds: synced.eventIds,
+    summaryEventId,
+  };
+}
+
 export function createCardsKycMiddleware() {
   return async (req, res, next) => {
     const url = normalizeText(req.url);
+    if (/^\/cards\/webhook(?:\?.*)?$/i.test(url) && String(req.method || 'GET').toUpperCase() === 'POST') {
+      try {
+        const payload = normalizeWebhookPayload(req.body);
+        const issuance = await locateWebhookIssuance(payload);
+        if (issuance) {
+          const channel = await findConfiguredCardsChannelById(issuance.channelId);
+          const settings = normalizeSettings((channel && channel.settings) || {});
+          const expectedSecret = normalizeText(settings.webhookSecret);
+          const providedSecret = extractWebhookSecret(req);
+          if (expectedSecret && expectedSecret !== providedSecret) {
+            res.statusCode = 401;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'Invalid CARDS webhook secret' }));
+            return;
+          }
+        }
+        const result = await processCardsWebhook(payload);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify(result));
+        return;
+      } catch (error) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            error: firstNonEmpty(error && error.message, error, 'Failed to process CARDS webhook'),
+          }),
+        );
+        return;
+      }
+    }
+
     const statusMatch = url.match(/^\/cards\/kyc\/([^/?#]+)\/status(?:\?.*)?$/);
     if (statusMatch) {
       try {
@@ -783,6 +1036,32 @@ export function createCardsKycMiddleware() {
       }
     }
 
+    const tokenMatch = url.match(/^\/cards\/kyc\/([^/?#]+)\/token(?:\?.*)?$/);
+    if (tokenMatch) {
+      try {
+        const payload = await refreshCardsKycToken(decodeURIComponent(tokenMatch[1]));
+        if (!payload) {
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ error: 'KYC session not found' }));
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify(payload));
+        return;
+      } catch (error) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            error: firstNonEmpty(error && error.message, error, 'Failed to refresh KYC token'),
+          }),
+        );
+        return;
+      }
+    }
+
     const match = url.match(/^\/cards\/kyc\/([^/?#]+)(?:\?.*)?$/);
     if (!match) {
       next();
@@ -797,6 +1076,11 @@ export function createCardsKycMiddleware() {
         res.end('KYC session not found');
         return;
       }
+      const issuance = await CardIssuances.findOneAsync({ _id: normalizeText(payload.issuanceId) });
+      const channel = issuance
+        ? await findConfiguredCardsChannelById(issuance.channelId)
+        : null;
+      const settings = normalizeSettings((channel && channel.settings) || {});
 
       const html = `<!doctype html>
 <html lang="en">
@@ -804,41 +1088,89 @@ export function createCardsKycMiddleware() {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Card KYC</title>
+    <script src="${escapeHtml(settings.sumsubSdkUrl)}"></script>
     <style>
-      body { font-family: ui-sans-serif, system-ui, sans-serif; background:#f4f1ea; color:#1f1f1f; margin:0; }
+      :root { color-scheme: light; }
+      body { font-family: ui-sans-serif, system-ui, sans-serif; background:linear-gradient(180deg,#f4f1ea 0%,#ebe2d3 100%); color:#1f1f1f; margin:0; }
       main { max-width:720px; margin:40px auto; background:white; border:1px solid #ddd2bf; border-radius:18px; padding:24px; box-shadow:0 12px 36px rgba(0,0,0,0.08); }
       h1 { margin:0 0 8px; font-size:28px; }
       p { line-height:1.5; }
       .meta { padding:12px 14px; background:#faf6ee; border-radius:12px; margin:16px 0; }
       .actions { display:flex; gap:12px; flex-wrap:wrap; margin-top:16px; }
       a.button, button { border:0; border-radius:999px; padding:12px 18px; background:#1d6b57; color:white; text-decoration:none; font-weight:600; cursor:pointer; }
+      button.secondary { background:#d7c5a6; color:#1f1f1f; }
+      #sumsub-websdk-container { min-height:560px; margin-top:20px; border:1px solid #ddd2bf; border-radius:16px; overflow:hidden; background:#fff; }
+      #sdkNotice { margin-top:16px; padding:12px 14px; border-radius:12px; background:#faf6ee; }
       code { display:block; white-space:pre-wrap; word-break:break-word; background:#111; color:#f1f1f1; padding:12px; border-radius:10px; }
     </style>
   </head>
   <body>
     <main>
-      <h1>${payload.cardName || 'Card KYC'}</h1>
-      <p id="summary">${payload.displayValue || ''}</p>
+      <h1>${escapeHtml(payload.cardName || 'Card KYC')}</h1>
+      <p id="summary">${escapeHtml(payload.displayValue || '')}</p>
       <div class="meta">
-        <div><strong>KYC status:</strong> <span id="kycStatus">${payload.kycStatus || 'UNKNOWN'}</span></div>
-        <div><strong>Card status:</strong> <span id="cardStatus">${payload.cardStatus || '-'}</span></div>
-        <div><strong>Card ID:</strong> <span id="cardId">${payload.cardId || '-'}</span></div>
+        <div><strong>KYC status:</strong> <span id="kycStatus">${escapeHtml(payload.kycStatus || 'UNKNOWN')}</span></div>
+        <div><strong>Card status:</strong> <span id="cardStatus">${escapeHtml(payload.cardStatus || '-')}</span></div>
+        <div><strong>Card ID:</strong> <span id="cardId">${escapeHtml(payload.cardId || '-')}</span></div>
       </div>
       <div class="actions">
-        ${
-          payload.providerKycUrl
-            ? `<a class="button" href="${payload.providerKycUrl}" target="_blank" rel="noreferrer">Open KYC Provider</a>`
-            : ''
-        }
         <button id="refreshButton" type="button">Refresh status</button>
+        <button id="restartButton" class="secondary" type="button">Reload widget</button>
       </div>
-      <p>${payload.providerKycUrl ? 'Use the provider link above to complete verification.' : 'Leadtone did not document a hosted KYC URL in the PDF spec. Configure `kycUrlTemplate` on the CARDS channel if your account manager provided a provider URL template using `{token}`.'}</p>
-      <p id="errorText" style="color:#a33;">${payload.issueError || ''}</p>
-      <code id="value">${payload.value || ''}</code>
+      <p id="sdkNotice">This page launches the embedded Sumsub WebSDK using the token returned by the provider KYC start endpoint. When KYC reaches <code>PASSED</code>, MetaCells can create the card immediately.</p>
+      <p id="errorText" style="color:#a33;">${escapeHtml(payload.issueError || '')}</p>
+      <div id="sumsub-websdk-container"></div>
+      <code id="value">${escapeHtml(payload.value || '')}</code>
     </main>
     <script>
+      let currentToken = ${buildJsonScriptValue(payload.kycToken)};
+      const statusUrl = window.location.pathname + '/status';
+      const tokenUrl = window.location.pathname + '/token';
+      let sdkInstance = null;
+
+      const loadToken = async () => {
+        const response = await fetch(tokenUrl, { method: 'GET' });
+        const nextPayload = await response.json();
+        if (!response.ok) {
+          throw new Error(nextPayload.error || 'Failed to refresh KYC token');
+        }
+        currentToken = nextPayload.kycToken || currentToken || '';
+        return currentToken;
+      };
+
+      const mountWebSdk = async (accessToken) => {
+        const container = document.getElementById('sumsub-websdk-container');
+        container.innerHTML = '';
+        if (!accessToken) {
+          container.innerHTML = '<p style="padding:16px;">KYC token is not available yet. Refresh the page after a new token is issued.</p>';
+          return;
+        }
+        if (!window.snsWebSdk || typeof window.snsWebSdk.init !== 'function') {
+          container.innerHTML = '<p style="padding:16px;">Sumsub WebSDK failed to load. Check the Sumsub SDK script URL in the CARDS channel settings.</p>';
+          return;
+        }
+        sdkInstance = window.snsWebSdk
+          .init(accessToken, async () => loadToken())
+          .withConf({
+            lang: 'en',
+          })
+          .on('idCheck.onApplicantStatusChanged', () => {
+            refresh();
+          })
+          .on('idCheck.onStepCompleted', () => {
+            refresh();
+          })
+          .onMessage((type) => {
+            if (String(type || '').toLowerCase().includes('error')) {
+              refresh();
+            }
+          })
+          .build();
+        sdkInstance.launch('#sumsub-websdk-container');
+      };
+
       const refresh = async () => {
-        const response = await fetch(window.location.pathname + '/status');
+        const response = await fetch(statusUrl);
         const payload = await response.json();
         document.getElementById('summary').textContent = payload.displayValue || '';
         document.getElementById('kycStatus').textContent = payload.kycStatus || 'UNKNOWN';
@@ -846,8 +1178,19 @@ export function createCardsKycMiddleware() {
         document.getElementById('cardId').textContent = payload.cardId || '-';
         document.getElementById('value').textContent = payload.value || '';
         document.getElementById('errorText').textContent = payload.issueError || '';
+        if (payload.kycStatus === 'PASSED') {
+          document.getElementById('sdkNotice').textContent = 'KYC is passed. The card can be created immediately and the status above will update once the provider returns the card details.';
+        }
       };
       document.getElementById('refreshButton').addEventListener('click', refresh);
+      document.getElementById('restartButton').addEventListener('click', async () => {
+        const nextToken = await loadToken();
+        await mountWebSdk(nextToken || currentToken);
+        await refresh();
+      });
+      mountWebSdk(currentToken).catch((error) => {
+        document.getElementById('errorText').textContent = error && error.message ? error.message : String(error);
+      });
       setInterval(refresh, 10000);
     </script>
   </body>
