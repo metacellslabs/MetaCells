@@ -43,6 +43,7 @@ import { validateDiscoveredChannelConnectorsOnServer } from './imports/startup/s
 // --- Import route handlers ---
 import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
+import { createCardsKycMiddleware } from './imports/api/cards/index.js';
 
 // --- Import init functions ---
 import { initSettings, getJobSettingsSync } from './imports/api/settings/index.js';
@@ -1533,6 +1534,7 @@ app.get('/api/mobile/automations/runs/:runId', async (req, res) => {
 // --- Static asset routes ---
 app.use(createArtifactMiddleware());
 app.use(createChannelEventAttachmentMiddleware());
+app.use(createCardsKycMiddleware());
 
 // --- Serve frontend (Vite dev middleware or production static files) ---
 async function setupFrontend() {

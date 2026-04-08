@@ -1,4 +1,5 @@
 import claudeCodeHandler from './claude-code.js';
+import cardsHandler from './cards.js';
 import deepseekHandler from './deepseek.js';
 import imapHandler from './imap.js';
 import telegramHandler from './telegram.js';
@@ -15,6 +16,7 @@ import sharePointHandler from './sharepoint.js';
 
 const CHANNEL_HANDLERS = [
   claudeCodeHandler,
+  cardsHandler,
   deepseekHandler,
   imapHandler,
   telegramHandler,
