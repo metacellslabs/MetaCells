@@ -14,6 +14,8 @@ import {
 export const CardIssuances = defineModel('card_issuances');
 
 const CARDS_CONNECTOR_ID = 'cards';
+const DEFAULT_CARDS_API_BASE_URL =
+  'https://partner-api.staging.portal.leadtonegroup.com/v1';
 const DEFAULT_PUBLIC_BASE_URL = 'http://localhost:3400';
 
 function asPlainObject(value) {
@@ -40,7 +42,8 @@ function normalizeSettings(settings) {
   const source = asPlainObject(settings);
   return {
     apiBaseUrl:
-      normalizeText(source.apiBaseUrl).replace(/\/+$/, '') || 'http://localhost:3004',
+      normalizeText(source.apiBaseUrl).replace(/\/+$/, '') ||
+      DEFAULT_CARDS_API_BASE_URL,
     apiKey: normalizeText(source.apiKey),
     apiSecret: normalizeText(source.apiSecret),
     publicBaseUrl:
@@ -60,6 +63,21 @@ function normalizeSettings(settings) {
   };
 }
 
+function normalizeApiPathForBase(apiBaseUrl, apiPath) {
+  const normalizedBaseUrl = normalizeText(apiBaseUrl).replace(/\/+$/, '');
+  const normalizedPath = `/${normalizeText(apiPath).replace(/^\/+/, '')}`;
+  if (!normalizedBaseUrl) return normalizedPath;
+  try {
+    const basePathname = new URL(normalizedBaseUrl).pathname.replace(/\/+$/, '');
+    if (/\/v\d+$/i.test(basePathname) && /^\/api\/v\d+\b/i.test(normalizedPath)) {
+      return normalizedPath.replace(/^\/api(?=\/v\d+\b)/i, '');
+    }
+  } catch (_error) {
+    return normalizedPath;
+  }
+  return normalizedPath;
+}
+
 function buildSignedHeaders(settings, method, apiPath) {
   const timestamp = String(Math.floor(Date.now() / 1000));
   const payload = `${timestamp}${String(method || 'GET').toUpperCase()}${apiPath}`;
@@ -75,7 +93,16 @@ function buildSignedHeaders(settings, method, apiPath) {
 }
 
 function buildUrl(apiBaseUrl, apiPath, query = {}) {
-  const url = new URL(`${apiBaseUrl}${apiPath}`);
+  const url = new URL(apiBaseUrl);
+  const basePath = normalizeText(url.pathname).replace(/\/+$/, '');
+  const normalizedPath = `/${normalizeText(apiPath).replace(/^\/+/, '')}`;
+  if (basePath && normalizedPath === basePath) {
+    url.pathname = basePath;
+  } else if (basePath && normalizedPath.startsWith(`${basePath}/`)) {
+    url.pathname = normalizedPath;
+  } else {
+    url.pathname = `${basePath}${normalizedPath}`;
+  }
   Object.keys(query || {}).forEach((key) => {
     const value = query[key];
     if (value == null || value === '') return;
@@ -89,11 +116,12 @@ async function callCardsApi(settingsInput, method, apiPath, { query, body } = {}
   if (!settings.apiBaseUrl) throw new Error('CARDS API base URL is required');
   if (!settings.apiKey) throw new Error('CARDS API key is required');
   if (!settings.apiSecret) throw new Error('CARDS API secret is required');
+  const effectiveApiPath = normalizeApiPathForBase(settings.apiBaseUrl, apiPath);
 
-  const response = await fetch(buildUrl(settings.apiBaseUrl, apiPath, query), {
+  const response = await fetch(buildUrl(settings.apiBaseUrl, effectiveApiPath, query), {
     method: String(method || 'GET').toUpperCase(),
     headers: {
-      ...buildSignedHeaders(settings, method, apiPath),
+      ...buildSignedHeaders(settings, method, effectiveApiPath),
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
