@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
-import { Link, useNavigate } from '../router.jsx';
+import { Link } from '../router.jsx';
 
 const MARKETPLACE_TYPES = [
   { id: 'all', label: 'All' },
@@ -236,7 +236,6 @@ function sortMarketplaceItems(items, sortMode) {
 }
 
 export function MarketplacePage() {
-  const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [installedFormulaNames, setInstalledFormulaNames] = useState([]);
   const [installedFormulaResult, setInstalledFormulaResult] = useState(null);
@@ -484,27 +483,16 @@ export function MarketplacePage() {
       <section className="home-card marketplace-shell">
         <div className="home-section-head">
           <div className="marketplace-headline">
-            <div className="marketplace-kicker">AI-first Marketplace</div>
+            <div className="marketplace-headline-top">
+              <Link className="home-secondary-link marketplace-back-link" to="/">
+                ← Back
+              </Link>
+              <div className="marketplace-kicker">Workflows hub</div>
+            </div>
             <h2>Install intelligent formulas without leaving the app.</h2>
             <p className="marketplace-lede">
               Browse faster, compare at a glance, and install the right workflow in a few clicks.
             </p>
-          </div>
-          <div className="home-actions">
-            <Link className="home-secondary-link" to="/">
-              ← Back
-            </Link>
-            <span className="home-meta">
-              {isLoading
-                ? 'Loading workflows hub...'
-                : `${items.length} ${
-                    selectedType === 'all'
-                      ? 'items'
-                      : selectedType === 'formulas'
-                        ? 'formula'
-                        : 'workbook'
-                  }${items.length === 1 ? '' : 's'}`}
-            </span>
           </div>
         </div>
 

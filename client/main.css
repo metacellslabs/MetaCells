@@ -7089,12 +7089,20 @@ body.route-sheet .formula-bar {
   letter-spacing: -0.04em;
 }
 
+.marketplace-headline-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
 .marketplace-kicker {
   display: inline-flex;
   align-items: center;
   min-height: 30px;
   padding: 0 12px;
-  margin-bottom: 16px;
+  margin-bottom: 0;
   border-radius: 999px;
   background: rgba(16, 24, 40, 0.92);
   color: #f8fafc;
@@ -7102,6 +7110,10 @@ body.route-sheet .formula-bar {
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.marketplace-back-link {
+  flex: 0 0 auto;
 }
 
 .marketplace-lede {
