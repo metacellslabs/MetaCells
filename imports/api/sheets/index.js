@@ -24,6 +24,7 @@ import {
   stripWorkbookAttachmentInlineData,
 } from '../artifacts/index.js';
 import { decodeStorageMap } from './storage-codec.js';
+import { getAIResultMode, isExplicitAsyncAIFormula } from '../../lib/ai-formula.js';
 import {
   buildClientWorkbookSnapshot,
   buildWorkbookFromFlatStorage,
@@ -64,14 +65,19 @@ import {
   registerAIQueueSheetRuntimeHooks,
   enqueueAIChatRequest,
 } from '../ai/index.js';
+import { registerFileQueueSheetRuntimeHooks } from '../files/index.js';
+import {
+  ASYNC_CONTINUATION_KIND,
+  registerAsyncContinuationHandler,
+  continueAsyncContinuationSuccess,
+  continueAsyncContinuationFailure,
+} from '../async-continuations/index.js';
 import { Jobs, JOB_STATUS } from '../jobs/index.js';
 import {
   dispatchWatcherSignals as dispatchVirtualFormulaWatcherSignals,
   loadInstalledVirtualFormulaDefinitions,
   normalizeVirtualFormulaPackage,
   registerVirtualFormulaRuntimeHooks,
-  resumeQueuedExternalRun,
-  failQueuedExternalRun,
 } from '../virtual-formulas/index.js';
 import {
   extractChannelMentionLabels,
@@ -121,7 +127,7 @@ function collectChangedSignalKinds(signals) {
 
 function isFormulaSourceValue(rawValue) {
   const raw = String(rawValue == null ? '' : rawValue);
-  return !!raw && /^[='>#]/.test(raw);
+  return !!raw && /^[=>#]/.test(raw);
 }
 
 function cloneDebugValue(value) {
@@ -431,17 +437,7 @@ function buildDependencyGraphValidation(workbook, sheetId, cellId) {
 }
 
 function isExplicitAsyncFormulaSourceValue(rawValue) {
-  const raw = String(rawValue == null ? '' : rawValue);
-  if (!raw) return false;
-  if (raw.charAt(0) === "'" || raw.charAt(0) === '>' || raw.charAt(0) === '#') {
-    return true;
-  }
-  return (
-    raw.charAt(0) === '=' &&
-    /(^|[^A-Za-z0-9_])(askAI|listAI|tableAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(
-      raw.substring(1),
-    )
-  );
+  return isExplicitAsyncAIFormula(rawValue, null);
 }
 
 function collectStaleExplicitAsyncTargetCellMap(workbook) {
@@ -650,7 +646,7 @@ async function reconcilePendingExplicitAIFromCacheForSheetDocument(
       const raw = getCellSourceText(cell);
       if (!isExplicitAIFormulaSourceValue(raw)) return false;
       const state = String(getCellStateText(cell) || '').trim().toLowerCase();
-      if (state !== 'pending') return false;
+      if (state !== 'pending' && state !== 'stale') return false;
       const normalizedSheetId = String(sheetId || '').trim();
       const normalizedCellId = String(cellId || '').trim().toUpperCase();
       if (!normalizedSheetId || !normalizedCellId) return false;
@@ -830,6 +826,7 @@ function cloneAttachmentFailurePayload(attachment, message, sheetDocumentId, she
     statusText: '',
     pending: false,
     converting: false,
+    attachmentRequestId: '',
     sheetDocumentId: String(source.sheetDocumentId || sheetDocumentId || '').trim(),
     sheetId: String(source.sheetId || sheetId || '').trim(),
     cellId: String(source.cellId || cellId || '').trim().toUpperCase(),
@@ -883,13 +880,20 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
     error: '',
     pending: false,
     converting: false,
+    attachmentRequestId: '',
     sheetDocumentId: String(source.sheetDocumentId || sheetDocumentId || '').trim(),
     sheetId: String(source.sheetId || sheetId || '').trim(),
     cellId: String(source.cellId || cellId || '').trim().toUpperCase(),
   };
 }
 
-async function findLatestAttachmentJob(sheetDocumentId, sheetId, cellId, statuses) {
+async function findLatestAttachmentJob(
+  sheetDocumentId,
+  sheetId,
+  cellId,
+  statuses,
+  attachmentRequestIdInput = '',
+) {
   const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
   const normalizedSheetId = String(sheetId || '').trim();
   const normalizedCellId = String(cellId || '').trim().toUpperCase();
@@ -897,14 +901,19 @@ async function findLatestAttachmentJob(sheetDocumentId, sheetId, cellId, statuse
     return null;
   }
   const statusList = Array.isArray(statuses) ? statuses : [];
+  const selector = {
+    type: 'files.extract_content',
+    'payload.queueMeta.sheetDocumentId': normalizedSheetDocumentId,
+    'payload.queueMeta.activeSheetId': normalizedSheetId,
+    'payload.queueMeta.sourceCellId': normalizedCellId,
+    status: { $in: statusList },
+  };
+  const attachmentRequestId = String(attachmentRequestIdInput || '').trim();
+  if (attachmentRequestId) {
+    selector['payload.queueMeta.attachmentRequestId'] = attachmentRequestId;
+  }
   return Jobs.findOneAsync(
-    {
-      type: 'files.extract_content',
-      'payload.queueMeta.sheetDocumentId': normalizedSheetDocumentId,
-      'payload.queueMeta.activeSheetId': normalizedSheetId,
-      'payload.queueMeta.sourceCellId': normalizedCellId,
-      status: { $in: statusList },
-    },
+    selector,
     {
       sort: { updatedAt: -1, completedAt: -1, createdAt: -1 },
     },
@@ -958,6 +967,9 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
     const queueWorkbookId = String(
       attachment.sheetDocumentId || normalizedSheetDocumentId,
     ).trim();
+    const attachmentRequestId = String(
+      attachment.attachmentRequestId || '',
+    ).trim();
 
     const activeJob = await findLatestAttachmentJob(
       queueWorkbookId,
@@ -969,6 +981,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
         JOB_STATUS.RUNNING,
         JOB_STATUS.RETRYING,
       ],
+      attachmentRequestId,
     );
     if (activeJob && activeJob._id) continue;
 
@@ -978,6 +991,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
       queueSheetId,
       queueCellId,
       [JOB_STATUS.COMPLETED],
+      attachmentRequestId,
     );
     if (completedJob && completedJob._id) {
       nextAttachment = await buildResolvedAttachmentPayloadFromCompletedJob(
@@ -995,6 +1009,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
         queueSheetId,
         queueCellId,
         [JOB_STATUS.FAILED, JOB_STATUS.CANCELLED],
+        attachmentRequestId,
       );
       if (failedJob && failedJob._id) {
         nextAttachment = cloneAttachmentFailurePayload(
@@ -1503,17 +1518,32 @@ function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
   listWorkbookSheetIds(runtimeWorkbook).forEach((sheetId) => {
     listWorkbookSheetCellEntries(runtimeWorkbook, sheetId).forEach(
       ({ cellId, cell: runtimeCell }) => {
-      const runtimeCellWithoutSource = { ...runtimeCell };
-      if (!String(runtimeCell.generatedBy || '').toUpperCase()) {
-        delete runtimeCellWithoutSource.source;
-      }
-      const previousCell =
-        getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
-      setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, {
-        ...previousCell,
-        ...runtimeCellWithoutSource,
-      });
-    });
+        const runtimeCellWithoutSource = { ...runtimeCell };
+        if (!String(runtimeCell.generatedBy || '').toUpperCase()) {
+          delete runtimeCellWithoutSource.source;
+        }
+        const previousCell =
+          getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
+        const previousCellWithoutRuntimeFields = { ...previousCell };
+        delete previousCellWithoutRuntimeFields.value;
+        delete previousCellWithoutRuntimeFields.displayValue;
+        delete previousCellWithoutRuntimeFields.state;
+        delete previousCellWithoutRuntimeFields.error;
+        delete previousCellWithoutRuntimeFields.generatedBy;
+        delete previousCellWithoutRuntimeFields.computedVersion;
+        delete previousCellWithoutRuntimeFields.dependencyVersion;
+        delete previousCellWithoutRuntimeFields.dependencySignature;
+        const mergedCell = {
+          ...previousCellWithoutRuntimeFields,
+          ...runtimeCellWithoutSource,
+        };
+        delete mergedCell.runtime;
+        mergedCell.runtime = {
+          ...runtimeCellWithoutSource,
+        };
+        setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, mergedCell);
+      },
+    );
   });
 
   if (
@@ -1810,6 +1840,12 @@ async function healStaleExplicitAsyncCellsForSheetDocument(sheetDocumentId) {
 
 let startupSelfHealPromise = null;
 
+function yieldToEventLoop() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 async function runSheetsStartupSelfHeal() {
   const docs = await Sheets.find({}, { fields: { _id: 1 } }).fetchAsync();
   const summary = {
@@ -1830,14 +1866,17 @@ async function runSheetsStartupSelfHeal() {
   });
 
   for (let index = 0; index < summary.total; index += 1) {
+    await yieldToEventLoop();
     const doc = docs[index] || {};
     try {
       let sheetDocument = await normalizeSheetDocument(doc._id);
+      await yieldToEventLoop();
       let mergedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
       const reconciled = await reconcilePendingExplicitAIFromCacheForSheetDocument(
         doc._id,
         mergedWorkbook,
       );
+      await yieldToEventLoop();
       summary.reconciledSheets += Number(reconciled && reconciled.reconciledSheets) || 0;
       summary.reconciledCells += Number(reconciled && reconciled.reconciledCells) || 0;
       if (reconciled && reconciled.reconciledCells > 0) {
@@ -1852,6 +1891,7 @@ async function runSheetsStartupSelfHeal() {
         sheetDocument,
         mergedWorkbook,
       );
+      await yieldToEventLoop();
       summary.materializedSheets += Number(materialized && materialized.materializedSheets) || 0;
       summary.materializedCells += Number(materialized && materialized.materializedCells) || 0;
       if (materialized && materialized.materializedCells > 0) {
@@ -1863,6 +1903,7 @@ async function runSheetsStartupSelfHeal() {
         sheetDocument,
         mergedWorkbook,
       );
+      await yieldToEventLoop();
       summary.recoveredAttachmentSheets +=
         Number(recoveredAttachments && recoveredAttachments.recoveredSheets) || 0;
       summary.recoveredAttachmentCells +=
@@ -1876,6 +1917,7 @@ async function runSheetsStartupSelfHeal() {
             : getMergedWorkbookFromSheetDocument(sheetDocument);
       }
       const result = await healStaleExplicitAsyncCellsForSheetDocument(doc._id);
+      await yieldToEventLoop();
       summary.healedSheets += Number(result && result.healedSheets) || 0;
       summary.healedCells += Number(result && result.healedCells) || 0;
     } catch (error) {
@@ -1902,6 +1944,13 @@ function scheduleSheetsStartupSelfHeal() {
       return null;
     });
   return startupSelfHealPromise;
+}
+
+export function startSheetsStartupSelfHealBackground(delayMs = 15000) {
+  const waitMs = Math.max(1000, parseInt(delayMs, 10) || 15000);
+  setTimeout(() => {
+    void scheduleSheetsStartupSelfHeal();
+  }, waitMs);
 }
 
 function collectChangedDependencySignals(previousWorkbook, nextWorkbook) {
@@ -2666,7 +2715,10 @@ function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValue) {
     const source = String(mergedCell.source || '');
     const previousSource = String(previousCell.source || '');
     const sourceChanged = source !== previousSource;
-    const isFormula = !!source && /^[='>#]/.test(source);
+    const isFormula =
+      !!source &&
+      (getAIResultMode(source, mergedCell && mergedCell.meta ? mergedCell.meta : null) ||
+        /^[=>#]/.test(source));
     const nextSourceVersion = sourceChanged
       ? Math.max(
           1,
@@ -3073,7 +3125,7 @@ async function collectAttachmentDependencyEntries(
     let snapshot = parseDependencySnapshotValue(
       storageService.getCellVersionInfo(normalizedSheetId, normalizedCellId).dependencySignature,
     );
-    if (!snapshot && rawValue && /^[='>#]/.test(String(rawValue || '').trim())) {
+    if (!snapshot && rawValue && /^[=>#]/.test(String(rawValue || '').trim())) {
       const dependencyCollector = createDependencyCollector();
       try {
         await evaluateCellWithSearchEmbeddings(
@@ -3225,16 +3277,59 @@ async function collectRuntimeFormulaFileDependencies(formulaEngine, storageServi
 
 function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optionMap) {
   const source = definition && typeof definition === 'object' ? definition : {};
+  const sourceDefaults =
+    source.defaults && typeof source.defaults === 'object'
+      ? source.defaults
+      : {};
+  const sourceInputs = Array.isArray(source.inputs) ? source.inputs : [];
+  const sourceRuntimeInputCells = Array.isArray(sourceDefaults.runtimeInputCells)
+    ? sourceDefaults.runtimeInputCells
+    : [];
+  const sourcePortableInputRefs = Array.isArray(sourceDefaults.portableInputRefs)
+    ? sourceDefaults.portableInputRefs
+    : [];
   const nextDefinition = {
     ...source,
+    inputs: sourceInputs.slice(),
     resourceRoles: [],
     bundledResources: [],
-    defaults:
-      source.defaults && typeof source.defaults === 'object'
-        ? { ...source.defaults }
-        : {},
+    defaults: {
+      ...sourceDefaults,
+      runtimeInputCells: sourceRuntimeInputCells.slice(),
+      portableInputRefs: sourcePortableInputRefs.slice(),
+    },
   };
   nextDefinition.defaults.runtimeResourceCells = [];
+
+  const resourceCellKeys = new Set(
+    (Array.isArray(fileDependencies) ? fileDependencies : [])
+      .map((dependency) => {
+        const item = dependency && typeof dependency === 'object' ? dependency : {};
+        const sheetId = String(item.sheetId || '').trim();
+        const cellId = String(item.cellId || '').trim().toUpperCase();
+        return sheetId && cellId ? `${sheetId}:${cellId}` : '';
+      })
+      .filter(Boolean),
+  );
+
+  if (resourceCellKeys.size) {
+    const keptIndexes = [];
+    nextDefinition.inputs = sourceInputs.filter((_entry, index) => {
+      const runtimeCell =
+        sourceRuntimeInputCells[index] && typeof sourceRuntimeInputCells[index] === 'object'
+          ? sourceRuntimeInputCells[index]
+          : {};
+      const sheetId = String(runtimeCell.sheetId || '').trim();
+      const cellId = String(runtimeCell.cellId || '').trim().toUpperCase();
+      if (sheetId && cellId && resourceCellKeys.has(`${sheetId}:${cellId}`)) {
+        return false;
+      }
+      keptIndexes.push(index);
+      return true;
+    });
+    nextDefinition.defaults.runtimeInputCells = keptIndexes.map((index) => sourceRuntimeInputCells[index]);
+    nextDefinition.defaults.portableInputRefs = keptIndexes.map((index) => sourcePortableInputRefs[index]);
+  }
 
   (Array.isArray(fileDependencies) ? fileDependencies : []).forEach((dependency) => {
     const item = dependency && typeof dependency === 'object' ? dependency : {};
@@ -3499,21 +3594,22 @@ function collectChannelBatchTasks(
     listWorkbookSheetCellEntries(workbook, sheetId).forEach(({ cellId, cell }) => {
       const source = getCellSourceText(cell);
       if (!source) return;
+      const aiResultMode = getAIResultMode(source, cell && cell.meta ? cell.meta : null);
       const channelFeedSpec =
-        source.charAt(0) === '#'
+        aiResultMode === 'table'
           ? formulaEngine.parseChannelFeedPromptSpec(source)
           : null;
       const listSpec =
-        source.charAt(0) === '>'
+        aiResultMode === 'list'
           ? formulaEngine.parseListShortcutSpec(source)
           : null;
       const formulaKind = channelFeedSpec
         ? 'channel-feed'
-        : source.charAt(0) === "'"
+        : aiResultMode === 'value'
           ? 'ask'
-          : source.charAt(0) === '>'
+          : aiResultMode === 'list'
             ? 'list'
-            : source.charAt(0) === '#'
+            : aiResultMode === 'table'
               ? 'table'
               : '';
       if (!formulaKind) return;
@@ -4070,6 +4166,402 @@ registerVirtualFormulaRuntimeHooks({
   evaluateRuntimeCell: evaluateRuntimeVirtualFormulaCell,
 });
 
+function isConflictAppError(error) {
+  return !!(
+    error &&
+    typeof error === 'object' &&
+    String(error.error || '').trim().toLowerCase() === 'conflict'
+  );
+}
+
+async function continueAsyncCellRun(queueMeta, options = {}) {
+  const normalizedMeta =
+    queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  const opts = options && typeof options === 'object' ? options : {};
+  if (
+    !normalizedMeta ||
+    !normalizedMeta.sheetDocumentId ||
+    !normalizedMeta.activeSheetId ||
+    !normalizedMeta.sourceCellId
+  ) {
+    return null;
+  }
+
+  const sheetDocumentId = String(normalizedMeta.sheetDocumentId || '').trim();
+  const sourceSheetId = String(normalizedMeta.activeSheetId || '').trim();
+  const sourceCellId = String(normalizedMeta.sourceCellId || '').trim().toUpperCase();
+  if (!sheetDocumentId || !sourceSheetId || !sourceCellId) {
+    return null;
+  }
+
+  const maxAttempts = Math.max(1, Number(opts.maxAttempts) || 3);
+  let lastError = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const sheetDocument = await normalizeSheetDocument(sheetDocumentId);
+      if (!sheetDocument) return null;
+
+      const persistedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
+      const prepared = await (typeof opts.prepareWorkbook === 'function'
+        ? opts.prepareWorkbook({
+            sheetDocument,
+            persistedWorkbook,
+            sourceSheetId,
+            sourceCellId,
+          })
+        : null);
+      if (typeof opts.prepareWorkbook === 'function' && !prepared) {
+        return null;
+      }
+      const workingWorkbook =
+        prepared &&
+        prepared.workbook &&
+        typeof prepared.workbook === 'object'
+          ? decodeWorkbookDocument(prepared.workbook)
+          : decodeWorkbookDocument(persistedWorkbook);
+
+      if (prepared && prepared.persistBeforeCompute === true) {
+        await applyRuntimeWorkbookMutation({
+          sheetDocumentId,
+          activeSheetId: sourceSheetId,
+          previousWorkbook: persistedWorkbook,
+          nextWorkbook: workingWorkbook,
+        });
+      }
+
+      const hydratedWorkbook = await hydrateWorkbookAttachmentArtifacts(workingWorkbook);
+      const channelPayloads = await getActiveChannelPayloadMap();
+      await computeSheetSnapshot({
+        sheetDocumentId,
+        workbookData: hydratedWorkbook,
+        activeSheetId: sourceSheetId,
+        reloadWorkbookData: async () => {
+          const latestSheetDocument = await Sheets.findOneAsync(
+            { _id: sheetDocumentId },
+            { fields: { workbook: 1, runtimeWorkbook: 1 } },
+          );
+          return hydrateWorkbookAttachmentArtifacts(
+            getMergedWorkbookFromSheetDocument(latestSheetDocument),
+          );
+        },
+        channelPayloads,
+        forceRefreshAI: false,
+        manualTriggerAI: false,
+        computeReasonAI: String(opts.computeReasonAI || 'async-result-apply'),
+        changedSignals: [
+          {
+            kind: 'cell',
+            sheetId: sourceSheetId,
+            cellId: sourceCellId,
+          },
+        ],
+        persistWorkbook: async (nextWorkbook) => {
+          const latestSheetDocument = await Sheets.findOneAsync(
+            { _id: sheetDocumentId },
+            { fields: { workbook: 1, runtimeWorkbook: 1 } },
+          );
+          await applyRuntimeWorkbookMutation({
+            sheetDocumentId,
+            activeSheetId: sourceSheetId,
+            previousWorkbook: getMergedWorkbookFromSheetDocument(latestSheetDocument),
+            nextWorkbook: decodeWorkbookDocument(nextWorkbook),
+          });
+        },
+      });
+
+      if (typeof opts.onAfterSuccess === 'function') {
+        await opts.onAfterSuccess({
+          queueMeta: normalizedMeta,
+          sourceSheetId,
+          sourceCellId,
+        });
+      }
+      return true;
+    } catch (error) {
+      lastError = error;
+      if (!isConflictAppError(error) || attempt >= maxAttempts - 1) {
+        throw error;
+      }
+    }
+  }
+
+  if (lastError) throw lastError;
+  return null;
+}
+
+async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const continuationKind = String(source.continuationKind || '')
+    .trim()
+    .toLowerCase();
+  const normalizedMeta =
+    queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (
+    !normalizedMeta ||
+    !normalizedMeta.sheetDocumentId ||
+    !normalizedMeta.activeSheetId ||
+    !normalizedMeta.sourceCellId
+  ) {
+    return null;
+  }
+
+  if (continuationKind === 'attachment') {
+    const result =
+      source.result && typeof source.result === 'object' ? source.result : null;
+    const expectedAttachmentRequestId = String(
+      normalizedMeta.attachmentRequestId || '',
+    ).trim();
+    if (!result) return null;
+    return continueAsyncCellRun(normalizedMeta, {
+      computeReasonAI: 'attachment-result-apply',
+      prepareWorkbook: async ({
+        persistedWorkbook,
+        sourceSheetId,
+        sourceCellId,
+      }) => {
+        const currentCell = getWorkbookCellRecord(
+          persistedWorkbook,
+          sourceSheetId,
+          sourceCellId,
+        );
+        const currentAttachment = parseAttachmentSourceValue(
+          getCellSourceText(currentCell),
+        );
+        if (
+          !currentAttachment ||
+          (currentAttachment.pending !== true &&
+            currentAttachment.converting !== true)
+        ) {
+          return null;
+        }
+        const currentAttachmentRequestId = String(
+          currentAttachment.attachmentRequestId || '',
+        ).trim();
+        if (
+          expectedAttachmentRequestId &&
+          currentAttachmentRequestId !== expectedAttachmentRequestId
+        ) {
+          return null;
+        }
+        const nextAttachment = {
+          ...currentAttachment,
+          name: String(result.name || currentAttachment.name || '').trim(),
+          type: String(result.type || currentAttachment.type || '').trim(),
+          content: String(result.content == null ? '' : result.content),
+          contentArtifactId: String(result.contentArtifactId || '').trim(),
+          binaryArtifactId: String(result.binaryArtifactId || '').trim(),
+          downloadUrl: String(result.downloadUrl || '').trim(),
+          previewUrl: String(result.previewUrl || '').trim(),
+          statusText: '',
+          error: '',
+          pending: false,
+          converting: false,
+          attachmentRequestId: '',
+          sheetDocumentId: normalizedMeta.sheetDocumentId,
+          sheetId: sourceSheetId,
+          cellId: sourceCellId,
+        };
+        const nextWorkbook = decodeWorkbookDocument(persistedWorkbook);
+        nextWorkbook.sheets[sourceSheetId].cells[sourceCellId] =
+          cloneCellRecordWithSource(
+            currentCell,
+            buildAttachmentSourceValue(nextAttachment),
+          );
+        return {
+          workbook: nextWorkbook,
+          persistBeforeCompute: true,
+        };
+      },
+    });
+  }
+
+  const result =
+    source.result && typeof source.result === 'object' ? source.result : null;
+  return continueAsyncCellRun(normalizedMeta, {
+    computeReasonAI: 'ai-result-apply',
+    prepareWorkbook: async ({ persistedWorkbook, sourceSheetId }) => {
+      const hydratedWorkbook =
+        await hydrateWorkbookAttachmentArtifacts(persistedWorkbook);
+      const rawStorage = new WorkbookStorageAdapter(hydratedWorkbook);
+      const storageService = new StorageService(rawStorage);
+      if (result && result.cacheKey) {
+        const cacheKind = String(result.cacheKind || '').trim().toLowerCase();
+        const content = String(result.content == null ? '' : result.content);
+        if (cacheKind === 'table') {
+          const aiService = new AIService(storageService, () => {}, {
+            sheetDocumentId: normalizedMeta.sheetDocumentId,
+            getActiveSheetId: () => sourceSheetId,
+          });
+          storageService.setCacheValue(
+            String(result.cacheKey),
+            JSON.stringify(aiService.parseTableResponse(content)),
+          );
+        } else if (cacheKind === 'list') {
+          const aiService = new AIService(storageService, () => {}, {
+            sheetDocumentId: normalizedMeta.sheetDocumentId,
+            getActiveSheetId: () => sourceSheetId,
+          });
+          const count = Math.max(
+            1,
+            Math.min(50, parseInt(normalizedMeta.count, 10) || 5),
+          );
+          storageService.setCacheValue(
+            String(result.cacheKey),
+            JSON.stringify(aiService.parseListOptions(content, count)),
+          );
+        } else if (cacheKind === 'ask') {
+          storageService.setCacheValue(String(result.cacheKey), content.trim());
+        }
+      }
+      return {
+        workbook: rawStorage.snapshot(),
+      };
+    },
+    onAfterSuccess: async () => {
+      if (normalizedMeta.virtualFormula) {
+        await continueAsyncContinuationSuccess(
+          ASYNC_CONTINUATION_KIND.VIRTUAL_FORMULA_EXTERNAL,
+          normalizedMeta,
+          {
+            waiting: false,
+            ready: true,
+            cacheKey: String(result && result.cacheKey ? result.cacheKey : ''),
+            cacheKind: String(result && result.cacheKind ? result.cacheKind : ''),
+          },
+        );
+      }
+    },
+  });
+}
+
+async function continueWorkbookCellAsyncFailure(queueMeta, payload = {}) {
+  const source = payload && typeof payload === 'object' ? payload : {};
+  const continuationKind = String(source.continuationKind || '')
+    .trim()
+    .toLowerCase();
+  const normalizedMeta =
+    queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (
+    !normalizedMeta ||
+    !normalizedMeta.sheetDocumentId ||
+    !normalizedMeta.activeSheetId ||
+    !normalizedMeta.sourceCellId
+  ) {
+    return null;
+  }
+
+  if (continuationKind === 'attachment') {
+    const failure =
+      source.failure && typeof source.failure === 'object' ? source.failure : null;
+    const expectedAttachmentRequestId = String(
+      normalizedMeta.attachmentRequestId || '',
+    ).trim();
+    return continueAsyncCellRun(normalizedMeta, {
+      computeReasonAI: 'attachment-result-failure',
+      prepareWorkbook: async ({
+        persistedWorkbook,
+        sourceSheetId,
+        sourceCellId,
+      }) => {
+        const currentCell = getWorkbookCellRecord(
+          persistedWorkbook,
+          sourceSheetId,
+          sourceCellId,
+        );
+        const currentAttachment = parseAttachmentSourceValue(
+          getCellSourceText(currentCell),
+        );
+        if (
+          !currentAttachment ||
+          (currentAttachment.pending !== true &&
+            currentAttachment.converting !== true)
+        ) {
+          return null;
+        }
+        const currentAttachmentRequestId = String(
+          currentAttachment.attachmentRequestId || '',
+        ).trim();
+        if (
+          expectedAttachmentRequestId &&
+          currentAttachmentRequestId !== expectedAttachmentRequestId
+        ) {
+          return null;
+        }
+        const nextAttachment = cloneAttachmentFailurePayload(
+          currentAttachment,
+          String(
+            (failure && failure.message) || 'File conversion failed',
+          ).trim(),
+          normalizedMeta.sheetDocumentId,
+          sourceSheetId,
+          sourceCellId,
+        );
+        const nextWorkbook = decodeWorkbookDocument(persistedWorkbook);
+        nextWorkbook.sheets[sourceSheetId].cells[sourceCellId] =
+          cloneCellRecordWithSource(
+            currentCell,
+            buildAttachmentSourceValue(nextAttachment),
+          );
+        return {
+          workbook: nextWorkbook,
+          persistBeforeCompute: true,
+        };
+      },
+    });
+  }
+
+  const failure =
+    source.failure && typeof source.failure === 'object' ? source.failure : null;
+  return continueAsyncCellRun(normalizedMeta, {
+    computeReasonAI: 'ai-result-failure',
+    prepareWorkbook: async ({ persistedWorkbook, sourceSheetId }) => {
+      const hydratedWorkbook =
+        await hydrateWorkbookAttachmentArtifacts(persistedWorkbook);
+      const rawStorage = new WorkbookStorageAdapter(hydratedWorkbook);
+      const storageService = new StorageService(rawStorage);
+      const cacheKey = String(
+        failure && failure.cacheKey ? failure.cacheKey : '',
+      ).trim();
+      const cacheKind = String(
+        failure && failure.cacheKind ? failure.cacheKind : '',
+      )
+        .trim()
+        .toLowerCase();
+      const message = String(
+        failure && failure.message ? failure.message : 'AI request failed',
+      ).trim();
+      const errorText = `#AI_ERROR: ${message}`;
+      if (cacheKey) {
+        if (cacheKind === 'table') {
+          storageService.setCacheValue(cacheKey, JSON.stringify([[errorText]]));
+        } else if (cacheKind === 'list') {
+          storageService.setCacheValue(cacheKey, JSON.stringify([errorText]));
+        } else if (cacheKind === 'ask') {
+          storageService.setCacheValue(cacheKey, errorText);
+        }
+      }
+      return {
+        workbook: rawStorage.snapshot(),
+      };
+    },
+    onAfterSuccess: async () => {
+      if (normalizedMeta.virtualFormula) {
+        await continueAsyncContinuationFailure(
+          ASYNC_CONTINUATION_KIND.VIRTUAL_FORMULA_EXTERNAL,
+          normalizedMeta,
+          failure || {},
+        );
+      }
+    },
+  });
+}
+
+registerAsyncContinuationHandler(ASYNC_CONTINUATION_KIND.WORKBOOK_CELL, {
+  onSuccess: continueWorkbookCellAsyncSuccess,
+  onFailure: continueWorkbookCellAsyncFailure,
+});
+
 registerAIQueueSheetRuntimeHooks({
   loadSheetDocumentStorage: async (sheetId) => {
     const sheetDocument = await normalizeSheetDocument(sheetId);
@@ -4091,220 +4583,84 @@ registerAIQueueSheetRuntimeHooks({
     ) {
       return;
     }
-
-    const sheetDocument = await normalizeSheetDocument(
-      normalizedMeta.sheetDocumentId,
+    await continueAsyncContinuationSuccess(
+      ASYNC_CONTINUATION_KIND.WORKBOOK_CELL,
+      normalizedMeta,
+      {
+        continuationKind: 'ai',
+        result,
+      },
     );
-    if (!sheetDocument) return;
-
-    const persistedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
-    const hydratedWorkbook =
-      await hydrateWorkbookAttachmentArtifacts(persistedWorkbook);
-    const sourceSheetId = String(normalizedMeta.activeSheetId || '');
-    const sourceCellId = String(normalizedMeta.sourceCellId || '').toUpperCase();
-    const channelPayloads = await getActiveChannelPayloadMap();
-    const rawStorage = new WorkbookStorageAdapter(hydratedWorkbook);
-    const storageService = new StorageService(rawStorage);
-
-    if (result && result.cacheKey) {
-      const cacheKind = String(result.cacheKind || '').trim().toLowerCase();
-      const content = String(result.content == null ? '' : result.content);
-      if (cacheKind === 'table') {
-        const aiService = new AIService(storageService, () => {}, {
-          sheetDocumentId: normalizedMeta.sheetDocumentId,
-          getActiveSheetId: () => sourceSheetId,
-        });
-        storageService.setCacheValue(
-          String(result.cacheKey),
-          JSON.stringify(aiService.parseTableResponse(content)),
-        );
-      } else if (cacheKind === 'list') {
-        const aiService = new AIService(storageService, () => {}, {
-          sheetDocumentId: normalizedMeta.sheetDocumentId,
-          getActiveSheetId: () => sourceSheetId,
-        });
-        const count = Math.max(
-          1,
-          Math.min(50, parseInt(normalizedMeta.count, 10) || 5),
-        );
-        storageService.setCacheValue(
-          String(result.cacheKey),
-          JSON.stringify(aiService.parseListOptions(content, count)),
-        );
-      } else if (cacheKind === 'ask') {
-        storageService.setCacheValue(String(result.cacheKey), content.trim());
-      }
-    }
-
-    const normalizedFormulaKind = String(normalizedMeta.formulaKind || '')
-      .trim()
-      .toLowerCase();
-    if (
-      normalizedFormulaKind === 'ask' ||
-      normalizedFormulaKind === 'formula-fallback'
-    ) {
-      const directContent = String(
-        result && Object.prototype.hasOwnProperty.call(result, 'content')
-          ? result.content
-          : '',
-      );
-      storageService.setComputedCellValue(
-        sourceSheetId,
-        sourceCellId,
-        directContent,
-        'resolved',
-        '',
-        {
-          displayValue: directContent,
-          dependencySignature: '',
-        },
-      );
-    }
-
-    await computeSheetSnapshot({
-      sheetDocumentId: normalizedMeta.sheetDocumentId,
-      workbookData: rawStorage.snapshot(),
-      activeSheetId: sourceSheetId,
-      reloadWorkbookData: async () => {
-        const latestSheetDocument = await Sheets.findOneAsync(
-          { _id: normalizedMeta.sheetDocumentId },
-          { fields: { workbook: 1, runtimeWorkbook: 1 } },
-        );
-        return hydrateWorkbookAttachmentArtifacts(
-          getMergedWorkbookFromSheetDocument(latestSheetDocument),
-        );
-      },
-      channelPayloads,
-      forceRefreshAI: false,
-      manualTriggerAI: false,
-      computeReasonAI: 'ai-result-apply',
-      changedSignals: [
-        {
-          kind: 'cell',
-          sheetId: sourceSheetId,
-          cellId: sourceCellId,
-        },
-      ],
-      explicitTargetCellMap: buildExplicitTargetCellMap(sourceSheetId, [
-        sourceCellId,
-      ]),
-      persistWorkbook: async (nextWorkbook) => {
-        await applyRuntimeWorkbookMutation({
-          sheetDocumentId: normalizedMeta.sheetDocumentId,
-          activeSheetId: sourceSheetId,
-          previousWorkbook: hydratedWorkbook,
-          nextWorkbook,
-        });
-      },
-    });
-
-    if (
-      normalizedFormulaKind === 'ask' ||
-      normalizedFormulaKind === 'formula-fallback'
-    ) {
-      const latestSheetDocument = await Sheets.findOneAsync(
-        { _id: normalizedMeta.sheetDocumentId },
-        { fields: { workbook: 1, runtimeWorkbook: 1 } },
-      );
-      const latestMergedWorkbook = await hydrateWorkbookAttachmentArtifacts(
-        getMergedWorkbookFromSheetDocument(latestSheetDocument),
-      );
-      const latestRawStorage = new WorkbookStorageAdapter(latestMergedWorkbook);
-      const latestStorageService = new StorageService(latestRawStorage);
-      const latestState = String(
-        latestStorageService.getCellState(sourceSheetId, sourceCellId) || '',
-      );
-
-      if (latestState !== 'resolved') {
-        const fallbackAIService = new AIService(
-          latestStorageService,
-          async () => {},
-          {
-            sheetDocumentId: normalizedMeta.sheetDocumentId,
-            getActiveSheetId: () => sourceSheetId,
-          },
-        );
-        const fallbackFormulaEngine = new FormulaEngine(
-          latestStorageService,
-          fallbackAIService,
-          () => latestStorageService.readTabs(),
-          buildWorkbookCellIds(latestMergedWorkbook),
-        );
-        fallbackFormulaEngine.installedVirtualFormulaDefinitions =
-          await loadInstalledVirtualFormulaDefinitions('local-runtime');
-        const fallbackRuntimeMeta = {};
-        const fallbackValue = await evaluateCellWithSearchEmbeddings(
-          fallbackFormulaEngine,
-          latestStorageService,
-          sourceSheetId,
-          sourceCellId,
-          {},
-          {
-            forceRefreshAI: false,
-            computeReasonAI: 'ai-result-direct-apply',
-            channelPayloads,
-            dependencyCollector: createDependencyCollector(),
-            runtimeMeta: fallbackRuntimeMeta,
-          },
-        );
-        if (
-          String(fallbackValue == null ? '' : fallbackValue) !== '...' &&
-          String(fallbackValue == null ? '' : fallbackValue) !==
-            '(manual: click Update)'
-        ) {
-          latestStorageService.setComputedCellValue(
-            sourceSheetId,
-            sourceCellId,
-            fallbackValue,
-            'resolved',
-            '',
-            {
-              displayValue: Object.prototype.hasOwnProperty.call(
-                fallbackRuntimeMeta,
-                'displayValue',
-              )
-                ? String(
-                    fallbackRuntimeMeta.displayValue == null
-                      ? ''
-                      : fallbackRuntimeMeta.displayValue,
-                  )
-                : String(fallbackValue == null ? '' : fallbackValue),
-              dependencySignature: '',
-            },
-          );
-          await applyRuntimeWorkbookMutation({
-            sheetDocumentId: normalizedMeta.sheetDocumentId,
-            activeSheetId: sourceSheetId,
-            previousWorkbook: latestMergedWorkbook,
-            nextWorkbook: latestRawStorage.snapshot(),
-          });
-        }
-      }
-    }
-
-    if (
-      normalizedMeta.virtualFormula &&
-      typeof resumeQueuedExternalRun === 'function'
-    ) {
-      await resumeQueuedExternalRun(normalizedMeta, {
-        waiting: false,
-        ready: true,
-        cacheKey: String(result && result.cacheKey ? result.cacheKey : ''),
-        cacheKind: String(result && result.cacheKind ? result.cacheKind : ''),
-      });
-    }
   },
   applyQueuedSheetFailure: async (queueMeta, failurePayload) => {
     const normalizedMeta =
       queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
     const failure =
       failurePayload && typeof failurePayload === 'object' ? failurePayload : null;
-    if (!normalizedMeta || !normalizedMeta.virtualFormula) {
+    if (
+      !normalizedMeta ||
+      !normalizedMeta.sheetDocumentId ||
+      !normalizedMeta.activeSheetId ||
+      !normalizedMeta.sourceCellId
+    ) {
       return;
     }
-    if (typeof failQueuedExternalRun === 'function') {
-      await failQueuedExternalRun(normalizedMeta, failure || {});
+    await continueAsyncContinuationFailure(
+      ASYNC_CONTINUATION_KIND.WORKBOOK_CELL,
+      normalizedMeta,
+      {
+        continuationKind: 'ai',
+        failure,
+      },
+    );
+  },
+});
+
+registerFileQueueSheetRuntimeHooks({
+  applyQueuedAttachmentResult: async (queueMeta, resultPayload) => {
+    const normalizedMeta =
+      queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+    const result =
+      resultPayload && typeof resultPayload === 'object' ? resultPayload : null;
+    if (
+      !normalizedMeta ||
+      !normalizedMeta.sheetDocumentId ||
+      !normalizedMeta.activeSheetId ||
+      !normalizedMeta.sourceCellId ||
+      !result
+    ) {
+      return;
     }
+    await continueAsyncContinuationSuccess(
+      ASYNC_CONTINUATION_KIND.WORKBOOK_CELL,
+      normalizedMeta,
+      {
+        continuationKind: 'attachment',
+        result,
+      },
+    );
+  },
+  applyQueuedAttachmentFailure: async (queueMeta, failurePayload) => {
+    const normalizedMeta =
+      queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+    const failure =
+      failurePayload && typeof failurePayload === 'object' ? failurePayload : null;
+    if (
+      !normalizedMeta ||
+      !normalizedMeta.sheetDocumentId ||
+      !normalizedMeta.activeSheetId ||
+      !normalizedMeta.sourceCellId
+    ) {
+      return;
+    }
+    await continueAsyncContinuationFailure(
+      ASYNC_CONTINUATION_KIND.WORKBOOK_CELL,
+      normalizedMeta,
+      {
+        continuationKind: 'attachment',
+        failure,
+      },
+    );
   },
 });
 
@@ -4560,9 +4916,6 @@ function buildCellPatchBySheet(workbook, sheetId, changedCellIds = []) {
 }
 
 export async function initSheets() {
-  setTimeout(() => {
-    scheduleSheetsStartupSelfHeal();
-  }, 0);
   return undefined;
 }
 
@@ -4594,86 +4947,6 @@ registerMethods({
     let sheetDocument = await normalizeSheetDocument(sheetId);
     if (!sheetDocument) return null;
     let mergedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
-    const reconciledPendingAI = await reconcilePendingExplicitAIFromCacheForSheetDocument(
-      sheetId,
-      mergedWorkbook,
-    );
-    if (reconciledPendingAI && reconciledPendingAI.reconciledCells > 0) {
-      sheetDocument = await normalizeSheetDocument(sheetId);
-      mergedWorkbook =
-        reconciledPendingAI.workbook &&
-        typeof reconciledPendingAI.workbook === 'object'
-          ? decodeWorkbookDocument(reconciledPendingAI.workbook)
-          : getMergedWorkbookFromSheetDocument(sheetDocument);
-    }
-    const materializedPendingAI = await materializeExpiredPendingExplicitAIForSheetDocument(
-      sheetId,
-      sheetDocument,
-      mergedWorkbook,
-    );
-    if (materializedPendingAI && materializedPendingAI.materializedCells > 0) {
-      sheetDocument = await normalizeSheetDocument(sheetId);
-      mergedWorkbook =
-        materializedPendingAI.workbook &&
-        typeof materializedPendingAI.workbook === 'object'
-          ? decodeWorkbookDocument(materializedPendingAI.workbook)
-          : getMergedWorkbookFromSheetDocument(sheetDocument);
-    }
-    const recoveredPendingAttachments =
-      await reconcilePendingAttachmentJobsForSheetDocument(
-        sheetId,
-        sheetDocument,
-        mergedWorkbook,
-      );
-    if (
-      recoveredPendingAttachments &&
-      recoveredPendingAttachments.recoveredCells > 0
-    ) {
-      sheetDocument = await normalizeSheetDocument(sheetId);
-      mergedWorkbook =
-        recoveredPendingAttachments.workbook &&
-        typeof recoveredPendingAttachments.workbook === 'object'
-          ? decodeWorkbookDocument(recoveredPendingAttachments.workbook)
-          : getMergedWorkbookFromSheetDocument(sheetDocument);
-    }
-    const staleAsyncTargetMap = collectStaleExplicitAsyncTargetCellMap(mergedWorkbook);
-    const staleAsyncSheetIds = Object.keys(staleAsyncTargetMap);
-
-    if (staleAsyncSheetIds.length) {
-      const hydratedWorkbook = await hydrateWorkbookAttachmentArtifacts(mergedWorkbook);
-      const channelPayloads = await getActiveChannelPayloadMap();
-      const primarySheetId = String(staleAsyncSheetIds[0] || '');
-      const computeResult = await computeSheetSnapshot({
-        sheetDocumentId: sheetId,
-        workbookData: hydratedWorkbook,
-        activeSheetId: primarySheetId,
-        channelPayloads,
-        forceRefreshAI: false,
-        manualTriggerAI: false,
-        computeReasonAI: 'sheets-one-self-heal',
-        changedSignals: [],
-        explicitTargetCellMap: staleAsyncTargetMap,
-        persistWorkbook: async (nextWorkbook) => {
-          const latestSheetDocument = await Sheets.findOneAsync(
-            { _id: sheetId },
-            { fields: { workbook: 1, runtimeWorkbook: 1 } },
-          );
-          const latestPersistedWorkbook =
-            getMergedWorkbookFromSheetDocument(latestSheetDocument);
-          await applyRuntimeWorkbookMutation({
-            sheetDocumentId: sheetId,
-            activeSheetId: primarySheetId,
-            previousWorkbook: latestPersistedWorkbook,
-            nextWorkbook: decodeWorkbookDocument(nextWorkbook),
-          });
-        },
-      });
-      if (computeResult && computeResult.workbook) {
-        mergedWorkbook = decodeWorkbookDocument(computeResult.workbook);
-        sheetDocument = await normalizeSheetDocument(sheetId);
-      }
-    }
-
     return {
       ...sheetDocument,
       workbook: encodeWorkbookForDocument(mergedWorkbook),

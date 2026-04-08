@@ -1,0 +1,47 @@
+{
+  "name": "Vector Search Workbook",
+  "workbook": {
+    "activeTabId": "sheet-1",
+    "tabs": [
+      {
+        "id": "sheet-1",
+        "name": "Vector Search",
+        "type": "sheet",
+        "cells": [
+          { "address": "A1", "value": "basic" },
+          { "address": "B1", "value": "Starter plan" },
+          { "address": "A2", "value": "pro" },
+          { "address": "B2", "value": "Professional plan" },
+          { "address": "A3", "value": "enterprise" },
+          { "address": "B3", "value": "Enterprise rollout" },
+          { "address": "D1", "formula": "=VECSEARCH(A1:B3, \"professional\")" },
+          { "address": "D2", "formula": "=VECLOOKUPS(A1:B3, \"professional\", 2, 2)" }
+        ]
+      }
+    ]
+  },
+  "embeddingMocks": [
+    { "text": "professional", "inputType": "query", "vector": [1, 0] },
+    { "text": "basic", "inputType": "passage", "vector": [0.1, 0.9] },
+    { "text": "Starter plan", "inputType": "passage", "vector": [0.2, 0.8] },
+    { "text": "pro", "inputType": "passage", "vector": [0.95, 0.05] },
+    { "text": "Professional plan", "inputType": "passage", "vector": [1, 0] },
+    { "text": "enterprise", "inputType": "passage", "vector": [0.5, 0.5] },
+    { "text": "Enterprise rollout", "inputType": "passage", "vector": [0.4, 0.6] }
+  ],
+  "tests": [
+    {
+      "name": "resolves vecsearch to the closest semantic cell value",
+      "steps": [
+        { "expect": { "target": "D1", "value": "Professional plan", "state": "resolved" } }
+      ]
+    },
+    {
+      "name": "resolves veclookups with spill values in rank order",
+      "steps": [
+        { "expect": { "target": "D2", "value": "Professional plan", "state": "resolved" } },
+        { "expect": { "target": "D3", "value": "Enterprise rollout", "state": "resolved" } }
+      ]
+    }
+  ]
+}

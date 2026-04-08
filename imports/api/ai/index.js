@@ -723,30 +723,6 @@ async function buildQueuedPayload(queueMeta) {
   }
 
   return aiService.withRequestsSuppressed(() => {
-    if (queueMeta.formulaKind === 'formula-fallback') {
-      const prepared = formulaEngine.buildUnknownFormulaFallbackRequest(
-        sourceSheetId,
-        sourceCellId,
-        promptTemplate,
-        runtimeOptions,
-      );
-      const cacheKey =
-        'AI_CACHE:' +
-        String(prepared.systemPrompt || '') +
-        '\n---\n' +
-        String(prepared.userPrompt || '');
-      return {
-        cacheKey: cacheKey,
-        cacheKind: 'ask',
-        cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
-        messages: [
-          { role: 'system', content: prepared.systemPrompt },
-          { role: 'user', content: prepared.userContent || prepared.userPrompt },
-        ],
-        dependencies: prepared.dependencies,
-      };
-    }
-
     const prepared = formulaEngine.prepareAIPrompt(
       sourceSheetId,
       promptTemplate,
@@ -944,12 +920,32 @@ async function getResolvedSourceCellValue(queueMeta) {
     ) || '',
   );
   if (state !== 'resolved') return '';
+  const computedValue = String(
+    storageService.getCellComputedValue(
+      queueMeta.activeSheetId,
+      queueMeta.sourceCellId,
+    ) || '',
+  );
+  if (computedValue) return computedValue;
   return String(
     storageService.getCellDisplayValue(
       queueMeta.activeSheetId,
       queueMeta.sourceCellId,
     ) || '',
   );
+}
+
+async function shouldSkipQueuedResolvedTask(queueMeta) {
+  if (!queueMeta || queueMeta.forceRefresh === true) return false;
+  const currentValue = String(await getResolvedSourceCellValue(queueMeta) || '').trim();
+  if (!currentValue) return false;
+  if (
+    currentValue === '...' ||
+    currentValue === '(manual: click Update)'
+  ) {
+    return false;
+  }
+  return true;
 }
 
 async function refreshTaskFromSheetState(task, reason) {
@@ -1331,19 +1327,6 @@ async function runAIChatJob(job) {
       const currentValue = await getResolvedSourceCellValue(task.queueMeta);
       return String(currentValue || '');
     }
-    const formulaKind = String(task.queueMeta.formulaKind || '');
-    const canSkipResolved =
-      formulaKind === 'ask' || formulaKind === 'formula-fallback';
-    if (canSkipResolved && task.queueMeta.forceRefresh !== true) {
-      const currentValue = await getResolvedSourceCellValue(task.queueMeta);
-      if (currentValue) {
-        log('method.ai.requestChat.skip_resolved', {
-          taskKey: task.key,
-          sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
-        });
-        return currentValue;
-      }
-    }
     const rebuilt = await buildQueuedPayload(task.queueMeta);
     if (rebuilt && Array.isArray(rebuilt.messages) && rebuilt.messages.length) {
       rebuiltPayloadMeta = rebuilt;
@@ -1372,6 +1355,18 @@ async function runAIChatJob(job) {
       cacheKey: String(rebuiltPayloadMeta.cacheKey || ''),
     });
     return applyTaskResult(task, rebuiltPayloadMeta, cachedContent);
+  }
+
+  if (await shouldSkipQueuedResolvedTask(task.queueMeta)) {
+    const currentValue = await getResolvedSourceCellValue(task.queueMeta);
+    log('method.ai.requestChat.skip_resolved', {
+      workbook: String(task.queueMeta?.sheetDocumentId || ''),
+      sheet: String(task.queueMeta?.activeSheetId || ''),
+      cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+      why: String(task.queueMeta?.triggerReason || ''),
+      who: String(task.queueMeta?.triggeredBy || ''),
+    });
+    return currentValue;
   }
 
   try {
@@ -1522,6 +1517,7 @@ async function runAIChatJob(job) {
             })(),
           );
     log('method.ai.requestChat.success', {
+      jobId: String(task && task._id ? task._id : ''),
       preview: finalContent.slice(0, 500),
       length: finalContent.length,
     });
@@ -1542,6 +1538,14 @@ async function runAIChatJob(job) {
             {
               message:
                 error && error.message ? String(error.message) : String(error || ''),
+              cacheKey:
+                rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKey
+                  ? String(rebuiltPayloadMeta.cacheKey)
+                  : '',
+              cacheKind:
+                rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
+                  ? String(rebuiltPayloadMeta.cacheKind)
+                  : '',
             },
           );
         } catch (hookError) {
@@ -1688,6 +1692,14 @@ export async function enqueueAIChatRequest(messages, queueMeta, options = {}) {
     dedupeKey,
     maxAttempts: AI_QUEUE_MAX_RETRIES,
     retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+  });
+  log('method.ai.requestChat.enqueued', {
+    jobId: String(job && job._id ? job._id : ''),
+    dedupeKey,
+    formulaKind: String(normalizedMeta?.formulaKind || ''),
+    sheetDocumentId: String(normalizedMeta?.sheetDocumentId || ''),
+    activeSheetId: String(normalizedMeta?.activeSheetId || ''),
+    sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
   });
   return waitForJobResult(job && job._id, waitOptions);
 }

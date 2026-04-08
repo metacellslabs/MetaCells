@@ -1,9 +1,51 @@
 import { AI_MODE } from './constants.js';
 import { normalizeCellSchedule } from '../lib/cell-schedule.js';
+import { getAIResultMode } from '../lib/ai-formula.js';
+import { normalizeCellState } from '../lib/cell-state.js';
 import { warmTextEmbeddingCache } from './vector-search.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getTextValue(value) {
+  return String(value == null ? '' : value);
+}
+
+function hasMeaningfulText(value) {
+  return getTextValue(value).trim() !== '';
+}
+
+function stripChannelMentions(text) {
+  return String(text == null ? '' : text)
+    .replace(/(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripLeadingShortcutMarkers(text) {
+  return String(text == null ? '' : text)
+    .replace(/^\s*(?:[#>']\s*)+/, '')
+    .trim();
+}
+
+function getVisibleAIPrompt(rawValue, metaValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  if (!getAIResultMode(raw, metaValue)) return '';
+  return stripChannelMentions(stripLeadingShortcutMarkers(raw));
+}
+
+function shouldPreferTopLevelResolvedCell(cell, runtime) {
+  if (!isPlainObject(cell) || !isPlainObject(runtime)) return false;
+  var runtimeState = normalizeCellState(runtime.state, '');
+  var cellState = normalizeCellState(cell.state, '');
+  if (cellState !== 'resolved') return false;
+  if (runtimeState && runtimeState !== 'stale' && runtimeState !== 'pending') return false;
+  return (
+    hasMeaningfulText(cell.value) ||
+    hasMeaningfulText(cell.displayValue) ||
+    hasMeaningfulText(cell.error)
+  );
 }
 
 function stableSerialize(value) {
@@ -23,6 +65,24 @@ function parseAttachmentSource(source) {
   } catch (_error) {
     return null;
   }
+}
+
+function syncTopLevelRuntimeFields(cellValue) {
+  var cell = isPlainObject(cellValue) ? cellValue : null;
+  if (!cell) return cellValue;
+  var runtime = isPlainObject(cell.runtime) ? cell.runtime : null;
+  if (!runtime) return cell;
+  cell.value = String(runtime.value == null ? '' : runtime.value);
+  cell.displayValue = String(
+    runtime.displayValue == null ? cell.value || '' : runtime.displayValue,
+  );
+  cell.state = normalizeCellState(runtime.state, '');
+  cell.error = String(runtime.error || '');
+  cell.generatedBy = String(runtime.generatedBy || cell.generatedBy || '');
+  cell.computedVersion = Number(runtime.computedVersion || 0);
+  cell.dependencyVersion = Number(runtime.dependencyVersion || 0);
+  cell.dependencySignature = String(runtime.dependencySignature || '');
+  return cell;
 }
 
 function isPendingAttachmentSource(source) {
@@ -81,13 +141,23 @@ function normalizeChannelBinding(binding) {
   };
 }
 
-function getRawAIResultMode(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return '';
-  if (raw.charAt(0) === '#') return 'table';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === "'") return 'value';
-  return '';
+function mergeCellMeta(previousMeta, metaPatch) {
+  var previous = isPlainObject(previousMeta) ? deepClone(previousMeta) : {};
+  var patch = isPlainObject(metaPatch) ? metaPatch : null;
+  if (!patch) return Object.keys(previous).length ? previous : null;
+  var next = deepClone(previous);
+  if (Object.prototype.hasOwnProperty.call(patch, 'ai')) {
+    var aiPatch = isPlainObject(patch.ai) ? patch.ai : null;
+    var resultMode = String((aiPatch && aiPatch.resultMode) || '')
+      .trim()
+      .toLowerCase();
+    if (resultMode === 'value' || resultMode === 'list' || resultMode === 'table') {
+      next.ai = { resultMode: resultMode };
+    } else {
+      delete next.ai;
+    }
+  }
+  return Object.keys(next).length ? next : null;
 }
 
 function getRawChannelLabel(rawValue) {
@@ -98,10 +168,7 @@ function getRawChannelLabel(rawValue) {
 
 function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   var meta = isPlainObject(metaValue) ? metaValue : {};
-  var aiMode =
-    meta.ai && typeof meta.ai === 'object' && meta.ai.resultMode
-      ? String(meta.ai.resultMode || '').trim().toLowerCase()
-      : getRawAIResultMode(rawValue);
+  var aiMode = getAIResultMode(rawValue, meta);
   if (aiMode !== 'table' && aiMode !== 'list' && aiMode !== 'value') {
     aiMode = '';
   }
@@ -111,6 +178,15 @@ function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   return {
     ai: { resultMode: aiMode },
   };
+}
+
+function inferCellSourceType(rawValue, metaValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  var aiMode = getAIResultMode(raw, metaValue);
+  if (aiMode === 'value' || aiMode === 'list' || aiMode === 'table') {
+    return 'formula';
+  }
+  return /^[=>#]/.test(raw) ? 'formula' : 'raw';
 }
 
 function normalizeCellPresentationValue(cellValue) {
@@ -257,10 +333,11 @@ function makeDependencyGraphKey(sheetId, cellId) {
   return String(sheetId || '') + ':' + String(cellId || '').toUpperCase();
 }
 
-function normalizeCellRecord(source, previousCell) {
+function normalizeCellRecord(source, previousCell, metaValue) {
   var nextSource = String(source == null ? '' : source);
   var prev = isPlainObject(previousCell) ? previousCell : {};
-  var sourceType = /^[='>#]/.test(nextSource) ? 'formula' : 'raw';
+  var mergedMeta = mergeCellMeta(prev.meta, metaValue);
+  var sourceType = inferCellSourceType(nextSource, mergedMeta);
   var sourceChanged = String(prev.source || '') !== nextSource;
   var isPendingAttachment = sourceType === 'raw' && isPendingAttachmentSource(nextSource);
   var sourceVersion = Number(prev.sourceVersion) || Number(prev.version) || 0;
@@ -308,7 +385,7 @@ function normalizeCellRecord(source, previousCell) {
     runtime.dependencySignature = '';
     runtime.channelFeedMeta = null;
   }
-  var meta = normalizeCellMeta(prev.meta, prev.meta, nextSource, channelBinding);
+  var meta = normalizeCellMeta(mergedMeta, prev.meta, nextSource, channelBinding);
   return {
     source: nextSource,
     sourceType: sourceType,
@@ -529,6 +606,35 @@ export class WorkbookStorageAdapter {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
     var runtime = isPlainObject(cell.runtime) ? cell.runtime : null;
+    var raw = String(cell.source || '');
+    var meta = isPlainObject(cell.meta) ? cell.meta : null;
+    var aiResultMode = getAIResultMode(raw, meta);
+    var computedValue = this.getCellComputedValue(sheetId, cellId);
+    var runtimeDisplay = runtime
+      ? String(runtime.displayValue == null ? '' : runtime.displayValue)
+      : '';
+    if (
+      aiResultMode === 'value' &&
+      String(this.getCellState(sheetId, cellId) || '') === 'resolved' &&
+      hasMeaningfulText(computedValue)
+    ) {
+      var visiblePrompt = getVisibleAIPrompt(raw, meta);
+      var normalizedRuntimeDisplay = String(runtimeDisplay || '').trim();
+      var normalizedRaw = String(raw || '').trim();
+      var normalizedVisiblePrompt = String(visiblePrompt || '').trim();
+      if (
+        !normalizedRuntimeDisplay ||
+        normalizedRuntimeDisplay === normalizedRaw ||
+        (normalizedVisiblePrompt &&
+          normalizedRuntimeDisplay === normalizedVisiblePrompt)
+      ) {
+        return getTextValue(computedValue);
+      }
+    }
+    if (shouldPreferTopLevelResolvedCell(cell, runtime)) {
+      if (hasMeaningfulText(cell.displayValue)) return getTextValue(cell.displayValue);
+      return getTextValue(cell.value);
+    }
     if (
       runtime &&
       String(runtime.displayValue == null ? '' : runtime.displayValue) !== ''
@@ -549,6 +655,9 @@ export class WorkbookStorageAdapter {
   getCellComputedValue(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    if (shouldPreferTopLevelResolvedCell(cell, cell.runtime)) {
+      return getTextValue(cell.value);
+    }
     if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'value')) {
       return String(cell.runtime.value == null ? '' : cell.runtime.value);
     }
@@ -558,6 +667,9 @@ export class WorkbookStorageAdapter {
   getCellState(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    if (shouldPreferTopLevelResolvedCell(cell, cell.runtime)) {
+      return getTextValue(cell.state);
+    }
     if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'state')) {
       return String(cell.runtime.state || '');
     }
@@ -567,6 +679,9 @@ export class WorkbookStorageAdapter {
   getCellError(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    if (shouldPreferTopLevelResolvedCell(cell, cell.runtime)) {
+      return getTextValue(cell.error);
+    }
     if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'error')) {
       return String(cell.runtime.error || '');
     }
@@ -648,8 +763,8 @@ export class WorkbookStorageAdapter {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return null;
     return normalizeCellMeta(
-      null,
-      null,
+      cell.meta,
+      cell.meta,
       cell.source,
       cell.channelBinding,
     );
@@ -660,7 +775,7 @@ export class WorkbookStorageAdapter {
     if (!sheet) return;
     var id = String(cellId || '').toUpperCase();
     var previous = this.getCellRecord(sheetId, id);
-    var next = normalizeCellRecord(value, previous);
+    var next = normalizeCellRecord(value, previous, meta);
     var hasExplicitGeneratedBy =
       !!(
         meta &&
@@ -725,7 +840,12 @@ export class WorkbookStorageAdapter {
 
     next.error = '';
     next.runtime.error = '';
-    next.meta = null;
+    next.meta = normalizeCellMeta(
+      mergeCellMeta(previous && previous.meta, meta),
+      previous && previous.meta,
+      next.source,
+      next.channelBinding,
+    );
     sheet.cells[id] = next;
     if (next.sourceType === 'raw') {
       warmTextEmbeddingCache(this, next.source);
@@ -739,9 +859,45 @@ export class WorkbookStorageAdapter {
   }
 
   setCellMeta(sheetId, cellId, metaPatch) {
-    void sheetId;
-    void cellId;
-    void metaPatch;
+    var sheet = this.ensureSheet(sheetId);
+    if (!sheet) return;
+    var id = String(cellId || '').toUpperCase();
+    var cell = this.getCellRecord(sheetId, id);
+    if (!cell) {
+      if (!isPlainObject(metaPatch)) return;
+      cell = normalizeCellRecord('', null);
+    }
+    cell.meta = normalizeCellMeta(
+      mergeCellMeta(cell.meta, metaPatch),
+      cell.meta,
+      cell.source,
+      cell.channelBinding,
+    );
+    if (
+      !cell.source &&
+      !cell.generatedBy &&
+      !cell.schedule &&
+      !cell.channelBinding &&
+      !cell.meta &&
+      String(cell.format || 'text') === 'text' &&
+      String(cell.align || 'left') === 'left' &&
+      cell.wrapText !== true &&
+      cell.bold !== true &&
+      cell.italic !== true &&
+      cell.decimalPlaces == null &&
+      String(cell.backgroundColor || '') === '' &&
+      String(cell.fontFamily || 'default') === 'default' &&
+      Number(cell.fontSize || 14) === 14 &&
+      (!cell.borders ||
+        (cell.borders.top !== true &&
+          cell.borders.right !== true &&
+          cell.borders.bottom !== true &&
+          cell.borders.left !== true))
+    ) {
+      delete sheet.cells[id];
+      return;
+    }
+    sheet.cells[id] = cell;
   }
 
   setCellFormat(sheetId, cellId, format) {
@@ -1035,6 +1191,7 @@ export class WorkbookStorageAdapter {
     }
     cell.runtime.dependencyVersion = cell.dependencyVersion;
     cell.runtime.dependencySignature = cell.dependencySignature;
+    syncTopLevelRuntimeFields(cell);
     sheet.cells[id] = cell;
     warmTextEmbeddingCache(this, cell.runtime.displayValue || cell.value);
   }
@@ -1170,6 +1327,7 @@ export class WorkbookStorageAdapter {
       cell.dependencySignature = String(next.dependencySignature || '');
       cell.runtime.dependencySignature = cell.dependencySignature;
     }
+    syncTopLevelRuntimeFields(cell);
     sheet.cells[id] = cell;
   }
 
@@ -1231,6 +1389,7 @@ export class WorkbookStorageAdapter {
     if (Object.prototype.hasOwnProperty.call(sourcePatch, 'channelBinding')) {
       cell.channelBinding = normalizeChannelBinding(sourcePatch.channelBinding);
     }
+    syncTopLevelRuntimeFields(cell);
     sheet.cells[id] = cell;
     return true;
   }

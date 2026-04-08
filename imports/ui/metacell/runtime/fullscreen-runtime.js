@@ -164,6 +164,10 @@ function runFullscreenMarkdownCommand(app, command) {
 function saveFullscreenCell(app) {
   if (!app.fullscreenEditor || !app.fullscreenCellId) return;
   updateFullscreenDraft(app);
+  var cellMeta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(app.fullscreenCellId)
+      : null;
   var raw =
     app.fullscreenEditMode === 'value'
       ? String(app.fullscreenValueDraft || '')
@@ -179,6 +183,9 @@ function saveFullscreenCell(app) {
     app.fullscreenCellId,
     raw,
     app.beginCellUpdateTrace(app.fullscreenCellId, raw),
+    {
+      meta: cellMeta,
+    },
   );
   closeFullscreenCell(app);
 }

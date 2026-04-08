@@ -363,10 +363,7 @@ export function finishFillDrag(app) {
         var dRow = row - source.row;
         var dCol = col - source.col;
         var nextValue =
-          sourceRaw.charAt(0) === '=' ||
-          sourceRaw.charAt(0) === "'" ||
-          sourceRaw.charAt(0) === '>' ||
-          sourceRaw.charAt(0) === '#'
+          sourceRaw.charAt(0) === '=' || isAIFormula(sourceRaw, null)
             ? app.shiftFormulaReferences(sourceRaw, dRow, dCol)
             : sourceRaw;
         applyActiveSourceCellEdit(app, {
@@ -391,3 +388,4 @@ export function finishFillDrag(app) {
     },
   });
 }
+import { isAIFormula } from '../../../lib/ai-formula.js';

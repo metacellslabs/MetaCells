@@ -1,4 +1,5 @@
 import { buildAttachmentHref } from './attachment-render-runtime.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
 import {
   canPreviewAttachmentFile,
   openAttachmentContentPreview,
@@ -7,6 +8,7 @@ import {
 import {
   resolveCellAttachment,
 } from './attachment-cell-facade.js';
+import { clearAttachmentToPlaceholder } from './attachment-selection-facade.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -15,12 +17,7 @@ function getVisibleSheetId(app) {
 }
 
 function getAIResultModeToken(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return 'none';
-  if (raw.charAt(0) === '#') return 'table';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === "'") return 'value';
-  return 'none';
+  return getAIResultMode(rawValue, null) || 'none';
 }
 
 function getAIResultModeLabel(mode) {
@@ -381,18 +378,13 @@ function removeCellAttachment(app, context) {
   var cellId = String(context.cellId || '').toUpperCase();
   var sheetId = String(context.sheetId || getVisibleSheetId(app) || '');
   if (!cellId || !sheetId) return;
-
-  // First clear the cell to empty string. This triggers normal dependency
-  // propagation via applyRawCellUpdate → recomputeFromRawEdit, which properly
-  // invalidates and recomputes downstream cells. Using clearAttachmentToPlaceholder
-  // alone would set pending:true, causing recomputeFromRawEdit to skip dependents
-  // and leaving them with stale data or stuck skeleton loaders.
-  if (typeof app.captureHistorySnapshot === 'function') {
-    app.captureHistorySnapshot('attachment:' + sheetId + ':' + cellId);
-  }
-  if (typeof app.applyRawCellUpdate === 'function') {
-    app.applyRawCellUpdate(sheetId, cellId, '');
-  }
+  clearAttachmentToPlaceholder(app, {
+    sheetId: sheetId,
+    cellId: cellId,
+    withHistory: true,
+    clearComputed: true,
+    renderMode: 'sheet',
+  });
 
   if (typeof app.renderCurrentSheetFromStorage === 'function') {
     app.renderCurrentSheetFromStorage();

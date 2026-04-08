@@ -708,7 +708,7 @@ export function SettingsGeneralSection({
         <h2>General</h2>
       </div>
       <div className="settings-section-copy">
-        <p>Overview of the current AI and communication setup stored in Mongo.</p>
+        <p>Overview of the current AI and communication setup stored in .</p>
       </div>
       <div className="settings-kv-list">
         <div className="settings-kv-item">
@@ -864,7 +864,6 @@ export function SettingsJobsSection({
       <div className="settings-section-copy">
         <p>
           Durable server jobs back AI calls and file conversion. These settings are
-          stored in Mongo and are designed to map cleanly to a future external broker.
         </p>
       </div>
       <div className="settings-provider-card">
@@ -891,7 +890,7 @@ export function SettingsJobsSection({
           </label>
         </div>
         <p className="settings-provider-note">
-          If disabled, queued jobs stay persisted in Mongo and will resume when the
+          If disabled, queued jobs stay persisted in  and will resume when the
           worker is re-enabled.
         </p>
       </div>

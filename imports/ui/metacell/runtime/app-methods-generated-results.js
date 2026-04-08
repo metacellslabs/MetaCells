@@ -1,5 +1,9 @@
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import {
+  isExplicitAsyncAIFormula,
+  isGeneratedAIResultSource,
+} from '../../../lib/ai-formula.js';
+import {
   clearGeneratedResultCell,
   writeGeneratedResultCell,
 } from './generated-result-facade.js';
@@ -72,61 +76,13 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.isExplicitAsyncFormulaRaw =
     function isExplicitAsyncFormulaRaw(rawValue) {
-      var raw = String(rawValue == null ? '' : rawValue);
-      if (!raw) return false;
-      if (raw.charAt(0) === "'" || raw.charAt(0) === '>' || raw.charAt(0) === '#') {
-        return true;
-      }
-      if (raw.charAt(0) !== '=') return false;
-      var expression = raw.substring(1);
-      return /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(expression);
+      return isExplicitAsyncAIFormula(rawValue, null);
     };
 
   SpreadsheetApp.prototype.isGeneratedAIResultSourceRaw =
     function isGeneratedAIResultSourceRaw(rawValue) {
-      var raw = String(rawValue == null ? '' : rawValue);
-      if (!raw) return false;
-      if (raw.charAt(0) === '>' || raw.charAt(0) === '#') return true;
-      if (raw.charAt(0) !== '=') return false;
-      return /(^|[^A-Za-z0-9_])(listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
-        raw.substring(1),
-      );
+      return isGeneratedAIResultSource(rawValue, null);
     };
-
-  SpreadsheetApp.prototype.runQuotedPromptForCell = function runQuotedPromptForCell(
-    cellId,
-    rawValue,
-    inputElement,
-  ) {
-    var raw = String(rawValue == null ? '' : rawValue);
-    if (!raw || raw.charAt(0) !== "'") return false;
-
-    var prompt = raw.substring(1).trim();
-
-    if (!prompt) {
-      applyActiveSourceCellEdit(this, {
-        cellId: cellId,
-        rawValue: '',
-        withHistory: true,
-        inputElement: inputElement,
-      });
-      requestRecompute(this, {
-        reason: 'quoted-empty',
-        localMutation: true,
-      });
-      return true;
-    }
-
-    applyActiveSourceCellEdit(this, {
-      cellId: cellId,
-      rawValue: raw,
-      withHistory: true,
-      inputElement: inputElement,
-    });
-    primeAsyncSourcePendingUi(this, cellId, raw);
-    runManualPromptCompute(this);
-    return true;
-  };
 
   SpreadsheetApp.prototype.parseTablePromptSpec = function parseTablePromptSpec(
     rawValue,

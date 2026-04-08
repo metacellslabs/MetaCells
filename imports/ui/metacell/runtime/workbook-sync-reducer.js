@@ -1,0 +1,291 @@
+import {
+  createInitialWorkbookSyncState,
+  getWorkbookSyncKey,
+} from './workbook-sync-state.js';
+
+function withEffects(state, effects) {
+  return {
+    state,
+    effects: Array.isArray(effects) ? effects : [],
+  };
+}
+
+function deriveSyncKey(event) {
+  if (event && event.sheetData) return getWorkbookSyncKey(event.sheetData);
+  if (event && event.runtimeRevision) return String(event.runtimeRevision || '');
+  if (event && event.documentRevision) return String(event.documentRevision || '');
+  return '';
+}
+
+export function reduceWorkbookSyncEvent(prevState, event) {
+  const state = prevState || createInitialWorkbookSyncState();
+  const type = String((event && event.type) || '');
+
+  switch (type) {
+    case 'BOOTSTRAP_LOADED': {
+      const syncKey = deriveSyncKey(event);
+      return withEffects(
+        {
+          ...state,
+          lifecycle: 'ready',
+          documentRevision: String(event.documentRevision || state.documentRevision || ''),
+          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
+          appliedSyncKey: String(syncKey || state.appliedSyncKey || ''),
+          dirty: false,
+          localRevision: 0,
+          persistedRevision: 0,
+          saveInFlight: false,
+          flushScheduled: false,
+          flushTimerActive: false,
+          deferredSheetData: null,
+          deferredSyncKey: '',
+          deferredReason: '',
+          lastError: null,
+        },
+        [],
+      );
+    }
+
+    case 'LOCAL_EDIT_STARTED':
+      return withEffects(
+        {
+          ...state,
+          localEditActive: true,
+          lifecycle: state.lifecycle === 'booting' ? 'booting' : 'editing',
+        },
+        [],
+      );
+
+    case 'LOCAL_EDIT_FINISHED':
+      return withEffects(
+        {
+          ...state,
+          localEditActive: false,
+          lifecycle: state.saveInFlight ? 'saving' : 'ready',
+        },
+        [],
+      );
+
+    case 'LOCAL_MUTATION_APPLIED': {
+      const localRevision = Number(state.localRevision || 0) + 1;
+      const effects = [];
+      if (!state.flushScheduled && !state.flushTimerActive) {
+        effects.push({ type: 'SCHEDULE_SAVE_FLUSH' });
+      }
+      return withEffects(
+        {
+          ...state,
+          dirty: true,
+          localRevision,
+          flushScheduled: true,
+          flushTimerActive: true,
+          lifecycle: state.localEditActive ? 'editing' : 'ready',
+        },
+        effects,
+      );
+    }
+
+    case 'SAVE_TIMER_FIRED': {
+      const persistedRevision = Number(state.persistedRevision || 0);
+      const localRevision = Number(state.localRevision || 0);
+      if (state.saveInFlight || persistedRevision >= localRevision) {
+        return withEffects(
+          {
+            ...state,
+            flushScheduled: false,
+            flushTimerActive: false,
+            dirty: persistedRevision < localRevision,
+          },
+          [],
+        );
+      }
+      const clientMutationId = Number(state.nextMutationId || 1);
+      return withEffects(
+        {
+          ...state,
+          saveInFlight: true,
+          flushScheduled: false,
+          flushTimerActive: false,
+          nextMutationId: clientMutationId + 1,
+          lastSaveTargetRevision: localRevision,
+          lifecycle: 'saving',
+        },
+        [
+          {
+            type: 'SEND_SAVE',
+            clientMutationId,
+            targetRevision: localRevision,
+          },
+        ],
+      );
+    }
+
+    case 'SAVE_SUCCEEDED': {
+      const persistedRevision = Math.max(
+        Number(state.persistedRevision || 0),
+        Number(event.targetRevision || state.lastSaveTargetRevision || 0),
+      );
+      const localRevision = Number(state.localRevision || 0);
+      const dirty = persistedRevision < localRevision;
+      const effects = [];
+      if (dirty) {
+        effects.push({ type: 'SCHEDULE_SAVE_FLUSH' });
+      }
+      if (event && event.fetchRemoteSnapshot === true) {
+        effects.push({ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-succeeded' });
+      }
+      return withEffects(
+        {
+          ...state,
+          saveInFlight: false,
+          dirty,
+          persistedRevision,
+          flushScheduled: dirty,
+          flushTimerActive: dirty,
+          lifecycle: 'ready',
+          documentRevision: String(event.documentRevision || state.documentRevision || ''),
+          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
+          lastAckMutationId: Math.max(
+            Number(state.lastAckMutationId || 0),
+            Number(event.acknowledgedClientMutationId || 0),
+          ),
+          lastError: null,
+        },
+        effects,
+      );
+    }
+
+    case 'SAVE_CONFLICT':
+      return withEffects(
+        {
+          ...state,
+          saveInFlight: false,
+          flushScheduled: false,
+          flushTimerActive: false,
+          lifecycle: 'conflicted',
+          documentRevision: String(event.documentRevision || state.documentRevision || ''),
+          lastError: 'conflict',
+        },
+        [{ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' }],
+      );
+
+    case 'SAVE_FAILED': {
+      const dirty = Number(state.persistedRevision || 0) < Number(state.localRevision || 0);
+      return withEffects(
+        {
+          ...state,
+          saveInFlight: false,
+          flushScheduled: dirty,
+          flushTimerActive: dirty,
+          lifecycle: 'ready',
+          dirty,
+          lastError: String(event.message || 'save_failed'),
+        },
+        dirty ? [{ type: 'SCHEDULE_SAVE_FLUSH' }] : [],
+      );
+    }
+
+    case 'WS_CONNECTED':
+      return withEffects(
+        {
+          ...state,
+          socketConnected: true,
+          lifecycle: state.lifecycle === 'offline' ? 'ready' : state.lifecycle,
+        },
+        [],
+      );
+
+    case 'WS_DISCONNECTED':
+      return withEffects(
+        {
+          ...state,
+          socketConnected: false,
+          lifecycle: 'offline',
+        },
+        [],
+      );
+
+    case 'REMOTE_PATCH_RECEIVED': {
+      const nextSequence = Number(event.sequence || 0);
+      if (nextSequence > 0 && nextSequence <= Number(state.lastEventSequence || 0)) {
+        return withEffects(state, []);
+      }
+      return withEffects(
+        {
+          ...state,
+          lastEventSequence:
+            nextSequence > 0 ? nextSequence : Number(state.lastEventSequence || 0),
+          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
+          documentRevision: String(
+            event.documentRevision || state.documentRevision || '',
+          ),
+        },
+        [],
+      );
+    }
+
+    case 'REQUEST_REMOTE_SNAPSHOT':
+      return withEffects(
+        state,
+        [{ type: 'FETCH_REMOTE_SNAPSHOT', reason: String(event.reason || '') }],
+      );
+
+    case 'REMOTE_SNAPSHOT_RECEIVED': {
+      const syncKey = deriveSyncKey(event);
+      if (syncKey && syncKey === String(state.appliedSyncKey || '')) {
+        return withEffects(state, []);
+      }
+      if (event && event.canApplyRemote === true) {
+        return withEffects(state, [
+          { type: 'APPLY_SNAPSHOT', sheetData: event.sheetData },
+        ]);
+      }
+      return withEffects(
+        {
+          ...state,
+          deferredSheetData: event.sheetData || null,
+          deferredSyncKey: String(syncKey || ''),
+          deferredReason: String(event.reason || 'gated'),
+        },
+        [{ type: 'SCHEDULE_DEFERRED_APPLY' }],
+      );
+    }
+
+    case 'RETRY_DEFERRED_SNAPSHOT': {
+      if (!state.deferredSheetData) return withEffects(state, []);
+      if (event && event.canApplyRemote === true) {
+        return withEffects(state, [
+          { type: 'APPLY_SNAPSHOT', sheetData: state.deferredSheetData },
+        ]);
+      }
+      return withEffects(state, [{ type: 'SCHEDULE_DEFERRED_APPLY' }]);
+    }
+
+    case 'REMOTE_SNAPSHOT_APPLIED': {
+      const syncKey = deriveSyncKey(event);
+      return withEffects(
+        {
+          ...state,
+          lifecycle: 'ready',
+          documentRevision: String(event.documentRevision || state.documentRevision || ''),
+          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
+          appliedSyncKey: String(syncKey || state.appliedSyncKey || ''),
+          dirty: false,
+          localRevision: 0,
+          persistedRevision: 0,
+          saveInFlight: false,
+          flushScheduled: false,
+          flushTimerActive: false,
+          deferredSheetData: null,
+          deferredSyncKey: '',
+          deferredReason: '',
+          lastError: null,
+        },
+        [],
+      );
+    }
+
+    default:
+      return withEffects(state, []);
+  }
+}

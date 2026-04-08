@@ -209,7 +209,6 @@
 - Durable jobs now start only in the worker runtime.
 - Channel polling now starts only in the worker runtime.
 - The default app startup now runs in `web` mode.
-- Local `start:worker` now attaches to the web dev Mongo instead of trying to start a second local Mongo from the same checkout.
 - Server compute can now reuse already-resolved cells when the stored dependency signature still matches current upstream state.
 - Workbook dependency graph updates now rebuild and persist reverse dependent indexes when cell dependencies change.
 - Server compute now reads persisted reverse dependent indexes directly and only rebuilds them for older workbook documents.

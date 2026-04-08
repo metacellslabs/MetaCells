@@ -2,6 +2,8 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { invokeRpc, isServer } from './runtime-test-helpers.js';
+import { WorkbookStorageAdapter } from '../imports/engine/workbook-storage-adapter.js';
+import { setCachedTextEmbedding } from '../imports/engine/vector-search.js';
 
 function listSpecFiles(rootDir) {
   if (!fs.existsSync(rootDir)) return [];
@@ -217,6 +219,21 @@ function buildWorkbookFromSpec(spec, specFilePath) {
     String((workbook.tabs.find((tab) => tab.type === 'sheet') || {}).id || '');
   workbook.namedCells = namedCells;
   return workbook;
+}
+
+function seedWorkbookEmbeddingMocks(workbook, embeddingMocks) {
+  const mocks = Array.isArray(embeddingMocks) ? embeddingMocks : [];
+  if (!mocks.length) return workbook;
+  const adapter = new WorkbookStorageAdapter(workbook);
+  for (let index = 0; index < mocks.length; index += 1) {
+    const item = mocks[index] && typeof mocks[index] === 'object' ? mocks[index] : {};
+    const text = String(item.text == null ? '' : item.text);
+    const inputType = String(item.inputType || 'passage');
+    const vector = Array.isArray(item.vector) ? item.vector : [];
+    if (!text.trim() || !vector.length) continue;
+    setCachedTextEmbedding(adapter, text, inputType, vector);
+  }
+  return adapter.snapshot();
 }
 
 function getDefaultActiveSheetId(workbook) {
@@ -599,7 +616,10 @@ async function runScenarioStep(sheetId, step) {
 }
 
 async function createWorkbookForScenario(spec, specFilePath, scenarioName) {
-  const workbook = buildWorkbookFromSpec(spec, specFilePath);
+  const workbook = seedWorkbookEmbeddingMocks(
+    buildWorkbookFromSpec(spec, specFilePath),
+    spec && spec.embeddingMocks,
+  );
   const sheetId = await invokeRpc('sheets.create', 
     `${String(spec.name || 'Workbook Spec').trim()} :: ${scenarioName}`,
   );

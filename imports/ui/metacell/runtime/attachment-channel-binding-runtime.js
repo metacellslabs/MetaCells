@@ -1,5 +1,6 @@
 import { getFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
 
 function normalizeChannelLabel(label) {
   return String(label == null ? '' : label)
@@ -36,6 +37,11 @@ function getStoredChannelBinding(app, cellId) {
   return app.getCellChannelBinding(cellId) || null;
 }
 
+function getCellMeta(app, cellId) {
+  if (!app || typeof app.getCellMeta !== 'function') return null;
+  return app.getCellMeta(String(cellId || '').toUpperCase());
+}
+
 function stripChannelMentions(text) {
   return String(text == null ? '' : text)
     .replace(/(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/g, '$1')
@@ -49,28 +55,14 @@ function escapeRegex(text) {
 
 function getChannelBindingMode(app, rawValue) {
   var raw = String(rawValue == null ? '' : rawValue).trim();
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
+  var aiMode = getAIResultMode(raw, getCellMeta(app, activeCellId));
   if (!raw) return 'table';
   if (/^\/([A-Za-z][A-Za-z0-9_-]*)\s*$/.test(raw)) return 'log';
-  if (
-    raw.charAt(0) === '#' &&
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function' &&
-    app.formulaEngine.parseChannelFeedPromptSpec(raw)
-  ) {
+  if (aiMode === 'value') return 'note';
+  if (aiMode === 'list') return 'list';
+  if (aiMode === 'table') {
     return 'table';
-  }
-  if (
-    raw.charAt(0) === '>' &&
-    /(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/.test(raw)
-  ) {
-    return 'list';
-  }
-  if (
-    raw.charAt(0) === "'" &&
-    /(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/.test(raw)
-  ) {
-    return 'note';
   }
   return 'table';
 }
@@ -120,18 +112,6 @@ function getChannelBindingPrompt(app, rawValue) {
     }
   }
 
-  if (raw.charAt(0) === "'") return stripChannelMentions(raw.substring(1));
-
-  if (
-    raw.charAt(0) === '>' &&
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseListShortcutSpec === 'function'
-  ) {
-    var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
-    if (listSpec && listSpec.prompt) return stripChannelMentions(listSpec.prompt);
-  }
-
   if (raw.charAt(0) !== '=') return stripChannelMentions(raw);
   return '';
 }
@@ -172,9 +152,7 @@ function buildChannelBindingRaw(app, rawValue, channelId, channelLabel, mode) {
     normalizedLabel,
   );
   if (!prompt) prompt = buildDefaultChannelBindingPrompt(normalizedMode);
-  if (normalizedMode === 'note') return "' /" + normalizedLabel + ' ' + prompt;
-  if (normalizedMode === 'list') return '> /' + normalizedLabel + ' ' + prompt;
-  return '# /' + normalizedLabel + ' ' + prompt;
+  return '/' + normalizedLabel + ' ' + prompt;
 }
 
 function buildClearedChannelBindingRaw(app, rawValue, channelLabel, bindingMode) {
@@ -193,50 +171,7 @@ function buildClearedChannelBindingRaw(app, rawValue, channelLabel, bindingMode)
   );
   if (!prompt) return '';
 
-  if (channelMode === 'note') return "' " + prompt;
-
-  if (
-    channelMode === 'list' &&
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseListShortcutSpec === 'function'
-  ) {
-    var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
-    var listPrefix = '';
-    if (listSpec && listSpec.includeAttachments) {
-      listPrefix = '+' + (listSpec.days && listSpec.days > 1 ? String(listSpec.days) : '');
-    }
-    return '> ' + (listPrefix ? listPrefix + ' ' : '') + prompt;
-  }
-
-  if (
-    channelMode === 'table' &&
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function'
-  ) {
-    var feedSpec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
-    if (feedSpec) {
-      var feedPrefix =
-        (feedSpec.includeAttachments ? '+' : '') +
-        (feedSpec.days && feedSpec.days > 1 ? String(feedSpec.days) : '');
-      return '# ' + (feedPrefix ? feedPrefix + ' ' : '') + prompt;
-    }
-  }
-
-  if (
-    channelMode === 'table' &&
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseTablePromptSpec === 'function'
-  ) {
-    var tableSpec = app.formulaEngine.parseTablePromptSpec(raw);
-    if (tableSpec && tableSpec.cols && tableSpec.rows) {
-      return '# ' + prompt + ';' + tableSpec.cols + ';' + tableSpec.rows;
-    }
-  }
-
-  return stripSpecificChannelMention(raw, channelLabel);
+  return prompt;
 }
 
 function focusFormulaInputAtEnd(app) {
@@ -350,6 +285,14 @@ export function applyChannelBindingSelection(app, channelId, selectedMode) {
         : null;
     app.commitRawCellEdit(activeCellId, nextRaw, trace, {
       origin: 'toolbar-channel-binding',
+      meta: {
+        ai: {
+          resultMode:
+            getChannelBindingMode(app, nextRaw) === 'note'
+              ? 'value'
+              : getChannelBindingMode(app, nextRaw),
+        },
+      },
     });
   }
   if (typeof app.syncActiveEditorValue === 'function') {
@@ -390,6 +333,11 @@ export function clearChannelBindingSelection(app) {
         : null;
     app.commitRawCellEdit(activeCellId, nextRaw, trace, {
       origin: 'toolbar-channel-binding-clear',
+      meta: {
+        ai: {
+          resultMode: '',
+        },
+      },
     });
   }
   if (typeof app.syncActiveEditorValue === 'function') {

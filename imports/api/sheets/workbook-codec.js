@@ -2,19 +2,31 @@ import { AI_MODE, STORAGE_KEYS } from '../../engine/constants.js';
 import { decodeStorageMap } from './storage-codec.js';
 import { normalizeCellSchedule } from '../../lib/cell-schedule.js';
 import { cloneCellRecordWithComputedValue } from './cell-record-helpers.js';
+import {
+  getAIResultMode,
+  getAIResultModeFromMeta,
+} from '../../lib/ai-formula.js';
 
 const FORMULA_PREFIXES = {
   '=': true,
   '>': true,
   '#': true,
-  "'": true,
 };
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isFormulaSource(value) {
+function normalizeCellMeta(metaValue) {
+  const resultMode = getAIResultModeFromMeta(metaValue);
+  if (!resultMode) return null;
+  return {
+    ai: { resultMode },
+  };
+}
+
+function isFormulaSource(value, metaValue) {
+  if (getAIResultMode(value, metaValue)) return true;
   const source = String(value || '');
   return !!FORMULA_PREFIXES[source.charAt(0)];
 }
@@ -435,8 +447,9 @@ function inferTabsFromFlatStorage(flatStorage, namedCells) {
 
 function buildCellRecord(source, previousCell) {
   const nextSource = String(source || '');
-  const nextSourceType = isFormulaSource(nextSource) ? 'formula' : 'raw';
   const previous = isPlainObject(previousCell) ? previousCell : {};
+  const nextMeta = normalizeCellMeta(previous.meta);
+  const nextSourceType = isFormulaSource(nextSource, nextMeta) ? 'formula' : 'raw';
   const sourceChanged = String(previous.source || '') !== nextSource;
   const nextVersion = sourceChanged
     ? (Number(previous.version) || 0) + 1
@@ -462,10 +475,7 @@ function buildCellRecord(source, previousCell) {
   return {
     source: nextSource,
     sourceType: nextSourceType,
-    meta:
-      previous && previous.meta && typeof previous.meta === 'object'
-        ? { ...previous.meta }
-        : null,
+    meta: nextMeta,
     presentation:
       previous && previous.presentation && typeof previous.presentation === 'object'
         ? { ...previous.presentation }
@@ -671,13 +681,15 @@ export function buildWorkbookFromFlatStorage(
       const cell = sheetEntry.cells[cellId];
       if (!isPlainObject(cell)) return;
       const sourceValue = String(cell.source || '');
+      const meta = normalizeCellMeta(cell.meta);
       const generatedBy = String(cell.generatedBy || '');
       const schedule = normalizeCellSchedule(cell.schedule) || null;
       const channelBinding = normalizeChannelBinding(cell.channelBinding);
       if (!sourceValue && !generatedBy && !schedule && !channelBinding) return;
+      const sourceType = isFormulaSource(sourceValue, meta) ? 'formula' : 'raw';
       const fallbackValue = sourceValue
         ? String(
-            cell.sourceType === 'formula'
+            sourceType === 'formula'
               ? ''
               : sourceValue,
           )
@@ -692,11 +704,12 @@ export function buildWorkbookFromFlatStorage(
       );
       nextCells[cellId] = {
         source: sourceValue,
-        sourceType: cell.sourceType === 'formula' ? 'formula' : 'raw',
+        sourceType,
+        meta,
         value: persistedValue,
         displayValue: persistedDisplayValue,
         state: String(
-          cell.state || (cell.sourceType === 'formula' ? 'stale' : 'resolved'),
+          cell.state || (sourceType === 'formula' ? 'stale' : 'resolved'),
         ),
         generatedBy,
         lastProcessedChannelEventIds: isPlainObject(
@@ -852,15 +865,19 @@ export function buildClientWorkbookSnapshot(workbookValue) {
       if (!cell) return;
       if (String(cell.generatedBy || '').trim()) return;
       const source = String(cell.source || '');
+      const meta = normalizeCellMeta(cell.meta);
       const schedule = normalizeCellSchedule(cell.schedule) || null;
       const channelBinding = normalizeChannelBinding(cell.channelBinding);
       const hasPresentation = hasMeaningfulPresentation(cell);
-      if (!source && !schedule && !channelBinding && !hasPresentation) return;
+      if (!source && !schedule && !channelBinding && !hasPresentation && !meta) return;
 
       const nextCell = {
         source,
-        sourceType: /^[='>#]/.test(source) ? 'formula' : 'raw',
+        sourceType: isFormulaSource(source, meta) ? 'formula' : 'raw',
       };
+      if (meta) {
+        nextCell.meta = meta;
+      }
       if (hasPresentation) {
         nextCell.format = String(cell.format || 'text');
         nextCell.align = String(cell.align || 'left');

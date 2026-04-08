@@ -689,8 +689,14 @@ export const virtualFormulaMethods = {
     var sourceRaw = String(
       this.getCellSourceValue(definition.output.sheetId, sourceCellId, options) || '',
     );
+    var sourceMeta =
+      this.storageService &&
+      typeof this.storageService.getCellMeta === 'function'
+        ? this.storageService.getCellMeta(definition.output.sheetId, sourceCellId)
+        : null;
+    var aiResultMode = getAIResultMode(sourceRaw, sourceMeta);
 
-    if (this.isTableShortcutRaw(sourceRaw)) {
+    if (aiResultMode === 'table') {
       var tableSpec = this.parseTablePromptSpec(sourceRaw);
       if (!tableSpec || !tableSpec.prompt) {
         return { mode: 'sync', matrix: [] };
@@ -724,7 +730,7 @@ export const virtualFormulaMethods = {
       return { mode: 'async', matrix: [], sourceCellId: sourceCellId };
     }
 
-    if (this.isListShortcutRaw(sourceRaw)) {
+    if (aiResultMode === 'list') {
       var listPrompt = this.parseListShortcutPrompt(sourceRaw);
       if (!listPrompt) {
         return { mode: 'sync', matrix: [], sourceCellId: sourceCellId };
@@ -960,3 +966,4 @@ export const virtualFormulaMethods = {
     return '';
   },
 };
+import { getAIResultMode } from '../../lib/ai-formula.js';

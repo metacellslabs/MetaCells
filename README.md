@@ -1,448 +1,585 @@
-# MetaCells `vite`
+# MetaCells `app/`
 
-This directory contains the standalone `vite` runtime: client app, Express server, SQLite-backed persistence, workbook compute engine, AI execution, channels, files, schedules, and desktop packaging support.
+This directory contains the standalone MetaCells runtime:
 
-This README is a technical map of the implemented system on both client and server, with the main code paths for:
+- React client
+- Express server
+- workbook UI/runtime
+- workbook compute engine
+- SQLite-backed persistence
+- AI queue and job worker
+- channels, files, artifacts, schedules
+- virtual formulas
+- desktop packaging support
 
-- changing cells
-- formula evaluation
-- AI formulas
-- channels
-- settings / providers / connector registration
+Important: this runtime is SQLite-backed, not Meteor/Mongo-backed. When tracing workbook state, RPC behavior, jobs, or recompute paths, use the code under `app/`.
 
-## Top-Level Runtime Layout
+## Top-Level Orientation
 
-### Client
+### Client entry
 
 - `client/main.jsx`
-  - frontend bootstrap entry
+  - browser bundle entry
 - `imports/startup/client/index.jsx`
-  - mounts the React app
+  - mounts `App`
 - `imports/ui/app/App.jsx`
-  - top-level application shell
+  - top-level shell and router host
 - `imports/ui/app/router.jsx`
-  - page routing
+  - lightweight in-app router
 - `imports/ui/app/pages/SheetPage.jsx`
-  - workbook page that hosts the spreadsheet runtime
-- `imports/ui/metacell/runtime/index.js`
-  - spreadsheet app class and workbook UI runtime glue
+  - workbook page
+  - loads workbook data
+  - lazy-loads spreadsheet runtime
+  - wires websocket + sync controller
 
-### Server
+### Server entry
 
 - `server.js`
-  - Express server bootstrap
-  - loads all API modules
-  - mounts RPC
-  - mounts artifact and channel-attachment routes
-  - starts websocket server
-  - starts worker-side background systems
-- `imports/startup/server/index.js`
-  - startup validation and middleware bootstrap
+  - Express bootstrap
+  - API module loading
+  - HTTP routes
+  - websocket server
+  - runtime role setup
+  - jobs worker / channel worker startup
+  - mobile/workflow endpoints
 
-### Shared Engine / Storage
+### Main shared runtime
 
-- `imports/engine/storage-service.js`
-  - workbook cell/raw/computed storage operations
 - `imports/engine/formula-engine.js`
-  - formula engine entry
+  - formula evaluation orchestrator
 - `imports/engine/formula-engine/*.js`
-  - parser, mentions, references, recalc, AI methods
+  - parser, references, mentions, recalc, AI, scheduling, virtual formulas
+- `imports/engine/storage-service.js`
+  - workbook cell/runtime access facade used by engine and UI
 - `imports/engine/workbook-storage-adapter.js`
-  - workbook document adapter
+  - in-memory workbook document adapter
+- `imports/api/sheets/workbook-codec.js`
+  - workbook encode/decode/flatten/build helpers
 
-## Main Implemented Subsystems
+## Main Directories
 
-### Workbook UI Runtime
-
-The workbook runtime is assembled from many small runtime modules under:
-
+- `imports/ui/app/`
+  - React application shell, routes, workbook page, dialogs, overlays
 - `imports/ui/metacell/runtime/`
+  - workbook runtime controller and DOM/grid behavior
+- `imports/ui/metacell/sheetDocStorage.js`
+  - client storage wrapper with document revision tracking and local mutation hooks
+- `imports/engine/`
+  - compute engine, formulas, workbook storage model
+- `imports/api/sheets/`
+  - workbook CRUD, persistence, recompute, sync, events
+- `imports/api/ai/`
+  - provider execution, durable AI queue, job-backed processing
+- `imports/api/channels/`
+  - channel definitions, event history, mention resolution, polling/subscriptions
+- `imports/api/files/`
+  - file extraction/conversion and async attachment completion
+- `imports/api/artifacts/`
+  - binary/text artifact persistence and attachment helpers
+- `imports/api/virtual-formulas/`
+  - installable/runtime-executed virtual formulas and watcher integration
+- `imports/api/jobs/`
+  - durable worker queue used by AI/files and other background tasks
+- `imports/api/schedules/`
+  - schedule execution and AI-assisted scheduling flows
+- `server/`
+  - websocket transport helpers and server-side event fanout
 
-Important pieces:
+## Client Workbook Runtime
 
-- `index.js`
-  - SpreadsheetApp runtime entry
-  - integrates formulas, mentions, AI, channels, attachments, selection, history
-- `app-bootstrap-init-runtime.js`
-  - creates app services and FormulaEngine instance
-- `app-bootstrap-setup-runtime.js`
-  - initial render and first compute
-- `app-methods-runtime-core.js`
-  - binds render/compute methods onto SpreadsheetApp
-- `compute-runtime.js`
-  - render pass + compute orchestration
-- `app-methods-cell-update.js`
-  - raw cell updates, pending edit detection, AI draft locks
-- `editor-controller-runtime.js`
-  - edit enter/commit/cancel behavior
-- `selection-runtime.js`
-  - active cell and selection state
-- `mention-runtime.js`
-  - mention autocomplete and insertion
-- `drag-selection-runtime.js`
-  - selection drag + mention drag flows
-- `ai-service.js`
-  - client-side AI formula request orchestration
+The browser workbook is a React page around a non-React runtime controller.
 
-### Sheets API
+### React side
 
-- `imports/api/sheets/index.js`
-  - workbook CRUD and sheet/server methods
-  - server-side workbook recompute hooks
-  - channel-triggered sheet recompute
-- `imports/api/sheets/server/compute.js`
-  - server-side compute graph and dependency propagation
+- `imports/ui/app/pages/SheetPage.jsx`
+  - fetches workbook document over RPC
+  - decodes workbook snapshot
+  - creates `SheetDocStorage`
+  - lazy-loads `mountSpreadsheetApp`
+  - subscribes to `/ws`
+  - bridges remote events into the workbook sync controller
+- `imports/ui/app/components/workbook/`
+  - formula bar
+  - tab bar
+  - overlays
+  - assistant panel
+  - publish/schedule dialogs
+  - viewport shell
 
-### AI API
+### Runtime side
 
-- `imports/api/ai/index.js`
-  - active provider resolution
-  - durable `ai.requestChat`
-  - provider-specific transport code
-  - server-side request execution
+- `imports/ui/metacell/runtime/index.js`
+  - `SpreadsheetApp`
+  - runtime assembly point
+  - installs selection, compute, toolbar, report, attachment, history, panel, fullscreen, and grid methods
+- `imports/ui/metacell/runtime/app-bootstrap-init-runtime.js`
+  - creates storage/AI/formula runtime services
+- `imports/ui/metacell/runtime/app-bootstrap-setup-runtime.js`
+  - first render and initial behavior wiring
+- `imports/ui/metacell/runtime/compute-runtime.js`
+  - compute orchestration and rerender passes
+- `imports/ui/metacell/runtime/grid-manager.js`
+  - grid/table rendering, focus, resize, markdown/attachment display
+- `imports/ui/metacell/runtime/workbook-sync-controller.js`
+  - local save scheduling
+  - conflict handling
+  - deferred remote snapshot apply
+- `imports/ui/metacell/runtime/workbook-sync-reducer.js`
+  - sync state machine
+- `imports/ui/metacell/runtime/ai-service.js`
+  - workbook-side AI request orchestration and cache/debounce behavior
 
-### Settings / Providers / Channels
+## Server Runtime
 
-- `imports/api/settings/index.js`
-  - saved settings document
-  - AI provider persistence
-  - active provider selection
-- `imports/api/settings/providers/*.js`
-  - AI provider registry entries
-- `imports/api/channels/connectors/*.js`
-  - channel connector definitions shown in UI and formulas
-- `imports/api/channels/server/index.js`
-  - channel runtime, send/search/poll/subscribe orchestration
-- `imports/api/channels/server/handlers/*.js`
-  - connector-specific transport implementations
-- `imports/api/channels/runtime-state.js`
-  - builds active channel payload map for formulas and assistant context
+`server.js` is the canonical startup path.
 
-## Cell Change Path
+At startup it:
 
-This is the main path when a user edits a cell in the workbook UI.
+- connects to the database
+- imports API modules so they register RPC methods
+- validates discovered formulas, AI providers, and channel connectors
+- initializes settings and sheets
+- mounts artifact and channel-attachment routes
+- starts websocket broadcasting on `/ws`
+- starts jobs and channel polling workers in the main web process
 
-### 1. User edits a cell
+Related files:
 
-Key files:
+- `imports/startup/server/runtime-role.js`
+  - normalized runtime-role helper; the standalone app now runs as a single web process
+- `server/ws.js`
+  - workbook websocket subscriptions, acks, and heartbeat
+- `server/ws-events.js`
+  - server-scoped event fanout
+
+## Workbook Persistence Model
+
+The runtime stores workbook data as a workbook document rather than a sparse pile of UI-only state.
+
+Key layers:
+
+- `imports/engine/workbook-storage-adapter.js`
+  - tabs, sheets, cells, runtime fields, dependency graph, layout, report content, caches
+- `imports/engine/storage-service.js`
+  - narrow service API used by engine/UI code
+- `imports/api/sheets/workbook-codec.js`
+  - converts between persisted document shape, flat storage maps, and client snapshots
+- `imports/ui/metacell/sheetDocStorage.js`
+  - client wrapper adding revision tracking and local mutation notification
+
+The client edits a local workbook snapshot first, then syncs it back through `sheets.saveWorkbook`.
+
+## Main Execution Flows
+
+### Workbook page load
+
+1. `SheetPage.jsx` loads workbook data through RPC.
+2. `decodeWorkbookDocument(...)` reconstructs the workbook snapshot.
+3. `createSheetDocStorage(...)` wraps the workbook for local mutations.
+4. `mountSpreadsheetApp(...)` creates the runtime controller.
+5. The page subscribes to server events over `/ws`.
+6. `createWorkbookSyncController(...)` manages local save flushing and remote snapshot application.
+
+### Local cell edit
+
+Main files:
 
 - `imports/ui/metacell/runtime/editing-input-runtime.js`
 - `imports/ui/metacell/runtime/editor-controller-runtime.js`
 - `imports/ui/metacell/runtime/app-methods-cell-update.js`
+- `imports/ui/metacell/runtime/compute-runtime.js`
 
 Flow:
 
-1. input enters editing mode
-2. edit session is tracked
-3. commit/cancel is handled by editor controller
-4. committed raw value is written into storage
+1. The active editor tracks the edit session.
+2. Commit writes raw source into storage.
+3. Local compute runs through the formula engine.
+4. Changed cells, formula bar state, overlays, report state, and selection visuals are rerendered.
+5. The sync controller schedules `sheets.saveWorkbook`.
 
-The actual raw write lands in:
+### Remote workbook update
 
-- `SpreadsheetApp.prototype.setRawCellValue`
-- file: `imports/ui/metacell/runtime/app-methods-cell-update.js`
+Main files:
 
-That calls:
+- `server/ws.js`
+- `imports/ui/metacell/runtime/workbook-sync-controller.js`
+- `imports/ui/metacell/runtime/workbook-sync-reducer.js`
 
-- `this.storage.setCellValue(...)`
-- file: `imports/engine/storage-service.js`
+Flow:
 
-### 2. Compute is triggered
+1. The server publishes workbook events with a sequence number.
+2. The client acks and fetches a remote snapshot when needed.
+3. The sync reducer decides whether the remote snapshot can be applied immediately.
+4. If local edits are still in flight, application is deferred and retried.
 
-The UI then calls:
+## Client E2E DSL
 
-- `app.computeAll(...)`
-- file: `imports/ui/metacell/runtime/compute-runtime.js`
+There is a small Puppeteer-backed client test runner for workbook pages:
 
-This is the main recomputation entry for the client workbook.
+- `npm run test:client:dsl -- --sheet <sheetId> --script <path>`
+- `npm run test:client:dsl -- --url http://127.0.0.1:3400/metacell/<sheetId>/<tabId> --script <path>`
 
-### 3. Render is refreshed
+It opens the real workbook page in Chrome, waits for `window.__debugApp` / `window.__debugStorage`, executes a line-based DSL, and exits non-zero on the first failed expectation.
 
-After compute:
+### Example script
 
-- changed cells are rerendered
-- formula bar is synced
-- editor overlay is synced
-- dependency highlight is updated
-- report live values are refreshed
+```txt
+# comments are ignored
+activate C2
+set "hello world"
+expect C2 formula equals "hello world"
 
-Core render methods:
+attach D8 "./fixtures/report.pdf"
+wait 1500
+expect D8 formula contains "__ATTACHMENT__:"
 
-- `renderCurrentSheetFromStorage`
-- `renderChangedCellIds`
-- file: `imports/ui/metacell/runtime/compute-runtime.js`
+remove_file D8
+wait 500
+expect D8 formula contains "__ATTACHMENT__:"
+expect D8 outputText contains "Select file"
+```
 
-## Formula Evaluation Path
+### Supported commands
 
-### Formula registry
+- `activate C2`
+  Selects a mounted grid cell and makes it active.
+- `set C2 "value with spaces"`
+- `set "value for active cell"`
+- `type "value for active cell"`
+  Writes raw source into the cell through the client runtime.
+- `clear C2`
+- `clear`
+  Clears the target cell to `''`.
+- `attach D8 "./path/to/file.pdf"`
+- `attach "./path/to/file.pdf"`
+  Uses the real hidden file input `#attach-file-input` and the client attachment flow.
+- `remove_file D8`
+- `remove_file`
+  Opens the cell action menu and triggers the real `Remove File` action.
+- `wait 1500`
+  Sleeps on the page for the given milliseconds.
+- `expect C2 formula equals "foo"`
+- `expect C2 shownOutput contains "bar"`
+- `expect active activeCellId equals "C2"`
+  Reads current client state through `getClientCellDebugSnapshot(...)` and DOM output.
 
-Formula exports are exposed from:
+### Expect fields
 
-- `imports/ui/metacell/runtime/formulas/index.js`
-  - re-exports from engine formulas
-- `imports/engine/formulas/index.js`
-  - actual formula registry
+For `expect`, the most useful fields are:
 
-### Formula engine
+- `formula`
+- `cellState`
+- `displayValue`
+- `value`
+- `computedValue`
+- `shownOutput`
+- `shownHtml`
+- `outputText`
+- `outputHtml`
+- `raw`
+- `activeCellId`
 
-Main engine entry:
+### Expect operators
 
-- `imports/engine/formula-engine.js`
+- `equals`
+- `not_equals`
+- `contains`
+- `matches`
 
-Important internal modules:
+### Output
 
-- `formula-engine/parser-methods.js`
-  - parses formulas and mentions
-- `formula-engine/reference-methods.js`
-  - cell/range references
-- `formula-engine/mention-methods.js`
-  - `@A1`, named refs, raw refs, region refs, sheet refs
-- `formula-engine/recalc-methods.js`
-  - update/recalc behaviors
-- `formula-engine/ai-methods.js`
-  - `'`, `>`, `#` AI formulas and AI helpers
+The runner prints JSON with:
 
-### What happens
+- `success`
+- `steps`
+- `finalCell`
 
-When `computeAll()` runs:
+Use `--output /tmp/test-result.json` to save the structured result to disk.
 
-1. raw cell contents are scanned
-2. formula-like cells are parsed
-3. dependencies are collected
-4. computed values / display values / errors / state are written into storage
-5. spill results and generated cells are updated
+### Server recompute and dependency propagation
 
-The same engine is also used on the server in:
+Main files:
 
-- `imports/api/sheets/server/compute.js`
-- `imports/api/ai/index.js`
 - `imports/api/sheets/index.js`
-
-## AI Formula Path
-
-AI formulas are workbook-native and are handled through the formula engine plus the AI service.
-
-### Client-side orchestration
-
-- `imports/ui/metacell/runtime/ai-service.js`
+- `imports/api/sheets/server/compute.js`
+- `imports/engine/formula-engine.js`
 
 Responsibilities:
 
-- queues AI requests
-- debounces in auto mode
-- supports manual mode
-- caches results
-- attaches workbook queue metadata
-- calls RPC `ai.requestChat`
+- compute a workbook snapshot on the server
+- rebuild or validate dependency graph state
+- propagate changes through dependent cells
+- apply async AI/file/virtual-formula results back into workbook runtime state
+- publish workbook and server events
+
+## Formula Engine
 
 Main entry:
 
-- `AIService.requestChat(...)`
+- `imports/engine/formula-engine.js`
 
-### Where AI formulas originate
+Main submodules:
 
-AI formula behavior lives in:
-
+- `imports/engine/formula-engine/parser-methods.js`
+  - parses formulas and formula-like sources
+- `imports/engine/formula-engine/reference-methods.js`
+  - resolves cell/range references
+- `imports/engine/formula-engine/mention-methods.js`
+  - resolves `@...` references, attachment text, named refs, region refs, sheet refs
+- `imports/engine/formula-engine/recalc-methods.js`
+  - recalc/update behavior and dependency recording
 - `imports/engine/formula-engine/ai-methods.js`
+  - AI prompt preparation and async result behavior
+- `imports/engine/formula-engine/scheduler-methods.js`
+  - scheduled formula behavior
+- `imports/engine/formula-engine/virtual-formula-methods.js`
+  - virtual formula runtime integration
 
-This covers prompt formulas like:
+Formula registry:
 
-- `'...`
-- `>...`
-- `#...`
+- `imports/engine/formulas/index.js`
 
-and workbook AI helpers such as generated result tracking, attachment context inclusion, and mention expansion.
+Representative formulas currently implemented include:
+
+- arithmetic/aggregation: `SUM`, `AVERAGE`, `COUNT`, `COUNTA`, `MIN`, `MAX`, `SUMIF`, `COUNTIF`
+- lookup/text/date: `VLOOKUP`, `XLOOKUP`, `MATCH`, `INDEX_FORMULA`, `LEFT`, `RIGHT`, `LOWER`, `UPPER`, `TRIM`, `LEN`, `DATEDIF`, `ROUND`
+- logic: `IF`, `IFERROR`, `AND`, `OR`
+- AI/file/search helpers: `FILE`, `PDF`, `DOCX`, `VECSEARCH`, `VECLOOKUPS`, `NEWFORMULA`
+
+## AI Runtime
+
+AI behavior spans both client orchestration and server execution.
+
+### Client-side AI orchestration
+
+- `imports/ui/metacell/runtime/ai-service.js`
+  - auto/manual AI mode
+  - debounce
+  - queue metadata
+  - workbook-local caching
+  - RPC calls to `ai.requestChat`
 
 ### Server-side AI execution
 
 - `imports/api/ai/index.js`
+  - provider resolution
+  - durable queue
+  - retries/timeouts
+  - provider request formatting
+  - queued workbook result application hooks
 
-Responsibilities:
-
-- resolves active provider from settings
-- selects model
-- normalizes messages
-- sends provider request
-- returns content back into workbook flow
-
-Currently implemented provider routing includes OpenAI-compatible providers and Gemini-specific transport.
-
-### AI provider definitions
-
-Registry path:
-
-- `imports/api/settings/providers/index.js`
-
-Provider files:
-
-- `imports/api/settings/providers/OPENAI.js`
-- `imports/api/settings/providers/DEEPSEEK.js`
-- `imports/api/settings/providers/GEMINI.js`
-- `imports/api/settings/providers/OPENROUTER.js`
-- `imports/api/settings/providers/LM_STUDIO.js`
-- others in the same directory
-
-### AI settings persistence
-
-- `imports/api/settings/index.js`
-
-Relevant methods:
-
-- `settings.get`
-- `settings.upsertAIProvider`
-- `settings.setActiveAIProvider`
-
-## Channels Path
-
-Channels are split into connector metadata + runtime handlers.
-
-### Connector registry
-
-- `imports/api/channels/connectors/index.js`
-
-Each connector defines:
-
-- id / type / name
-- settings fields
-- capabilities
-- mentioning formulas
-- help text
-
-Files:
-
-- `imports/api/channels/connectors/*.js`
-
-### Handler runtime
-
-- `imports/api/channels/server/handlers/*.js`
-
-Each handler may implement:
-
-- `testConnection`
-- `send`
-- `poll`
-- `subscribe`
-- `normalizeEvent`
-- `search`
-
-### Server orchestration
-
-- `imports/api/channels/server/index.js`
-
-This file handles:
-
-- saving channel configs
-- polling/subscription worker
-- incoming event normalization
-- saving channel events
-- search/send RPC methods
-- recomputing sheets mentioning a channel
-
-Important methods:
-
-- `settings.upsertCommunicationChannel`
-- `settings.testCommunicationChannel`
-- `channels.pollNow`
-- `channels.send`
-- `channels.sendByLabel`
-- `channels.search`
-- `channels.searchByLabel`
-
-### Channel payloads in formulas
-
-Active channel payloads are built in:
-
-- `imports/api/channels/runtime-state.js`
-
-Sheet recompute hooks that react to channel events:
-
-- `imports/api/channels/server/index.js`
-- `imports/api/sheets/index.js`
-
-Specific recompute entry:
-
-- `recomputeSheetsMentioningChannel(channelLabel)`
-- file: `imports/api/sheets/index.js`
-
-## Path for Changing a Normal Cell
-
-Use these files if the change is about plain values, editing UX, or cell commit behavior:
-
-- `imports/ui/metacell/runtime/editing-input-runtime.js`
-- `imports/ui/metacell/runtime/editor-controller-runtime.js`
-- `imports/ui/metacell/runtime/app-methods-cell-update.js`
-- `imports/engine/storage-service.js`
-- `imports/ui/metacell/runtime/compute-runtime.js`
-
-## Path for Changing Formula Behavior
-
-Use these files if the change is about parsing, references, dependencies, or formula evaluation:
-
-- `imports/engine/formula-engine.js`
-- `imports/engine/formula-engine/parser-methods.js`
-- `imports/engine/formula-engine/reference-methods.js`
-- `imports/engine/formula-engine/mention-methods.js`
-- `imports/engine/formula-engine/recalc-methods.js`
-- `imports/engine/formulas/index.js`
-- formula implementations under `imports/engine/formulas/`
-
-## Path for Changing AI Formula Behavior
-
-Use these files if the change is about prompt formulas, queueing, provider calls, or AI result handling:
+### AI-related entry points in workbook code
 
 - `imports/engine/formula-engine/ai-methods.js`
-- `imports/ui/metacell/runtime/ai-service.js`
-- `imports/api/ai/index.js`
-- `imports/api/settings/providers/*.js`
-- `imports/api/settings/index.js`
-
-## Path for Changing Channels
-
-Use these files if the change is about receive/send/search/mentions/channel configuration:
-
-- `imports/api/channels/connectors/*.js`
-- `imports/api/channels/server/handlers/*.js`
-- `imports/api/channels/server/index.js`
-- `imports/api/channels/runtime-state.js`
-- `imports/api/channels/events.js`
-- `imports/ui/app/pages/SettingsPage.jsx`
-- `imports/ui/app/components/settings/SettingsSections.jsx`
-
-## Path for Changing Server-Side Workbook Compute
-
-Use these files if the change is about durable workbook recompute, dependency graphs, or worker-driven updates:
-
-- `imports/api/sheets/server/compute.js`
 - `imports/api/sheets/index.js`
-- `imports/api/ai/index.js`
+- `imports/api/schedules/index.js`
+- `server.js`
+
+The system supports workbook-native async formulas, queued background execution, and server-side application of returned results.
+
+## Channels
+
+Channels are workbook-visible communication connectors with event history and polling/subscription support.
+
+Main files:
+
+- `imports/api/channels/connectors/`
+  - connector definitions shown in settings/UI
+- `imports/api/channels/server/index.js`
+  - polling/subscription runtime
+  - event ingestion
+  - search over recent event history
+- `imports/api/channels/events.js`
+  - channel event persistence
+- `imports/api/channels/events-server.js`
+  - attachment route middleware
+- `imports/api/channels/mentioning.js`
+  - channel mention parsing and prompt helpers
+- `imports/api/channels/runtime-state.js`
+  - active channel payload map used by formulas and assistant flows
+
+## Files And Artifacts
+
+File and artifact handling is split on purpose:
+
+- `imports/api/artifacts/index.js`
+  - binary/text artifact persistence
+  - attachment source helpers
+  - artifact URL/path generation
+- `imports/api/artifacts/server.js`
+  - HTTP middleware for artifact delivery
+- `imports/api/files/index.js`
+  - local file extraction/conversion
+  - converter integration
+  - async attachment result hooks back into workbook runtime
+
+This is the main path for workbook attachments, generated files, extracted text, and downloadable outputs.
+
+## Virtual Formulas
+
+Virtual formulas are installable/runtime-defined formula packages with execution and watcher support.
+
+Main files:
+
+- `imports/api/virtual-formulas/index.js`
+  - package normalization
+  - installation records
+  - run records
+  - watcher dispatch
+  - runtime hooks
+- `imports/engine/formula-engine/virtual-formula-methods.js`
+  - engine integration point
+
+Important collections/models include:
+
+- `VirtualFormulaDefinitions`
+- `VirtualFormulaInstallations`
+- `VirtualFormulaRuns`
+- `VirtualFormulaRunSteps`
+- `VirtualFormulaWatchers`
+
+## Jobs, Background Work, And Async Continuations
+
+Main files:
+
 - `imports/api/jobs/index.js`
+  - durable queue and worker
+- `imports/api/async-continuations/index.js`
+  - callback/continuation registry for async operations
+- `imports/api/ai/index.js`
+  - AI queue hooks
+- `imports/api/files/index.js`
+  - file queue hooks
 
-## Entry Points to Keep in Mind
+These layers are what let workbook formulas complete asynchronously without blocking the entire request path.
 
-### Client entrypoints
+## AI And Debug Toolkit
 
-- `client/main.jsx`
-- `imports/startup/client/index.jsx`
-- `imports/ui/app/App.jsx`
-- `imports/ui/app/router.jsx`
-- `imports/ui/app/pages/SheetPage.jsx`
+When debugging workbook state, async AI behavior, sync races, or client/server diffs, use these entry points first.
 
-### Server entrypoints
+### Local commands
+
+- `npm run dev`
+  - starts the app in local development mode
+- `npm run check`
+  - runs repo-specific static guards for unsafe workbook/runtime patterns
+- `npm run start:server`
+  - runs checks, then starts the server
+- `npm run start:client`
+  - starts the Vite client only
+- `npm run debug:workbook:client -- --sheet <sheetId> --cells E8,E11`
+  - runs a headless Puppeteer capture against a workbook page and prints client/server/debug state as JSON
+  - if Puppeteer is not installed yet: `npm install --save-dev puppeteer`
+
+### Browser globals
+
+On workbook pages, `SheetPage.jsx` exposes these globals in dev:
+
+- `window.__debugApp`
+  - current `SpreadsheetApp` runtime instance
+- `window.__debugStorage`
+  - current `SheetDocStorage` wrapper
+- `window.__debugSyncController`
+  - central workbook sync controller
+
+Useful calls:
+
+- `window.__debugSyncController.getState()`
+  - returns current sync-machine state
+- `window.__debugSyncController.getDebugLog()`
+  - returns the recent transition/effect log for the sync machine
+- `window.__debugSyncController.clearDebugLog()`
+  - clears the in-memory sync transition log
+- `window.__debugApp.getClientCellDebugSnapshot(["D1", "D7"])`
+  - returns client-side cell/runtime state for selected cells
+- `window.__debugApp.getWebSocketDebugSnapshot()`
+  - returns current websocket state, subscriptions, reconnect flags, and last seen sequences
+
+### Runtime debug flags
+
+- `window.__METACELLS_DEBUG_RECOMPUTE__ = true`
+  - enables recompute diagnostics logging in the browser console
+
+When enabled, recompute paths record recent payloads and log `[recompute]` entries from `imports/ui/metacell/runtime/command-recompute-facade.js`.
+
+### Server-side debug RPCs
+
+Use these when the rendered client state is suspicious and you need the raw persisted/runtime view from the server:
+
+- `rpc("sheets.debugCellState", sheetDocumentId, activeSheetId, ["D1", "D7"])`
+  - returns raw server runtime cell records, effective cell state, and runtime snapshot details
+
+This is the fastest way to compare:
+
+- client storage/runtime view
+- server runtime view
+- current UI rendering
+
+### Headless browser capture
+
+`scripts/debug-workbook-client.mjs` opens a real workbook page in headless Chrome and captures:
+
+- workbook/runtime summary
+- sync-controller state and transition log
+- websocket debug snapshot
+- DOM state for requested cells
+- client cell debug snapshot
+- server `sheets.debugCellState(...)` snapshot for the same cells
+
+Examples:
+
+- `npm run debug:workbook:client -- --sheet <sheetId> --cells E8,E11`
+- `npm run debug:workbook:client -- --sheet <sheetId> --tab <tabId> --cells H8 --output /tmp/h8-debug.json`
+- `npm run debug:workbook:client -- --url http://127.0.0.1:3400/metacell/<sheetId> --cells E8,E11 --full-workbook`
+
+### Built-in workbook debug UI
+
+- the workbook debug console can be enabled from Settings
+- `Cmd/Ctrl+C` on a selection still copies the combined `CLIENT / SERVER / DIFF` debug bundle for quick comparison
+
+### Recommended debug workflow for sync issues
+
+1. Reproduce the issue with DevTools open.
+2. Inspect `window.__debugSyncController.getState()`.
+3. Dump `window.__debugSyncController.getDebugLog()` and look for:
+   - `REMOTE_SNAPSHOT_RECEIVED`
+   - `RETRY_DEFERRED_SNAPSHOT`
+   - `SAVE_SUCCEEDED`
+   - `SAVE_CONFLICT`
+   - `REMOTE_SNAPSHOT_APPLIED`
+4. Compare client and server cell state:
+   - `window.__debugApp.getClientCellDebugSnapshot([...])`
+   - `rpc("sheets.debugCellState", ...)`
+5. If recompute timing looks suspicious, enable `window.__METACELLS_DEBUG_RECOMPUTE__ = true` and reproduce again.
+
+## Current Architectural Boundaries
+
+The codebase already has a partial split between UI/runtime and engine, but the boundary is not fully clean yet.
+
+What is already separated:
+
+- `imports/engine/**` holds most workbook compute logic
+- `imports/ui/metacell/runtime/**` holds DOM/grid/runtime behavior
+
+What is still coupled:
+
+- server modules still import `AIService` from `imports/ui/metacell/runtime/ai-service.js`
+- UI runtime re-exports some engine modules instead of consuming a package boundary
+- parts of engine mention handling still contain browser-aware behavior
+
+If you are trying to split this into separate npm packages later, these are the main seams to clean up first.
+
+## Canonical Files To Start From
+
+If you need to trace behavior quickly, start here:
 
 - `server.js`
-- `imports/startup/server/index.js`
-
-## Practical Rule of Thumb
-
-If you need to change:
-
-- edit UX or local commit behavior
-  - start in `ui/metacell/runtime/*`
-- formula semantics
-  - start in `engine/formula-engine/*` and `engine/formulas/*`
-- AI provider or transport
-  - start in `api/ai/index.js` and `api/settings/providers/*`
-- channels
-  - start in `api/channels/connectors/*`, `api/channels/server/handlers/*`, and `api/channels/server/index.js`
-- workbook persistence or computed state storage
-  - start in `engine/storage-service.js` and `api/sheets/*`
+- `imports/ui/app/pages/SheetPage.jsx`
+- `imports/ui/metacell/runtime/index.js`
+- `imports/ui/metacell/sheetDocStorage.js`
+- `imports/ui/metacell/runtime/workbook-sync-controller.js`
+- `imports/api/sheets/index.js`
+- `imports/api/sheets/server/compute.js`
+- `imports/engine/formula-engine.js`
+- `imports/engine/workbook-storage-adapter.js`
+- `imports/api/ai/index.js`

@@ -32,6 +32,11 @@ function isHiddenMobileRunSheet(sheet) {
   return name.startsWith('Mobile Run:');
 }
 
+function isHiddenE2EWorkbook(sheet) {
+  const name = String((sheet && sheet.name) || '').trim();
+  return /^E2E Workbook\b/i.test(name);
+}
+
 function inferAutomationFieldKind(inputType) {
   const normalized = String(inputType || 'string').trim().toLowerCase();
   if (
@@ -336,7 +341,8 @@ export function HomePage() {
           nextSheets.filter(
             (sheet) =>
               !removedSheetIds.has(String((sheet && sheet._id) || '')) &&
-              !isHiddenMobileRunSheet(sheet),
+              !isHiddenMobileRunSheet(sheet) &&
+              !isHiddenE2EWorkbook(sheet),
           ),
         );
         setIsLoading(false);
@@ -445,7 +451,7 @@ export function HomePage() {
       }
 
       if (type === 'sheets.created') {
-        if (isHiddenMobileRunSheet(payload)) return;
+        if (isHiddenMobileRunSheet(payload) || isHiddenE2EWorkbook(payload)) return;
         removedSheetIdsRef.current.delete(sheetId);
         setSheets((current) => {
           const source = Array.isArray(current) ? current : [];

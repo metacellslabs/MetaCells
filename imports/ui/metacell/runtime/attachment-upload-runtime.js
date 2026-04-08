@@ -19,6 +19,7 @@ import {
   setResolvedAttachmentCell,
 } from './attachment-cell-facade.js';
 import {
+  clearAttachmentToPlaceholder,
   startAttachmentSelectionFromSource,
 } from './attachment-selection-facade.js';
 import { ensureAttachFileInputBinding } from './attachment-picker-facade.js';
@@ -47,7 +48,25 @@ function buildAttachmentQueueMeta(app, ctx) {
     sheetDocumentId: sheetDocumentId,
     activeSheetId: activeSheetId,
     sourceCellId: sourceCellId,
+    attachmentRequestId: String(sourceCtx.attachmentRequestId || '').trim(),
   };
+}
+
+function createAttachmentRequestId() {
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis.crypto &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
+    return String(globalThis.crypto.randomUUID());
+  }
+  return (
+    String(Date.now()) +
+    ':' +
+    Math.random().toString(36).slice(2) +
+    ':' +
+    Math.random().toString(36).slice(2)
+  );
 }
 
 function withClientTimeout(promise, timeoutMs, errorMessage) {
@@ -283,6 +302,10 @@ function readClipboardFileFallback() {
 async function applyAttachmentFileToCell(app, ctx, file) {
   if (!app || !ctx || !file) return false;
   try {
+    var attachmentRequestId = String(
+      ctx.attachmentRequestId || createAttachmentRequestId(),
+    ).trim();
+    ctx.attachmentRequestId = attachmentRequestId;
     setPendingAttachmentCell(app, {
       sheetId: ctx.sheetId,
       cellId: ctx.cellId,
@@ -295,6 +318,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
         sheetId: String((ctx && ctx.sheetId) || ''),
         cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
+        attachmentRequestId: attachmentRequestId,
         pending: true,
         converting: true,
       },
@@ -339,6 +363,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
         sheetId: String((ctx && ctx.sheetId) || ''),
         cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
+        attachmentRequestId: '',
         pending: false,
         converting: false,
       },
@@ -406,6 +431,7 @@ async function applyAttachmentResultToCell(app, ctx, result) {
       sheetDocumentId: String((app && app.sheetDocumentId) || ''),
       sheetId: String((ctx && ctx.sheetId) || ''),
       cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
+      attachmentRequestId: '',
       pending: false,
       converting: false,
     },
@@ -555,6 +581,8 @@ export function handleAttachmentPaste(app, input, clipboardData) {
   var fileUrl = getClipboardFileUrl(clipboardData);
   if (fileUrl) {
     var inferredName = inferAttachmentNameFromUrl(fileUrl);
+    var attachmentRequestId = createAttachmentRequestId();
+    ctx.attachmentRequestId = attachmentRequestId;
     setPendingAttachmentCell(app, {
       sheetId: ctx.sheetId,
       cellId: ctx.cellId,
@@ -566,6 +594,7 @@ export function handleAttachmentPaste(app, input, clipboardData) {
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
         sheetId: String((ctx && ctx.sheetId) || ''),
         cellId: String((ctx && ctx.cellId) || '').toUpperCase(),
+        attachmentRequestId: attachmentRequestId,
         pending: true,
         converting: true,
       },
@@ -682,18 +711,18 @@ export function setupAttachmentUploadControls(app) {
       if (removeButton) {
         var visibleSheetId = getVisibleSheetId(app);
         var removeCellId = String(input.id || '').toUpperCase();
-        // Clear cell to empty string via applyRawCellUpdate so that
-        // recomputeFromRawEdit properly invalidates downstream dependents.
-        // Using clearAttachmentToPlaceholder sets pending:true, which causes
-        // recomputeFromRawEdit to skip dependents and leaves them with stale
-        // data or stuck skeleton loaders.
-        if (typeof app.captureHistorySnapshot === 'function') {
-          app.captureHistorySnapshot('attachment:' + visibleSheetId + ':' + removeCellId);
-        }
-        if (typeof app.applyRawCellUpdate === 'function') {
-          app.applyRawCellUpdate(visibleSheetId, removeCellId, '');
-        }
-        syncActiveAttachmentValue(app, input.id, '');
+        clearAttachmentToPlaceholder(app, {
+          sheetId: visibleSheetId,
+          cellId: removeCellId,
+          withHistory: true,
+          clearComputed: true,
+          renderMode: 'sheet',
+        });
+        syncActiveAttachmentValue(
+          app,
+          input.id,
+          app.storage.getCellValue(visibleSheetId, removeCellId),
+        );
         revealAttachmentCell(app, visibleSheetId, removeCellId);
         forceRenderAttachmentCell(app, visibleSheetId, removeCellId);
         refreshAttachmentUi(app, visibleSheetId);

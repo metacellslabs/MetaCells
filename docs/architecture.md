@@ -2,6 +2,8 @@
 
 MetaCells organizes automation using a spreadsheet-inspired computational model.
 
+Implementation note: the current `app/` runtime uses an Express server with SQLite-backed persistence. Operational debugging should follow the SQLite/RPC code paths, not legacy MongoDB or Meteor assumptions.
+
 Instead of writing traditional programs, users build workflows using **cells**, **worksheets**, and **workbooks**.
 
 Each layer builds on the previous one and allows complex systems to emerge from many small components.

@@ -1,4 +1,9 @@
 import { describeCellSchedule } from '../../../lib/cell-schedule.js';
+import {
+  getAIResultMode,
+  isAIFormula,
+  isGeneratedAIResultSource,
+} from '../../../lib/ai-formula.js';
 import { parseChannelSendCommand } from '../../../api/channels/commands.js';
 import { getAttachmentDisplayLabel } from './attachment-render-runtime.js';
 
@@ -163,21 +168,13 @@ export function formatCellDisplay(app, sheetId, cellId, displayValue, options) {
   }).format(numericValue);
 }
 
-export function getAISkeletonVariant(rawValue) {
-  var raw = String(rawValue || '');
-  if (!raw) return 'default';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === '#') return 'table';
-  return 'default';
+export function getAISkeletonVariant(rawValue, metaValue) {
+  var mode = getAIResultMode(rawValue, metaValue);
+  return mode === 'list' || mode === 'table' ? mode : 'default';
 }
 
-export function getAIResultModeToken(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return '';
-  if (raw.charAt(0) === '#') return 'table';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === "'") return 'value';
-  return '';
+export function getAIResultModeToken(rawValue, metaValue) {
+  return getAIResultMode(rawValue, metaValue);
 }
 
 function stripChannelMentions(text) {
@@ -187,14 +184,21 @@ function stripChannelMentions(text) {
     .trim();
 }
 
+function stripLeadingShortcutMarkers(text) {
+  return String(text == null ? '' : text)
+    .replace(/^\s*(?:[#>']\s*)+/, '')
+    .trim();
+}
+
 export function getVisibleAIFormulaPrompt(app, rawValue) {
   var raw = String(rawValue == null ? '' : rawValue);
   if (!raw) return '';
-  if (raw.charAt(0) === "'") {
-    return stripChannelMentions(raw.substring(1));
+  var mode = getAIResultMode(raw, null);
+  if (mode === 'value') {
+    return stripChannelMentions(stripLeadingShortcutMarkers(raw));
   }
   if (
-    raw.charAt(0) === '>' &&
+    mode === 'list' &&
     app &&
     app.formulaEngine &&
     typeof app.formulaEngine.parseListShortcutSpec === 'function'
@@ -202,10 +206,10 @@ export function getVisibleAIFormulaPrompt(app, rawValue) {
     var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
     var listPrompt = listSpec && listSpec.prompt
       ? stripChannelMentions(listSpec.prompt)
-      : stripChannelMentions(raw.substring(1));
-    return listPrompt ? '> ' + listPrompt : '>';
+      : stripChannelMentions(raw);
+    return listPrompt;
   }
-  if (raw.charAt(0) === '#') {
+  if (mode === 'table') {
     if (
       app &&
       app.formulaEngine &&
@@ -213,8 +217,7 @@ export function getVisibleAIFormulaPrompt(app, rawValue) {
     ) {
       var channelFeedSpec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
       if (channelFeedSpec && channelFeedSpec.prompt) {
-        var channelFeedPrompt = stripChannelMentions(channelFeedSpec.prompt);
-        return channelFeedPrompt ? '# ' + channelFeedPrompt : '#';
+        return stripChannelMentions(channelFeedSpec.prompt);
       }
     }
     if (
@@ -224,12 +227,10 @@ export function getVisibleAIFormulaPrompt(app, rawValue) {
     ) {
       var tableSpec = app.formulaEngine.parseTablePromptSpec(raw);
       if (tableSpec && tableSpec.prompt) {
-        var tablePrompt = stripChannelMentions(tableSpec.prompt);
-        return tablePrompt ? '# ' + tablePrompt : '#';
+        return stripChannelMentions(tableSpec.prompt);
       }
     }
-    var fallbackPrompt = stripChannelMentions(raw.substring(1));
-    return fallbackPrompt ? '# ' + fallbackPrompt : '#';
+    return stripChannelMentions(raw);
   }
   return '';
 }
@@ -313,23 +314,12 @@ export function isChannelSendCommandRaw(rawValue) {
   return !!parseChannelSendCommand(rawValue);
 }
 
-export function isAISpillSourceRaw(rawValue) {
-  return /\b(?:listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
-    String(rawValue || ''),
-  );
+export function isAISpillSourceRaw(rawValue, metaValue) {
+  return isGeneratedAIResultSource(rawValue, metaValue);
 }
 
-export function isAIFormulaRaw(rawValue) {
-  var text = String(rawValue || '');
-  if (!text) return false;
-  if (
-    text.charAt(0) === "'" ||
-    text.charAt(0) === '>' ||
-    text.charAt(0) === '#'
-  ) {
-    return true;
-  }
-  return /\b(?:askAI|listAI|tableAI|recalc|update)\s*\(/i.test(text);
+export function isAIFormulaRaw(rawValue, metaValue) {
+  return isAIFormula(rawValue, metaValue);
 }
 
 function inferAttachmentPreviewFromFormulaRaw(rawValue) {
@@ -388,7 +378,11 @@ export function shouldShowGeneratedAISkeleton(
     return false;
   }
   var sourceRaw = app.getRawCellValue(sourceCellId);
-  if (!isAISpillSourceRaw(sourceRaw)) return false;
+  var sourceMeta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(sourceCellId)
+      : null;
+  if (!isAISpillSourceRaw(sourceRaw, sourceMeta)) return false;
   var sourceState = app.storage.getCellState(sheetId, sourceCellId);
   return sourceState === 'pending' || sourceState === 'stale';
 }
@@ -403,7 +397,11 @@ export function shouldHideGeneratedAIValue(
   var sourceCellId = String(generatedBy || '').toUpperCase();
   if (!sourceCellId) return false;
   var sourceRaw = app.getRawCellValue(sourceCellId);
-  return isAIFormulaRaw(sourceRaw);
+  var sourceMeta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(sourceCellId)
+      : null;
+  return isAIFormulaRaw(sourceRaw, sourceMeta);
 }
 
 export function buildCellRenderModel(app, sheetId, cellId, options) {
@@ -420,12 +418,12 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   )
     ? opts.storedDisplay
     : app.storage.getCellDisplayValue(targetSheetId, normalizedCellId);
-  var isFormula =
-    !!raw &&
-    (raw.charAt(0) === '=' ||
-      raw.charAt(0) === '>' ||
-      raw.charAt(0) === '#' ||
-      raw.charAt(0) === "'");
+  var cellMeta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(normalizedCellId)
+      : null;
+  var aiResultMode = getAIResultMode(raw, cellMeta);
+  var isFormula = !!raw && (raw.charAt(0) === '=' || isAIFormula(raw, cellMeta));
   var storedDisplay = String(storedDisplaySource == null ? '' : storedDisplaySource);
   var storedComputedSource = Object.prototype.hasOwnProperty.call(
     opts,
@@ -459,7 +457,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     : app && typeof app.isEditingCell === 'function'
       ? app.isEditingCell(app.inputById[normalizedCellId] || null)
       : false;
-  var literalDisplay = !!raw && raw.charAt(0) === '#';
+  var literalDisplay = false;
   var showFormulas = opts.showFormulas === true;
   var isChannelCommand = isChannelSendCommandRaw(raw);
   var displayValue = showFormulas
@@ -484,15 +482,40 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   if (shouldHideGeneratedAIValue(app, generatedBy, showFormulas, attachment)) {
     displayValue = '';
   }
-  if (
-    !showFormulas &&
-    !attachment &&
-    !errorHint &&
-    isAIFormulaRaw(raw) &&
-    String(displayValue == null ? '' : displayValue).trim() === String(raw || '').trim()
-  ) {
+  if (!showFormulas && !attachment && !errorHint && isAIFormulaRaw(raw, cellMeta)) {
+    var normalizedDisplayValue = String(displayValue == null ? '' : displayValue).trim();
+    var normalizedRawValue = String(raw || '').trim();
+    var normalizedComputedValue = String(storedComputed == null ? '' : storedComputed).trim();
     var visiblePrompt = getVisibleAIFormulaPrompt(app, raw);
-    if (visiblePrompt) displayValue = visiblePrompt;
+    var normalizedVisiblePrompt = String(visiblePrompt || '').trim();
+
+    if (
+      normalizedComputedValue &&
+      cellState === 'resolved' &&
+      normalizedComputedValue !== normalizedDisplayValue &&
+      (
+        aiResultMode === 'value' ||
+        !normalizedDisplayValue ||
+        normalizedDisplayValue === normalizedRawValue ||
+        (normalizedVisiblePrompt &&
+          normalizedDisplayValue === normalizedVisiblePrompt)
+      )
+    ) {
+      displayValue = storedComputed;
+    } else if (
+      normalizedComputedValue &&
+      cellState === 'resolved' &&
+      (
+        !normalizedDisplayValue ||
+        normalizedDisplayValue === normalizedRawValue ||
+        (normalizedVisiblePrompt &&
+          normalizedDisplayValue === normalizedVisiblePrompt)
+      )
+    ) {
+      displayValue = storedComputed;
+    } else if (normalizedDisplayValue === normalizedRawValue && visiblePrompt) {
+      displayValue = visiblePrompt;
+    }
   }
   var showAISkeleton =
     !showFormulas &&
@@ -507,7 +530,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     ) &&
     (cellState === 'pending' || cellState === 'stale') &&
     (String(displayValue == null ? '' : displayValue).trim() === '...' ||
-      isAIFormulaRaw(raw));
+      isAIFormulaRaw(raw, cellMeta));
   if (
     !showAISkeleton &&
     shouldShowGeneratedAISkeleton(
@@ -534,14 +557,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   );
 
   var formatMeta = getCellFormatMeta(app, targetSheetId, normalizedCellId);
-  var cellMeta =
-    app && typeof app.getCellMeta === 'function'
-      ? app.getCellMeta(normalizedCellId)
-      : null;
-  var aiResultMode =
-    cellMeta && cellMeta.ai && cellMeta.ai.resultMode
-      ? String(cellMeta.ai.resultMode || '')
-      : getAIResultModeToken(raw);
+  aiResultMode = aiResultMode || getAIResultModeToken(raw, cellMeta);
   var channelBinding =
     app && typeof app.getCellChannelBinding === 'function'
       ? app.getCellChannelBinding(normalizedCellId)
@@ -566,7 +582,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     showFormulas: showFormulas,
     attachment: attachment,
     showAISkeleton: showAISkeleton,
-    aiSkeletonVariant: getAISkeletonVariant(raw),
+    aiSkeletonVariant: getAISkeletonVariant(raw, cellMeta),
     aiResultMode: aiResultMode,
     formatMeta: formatMeta,
     channelBinding: channelBinding,

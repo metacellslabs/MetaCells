@@ -1,4 +1,6 @@
 // Description: mention methods extracted from FormulaEngine for smaller logical modules.
+import { getAIResultMode } from '../../lib/ai-formula.js';
+
 export const mentionMethods = {
   collectExplicitMentionTokens(text) {
     var source = String(text == null ? '' : text);
@@ -287,7 +289,13 @@ export const mentionMethods = {
       );
     }
 
-    if (this.isListShortcutRaw(raw)) {
+    var targetMeta =
+      this.storageService &&
+      typeof this.storageService.getCellMeta === 'function'
+        ? this.storageService.getCellMeta(sheetId, targetCellId)
+        : null;
+    var aiResultMode = getAIResultMode(raw, targetMeta);
+    if (aiResultMode === 'list') {
       return this.readListShortcutResult(
         sheetId,
         targetCellId,
@@ -295,17 +303,7 @@ export const mentionMethods = {
         resolutionOptions,
       );
     }
-    if (raw.charAt(0) === '=') {
-      var shortcutPrompt = this.parseListShortcutPrompt(raw);
-      if (shortcutPrompt)
-        return this.readListShortcutResult(
-          sheetId,
-          targetCellId,
-          stack,
-          resolutionOptions,
-        );
-    }
-    if (this.isTableShortcutRaw(raw)) {
+    if (aiResultMode === 'table') {
       return this.readTableShortcutResult(
         sheetId,
         targetCellId,
@@ -327,12 +325,13 @@ export const mentionMethods = {
         sheetId,
         targetCellId,
       );
-      if (
-        state === 'resolved' &&
-        String(computedValue == null ? '' : computedValue) !== '' &&
-        String(displayValue == null ? '' : displayValue) !== ''
-      ) {
-        return displayValue;
+      if (state === 'resolved') {
+        if (String(computedValue == null ? '' : computedValue) !== '') {
+          return computedValue;
+        }
+        if (String(displayValue == null ? '' : displayValue) !== '') {
+          return displayValue;
+        }
       }
     }
 

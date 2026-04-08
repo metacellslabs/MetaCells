@@ -18,6 +18,16 @@ function setTrackerNotice(app, kind, message) {
   }
 }
 
+function reportTrackerError(app, error, fallbackMessage = 'Failed to prepare formula publish dialog') {
+  const message = String(
+    (error && (error.reason || error.message)) || fallbackMessage,
+  ).trim();
+  setTrackerNotice(app, 'error', message);
+  if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+    window.alert(message);
+  }
+}
+
 async function exportRuntimeVirtualFormulaEntry(app, sheetId, cellId) {
   const pkg = await rpc(
     'sheets.exportRuntimeVirtualFormulaPackage',
@@ -254,11 +264,7 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
     try {
       await importVirtualFormulaFromHub(app);
     } catch (error) {
-      setTrackerNotice(
-        app,
-        'error',
-        error && error.message ? error.message : String(error),
-      );
+      reportTrackerError(app, error, 'Failed to import formula from Hub');
     }
   };
 
@@ -283,11 +289,7 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
         fileDependencies,
       });
     } catch (error) {
-      setTrackerNotice(
-        app,
-        'error',
-        error && error.message ? error.message : String(error),
-      );
+      reportTrackerError(app, error, 'Failed to prepare formula package export');
     }
   };
 
@@ -319,11 +321,7 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
           : [],
       });
     } catch (error) {
-      setTrackerNotice(
-        app,
-        'error',
-        error && error.message ? error.message : String(error),
-      );
+      reportTrackerError(app, error, 'Failed to prepare formula publish dialog');
     }
   };
 
@@ -372,10 +370,12 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
       }
       setPublishDialogState(null);
     } catch (error) {
-      setTrackerNotice(
+      reportTrackerError(
         app,
-        'error',
-        error && error.message ? error.message : String(error),
+        error,
+        publishDialogState.mode === 'export'
+          ? 'Failed to export formula package'
+          : 'Failed to publish formula to Hub',
       );
     } finally {
       setIsDialogSubmitting(false);

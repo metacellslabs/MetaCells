@@ -1,10 +1,25 @@
 import { buildSimplePdfBase64 } from '../../../engine/pdf-utils.js';
 
+function isAttachmentPlaceholder(attachment) {
+  var meta = attachment && typeof attachment === 'object' ? attachment : {};
+  if (meta.pending || meta.converting) return false;
+  if (String(meta.error || '').trim()) return false;
+  if (String(meta.name || '').trim()) return false;
+  if (String(meta.content || '').trim()) return false;
+  if (String(meta.contentArtifactId || '').trim()) return false;
+  if (String(meta.binaryArtifactId || '').trim()) return false;
+  if (String(meta.downloadUrl || '').trim()) return false;
+  if (String(meta.previewUrl || '').trim()) return false;
+  if (String(meta.url || '').trim()) return false;
+  return true;
+}
+
 export function getAttachmentDisplayLabel(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
   var name = String(meta.name || '').trim();
   if (name) return name;
   if (String(meta.error || '').trim()) return 'Attachment failed';
+  if (isAttachmentPlaceholder(meta)) return 'Select file';
   if (meta.converting) return 'Converting file...';
   if (meta.pending) return 'Choose file';
   return 'Attached file';
@@ -15,6 +30,7 @@ export function getAttachmentStatusLabel(attachment) {
   var error = String(meta.error || '').trim();
   if (error) return error;
   if (String(meta.statusText || '').trim()) return String(meta.statusText || '').trim();
+  if (isAttachmentPlaceholder(meta)) return '';
   if (meta.converting) return 'Converting file...';
   if (meta.pending) return 'Choose file';
   return '';
@@ -24,6 +40,7 @@ export function renderAttachmentValue(grid, attachment) {
   var meta = attachment || {};
   var pending = !!meta.pending;
   var failed = !!String(meta.error || '').trim();
+  var placeholder = isAttachmentPlaceholder(meta);
   var label = getAttachmentDisplayLabel(meta);
   var status = getAttachmentStatusLabel(meta);
   var name = grid.escapeHtml(String(label || ''));
@@ -35,12 +52,12 @@ export function renderAttachmentValue(grid, attachment) {
   var generated = meta.generated === true;
   var isImage =
     String(meta.type || '').toLowerCase().indexOf('image/') === 0 && !!previewUrl;
-  if (pending || failed) {
+  if (pending || failed || placeholder) {
     var escapedStatus = grid.escapeHtml(String(status || 'Choose file'));
     var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
     return (
       "<div class='attachment-chip " +
-      (failed ? 'failed' : 'pending') +
+      (failed ? 'failed' : pending ? 'pending' : 'placeholder') +
       " full' data-full-name='" +
       (name || 'Attached file') +
       "'><button type='button' class='attachment-select'>" +
@@ -51,7 +68,7 @@ export function renderAttachmentValue(grid, attachment) {
       '</span>' +
       "<span class='attachment-select-text'>" +
       "<span class='attachment-select-label'>" +
-      (name || escapedStatus) +
+      (name || grid.escapeHtml(String(label || escapedStatus))) +
       '</span>' +
       (showSeparateStatus
         ? "<span class='attachment-select-status'>" + escapedStatus + '</span>'

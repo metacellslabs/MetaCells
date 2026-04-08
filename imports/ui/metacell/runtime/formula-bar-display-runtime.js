@@ -1,3 +1,5 @@
+import { getAIResultMode } from '../../../lib/ai-formula.js';
+
 function normalizeChannelLabel(label) {
   return String(label == null ? '' : label)
     .replace(/\s+/g, ' ')
@@ -41,33 +43,37 @@ function getBaseRawValue(app, cellId) {
   return '';
 }
 
-function getShortcutMode(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return '';
-  if (raw.charAt(0) === "'") return 'value';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === '#') return 'table';
-  return '';
+function getCellMeta(app, cellId) {
+  if (!app || typeof app.getCellMeta !== 'function') return null;
+  return app.getCellMeta(String(cellId || '').toUpperCase());
 }
 
-function getVisiblePromptFromRaw(app, rawValue) {
+function getShortcutMode(app, cellId, rawValue) {
+  return getAIResultMode(rawValue, getCellMeta(app, cellId));
+}
+
+function getVisiblePromptFromRaw(app, rawValue, cellId) {
   var raw = String(rawValue == null ? '' : rawValue);
   if (!raw) return '';
-  if (raw.charAt(0) === "'") {
-    return stripChannelMentions(raw.substring(1));
+  var mode = getShortcutMode(app, cellId, raw);
+  if (mode === 'value') {
+    return stripChannelMentions(stripLeadingShortcutMarkers(raw));
   }
   if (
-    raw.charAt(0) === '>' &&
+    mode === 'list' &&
     app &&
     app.formulaEngine &&
     typeof app.formulaEngine.parseListShortcutSpec === 'function'
   ) {
     var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
     return stripChannelMentions(
-      listSpec && listSpec.prompt ? listSpec.prompt : raw.substring(1),
+      listSpec && listSpec.prompt ? listSpec.prompt : raw,
     );
   }
-  if (raw.charAt(0) === '#') {
+  if (mode === 'list') {
+    return stripChannelMentions(raw);
+  }
+  if (mode === 'table') {
     if (
       app &&
       app.formulaEngine &&
@@ -86,7 +92,7 @@ function getVisiblePromptFromRaw(app, rawValue) {
         return stripChannelMentions(tableSpec.prompt);
       }
     }
-    return stripChannelMentions(raw.substring(1));
+    return stripChannelMentions(raw);
   }
   return raw;
 }
@@ -109,7 +115,7 @@ function buildListRaw(app, prompt, baseRaw) {
 
 function buildValueRaw(prompt) {
   var cleanPrompt = stripLeadingShortcutMarkers(prompt);
-  return cleanPrompt ? "' " + cleanPrompt : "' ";
+  return cleanPrompt ? "' " + cleanPrompt : "'";
 }
 
 function buildTableRaw(app, prompt, baseRaw, binding) {
@@ -151,7 +157,7 @@ export function getFormulaBarRawValue(app, cellId) {
 
 export function getFormulaBarDisplayValue(app, rawValue, cellId) {
   var raw = rawValue == null ? getBaseRawValue(app, cellId) : String(rawValue);
-  return getVisiblePromptFromRaw(app, raw);
+  return getVisiblePromptFromRaw(app, raw, cellId);
 }
 
 export function buildFormulaBarRawValue(app, displayValue, options) {
@@ -159,14 +165,21 @@ export function buildFormulaBarRawValue(app, displayValue, options) {
   var cellId = getActiveCellId(app, opts.cellId);
   var baseRaw =
     opts.baseRawValue != null ? String(opts.baseRawValue) : getBaseRawValue(app, cellId);
-  var shortcutMode = getShortcutMode(baseRaw);
+  var shortcutMode = getShortcutMode(app, cellId, baseRaw);
   if (!shortcutMode) return String(displayValue == null ? '' : displayValue);
-  var binding = getCellChannelBinding(app, cellId);
   if (shortcutMode === 'value') {
     return buildValueRaw(displayValue);
   }
   if (shortcutMode === 'list') {
     return buildListRaw(app, displayValue, baseRaw);
   }
-  return buildTableRaw(app, displayValue, baseRaw, binding);
+  if (shortcutMode === 'table') {
+    return buildTableRaw(
+      app,
+      displayValue,
+      baseRaw,
+      getCellChannelBinding(app, cellId),
+    );
+  }
+  return stripChannelMentions(stripLeadingShortcutMarkers(displayValue));
 }

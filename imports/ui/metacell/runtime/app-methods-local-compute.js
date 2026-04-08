@@ -331,6 +331,12 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     var opts = options && typeof options === 'object' ? options : {};
     var normalizedCellId = String(cellId || '').toUpperCase();
     var raw = String(rawValue == null ? '' : rawValue);
+    var shouldDeferRender =
+      opts.deferRender === true &&
+      !!(
+        this.isExplicitAsyncFormulaRaw &&
+        this.isExplicitAsyncFormulaRaw(raw)
+      );
     this.captureHistorySnapshot('cell:' + this.activeSheetId + ':' + normalizedCellId);
     if (this.runChannelSendCommandForCell(normalizedCellId, raw)) {
       traceCellUpdateClient(trace, 'channel_send.dispatched', {
@@ -342,6 +348,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     applyActiveSourceCellEdit(this, {
       cellId: normalizedCellId,
       rawValue: raw,
+      meta: opts.meta,
     });
     this.aiService.notifyActiveCellChanged();
     primeAsyncFormulaPendingUi(this, normalizedCellId, raw);
@@ -428,7 +435,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
       };
 
       if (localTargets.length) {
-        if (opts.deferRender) {
+        if (shouldDeferRender) {
           self.recomputeLocalSyncTargetsBatched(localTargets, {
             batchSize: 20,
             onComplete: function () {
@@ -449,7 +456,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
       finishAfterLocalSync();
     };
 
-    if (opts.deferRender) {
+    if (shouldDeferRender) {
       setTimeout(function () {
         finalizeEditRender();
       }, 0);

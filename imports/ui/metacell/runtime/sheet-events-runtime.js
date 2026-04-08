@@ -159,7 +159,7 @@ export function attachSheetEventSubscription(app) {
     ) {
       return;
     }
-    if (app.hasPendingLocalEdit && app.hasPendingLocalEdit()) return;
+    if (app.hasActiveEditSession && app.hasActiveEditSession()) return;
     const currentVisibleSheetId =
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')
@@ -178,7 +178,7 @@ export function attachSheetEventSubscription(app) {
     if (refreshTimer || typeof window === 'undefined') return;
     refreshTimer = window.setTimeout(() => {
       refreshTimer = null;
-      if (app.hasPendingLocalEdit && app.hasPendingLocalEdit()) return;
+      if (app.hasActiveEditSession && app.hasActiveEditSession()) return;
       const knownRevision = String(
         opts.knownRevisionOverride || app.serverWorkbookRevision || lastSeenRevision || '',
       );
@@ -245,6 +245,11 @@ export function attachSheetEventSubscription(app) {
     lastSocketConnected = nextConnected;
     app.serverPushEventsEnabled = nextConnected;
     app.serverPushConnectionState = status && status.state ? String(status.state) : 'disconnected';
+    if (app.syncController && typeof app.syncController.dispatch === 'function') {
+      app.syncController.dispatch({
+        type: nextConnected ? 'WS_CONNECTED' : 'WS_DISCONNECTED',
+      });
+    }
     if (typeof app.publishUiState === 'function') app.publishUiState();
     if (didReconnect) {
       scheduleRefresh('', [], {
@@ -284,6 +289,15 @@ export function attachSheetEventSubscription(app) {
     const previousKnownRevision = String(
       app.serverWorkbookRevision || lastSeenRevision || '',
     );
+    if (app.syncController && typeof app.syncController.dispatch === 'function') {
+      app.syncController.dispatch({
+        type: 'REMOTE_PATCH_RECEIVED',
+        sequence: eventSequence,
+        runtimeRevision: eventRevision,
+        documentRevision: eventDocumentRevision,
+        changedCellIds: changedCellIds,
+      });
+    }
     if (Number.isFinite(eventSequence) && eventSequence > 0) {
       if (eventSequence <= lastSeenSequence) return;
       lastSeenSequence = eventSequence;

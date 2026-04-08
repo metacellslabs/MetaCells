@@ -5,6 +5,7 @@ import {
   formatChannelEventForPrompt,
   normalizeChannelLabel,
 } from '../../api/channels/mentioning.js';
+import { getAIResultMode } from '../../lib/ai-formula.js';
 
 // Description: ai methods extracted from FormulaEngine for smaller logical modules.
 export const aiMethods = {
@@ -426,7 +427,7 @@ export const aiMethods = {
   isCellDependencyResolved(sheetId, cellId) {
     var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
     if (!raw) return true;
-    var isFormula = /^[='>#]/.test(raw);
+    var isFormula = !!(getAIResultMode(raw, null) || /^[=>#]/.test(raw));
     var state = String(this.storageService.getCellState(sheetId, cellId) || '');
     var computedValue =
       this.storageService &&
@@ -855,10 +856,10 @@ export const aiMethods = {
 
   parseListShortcutSpec(rawFormula) {
     var raw = String(rawFormula == null ? '' : rawFormula);
-    if (!raw || raw.charAt(0) !== '>') return null;
+    if (!raw) return null;
 
     var parsed = this.parseFormulaDisplayPlaceholder(
-      this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
+      this.stripOptionalFormulaQuestionMarker(raw),
     );
     var body = String(parsed.content || '').trim();
     if (!body) return null;
@@ -890,10 +891,10 @@ export const aiMethods = {
 
   parseChannelFeedPromptSpec(rawValue) {
     var raw = String(rawValue == null ? '' : rawValue);
-    if (!raw || raw.charAt(0) !== '#') return null;
+    if (!raw) return null;
 
     var parsed = this.parseFormulaDisplayPlaceholder(
-      this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
+      this.stripOptionalFormulaQuestionMarker(raw),
     );
     var payload = String(parsed.content || '').trim();
     if (!payload) return null;
@@ -923,10 +924,10 @@ export const aiMethods = {
 
   parseTablePromptSpec(rawValue) {
     var raw = String(rawValue == null ? '' : rawValue);
-    if (!raw || raw.charAt(0) !== '#') return null;
+    if (!raw) return null;
 
     var parsed = this.parseFormulaDisplayPlaceholder(
-      this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
+      this.stripOptionalFormulaQuestionMarker(raw),
     );
     var payload = String(parsed.content || '').trim();
     if (!payload) {
@@ -971,7 +972,12 @@ export const aiMethods = {
     var targetRaw = String(
       this.storageService.getCellValue(target.sheetId, target.cellId) || '',
     );
-    if (!this.isTableShortcutRaw(targetRaw)) return null;
+    var targetMeta =
+      this.storageService &&
+      typeof this.storageService.getCellMeta === 'function'
+        ? this.storageService.getCellMeta(target.sheetId, target.cellId)
+        : null;
+    if (getAIResultMode(targetRaw, targetMeta) !== 'table') return null;
 
     var matrix = this.readTableShortcutMatrix(
       target.sheetId,
@@ -1190,7 +1196,27 @@ export const aiMethods = {
       })
       .catch(() => {});
 
-    return '#';
+    var resolvedTableValue = this.readTableShortcutResult(
+      sheetId,
+      sourceCellId,
+      stack,
+      options,
+    );
+    if (String(resolvedTableValue == null ? '' : resolvedTableValue).trim()) {
+      return resolvedTableValue;
+    }
+    var aiMode =
+      this.aiService && typeof this.aiService.getMode === 'function'
+        ? String(this.aiService.getMode() || '')
+        : '';
+    if (
+      aiMode === 'manual' &&
+      !forceRefresh &&
+      !(options && options.manualTriggerAI)
+    ) {
+      return '(manual: click Update)';
+    }
+    return '...';
   },
 
   isTableShortcutRaw(rawValue) {

@@ -20,8 +20,9 @@ export function getAIResultMode(rawValue, metaValue) {
   if (metaMode) return metaMode;
   const raw = String(rawValue == null ? '' : rawValue).trim();
   if (!raw) return '';
-  if (raw.charAt(0) === '#') return 'table';
+  if (raw.charAt(0) === "'") return 'value';
   if (raw.charAt(0) === '>') return 'list';
+  if (raw.charAt(0) === '#') return 'table';
   if (
     raw.charAt(0) === '=' &&
     /\b(?:ASK|askAI)\s*\(/.test(raw.substring(1))
@@ -35,6 +36,15 @@ export function isAIFormula(rawValue, metaValue) {
   if (getAIResultMode(rawValue, metaValue)) return true;
   return /\b(?:ASK|askAI|listAI|tableAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(
     String(rawValue || ''),
+  );
+}
+
+export function isExplicitAsyncAIFormula(rawValue, metaValue) {
+  if (getAIResultMode(rawValue, metaValue)) return true;
+  const raw = String(rawValue == null ? '' : rawValue).trim();
+  if (!raw || raw.charAt(0) !== '=') return false;
+  return /(^|[^A-Za-z0-9_])(askAI|listAI|tableAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(
+    raw.substring(1),
   );
 }
 

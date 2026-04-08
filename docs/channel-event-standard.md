@@ -8,7 +8,7 @@ Every normalized channel event should be readable as:
 
 ```json
 {
-  "eventId": "mongo-event-id",
+  "eventId": "-event-id",
   "event": "message.new",
   "channel": {
     "channelId": "configured-channel-id",

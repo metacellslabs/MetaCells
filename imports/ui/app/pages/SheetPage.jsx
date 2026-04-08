@@ -119,7 +119,7 @@ function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
           ...remoteCells,
           [cellId]: {
             ...(remoteCell || {}),
-            ...(localCell || {}),
+            source: localRaw,
           },
         },
       };
@@ -135,10 +135,12 @@ function loadWorkbookRuntimeDeps() {
       import('../../../api/sheets/workbook-codec.js'),
       import('../../metacell/sheetDocStorage.js'),
       import('../../metacell/runtime/index.js'),
-    ]).then(([codecModule, storageModule, runtimeModule]) => ({
+      import('../../metacell/runtime/workbook-sync-controller.js'),
+    ]).then(([codecModule, storageModule, runtimeModule, syncModule]) => ({
       decodeWorkbookDocument: codecModule.decodeWorkbookDocument,
       createSheetDocStorage: storageModule.createSheetDocStorage,
       mountSpreadsheetApp: runtimeModule.mountSpreadsheetApp,
+      createWorkbookSyncController: syncModule.createWorkbookSyncController,
     }));
   }
   return workbookRuntimeDepsPromise;
@@ -250,10 +252,7 @@ export function SheetPage({
   const appRef = useRef(null);
   const cellContentStoreRef = useRef(null);
   const storageRef = useRef(null);
-  const lastWorkbookDocumentRef = useRef(null);
-  const lastWorkbookSyncKeyRef = useRef('');
-  const pendingWorkbookDocumentRef = useRef(null);
-  const pendingWorkbookSyncKeyRef = useRef('');
+  const syncControllerRef = useRef(null);
   const channelRefreshTimerRef = useRef(null);
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
@@ -265,6 +264,8 @@ export function SheetPage({
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
   const [isPublishingWorkbook, setIsPublishingWorkbook] = useState(false);
   const [isPreparingPublishDialog, setIsPreparingPublishDialog] = useState(false);
+  const [isPreparingVirtualFormulaPublishDialog, setIsPreparingVirtualFormulaPublishDialog] =
+    useState(false);
   const [publishDialogInitialImages, setPublishDialogInitialImages] = useState([]);
   const [publishSuccessResult, setPublishSuccessResult] = useState(null);
   const [virtualFormulaPublishDialogState, setVirtualFormulaPublishDialogState] =
@@ -278,15 +279,19 @@ export function SheetPage({
   const canApplyRemoteWorkbook = () => {
     if (!appRef.current || !storageRef.current) return false;
     if (
-      typeof appRef.current.hasPendingLocalEdit === 'function' &&
-      appRef.current.hasPendingLocalEdit()
+      !syncControllerRef.current ||
+      typeof syncControllerRef.current.getState !== 'function'
     ) {
       return false;
     }
+    const syncState = syncControllerRef.current.getState();
+    if (!syncState || typeof syncState !== 'object') {
+      return false;
+    }
+    if (syncState.localEditActive === true) return false;
     if (
-      storageRef.current &&
-      typeof storageRef.current.hasPendingPersistence === 'function' &&
-      storageRef.current.hasPendingPersistence()
+      typeof syncControllerRef.current.hasPendingPersistence === 'function' &&
+      syncControllerRef.current.hasPendingPersistence()
     ) {
       return false;
     }
@@ -295,19 +300,19 @@ export function SheetPage({
 
   const applyRemoteWorkbookDocument = (workbookDocument, revisions) => {
     if (!appRef.current || !storageRef.current) return false;
-    const revisionInfo = revisions && typeof revisions === 'object' ? revisions : {};
+    const revisionInfo =
+      revisions && typeof revisions === 'object'
+        ? revisions
+        : {
+            documentRevision: '',
+            runtimeRevision: String(revisions || ''),
+          };
     const decodeWorkbookDocument = storageRef.current.decodeWorkbookDocument;
     if (typeof decodeWorkbookDocument !== 'function') return false;
     const nextWorkbook = preserveMoreCompleteLocalAttachments(
       storageRef.current,
       decodeWorkbookDocument(workbookDocument),
     );
-    lastWorkbookDocumentRef.current = workbookDocument;
-    lastWorkbookSyncKeyRef.current = String(
-      revisionInfo.runtimeRevision || revisionInfo.documentRevision || '',
-    );
-    pendingWorkbookDocumentRef.current = null;
-    pendingWorkbookSyncKeyRef.current = '';
     if (
       typeof storageRef.current.setDocumentRevision === 'function' &&
       revisionInfo.documentRevision
@@ -346,24 +351,7 @@ export function SheetPage({
     return true;
   };
 
-  const flushPendingRemoteWorkbook = () => {
-    if (!pendingWorkbookDocumentRef.current) return false;
-    if (!canApplyRemoteWorkbook()) return false;
-    return applyRemoteWorkbookDocument(
-      pendingWorkbookDocumentRef.current,
-      {
-        documentRevision: String(
-          (storageRef.current &&
-            typeof storageRef.current.getDocumentRevision === 'function' &&
-            storageRef.current.getDocumentRevision()) ||
-            '',
-        ),
-        runtimeRevision: String(pendingWorkbookSyncKeyRef.current || ''),
-      },
-    );
-  };
-
-  const syncRemoteSheetIntoRuntime = (sheetData) => {
+  const applyRemoteSheetDataToRuntime = (sheetData) => {
     const nextSheet =
       sheetData && typeof sheetData === 'object' ? sheetData : null;
     if (!nextSheet) return false;
@@ -401,13 +389,7 @@ export function SheetPage({
     if (appRef.current && nextRuntimeRevision) {
       appRef.current.serverWorkbookRevision = nextRuntimeRevision;
     }
-
     if (!nextWorkbookDocument) return false;
-    if (!canApplyRemoteWorkbook()) {
-      pendingWorkbookDocumentRef.current = nextWorkbookDocument;
-      pendingWorkbookSyncKeyRef.current = nextRuntimeRevision || nextDocumentRevision || '';
-      return false;
-    }
     return applyRemoteWorkbookDocument(
       nextWorkbookDocument,
       {
@@ -583,6 +565,7 @@ export function SheetPage({
           decodeWorkbookDocument,
           createSheetDocStorage,
           mountSpreadsheetApp,
+          createWorkbookSyncController,
         }) => {
           if (cancelled || appRef.current) return;
           const tryMountRuntime = () => {
@@ -613,39 +596,22 @@ export function SheetPage({
             );
             const storage = createSheetDocStorage(sheetId, workbook, {
               initialDocumentRevision: initialDocumentRevision,
-              onRuntimeRevisionAcknowledged: (nextRuntimeRevision) => {
-                if (appRef.current && nextRuntimeRevision) {
-                  appRef.current.serverWorkbookRevision = String(nextRuntimeRevision || '');
-                }
-              },
-              onRevisionConflict: (error) => {
-                const conflictRevision = String(
-                  (error &&
-                    error.details &&
-                    (error.details.documentRevision || error.details.revision)) ||
-                    '',
-                );
-                if (
-                  storageRef.current &&
-                  typeof storageRef.current.setDocumentRevision === 'function' &&
-                  conflictRevision
-                ) {
-                  storageRef.current.setDocumentRevision(conflictRevision);
-                }
-                rpc('sheets.one', sheetId)
-                  .then((sheetData) => {
-                    syncRemoteSheetIntoRuntime(sheetData);
-                  })
-                  .catch((error) => {
-                    console.error('Failed to reload sheet after revision conflict', error);
+              hasPendingPersistence: () =>
+                !!(
+                  syncControllerRef.current &&
+                  typeof syncControllerRef.current.hasPendingPersistence === 'function' &&
+                  syncControllerRef.current.hasPendingPersistence()
+                ),
+              onLocalMutation: () => {
+                if (syncControllerRef.current) {
+                  syncControllerRef.current.dispatch({
+                    type: 'LOCAL_MUTATION_APPLIED',
                   });
+                }
               },
             });
             storage.decodeWorkbookDocument = decodeWorkbookDocument;
             storageRef.current = storage;
-            lastWorkbookDocumentRef.current = workbookDocument;
-            lastWorkbookSyncKeyRef.current =
-              initialRuntimeRevision || initialDocumentRevision;
             appRef.current = mountSpreadsheetApp({
               storage: storageRef.current,
               cellContentStore: cellContentStoreRef.current,
@@ -666,12 +632,30 @@ export function SheetPage({
                 }
               },
             });
+            syncControllerRef.current = createWorkbookSyncController({
+              sheetId,
+              storage: storageRef.current,
+              app: appRef.current,
+              documentRevision: initialDocumentRevision,
+              runtimeRevision: initialRuntimeRevision,
+              appliedSyncKey: initialRuntimeRevision || initialDocumentRevision,
+              canApplyRemoteWorkbook: () => canApplyRemoteWorkbook(),
+              applyRemoteSheetData: (sheetData) =>
+                applyRemoteSheetDataToRuntime(sheetData),
+              fetchRemoteSheetData: () => rpc('sheets.one', sheetId),
+            });
+            syncControllerRef.current.dispatch({
+              type: 'BOOTSTRAP_LOADED',
+              documentRevision: initialDocumentRevision,
+              runtimeRevision: initialRuntimeRevision,
+            });
+            appRef.current.syncController = syncControllerRef.current;
             window.__debugApp = appRef.current;
             window.__debugStorage = storageRef.current;
+            window.__debugSyncController = syncControllerRef.current;
             if (typeof onAppReady === 'function') {
               onAppReady(appRef.current);
             }
-            flushPendingRemoteWorkbook();
           };
 
           tryMountRuntime();
@@ -696,6 +680,10 @@ export function SheetPage({
         onAppReady(null);
       }
       appRef.current = null;
+      if (syncControllerRef.current) {
+        syncControllerRef.current.destroy();
+        syncControllerRef.current = null;
+      }
       storageRef.current = null;
       if (
         cellContentStoreRef.current &&
@@ -704,10 +692,7 @@ export function SheetPage({
         cellContentStoreRef.current.clear();
       }
       setWorkbookUiState(null);
-      lastWorkbookDocumentRef.current = null;
-      lastWorkbookSyncKeyRef.current = '';
-      pendingWorkbookDocumentRef.current = null;
-      pendingWorkbookSyncKeyRef.current = '';
+      window.__debugSyncController = null;
     };
   }, [
     isLoading,
@@ -725,7 +710,11 @@ export function SheetPage({
   }, [workbookUiState, onWorkbookUiStateChange]);
 
   useEffect(() => {
-    flushPendingRemoteWorkbook();
+    if (syncControllerRef.current) {
+      syncControllerRef.current.dispatch({
+        type: 'RETRY_DEFERRED_SNAPSHOT',
+      });
+    }
   }, [workbookUiState]);
 
   useEffect(() => {
@@ -756,29 +745,13 @@ export function SheetPage({
 
   useEffect(() => {
     if (isLoading || !sheet || !appRef.current || !storageRef.current) return;
-
-    const nextWorkbookDocument = sheet.workbook || {};
-    const nextWorkbookSyncKey = String(
-      (sheet && sheet.runtimeRevision) ||
-        (sheet && sheet.documentRevision) ||
-        (sheet && sheet.updatedAt && typeof sheet.updatedAt.getTime === 'function'
-          ? sheet.updatedAt.getTime()
-          : sheet && sheet.updatedAt
-            ? sheet.updatedAt
-            : ''),
-    );
-    if (
-      nextWorkbookDocument === lastWorkbookDocumentRef.current &&
-      nextWorkbookSyncKey === lastWorkbookSyncKeyRef.current
-    ) {
-      return;
+    if (syncControllerRef.current) {
+      syncControllerRef.current.dispatch({
+        type: 'REMOTE_SNAPSHOT_RECEIVED',
+        sheetData: sheet,
+        reason: 'react-sheet-update',
+      });
     }
-    if (!canApplyRemoteWorkbook()) {
-      pendingWorkbookDocumentRef.current = nextWorkbookDocument;
-      pendingWorkbookSyncKeyRef.current = nextWorkbookSyncKey;
-      return;
-    }
-    applyRemoteWorkbookDocument(nextWorkbookDocument, nextWorkbookSyncKey);
   }, [isLoading, sheet]);
 
   if (isLoading) {
@@ -1100,7 +1073,8 @@ export function SheetPage({
   };
 
   const handlePublishActiveVirtualFormula = async () => {
-    if (!activeVirtualFormulaUi.available) return;
+    if (!activeVirtualFormulaUi.available || isPreparingVirtualFormulaPublishDialog) return;
+    setIsPreparingVirtualFormulaPublishDialog(true);
     try {
       const preview = await rpc(
         'sheets.previewRuntimeVirtualFormulaPackageExport',
@@ -1130,8 +1104,12 @@ export function SheetPage({
       });
     } catch (error) {
       window.alert(
-        error && error.message ? error.message : 'Failed to publish virtual formula',
+        error && (error.reason || error.message)
+          ? error.reason || error.message
+          : 'Failed to prepare formula publish dialog',
       );
+    } finally {
+      setIsPreparingVirtualFormulaPublishDialog(false);
     }
   };
 
@@ -1341,7 +1319,9 @@ export function SheetPage({
           workbookUiState={workbookUiState}
           appRef={appRef}
           publishedMode={publishedMode}
-          isPreparingPublishDialog={isPreparingPublishDialog}
+          isPreparingPublishDialog={
+            isPreparingPublishDialog || isPreparingVirtualFormulaPublishDialog
+          }
           onOpenPublishDialog={handleOpenPublishDialog}
           onPublishActiveVirtualFormula={handlePublishActiveVirtualFormula}
           activeVirtualFormulaUi={activeVirtualFormulaUi}

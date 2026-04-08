@@ -115,6 +115,10 @@ function normalizeProviders(providers) {
   });
 }
 
+function stableStringify(value) {
+  return JSON.stringify(value == null ? null : value);
+}
+
 function createDefaultSettingsDoc() {
   const now = new Date();
   return {
@@ -361,18 +365,40 @@ export async function resetLMStudioBaseUrlInDb() {
   const fallbackActiveId = String(
     DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
   );
+  const nextActiveAIProviderId =
+    String((current && current.activeAIProviderId) || '') || fallbackActiveId;
+
+  const providersChanged =
+    stableStringify(providers) !== stableStringify(nextProviders);
+  const activeProviderChanged =
+    String((current && current.activeAIProviderId) || '') !==
+    nextActiveAIProviderId;
+
+  if (!providersChanged && !activeProviderChanged) {
+    updateCachedActiveAIProviderType({
+      ...(current || {}),
+      aiProviders: nextProviders,
+      activeAIProviderId: nextActiveAIProviderId,
+    });
+    return String(lmStudioDefault?.baseUrl || '');
+  }
+
   await AppSettings.updateAsync(
     { _id: DEFAULT_SETTINGS_ID },
     {
       $set: {
         aiProviders: nextProviders,
-        activeAIProviderId:
-          String((current && current.activeAIProviderId) || '') ||
-          fallbackActiveId,
+        activeAIProviderId: nextActiveAIProviderId,
         updatedAt: new Date(),
       },
     },
   );
+
+  updateCachedActiveAIProviderType({
+    ...(current || {}),
+    aiProviders: nextProviders,
+    activeAIProviderId: nextActiveAIProviderId,
+  });
 
   return String(lmStudioDefault?.baseUrl || '');
 }
@@ -450,7 +476,7 @@ export async function initSettings() {
   updateCachedJobSettings(settings && settings.jobSettings);
   updateCachedActiveAIProviderType(settings);
   const resetUrl = await resetLMStudioBaseUrlInDb();
-  console.log('[settings] lmStudioBaseUrl.reset', { baseUrl: resetUrl });
+  console.log('[settings] lmStudioBaseUrl.reset', resetUrl);
 }
 
 

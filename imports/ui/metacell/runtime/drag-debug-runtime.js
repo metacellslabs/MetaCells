@@ -1,10 +1,92 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 import { getVisibleAIFormulaPrompt } from './cell-render-model.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
     ? String(app.getVisibleSheetId() || '')
     : String(app.activeSheetId || '');
+}
+
+function getDocumentRevisionForDebug(app) {
+  if (
+    !app ||
+    !app.storage ||
+    !app.storage.storage ||
+    typeof app.storage.storage.getDocumentRevision !== 'function'
+  ) {
+    return '';
+  }
+  try {
+    return String(app.storage.storage.getDocumentRevision() || '');
+  } catch (_error) {
+    return '';
+  }
+}
+
+function getActiveCellIdForDebug(app) {
+  if (app && typeof app.getSelectionActiveCellId === 'function') {
+    return String(app.getSelectionActiveCellId() || '').toUpperCase();
+  }
+  return String((app && app.activeCellId) || '').toUpperCase();
+}
+
+function getAnchorCellIdForDebug(app) {
+  if (app && typeof app.getSelectionAnchorCellId === 'function') {
+    return String(app.getSelectionAnchorCellId() || '').toUpperCase();
+  }
+  return String((app && app.selectionAnchorId) || '').toUpperCase();
+}
+
+function formatSelectionRangeForDebug(app) {
+  if (!app || typeof app.getSelectionRange !== 'function') return '';
+  var range = app.getSelectionRange();
+  if (
+    !range ||
+    !Number.isFinite(range.startCol) ||
+    !Number.isFinite(range.endCol) ||
+    !Number.isFinite(range.startRow) ||
+    !Number.isFinite(range.endRow)
+  ) {
+    return '';
+  }
+  if (typeof app.formatCellId !== 'function') return '';
+  return (
+    String(app.formatCellId(range.startCol, range.startRow) || '') +
+    ':' +
+    String(app.formatCellId(range.endCol, range.endRow) || '')
+  );
+}
+
+function buildDebugSummaryLine(app, entries, syncState) {
+  var selectedCellIds =
+    app && typeof app.getSelectedCellIds === 'function'
+      ? app.getSelectedCellIds()
+      : [];
+  var sourceKeys = Array.isArray(entries)
+    ? entries.map(function (entry) {
+        return String((entry && entry.sourceKey) || '');
+      }).filter(Boolean)
+    : [];
+  return [
+    'visibleSheetId=' + JSON.stringify(getVisibleSheetId(app)),
+    'activeCellId=' + JSON.stringify(getActiveCellIdForDebug(app)),
+    'anchorCellId=' + JSON.stringify(getAnchorCellIdForDebug(app)),
+    'selectionRange=' + JSON.stringify(formatSelectionRangeForDebug(app)),
+    'selectedCellIds=' + JSON.stringify(Array.isArray(selectedCellIds) ? selectedCellIds : []),
+    'debugEntryCount=' + JSON.stringify(Number(Array.isArray(entries) ? entries.length : 0)),
+    'entrySourceKeys=' + JSON.stringify(sourceKeys),
+    'documentRevision=' + JSON.stringify(
+      String(
+        (syncState && syncState.documentRevision) || getDocumentRevisionForDebug(app) || '',
+      ),
+    ),
+    'runtimeRevision=' + JSON.stringify(
+      String((syncState && syncState.runtimeRevision) || (app && app.serverWorkbookRevision) || ''),
+    ),
+    'serverPushEnabled=' + JSON.stringify(!!(app && app.serverPushEventsEnabled)),
+    'serverPushState=' + JSON.stringify(String((app && app.serverPushConnectionState) || '')),
+  ].join('\t');
 }
 
 function getRenderedCellOutput(input) {
@@ -379,11 +461,25 @@ function getAttachmentMetaForDebug(app, raw) {
   }
 }
 
+function getCellMetaForDebug(app, sheetId, cellId) {
+  if (!app || !app.storage || typeof app.storage.getCellMeta !== 'function') {
+    return null;
+  }
+  try {
+    return app.storage.getCellMeta(String(sheetId || ''), String(cellId || '').toUpperCase());
+  } catch (_error) {
+    return null;
+  }
+}
+
 function serializeDebugEntryData(data) {
   var entry = data && typeof data === 'object' ? data : {};
   return [
     'address=' + String(entry.address || ''),
     'name=' + String(entry.name || ''),
+    'aiResultMode=' + JSON.stringify(String(entry.aiResultMode || '')),
+    'userPrompt=' + JSON.stringify(String(entry.userPrompt || '')),
+    'serializedShortcut=' + JSON.stringify(entry.serializedShortcut === true),
     'formula=' + JSON.stringify(String(entry.formula || '')),
     'cellState=' + JSON.stringify(String(entry.cellState || '')),
     'errorHint=' + JSON.stringify(String(entry.errorHint || '')),
@@ -433,6 +529,8 @@ function normalizeVisibleDebugOutput(display, computed, output) {
 function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
   var normalizedCellId = String(cellId || '').toUpperCase();
   var raw = String(app.storage.getCellValue(sheetId, normalizedCellId) || '');
+  var aiResultMode = String(getAIResultMode(raw, getCellMetaForDebug(app, sheetId, normalizedCellId)) || '');
+  var userPrompt = String(getVisibleAIFormulaPrompt(app, raw) || '');
   var storedDisplay = String(
     app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '',
   );
@@ -463,6 +561,9 @@ function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
   return {
     address: formatDebugAddress(currentSheetId, sheetId, normalizedCellId),
     name: names.length ? names.join(',') : '',
+    aiResultMode: aiResultMode,
+    userPrompt: userPrompt,
+    serializedShortcut: !!(aiResultMode && userPrompt && raw.trim() !== userPrompt.trim()),
     formula: raw,
     cellState: state,
     errorHint: errorHint,
@@ -568,6 +669,20 @@ function getWorkbookCellRecordForDebug(workbook, sheetId, cellId) {
   return cell || null;
 }
 
+function indexServerCellDebugStates(serverCells) {
+  var items = Array.isArray(serverCells) ? serverCells : [];
+  var map = Object.create(null);
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i] && typeof items[i] === 'object' ? items[i] : null;
+    if (!item) continue;
+    var sheetId = String(item.sheetId || '').trim();
+    var cellId = String(item.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId) continue;
+    map[sheetId + ':' + cellId] = item;
+  }
+  return map;
+}
+
 function getGeneratedCountForWorkbookDebug(workbook, sheetId, cellId) {
   var sourceWorkbook = workbook && typeof workbook === 'object' ? workbook : null;
   var sheets = sourceWorkbook && sourceWorkbook.sheets && typeof sourceWorkbook.sheets === 'object'
@@ -589,15 +704,34 @@ function getGeneratedCountForWorkbookDebug(workbook, sheetId, cellId) {
   return count;
 }
 
-function buildServerDebugEntryData(app, currentSheetId, workbook, sheetId, cellId, syncState) {
+function buildServerDebugEntryData(
+  app,
+  currentSheetId,
+  workbook,
+  sheetId,
+  cellId,
+  syncState,
+  serverCellState,
+) {
   var normalizedCellId = String(cellId || '').toUpperCase();
-  var cell = getWorkbookCellRecordForDebug(workbook, sheetId, normalizedCellId) || {};
-  var raw = String(cell.source || '');
-  var storedDisplay = String(cell.displayValue || '');
-  var computed = String(cell.value || '');
-  var state = String(cell.state || '');
-  var errorHint = String(cell.error || '');
-  var generatedBy = String(cell.generatedBy || '');
+  var serverState =
+    serverCellState && typeof serverCellState === 'object' ? serverCellState : null;
+  var rawRecord =
+    serverState && serverState.rawRecord && typeof serverState.rawRecord === 'object'
+      ? serverState.rawRecord
+      : getWorkbookCellRecordForDebug(workbook, sheetId, normalizedCellId) || {};
+  var effective =
+    serverState && serverState.effective && typeof serverState.effective === 'object'
+      ? serverState.effective
+      : rawRecord;
+  var raw = String(rawRecord.source || '');
+  var aiResultMode = String(getAIResultMode(raw, rawRecord.meta || null) || '');
+  var userPrompt = String(getVisibleAIFormulaPrompt(app, raw) || '');
+  var storedDisplay = String(effective.displayValue || rawRecord.displayValue || '');
+  var computed = String(effective.value || rawRecord.value || '');
+  var state = String(effective.state || rawRecord.state || '');
+  var errorHint = String(effective.error || rawRecord.error || '');
+  var generatedBy = String(effective.generatedBy || rawRecord.generatedBy || '');
   var mentionRefs = getMentionRefsForRaw(app, raw);
   var attachmentMeta = getAttachmentMetaForDebug(app, raw);
   var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay);
@@ -605,6 +739,9 @@ function buildServerDebugEntryData(app, currentSheetId, workbook, sheetId, cellI
   return {
     address: formatDebugAddress(currentSheetId, sheetId, normalizedCellId),
     name: '',
+    aiResultMode: aiResultMode,
+    userPrompt: userPrompt,
+    serializedShortcut: !!(aiResultMode && userPrompt && raw.trim() !== userPrompt.trim()),
     formula: raw,
     cellState: state,
     errorHint: errorHint,
@@ -619,11 +756,17 @@ function buildServerDebugEntryData(app, currentSheetId, workbook, sheetId, cellI
     runtimeRevision: String((syncState && syncState.runtimeRevision) || ''),
     serverPushEnabled: false,
     serverPushState: 'server-snapshot',
-    sourceVersion: Number(cell.sourceVersion || cell.version || 0),
-    computedVersion: Number(cell.computedVersion || 0),
-    dependencyVersion: Number(cell.dependencyVersion || 0),
-    dependencySignature: String(cell.dependencySignature || ''),
-    generatedCount: getGeneratedCountForWorkbookDebug(workbook, sheetId, normalizedCellId),
+    sourceVersion: Number(rawRecord.sourceVersion || rawRecord.version || 0),
+    computedVersion: Number(rawRecord.computedVersion || 0),
+    dependencyVersion: Number(rawRecord.dependencyVersion || 0),
+    dependencySignature: String(rawRecord.dependencySignature || ''),
+    generatedCount:
+      serverState && rawRecord && typeof rawRecord === 'object'
+        ? Number(
+            rawRecord.generatedCount ||
+              getGeneratedCountForWorkbookDebug(workbook, sheetId, normalizedCellId),
+          )
+        : getGeneratedCountForWorkbookDebug(workbook, sheetId, normalizedCellId),
     attachmentMeta: attachmentMeta,
   };
 }
@@ -711,7 +854,9 @@ async function getSelectedRangeDebugBundleText(app) {
   var diffLines = [];
   var currentSheetId = getVisibleSheetId(app);
   var serverWorkbook = null;
+  var serverCellStateMap = null;
   var syncState = null;
+  var summaryLine = '';
 
   for (var i = 0; i < entries.length; i++) {
     var entry = entries[i];
@@ -726,27 +871,56 @@ async function getSelectedRangeDebugBundleText(app) {
 
   if (app && app.sheetDocumentId) {
     try {
-      var serverResult = await rpc('sheets.one', app.sheetDocumentId);
-      serverWorkbook =
-        serverResult && serverResult.workbook && typeof serverResult.workbook === 'object'
-          ? serverResult.workbook
-          : null;
-      syncState = serverResult && typeof serverResult === 'object'
+      var debugResult = await rpc(
+        'sheets.debugCellState',
+        app.sheetDocumentId,
+        currentSheetId,
+        entries.map(function (entry) {
+          return String((entry && entry.cellId) || '').toUpperCase();
+        }),
+      );
+      serverCellStateMap = indexServerCellDebugStates(
+        debugResult && debugResult.cells,
+      );
+      syncState = debugResult && typeof debugResult === 'object'
         ? {
-            documentRevision: String(serverResult.documentRevision || ''),
-            runtimeRevision: String(serverResult.runtimeRevision || ''),
+            documentRevision: String(debugResult.documentRevision || ''),
+            runtimeRevision: String(debugResult.runtimeRevision || ''),
           }
         : null;
     } catch (_error) {
-      serverWorkbook = null;
-      syncState = null;
+      serverCellStateMap = null;
+      try {
+        var serverResult = await rpc('sheets.one', app.sheetDocumentId);
+        serverWorkbook =
+          serverResult && serverResult.workbook && typeof serverResult.workbook === 'object'
+            ? serverResult.workbook
+            : null;
+        syncState = serverResult && typeof serverResult === 'object'
+          ? {
+              documentRevision: String(serverResult.documentRevision || ''),
+              runtimeRevision: String(serverResult.runtimeRevision || ''),
+            }
+          : null;
+      } catch (_nestedError) {
+        serverWorkbook = null;
+        syncState = null;
+      }
     }
   }
 
-  if (!serverWorkbook) {
-    return ['CLIENT', clientLines.join('\n'), 'SERVER', 'unavailable', 'DIFF', 'unavailable'].join(
-      '\n',
-    );
+  if (!serverWorkbook && !serverCellStateMap) {
+    summaryLine = buildDebugSummaryLine(app, entries, syncState);
+    return [
+      'SUMMARY',
+      summaryLine,
+      'CLIENT',
+      clientLines.join('\n'),
+      'SERVER',
+      'unavailable',
+      'DIFF',
+      'unavailable',
+    ].join('\n');
   }
 
   for (var j = 0; j < entries.length; j++) {
@@ -764,12 +938,19 @@ async function getSelectedRangeDebugBundleText(app) {
       serverEntry.sheetId,
       serverEntry.cellId,
       syncState,
+      serverCellStateMap
+        ? serverCellStateMap[String(serverEntry.sheetId || '') + ':' + String(serverEntry.cellId || '').toUpperCase()]
+        : null,
     );
     serverLines.push(serializeDebugEntryData(serverEntryData));
     diffLines.push(buildDebugDiffLine(serverEntry, clientEntryData, serverEntryData));
   }
 
+  summaryLine = buildDebugSummaryLine(app, entries, syncState);
+
   return [
+    'SUMMARY',
+    summaryLine,
     'CLIENT',
     clientLines.join('\n'),
     'SERVER',

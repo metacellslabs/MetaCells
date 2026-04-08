@@ -2,6 +2,7 @@ function buildDefaultRuntimeCache() {
   return {
     requests: {
       computeToken: 0,
+      refreshToken: 0,
       manualUpdateToken: 0,
       refreshVisibleSheetRequest: null,
     },

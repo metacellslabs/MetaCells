@@ -9,8 +9,40 @@ import {
 export function installCellUpdateMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
 
-  SpreadsheetApp.prototype.hasPendingLocalEdit = function hasPendingLocalEdit() {
-    if (this.activeInput && this.isEditingCell(this.activeInput)) return true;
+  SpreadsheetApp.prototype.hasPendingPersistence =
+    function hasPendingPersistence() {
+      if (
+        this.syncController &&
+        typeof this.syncController.hasPendingPersistence === 'function'
+      ) {
+        return this.syncController.hasPendingPersistence();
+      }
+      return !!(
+        this.storage &&
+        this.storage.storage &&
+        typeof this.storage.storage.hasPendingPersistence === 'function' &&
+        this.storage.storage.hasPendingPersistence()
+      );
+    };
+
+  SpreadsheetApp.prototype.hasActiveEditSession =
+    function hasActiveEditSession() {
+      if (
+        this.syncController &&
+        typeof this.syncController.getState === 'function'
+      ) {
+        var syncState = this.syncController.getState();
+        if (syncState && syncState.localEditActive === true) return true;
+      }
+      return !!(
+        this.activeInput &&
+        typeof this.isEditingCell === 'function' &&
+        this.isEditingCell(this.activeInput)
+      );
+    };
+
+  SpreadsheetApp.prototype.hasUnsavedFormulaBarEdit =
+    function hasUnsavedFormulaBarEdit() {
     if (!this.activeInput || !this.formulaInput) return false;
     if (document.activeElement !== this.formulaInput) return false;
 
@@ -24,12 +56,19 @@ export function installCellUpdateMethods(SpreadsheetApp) {
     return currentFormulaValue !== storedRawValue;
   };
 
+  SpreadsheetApp.prototype.hasPendingLocalEdit = function hasPendingLocalEdit() {
+    return this.hasActiveEditSession() || this.hasUnsavedFormulaBarEdit();
+  };
+
   SpreadsheetApp.prototype.syncAIDraftLock = function syncAIDraftLock() {
     if (!this.aiService || typeof this.aiService.setEditDraftLock !== 'function')
       return;
-    var locked = this.hasPendingLocalEdit();
-    this.aiService.setEditDraftLock(locked);
-    this.syncServerEditLock(locked);
+    var aiDraftLocked = this.hasPendingLocalEdit();
+    var serverEditLocked =
+      typeof this.hasActiveEditSession === 'function' &&
+      this.hasActiveEditSession();
+    this.aiService.setEditDraftLock(aiDraftLocked);
+    this.syncServerEditLock(serverEditLocked);
   };
 
   SpreadsheetApp.prototype.syncServerEditLock = function syncServerEditLock(locked) {
@@ -113,13 +152,7 @@ export function installCellUpdateMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.isFormulaLikeRawValue = function isFormulaLikeRawValue(rawValue) {
     var raw = String(rawValue == null ? '' : rawValue);
-    return (
-      !!raw &&
-      (raw.charAt(0) === '=' ||
-        raw.charAt(0) === '>' ||
-        raw.charAt(0) === '#' ||
-        raw.charAt(0) === "'")
-    );
+    return !!raw && (raw.charAt(0) === '=' || isAIFormula(raw, null));
   };
 
   SpreadsheetApp.prototype.beginCellUpdateTrace = function beginCellUpdateTrace(
@@ -136,3 +169,4 @@ export function installCellUpdateMethods(SpreadsheetApp) {
     return trace;
   };
 }
+import { isAIFormula } from '../../../lib/ai-formula.js';

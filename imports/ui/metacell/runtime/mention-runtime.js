@@ -575,8 +575,7 @@ export function setAvailableChannels(app, channels) {
 export function canInsertFormulaMention(app, raw) {
   var text = String(raw == null ? '' : raw).trim();
   if (!text) return false;
-  var prefix = text.charAt(0);
-  return prefix === '=' || prefix === '#' || prefix === "'";
+  return text.charAt(0) === '=' || isAIFormula(text, null);
 }
 
 import { getSelectionRangeState } from './selection-range-facade.js';
@@ -769,3 +768,4 @@ export function clearFormulaMentionPreview(app, input) {
     app.formulaMentionPreview = null;
   }
 }
+import { isAIFormula } from '../../../lib/ai-formula.js';

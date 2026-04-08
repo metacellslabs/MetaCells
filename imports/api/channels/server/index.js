@@ -816,12 +816,14 @@ registerAIQueueSheetRuntimeHooks({
     loadChannelPayloads: async () => getActiveChannelPayloadMap(),
   });
 
-  registerStartupHook(() => {
-    migrateLegacyChannelEvents().catch((error) => {
+  registerStartupHook(async () => {
+    try {
+      await migrateLegacyChannelEvents();
+    } catch (error) {
       logChannelRuntime('legacy.events.migration_failed', {
         message: error && error.message ? error.message : String(error),
       });
-    });
+    }
   });
 
   registerMethods({

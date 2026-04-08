@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import http from 'http';
 import { connectToDatabase } from './lib/db.js';
-import { getMethodHandler, getRegisteredMethodNames, invokeMethod } from './lib/rpc.js';
+import { getMethodHandler, invokeMethod } from './lib/rpc.js';
 import { runStartupHooks } from './lib/startup-hooks.js';
 import { setupWorkbookWebSocketServer } from './server/ws.js';
 import {
@@ -46,7 +46,10 @@ import { createChannelEventAttachmentMiddleware } from './imports/api/channels/e
 
 // --- Import init functions ---
 import { initSettings, getJobSettingsSync } from './imports/api/settings/index.js';
-import { initSheets } from './imports/api/sheets/index.js';
+import {
+  initSheets,
+  startSheetsStartupSelfHealBackground,
+} from './imports/api/sheets/index.js';
 import {
   registerJobsRuntimeHooks,
   startJobsWorker,
@@ -86,7 +89,7 @@ const MOBILE_RESOURCE_BINDING_CELL_IDS = [
   'Z7',
   'Z8',
 ];
-const MOBILE_BACKEND_BASE_URL = 'http://localhost:3400';
+const MOBILE_BACKEND_BASE_URL = 'http://192.168.3.26:3400';
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -1246,19 +1249,33 @@ async function buildMobileAutomationResult(payload) {
   });
   const definitionRecord = installResult.definition;
   const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
-  if (needsRuntimeWorkbook) {
-    const runtimeAvailability = await resolveRuntimeWorkbookAvailability(definitionRecord);
-    if (!(runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget)) {
-      throw new Error(
-        runtimeAvailability.reason ||
-          'Virtual formula runtime workbook is not directly runnable on this backend',
-      );
-    }
+  const runtimeAvailability = needsRuntimeWorkbook
+    ? await resolveRuntimeWorkbookAvailability(definitionRecord)
+    : {
+        sourceWorkbookPresent: true,
+        hasRunnableOutputTarget: true,
+        reason: '',
+      };
+
+  if (runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget) {
+    return runVirtualFormulaForMobile(request, {
+      ...installResult,
+      invocationSheetDocumentId: tempSheetDocumentId,
+    });
   }
-  return runVirtualFormulaForMobile(request, {
-    ...installResult,
-    invocationSheetDocumentId: tempSheetDocumentId,
-  });
+
+  const portableResult = await runPortableExecutionForMobile(request, installResult);
+  if (portableResult) {
+    await cleanupMobileRunSheetById(tempSheetDocumentId);
+    return portableResult;
+  }
+
+  const fallbackReason =
+    runtimeAvailability.reason ||
+    'Virtual formula runtime workbook is not directly runnable on this backend';
+  const promptResult = await runMobileAutomationViaPrompt(request, installResult, fallbackReason);
+  await cleanupMobileRunSheetById(tempSheetDocumentId);
+  return promptResult;
 }
 
 async function buildInstalledAutomationRunResult(payload) {
@@ -1527,7 +1544,7 @@ async function setupFrontend() {
 }
 
 // --- Start server ---
-const DEFAULT_PORT = isWorkerRuntime() ? '3410' : '3400';
+const DEFAULT_PORT = '3400';
 const PORT = parseInt(process.env.PORT || DEFAULT_PORT, 10);
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
@@ -1549,28 +1566,13 @@ async function main() {
     port: PORT,
     searchApiUrl: String(process.env.METACELLS_SEARCH_API_URL || ''),
   });
-  // 1. Connect to MongoDB
   const databasePath = getDatabasePath();
   await connectToDatabase(databasePath);
 
   // 2. Run startup validation
-  const formulaHashes = validateDiscoveredFormulasOnServer();
-  console.log('[formulas] registry.validated', {
-    count: formulaHashes.length,
-    files: formulaHashes,
-  });
-
-  const providerHashes = validateDiscoveredAIProvidersOnServer();
-  console.log('[providers] registry.validated', {
-    count: providerHashes.length,
-    files: providerHashes,
-  });
-
-  const channelConnectorHashes = validateDiscoveredChannelConnectorsOnServer();
-  console.log('[channels] registry.validated', {
-    count: channelConnectorHashes.length,
-    files: channelConnectorHashes,
-  });
+  validateDiscoveredFormulasOnServer();
+  validateDiscoveredAIProvidersOnServer();
+  validateDiscoveredChannelConnectorsOnServer();
 
   // 3. Initialize data
   await initSettings();
@@ -1586,24 +1588,49 @@ async function main() {
     isWorkerEnabled: () => getJobSettingsSync().workerEnabled,
   });
 
-  if (isWorkerRuntime() || isWebRuntime()) {
-    startJobsWorker();
-    startChannelPollingWorker();
-  }
+  startJobsWorker();
+  startChannelPollingWorker();
 
-  // 6. Log registered methods
-  const methodNames = getRegisteredMethodNames();
-  console.log('[rpc] registered methods', { count: methodNames.length, methods: methodNames });
-
-  // 7. Set up frontend serving (Vite dev or production static)
+  // 6. Set up frontend serving (Vite dev or production static)
   await setupFrontend();
 
-  // 8. Start listening
-  setupWorkbookWebSocketServer(server);
+  // 7. Start listening
+  server.once('error', (error) => {
+    if (error && error.code === 'EADDRINUSE') {
+      console.error(
+        `[server] port ${PORT} is already in use; stop the existing process before starting a new server`,
+      );
+      process.exit(1);
+      return;
+    }
+    console.error('[server] listen error', error);
+    process.exit(1);
+  });
   server.listen(PORT, '0.0.0.0', () => {
+    setupWorkbookWebSocketServer(server);
     console.log(`[server] listening on http://0.0.0.0:${PORT}`);
+    startSheetsStartupSelfHealBackground(15000);
   });
 }
+
+process.on('SIGTERM', () => {
+  console.error('[server] received SIGTERM', {
+    pid: process.pid,
+    ppid: process.ppid,
+  });
+});
+process.on('SIGINT', () => {
+  console.error('[server] received SIGINT', {
+    pid: process.pid,
+    ppid: process.ppid,
+  });
+});
+process.on('SIGHUP', () => {
+  console.error('[server] received SIGHUP', {
+    pid: process.pid,
+    ppid: process.ppid,
+  });
+});
 
 main().catch((err) => {
   console.error('[server] fatal startup error', err);

@@ -185,6 +185,57 @@ function toErrorMessage(error) {
   return String(error);
 }
 
+function hashPreview(value) {
+  return crypto.createHash('sha1').update(String(value || '')).digest('hex').slice(0, 12);
+}
+
+function compactLargeString(value, limit = 4096) {
+  const text = String(value == null ? '' : value);
+  if (text.length <= limit) return text;
+  const preview = text.slice(0, 512);
+  return `[omitted large text len=${text.length} sha1=${hashPreview(text)}]\n${preview}\n...[truncated]`;
+}
+
+function compactLargeValue(value, options = {}) {
+  const depth = Number(options.depth) || 0;
+  if (depth > 8) return '[omitted deep value]';
+  if (typeof value === 'string') {
+    return compactLargeString(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => compactLargeValue(item, { depth: depth + 1 }));
+  }
+  if (value && typeof value === 'object') {
+    const next = {};
+    Object.keys(value).forEach((key) => {
+      next[key] = compactLargeValue(value[key], { depth: depth + 1 });
+    });
+    return next;
+  }
+  return value;
+}
+
+async function compactStoredJobPayload(jobOrId) {
+  const jobId =
+    typeof jobOrId === 'string'
+      ? String(jobOrId || '').trim()
+      : String(jobOrId && jobOrId._id ? jobOrId._id : '').trim();
+  if (!jobId) return;
+  const job = await Jobs.findByIdAsync(jobId);
+  if (!job) return;
+  const status = String(job.status || '').trim().toLowerCase();
+  if (!['completed', 'failed', 'cancelled'].includes(status)) return;
+  const compactedPayload = compactLargeValue(job.payload || {});
+  const before = JSON.stringify(job.payload || null);
+  const after = JSON.stringify(compactedPayload || null);
+  if (before === after) return;
+  await Jobs.updateAsync(jobId, {
+    $set: {
+      payload: compactedPayload,
+    },
+  });
+}
+
 function ensureHandler(type) {
   const handler = jobHandlers.get(String(type || ''));
   if (!handler) {
@@ -362,10 +413,10 @@ async function appendDeadLetter(job, error, reason) {
     timeoutMs: Number(job.timeoutMs) || 0,
     leaseTimeoutMs: Number(job.leaseTimeoutMs) || 0,
     heartbeatIntervalMs: Number(job.heartbeatIntervalMs) || 0,
-    snapshot: {
+    snapshot: compactLargeValue({
       ...job,
       payload: job.payload || {},
-    },
+    }),
   };
   try {
     await DeadLetterJobs.insertAsync(deadLetter);
@@ -601,6 +652,7 @@ async function markJobCompleted(job, resultValue) {
     status: JOB_STATUS.COMPLETED,
     hasResult: resultValue !== undefined,
   });
+  await compactStoredJobPayload(completedJob);
 }
 
 async function markJobCancelled(job, reason) {
@@ -636,6 +688,7 @@ async function markJobCancelled(job, reason) {
   await appendJobLog(nextJob || job, 'cancelled', {
     reason: String(reason || 'cancelled'),
   });
+  await compactStoredJobPayload(nextJob || job);
 }
 
 async function requeueDeferredJob(job, outcome) {
@@ -797,6 +850,7 @@ async function requeueFailedJob(job, error) {
     message: toErrorMessage(error),
     maxAttempts,
   });
+  await compactStoredJobPayload(job);
 }
 
 async function executeClaimedJob(type, job, handler) {

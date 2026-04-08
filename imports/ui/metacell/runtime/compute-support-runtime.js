@@ -143,7 +143,12 @@ export function syncFormulaBarWithActiveCell(app) {
   var activeInput = app.getActiveCellInput
     ? app.getActiveCellInput()
     : app.activeInput;
-  if (!activeInput || app.hasPendingLocalEdit()) return;
+  if (
+    !activeInput ||
+    (app.hasActiveEditSession && app.hasActiveEditSession())
+  ) {
+    return;
+  }
   var rawValue = app.getRawCellValue(activeInput.id);
   var attachment = app.parseAttachmentSource(rawValue);
   app.formulaInput.value = attachment

@@ -37,6 +37,7 @@ import {
   hasSelectionRange,
 } from './selection-range-facade.js';
 import { requestRecompute } from './command-recompute-facade.js';
+import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
 import {
   buildChannelSendAttachmentsFromPreparedPrompt,
   buildChannelSendBodyFromPreparedPrompt,
@@ -670,10 +671,10 @@ export class SpreadsheetApp {
     var raw = String(this.getRawCellValue(cellId) || '');
     if (
       !raw ||
-      (raw.charAt(0) !== '=' &&
+      (!isAIFormula(raw, this.getCellMeta(cellId)) &&
+        raw.charAt(0) !== '=' &&
         raw.charAt(0) !== '>' &&
-        raw.charAt(0) !== '#' &&
-        raw.charAt(0) !== "'")
+        raw.charAt(0) !== '#')
     ) {
       return;
     }
@@ -684,19 +685,29 @@ export class SpreadsheetApp {
 
   runManualAIUpdate(options) {
     var opts = options && typeof options === 'object' ? options : {};
-    if (!this.aiService || this.aiService.getMode() !== AI_MODE.manual) return;
-    if (this.hasPendingLocalEdit()) {
+    if (!this.aiService) return;
+    var targetCellId = String(
+      (typeof this.getActiveSourceCellId === 'function'
+        ? this.getActiveSourceCellId()
+        : this.activeCellId) || '',
+    )
+      .trim()
+      .toUpperCase();
+    if (this.hasUnsavedFormulaBarEdit && this.hasUnsavedFormulaBarEdit()) {
       this.commitFormulaBarValue();
     }
-    requestRecompute(this, {
-      reason: 'manual-ai',
-      localMutation: true,
-      computeOptions: {
-        bypassPendingEdit: true,
-        manualTriggerAI: true,
-        forceRefreshAI: !!opts.forceRefreshAI,
-      },
-    });
+    this.aiService.withManualTrigger(() =>
+      requestRecompute(this, {
+        reason: 'manual-ai',
+        localMutation: true,
+        computeOptions: {
+          bypassPendingEdit: true,
+          manualTriggerAI: true,
+          forceRefreshAI: !!opts.forceRefreshAI,
+          targetCellIds: targetCellId ? [targetCellId] : [],
+        },
+      }),
+    );
   }
 
   destroy() {
@@ -782,9 +793,8 @@ export class SpreadsheetApp {
   shiftFormulaReferences(rawValue, dRow, dCol) {
     if (!rawValue) return rawValue;
     var prefix = rawValue.charAt(0);
-    if (prefix !== '=' && prefix !== "'" && prefix !== '>' && prefix !== '#')
-      return rawValue;
-    var body = prefix === '=' ? rawValue.substring(1) : rawValue;
+    if (prefix !== '=') return rawValue;
+    var body = rawValue.substring(1);
     var replaced = body.replace(
       /((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!)?(\$?)([A-Za-z]+)(\$?)([0-9]+)(:(\$?)([A-Za-z]+)(\$?)([0-9]+))?/g,
       (
@@ -829,19 +839,17 @@ export class SpreadsheetApp {
         return (qualifier || '') + left;
       },
     );
-    return prefix === '=' ? '=' + replaced : replaced;
+    return '=' + replaced;
   }
 
   readCellComputedValue(sheetId, cellId) {
     var normalizedId = String(cellId).toUpperCase();
     var raw = this.storage.getCellValue(sheetId, normalizedId);
-    if (
-      raw &&
-      raw.charAt(0) !== '=' &&
-      raw.charAt(0) !== '>' &&
-      raw.charAt(0) !== '#' &&
-      raw.charAt(0) !== "'"
-    ) {
+    var meta =
+      typeof this.storage.getCellMeta === 'function'
+        ? this.storage.getCellMeta(sheetId, normalizedId)
+        : null;
+    if (raw && !getAIResultMode(raw, meta) && raw.charAt(0) !== '=' && raw.charAt(0) !== '>' && raw.charAt(0) !== '#') {
       return String(raw);
     }
     var storedComputed = this.storage.getCellComputedValue(sheetId, normalizedId);

@@ -20,6 +20,7 @@ import {
 } from './compute-render-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
+import { isAIFormula } from '../../../lib/ai-formula.js';
 
 function getInputRowIndex(app, input) {
   if (!input) return 0;
@@ -308,13 +309,7 @@ function getExpectedDocumentRevision(app) {
 
 function shouldSendExpectedRevisionForCompute(app, options) {
   if (options && options.skipExpectedRevision) return false;
-  if (
-    app &&
-    app.storage &&
-    app.storage.storage &&
-    typeof app.storage.storage.hasPendingPersistence === 'function' &&
-    app.storage.storage.hasPendingPersistence()
-  ) {
+  if (app && typeof app.hasPendingPersistence === 'function' && app.hasPendingPersistence()) {
     return false;
   }
   return true;
@@ -352,13 +347,7 @@ export function renderCurrentSheetFromStorage(app) {
   var mountedInputs = collectFormulaProbeInputs(app);
   for (var i = 0; i < mountedInputs.length; i++) {
     var probeRaw = app.getRawCellValue(mountedInputs[i].id);
-    if (
-      probeRaw &&
-      (probeRaw.charAt(0) === '=' ||
-        probeRaw.charAt(0) === '>' ||
-        probeRaw.charAt(0) === '#' ||
-        probeRaw.charAt(0) === "'")
-    ) {
+    if (probeRaw && app.isFormulaLikeRawValue(probeRaw)) {
       formulaCount++;
     }
   }
@@ -415,7 +404,8 @@ export function computeAll(app) {
   if (
     !options.forceRefreshAI &&
     !options.bypassPendingEdit &&
-    app.hasPendingLocalEdit()
+    app.hasActiveEditSession &&
+    app.hasActiveEditSession()
   ) {
     return;
   }
@@ -427,13 +417,7 @@ export function computeAll(app) {
   });
   for (var i = 0; i < computeProbeInputs.length; i++) {
     var probeRaw = app.getRawCellValue(computeProbeInputs[i].id);
-    if (
-      probeRaw &&
-      (probeRaw.charAt(0) === '=' ||
-        probeRaw.charAt(0) === '>' ||
-        probeRaw.charAt(0) === '#' ||
-        probeRaw.charAt(0) === "'")
-    ) {
+    if (probeRaw && app.isFormulaLikeRawValue(probeRaw)) {
       formulaCount++;
     }
   }
@@ -442,7 +426,7 @@ export function computeAll(app) {
 
   var didResort = app.applyAutoResort();
   var requestCache = getRequestRuntimeCache(app);
-  var requestToken = ++requestCache.computeToken;
+  var requestToken = ++requestCache.refreshToken;
   var activeSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
@@ -629,7 +613,11 @@ export function refreshVisibleSheetFromServer(app) {
       ? arguments[1]
       : {};
   if (!app || app.isReportActive()) return Promise.resolve(null);
-  if (!options.bypassPendingEdit && app.hasPendingLocalEdit()) {
+  if (
+    !options.bypassPendingEdit &&
+    app.hasActiveEditSession &&
+    app.hasActiveEditSession()
+  ) {
     return Promise.resolve(null);
   }
   if (options.fullSnapshot === true) {
@@ -674,7 +662,7 @@ export function refreshVisibleSheetFromServer(app) {
     targetCellIds: hintedChangedCellIds,
   })
     .then(function (result) {
-      if (requestToken !== requestCache.computeToken) return null;
+      if (requestToken !== requestCache.refreshToken) return null;
       if (activeSheetId !== app.activeSheetId) return null;
       var refreshPatch = getResultSheetPatch(
         result,
@@ -802,12 +790,14 @@ function needsFormulaRecompute(app, sheetId, input, options) {
   var opts = options && typeof options === 'object' ? options : {};
   if (!app || !sheetId || !input) return false;
   var raw = app.getRawCellValue(input.id);
+  var meta =
+    app && typeof app.getCellMeta === 'function' ? app.getCellMeta(input.id) : null;
   if (
     !raw ||
-    (raw.charAt(0) !== '=' &&
+    (!isAIFormula(raw, meta) &&
+      raw.charAt(0) !== '=' &&
       raw.charAt(0) !== '>' &&
-      raw.charAt(0) !== '#' &&
-      raw.charAt(0) !== "'")
+      raw.charAt(0) !== '#')
   ) {
     return false;
   }
@@ -896,7 +886,7 @@ function scheduleUncomputedCheck(app) {
       scheduleUncomputedCheck(app);
       return;
     }
-    if (app.hasPendingLocalEdit()) return;
+    if (app.hasActiveEditSession && app.hasActiveEditSession()) return;
     if (!app.serverPushEventsEnabled && app.aiService.hasInFlightWork()) {
       scheduleUncomputedCheck(app);
       return;
@@ -906,10 +896,9 @@ function scheduleUncomputedCheck(app) {
       return;
     }
     var hasPendingPersistence = !!(
-      app.storage &&
-      app.storage.storage &&
-      typeof app.storage.storage.hasPendingPersistence === 'function' &&
-      app.storage.storage.hasPendingPersistence()
+      app &&
+      typeof app.hasPendingPersistence === 'function' &&
+      app.hasPendingPersistence()
     );
     if (hasPendingPersistence) {
       scheduleUncomputedCheck(app);

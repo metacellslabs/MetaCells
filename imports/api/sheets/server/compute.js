@@ -14,6 +14,11 @@ import {
   WorkbookStorageAdapter,
   createEmptyWorkbook,
 } from '../../../engine/workbook-storage-adapter.js';
+import {
+  getAIResultMode,
+  isExplicitAsyncAIFormula,
+  isGeneratedAIResultSource,
+} from '../../../lib/ai-formula.js';
 
 function columnIndexToLabel(index) {
   let n = index;
@@ -270,6 +275,28 @@ function isVectorFormulaRaw(rawValue) {
     /(^|[^A-Za-z0-9_])(VECSEARCH|VECLOOKUPS)\s*\(/i.test(raw.substring(1));
 }
 
+function stripChannelMentionsForReuse(text) {
+  return String(text == null ? '' : text)
+    .replace(/(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripLeadingShortcutMarkersForReuse(text) {
+  return String(text == null ? '' : text)
+    .replace(/^\s*(?:[#>']\s*)+/, '')
+    .trim();
+}
+
+function getVisibleAIPromptForReuse(rawValue) {
+  const raw = String(rawValue == null ? '' : rawValue);
+  const aiResultMode = getAIResultMode(raw, null);
+  if (!aiResultMode) return '';
+  return stripChannelMentionsForReuse(
+    stripLeadingShortcutMarkersForReuse(raw),
+  );
+}
+
 function firstScalar(value) {
   if (Array.isArray(value)) {
     if (!value.length) return '';
@@ -490,7 +517,7 @@ async function ensureChangedRawCellEmbeddings(storageService, changedSignals) {
     const raw = String(
       storageService.getCellValue(signal.sheetId, signal.cellId) || '',
     ).trim();
-    if (!raw || /^[='>#]/.test(raw)) continue;
+    if (!raw || /^[=>#]/.test(raw) || getAIResultMode(raw, null)) continue;
     rawValues.push(raw);
   }
   if (!rawValues.length) return;
@@ -848,23 +875,17 @@ export function invalidateWorkbookDependencies(workbookData, changedSignals) {
       );
       if (!rawValue) return;
       const sourceKey = makeCellGraphKey(sheetId, cellId);
-      const isFormula = /^[='>#]/.test(rawValue);
+      const cellRecord =
+        storageService &&
+        storageService.storage &&
+        typeof storageService.storage.getCellRecord === 'function'
+          ? storageService.storage.getCellRecord(sheetId, cellId)
+          : null;
+      const meta = cellRecord && typeof cellRecord === 'object' ? cellRecord.meta : null;
+      const isFormula = !!(getAIResultMode(rawValue, meta) || /^[=>#]/.test(rawValue));
       const isDirectlyChanged = !!changedCellKeys[sourceKey];
-      const isExplicitAsyncFormula =
-        rawValue.charAt(0) === "'" ||
-        rawValue.charAt(0) === '>' ||
-        rawValue.charAt(0) === '#' ||
-        (rawValue.charAt(0) === '=' &&
-          /(^|[^A-Za-z0-9_])(askAI|listAI|recalc|update|VECSEARCH|VECLOOKUPS)\s*\(/i.test(
-            rawValue.substring(1),
-          ));
-      const clearsGeneratedResults =
-        rawValue.charAt(0) === '>' ||
-        rawValue.charAt(0) === '#' ||
-        (rawValue.charAt(0) === '=' &&
-          /(^|[^A-Za-z0-9_])(listAI|tableAI|VECLOOKUPS)\s*\(/i.test(
-            rawValue.substring(1),
-          ));
+      const isExplicitAsyncFormula = isExplicitAsyncAIFormula(rawValue, meta);
+      const clearsGeneratedResults = isGeneratedAIResultSource(rawValue, meta);
 
       if (isFormula) {
         if (clearsGeneratedResults) {
@@ -948,7 +969,14 @@ export function rebuildWorkbookDependencyGraph(
         const rawValue = String(
           storageService.getCellValue(sheetId, cellId) || '',
         );
-        if (!rawValue || !/^[='>#]/.test(rawValue)) {
+        const cellRecord =
+          storageService &&
+          storageService.storage &&
+          typeof storageService.storage.getCellRecord === 'function'
+            ? storageService.storage.getCellRecord(sheetId, cellId)
+            : null;
+        const meta = cellRecord && typeof cellRecord === 'object' ? cellRecord.meta : null;
+        if (!rawValue || !(getAIResultMode(rawValue, meta) || /^[=>#]/.test(rawValue))) {
           storageService.clearCellDependencies(sheetId, cellId);
           return;
         }
@@ -996,7 +1024,7 @@ function inferComputedCellState(rawValue, computedValue) {
   if (value === '#REF!' || value === '#ERROR' || value === '#SELECT_FILE')
     return 'error';
   if (value.indexOf('#AI_ERROR:') === 0) return 'error';
-  if (raw.charAt(0) === "'" || raw.charAt(0) === '>' || raw.charAt(0) === '#') {
+  if (getAIResultMode(raw, null)) {
     if (value === '...' || value === '(manual: click Update)') return 'pending';
     return 'resolved';
   }
@@ -1048,9 +1076,9 @@ function classifyComputeFailure(error, rawValue) {
       };
     }
     return {
-      value: '#SELECT_FILE',
-      error: 'Select a file first',
-      state: 'error',
+      value: '',
+      error: '',
+      state: 'resolved',
     };
   }
   return {
@@ -1238,6 +1266,7 @@ function canReuseComputedCell(
   rawValue,
   dependencySignature,
   forceRefreshAI,
+  manualTriggerAI = false,
 ) {
   const raw = String(rawValue || '');
   const generatedBy = String(
@@ -1247,8 +1276,8 @@ function canReuseComputedCell(
     const state = String(storageService.getCellState(sheetId, cellId) || '');
     return state === 'resolved';
   }
-  if (!raw || !/^[='>#]/.test(raw)) return false;
-  if (forceRefreshAI) return false;
+  if (!raw || !(getAIResultMode(raw, null) || /^[=>#]/.test(raw))) return false;
+  if (forceRefreshAI || manualTriggerAI) return false;
   if (raw.charAt(0) === '=') {
     const displayValue = String(
       storageService.getCellDisplayValue(sheetId, cellId) || '',
@@ -1261,6 +1290,19 @@ function canReuseComputedCell(
     storageService.getCellComputedValue(sheetId, cellId) || '',
   );
   if (!value) return false;
+  const aiResultMode = getAIResultMode(raw, null);
+  if (aiResultMode) {
+    const normalizedValue = String(value || '').trim();
+    const normalizedRaw = String(raw || '').trim();
+    const normalizedPrompt = getVisibleAIPromptForReuse(raw);
+    if (
+      !normalizedValue ||
+      normalizedValue === normalizedRaw ||
+      (normalizedPrompt && normalizedValue === normalizedPrompt)
+    ) {
+      return false;
+    }
+  }
   const versionInfo = storageService.getCellVersionInfo(sheetId, cellId);
   return (
     String(versionInfo.dependencySignature || '') ===
@@ -1823,6 +1865,7 @@ export async function computeSheetSnapshot({
             storageService.getCellValue(sheetId, cellId),
             storedDependencySignature,
             forceRefreshAI,
+            manualTriggerAI,
           )
         ) {
           sheetValues[cellId] = storageService.getCellComputedValue(
@@ -1849,6 +1892,7 @@ export async function computeSheetSnapshot({
             {},
             {
               forceRefreshAI,
+              manualTriggerAI,
               computeReasonAI,
               channelPayloads,
               dependencyCollector,

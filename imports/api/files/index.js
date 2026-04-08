@@ -37,10 +37,13 @@ const queueMetaMatch = Match.Maybe({
   sheetDocumentId: String,
   activeSheetId: String,
   sourceCellId: String,
+  attachmentRequestId: Match.Maybe(String),
 });
 const extractOptionsMatch = Match.Maybe({
   queueMeta: queueMetaMatch,
 });
+let applyQueuedAttachmentResultHook = null;
+let applyQueuedAttachmentFailureHook = null;
 
 function sanitizeFilename(name) {
   const raw = String(name || 'attachment');
@@ -106,7 +109,20 @@ function normalizeQueueMeta(input) {
     sheetDocumentId,
     activeSheetId,
     sourceCellId,
+    attachmentRequestId: String(source.attachmentRequestId || '').trim(),
   };
+}
+
+export function registerFileQueueSheetRuntimeHooks(hooks = {}) {
+  const nextHooks = hooks && typeof hooks === 'object' ? hooks : {};
+  applyQueuedAttachmentResultHook =
+    typeof nextHooks.applyQueuedAttachmentResult === 'function'
+      ? nextHooks.applyQueuedAttachmentResult
+      : applyQueuedAttachmentResultHook;
+  applyQueuedAttachmentFailureHook =
+    typeof nextHooks.applyQueuedAttachmentFailure === 'function'
+      ? nextHooks.applyQueuedAttachmentFailure
+      : applyQueuedAttachmentFailureHook;
 }
 
 async function runFileConverter(tempFilePath) {
@@ -325,62 +341,101 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
     binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
   });
 
-  let content = '';
-  if (isJobsWorkerStarted()) {
-    content = await enqueueDurableJobAndWait(
-      {
-        type: 'files.extract_content',
-        payload: {
-          binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
-          queueMeta,
+  try {
+    let content = '';
+    if (isJobsWorkerStarted()) {
+      content = await enqueueDurableJobAndWait(
+        {
+          type: 'files.extract_content',
+          payload: {
+            binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+            queueMeta,
+          },
+          dedupeKey: `files.extract_content:${dedupeHash}`,
+          maxAttempts: 3,
+          retryDelayMs: 1_000,
         },
-        dedupeKey: `files.extract_content:${dedupeHash}`,
-        maxAttempts: 3,
-        retryDelayMs: 1_000,
-      },
-      {
-        timeoutMs: 180_000,
-      },
-    );
-  } else {
-    console.log('[files] extract.inline_fallback', {
+        {
+          timeoutMs: 180_000,
+        },
+      );
+    } else {
+      console.log('[files] extract.inline_fallback', {
+        fileName: String(fileName || ''),
+        mimeType: String(mimeType || ''),
+        binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+      });
+      content = await extractFileContentWithConverter({
+        fileName: String(fileName || ''),
+        mimeType: String(mimeType || ''),
+        buffer: Buffer.from(base64Data || '', 'base64'),
+      });
+    }
+    console.log('[files] extract.job_complete', {
       fileName: String(fileName || ''),
       mimeType: String(mimeType || ''),
+      contentLength: String(content || '').length,
+    });
+
+    const contentArtifact = await createTextArtifact({
+      text: String(content || ''),
+      mimeType: 'text/plain; charset=utf-8',
+      fileName: `${String(fileName || 'attachment')}.txt`,
+      owner,
+    });
+
+    const result = {
+      name: fileName,
+      type: mimeType,
+      content,
       binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
-    });
-    content = await extractFileContentWithConverter({
-      fileName: String(fileName || ''),
-      mimeType: String(mimeType || ''),
-      buffer: Buffer.from(base64Data || '', 'base64'),
-    });
+      contentArtifactId: String((contentArtifact && contentArtifact._id) || ''),
+      downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+      previewUrl:
+        String(mimeType || '')
+          .toLowerCase()
+          .indexOf('image/') === 0
+          ? buildArtifactPath(binaryArtifact && binaryArtifact._id)
+          : '',
+    };
+
+    if (queueMeta && typeof applyQueuedAttachmentResultHook === 'function') {
+      try {
+        await applyQueuedAttachmentResultHook(queueMeta, result);
+      } catch (hookError) {
+        console.log('[files] extract.apply_result.error', {
+          message:
+            hookError && hookError.message
+              ? hookError.message
+              : String(hookError),
+          queueMeta,
+        });
+      }
+    }
+
+    return result;
+  } catch (error) {
+    if (queueMeta && typeof applyQueuedAttachmentFailureHook === 'function') {
+      try {
+        await applyQueuedAttachmentFailureHook(queueMeta, {
+          message:
+            error && error.message ? String(error.message) : String(error || ''),
+          binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+          fileName: String(fileName || ''),
+          mimeType: String(mimeType || ''),
+        });
+      } catch (hookError) {
+        console.log('[files] extract.apply_failure.error', {
+          message:
+            hookError && hookError.message
+              ? hookError.message
+              : String(hookError),
+          queueMeta,
+        });
+      }
+    }
+    throw error;
   }
-  console.log('[files] extract.job_complete', {
-    fileName: String(fileName || ''),
-    mimeType: String(mimeType || ''),
-    contentLength: String(content || '').length,
-  });
-
-  const contentArtifact = await createTextArtifact({
-    text: String(content || ''),
-    mimeType: 'text/plain; charset=utf-8',
-    fileName: `${String(fileName || 'attachment')}.txt`,
-    owner,
-  });
-
-  return {
-    name: fileName,
-    type: mimeType,
-    content,
-    binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
-    contentArtifactId: String((contentArtifact && contentArtifact._id) || ''),
-    downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
-    previewUrl:
-      String(mimeType || '')
-        .toLowerCase()
-        .indexOf('image/') === 0
-        ? buildArtifactPath(binaryArtifact && binaryArtifact._id)
-        : '',
-  };
 }
 
 registerMethods({

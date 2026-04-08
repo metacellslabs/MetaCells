@@ -1,11 +1,5 @@
 function hasPendingPersistence(app) {
-  return !!(
-    app &&
-    app.storage &&
-    app.storage.storage &&
-    typeof app.storage.storage.hasPendingPersistence === 'function' &&
-    app.storage.storage.hasPendingPersistence()
-  );
+  return !!(app && typeof app.hasPendingPersistence === 'function' && app.hasPendingPersistence());
 }
 
 function shouldDeferUntilPersistenceSettles(reason, localMutation) {

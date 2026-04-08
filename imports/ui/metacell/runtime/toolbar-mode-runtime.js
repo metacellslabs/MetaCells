@@ -1,4 +1,5 @@
 import { AI_MODE } from './constants.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
 import {
   getFormulaBarDisplayValue,
   getFormulaBarRawValue,
@@ -31,56 +32,48 @@ function getCurrentSourceRaw(app) {
 
 function extractAIResultPrompt(app, rawValue) {
   var raw = String(rawValue == null ? '' : rawValue).trim();
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
+  var meta =
+    app && typeof app.getCellMeta === 'function' && activeCellId
+      ? app.getCellMeta(activeCellId)
+      : null;
+  var mode = getAIResultMode(raw, meta);
   if (!raw) return '';
-  if (raw.charAt(0) === "'") return raw.substring(1).trim();
-  if (
-    raw.charAt(0) === '>' &&
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseListShortcutSpec === 'function'
-  ) {
-    var listSpec = app.formulaEngine.parseListShortcutSpec(raw);
-    if (listSpec && listSpec.prompt) return String(listSpec.prompt || '').trim();
+  if (mode === 'value') {
+    return getFormulaBarDisplayValue(app, raw, activeCellId).trim();
   }
-  if (raw.charAt(0) === '#') {
-    if (
-      app &&
-      app.formulaEngine &&
-      typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function'
-    ) {
-      var channelSpec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
-      if (channelSpec && channelSpec.prompt) {
-        return String(channelSpec.prompt || '').trim();
-      }
-    }
-    if (
-      app &&
-      app.formulaEngine &&
-      typeof app.formulaEngine.parseTablePromptSpec === 'function'
-    ) {
-      var tableSpec = app.formulaEngine.parseTablePromptSpec(raw);
-      if (tableSpec && tableSpec.prompt) {
-        return String(tableSpec.prompt || '').trim();
-      }
-    }
-    return raw.substring(1).trim();
+  if (mode === 'list' || mode === 'table') {
+    return getFormulaBarDisplayValue(app, raw, activeCellId).trim();
   }
   if (raw.charAt(0) === '=') return '';
   return raw;
 }
 
 function buildAIResultRaw(mode, prompt) {
-  var normalizedMode = normalizeAIResultMode(mode);
   var content = String(prompt == null ? '' : prompt).trim();
-  if (normalizedMode === 'none') return content;
-  var prefix = normalizedMode === 'table' ? '# ' : normalizedMode === 'list' ? '> ' : "' ";
-  return content ? prefix + content : prefix;
+  var normalizedMode = normalizeAIResultMode(mode);
+  if (!content) {
+    if (normalizedMode === 'value') return "'";
+    if (normalizedMode === 'list') return '> ';
+    if (normalizedMode === 'table') return '# ';
+    return '';
+  }
+  if (normalizedMode === 'value') return "' " + content;
+  if (normalizedMode === 'list') return '> ' + content;
+  if (normalizedMode === 'table') return '# ' + content;
+  return content;
 }
 
 function updateAIResultModeMeta(app, cellId, mode) {
-  void app;
-  void cellId;
-  void mode;
+  if (!app || typeof app.setCellMeta !== 'function') return;
+  var normalizedCellId = String(cellId || '').toUpperCase();
+  if (!normalizedCellId) return;
+  var normalizedMode = normalizeAIResultMode(mode);
+  app.setCellMeta(normalizedCellId, {
+    ai: {
+      resultMode: normalizedMode === 'none' ? '' : normalizedMode,
+    },
+  });
 }
 
 function closeDisplayModePicker(app) {
@@ -229,6 +222,14 @@ export function applyAIResultMode(app, mode) {
       : null;
   app.commitRawCellEdit(activeCellId, nextRaw, trace, {
     origin: 'toolbar-ai-result-mode',
+    meta: {
+      ai: {
+        resultMode:
+          normalizeAIResultMode(mode) === 'none'
+            ? ''
+            : normalizeAIResultMode(mode),
+      },
+    },
   });
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }

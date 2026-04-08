@@ -138,8 +138,15 @@ export class AIService {
   withManualTrigger(fn) {
     this.manualTrigger = true;
     try {
-      return fn();
+      var result = fn();
+      if (result && typeof result.then === 'function') {
+        return result.finally(() => {
+          this.manualTrigger = false;
+        });
+      }
+      return result;
     } finally {
+      if (this.manualTrigger !== true) return;
       this.manualTrigger = false;
     }
   }
@@ -148,8 +155,15 @@ export class AIService {
     var previous = this.forceRefresh;
     this.forceRefresh = true;
     try {
-      return fn();
+      var result = fn();
+      if (result && typeof result.then === 'function') {
+        return result.finally(() => {
+          this.forceRefresh = previous;
+        });
+      }
+      return result;
     } finally {
+      if (this.forceRefresh !== true) return;
       this.forceRefresh = previous;
     }
   }
@@ -215,6 +229,10 @@ export class AIService {
     var forceRefresh =
       requestForced || mode === AI_MODE.manual || this.forceRefresh;
 
+    if (typeof cached !== 'undefined' && !forceRefresh) {
+      return cached;
+    }
+
     if (shouldRequest) {
       if (mode === AI_MODE.auto && this.autoDebounceActive && !forceRefresh) {
         this.queuedAutoRequests[cacheKey] = {
@@ -266,6 +284,10 @@ export class AIService {
       !suppressionBlocked;
     var forceRefresh =
       requestForced || mode === AI_MODE.manual || this.forceRefresh;
+
+    if (cached && cached.length && !forceRefresh) {
+      return cached[0];
+    }
 
     if (shouldRequest) {
       if (mode === AI_MODE.auto && this.autoDebounceActive && !forceRefresh) {

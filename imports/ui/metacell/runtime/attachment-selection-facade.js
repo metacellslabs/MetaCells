@@ -1,4 +1,7 @@
-import { setPendingAttachmentCell } from './attachment-cell-facade.js';
+import {
+  setPendingAttachmentCell,
+  setResolvedAttachmentCell,
+} from './attachment-cell-facade.js';
 import { ensureAttachFileInputBinding } from './attachment-picker-facade.js';
 
 function normalizeRenderMode(renderMode) {
@@ -12,7 +15,7 @@ export function clearAttachmentToPlaceholder(app, options) {
   var sheetId = String(opts.sheetId || '').trim();
   var cellId = String(opts.cellId || '').toUpperCase();
   if (!sheetId || !cellId) return false;
-  setPendingAttachmentCell(app, {
+  setResolvedAttachmentCell(app, {
     sheetId: sheetId,
     cellId: cellId,
     payload: {
@@ -23,7 +26,9 @@ export function clearAttachmentToPlaceholder(app, options) {
       binaryArtifactId: '',
       downloadUrl: '',
       previewUrl: '',
-      pending: true,
+      statusText: '',
+      error: '',
+      pending: false,
       converting: false,
     },
     withHistory: opts.withHistory === true,

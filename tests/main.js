@@ -134,6 +134,94 @@ describe('metacells', function () {
       assert.strictEqual(app.mentionAutocompleteState, null);
     });
 
+    it('hides AI shortcut prefixes in formula bar display and rebuilds raw prompts', async function () {
+      const {
+        getFormulaBarDisplayValue,
+        buildFormulaBarRawValue,
+      } = await import('../imports/ui/metacell/runtime/formula-bar-display-runtime.js');
+
+      const app = {
+        activeCellId: 'C3',
+        getRawCellValue() {
+          return "' hello";
+        },
+        getCellMeta() {
+          return null;
+        },
+        getCellChannelBinding() {
+          return null;
+        },
+      };
+
+      assert.strictEqual(getFormulaBarDisplayValue(app, "' hello", 'C3'), 'hello');
+      assert.strictEqual(
+        buildFormulaBarRawValue(app, 'hello', {
+          cellId: 'C3',
+          baseRawValue: "' hello",
+        }),
+        "' hello",
+      );
+      assert.strictEqual(
+        buildFormulaBarRawValue(app, 'first row', {
+          cellId: 'C3',
+          baseRawValue: '> old',
+        }),
+        '> first row',
+      );
+      assert.strictEqual(
+        buildFormulaBarRawValue(app, 'new table', {
+          cellId: 'C3',
+          baseRawValue: '# old',
+        }),
+        '# new table',
+      );
+    });
+
+    it('routes cmd+7 debug copy through the selected cell', async function () {
+      const { handleWorkbookGlobalKeydown } = await import(
+        '../imports/ui/metacell/runtime/keyboard-shortcuts-runtime.js'
+      );
+
+      let copied = 0;
+      const app = {
+        formulaInput: null,
+        cellNameInput: null,
+        reportEditor: null,
+        activeInput: { id: 'C3' },
+        activeCellId: 'C3',
+        isReportActive() {
+          return false;
+        },
+        hasPendingLocalEdit() {
+          return false;
+        },
+        getSelectedCellIds() {
+          return ['C3'];
+        },
+        copySelectedRangeDebugToClipboard() {
+          copied += 1;
+        },
+      };
+
+      const event = {
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        key: '7',
+        preventDefaultCalled: false,
+        preventDefault() {
+          this.preventDefaultCalled = true;
+        },
+      };
+
+      const handled = handleWorkbookGlobalKeydown(app, event);
+
+      assert.strictEqual(handled, true);
+      assert.strictEqual(event.preventDefaultCalled, true);
+      assert.strictEqual(copied, 1);
+    });
+
     it('resolves attachment-backed report mentions as attachments instead of raw text', async function () {
       const { resolveReportMention } = await import(
         '../imports/ui/metacell/runtime/report-mention-runtime.js'
@@ -4561,7 +4649,7 @@ describe('metacells', function () {
       );
     });
 
-    it('saves workbook cell content in Mongo', async function () {
+    it('saves workbook cell content in ', async function () {
       const { Sheets } = await import('../imports/api/sheets/index.js');
       const { decodeWorkbookDocument } =
         await import('../imports/api/sheets/workbook-codec.js');

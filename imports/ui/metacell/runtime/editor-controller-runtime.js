@@ -1,4 +1,5 @@
 import { hasSelectionRange } from './selection-range-facade.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
 import { getDirectGridCellChild } from './grid-cell-runtime.js';
 import {
   buildFormulaBarRawValue,
@@ -6,12 +7,7 @@ import {
 } from './formula-bar-display-runtime.js';
 
 function getAIResultModeToken(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return '';
-  if (raw.charAt(0) === '#') return 'table';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === "'") return 'value';
-  return '';
+  return getAIResultMode(rawValue, null);
 }
 
 function syncDraftCellPrefixStrip(app, input, rawValue) {
@@ -45,6 +41,26 @@ function ensureEditStartSnapshot(app, input) {
   if (!Object.prototype.hasOwnProperty.call(app.editStartRawByCell, input.id)) {
     app.editStartRawByCell[input.id] = app.getRawCellValue(input.id);
   }
+}
+
+function notifyLocalEditStarted(app, input) {
+  if (!app || !app.syncController || typeof app.syncController.dispatch !== 'function') {
+    return;
+  }
+  app.syncController.dispatch({
+    type: 'LOCAL_EDIT_STARTED',
+    cellId: String((input && input.id) || '').toUpperCase(),
+  });
+}
+
+function notifyLocalEditFinished(app, input) {
+  if (!app || !app.syncController || typeof app.syncController.dispatch !== 'function') {
+    return;
+  }
+  app.syncController.dispatch({
+    type: 'LOCAL_EDIT_FINISHED',
+    cellId: String((input && input.id) || '').toUpperCase(),
+  });
 }
 
 export function restoreFocusAfterEditingExit(app, options) {
@@ -89,8 +105,10 @@ export function enterCellEditing(app, input, options) {
   var opts = options || {};
   var origin = String(opts.origin || 'cell');
   app.editorOverlayDismissedCellId = '';
-  if (!app.isEditingCell(input)) {
+  var wasEditing = app.isEditingCell(input);
+  if (!wasEditing) {
     app.grid.setEditing(input, true);
+    notifyLocalEditStarted(app, input);
   }
   ensureEditStartSnapshot(app, input);
   app.formulaRefCursorId = input.id;
@@ -176,6 +194,7 @@ export function cancelCellEditing(app, input, options) {
   delete app.editStartRawByCell[input.id];
   app.formulaRefCursorId = null;
   app.formulaMentionPreview = null;
+  notifyLocalEditFinished(app, input);
   app.syncAIDraftLock();
   if (typeof app.publishUiState === 'function') app.publishUiState();
   return restoreValue;
@@ -206,6 +225,7 @@ export function commitCellEditing(app, input, options) {
     app.grid.setEditing(input, false);
     app.clearEditingSession({ cellId: input.id });
     delete app.editStartRawByCell[input.id];
+    notifyLocalEditFinished(app, input);
     return { status: 'attachment-name' };
   }
 
@@ -221,16 +241,8 @@ export function commitCellEditing(app, input, options) {
     app.grid.setEditing(input, false);
     app.clearEditingSession({ cellId: input.id });
     delete app.editStartRawByCell[input.id];
+    notifyLocalEditFinished(app, input);
     return { status: 'table-prompt' };
-  }
-  if (app.runQuotedPromptForCell(input.id, raw, input)) {
-    if (input.parentElement) {
-      input.parentElement.classList.remove('formula-bar-editing');
-    }
-    app.grid.setEditing(input, false);
-    app.clearEditingSession({ cellId: input.id });
-    delete app.editStartRawByCell[input.id];
-    return { status: 'quoted-prompt' };
   }
 
   input.value = getFormulaBarDisplayValue(app, raw, input.id);
@@ -246,6 +258,7 @@ export function commitCellEditing(app, input, options) {
   app.grid.setEditing(input, false);
   app.clearEditingSession({ cellId: input.id });
   delete app.editStartRawByCell[input.id];
+  notifyLocalEditFinished(app, input);
   return { status: 'committed', raw: raw };
 }
 
@@ -505,6 +518,7 @@ export function resolveCellEditingExit(app, input, options) {
   if (app.suppressBlurCommitOnce) {
     app.suppressBlurCommitOnce = false;
     delete app.editStartRawByCell[input.id];
+    notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
     return { status: 'suppressed' };
   }
@@ -517,6 +531,7 @@ export function resolveCellEditingExit(app, input, options) {
       app.formulaInput.value = crossSheetPickContext.value;
     }
     delete app.editStartRawByCell[input.id];
+    notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
     return { status: 'cross-tab' };
   }
@@ -531,6 +546,7 @@ export function resolveCellEditingExit(app, input, options) {
     if (app.activeInput === input && app.formulaInput) {
       app.formulaInput.value = String(existingAttachment.name || '');
     }
+    notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
     return { status: 'attachment-name' };
   }
@@ -541,6 +557,7 @@ export function resolveCellEditingExit(app, input, options) {
       app.formulaInput.value = raw;
     }
     delete app.editStartRawByCell[input.id];
+    notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
     return { status: 'unchanged' };
   }

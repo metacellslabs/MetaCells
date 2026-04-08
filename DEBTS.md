@@ -224,7 +224,6 @@ Problem:
 
 Impact:
 
-- Extra Mongo reads during compute
 - More moving parts during channel-event fanout
 - Attachment-heavy workbooks can still create server-side read amplification
 

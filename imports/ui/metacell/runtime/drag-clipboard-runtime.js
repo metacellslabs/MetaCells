@@ -189,10 +189,7 @@ export function applyPastedText(app, text) {
   var transformPastedValue = function (rawValue) {
     var raw = String(rawValue == null ? '' : rawValue);
     if (!raw || !sourceStart) return raw;
-    var prefix = raw.charAt(0);
-    if (prefix !== '=' && prefix !== "'" && prefix !== '>' && prefix !== '#') {
-      return raw;
-    }
+    if (raw.charAt(0) !== '=') return raw;
     return app.shiftFormulaReferences(raw, pasteOffsetRow, pasteOffsetCol);
   };
 

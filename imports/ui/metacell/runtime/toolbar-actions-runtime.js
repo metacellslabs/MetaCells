@@ -192,10 +192,9 @@ function scheduleRecomputeAfterPersistence(app, remainingAttempts) {
   var attempts = Number.isInteger(remainingAttempts) ? remainingAttempts : 20;
   setTimeout(function () {
     var hasPendingPersistence = !!(
-      app.storage &&
-      app.storage.storage &&
-      typeof app.storage.storage.hasPendingPersistence === 'function' &&
-      app.storage.storage.hasPendingPersistence()
+      app &&
+      typeof app.hasPendingPersistence === 'function' &&
+      app.hasPendingPersistence()
     );
     if (hasPendingPersistence && attempts > 0) {
       scheduleRecomputeAfterPersistence(app, attempts - 1);

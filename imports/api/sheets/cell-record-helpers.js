@@ -1,3 +1,6 @@
+import { getAIResultMode } from '../../lib/ai-formula.js';
+import { normalizeCellState } from '../../lib/cell-state.js';
+
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -128,7 +131,7 @@ export function getCellGeneratedByText(cellValue) {
 
 export function getCellStateText(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
-  return cell ? String(cell.state || '') : '';
+  return cell ? normalizeCellState(cell.state, '') : '';
 }
 
 export function getCellErrorText(cellValue) {
@@ -248,10 +251,12 @@ export function hasRuntimeCellFields(cellValue) {
 export function normalizeDocumentPersistCellRecord(cellValue) {
   const cell = isPlainObject(cellValue) ? { ...cellValue } : null;
   if (!cell) return null;
+  delete cell.runtime;
 
   const source = String(cell.source || '');
   const generatedBy = String(cell.generatedBy || '').toUpperCase();
-  const isFormula = !!source && /^[='>#]/.test(source);
+  const isFormula =
+    !!source && (getAIResultMode(source, cell.meta) || /^[=>#]/.test(source));
   const channelBinding = normalizeChannelBinding(cell.channelBinding);
   const schedule =
     cell.schedule && typeof cell.schedule === 'object' ? cell.schedule : null;
@@ -272,11 +277,13 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
 
   if (isFormula) {
     return {
-    ...cell,
-    value: '',
-    state: 'stale',
-    lastProcessedChannelEventIds: {},
-    channelFeedMeta: null,
+      ...cell,
+      value: '',
+      displayValue: '',
+      error: '',
+      state: 'stale',
+      lastProcessedChannelEventIds: {},
+      channelFeedMeta: null,
       channelBinding: channelBinding,
       computedVersion: 0,
       dependencyVersion: 0,

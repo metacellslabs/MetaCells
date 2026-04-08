@@ -1,4 +1,5 @@
 import { AI_MODE } from './constants.js';
+import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
 import { getFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import { getToolbarPickerOpenState, setToolbarPickerOpenState } from './toolbar-popover-runtime.js';
 import { getBordersPresetValue } from './toolbar-actions-runtime.js';
@@ -42,12 +43,7 @@ function getToolbarTargetCellId(app) {
 }
 
 function getAIResultModeForRaw(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return 'none';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === '#') return 'table';
-  if (raw.charAt(0) === "'") return 'value';
-  return 'none';
+  return getAIResultMode(rawValue, null) || 'none';
 }
 
 function getAIResultModeForCell(app, cellId, rawValue) {
@@ -69,20 +65,15 @@ function getAIResultModeForCell(app, cellId, rawValue) {
 }
 
 function isManualAIFormulaRaw(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return false;
-  if (raw.charAt(0) === "'" || raw.charAt(0) === '>' || raw.charAt(0) === '#') {
-    return true;
-  }
-  return /\b(?:askAI|listAI)\s*\(/.test(raw);
+  return isAIFormula(rawValue, null);
 }
 
 function hasPendingManualAIWork(app) {
   if (!app || app.isReportActive()) return false;
   var visibleSheetId = getVisibleSheetId(app);
   if (
-    typeof app.hasPendingLocalEdit === 'function' &&
-    app.hasPendingLocalEdit()
+    typeof app.hasUnsavedFormulaBarEdit === 'function' &&
+    app.hasUnsavedFormulaBarEdit()
   ) {
     return true;
   }

@@ -48,7 +48,10 @@ export function setupSpreadsheetAppBehavior(app) {
     app.hasUncomputedCells()
   ) {
     if (!app) return;
-    if (typeof app.hasPendingLocalEdit === 'function' && app.hasPendingLocalEdit()) {
+    if (
+      typeof app.hasActiveEditSession === 'function' &&
+      app.hasActiveEditSession()
+    ) {
       return;
     }
     requestRecompute(app, {

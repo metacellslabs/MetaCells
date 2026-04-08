@@ -1,0 +1,1222 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+function logProgress(message, payload) {
+  if (payload && typeof payload === 'object') {
+    console.log(`[dsl] ${message}`, payload);
+    return;
+  }
+  console.log(`[dsl] ${message}`);
+}
+
+function parseArgs(argv) {
+  const args = {
+    baseUrl: process.env.METACELLS_DEBUG_BASE_URL || 'http://127.0.0.1:3400',
+    url: '',
+    sheetId: '',
+    tabId: '',
+    scriptPath: '',
+    outputPath: '',
+    waitMs: 1200,
+    timeoutMs: 30000,
+    headless: true,
+    createTestSheet: true,
+    keepAutoCreatedWorkbook: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = String(argv[i] || '');
+    const nextValue = i + 1 < argv.length ? String(argv[i + 1] || '') : '';
+    if (token === '--base-url' && nextValue) {
+      args.baseUrl = nextValue;
+      i += 1;
+      continue;
+    }
+    if (token === '--url' && nextValue) {
+      args.url = nextValue;
+      i += 1;
+      continue;
+    }
+    if (token === '--sheet' && nextValue) {
+      args.sheetId = nextValue;
+      i += 1;
+      continue;
+    }
+    if (token === '--tab' && nextValue) {
+      args.tabId = nextValue;
+      i += 1;
+      continue;
+    }
+    if (token === '--script' && nextValue) {
+      args.scriptPath = nextValue;
+      i += 1;
+      continue;
+    }
+    if (token === '--output' && nextValue) {
+      args.outputPath = nextValue;
+      i += 1;
+      continue;
+    }
+    if (token === '--wait' && nextValue) {
+      const parsed = Number(nextValue);
+      if (Number.isFinite(parsed) && parsed >= 0) args.waitMs = parsed;
+      i += 1;
+      continue;
+    }
+    if (token === '--timeout' && nextValue) {
+      const parsed = Number(nextValue);
+      if (Number.isFinite(parsed) && parsed > 0) args.timeoutMs = parsed;
+      i += 1;
+      continue;
+    }
+    if (token === '--headful') {
+      args.headless = false;
+      continue;
+    }
+    if (token === '--no-create-test-sheet') {
+      args.createTestSheet = false;
+      continue;
+    }
+    if (token === '--keep-auto-created-workbook') {
+      args.keepAutoCreatedWorkbook = true;
+      continue;
+    }
+  }
+  return args;
+}
+
+function buildTargetUrl(args) {
+  if (args.url) return String(args.url);
+  if (!args.sheetId) {
+    throw new Error('Pass --url, --sheet, or allow the runner to create a workbook automatically.');
+  }
+  const baseUrl = String(args.baseUrl || '').replace(/\/+$/, '');
+  const sheetId = encodeURIComponent(String(args.sheetId || ''));
+  if (args.tabId) {
+    return `${baseUrl}/metacell/${sheetId}/${encodeURIComponent(String(args.tabId || ''))}`;
+  }
+  return `${baseUrl}/metacell/${sheetId}`;
+}
+
+function printUsage() {
+  console.log(
+    [
+      'Usage:',
+      '  node scripts/run-workbook-client-e2e.mjs --sheet <sheetId> --script <path>',
+      '  node scripts/run-workbook-client-e2e.mjs --url <fullWorkbookUrl> --script <path>',
+      '  node scripts/run-workbook-client-e2e.mjs --script <path>  # auto-creates a workbook',
+      '',
+      'Options:',
+      '  --base-url <url>       Default: http://127.0.0.1:3400',
+      '  --wait <ms>            Initial settle delay after debug globals are ready',
+      '  --timeout <ms>         Default: 30000',
+      '  --output <path>        Write JSON result to file',
+      '  --headful              Run Chrome non-headless',
+      '  --no-create-test-sheet Run on the currently active sheet instead of creating a fresh test sheet',
+      '  --keep-auto-created-workbook Keep automatically created workbooks after the run',
+      '',
+      'DSL:',
+      '  activate C2',
+      '  set C2 "hello"',
+      '  type "> summary @D8"',
+      '  clear D8',
+      '  update E8',
+      '  wait 1500',
+      '  attach D8 ./fixtures/file.pdf',
+      '  remove_file D8',
+      '  seed_embedding "professional" query [1,0]',
+      '  expect D8 formula equals ""',
+      '  expect D8 shownOutput contains "Select file"',
+      '  expect_eventually E8 cellState equals "resolved" within 30000',
+    ].join('\n'),
+  );
+}
+
+async function loadPuppeteer() {
+  try {
+    return await import('puppeteer');
+  } catch (_error) {
+    throw new Error(
+      'Missing dependency: install puppeteer in app/ with `npm install --save-dev puppeteer`.',
+    );
+  }
+}
+
+async function createWorkbookIfNeeded(args) {
+  if (args.url || args.sheetId) {
+    return {
+      sheetId: String(args.sheetId || ''),
+      created: false,
+    };
+  }
+
+  const baseUrl = String(args.baseUrl || '').replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('Missing --base-url for automatic workbook creation.');
+  }
+
+  const workbookName = `E2E Workbook ${new Date().toISOString()}`;
+  const response = await fetch(`${baseUrl}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      method: 'sheets.create',
+      params: [workbookName],
+    }),
+  });
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (_error) {
+    payload = null;
+  }
+
+  if (!response.ok || (payload && payload.error)) {
+    const reason =
+      payload && typeof payload === 'object'
+        ? String(payload.error || payload.reason || '')
+        : '';
+    throw new Error(
+      `Failed to create workbook via sheets.create${reason ? `: ${reason}` : ''}`,
+    );
+  }
+
+  const createdSheetId = String(payload && payload.result ? payload.result : '').trim();
+  if (!createdSheetId) {
+    throw new Error('sheets.create returned an empty workbook id');
+  }
+
+  return {
+    sheetId: createdSheetId,
+    created: true,
+    name: workbookName,
+  };
+}
+
+async function deleteWorkbook(baseUrl, sheetId) {
+  const normalizedBaseUrl = String(baseUrl || '').replace(/\/+$/, '');
+  const normalizedSheetId = String(sheetId || '').trim();
+  if (!normalizedBaseUrl || !normalizedSheetId) return;
+
+  const response = await fetch(`${normalizedBaseUrl}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      method: 'sheets.remove',
+      params: [normalizedSheetId],
+    }),
+  });
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (_error) {
+    payload = null;
+  }
+
+  if (!response.ok || (payload && payload.error)) {
+    const reason =
+      payload && typeof payload === 'object'
+        ? String(payload.error || payload.reason || '')
+        : '';
+    throw new Error(
+      `Failed to delete workbook via sheets.remove${reason ? `: ${reason}` : ''}`,
+    );
+  }
+}
+
+async function listE2EWorkbooks(baseUrl) {
+  const normalizedBaseUrl = String(baseUrl || '').replace(/\/+$/, '');
+  if (!normalizedBaseUrl) return [];
+
+  const response = await fetch(`${normalizedBaseUrl}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      method: 'sheets.list',
+      params: [],
+    }),
+  });
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (_error) {
+    payload = null;
+  }
+
+  if (!response.ok || (payload && payload.error)) {
+    const reason =
+      payload && typeof payload === 'object'
+        ? String(payload.error || payload.reason || '')
+        : '';
+    throw new Error(
+      `Failed to list workbooks via sheets.list${reason ? `: ${reason}` : ''}`,
+    );
+  }
+
+  const rows = Array.isArray(payload && payload.result) ? payload.result : [];
+  return rows.filter((row) => /^E2E Workbook\b/i.test(String((row && row.name) || '').trim()));
+}
+
+async function cleanupE2EWorkbooks(baseUrl, options = {}) {
+  const normalizedBaseUrl = String(baseUrl || '').replace(/\/+$/, '');
+  if (!normalizedBaseUrl) {
+    return { attempted: false, deletedSheetIds: [], errors: [] };
+  }
+
+  const excludeSheetIds = new Set(
+    (Array.isArray(options.excludeSheetIds) ? options.excludeSheetIds : []).map((value) =>
+      String(value || '').trim(),
+    ),
+  );
+  const deletedSheetIds = [];
+  const errors = [];
+  const workbooks = await listE2EWorkbooks(normalizedBaseUrl);
+
+  for (const workbook of workbooks) {
+    const sheetId = String((workbook && workbook._id) || '').trim();
+    if (!sheetId || excludeSheetIds.has(sheetId)) continue;
+    try {
+      await deleteWorkbook(normalizedBaseUrl, sheetId);
+      deletedSheetIds.push(sheetId);
+    } catch (error) {
+      errors.push(String(error && error.message ? error.message : error || ''));
+    }
+  }
+
+  return {
+    attempted: true,
+    deletedSheetIds,
+    errors,
+  };
+}
+
+function isCellId(value) {
+  return /^[A-Z]+[1-9][0-9]*$/.test(String(value || '').trim().toUpperCase());
+}
+
+function unquote(text) {
+  const raw = String(text == null ? '' : text).trim();
+  if (!raw) return '';
+  if (
+    (raw.startsWith('"') && raw.endsWith('"')) ||
+    (raw.startsWith("'") && raw.endsWith("'"))
+  ) {
+    return raw.slice(1, -1);
+  }
+  return raw;
+}
+
+function parseVectorLiteral(text, lineNumber) {
+  try {
+    const parsed = JSON.parse(String(text || ''));
+    if (!Array.isArray(parsed)) {
+      throw new Error('Embedding vector must be a JSON array');
+    }
+    return parsed.map((value) => Number(value || 0));
+  } catch (error) {
+    throw new Error(
+      `Invalid embedding vector on line ${lineNumber}: ${error && error.message ? error.message : String(error)}`,
+    );
+  }
+}
+
+function parseScript(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const steps = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const originalLine = String(lines[index] || '');
+    const line = originalLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+
+    let match = null;
+
+    match = /^activate\s+([A-Z]+[1-9][0-9]*)$/i.exec(line);
+    if (match) {
+      steps.push({ type: 'activate', cellId: String(match[1] || '').toUpperCase(), line: index + 1 });
+      continue;
+    }
+
+    match = /^clear(?:\s+([A-Z]+[1-9][0-9]*|active))?$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'clear',
+        target: String(match[1] || 'active').toUpperCase(),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^remove_file(?:\s+([A-Z]+[1-9][0-9]*|active))?$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'remove_file',
+        target: String(match[1] || 'active').toUpperCase(),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^wait\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({ type: 'wait', ms: Number(match[1] || 0), line: index + 1 });
+      continue;
+    }
+
+    match = /^update(?:\s+([A-Z]+[1-9][0-9]*|active))?$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'update',
+        target: String(match[1] || 'active').toUpperCase(),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^set\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'set',
+        target: String(match[1] || 'active').toUpperCase(),
+        value: unquote(match[2]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^type\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'set',
+        target: 'ACTIVE',
+        value: unquote(match[1]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^attach\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'attach',
+        target: String(match[1] || 'active').toUpperCase(),
+        filePath: unquote(match[2]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^attach\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'attach',
+        target: 'ACTIVE',
+        filePath: unquote(match[1]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^seed_embedding\s+(".*?"|'.*?'|\S+)\s+([A-Za-z]+)\s+(\[[\s\S]+\])$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'seed_embedding',
+        text: unquote(match[1]),
+        inputType: String(match[2] || '').trim().toLowerCase(),
+        vector: parseVectorLiteral(match[3], index + 1),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^expect\s+([A-Z]+[1-9][0-9]*|active)\s+([A-Za-z0-9_.-]+)\s+(equals|contains|not_equals|matches)\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'expect',
+        target: String(match[1] || 'active').toUpperCase(),
+        field: String(match[2] || ''),
+        op: String(match[3] || '').toLowerCase(),
+        expected: unquote(match[4]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^expect_eventually\s+([A-Z]+[1-9][0-9]*|active)\s+([A-Za-z0-9_.-]+)\s+(equals|contains|not_equals|matches)\s+(.+?)\s+within\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'expect_eventually',
+        target: String(match[1] || 'active').toUpperCase(),
+        field: String(match[2] || ''),
+        op: String(match[3] || '').toLowerCase(),
+        expected: unquote(match[4]),
+        withinMs: Number(match[5] || 0),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    throw new Error(`Unsupported DSL line ${index + 1}: ${originalLine}`);
+  }
+
+  return steps;
+}
+
+async function readScript(scriptPath) {
+  if (!scriptPath) {
+    throw new Error('Pass --script <path> or let the runner discover all DSL files.');
+  }
+  return fs.readFile(path.resolve(process.cwd(), scriptPath), 'utf8');
+}
+
+async function discoverAllScripts() {
+  const dslDir = path.resolve(process.cwd(), 'tests', 'e2e-dsl');
+  const entries = await fs.readdir(dslDir, { withFileTypes: true });
+  return entries
+    .filter((entry) => entry && entry.isFile() && entry.name.endsWith('.dsl'))
+    .map((entry) => path.join('tests', 'e2e-dsl', entry.name))
+    .sort((left, right) => String(left).localeCompare(String(right)));
+}
+
+async function executeSingleScript(args) {
+  const scriptText = await readScript(args.scriptPath);
+  const steps = parseScript(scriptText);
+  logProgress('script.start', {
+    scriptPath: path.resolve(process.cwd(), args.scriptPath),
+    stepCount: steps.length,
+  });
+  const preRunCleanup = await cleanupE2EWorkbooks(args.baseUrl);
+  if (preRunCleanup.attempted) {
+    logProgress('workbook.cleanup.prerun', {
+      deletedSheetIds: preRunCleanup.deletedSheetIds,
+      errors: preRunCleanup.errors,
+    });
+  }
+  const workbookInfo = await createWorkbookIfNeeded(args);
+  logProgress('workbook.ready', {
+    autoCreated: workbookInfo.created === true,
+    sheetDocumentId: String(workbookInfo.sheetId || args.sheetId || ''),
+    name: String(workbookInfo.name || ''),
+  });
+  if (!args.sheetId && workbookInfo.sheetId) {
+    args.sheetId = workbookInfo.sheetId;
+  }
+  const targetUrl = buildTargetUrl(args);
+  logProgress('page.target', { targetUrl });
+  const puppeteerModule = await loadPuppeteer();
+  const puppeteer = puppeteerModule.default || puppeteerModule;
+  const browser = await puppeteer.launch({
+    headless: args.headless,
+    defaultViewport: { width: 1600, height: 1100, deviceScaleFactor: 1 },
+  });
+
+  const result = {
+    targetUrl,
+    scriptPath: path.resolve(process.cwd(), args.scriptPath),
+    createTestSheet: args.createTestSheet === true,
+    workbook: {
+      autoCreated: workbookInfo.created === true,
+      sheetDocumentId: String(args.sheetId || ''),
+      name: String(workbookInfo.name || ''),
+    },
+    cleanup: {
+      attempted: false,
+      deletedWorkbook: false,
+      deletedStaleWorkbooks: [],
+      error: '',
+    },
+    success: false,
+    steps: [],
+  };
+
+  let executionError = null;
+
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(args.timeoutMs);
+    logProgress('page.open');
+    await ensureDebugPage(page, args);
+    logProgress('page.ready');
+
+    if (args.createTestSheet) {
+      logProgress('sheet.create_test.start');
+      result.testSheet = await createFreshTestSheet(page, args.timeoutMs);
+      logProgress('sheet.create_test.done', result.testSheet);
+    }
+
+    let lastActiveCellId = '';
+
+    for (let index = 0; index < steps.length; index += 1) {
+      const step = steps[index];
+      const entry = {
+        index,
+        line: step.line,
+        type: step.type,
+      };
+      logProgress(`step.${index + 1}.start`, {
+        line: step.line,
+        type: step.type,
+        target:
+          step.cellId ||
+          step.target ||
+          step.text ||
+          '',
+      });
+      try {
+        if (step.type === 'activate') {
+          await activateCell(page, step.cellId);
+          lastActiveCellId = step.cellId;
+          entry.cellId = step.cellId;
+        } else if (step.type === 'set') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          await setCellRaw(page, cellId, step.value);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+          entry.value = step.value;
+        } else if (step.type === 'clear') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          await setCellRaw(page, cellId, '');
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+        } else if (step.type === 'wait') {
+          await waitMs(page, step.ms);
+          entry.ms = step.ms;
+        } else if (step.type === 'update') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          await runManualUpdate(page, cellId);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+        } else if (step.type === 'attach') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          await attachFileToCell(page, cellId, step.filePath, args.timeoutMs);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+          entry.filePath = path.resolve(process.cwd(), step.filePath);
+        } else if (step.type === 'seed_embedding') {
+          await seedEmbedding(page, step.text, step.inputType, step.vector);
+          entry.text = step.text;
+          entry.inputType = step.inputType;
+          entry.vector = step.vector;
+        } else if (step.type === 'remove_file') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          await removeFileFromCell(page, cellId, args.timeoutMs);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+        } else if (step.type === 'expect') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const state = await getCellState(page, cellId);
+          const actual = readFieldFromState(state, step.field);
+          const passed = evaluateExpectation(actual, step.op, step.expected);
+          entry.cellId = cellId;
+          entry.field = step.field;
+          entry.op = step.op;
+          entry.expected = step.expected;
+          entry.actual = actual;
+          if (!passed) {
+            throw new Error(
+              `Expectation failed for ${cellId}.${step.field}: ${step.op} ${JSON.stringify(step.expected)}; actual=${JSON.stringify(actual)}`,
+            );
+          }
+        } else if (step.type === 'expect_eventually') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const settled = await waitForExpectation(
+            page,
+            cellId,
+            step.field,
+            step.op,
+            step.expected,
+            step.withinMs,
+          );
+          entry.cellId = cellId;
+          entry.field = step.field;
+          entry.op = step.op;
+          entry.expected = step.expected;
+          entry.actual = settled.actual;
+          entry.withinMs = step.withinMs;
+          entry.elapsedMs = settled.elapsedMs;
+        } else {
+          throw new Error(`Unsupported step type: ${step.type}`);
+        }
+        result.steps.push({ ...entry, ok: true });
+        logProgress(`step.${index + 1}.ok`, {
+          line: step.line,
+          type: step.type,
+          cellId: entry.cellId || '',
+        });
+      } catch (error) {
+        result.steps.push({
+          ...entry,
+          ok: false,
+          error: String(error && error.message ? error.message : error || ''),
+        });
+        logProgress(`step.${index + 1}.failed`, {
+          line: step.line,
+          type: step.type,
+          error: String(error && error.message ? error.message : error || ''),
+        });
+        result.success = false;
+        throw error;
+      }
+    }
+
+    result.success = true;
+    if (lastActiveCellId) {
+      result.finalCell = await getCellState(page, lastActiveCellId);
+    }
+    logProgress('script.success', {
+      scriptPath: result.scriptPath,
+      finalCellId: lastActiveCellId,
+    });
+  } catch (error) {
+    executionError = error;
+    throw error;
+  } finally {
+    await browser.close();
+    if (
+      workbookInfo.created === true &&
+      !args.keepAutoCreatedWorkbook &&
+      workbookInfo.sheetId
+    ) {
+      result.cleanup.attempted = true;
+      try {
+        await deleteWorkbook(args.baseUrl, workbookInfo.sheetId);
+        result.cleanup.deletedWorkbook = true;
+        logProgress('workbook.cleanup.deleted', {
+          sheetDocumentId: String(workbookInfo.sheetId || ''),
+        });
+      } catch (cleanupError) {
+        result.cleanup.error = String(
+          cleanupError && cleanupError.message
+            ? cleanupError.message
+            : cleanupError || '',
+        );
+        logProgress('workbook.cleanup.failed', {
+          sheetDocumentId: String(workbookInfo.sheetId || ''),
+          error: result.cleanup.error,
+        });
+        if (!executionError) {
+          throw cleanupError;
+        }
+      }
+    }
+    try {
+      const staleCleanup = await cleanupE2EWorkbooks(args.baseUrl, {
+        excludeSheetIds: [workbookInfo.sheetId],
+      });
+      result.cleanup.deletedStaleWorkbooks = staleCleanup.deletedSheetIds;
+      if (staleCleanup.errors.length && !result.cleanup.error) {
+        result.cleanup.error = staleCleanup.errors.join('; ');
+      }
+    } catch (cleanupSweepError) {
+      if (!result.cleanup.error) {
+        result.cleanup.error = String(
+          cleanupSweepError && cleanupSweepError.message
+            ? cleanupSweepError.message
+            : cleanupSweepError || '',
+        );
+      }
+    }
+  }
+
+  if (args.outputPath) {
+    const outputPath = path.resolve(process.cwd(), args.outputPath);
+    await fs.writeFile(outputPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+  }
+
+  return result;
+}
+
+async function ensureDebugPage(page, args) {
+  logProgress('page.goto.start');
+  await page.goto(buildTargetUrl(args), {
+    waitUntil: 'domcontentloaded',
+    timeout: args.timeoutMs,
+  });
+  logProgress('page.goto.done');
+  await page.waitForFunction(
+    () => !!window.__debugApp && !!window.__debugStorage,
+    { timeout: args.timeoutMs },
+  );
+  logProgress('debug.globals.ready');
+  if (args.waitMs > 0) {
+    await page.evaluate(async (waitMs) => {
+      await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+    }, args.waitMs);
+    logProgress('page.settle.done', { waitMs: args.waitMs });
+  }
+}
+
+async function resolveTargetCellId(page, target, lastActiveCellId) {
+  const normalized = String(target || '').toUpperCase();
+  if (normalized && normalized !== 'ACTIVE') return normalized;
+  if (lastActiveCellId) return lastActiveCellId;
+  const activeCellId = await page.evaluate(() => {
+    const app = window.__debugApp;
+    if (!app) return '';
+    if (typeof app.getSelectionActiveCellId === 'function') {
+      return String(app.getSelectionActiveCellId() || '').toUpperCase();
+    }
+    return String(app.activeCellId || '').toUpperCase();
+  });
+  if (!activeCellId) {
+    throw new Error('No active cell is selected.');
+  }
+  return activeCellId;
+}
+
+async function activateCell(page, cellId) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  await page.evaluate((targetCellId) => {
+    const app = window.__debugApp;
+    if (!app || !app.inputById || !app.inputById[targetCellId]) {
+      throw new Error(`Cell not mounted: ${targetCellId}`);
+    }
+    const input = app.inputById[targetCellId];
+    app.setActiveInput(input);
+    if (typeof app.setSelectionAnchor === 'function') {
+      app.setSelectionAnchor(targetCellId);
+    }
+    if (typeof app.clearSelectionRange === 'function') {
+      app.clearSelectionRange();
+    }
+    if (typeof app.focusCellProxy === 'function') {
+      app.focusCellProxy(input);
+    } else if (typeof input.focus === 'function') {
+      input.focus();
+    }
+  }, normalizedCellId);
+}
+
+async function setCellRaw(page, cellId, value) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  const rawValue = String(value == null ? '' : value);
+  await page.evaluate(({ targetCellId, rawValue }) => {
+    const app = window.__debugApp;
+    if (!app) throw new Error('Missing debug app');
+    const input = app.inputById && app.inputById[targetCellId] ? app.inputById[targetCellId] : null;
+    if (!input) throw new Error(`Cell not mounted: ${targetCellId}`);
+    if (typeof app.setActiveInput === 'function') {
+      app.setActiveInput(input);
+    }
+    if (typeof app.enterCellEditing === 'function') {
+      app.enterCellEditing(input, { origin: 'cell' });
+    }
+    if (typeof app.commitFormulaBarEditing === 'function') {
+      app.commitFormulaBarEditing(input, {
+        rawValue,
+        origin: 'formula-bar',
+      });
+      return;
+    }
+    if (typeof app.commitRawCellEdit === 'function') {
+      app.commitRawCellEdit(targetCellId, rawValue, null, {});
+      return;
+    }
+    throw new Error('App does not expose a supported commit path');
+  }, { targetCellId: normalizedCellId, rawValue });
+}
+
+async function attachFileToCell(page, cellId, filePath, timeoutMs) {
+  const absolutePath = path.resolve(process.cwd(), filePath);
+  await fs.access(absolutePath);
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  await activateCell(page, normalizedCellId);
+  await page.evaluate(async (targetCellId) => {
+    const app = window.__debugApp;
+    const input = app && app.inputById ? app.inputById[targetCellId] : null;
+    if (!app || !input) throw new Error(`Cell not mounted: ${targetCellId}`);
+    app.setActiveInput(input);
+    await app.prepareActiveCellAttachmentSelection();
+  }, normalizedCellId);
+  await page.waitForSelector('#attach-file-input', { timeout: timeoutMs });
+  const fileInput = await page.$('#attach-file-input');
+  if (!fileInput) throw new Error('Missing #attach-file-input');
+  await fileInput.uploadFile(absolutePath);
+  await page.waitForFunction(
+    (targetCellId) => {
+      const app = window.__debugApp;
+      if (!app || !app.storage) return false;
+      const sheetId =
+        typeof app.getVisibleSheetId === 'function'
+          ? String(app.getVisibleSheetId() || '')
+          : String(app.activeSheetId || '');
+      const source =
+        app.storage && typeof app.storage.getCellSource === 'function'
+          ? String(app.storage.getCellSource(sheetId, targetCellId) || '')
+          : '';
+      if (source.startsWith('__ATTACHMENT__:')) {
+        return true;
+      }
+      const snapshot =
+        typeof app.getClientCellDebugSnapshot === 'function'
+          ? app.getClientCellDebugSnapshot([targetCellId], { includeSelection: false })
+          : null;
+      const cell =
+        snapshot && Array.isArray(snapshot.cells) && snapshot.cells.length
+          ? snapshot.cells[0]
+          : null;
+      return String((cell && (cell.formula || cell.source || '')) || '').startsWith(
+        '__ATTACHMENT__:',
+      );
+    },
+    { timeout: timeoutMs },
+    normalizedCellId,
+  );
+}
+
+async function removeFileFromCell(page, cellId, timeoutMs) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  await activateCell(page, normalizedCellId);
+  await page.evaluate((targetCellId) => {
+    const app = window.__debugApp;
+    const input = app && app.inputById ? app.inputById[targetCellId] : null;
+    const trigger =
+      input && input.parentElement
+        ? input.parentElement.querySelector('.cell-actions .cell-action-trigger')
+        : null;
+    if (!trigger) throw new Error(`Missing action trigger for ${targetCellId}`);
+    trigger.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, view: window }),
+    );
+  }, normalizedCellId);
+  await page.waitForFunction(
+    (targetCellId) => {
+      const app = window.__debugApp;
+      const input = app && app.inputById ? app.inputById[targetCellId] : null;
+      const menu =
+        input && input.parentElement
+          ? input.parentElement.querySelector('.cell-action-menu')
+          : null;
+      return !!(
+        menu &&
+        !menu.hidden &&
+        menu.querySelector('[data-menu-action="attachment-remove"]')
+      );
+    },
+    { timeout: timeoutMs },
+    normalizedCellId,
+  );
+  await page.evaluate((targetCellId) => {
+    const app = window.__debugApp;
+    const input = app && app.inputById ? app.inputById[targetCellId] : null;
+    const item =
+      input && input.parentElement
+        ? input.parentElement.querySelector(
+            '.cell-action-menu [data-menu-action="attachment-remove"]',
+          )
+        : null;
+    if (!item) throw new Error(`Missing attachment-remove action for ${targetCellId}`);
+    item.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, view: window }),
+    );
+  }, normalizedCellId);
+}
+
+async function waitMs(page, ms) {
+  await page.evaluate(async (delayMs) => {
+    await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+  }, Number(ms) || 0);
+}
+
+async function runManualUpdate(page, cellId) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  await page.evaluate((targetCellId) => {
+    const app = window.__debugApp;
+    if (!app) throw new Error('Missing debug app');
+    const input = app.inputById && app.inputById[targetCellId] ? app.inputById[targetCellId] : null;
+    if (!input) throw new Error(`Cell not mounted: ${targetCellId}`);
+    if (typeof app.setActiveInput === 'function') {
+      app.setActiveInput(input);
+    }
+    if (typeof input.focus === 'function') {
+      input.focus();
+    }
+    if (typeof app.runManualAIUpdate !== 'function') {
+      throw new Error('App does not expose runManualAIUpdate');
+    }
+    app.runManualAIUpdate();
+  }, normalizedCellId);
+}
+
+async function seedEmbedding(page, text, inputType, vector) {
+  await page.evaluate(
+    ({ text: embeddingText, inputType: embeddingInputType, vector: embeddingVector }) => {
+      const storage = window.__debugStorage;
+      if (!storage || typeof storage.setCacheValue !== 'function') {
+        throw new Error('Missing debug storage cache API');
+      }
+
+      function normalizeVectorSearchText(value) {
+        return String(value == null ? '' : value)
+          .normalize('NFKC')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+
+      function fnv1aHash(value) {
+        const source = String(value == null ? '' : value);
+        let hash = 2166136261;
+        for (let i = 0; i < source.length; i += 1) {
+          hash ^= source.charCodeAt(i);
+          hash = Math.imul(hash, 16777619);
+        }
+        return hash >>> 0;
+      }
+
+      const normalizedText = normalizeVectorSearchText(embeddingText);
+      const normalizedType =
+        String(embeddingInputType || 'passage').trim().toLowerCase() || 'passage';
+      const cacheKey = `EMBED_E5:${normalizedType}:${fnv1aHash(normalizedText).toString(16)}`;
+      storage.setCacheValue(cacheKey, JSON.stringify(Array.isArray(embeddingVector) ? embeddingVector : []));
+    },
+    {
+      text,
+      inputType,
+      vector,
+    },
+  );
+}
+
+async function createFreshTestSheet(page, timeoutMs) {
+  return page.evaluate(async ({ timeoutMs: innerTimeoutMs }) => {
+    const app = window.__debugApp;
+    if (!app || !app.storage) {
+      throw new Error('Missing debug app/storage');
+    }
+
+    const storage = app.storage;
+    const tabs =
+      typeof storage.readTabs === 'function'
+        ? storage.readTabs().slice()
+        : Array.isArray(app.tabs)
+          ? app.tabs.slice()
+          : [];
+
+    const makeSheetId =
+      typeof storage.makeSheetId === 'function'
+        ? () => String(storage.makeSheetId() || '')
+        : () => `sheet-test-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const tab = {
+      id: makeSheetId() || `sheet-test-${Date.now()}`,
+      name: `E2E ${timestamp}`,
+      type: 'sheet',
+    };
+
+    const insertAt = tabs.findIndex((entry) => entry && entry.type === 'report');
+    if (insertAt < 0) {
+      tabs.push(tab);
+    } else {
+      tabs.splice(insertAt, 0, tab);
+    }
+
+    if (typeof app.captureHistorySnapshot === 'function') {
+      app.captureHistorySnapshot(`dsl:create-sheet:${tab.id}`);
+    }
+
+    if (typeof storage.saveTabs === 'function') {
+      storage.saveTabs(tabs);
+    } else if (typeof storage.setTabs === 'function') {
+      storage.setTabs(tabs);
+    } else {
+      throw new Error('Storage does not support tab creation');
+    }
+
+    if (Array.isArray(app.tabs)) {
+      app.tabs = typeof storage.readTabs === 'function' ? storage.readTabs() : tabs.slice();
+    }
+
+    if (typeof app.switchToSheet === 'function') {
+      app.switchToSheet(tab.id);
+    } else if (typeof storage.setActiveSheetId === 'function') {
+      storage.setActiveSheetId(tab.id);
+      if (typeof app.renderCurrentSheetFromStorage === 'function') {
+        app.renderCurrentSheetFromStorage();
+      }
+    } else {
+      throw new Error('App does not support switching to the new sheet');
+    }
+
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < innerTimeoutMs) {
+      const activeSheetId =
+        typeof app.getVisibleSheetId === 'function'
+          ? String(app.getVisibleSheetId() || '')
+          : String(app.activeSheetId || '');
+      const inputById = app.inputById && typeof app.inputById === 'object' ? app.inputById : {};
+      if (activeSheetId === tab.id && inputById.A1) {
+        return {
+          sheetId: tab.id,
+          name: tab.name,
+        };
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+
+    throw new Error(`Timed out switching to fresh test sheet ${tab.id}`);
+  }, { timeoutMs });
+}
+
+async function getCellState(page, cellId) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  return page.evaluate((targetCellId) => {
+    const app = window.__debugApp;
+    const storage = window.__debugStorage;
+    if (!app) throw new Error('Missing debug app');
+    const sheetId =
+      typeof app.getVisibleSheetId === 'function'
+        ? String(app.getVisibleSheetId() || '')
+        : String(app.activeSheetId || '');
+    const snapshot =
+      typeof app.getClientCellDebugSnapshot === 'function'
+        ? app.getClientCellDebugSnapshot([targetCellId], { includeSelection: true })
+        : null;
+    const cell =
+      snapshot &&
+      Array.isArray(snapshot.cells) &&
+      snapshot.cells.length
+        ? snapshot.cells[0]
+        : null;
+    const input = app.inputById && app.inputById[targetCellId] ? app.inputById[targetCellId] : null;
+    const output =
+      input && input.parentElement
+        ? input.parentElement.querySelector('.cell-output')
+        : null;
+    return {
+      cellId: targetCellId,
+      activeCellId:
+        typeof app.getSelectionActiveCellId === 'function'
+          ? String(app.getSelectionActiveCellId() || '').toUpperCase()
+          : String(app.activeCellId || '').toUpperCase(),
+      raw:
+        storage && typeof storage.getCellSource === 'function'
+          ? String(storage.getCellSource(sheetId, targetCellId) || '')
+          : storage && typeof storage.getCellValue === 'function'
+            ? String(storage.getCellValue(sheetId, targetCellId) || '')
+            : '',
+      cell: cell || null,
+      outputText: output ? String(output.textContent || '') : '',
+      outputHtml: output ? String(output.innerHTML || '') : '',
+      aiMode:
+        app && app.aiService && typeof app.aiService.getMode === 'function'
+          ? String(app.aiService.getMode() || '')
+          : '',
+      recomputeRecent:
+        app &&
+        app.recomputeDiagnostics &&
+        Array.isArray(app.recomputeDiagnostics.recent)
+          ? app.recomputeDiagnostics.recent.slice(-5)
+          : [],
+    };
+  }, normalizedCellId);
+}
+
+function readFieldFromState(state, field) {
+  const key = String(field || '');
+  if (key === 'active' || key === 'activeCellId') return String(state.activeCellId || '');
+  if (key === 'raw') return String(state.raw || '');
+  if (key === 'formula') {
+    const cell = state && state.cell && typeof state.cell === 'object' ? state.cell : {};
+    return String(cell.formula || cell.source || state.raw || '');
+  }
+  if (key === 'outputText') return String(state.outputText || '');
+  if (key === 'outputHtml') return String(state.outputHtml || '');
+  const cell = state && state.cell && typeof state.cell === 'object' ? state.cell : {};
+  return String(cell[key] == null ? '' : cell[key]);
+}
+
+function evaluateExpectation(actual, op, expected) {
+  const left = String(actual == null ? '' : actual);
+  const right = String(expected == null ? '' : expected);
+  if (op === 'equals') return left === right;
+  if (op === 'not_equals') return left !== right;
+  if (op === 'contains') return left.includes(right);
+  if (op === 'matches') return new RegExp(right).test(left);
+  throw new Error(`Unsupported expect op: ${op}`);
+}
+
+async function waitForExpectation(page, cellId, field, op, expected, timeoutMs) {
+  const startedAt = Date.now();
+  let lastActual = '';
+  let lastState = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    const state = await getCellState(page, cellId);
+    lastState = state;
+    const actual = readFieldFromState(state, field);
+    lastActual = actual;
+    if (evaluateExpectation(actual, op, expected)) {
+      return {
+        state,
+        actual,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+    await waitMs(page, 250);
+  }
+  throw new Error(
+    `Timed out waiting for ${cellId}.${field}: ${op} ${JSON.stringify(expected)}; lastActual=${JSON.stringify(lastActual)}; lastState=${JSON.stringify(lastState)}`,
+  );
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    printUsage();
+    process.exit(0);
+  }
+
+  if (!args.scriptPath) {
+    const discoveredScripts = await discoverAllScripts();
+    if (!discoveredScripts.length) {
+      throw new Error('No DSL scripts found in tests/e2e-dsl.');
+    }
+    const aggregate = {
+      success: true,
+      scriptCount: discoveredScripts.length,
+      scripts: [],
+    };
+    for (let index = 0; index < discoveredScripts.length; index += 1) {
+      const nextArgs = parseArgs([...process.argv.slice(2), '--script', discoveredScripts[index]]);
+      try {
+        const runResult = await executeSingleScript(nextArgs);
+        aggregate.scripts.push({
+          scriptPath: path.resolve(process.cwd(), discoveredScripts[index]),
+          stepCount: Array.isArray(runResult.steps) ? runResult.steps.length : 0,
+          ok: true,
+          workbook: runResult.workbook,
+          cleanup: runResult.cleanup || null,
+          testSheet: runResult.testSheet || null,
+        });
+      } catch (error) {
+        aggregate.success = false;
+        aggregate.scripts.push({
+          scriptPath: path.resolve(process.cwd(), discoveredScripts[index]),
+          ok: false,
+          error: String(error && error.message ? error.message : error || ''),
+        });
+      }
+    }
+    console.log(
+      JSON.stringify(
+        {
+          ...aggregate,
+        },
+        null,
+        2,
+      ),
+    );
+    process.exit(aggregate.success ? 0 : 1);
+  }
+
+  const result = await executeSingleScript(args);
+  console.log(JSON.stringify(result, null, 2));
+  if (!result.success) process.exit(1);
+}
+
+main().catch((error) => {
+  console.error(error && error.message ? error.message : String(error));
+  process.exit(1);
+});

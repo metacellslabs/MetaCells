@@ -1,3 +1,5 @@
+import { getAIResultMode } from '../../lib/ai-formula.js';
+
 export const schedulerMethods = {
   getSheetEvaluationCellIds(sheetId) {
     var targetSheetId = String(sheetId || '');
@@ -164,22 +166,28 @@ export const schedulerMethods = {
     if (generatedBy) return [];
     var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
     if (!raw) return [];
+    var meta =
+      this.storageService &&
+      typeof this.storageService.getCellMeta === 'function'
+        ? this.storageService.getCellMeta(sheetId, cellId)
+        : null;
+    var aiResultMode = getAIResultMode(raw, meta);
 
-    if (raw.charAt(0) === "'") {
+    if (aiResultMode === 'value') {
       return this.collectAIPromptDependencies(
         sheetId,
-        this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
+        this.stripOptionalFormulaQuestionMarker(raw),
       );
     }
 
-    if (raw.charAt(0) === '>') {
+    if (aiResultMode === 'list') {
       return this.collectAIPromptDependencies(
         sheetId,
-        this.parseListShortcutPrompt(raw),
+        this.parseListShortcutPrompt(raw) || raw,
       );
     }
 
-    if (raw.charAt(0) === '#') {
+    if (aiResultMode === 'table') {
       var channelSpec =
         typeof this.parseChannelFeedPromptSpec === 'function'
           ? this.parseChannelFeedPromptSpec(raw)
@@ -198,7 +206,7 @@ export const schedulerMethods = {
         sheetId,
         spec && spec.prompt
           ? spec.prompt
-          : this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
+          : this.stripOptionalFormulaQuestionMarker(raw),
       );
     }
 

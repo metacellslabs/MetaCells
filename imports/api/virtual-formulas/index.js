@@ -4,6 +4,10 @@ import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { defineModel } from '../../../lib/orm.js';
 import { getActiveChannelPayloadMap } from '../channels/runtime-state.js';
+import {
+  ASYNC_CONTINUATION_KIND,
+  registerAsyncContinuationHandler,
+} from '../async-continuations/index.js';
 
 export const VirtualFormulaDefinitions = defineModel(
   'virtual_formula_definitions',
@@ -28,6 +32,31 @@ function sha1(value) {
   return crypto.createHash('sha1').update(String(value || '')).digest('hex');
 }
 
+function compactLargeString(value, limit = 4096) {
+  const text = String(value == null ? '' : value);
+  if (text.length <= limit) return text;
+  const preview = text.slice(0, 512);
+  return `[omitted large text len=${text.length} sha1=${sha1(text).slice(0, 12)}]\n${preview}\n...[truncated]`;
+}
+
+function compactLargeValue(value, depth = 0) {
+  if (depth > 8) return '[omitted deep value]';
+  if (typeof value === 'string') {
+    return compactLargeString(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => compactLargeValue(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const next = {};
+    Object.keys(value).forEach((key) => {
+      next[key] = compactLargeValue(value[key], depth + 1);
+    });
+    return next;
+  }
+  return value;
+}
+
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -46,7 +75,7 @@ function mapRuntimeOutputKindToFormulaKind(outputKind) {
   const normalized = String(outputKind || '').trim().toLowerCase();
   if (normalized === 'region') return 'table';
   if (normalized === 'cell') return 'ask';
-  if (normalized === 'report') return 'formula-fallback';
+  if (normalized === 'report') return 'ask';
   return normalized || 'ask';
 }
 
@@ -788,6 +817,52 @@ function buildCheckpointPayload(value) {
   };
 }
 
+async function compactRunArtifacts(runId) {
+  const normalizedRunId = String(runId || '').trim();
+  if (!normalizedRunId) return;
+  const run = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+  if (!run) return;
+  const status = String(run.status || '').trim().toLowerCase();
+  if (!['completed', 'failed', 'superseded', 'cancelled'].includes(status)) {
+    return;
+  }
+
+  const compactedInvocationArgs = compactLargeValue(
+    Array.isArray(run.invocationArgs) ? run.invocationArgs : [],
+  );
+  const compactedSnapshot = compactLargeValue(asPlainObject(run.snapshot));
+  const compactedResultPatch = compactLargeValue(asPlainObject(run.resultPatch));
+  await VirtualFormulaRuns.updateAsync(run._id, {
+    $set: {
+      invocationArgs: compactedInvocationArgs,
+      snapshot: compactedSnapshot,
+      resultPatch: compactedResultPatch,
+    },
+  });
+
+  const steps = await VirtualFormulaRunSteps.find({ runId: normalizedRunId }).fetchAsync();
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index] || {};
+    await VirtualFormulaRunSteps.updateAsync(step._id, {
+      $set: {
+        output: compactLargeValue(asPlainObject(step.output)),
+      },
+    });
+  }
+
+  const checkpoints = await VirtualFormulaRunCheckpoints.find({
+    runId: normalizedRunId,
+  }).fetchAsync();
+  for (let index = 0; index < checkpoints.length; index += 1) {
+    const checkpoint = checkpoints[index] || {};
+    await VirtualFormulaRunCheckpoints.updateAsync(checkpoint._id, {
+      $set: {
+        payload: compactLargeValue(asPlainObject(checkpoint.payload)),
+      },
+    });
+  }
+}
+
 async function appendRunCheckpointInternal(runId, value) {
   const payload = buildCheckpointPayload(value);
   return VirtualFormulaRunCheckpoints.createAsync({
@@ -1417,7 +1492,17 @@ async function updateRunLifecycleState(run, input = {}) {
   }
 
   await VirtualFormulaRuns.updateAsync(run._id, { $set: patch });
-  return VirtualFormulaRuns.findByIdAsync(run._id);
+  const nextRun = await VirtualFormulaRuns.findByIdAsync(run._id);
+  if (
+    nextRun &&
+    ['completed', 'failed', 'superseded', 'cancelled'].includes(
+      String(nextRun.status || '').trim().toLowerCase(),
+    )
+  ) {
+    await compactRunArtifacts(nextRun._id);
+    return VirtualFormulaRuns.findByIdAsync(run._id);
+  }
+  return nextRun;
 }
 
 async function findWaitingExternalStep(run) {
@@ -1626,6 +1711,11 @@ export async function failQueuedExternalRun(queueMeta, payload) {
     output: failure,
   });
 }
+
+registerAsyncContinuationHandler(ASYNC_CONTINUATION_KIND.VIRTUAL_FORMULA_EXTERNAL, {
+  onSuccess: resumeQueuedExternalRun,
+  onFailure: failQueuedExternalRun,
+});
 
 async function planRunForRecord(run, definitionRecord) {
   const existingSteps = await listRunStepsInternal(run._id);

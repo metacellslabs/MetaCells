@@ -366,10 +366,9 @@ export function switchToSheet(app, sheetId) {
     setTimeout(function () {
       if (app.activeSheetId !== sheetId || app.isReportActive()) return;
       var hasPendingPersistence = !!(
-        app.storage &&
-        app.storage.storage &&
-        typeof app.storage.storage.hasPendingPersistence === 'function' &&
-        app.storage.storage.hasPendingPersistence()
+        app &&
+        typeof app.hasPendingPersistence === 'function' &&
+        app.hasPendingPersistence()
       );
       if (hasPendingPersistence && remainingAttempts > 0) {
         scheduleSheetRecompute(remainingAttempts - 1);

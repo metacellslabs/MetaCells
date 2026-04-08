@@ -5,8 +5,8 @@ import { recalcMethods } from './formula-engine/recalc-methods.js';
 import { parserMethods } from './formula-engine/parser-methods.js';
 import { referenceMethods } from './formula-engine/reference-methods.js';
 import { schedulerMethods } from './formula-engine/scheduler-methods.js';
-import { fallbackMethods } from './formula-engine/fallback-methods.js';
 import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
+import { getAIResultMode } from '../lib/ai-formula.js';
 import { buildFormulaContext } from './formulas/index.js';
 
 const cellContextPrototypeCache = new WeakMap();
@@ -92,9 +92,16 @@ export class FormulaEngine {
           cellId,
         );
       }
-      if (raw.charAt(0) === "'") {
+      var cellMeta =
+        this.storageService &&
+        typeof this.storageService.getCellMeta === 'function'
+          ? this.storageService.getCellMeta(sheetId, cellId)
+          : null;
+      var aiResultMode = getAIResultMode(raw, cellMeta);
+      if (aiResultMode === 'value') {
+        var askSource = raw;
         var askFormulaSpec = this.parseFormulaDisplayPlaceholder(
-          this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
+          askSource,
         );
         var promptRaw = askFormulaSpec.content;
         if (!promptRaw.trim()) return '';
@@ -149,8 +156,13 @@ export class FormulaEngine {
           queueMeta: queueMeta,
         });
       }
-      if (raw.charAt(0) === '>') {
-        var listSpec = this.parseListShortcutSpec(raw);
+      if (aiResultMode === 'list') {
+        var listSpec = this.parseListShortcutSpec(raw) || {
+          prompt: String(raw == null ? '' : raw).trim(),
+          includeAttachments: false,
+          days: 1,
+          placeholder: '',
+        };
         var listPrompt = listSpec && listSpec.prompt ? listSpec.prompt : '';
         if (!listPrompt) return raw;
         var listEmptyMessage = this.getEmptyMentionDependencyMessage(
@@ -187,9 +199,18 @@ export class FormulaEngine {
         if (listResult === '...' || listResult === '(manual: click Update)') {
           return listResult;
         }
-        return raw;
+        var resolvedListValue = this.readListShortcutResult(
+          sheetId,
+          cellId,
+          stack,
+          options,
+        );
+        if (String(resolvedListValue == null ? '' : resolvedListValue).trim()) {
+          return resolvedListValue;
+        }
+        return listResult;
       }
-      if (raw.charAt(0) === '#') {
+      if (aiResultMode === 'table') {
         var channelFeedSpec = this.parseChannelFeedPromptSpec(raw);
         if (channelFeedSpec) {
           var channelFeedEmptyMessage = this.getEmptyMentionDependencyMessage(
@@ -211,7 +232,12 @@ export class FormulaEngine {
           }
           return raw;
         }
-        var tableSpec = this.parseTablePromptSpec(raw);
+        var tableSpec = this.parseTablePromptSpec(raw) || {
+          prompt: String(raw == null ? '' : raw).trim(),
+          cols: null,
+          rows: null,
+          placeholder: '',
+        };
         if (!tableSpec) return raw;
         if (!tableSpec.prompt) return '';
         var tableEmptyMessage = this.getEmptyMentionDependencyMessage(
@@ -247,7 +273,16 @@ export class FormulaEngine {
         if (tableResult === '...' || tableResult === '(manual: click Update)') {
           return tableResult;
         }
-        return raw;
+        var resolvedTableValue = this.readTableShortcutResult(
+          sheetId,
+          cellId,
+          stack,
+          options,
+        );
+        if (String(resolvedTableValue == null ? '' : resolvedTableValue).trim()) {
+          return resolvedTableValue;
+        }
+        return tableResult;
       }
       if (raw.charAt(0) !== '=') return this.coerce(raw);
       var equalFormulaSpec = this.parseFormulaDisplayPlaceholder(
@@ -264,22 +299,6 @@ export class FormulaEngine {
       if (tableSpill && tableSpill.applied) {
         return tableSpill.value;
       }
-      var shortcutPrompt = this.parseListShortcutPrompt(raw);
-      if (shortcutPrompt) {
-        var listOpts = options || {};
-        this.listAI(
-          sheetId,
-          cellId,
-          shortcutPrompt,
-          null,
-          !!listOpts.forceRefreshAI,
-          stack,
-          options,
-          0,
-        );
-        return raw;
-      }
-
       var context = this.createContext(sheetId, cellId, stack, options, {
         emptyMentionAsZero: this.shouldTreatEmptyMentionsAsZero(formulaSource),
       });
@@ -307,20 +326,6 @@ export class FormulaEngine {
         }
         return result;
       } catch (error) {
-        var unknownFunctions = this.shouldUseUnknownFormulaFallback(
-          raw.substring(1),
-          context,
-          error,
-        );
-        if (unknownFunctions && unknownFunctions.length) {
-          return this.evaluateUnknownFormulaFallback(
-            sheetId,
-            cellId,
-            raw,
-            unknownFunctions,
-            options,
-          );
-        }
         throw error;
       }
     } finally {
@@ -685,6 +690,5 @@ Object.assign(
   parserMethods,
   referenceMethods,
   schedulerMethods,
-  fallbackMethods,
   virtualFormulaMethods,
 );

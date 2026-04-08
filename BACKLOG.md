@@ -50,10 +50,6 @@ Requirements:
 
 Delivered:
 
-- Added separate Mongo collections for:
-  - `jobs`
-  - `job_logs`
-  - `dead_letter_jobs`
 - Expanded durable job states to:
   - `queued`
   - `leased`
@@ -406,7 +402,7 @@ Requirements:
 
 Goal:
 
-- Make later migration from Mongo-backed jobs to RabbitMQ, SQS, Redis Streams, or another broker low-risk.
+another broker low-risk.
 
 Requirements:
 
@@ -419,7 +415,6 @@ Requirements:
   - fail
   - cancel
 - Keep job handler execution independent from queue transport.
-- Mongo implementation must remain one transport.
 - Future broker implementations must be pluggable without rewriting job handlers.
 
 ## 14. Improve Channel Event Processing

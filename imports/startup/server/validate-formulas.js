@@ -56,13 +56,6 @@ export function validateDiscoveredFormulasOnServer() {
     .filter((fileName) => !shouldIgnoreFormulaFile(fileName))
     .sort();
 
-  console.log('[formulas] auto-discovery', {
-    manifestCount: manifest.length,
-    diskCount: discoveredFiles.length,
-    manifestFiles: manifest.map((m) => m.file),
-    diskFiles: discoveredFiles,
-  });
-
   const fileHashes = [];
 
   for (let i = 0; i < discoveredFiles.length; i += 1) {

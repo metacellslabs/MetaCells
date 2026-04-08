@@ -1,0 +1,8 @@
+Payment confirmation
+
+Date: 2026-04-08
+Reference: INV-428
+Amount: EUR 428.00
+Beneficiary: Aurinkolampi Oy
+Beneficiary IBAN: FI12 3456 7890 1234 56
+Message: April design retainer

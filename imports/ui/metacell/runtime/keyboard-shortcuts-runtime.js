@@ -102,7 +102,7 @@ export function handleWorkbookGlobalKeydown(app, e) {
       activeEl === app.reportEditor &&
       app.reportMode === 'edit'
     );
-    var shouldUseWorkbookHistory = !app.hasPendingLocalEdit() && !isReportEditing;
+    var shouldUseWorkbookHistory = !app.hasUnsavedFormulaBarEdit() && !isReportEditing;
     var isDisplayModeShortcut =
       key === '/' ||
       key === '?' ||
