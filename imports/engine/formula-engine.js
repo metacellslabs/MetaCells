@@ -7,6 +7,12 @@ import { referenceMethods } from './formula-engine/reference-methods.js';
 import { schedulerMethods } from './formula-engine/scheduler-methods.js';
 import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
 import { getAIResultMode } from '../lib/ai-formula.js';
+
+function isPendingDependencyMessage(message) {
+  return String(message == null ? '' : message)
+    .trim()
+    .indexOf('Waiting for ') === 0;
+}
 import { buildFormulaContext } from './formulas/index.js';
 
 const cellContextPrototypeCache = new WeakMap();
@@ -76,10 +82,11 @@ export class FormulaEngine {
       }
       var raw = this.getCellSourceValue(sheetId, cellId, options);
       raw = raw == null ? '' : raw;
-      var generatedBy = this.storageService.getGeneratedCellSource(
-        sheetId,
-        cellId,
-      );
+      var generatedBy =
+        this.storageService &&
+        typeof this.storageService.getGeneratedCellSource === 'function'
+          ? this.storageService.getGeneratedCellSource(sheetId, cellId)
+          : '';
       if (generatedBy) {
         return this.coerce(raw);
       }
@@ -121,7 +128,7 @@ export class FormulaEngine {
             options,
             askFormulaSpec.placeholder || askEmptyMessage,
           );
-          return '';
+          return isPendingDependencyMessage(askEmptyMessage) ? '...' : '';
         }
         this.recordAIPromptDependencies(options, promptDependencies);
         if (!this.arePromptDependenciesResolved(sheetId, promptRaw, options))
@@ -131,7 +138,10 @@ export class FormulaEngine {
           sheetId,
           promptRaw,
           stack,
-          options,
+          Object.assign({}, options || {}, {
+            aiPromptSourceCellId: cellId,
+            aiOutputFormatMode: 'value',
+          }),
         );
         var queueMeta = {
           ...(options && options.virtualFormulaQueueMeta
@@ -140,6 +150,9 @@ export class FormulaEngine {
           formulaKind: 'ask',
           sourceCellId: cellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(promptRaw),
+          outputFormat: String(
+            this.storageService.getCellFormat(sheetId, cellId) || 'text',
+          ),
           dependencies: promptDependencies,
           attachmentLinks: preparedPrompt.attachmentLinks,
         };
@@ -180,7 +193,7 @@ export class FormulaEngine {
             options,
             (listSpec && listSpec.placeholder) || listEmptyMessage,
           );
-          return '';
+          return isPendingDependencyMessage(listEmptyMessage) ? '...' : '';
         }
         var listOpts = options || {};
         var listResult = this.listAI(
@@ -211,27 +224,6 @@ export class FormulaEngine {
         return listResult;
       }
       if (aiResultMode === 'table') {
-        var channelFeedSpec = this.parseChannelFeedPromptSpec(raw);
-        if (channelFeedSpec) {
-          var channelFeedEmptyMessage = this.getEmptyMentionDependencyMessage(
-            sheetId,
-            channelFeedSpec.prompt,
-            stack,
-            options,
-          );
-          if (channelFeedEmptyMessage) {
-            this.recordAIPromptDependencies(
-              options,
-              this.collectAIPromptDependencies(sheetId, channelFeedSpec.prompt),
-            );
-            this.setDisplayPlaceholder(
-              options,
-              channelFeedSpec.placeholder || channelFeedEmptyMessage,
-            );
-            return '';
-          }
-          return raw;
-        }
         var tableSpec = this.parseTablePromptSpec(raw) || {
           prompt: String(raw == null ? '' : raw).trim(),
           cols: null,
@@ -255,7 +247,7 @@ export class FormulaEngine {
             options,
             tableSpec.placeholder || tableEmptyMessage,
           );
-          return '';
+          return isPendingDependencyMessage(tableEmptyMessage) ? '...' : '';
         }
         var tableOpts = options || {};
         var tableResult = this.tableAI(
@@ -511,11 +503,22 @@ export class FormulaEngine {
         this.recordAIPromptDependencies(options, dependencies);
         if (!this.arePromptDependenciesResolved(sheetId, text, options))
           return '...';
-        var prepared = this.prepareAIPrompt(sheetId, text, stack, options);
+        var prepared = this.prepareAIPrompt(
+          sheetId,
+          text,
+          stack,
+          Object.assign({}, options || {}, {
+            aiPromptSourceCellId: cellId,
+            aiOutputFormatMode: 'value',
+          }),
+        );
         var queueMeta = {
           formulaKind: 'ask',
           sourceCellId: cellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
+          outputFormat: String(
+            this.storageService.getCellFormat(sheetId, cellId) || 'text',
+          ),
           dependencies: dependencies,
           attachmentLinks: prepared.attachmentLinks,
         };

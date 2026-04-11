@@ -1,16 +1,22 @@
 import { spawn, execFileSync } from 'node:child_process';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const appRoot = path.resolve(__dirname, '..');
-const SERVER_PORTS = [3400];
-const CLIENT_PORTS = [5173];
+const SERVER_PORTS = [3401];
+const NATS_PORT = 4222;
+const DOCKER_COMPOSE_FILE = path.join(appRoot, 'docker-compose.dev.yml');
+const DOCKER_COMPOSE_PROJECT = 'metacells_app_dev';
+const NATS_URL = `nats://127.0.0.1:${NATS_PORT}`;
 
 const managedProcesses = new Map();
 let shuttingDown = false;
 let shutdownReason = '';
+let dockerComposeStarted = false;
 
 function pipeOutput(stream, prefix, target) {
   if (!stream) return;
@@ -31,6 +37,25 @@ function pipeOutput(stream, prefix, target) {
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function canConnect(port, host = '127.0.0.1', timeoutMs = 1_000) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ port, host });
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.destroy();
+      } catch (_error) {}
+      resolve(result);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.on('connect', () => finish(true));
+    socket.on('timeout', () => finish(false));
+    socket.on('error', () => finish(false));
+  });
 }
 
 function listListeningProcesses(port) {
@@ -86,16 +111,82 @@ async function cleanupPorts(ports) {
     }
   }
   if (killed.length) {
-    console.log('[dev] cleaned stale listeners', { killed });
+    debugLog('devWatch', '[dev] cleaned stale listeners', { killed });
     await wait(800);
   }
 }
 
-function spawnManagedProcess(name, command, args) {
+function runBuild() {
+  debugLog('devWatch', '[dev] build.start', { cwd: appRoot });
+  execFileSync(
+    process.execPath,
+    ['node_modules/vite/bin/vite.js', 'build'],
+    {
+      cwd: appRoot,
+      stdio: 'inherit',
+      env: process.env,
+    },
+  );
+  debugLog('devWatch', '[dev] build.done');
+}
+
+function runDockerCompose(args) {
+  return execFileSync(
+    'docker',
+    ['compose', '-p', DOCKER_COMPOSE_PROJECT, '-f', DOCKER_COMPOSE_FILE, ...args],
+    {
+      cwd: appRoot,
+      stdio: 'inherit',
+      env: process.env,
+    },
+  );
+}
+
+async function waitForPort(port, label, attempts = 60, delayMs = 500) {
+  for (let index = 0; index < attempts; index += 1) {
+    if (await canConnect(port)) {
+      debugLog('devWatch', `[dev] ${label}.ready`, { port, attempts: index + 1 });
+      return true;
+    }
+    await wait(delayMs);
+  }
+  throw new Error(`${label} did not become ready on port ${port}`);
+}
+
+async function ensureNats() {
+  debugLog('devWatch', '[dev] nats.start', {
+    composeFile: DOCKER_COMPOSE_FILE,
+    project: DOCKER_COMPOSE_PROJECT,
+    url: NATS_URL,
+  });
+  runDockerCompose(['up', '-d', 'nats']);
+  dockerComposeStarted = true;
+  await waitForPort(NATS_PORT, 'nats');
+}
+
+function stopNats() {
+  if (!dockerComposeStarted) return;
+  try {
+    debugLog('devWatch', '[dev] nats.stop', {
+      composeFile: DOCKER_COMPOSE_FILE,
+      project: DOCKER_COMPOSE_PROJECT,
+    });
+    runDockerCompose(['down', '--remove-orphans']);
+  } catch (error) {
+    console.error('[dev] failed to stop docker compose', error);
+  } finally {
+    dockerComposeStarted = false;
+  }
+}
+
+function spawnManagedProcess(name, command, args, extraEnv = {}) {
   const child = spawn(command, args, {
     cwd: appRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env,
+    env: {
+      ...process.env,
+      ...extraEnv,
+    },
   });
   managedProcesses.set(name, child);
   pipeOutput(child.stdout, name, process.stdout);
@@ -107,8 +198,16 @@ function spawnManagedProcess(name, command, args) {
     if (shuttingDown) return;
     if (signal) {
       console.error(`[dev] ${name} exited with signal ${signal}`);
+      shutdownReason = `${name}:signal:${signal}`;
+      void shutdown(1);
     } else if (code != null && code !== 0) {
       console.error(`[dev] ${name} exited with code ${code}`);
+      shutdownReason = `${name}:code:${code}`;
+      void shutdown(code || 1);
+    } else if (name === 'web' || name === 'worker') {
+      console.error(`[dev] ${name} exited unexpectedly`);
+      shutdownReason = `${name}:unexpected-exit`;
+      void shutdown(1);
     }
   });
   child.on('error', (error) => {
@@ -121,7 +220,7 @@ function spawnManagedProcess(name, command, args) {
 async function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log('[dev] shutdown.begin', {
+  debugLog('devWatch', '[dev] shutdown.begin', {
     reason: shutdownReason || 'unknown',
     pid: process.pid,
     ppid: process.ppid,
@@ -139,6 +238,7 @@ async function shutdown(exitCode = 0) {
       if (child.exitCode == null) child.kill('SIGKILL');
     } catch (_error) {}
   });
+  stopNats();
   process.exit(exitCode);
 }
 
@@ -155,15 +255,24 @@ process.on('SIGHUP', () => {
   void shutdown(0);
 });
 
-await cleanupPorts([...SERVER_PORTS, ...CLIENT_PORTS]);
+runBuild();
 
-console.log('[dev] starting server');
-spawnManagedProcess('server', process.execPath, ['server.js']);
+await cleanupPorts([...SERVER_PORTS]);
+await ensureNats();
 
-console.log('[dev] starting client');
-spawnManagedProcess('client', process.execPath, [
-  'node_modules/vite/bin/vite.js',
-  '--port',
-  '5173',
-  '--strictPort',
-]);
+debugLog('devWatch', '[dev] starting web');
+spawnManagedProcess('web', process.execPath, ['server.js'], {
+  PORT: '3401',
+  METACELLS_ROLE: 'web',
+  METACELLS_JOBS_BACKEND: 'jetstream',
+  METACELLS_NATS_URL: NATS_URL,
+  NATS_URL,
+});
+
+debugLog('devWatch', '[dev] starting worker');
+spawnManagedProcess('worker', process.execPath, ['worker.js'], {
+  METACELLS_ROLE: 'worker',
+  METACELLS_JOBS_BACKEND: 'jetstream',
+  METACELLS_NATS_URL: NATS_URL,
+  NATS_URL,
+});

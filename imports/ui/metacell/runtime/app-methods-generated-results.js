@@ -1,5 +1,6 @@
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import {
+  getAIResultMode,
   isExplicitAsyncAIFormula,
   isGeneratedAIResultSource,
 } from '../../../lib/ai-formula.js';
@@ -13,8 +14,23 @@ import { requestRecompute } from './command-recompute-facade.js';
 export function installGeneratedResultMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
 
+  function resolveManualPromptTargetCellIds(app, options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    var targetCellId = String(
+      opts.sourceCellId ||
+        opts.cellId ||
+        (app && app.activeInput && app.activeInput.id ? app.activeInput.id : '') ||
+        (app && app.activeCellId ? app.activeCellId : '') ||
+        '',
+    )
+      .trim()
+      .toUpperCase();
+    return targetCellId ? [targetCellId] : [];
+  }
+
   function runManualPromptCompute(app, options) {
     var opts = options && typeof options === 'object' ? options : {};
+    var targetCellIds = resolveManualPromptTargetCellIds(app, opts);
     if (!app || !app.aiService) {
       requestRecompute(app, {
         reason: 'manual-ai',
@@ -23,6 +39,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
           bypassPendingEdit: true,
           manualTriggerAI: true,
           forceRefreshAI: !!opts.forceRefreshAI,
+          targetCellIds: targetCellIds,
         },
       });
       return;
@@ -35,6 +52,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
           bypassPendingEdit: true,
           manualTriggerAI: true,
           forceRefreshAI: !!opts.forceRefreshAI,
+          targetCellIds: targetCellIds,
         },
       }),
     );
@@ -89,9 +107,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
   ) {
     var raw = String(rawValue == null ? '' : rawValue);
     if (!raw) return null;
-    if (raw.charAt(0) !== '#') return null;
-
-    var payload = raw.substring(1).trim();
+    var payload = raw.trim();
     if (!payload) return { prompt: '', cols: null, rows: null };
 
     var parts = payload.split(';');
@@ -110,47 +126,16 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
     return { prompt: payload, cols: null, rows: null };
   };
 
-  SpreadsheetApp.prototype.parseChannelFeedPromptSpec =
-    function parseChannelFeedPromptSpec(rawValue) {
-      var raw = String(rawValue == null ? '' : rawValue);
-      if (!raw || raw.charAt(0) !== '#') return null;
-
-      var payload = raw.substring(1).trim();
-      if (!payload) return null;
-
-      var match = /^(\+)?(\d+)?\s*(.+)$/.exec(payload);
-      if (!match) return null;
-
-      var includeAttachments = match[1] === '+';
-      var dayToken = String(match[2] || '').trim();
-      var prompt = String(match[3] || '').trim();
-      if (!prompt) return null;
-      if (!/(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/.test(prompt)) {
-        return null;
-      }
-
-      var days = dayToken ? parseInt(dayToken, 10) : 1;
-      if (isNaN(days) || days < 1) return null;
-
-      return { prompt: prompt, days: days, includeAttachments: includeAttachments };
-    };
-
   SpreadsheetApp.prototype.runTablePromptForCell = function runTablePromptForCell(
     cellId,
     rawValue,
     inputElement,
   ) {
-    var channelSpec = this.parseChannelFeedPromptSpec(rawValue);
-    if (channelSpec) {
-      applyActiveSourceCellEdit(this, {
-        cellId: cellId,
-        rawValue: String(rawValue),
-        withHistory: true,
-        inputElement: inputElement,
-      });
-      runManualPromptCompute(this);
-      return true;
-    }
+    var meta =
+      typeof this.getCellMeta === 'function'
+        ? this.getCellMeta(String(cellId || '').toUpperCase())
+        : null;
+    if (getAIResultMode(rawValue, meta) !== 'table') return false;
     var spec = this.parseTablePromptSpec(rawValue);
     if (!spec) return false;
     var prompt = spec.prompt;
@@ -161,7 +146,9 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
         withHistory: true,
         inputElement: inputElement,
       });
-      runManualPromptCompute(this);
+      if (typeof this.renderCurrentSheetFromStorage === 'function') {
+        this.renderCurrentSheetFromStorage();
+      }
       return true;
     }
 
@@ -175,13 +162,13 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       inputElement: inputElement,
     });
     primeAsyncSourcePendingUi(this, cellId, sourceRaw);
-    runManualPromptCompute(this);
+    runManualPromptCompute(this, { sourceCellId: sourceCellId });
 
     var prepared = this.formulaEngine.prepareAIPrompt(
       this.activeSheetId,
       prompt,
       {},
-      {},
+      { aiPromptSourceCellId: sourceCellId },
     );
     var dependencies = this.formulaEngine.collectAIPromptDependencies(
       this.activeSheetId,
@@ -208,7 +195,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       )
       .then(() => {
         if (String(this.getRawCellValue(sourceCellId) || '') === sourceRaw) {
-          runManualPromptCompute(this);
+          runManualPromptCompute(this, { sourceCellId: sourceCellId });
         }
       })
       .catch((err) => {
@@ -228,7 +215,7 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
             });
           }
         }
-        runManualPromptCompute(this);
+        runManualPromptCompute(this, { sourceCellId: sourceCellId });
       });
     return true;
   };
@@ -242,6 +229,12 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
     if (!start) return;
     var sourceKey = String(cellId || '').toUpperCase();
     var matrix = Array.isArray(rows) ? rows : [];
+    if (
+      this.formulaEngine &&
+      typeof this.formulaEngine.buildAISpillPresentationMatrix === 'function'
+    ) {
+      matrix = this.formulaEngine.buildAISpillPresentationMatrix('table', matrix);
+    }
     if (!matrix.length) {
       if (!preserveSourceCell) {
         applyActiveSourceCellEdit(this, {
@@ -286,8 +279,11 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       for (var i = 0; i < generatedIds.length; i++) add(generatedIds[i]);
 
       var raw = String(rawValue == null ? '' : rawValue);
-      if (raw.charAt(0) !== '#') return result;
-      if (this.parseChannelFeedPromptSpec(raw)) return result;
+      var sourceMeta =
+        typeof this.getCellMeta === 'function'
+          ? this.getCellMeta(sourceKey)
+          : null;
+      if (getAIResultMode(raw, sourceMeta) !== 'table') return result;
       if (
         !this.formulaEngine ||
         typeof this.formulaEngine.readTableShortcutMatrix !== 'function'

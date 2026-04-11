@@ -184,7 +184,17 @@ async function importVirtualFormulaFromHub(app) {
             installed.definition.definition.name
             ? installed.definition.definition.name
             : selected.title || selected.slug || selected.id || 'formula',
-        ),
+        ) +
+        (() => {
+          const activated = Array.isArray(
+            installed &&
+              installed.channelSetup &&
+              installed.channelSetup.activatedChannels,
+          )
+            ? installed.channelSetup.activatedChannels.length
+            : 0;
+          return activated ? ` | activated channel packages: ${String(activated)}` : '';
+        })(),
     );
     if (typeof app.refreshFormulaTrackerPanel === 'function') {
       app.refreshFormulaTrackerPanel();
@@ -200,7 +210,17 @@ async function importVirtualFormulaFromHub(app) {
     'info',
     `Imported formula definition. Installation still needs ${String(
       bindingRequirements.length,
-    )} binding(s) and ${String(requiredConfigCount)} required configurable value(s).`,
+    )} binding(s) and ${String(requiredConfigCount)} required configurable value(s).` +
+      (() => {
+        const activated = Array.isArray(
+          preview &&
+            preview.channelSetup &&
+            preview.channelSetup.activatedChannels,
+        )
+          ? preview.channelSetup.activatedChannels.length
+          : 0;
+        return activated ? ` Activated channel packages: ${String(activated)}.` : '';
+      })(),
   );
   return preview;
 }

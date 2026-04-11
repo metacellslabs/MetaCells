@@ -1,4 +1,5 @@
 import { AI_MODE } from './constants.js';
+import { isAIFormula } from '../../../lib/ai-formula.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import {
   getWindowOrigin,
@@ -339,11 +340,19 @@ export function runFormulaForCell(app, input) {
   if (!input) return;
   if (app.aiService.getMode() !== AI_MODE.manual) return;
   var raw = app.getRawCellValue(input.id);
-  if (!raw || (raw.charAt(0) !== '=' && raw.charAt(0) !== '>')) return;
+  var meta =
+    typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(String(input.id || '').toUpperCase())
+      : null;
+  if (!raw || (!isAIFormula(raw, meta) && raw.charAt(0) !== '=')) return;
   requestRecompute(app, {
     reason: 'manual-ai',
     localMutation: true,
-    computeOptions: { forceRefreshAI: true },
+    computeOptions: {
+      forceRefreshAI: true,
+      manualTriggerAI: true,
+      targetCellIds: [String(input.id || '').toUpperCase()].filter(Boolean),
+    },
   });
 }
 

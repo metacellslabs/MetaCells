@@ -2,6 +2,12 @@ import { rpc } from '../../../../lib/rpc-client.js';
 
 const SETTINGS_TTL_MS = 15000;
 const VIRTUAL_FORMULAS_TTL_MS = 15000;
+export const DEFAULT_WORKBOOK_THEME = 'light';
+export const WORKBOOK_THEME_OPTIONS = [
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'productive', label: 'Productive' },
+];
 
 let settingsCache = {
   data: null,
@@ -17,6 +23,30 @@ let virtualFormulasCache = {
 
 function hasFreshCache(entry) {
   return !!entry && entry.data && entry.expiresAt > Date.now();
+}
+
+export function normalizeWorkbookTheme(value) {
+  const theme = String(value || '').trim().toLowerCase();
+  if (theme === 'dark' || theme === 'productive') return theme;
+  return DEFAULT_WORKBOOK_THEME;
+}
+
+export function applyWorkbookTheme(theme) {
+  const nextTheme = normalizeWorkbookTheme(theme);
+  if (typeof document === 'undefined') return nextTheme;
+  document.documentElement.setAttribute('data-theme', nextTheme);
+  if (document.body) {
+    document.body.setAttribute('data-theme', nextTheme);
+  }
+  return nextTheme;
+}
+
+export function applyWorkbookThemeFromSettings(settings) {
+  const workbookUi =
+    settings && typeof settings === 'object' && settings.workbookUi
+      ? settings.workbookUi
+      : null;
+  return applyWorkbookTheme(workbookUi && workbookUi.theme);
 }
 
 export function invalidateSettingsCache() {
@@ -45,6 +75,7 @@ export function fetchSettingsCached(options = {}) {
   }
   const request = rpc('settings.get')
     .then((data) => {
+      applyWorkbookThemeFromSettings(data);
       settingsCache = {
         data,
         promise: null,

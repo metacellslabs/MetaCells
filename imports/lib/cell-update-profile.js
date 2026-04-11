@@ -1,3 +1,5 @@
+import { debugLog } from './debug-log.js';
+
 function nowMs() {
   if (
     typeof performance !== 'undefined' &&
@@ -36,7 +38,7 @@ export function traceCellUpdateClient(trace, step, extra) {
   const payload = extra && typeof extra === 'object' ? extra : {};
   const elapsedMs =
     Math.round((nowMs() - Number(trace.startedAtMs || nowMs())) * 1000) / 1000;
-  console.log('[cell-profile][client]', {
+  debugLog('cellProfileClient', '[cell-profile][client]', {
     traceId: trace.id,
     step: String(step || ''),
     elapsedMs,
@@ -53,7 +55,7 @@ export function createServerCellUpdateProfiler(traceId, meta) {
     traceId: String(traceId),
     step(stepName, extra) {
       const payload = extra && typeof extra === 'object' ? extra : {};
-      console.log('[cell-profile][server]', {
+      debugLog('cellProfileServer', '[cell-profile][server]', {
         traceId: String(traceId),
         step: String(stepName || ''),
         elapsedMs: Date.now() - startedAt,

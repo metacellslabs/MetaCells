@@ -136,6 +136,7 @@ function buildRenderSignature(app, model) {
     showAISkeleton: !!model.showAISkeleton,
     aiSkeletonVariant: String(model.aiSkeletonVariant || ''),
     aiResultMode: String(model.aiResultMode || ''),
+    isLocked: !!model.isLocked,
     highlightEmptyMentioned: !!model.highlightEmptyMentioned,
     scheduleTitle: String(model.scheduleTitle || ''),
     formatMeta: model.formatMeta || null,
@@ -154,17 +155,14 @@ function buildRenderSignature(app, model) {
 }
 
 function syncCellPrefixStrip(cell, model) {
+  void model;
   if (!cell) return;
   var prefixStrip = getDirectGridCellChild(cell, 'cell-prefix-strip');
-  if (!prefixStrip) {
-    prefixStrip = document.createElement('div');
-    prefixStrip.className = 'cell-prefix-strip';
-    prefixStrip.setAttribute('aria-hidden', 'true');
-    cell.insertBefore(prefixStrip, cell.firstChild || null);
+  if (prefixStrip && prefixStrip.parentNode === cell) {
+    prefixStrip.parentNode.removeChild(prefixStrip);
   }
-  prefixStrip.innerHTML = '';
-  prefixStrip.hidden = true;
   cell.classList.remove('has-cell-prefix');
+  cell.classList.remove('has-ai-result-mode');
   cell.classList.toggle(
     'has-channel-binding',
     !!(model && model.channelBinding && model.channelBinding.label),
@@ -270,11 +268,11 @@ export function applyComputedCellRender(app, input, options) {
     'has-channel-binding',
     !!(model.channelBinding && model.channelBinding.label),
   );
-  input.parentElement.classList.toggle('has-ai-result-mode', !!model.aiResultMode);
   input.parentElement.classList.toggle(
     'has-generated-spill-value',
     !!String(model.generatedBy || '').trim(),
   );
+  input.parentElement.classList.toggle('has-locked-cell', !!model.isLocked);
   input.parentElement.removeAttribute('data-channel-binding-label');
   input.parentElement.removeAttribute('data-channel-binding-mode');
   syncCellPrefixStrip(input.parentElement, model);
@@ -307,6 +305,7 @@ export function applyComputedCellRender(app, input, options) {
       fontFamily: !model.showFormulas ? model.formatMeta.fontFamily : 'default',
       fontSize: !model.showFormulas ? model.formatMeta.fontSize : 14,
       borders: model.formatMeta.borders,
+      locked: !!model.isLocked,
       hasSchedule: !!model.cellSchedule,
       scheduleTitle: model.scheduleTitle,
     },
@@ -326,6 +325,7 @@ export function clearComputedCellRenderState(input, app) {
   input.parentElement.classList.remove('has-display-value');
   input.parentElement.classList.remove('has-attachment');
   input.parentElement.classList.remove('has-generated-spill-value');
+  input.parentElement.classList.remove('has-locked-cell');
   input.parentElement.classList.remove('has-error');
   input.parentElement.removeAttribute('data-error-hint');
   input.parentElement.removeAttribute('data-render-signature');

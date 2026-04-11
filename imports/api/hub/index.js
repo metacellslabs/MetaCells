@@ -2,8 +2,15 @@ import JSZip from 'jszip';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods, invokeMethod } from '../../../lib/rpc.js';
-import { getHubPublishSettings } from '../settings/index.js';
+import {
+  getHubPublishSettings,
+  AppSettings,
+  DEFAULT_SETTINGS_ID,
+  ensureDefaultSettings,
+} from '../settings/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
+import '../channel-packages/index.js';
+import '../provider-packages/index.js';
 
 function normalizeApiBaseUrl(rawUrl) {
   const value = String(rawUrl || '').trim();
@@ -91,6 +98,15 @@ function buildVirtualFormulaPackageName(title) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return `${slug || 'metacells-virtual-formula'}.zip`;
+}
+
+function buildChannelPackageName(title) {
+  const slug = String(title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${slug || 'metacells-channel-package'}.zip`;
 }
 
 function buildVirtualFormulaHubTags(tags, pkg) {
@@ -253,6 +269,49 @@ async function buildVirtualFormulaZipBuffer(pkg, publishInput) {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+async function buildChannelPackageZipBuffer(pkg, publishInput) {
+  const zip = new JSZip();
+  const normalizedPackage = pkg && typeof pkg === 'object' ? pkg : {};
+  const manifest = {
+    format: 'metacells-hub-package',
+    kind: 'channel',
+    version: 1,
+    title: String(publishInput.title || '').trim(),
+    description: String(publishInput.description || '').trim(),
+    tags: Array.isArray(publishInput.tags) ? publishInput.tags : [],
+    exportedAt: new Date().toISOString(),
+    packageId: String(
+      normalizedPackage &&
+        normalizedPackage.manifest &&
+        normalizedPackage.manifest.id
+        ? normalizedPackage.manifest.id
+        : '',
+    ).trim(),
+    packageVersion: Number(
+      normalizedPackage &&
+        normalizedPackage.manifest &&
+        normalizedPackage.manifest.packageVersion,
+    ) || 1,
+    connectorId: String(
+      normalizedPackage &&
+        normalizedPackage.manifest &&
+        normalizedPackage.manifest.connectorId
+        ? normalizedPackage.manifest.connectorId
+        : '',
+    ).trim(),
+    providerTemplate: String(
+      normalizedPackage &&
+        normalizedPackage.manifest &&
+        normalizedPackage.manifest.providerTemplate
+        ? normalizedPackage.manifest.providerTemplate
+        : '',
+    ).trim(),
+  };
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  zip.file('channel.package.json', JSON.stringify(normalizedPackage, null, 2));
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
 async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publishInput) {
   const title = String(publishInput.title || '').trim();
   const description = String(publishInput.description || '').trim();
@@ -351,6 +410,198 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
     status: String(submitPayload.status || solutionPayload.status || ''),
     dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
     packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
+    requiredChannelPackages:
+      pkg &&
+      pkg.definition &&
+      Array.isArray(pkg.definition.requiredChannels)
+        ? pkg.definition.requiredChannels
+        : [],
+  };
+}
+
+async function ensureRequiredFormulaChannelsInstalled(requirements) {
+  const source = requirements && typeof requirements === 'object' ? requirements : {};
+  const requiredPackages = Array.isArray(source.requiredChannelPackages)
+    ? source.requiredChannelPackages
+    : [];
+  if (!requiredPackages.length) {
+    return { packages: [], activatedChannels: [] };
+  }
+
+  await ensureDefaultSettings();
+  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const existingChannels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
+    ? settingsDoc.communicationChannels
+    : [];
+  const installedPackages = await invokeMethod('channelPackages.listLocalPackages');
+  const installedByManifestId = new Set(
+    (Array.isArray(installedPackages) ? installedPackages : [])
+      .map((item) => String(item && item.manifest && item.manifest.id ? item.manifest.id : '').trim())
+      .filter(Boolean),
+  );
+
+  const importedPackages = [];
+  const activatedChannels = [];
+
+  for (let index = 0; index < requiredPackages.length; index += 1) {
+    const required = requiredPackages[index] && typeof requiredPackages[index] === 'object'
+      ? requiredPackages[index]
+      : {};
+    const blueprintId = String(required.blueprintId || required.id || '').trim();
+    const connectorId = String(required.connectorId || '').trim();
+    if (!blueprintId || !connectorId) continue;
+
+    let pkg = null;
+    try {
+      pkg = await invokeMethod('channelPackages.exportBlueprintPackage', blueprintId);
+    } catch (_error) {
+      pkg = null;
+    }
+    if (!pkg || !pkg.manifest) continue;
+
+    const packageId = String(pkg.manifest.id || '').trim();
+    const executableBuiltIn = !!(pkg && pkg.metadata && pkg.metadata.executableBuiltIn);
+    if (!installedByManifestId.has(packageId)) {
+      const imported = await invokeMethod('channelPackages.importPackage', {
+        package: pkg,
+        publishState: 'published',
+      });
+      importedPackages.push({
+        packageId,
+        connectorId,
+        blueprintId,
+        installable: !!(imported && imported.installable),
+      });
+      installedByManifestId.add(packageId);
+    }
+
+    const alreadyConfigured = existingChannels.some(
+      (channel) =>
+        channel &&
+        (String(channel.packageId || '').trim() === packageId ||
+          String(channel.connectorId || '').trim() === connectorId),
+    );
+    if (!alreadyConfigured && executableBuiltIn) {
+      const activation = await invokeMethod('settings.addCommunicationChannelPackage', packageId);
+      activatedChannels.push({
+        packageId,
+        connectorId,
+        channelId: String((activation && activation.channelId) || ''),
+      });
+      existingChannels.push({
+        packageId,
+        connectorId,
+      });
+    }
+  }
+
+  return {
+    packages: importedPackages,
+    activatedChannels,
+  };
+}
+
+async function publishChannelPackageToHub(apiBaseUrl, token, pkg, publishInput) {
+  const title = String(publishInput.title || '').trim();
+  const description = String(publishInput.description || '').trim();
+  const images = Array.isArray(publishInput.images) ? publishInput.images : [];
+  const tags = normalizeTagList([
+    ...(Array.isArray(publishInput.tags) ? publishInput.tags : []),
+    'channel',
+    'channel-package',
+    String(pkg && pkg.manifest && pkg.manifest.providerTemplate ? pkg.manifest.providerTemplate : '').trim(),
+    String(pkg && pkg.manifest && pkg.manifest.connectorId ? pkg.manifest.connectorId : '').trim(),
+  ]);
+
+  const zipBuffer = await buildChannelPackageZipBuffer(pkg, {
+    title,
+    description,
+    tags,
+  });
+  const packageUpload = await uploadFileToHub(apiBaseUrl, token, {
+    name: buildChannelPackageName(title),
+    type: 'application/zip',
+    buffer: zipBuffer,
+  });
+
+  const assetUploads = [];
+  for (let index = 0; index < images.length; index += 1) {
+    const parsed = parseDataUrlFile(images[index], `cover-${index + 1}.png`);
+    const upload = await uploadFileToHub(apiBaseUrl, token, parsed);
+    assetUploads.push({
+      kind: 'IMAGE',
+      url: String(upload.url || '').trim(),
+      sortOrder: index,
+    });
+  }
+
+  const version =
+    String(pkg && pkg.manifest && pkg.manifest.packageVersion).trim() ||
+    new Date().toISOString().slice(0, 10);
+
+  const solutionResponse = await fetch(`${apiBaseUrl}/api/solutions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      title,
+      shortDescription: createShortDescription(description),
+      fullDescription: description,
+      type: 'CHANNEL',
+      tags,
+      assets: assetUploads,
+      files: [
+        {
+          fileKind: 'JS_PACKAGE',
+          fileUrl: String(packageUpload.url || '').trim(),
+          fileSize: Number(packageUpload.size) || zipBuffer.length,
+          version,
+        },
+      ],
+    }),
+  });
+  const solutionPayload = await solutionResponse.json().catch(() => ({}));
+  if (!solutionResponse.ok || !String(solutionPayload && solutionPayload.id).trim()) {
+    throw new AppError(
+      'hub-submit-failed',
+      String(
+        solutionPayload && solutionPayload.message
+          ? solutionPayload.message
+          : 'Failed to create hub channel submission',
+      ),
+    );
+  }
+
+  const submitResponse = await fetch(
+    `${apiBaseUrl}/api/solutions/${encodeURIComponent(solutionPayload.id)}/submit`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  );
+  const submitPayload = await submitResponse.json().catch(() => ({}));
+  if (!submitResponse.ok) {
+    throw new AppError(
+      'hub-submit-review-failed',
+      String(
+        submitPayload && submitPayload.message
+          ? submitPayload.message
+          : 'Failed to submit channel package for hub review',
+      ),
+    );
+  }
+
+  return {
+    ok: true,
+    solutionId: String(solutionPayload.id || ''),
+    slug: String(solutionPayload.slug || ''),
+    status: String(submitPayload.status || solutionPayload.status || ''),
+    dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
+    packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
   };
 }
 
@@ -438,6 +689,96 @@ registerMethods({
         authorName: String(
           (item && item.author && item.author.name) || '',
         ).trim(),
+        previewImageUrl:
+          primaryAsset && isLikelyStaticAssetUrl(primaryAsset.url)
+            ? buildAbsoluteHubUrl(apiBaseUrl, primaryAsset.url)
+            : '',
+        fileUrl:
+          primaryFile && isLikelyStaticAssetUrl(primaryFile.fileUrl)
+            ? buildAbsoluteHubUrl(apiBaseUrl, primaryFile.fileUrl)
+            : '',
+        fileKind: String((primaryFile && primaryFile.fileKind) || ''),
+      };
+    });
+  },
+
+  async 'hub.listMarketplaceChannels'(searchQuery) {
+    check(searchQuery, Match.Maybe(String));
+    const settings = await getHubPublishSettings();
+    const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
+    if (!apiBaseUrl) {
+      throw new AppError(
+        'hub-config-missing',
+        'Hub API base URL must be configured in Settings',
+      );
+    }
+    const normalizedSearchQuery = String(searchQuery || '').trim();
+    const url = normalizedSearchQuery
+      ? `${apiBaseUrl}/api/solutions/semantic-search?type=CHANNEL&q=${encodeURIComponent(normalizedSearchQuery)}`
+      : `${apiBaseUrl}/api/solutions?type=CHANNEL`;
+    const payload = await fetchJson(url, {}, 'hub-marketplace-list-failed');
+    const items = Array.isArray(payload) ? payload : [];
+    return items.map((item) => {
+      const files = Array.isArray(item && item.files) ? item.files : [];
+      const assets = Array.isArray(item && item.assets) ? item.assets : [];
+      const primaryFile = files[0] || null;
+      const primaryAsset = assets[0] || null;
+      return {
+        id: String((item && item.id) || ''),
+        slug: String((item && item.slug) || ''),
+        title: String((item && item.title) || ''),
+        shortDescription: String((item && item.shortDescription) || ''),
+        fullDescription: String((item && item.fullDescription) || ''),
+        tags: Array.isArray(item && item.tags) ? item.tags : [],
+        downloadsCount: Number((item && item.downloadsCount) || 0),
+        starsCount: Number((item && item.starsCount) || 0),
+        publishedAt: item && item.publishedAt ? item.publishedAt : null,
+        authorName: String((item && item.author && item.author.name) || '').trim(),
+        previewImageUrl:
+          primaryAsset && isLikelyStaticAssetUrl(primaryAsset.url)
+            ? buildAbsoluteHubUrl(apiBaseUrl, primaryAsset.url)
+            : '',
+        fileUrl:
+          primaryFile && isLikelyStaticAssetUrl(primaryFile.fileUrl)
+            ? buildAbsoluteHubUrl(apiBaseUrl, primaryFile.fileUrl)
+            : '',
+        fileKind: String((primaryFile && primaryFile.fileKind) || ''),
+      };
+    });
+  },
+
+  async 'hub.listMarketplaceProviders'(searchQuery) {
+    check(searchQuery, Match.Maybe(String));
+    const settings = await getHubPublishSettings();
+    const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
+    if (!apiBaseUrl) {
+      throw new AppError(
+        'hub-config-missing',
+        'Hub API base URL must be configured in Settings',
+      );
+    }
+    const normalizedSearchQuery = String(searchQuery || '').trim();
+    const url = normalizedSearchQuery
+      ? `${apiBaseUrl}/api/solutions/semantic-search?type=PROVIDER&q=${encodeURIComponent(normalizedSearchQuery)}`
+      : `${apiBaseUrl}/api/solutions?type=PROVIDER`;
+    const payload = await fetchJson(url, {}, 'hub-marketplace-list-failed');
+    const items = Array.isArray(payload) ? payload : [];
+    return items.map((item) => {
+      const files = Array.isArray(item && item.files) ? item.files : [];
+      const assets = Array.isArray(item && item.assets) ? item.assets : [];
+      const primaryFile = files[0] || null;
+      const primaryAsset = assets[0] || null;
+      return {
+        id: String((item && item.id) || ''),
+        slug: String((item && item.slug) || ''),
+        title: String((item && item.title) || ''),
+        shortDescription: String((item && item.shortDescription) || ''),
+        fullDescription: String((item && item.fullDescription) || ''),
+        tags: Array.isArray(item && item.tags) ? item.tags : [],
+        downloadsCount: Number((item && item.downloadsCount) || 0),
+        starsCount: Number((item && item.starsCount) || 0),
+        publishedAt: item && item.publishedAt ? item.publishedAt : null,
+        authorName: String((item && item.author && item.author.name) || '').trim(),
         previewImageUrl:
           primaryAsset && isLikelyStaticAssetUrl(primaryAsset.url)
             ? buildAbsoluteHubUrl(apiBaseUrl, primaryAsset.url)
@@ -608,6 +949,7 @@ registerMethods({
     }
 
     const preview = await invokeMethod('virtualFormulas.previewImportPackage', pkg);
+    const channelSetup = await ensureRequiredFormulaChannelsInstalled(preview.requirements);
     const publishState = String(input.publishState || 'published').trim() || 'published';
     const shouldInstall =
       Array.isArray(input.bindingEntries) || Array.isArray(input.configurableCellOverrides);
@@ -621,10 +963,11 @@ registerMethods({
         package: preview.package,
         requirements: preview.requirements,
         definition,
+        channelSetup,
       };
     }
 
-    return invokeMethod('virtualFormulas.installPackage', {
+    const installed = await invokeMethod('virtualFormulas.installPackage', {
       package: preview.package,
       publishState,
       ownerId: String(input.ownerId || '').trim(),
@@ -634,6 +977,164 @@ registerMethods({
         : [],
       allowPendingBindings: input.allowPendingBindings === true,
     });
+    return {
+      ...installed,
+      channelSetup,
+    };
+  },
+
+  async 'hub.importMarketplaceChannel'(input) {
+    check(input, {
+      solution: {
+        id: String,
+        slug: Match.Maybe(String),
+        title: Match.Maybe(String),
+      },
+      publishState: Match.Maybe(String),
+    });
+    const solution = input && input.solution ? input.solution : {};
+    const settings = await getHubPublishSettings();
+    const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
+    if (!apiBaseUrl) {
+      throw new AppError(
+        'hub-config-missing',
+        'Hub API base URL must be configured in Settings',
+      );
+    }
+    const solutionId = String((solution && solution.id) || '').trim();
+    if (!solutionId) {
+      throw new AppError(
+        'hub-import-missing-id',
+        'Marketplace channel package is missing its hub solution id',
+      );
+    }
+    const downloadPayload = await fetchJson(
+      `${apiBaseUrl}/api/solutions/${encodeURIComponent(solutionId)}/download`,
+      { method: 'POST' },
+      'hub-import-download-failed',
+    );
+    const fileUrl = buildAbsoluteHubUrl(apiBaseUrl, downloadPayload && downloadPayload.url);
+    if (!fileUrl) {
+      throw new AppError(
+        'hub-import-missing-file',
+        'Hub did not return a downloadable channel package',
+      );
+    }
+    const response = await fetch(fileUrl);
+    if (!response.ok) {
+      throw new AppError(
+        'hub-import-download-failed',
+        `Failed to download channel package [${response.status}]`,
+      );
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    const zip = await JSZip.loadAsync(Buffer.from(arrayBuffer));
+    const packageEntry = zip.file('channel.package.json') || zip.file('package.json');
+    if (!packageEntry) {
+      throw new AppError(
+        'hub-import-invalid-package',
+        'Channel package is missing channel.package.json',
+      );
+    }
+    const packageText = await packageEntry.async('string');
+    let pkg = {};
+    try {
+      pkg = JSON.parse(packageText);
+    } catch (_error) {
+      throw new AppError(
+        'hub-import-invalid-package',
+        'Channel package contains invalid JSON',
+      );
+    }
+    const preview = await invokeMethod('channelPackages.previewImportPackage', pkg);
+    const publishState = String(input.publishState || 'installed').trim() || 'installed';
+    const imported = await invokeMethod('channelPackages.importPackage', {
+      package: preview.package,
+      publishState,
+    });
+    return {
+      package: preview.package,
+      installable: preview.installable,
+      mode: preview.mode,
+      definition: imported.definition,
+    };
+  },
+
+  async 'hub.importMarketplaceProvider'(input) {
+    check(input, {
+      solution: {
+        id: String,
+        slug: Match.Maybe(String),
+        title: Match.Maybe(String),
+      },
+      publishState: Match.Maybe(String),
+    });
+    const solution = input && input.solution ? input.solution : {};
+    const settings = await getHubPublishSettings();
+    const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
+    if (!apiBaseUrl) {
+      throw new AppError(
+        'hub-config-missing',
+        'Hub API base URL must be configured in Settings',
+      );
+    }
+    const solutionId = String((solution && solution.id) || '').trim();
+    if (!solutionId) {
+      throw new AppError(
+        'hub-import-missing-id',
+        'Marketplace provider package is missing its hub solution id',
+      );
+    }
+    const downloadPayload = await fetchJson(
+      `${apiBaseUrl}/api/solutions/${encodeURIComponent(solutionId)}/download`,
+      { method: 'POST' },
+      'hub-import-download-failed',
+    );
+    const fileUrl = buildAbsoluteHubUrl(apiBaseUrl, downloadPayload && downloadPayload.url);
+    if (!fileUrl) {
+      throw new AppError(
+        'hub-import-missing-file',
+        'Hub did not return a downloadable provider package',
+      );
+    }
+    const response = await fetch(fileUrl);
+    if (!response.ok) {
+      throw new AppError(
+        'hub-import-download-failed',
+        `Failed to download provider package [${response.status}]`,
+      );
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    const zip = await JSZip.loadAsync(Buffer.from(arrayBuffer));
+    const packageEntry = zip.file('provider.package.json') || zip.file('package.json');
+    if (!packageEntry) {
+      throw new AppError(
+        'hub-import-invalid-package',
+        'Provider package is missing provider.package.json',
+      );
+    }
+    const packageText = await packageEntry.async('string');
+    let pkg = {};
+    try {
+      pkg = JSON.parse(packageText);
+    } catch (_error) {
+      throw new AppError(
+        'hub-import-invalid-package',
+        'Provider package contains invalid JSON',
+      );
+    }
+    const preview = await invokeMethod('providerPackages.previewImportPackage', pkg);
+    const publishState = String(input.publishState || 'installed').trim() || 'installed';
+    const imported = await invokeMethod('providerPackages.importPackage', {
+      package: preview.package,
+      publishState,
+    });
+    return {
+      package: preview.package,
+      definition: imported.definition,
+      runtimeState: imported.runtimeState,
+      runtime: preview.runtime,
+    };
   },
 
   async 'hub.publishWorkbook'(input) {
@@ -873,6 +1374,95 @@ registerMethods({
     }
     const token = await loginToHub(apiBaseUrl, settings);
     return publishVirtualFormulaPackageToHub(apiBaseUrl, token, input.package || {}, {
+      title,
+      description,
+      tags,
+      images,
+    });
+  },
+
+  async 'hub.publishChannelPackage'(input) {
+    check(input, {
+      package: Object,
+      title: String,
+      description: String,
+      tags: Match.Maybe([String]),
+      images: Match.Maybe([
+        {
+          name: Match.Maybe(String),
+          type: Match.Maybe(String),
+          dataUrl: String,
+        },
+      ]),
+    });
+    const title = String(input && input.title ? input.title : '').trim();
+    const description = String(input && input.description ? input.description : '').trim();
+    const tags = normalizeTagList(input && input.tags);
+    const images = Array.isArray(input && input.images) ? input.images : [];
+    if (title.length < 3) {
+      throw new AppError('invalid-title', 'Title must be at least 3 characters');
+    }
+    if (description.length < 20) {
+      throw new AppError(
+        'invalid-description',
+        'Description must be at least 20 characters',
+      );
+    }
+    const settings = await getHubPublishSettings();
+    const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
+    if (!apiBaseUrl) {
+      throw new AppError(
+        'hub-config-missing',
+        'Hub API base URL must be configured in Settings',
+      );
+    }
+    const token = await loginToHub(apiBaseUrl, settings);
+    return publishChannelPackageToHub(apiBaseUrl, token, input.package || {}, {
+      title,
+      description,
+      tags,
+      images,
+    });
+  },
+
+  async 'hub.publishChannelBlueprint'(input) {
+    check(input, {
+      providerId: String,
+      title: String,
+      description: String,
+      tags: Match.Maybe([String]),
+      images: Match.Maybe([
+        {
+          name: Match.Maybe(String),
+          type: Match.Maybe(String),
+          dataUrl: String,
+        },
+      ]),
+    });
+    const title = String(input && input.title ? input.title : '').trim();
+    const description = String(input && input.description ? input.description : '').trim();
+    const tags = normalizeTagList(input && input.tags);
+    const images = Array.isArray(input && input.images) ? input.images : [];
+    if (title.length < 3) {
+      throw new AppError('invalid-title', 'Title must be at least 3 characters');
+    }
+    if (description.length < 20) {
+      throw new AppError(
+        'invalid-description',
+        'Description must be at least 20 characters',
+      );
+    }
+    const settings = await getHubPublishSettings();
+    const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
+    if (!apiBaseUrl) {
+      throw new AppError(
+        'hub-config-missing',
+        'Hub API base URL must be configured in Settings',
+      );
+    }
+    const token = await loginToHub(apiBaseUrl, settings);
+    const pkg = await invokeMethod('channelPackages.exportBlueprintPackage', input.providerId);
+    return publishChannelPackageToHub(apiBaseUrl, token, pkg, {
       title,
       description,
       tags,

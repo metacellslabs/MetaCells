@@ -80,6 +80,7 @@ export function initializeSpreadsheetAppState(app, opts) {
     getActiveSheetId: function () {
       return app.activeSheetId;
     },
+    acceptedOnlyTransport: true,
   });
   app.formulaEngine = new FormulaEngine(
     app.storage,

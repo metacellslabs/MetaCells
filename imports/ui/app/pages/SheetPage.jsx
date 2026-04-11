@@ -5,6 +5,7 @@ import { createCellContentStore } from '../../metacell/runtime/cell-content-stor
 import { requestRecompute } from '../../metacell/runtime/command-recompute-facade.js';
 import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDialog.jsx';
 import { VirtualFormulaPublishDialog } from '../components/workbook/VirtualFormulaPublishDialog.jsx';
+import { applyWorkbookThemeFromSettings } from './ui-data-cache.js';
 import { Link, useNavigate, useParams } from '../router.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
@@ -418,6 +419,7 @@ export function SheetPage({
       .then(([sheetData, settingsData]) => {
         setSheet(sheetData);
         setSettings(settingsData);
+        applyWorkbookThemeFromSettings(settingsData);
         setIsLoading(false);
       })
       .catch((err) => {
@@ -522,6 +524,55 @@ export function SheetPage({
         .join('|'),
     [availableChannels],
   );
+  const availableAIProviders = useMemo(
+    () =>
+      Array.isArray(settings && settings.aiProviders)
+        ? settings.aiProviders
+            .filter((provider) => provider && provider.enabled !== false)
+            .map((provider) => ({
+              id: String(provider.id || '').trim(),
+              name: String(provider.name || provider.id || '').trim(),
+              model: String(
+                provider.model || provider.defaultModelId || '',
+              ).trim(),
+              defaultModelId: String(
+                provider.defaultModelId || provider.model || '',
+              ).trim(),
+              availableModels: Array.isArray(provider.availableModels)
+                ? provider.availableModels.map((item) =>
+                    item && typeof item === 'object' ? { ...item } : item,
+                  )
+                : [],
+              capabilities:
+                provider.capabilities && typeof provider.capabilities === 'object'
+                  ? JSON.parse(JSON.stringify(provider.capabilities))
+                  : {},
+            }))
+            .filter((provider) => provider.id)
+        : [],
+    [settings],
+  );
+  const availableAIProviderSignature = useMemo(
+    () =>
+      availableAIProviders
+        .map((provider) => {
+          const capabilityKeys = Object.keys(
+            provider.capabilities && typeof provider.capabilities === 'object'
+              ? provider.capabilities
+              : {},
+          ).sort();
+          return [
+            provider.id,
+            provider.model,
+            JSON.stringify(capabilityKeys),
+          ].join(':');
+        })
+        .join('|'),
+    [availableAIProviders],
+  );
+  const activeAIProviderId = String(
+    (settings && settings.activeAIProviderId) || '',
+  ).trim();
 
   useEffect(() => {
     if (!sheet) return;
@@ -619,6 +670,8 @@ export function SheetPage({
               initialWorkbookRevision: initialRuntimeRevision,
               initialSheetId: initialTabId,
               availableChannels,
+              availableAIProviders,
+              activeAIProviderId,
               onUiStateChange: setWorkbookUiState,
               onActiveSheetChange: (nextTabId) => {
                 if (!syncRouteWithActiveSheet) return;
@@ -726,6 +779,23 @@ export function SheetPage({
     }
     appRef.current.setAvailableChannels(availableChannels);
   }, [availableChannels, availableChannelsSignature]);
+
+  useEffect(() => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.setAvailableAIProviders !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.setAvailableAIProviders(
+      availableAIProviders,
+      activeAIProviderId,
+    );
+  }, [
+    availableAIProviders,
+    availableAIProviderSignature,
+    activeAIProviderId,
+  ]);
 
   useEffect(() => {
     if (!appRef.current || !initialTabId) return;
@@ -1014,6 +1084,19 @@ export function SheetPage({
     appRef.current.toggleCellItalic();
   };
 
+  const handleToggleSelectionLock = () => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.getSelectionLockState !== 'function' ||
+      typeof appRef.current.toggleSelectionLock !== 'function'
+    ) {
+      return;
+    }
+    const lockState = appRef.current.getSelectionLockState();
+    if (lockState.disabled) return;
+    appRef.current.toggleSelectionLock(!lockState.allLocked);
+  };
+
   const handleToggleAssistantPanel = () => {
     if (
       !appRef.current ||
@@ -1184,6 +1267,26 @@ export function SheetPage({
     appRef.current.applyAIResultMode(mode);
   };
 
+  const handleApplyAttachmentProviderSelection = (providerId) => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.applyAttachmentProviderSelection !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.applyAttachmentProviderSelection(providerId);
+  };
+
+  const handleApplyAttachmentModelSelection = (modelId) => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.applyAttachmentModelSelection !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.applyAttachmentModelSelection(modelId);
+  };
+
   const handleRegionRecording = () => {
     if (
       !appRef.current ||
@@ -1261,6 +1364,7 @@ export function SheetPage({
         <div className="formula-bar">
           <SheetFormulaBarMainRow
             workbookName={workbookName}
+            currentWorkbookName={sheet && sheet.name ? sheet.name : ''}
             setWorkbookName={setWorkbookName}
             commitWorkbookRename={commitWorkbookRename}
             isRenaming={isRenaming}
@@ -1298,9 +1402,14 @@ export function SheetPage({
             onToggleCellWrap={handleToggleCellWrap}
             onToggleCellBold={handleToggleCellBold}
             onToggleCellItalic={handleToggleCellItalic}
+            onToggleSelectionLock={handleToggleSelectionLock}
             onToggleAssistantPanel={handleToggleAssistantPanel}
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
             onApplyAIResultMode={handleApplyAIResultMode}
+            onApplyAttachmentProviderSelection={
+              handleApplyAttachmentProviderSelection
+            }
+            onApplyAttachmentModelSelection={handleApplyAttachmentModelSelection}
             onApplyChannelBindingSelection={handleApplyChannelBindingSelection}
             onClearChannelBindingSelection={handleClearChannelBindingSelection}
             onHandleRegionRecording={handleRegionRecording}

@@ -6,6 +6,19 @@ import {
 import { rpc } from '../../../../lib/rpc-client.js';
 import { renderChangedCellIds } from './compute-runtime.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
+import { debugLog } from '../../../lib/debug-log.js';
+
+function logPatchDecision(payload) {
+  try {
+    console.log(
+      JSON.stringify({
+        scope: 'ws-client',
+        event: 'patch.decision',
+        ...payload,
+      }),
+    );
+  } catch (_error) {}
+}
 
 function getStoredCellSource(app, sheetId, cellId) {
   if (
@@ -19,8 +32,14 @@ function getStoredCellSource(app, sheetId, cellId) {
   return String(app.storage.storage.getCellSource(sheetId, cellId) || '');
 }
 
-function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch) {
+function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch, eventMeta) {
   if (!app || !visibleSheetId || !sheetPatch || typeof sheetPatch !== 'object') {
+    logPatchDecision({
+      step: 'runtime_patch.skipped',
+      reason: 'missing_runtime_patch_inputs',
+      visibleSheetId: String(visibleSheetId || ''),
+      sequence: Number(eventMeta && eventMeta.sequence ? eventMeta.sequence : 0),
+    });
     return { applied: false, requiresSnapshotFallback: false };
   }
   var didApply = false;
@@ -43,6 +62,13 @@ function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch) {
       ) {
         didApply = true;
       } else {
+        logPatchDecision({
+          step: 'runtime_patch.rejected',
+          reason: 'clear_patch_apply_failed',
+          visibleSheetId: String(visibleSheetId || ''),
+          cellId: normalizedCellId,
+          sequence: Number(eventMeta && eventMeta.sequence ? eventMeta.sequence : 0),
+        });
         requiresSnapshotFallback = true;
       }
       return;
@@ -53,6 +79,15 @@ function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch) {
     var currentSource = getStoredCellSource(app, visibleSheetId, normalizedCellId);
 
     if (patchSourceProvided && currentSource && patchSource !== currentSource) {
+      logPatchDecision({
+        step: 'runtime_patch.rejected',
+        reason: 'source_mismatch',
+        visibleSheetId: String(visibleSheetId || ''),
+        cellId: normalizedCellId,
+        currentSource: currentSource,
+        patchSource: patchSource,
+        sequence: Number(eventMeta && eventMeta.sequence ? eventMeta.sequence : 0),
+      });
       requiresSnapshotFallback = true;
       return;
     }
@@ -76,6 +111,24 @@ function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch) {
       })
     ) {
       didApply = true;
+      logPatchDecision({
+        step: 'runtime_patch.applied',
+        visibleSheetId: String(visibleSheetId || ''),
+        cellId: normalizedCellId,
+        state: String(patch.state || ''),
+        displayValue: String(
+          patch.displayValue == null ? patch.value || '' : patch.displayValue,
+        ),
+        sequence: Number(eventMeta && eventMeta.sequence ? eventMeta.sequence : 0),
+      });
+    } else {
+      logPatchDecision({
+        step: 'runtime_patch.rejected',
+        reason: 'apply_server_cell_patch_failed',
+        visibleSheetId: String(visibleSheetId || ''),
+        cellId: normalizedCellId,
+        sequence: Number(eventMeta && eventMeta.sequence ? eventMeta.sequence : 0),
+      });
     }
   });
 
@@ -100,20 +153,87 @@ function applyWorkbookEventCellPatch(app, event, visibleSheetId, changedCellIds)
     event.cellPatchBySheet && typeof event.cellPatchBySheet === 'object'
       ? event.cellPatchBySheet
       : null;
-  if (!patchBySheet) return false;
+  if (!patchBySheet) {
+    logPatchDecision({
+      step: 'event_patch.skipped',
+      reason: 'missing_patch_by_sheet',
+      eventType: String(event && event.type || ''),
+      visibleSheetId: String(visibleSheetId || ''),
+      sequence: Number(event && event.sequence ? event.sequence : 0),
+    });
+    return false;
+  }
   var sheetPatch =
     patchBySheet[visibleSheetId] && typeof patchBySheet[visibleSheetId] === 'object'
       ? patchBySheet[visibleSheetId]
       : null;
-  if (!sheetPatch) return false;
+  if (!sheetPatch) {
+    logPatchDecision({
+      step: 'event_patch.skipped',
+      reason: 'missing_visible_sheet_patch',
+      eventType: String(event && event.type || ''),
+      visibleSheetId: String(visibleSheetId || ''),
+      patchedSheetIds: Object.keys(patchBySheet),
+      sequence: Number(event && event.sequence ? event.sequence : 0),
+    });
+    return false;
+  }
+  var debugTraceId = String(event.debugTraceId || '');
+  var receiveLagMs =
+    Number.isFinite(Number(event.timestamp)) && Number(event.timestamp) > 0
+      ? Date.now() - Number(event.timestamp)
+      : null;
+  var patchApplyStartedAt = Date.now();
   var runtimePatchResult = applyWorkbookEventRuntimePatch(
     app,
     visibleSheetId,
     sheetPatch,
+    {
+      sequence: Number(event.sequence || 0),
+      eventType: String(event.type || ''),
+    },
   );
-  if (!runtimePatchResult.applied) return false;
-  if (runtimePatchResult.requiresSnapshotFallback) return false;
+  if (!runtimePatchResult.applied || runtimePatchResult.requiresSnapshotFallback) {
+    logPatchDecision({
+      step: 'event_patch.rejected',
+      eventType: String(event && event.type || ''),
+      visibleSheetId: String(visibleSheetId || ''),
+      changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+      applied: runtimePatchResult.applied === true,
+      requiresSnapshotFallback: runtimePatchResult.requiresSnapshotFallback === true,
+      sequence: Number(event && event.sequence ? event.sequence : 0),
+    });
+    return false;
+  }
+  logPatchDecision({
+    step: 'event_patch.applied',
+    eventType: String(event && event.type || ''),
+    visibleSheetId: String(visibleSheetId || ''),
+    changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+    sequence: Number(event && event.sequence ? event.sequence : 0),
+  });
+  if (debugTraceId) {
+    debugLog('aiClientPatch', '[ai-latency][client]', {
+      traceId: debugTraceId,
+      step: 'event.patch.applied',
+      eventType: String(event.type || ''),
+      receiveLagMs: receiveLagMs,
+      applyMs: Date.now() - patchApplyStartedAt,
+      changedCellCount: Array.isArray(changedCellIds) ? changedCellIds.length : 0,
+      visibleSheetId: String(visibleSheetId || ''),
+    });
+  }
   renderChangedCellIds(app, changedCellIds);
+  if (debugTraceId) {
+    debugLog('aiClientPatch', '[ai-latency][client]', {
+      traceId: debugTraceId,
+      step: 'event.render.done',
+      eventType: String(event.type || ''),
+      receiveLagMs: receiveLagMs,
+      totalClientMs: Date.now() - patchApplyStartedAt,
+      changedCellCount: Array.isArray(changedCellIds) ? changedCellIds.length : 0,
+    });
+  }
   return true;
 }
 
@@ -157,9 +277,22 @@ export function attachSheetEventSubscription(app) {
       typeof app.computeAll !== 'function' ||
       typeof app.refreshVisibleSheetFromServer !== 'function'
     ) {
+      logPatchDecision({
+        step: 'refresh.skipped',
+        reason: 'missing_refresh_handlers',
+        eventRevision: String(eventRevision || ''),
+      });
       return;
     }
-    if (app.hasActiveEditSession && app.hasActiveEditSession()) return;
+    if (app.hasActiveEditSession && app.hasActiveEditSession()) {
+      logPatchDecision({
+        step: 'refresh.skipped',
+        reason: 'active_edit_session',
+        eventRevision: String(eventRevision || ''),
+        changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+      });
+      return;
+    }
     const currentVisibleSheetId =
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')
@@ -173,17 +306,53 @@ export function attachSheetEventSubscription(app) {
         forceRefreshAI,
       )
     ) {
+      logPatchDecision({
+        step: 'refresh.skipped',
+        reason: 'matching_refresh_request',
+        visibleSheetId: currentVisibleSheetId,
+        eventRevision: String(eventRevision || ''),
+        changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+      });
       return;
     }
-    if (refreshTimer || typeof window === 'undefined') return;
+    if (refreshTimer || typeof window === 'undefined') {
+      logPatchDecision({
+        step: 'refresh.skipped',
+        reason: refreshTimer ? 'refresh_timer_already_scheduled' : 'missing_window',
+        visibleSheetId: currentVisibleSheetId,
+        eventRevision: String(eventRevision || ''),
+      });
+      return;
+    }
+    logPatchDecision({
+      step: 'refresh.scheduled',
+      visibleSheetId: currentVisibleSheetId,
+      eventRevision: String(eventRevision || ''),
+      changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+      forceFetchIfRevisionSeen: forceFetchIfRevisionSeen,
+      preferFullSnapshot: preferFullSnapshot,
+    });
     refreshTimer = window.setTimeout(() => {
       refreshTimer = null;
-      if (app.hasActiveEditSession && app.hasActiveEditSession()) return;
+      if (app.hasActiveEditSession && app.hasActiveEditSession()) {
+        logPatchDecision({
+          step: 'refresh.aborted',
+          reason: 'active_edit_session_on_fire',
+          eventRevision: String(eventRevision || ''),
+        });
+        return;
+      }
       const knownRevision = String(
         opts.knownRevisionOverride || app.serverWorkbookRevision || lastSeenRevision || '',
       );
       const hintedRevision = String(eventRevision || '');
       const reloadSnapshot = function () {
+        logPatchDecision({
+          step: 'refresh.reload_snapshot',
+          knownRevision: knownRevision,
+          eventRevision: String(eventRevision || ''),
+          changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+        });
         return app.refreshVisibleSheetFromServer({
           bypassPendingEdit: true,
           fullSnapshot: true,
@@ -193,6 +362,12 @@ export function attachSheetEventSubscription(app) {
       };
       if (hintedRevision && hintedRevision === knownRevision && !forceFetchIfRevisionSeen) {
         lastSeenRevision = hintedRevision;
+        logPatchDecision({
+          step: 'refresh.skipped',
+          reason: 'hinted_revision_matches_known',
+          knownRevision: knownRevision,
+          hintedRevision: hintedRevision,
+        });
         return;
       }
       const revisionCheckToken = ++refreshRevisionCheckToken;
@@ -203,11 +378,26 @@ export function attachSheetEventSubscription(app) {
             result && result.runtimeRevision ? result.runtimeRevision : '',
           );
           if (!nextRevision) {
+            logPatchDecision({
+              step: 'refresh.sync_state_empty_revision',
+              knownRevision: knownRevision,
+              eventRevision: String(eventRevision || ''),
+            });
             reloadSnapshot();
             return;
           }
           lastSeenRevision = nextRevision;
           if (nextRevision === knownRevision) {
+            if (forceFetchIfRevisionSeen || preferFullSnapshot) {
+              reloadSnapshot();
+            }
+            logPatchDecision({
+              step: 'refresh.sync_state_same_revision',
+              knownRevision: knownRevision,
+              nextRevision: nextRevision,
+              forceFetchIfRevisionSeen: forceFetchIfRevisionSeen,
+              preferFullSnapshot: preferFullSnapshot,
+            });
             return;
           }
           if (
@@ -215,9 +405,22 @@ export function attachSheetEventSubscription(app) {
             forceFetchIfRevisionSeen ||
             preferFullSnapshot
           ) {
+            logPatchDecision({
+              step: 'refresh.sync_state_reload',
+              knownRevision: knownRevision,
+              nextRevision: nextRevision,
+              forceFetchIfRevisionSeen: forceFetchIfRevisionSeen,
+              preferFullSnapshot: preferFullSnapshot,
+            });
             reloadSnapshot();
             return;
           }
+          logPatchDecision({
+            step: 'refresh.selective_refresh',
+            knownRevision: knownRevision,
+            nextRevision: nextRevision,
+            changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+          });
           app.refreshVisibleSheetFromServer({
             bypassPendingEdit: true,
             forceRefreshAI: forceRefreshAI,
@@ -227,9 +430,20 @@ export function attachSheetEventSubscription(app) {
         .catch(() => {
           if (revisionCheckToken !== refreshRevisionCheckToken) return;
           if (preferFullSnapshot) {
+            logPatchDecision({
+              step: 'refresh.sync_state_error_full_snapshot',
+              knownRevision: knownRevision,
+              eventRevision: String(eventRevision || ''),
+            });
             reloadSnapshot();
             return;
           }
+          logPatchDecision({
+            step: 'refresh.sync_state_error_selective_refresh',
+            knownRevision: knownRevision,
+            eventRevision: String(eventRevision || ''),
+            changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
+          });
           app.refreshVisibleSheetFromServer({
             bypassPendingEdit: true,
             forceRefreshAI: forceRefreshAI,
@@ -267,6 +481,27 @@ export function attachSheetEventSubscription(app) {
     }
     const event = message.event && typeof message.event === 'object' ? message.event : {};
     const eventType = String(event.type || '');
+    const debugTraceId = String(event.debugTraceId || '');
+    const eventPatchBySheet =
+      event.cellPatchBySheet && typeof event.cellPatchBySheet === 'object'
+        ? event.cellPatchBySheet
+        : null;
+    if (eventPatchBySheet) {
+      console.log(
+        JSON.stringify({
+          scope: 'ws-client',
+          event: 'patch.received',
+          eventType,
+          sheetDocumentId: String(message.sheetDocumentId || ''),
+          activeSheetId: String(event.activeSheetId || ''),
+          sequence: Number(event.sequence || message.sequence || 0),
+          changedCellIds: Array.isArray(event.changedCellIds)
+            ? event.changedCellIds.map((cellId) => String(cellId || '').toUpperCase())
+            : [],
+          patchedSheetIds: Object.keys(eventPatchBySheet),
+        }),
+      );
+    }
     if (eventType === 'workbook.recompute.started') {
       app.bulkRecomputeActive = true;
       if (typeof app.publishUiState === 'function') app.publishUiState();
@@ -282,6 +517,19 @@ export function attachSheetEventSubscription(app) {
     const changedCellIds = Array.isArray(event.changedCellIds)
       ? event.changedCellIds
       : [];
+    if (debugTraceId) {
+      debugLog('aiClientEvent', '[ai-latency][client]', {
+        traceId: debugTraceId,
+        step: 'event.received',
+        eventType: eventType,
+        receiveLagMs:
+          Number.isFinite(Number(event.timestamp)) && Number(event.timestamp) > 0
+            ? Date.now() - Number(event.timestamp)
+            : null,
+        changedCellCount: changedCellIds.length,
+        sequence: eventSequence,
+      });
+    }
     const visibleSheetId =
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')
@@ -299,14 +547,20 @@ export function attachSheetEventSubscription(app) {
       });
     }
     if (Number.isFinite(eventSequence) && eventSequence > 0) {
-      if (eventSequence <= lastSeenSequence) return;
+      if (eventSequence <= lastSeenSequence) {
+        logPatchDecision({
+          step: 'event.skipped',
+          reason: 'sequence_not_new',
+          sequence: eventSequence,
+          lastSeenSequence: lastSeenSequence,
+          eventType: eventType,
+        });
+        return;
+      }
       lastSeenSequence = eventSequence;
     }
     if (eventRevision && eventRevision === String(lastSeenRevision || '')) {
-      const patchBySheet =
-        event.cellPatchBySheet && typeof event.cellPatchBySheet === 'object'
-          ? event.cellPatchBySheet
-          : null;
+      const patchBySheet = eventPatchBySheet;
       const visibleSheetPatch =
         patchBySheet &&
         patchBySheet[visibleSheetId] &&
@@ -314,6 +568,14 @@ export function attachSheetEventSubscription(app) {
           ? patchBySheet[visibleSheetId]
           : null;
       if (!visibleSheetPatch) {
+        logPatchDecision({
+          step: 'event.skipped',
+          reason: 'same_revision_without_visible_patch',
+          eventType: eventType,
+          visibleSheetId: visibleSheetId,
+          patchedSheetIds: eventPatchBySheet ? Object.keys(eventPatchBySheet) : [],
+          eventRevision: eventRevision,
+        });
         return;
       }
     }
@@ -338,6 +600,16 @@ export function attachSheetEventSubscription(app) {
         preferFullSnapshot: true,
         knownRevisionOverride: previousKnownRevision,
       });
+      if (debugTraceId) {
+        debugLog('aiClientRefresh', '[ai-latency][client]', {
+          traceId: debugTraceId,
+          step: 'event.refresh.scheduled',
+          eventType: eventType,
+          appliedPatch: appliedPatch,
+          changedCellCount: changedCellIds.length,
+          reason: 'bulk-recompute-terminal',
+        });
+      }
       return;
     }
     if (appliedPatch && eventRevision) {
@@ -357,6 +629,12 @@ export function attachSheetEventSubscription(app) {
       eventType === 'workbook.ai.failed'
     ) {
       if (app.bulkRecomputeActive) {
+        logPatchDecision({
+          step: 'event.skipped',
+          reason: 'bulk_recompute_active',
+          eventType: eventType,
+          changedCellIds: changedCellIds,
+        });
         return;
       }
       if (
@@ -364,13 +642,31 @@ export function attachSheetEventSubscription(app) {
         visibleSheetId &&
         eventSheetId !== visibleSheetId
       ) {
+        logPatchDecision({
+          step: 'event.skipped',
+          reason: 'event_sheet_mismatch',
+          eventType: eventType,
+          eventSheetId: eventSheetId,
+          visibleSheetId: visibleSheetId,
+          changedCellIds: changedCellIds,
+        });
         return;
       }
       if (
         appliedPatch &&
-        eventType === 'workbook.runtime.updated' &&
-        (!eventRevision || eventRevision === previousKnownRevision)
+        (
+          eventType === 'workbook.runtime.updated' ||
+          eventType === 'workbook.ai.completed' ||
+          eventType === 'workbook.ai.failed'
+        )
       ) {
+        logPatchDecision({
+          step: 'event.skipped',
+          reason: 'patch_already_applied',
+          eventType: eventType,
+          changedCellIds: changedCellIds,
+          eventRevision: eventRevision,
+        });
         return;
       }
       scheduleRefresh(eventRevision, changedCellIds, {
@@ -385,6 +681,17 @@ export function attachSheetEventSubscription(app) {
           eventRevision !== previousKnownRevision,
         knownRevisionOverride: previousKnownRevision,
       });
+      if (debugTraceId) {
+        debugLog('aiClientRefresh', '[ai-latency][client]', {
+          traceId: debugTraceId,
+          step: 'event.refresh.scheduled',
+          eventType: eventType,
+          appliedPatch: appliedPatch,
+          changedCellCount: changedCellIds.length,
+          eventRevision: eventRevision,
+          previousKnownRevision: previousKnownRevision,
+        });
+      }
     }
   });
   const unsubscribeDoc = subscribeWorkbookDocument(app.sheetDocumentId);

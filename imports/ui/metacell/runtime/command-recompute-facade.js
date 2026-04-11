@@ -1,9 +1,36 @@
+import { debugLog } from '../../../lib/debug-log.js';
+
 function hasPendingPersistence(app) {
   return !!(app && typeof app.hasPendingPersistence === 'function' && app.hasPendingPersistence());
 }
 
-function shouldDeferUntilPersistenceSettles(reason, localMutation) {
+function hasExplicitAsyncTargetCells(app, options) {
+  if (!app || typeof app.getRawCellValue !== 'function') return false;
+  if (typeof app.isExplicitAsyncFormulaRaw !== 'function') return false;
+  var opts = options && typeof options === 'object' ? options : {};
+  var computeOptions =
+    opts.computeOptions && typeof opts.computeOptions === 'object'
+      ? opts.computeOptions
+      : {};
+  var targetCellIds = Array.isArray(computeOptions.targetCellIds)
+    ? computeOptions.targetCellIds
+    : [];
+  if (!targetCellIds.length) return false;
+  var sheetId = String(app.activeSheetId || '');
+  for (var i = 0; i < targetCellIds.length; i++) {
+    var cellId = String(targetCellIds[i] || '').toUpperCase();
+    if (!cellId) continue;
+    var raw = String(app.getRawCellValue(cellId) || '');
+    if (raw && app.isExplicitAsyncFormulaRaw(raw)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function shouldDeferUntilPersistenceSettles(app, reason, localMutation, options) {
   if (!localMutation) return false;
+  if (hasExplicitAsyncTargetCells(app, options)) return false;
   return reason === 'edit-commit' || reason === 'raw-edit';
 }
 
@@ -18,8 +45,18 @@ function scheduleDeferredRecompute(app, reason, options) {
     if (app && app.deferredRecomputeTimers) {
       delete app.deferredRecomputeTimers[key];
     }
+    debugLog('aiRecomputeDispatch', '[recompute-dispatch][client]', {
+      step: 'deferred.timer.fired',
+      reason: key,
+      ts: Date.now(),
+    });
     requestRecompute(app, options);
   }, 80);
+  debugLog('aiRecomputeDispatch', '[recompute-dispatch][client]', {
+    step: 'deferred.timer.scheduled',
+    reason: key,
+    ts: Date.now(),
+  });
   return true;
 }
 
@@ -146,9 +183,22 @@ export function requestRecompute(app, options) {
   var reason = String(opts.reason || '').trim().toLowerCase();
   var localMutation = opts.localMutation === true;
   if (
-    shouldDeferUntilPersistenceSettles(reason, localMutation) &&
+    shouldDeferUntilPersistenceSettles(app, reason, localMutation, opts) &&
     hasPendingPersistence(app)
   ) {
+    debugLog('aiRecomputeDispatch', '[recompute-dispatch][client]', {
+      step: 'requestRecompute.deferredUntilPersisted',
+      reason: reason || 'unknown',
+      localMutation: localMutation,
+      hasExplicitAsyncTargets: hasExplicitAsyncTargetCells(app, opts),
+      ts: Date.now(),
+      targetCellIds:
+        opts.computeOptions &&
+        typeof opts.computeOptions === 'object' &&
+        Array.isArray(opts.computeOptions.targetCellIds)
+          ? opts.computeOptions.targetCellIds
+          : [],
+    });
     recordRecomputeDiagnostics(app, {
       reason: reason || 'unknown',
       strategy: 'deferred-until-persisted',
@@ -241,10 +291,32 @@ export function requestRecompute(app, options) {
     !hasPendingPersistence(app) &&
     typeof app.refreshVisibleSheetFromServer === 'function'
   ) {
+    debugLog('aiRecomputeDispatch', '[recompute-dispatch][client]', {
+      step: 'requestRecompute.dispatch',
+      strategy: 'refreshVisibleSheetFromServer',
+      reason: reason || 'unknown',
+      localMutation: localMutation,
+      hasPendingPersistence: hasPendingPersistence(app),
+      targetCellIds: targetCellIds,
+      forceRefreshAI: !!computeOptions.forceRefreshAI,
+      manualTriggerAI: !!computeOptions.manualTriggerAI,
+      ts: Date.now(),
+    });
     app.refreshVisibleSheetFromServer(computeOptions);
     return true;
   }
   if (typeof app.computeAll !== 'function') return false;
+  debugLog('aiRecomputeDispatch', '[recompute-dispatch][client]', {
+    step: 'requestRecompute.dispatch',
+    strategy: 'computeAll',
+    reason: reason || 'unknown',
+    localMutation: localMutation,
+    hasPendingPersistence: hasPendingPersistence(app),
+    targetCellIds: targetCellIds,
+    forceRefreshAI: !!computeOptions.forceRefreshAI,
+    manualTriggerAI: !!computeOptions.manualTriggerAI,
+    ts: Date.now(),
+  });
   app.computeAll(computeOptions);
   return true;
 }

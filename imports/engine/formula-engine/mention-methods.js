@@ -229,13 +229,78 @@ export const mentionMethods = {
     return 'Params: ' + labels.join(', ') + ' are empty';
   },
 
+  formatPendingMentionDependencyMessage(tokens) {
+    var source = Array.isArray(tokens) ? tokens : [];
+    var labels = source
+      .map((item) => String((item && item.displayToken) || '').trim())
+      .filter(Boolean);
+    if (!labels.length) return '';
+    return 'Waiting for ' + labels.join(', ') + ' to recompute';
+  },
+
+  isExplicitMentionDependencyResolved(sheetId, mention) {
+    var token = mention && typeof mention === 'object' ? mention : null;
+    if (!token) return true;
+
+    if (token.kind === 'sheet-region') {
+      var rangeSheetId = this.findSheetIdByName(token.sheetName);
+      if (!rangeSheetId) return true;
+      return this.isRegionDependencyResolved(
+        rangeSheetId,
+        token.startCellId,
+        token.endCellId,
+      );
+    }
+
+    if (token.kind === 'region') {
+      return this.isRegionDependencyResolved(
+        sheetId,
+        token.startCellId,
+        token.endCellId,
+      );
+    }
+
+    if (token.kind === 'sheet-cell') {
+      var refSheetId = this.findSheetIdByName(token.sheetName);
+      if (!refSheetId) return true;
+      return this.isCellDependencyResolved(refSheetId, token.cellId);
+    }
+
+    if (token.kind !== 'plain') return true;
+    if (this.isExistingCellId(token.token)) {
+      return this.isCellDependencyResolved(sheetId, token.token.toUpperCase());
+    }
+
+    var named = this.storageService.resolveNamedCell(token.token);
+    if (!named || !named.sheetId) return true;
+    if (named.startCellId && named.endCellId) {
+      return this.isRegionDependencyResolved(
+        named.sheetId,
+        String(named.startCellId).toUpperCase(),
+        String(named.endCellId).toUpperCase(),
+      );
+    }
+    if (named.cellId) {
+      return this.isCellDependencyResolved(
+        named.sheetId,
+        String(named.cellId).toUpperCase(),
+      );
+    }
+    return true;
+  },
+
   getEmptyMentionDependencyMessage(sheetId, text, stack, options) {
     var mentions = this.collectExplicitMentionTokens(text);
     if (!mentions.length) return '';
 
     var emptyMentions = [];
+    var pendingMentions = [];
     for (var i = 0; i < mentions.length; i += 1) {
       var mention = mentions[i];
+      if (!this.isExplicitMentionDependencyResolved(sheetId, mention)) {
+        pendingMentions.push(mention);
+        continue;
+      }
       var resolved = null;
       try {
         resolved = this.resolveExplicitMentionTokenValue(
@@ -252,6 +317,9 @@ export const mentionMethods = {
       emptyMentions.push(mention);
     }
 
+    if (pendingMentions.length) {
+      return this.formatPendingMentionDependencyMessage(pendingMentions);
+    }
     return this.formatEmptyMentionDependencyMessage(emptyMentions);
   },
 

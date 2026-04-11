@@ -16,6 +16,7 @@ import {
   requestRecompute,
 } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
+import { debugLog } from '../../../lib/debug-log.js';
 
 export function installLocalComputeMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
@@ -73,10 +74,106 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     return true;
   }
 
+  function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
+    var normalizedSheetId = String(sheetId || '');
+    var raw = String(rawValue || '');
+    var result = [];
+    var seen = Object.create(null);
+    var addCell = function (targetSheetId, cellId) {
+      var normalizedTargetSheetId = String(targetSheetId || '');
+      var normalizedCellId = String(cellId || '').toUpperCase();
+      if (!normalizedTargetSheetId || !normalizedCellId) return;
+      var key = normalizedTargetSheetId + ':' + normalizedCellId;
+      if (seen[key]) return;
+      seen[key] = true;
+      result.push({
+        sheetId: normalizedTargetSheetId,
+        cellId: normalizedCellId,
+      });
+    };
+    raw.replace(
+      /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+      function (_, quoted, plain, cellId) {
+        var targetSheetId =
+          app && typeof app.findSheetIdByName === 'function'
+            ? app.findSheetIdByName(quoted || plain || '')
+            : '';
+        addCell(targetSheetId, cellId);
+        return _;
+      },
+    );
+    raw.replace(/@([A-Za-z]+[0-9]+)/g, function (_, cellId) {
+      addCell(normalizedSheetId, cellId);
+      return _;
+    });
+    return result;
+  }
+
+  function collectWaitingDependencyRefs(app, sheetId, rawValue) {
+    if (
+      !app ||
+      !app.storage ||
+      typeof app.storage.getCellValue !== 'function' ||
+      typeof app.storage.getCellState !== 'function'
+    ) {
+      return [];
+    }
+    var refs = collectFormulaDependencyCellRefs(app, sheetId, rawValue);
+    if (!refs.length) return [];
+    var waitingRefs = [];
+    for (var i = 0; i < refs.length; i++) {
+      var ref = refs[i];
+      var dependencyRaw = String(
+        app.storage.getCellValue(ref.sheetId, ref.cellId) || '',
+      );
+      if (!dependencyRaw) continue;
+      var dependencyIsFormula =
+        typeof app.isFormulaLikeRawValue === 'function'
+          ? app.isFormulaLikeRawValue(dependencyRaw)
+          : !!dependencyRaw && dependencyRaw.charAt(0) === '=';
+      if (!dependencyIsFormula) continue;
+      var dependencyState = String(
+        app.storage.getCellState(ref.sheetId, ref.cellId) || '',
+      ).toLowerCase();
+      if (dependencyState !== 'pending' && dependencyState !== 'stale') continue;
+      waitingRefs.push('@' + String(ref.cellId || '').toUpperCase());
+    }
+    return waitingRefs;
+  }
+
+  function getWaitingDependencyMessage(app, sheetId, rawValue) {
+    var raw = String(rawValue || '').trim();
+    if (!raw) return '';
+    var isFormulaLike =
+      typeof app.isFormulaLikeRawValue === 'function'
+        ? app.isFormulaLikeRawValue(raw)
+        : !!raw && raw.charAt(0) === '=';
+    if (!isFormulaLike) return '';
+    var waitingRefs = collectWaitingDependencyRefs(app, sheetId, raw);
+    if (!waitingRefs.length) return '';
+    return '...waiting';
+  }
+
   function applyLocalSyncTarget(app, sourceKey) {
     var parsed = app.parseDependencySourceKey(sourceKey);
     if (!parsed) return;
     try {
+      var raw = String(
+        app.storage.getCellValue(parsed.sheetId, parsed.cellId) || '',
+      );
+      var waitingMessage = getWaitingDependencyMessage(
+        app,
+        parsed.sheetId,
+        raw,
+      );
+      if (waitingMessage) {
+        applyPendingRuntimeState(app, {
+          sheetId: parsed.sheetId,
+          cellId: parsed.cellId,
+          placeholder: waitingMessage,
+        });
+        return;
+      }
       var runtimeMeta = {};
       var value = app.runWithAISuppressed(function () {
         return app.formulaEngine.evaluateCell(
@@ -231,6 +328,14 @@ export function installLocalComputeMethods(SpreadsheetApp) {
       }
     };
 
+  SpreadsheetApp.prototype.markClientRecomputeTargetsPending =
+    function markClientRecomputeTargetsPending(sourceKeys) {
+      var targets = Array.isArray(sourceKeys) ? sourceKeys : [];
+      if (!targets.length) return false;
+      this.markServerRecomputeTargetsStale(targets);
+      return true;
+    };
+
   SpreadsheetApp.prototype.recomputeLocalSyncTargets =
     function recomputeLocalSyncTargets(sourceKeys) {
       var targets = Array.isArray(sourceKeys) ? sourceKeys : [];
@@ -331,6 +436,13 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     var opts = options && typeof options === 'object' ? options : {};
     var normalizedCellId = String(cellId || '').toUpperCase();
     var raw = String(rawValue == null ? '' : rawValue);
+    debugLog('aiEditCommit', '[ai-edit][client]', {
+      step: 'commitRawCellEdit.start',
+      cellId: normalizedCellId,
+      rawLength: raw.length,
+      deferRender: opts.deferRender === true,
+      ts: Date.now(),
+    });
     var shouldDeferRender =
       opts.deferRender === true &&
       !!(
@@ -367,8 +479,12 @@ export function installLocalComputeMethods(SpreadsheetApp) {
           ? recomputePlan.serverTargets
           : [];
       var needsServer = !!(recomputePlan && recomputePlan.needsServer);
+      var allTargets = localTargets.concat(serverTargets);
+      if (allTargets.length) {
+        self.markClientRecomputeTargetsPending(allTargets);
+        self.renderCurrentSheetFromStorage();
+      }
       var finishAfterLocalSync = function () {
-        if (serverTargets.length) self.markServerRecomputeTargetsStale(serverTargets);
         self.renderCurrentSheetFromStorage();
         traceCellUpdateClient(trace, 'edit.local_render.done', {
           hasDownstreamDependents: self.hasDownstreamDependents(normalizedCellId),
@@ -428,6 +544,13 @@ export function installLocalComputeMethods(SpreadsheetApp) {
               skipExpectedRevision: true,
               targetCellIds: mergedTargetCellIds,
             },
+          });
+          debugLog('aiEditCommit', '[ai-edit][client]', {
+            step: 'commitRawCellEdit.requestRecompute',
+            cellId: normalizedCellId,
+            targetCellIds: mergedTargetCellIds,
+            needsServer: needsServer,
+            ts: Date.now(),
           });
           return;
         }

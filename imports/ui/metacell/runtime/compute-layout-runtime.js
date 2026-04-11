@@ -99,6 +99,14 @@ export function applyRightOverflowText(app, options) {
       var output = td.querySelector('.cell-output');
       if (!output) continue;
       if (output.querySelector('table')) continue;
+      if (
+        td.classList.contains('has-formula') ||
+        td.classList.contains('has-error') ||
+        td.classList.contains('has-attachment') ||
+        td.classList.contains('has-generated-spill-value')
+      ) {
+        continue;
+      }
       if (cellHasDisplayFlag(td, 'display-wrap')) continue;
       if (
         cellHasDisplayFlag(td, 'display-align-center') ||

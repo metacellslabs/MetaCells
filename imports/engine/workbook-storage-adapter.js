@@ -1,6 +1,9 @@
 import { AI_MODE } from './constants.js';
 import { normalizeCellSchedule } from '../lib/cell-schedule.js';
-import { getAIResultMode } from '../lib/ai-formula.js';
+import {
+  getAIResultMode,
+  getAISpillPromptControlsFromMeta,
+} from '../lib/ai-formula.js';
 import { normalizeCellState } from '../lib/cell-state.js';
 import { warmTextEmbeddingCache } from './vector-search.js';
 
@@ -16,23 +19,10 @@ function hasMeaningfulText(value) {
   return getTextValue(value).trim() !== '';
 }
 
-function stripChannelMentions(text) {
-  return String(text == null ? '' : text)
-    .replace(/(^|[^A-Za-z0-9_:/])\/([A-Za-z][A-Za-z0-9_-]*)\b/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function stripLeadingShortcutMarkers(text) {
-  return String(text == null ? '' : text)
-    .replace(/^\s*(?:[#>']\s*)+/, '')
-    .trim();
-}
-
 function getVisibleAIPrompt(rawValue, metaValue) {
   var raw = String(rawValue == null ? '' : rawValue);
   if (!getAIResultMode(raw, metaValue)) return '';
-  return stripChannelMentions(stripLeadingShortcutMarkers(raw));
+  return raw.trim();
 }
 
 function shouldPreferTopLevelResolvedCell(cell, runtime) {
@@ -148,13 +138,95 @@ function mergeCellMeta(previousMeta, metaPatch) {
   var next = deepClone(previous);
   if (Object.prototype.hasOwnProperty.call(patch, 'ai')) {
     var aiPatch = isPlainObject(patch.ai) ? patch.ai : null;
-    var resultMode = String((aiPatch && aiPatch.resultMode) || '')
-      .trim()
-      .toLowerCase();
-    if (resultMode === 'value' || resultMode === 'list' || resultMode === 'table') {
-      next.ai = { resultMode: resultMode };
-    } else {
+    var previousAi = isPlainObject(next.ai) ? deepClone(next.ai) : {};
+    if (!aiPatch) {
       delete next.ai;
+    } else {
+      var resultMode = String((aiPatch && aiPatch.resultMode) || '')
+        .trim()
+        .toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(aiPatch, 'resultMode')) {
+        if (
+          resultMode === 'value' ||
+          resultMode === 'list' ||
+          resultMode === 'table'
+        ) {
+          previousAi.resultMode = resultMode;
+        } else {
+          delete previousAi.resultMode;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(aiPatch, 'search')) {
+        var search = String((aiPatch && aiPatch.search) || '').trim();
+        if (search) {
+          previousAi.search = search;
+        } else {
+          delete previousAi.search;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(aiPatch, 'sort')) {
+        var sortPatch =
+          aiPatch && isPlainObject(aiPatch.sort) ? aiPatch.sort : null;
+        var sortColumn = String((sortPatch && sortPatch.column) || '').trim();
+        var sortDirection = String((sortPatch && sortPatch.direction) || '')
+          .trim()
+          .toLowerCase();
+        if (
+          sortColumn &&
+          (sortDirection === 'asc' || sortDirection === 'desc')
+        ) {
+          previousAi.sort = {
+            column: sortColumn,
+            direction: sortDirection,
+          };
+        } else {
+          delete previousAi.sort;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(aiPatch, 'filters')) {
+        var filtersPatch =
+          aiPatch && isPlainObject(aiPatch.filters) ? aiPatch.filters : null;
+        var nextFilters = {};
+        Object.keys(filtersPatch || {}).forEach(function (key) {
+          var column = String(key || '').trim();
+          var value = String(filtersPatch[key] == null ? '' : filtersPatch[key]).trim();
+          if (!column || !value) return;
+          nextFilters[column] = value;
+        });
+        if (Object.keys(nextFilters).length) {
+          previousAi.filters = nextFilters;
+        } else {
+          delete previousAi.filters;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(aiPatch, 'providerId')) {
+        var providerId = String((aiPatch && aiPatch.providerId) || '').trim();
+        if (providerId) {
+          previousAi.providerId = providerId;
+        } else {
+          delete previousAi.providerId;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(aiPatch, 'modelId')) {
+        var modelId = String((aiPatch && aiPatch.modelId) || '').trim();
+        if (modelId) {
+          previousAi.modelId = modelId;
+        } else {
+          delete previousAi.modelId;
+        }
+      }
+      if (Object.keys(previousAi).length) {
+        next.ai = previousAi;
+      } else {
+        delete next.ai;
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'locked')) {
+    if (patch.locked === true) {
+      next.locked = true;
+    } else {
+      delete next.locked;
     }
   }
   return Object.keys(next).length ? next : null;
@@ -169,15 +241,30 @@ function getRawChannelLabel(rawValue) {
 function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   var meta = isPlainObject(metaValue) ? metaValue : {};
   var aiMode = getAIResultMode(rawValue, meta);
+  var locked = meta.locked === true;
+  var aiControls = getAISpillPromptControlsFromMeta({ ai: meta.ai });
+  var aiMeta = isPlainObject(meta.ai) ? meta.ai : null;
+  var providerId = String((aiMeta && aiMeta.providerId) || '').trim();
+  var modelId = String((aiMeta && aiMeta.modelId) || '').trim();
   if (aiMode !== 'table' && aiMode !== 'list' && aiMode !== 'value') {
     aiMode = '';
   }
   void previousMeta;
   void previousBinding;
-  if (!aiMode) return null;
-  return {
-    ai: { resultMode: aiMode },
-  };
+  if (!aiMode && !locked && !providerId && !modelId) return null;
+  var next = {};
+  if (aiMode || providerId || modelId) {
+    next.ai = {
+      ...(aiMode ? { resultMode: aiMode } : {}),
+      ...(aiControls || {}),
+      ...(providerId ? { providerId: providerId } : {}),
+      ...(modelId ? { modelId: modelId } : {}),
+    };
+  }
+  if (locked) {
+    next.locked = true;
+  }
+  return next;
 }
 
 function inferCellSourceType(rawValue, metaValue) {
@@ -186,7 +273,7 @@ function inferCellSourceType(rawValue, metaValue) {
   if (aiMode === 'value' || aiMode === 'list' || aiMode === 'table') {
     return 'formula';
   }
-  return /^[=>#]/.test(raw) ? 'formula' : 'raw';
+  return /^=/.test(raw) ? 'formula' : 'raw';
 }
 
 function normalizeCellPresentationValue(cellValue) {
@@ -217,6 +304,7 @@ function normalizeCellPresentationValue(cellValue) {
       : Number.isFinite(cell.fontSize)
         ? Math.max(10, Math.min(28, Number(cell.fontSize)))
         : 14,
+    trimDisplayValue: presentation.trimDisplayValue === true,
     borders:
       isPlainObject(presentation.borders)
         ? {
@@ -957,11 +1045,12 @@ export class WorkbookStorageAdapter {
         !!normalizeChannelBinding(nextPresentation.channelBinding) ||
         String(nextPresentation.align || 'left') !== 'left' ||
         nextPresentation.wrapText === true ||
-        nextPresentation.bold === true ||
-        nextPresentation.italic === true ||
-        nextPresentation.decimalPlaces != null ||
-        String(nextPresentation.backgroundColor || '') !== '' ||
-        String(nextPresentation.fontFamily || 'default') !== 'default' ||
+      nextPresentation.bold === true ||
+      nextPresentation.italic === true ||
+      nextPresentation.trimDisplayValue === true ||
+      nextPresentation.decimalPlaces != null ||
+      String(nextPresentation.backgroundColor || '') !== '' ||
+      String(nextPresentation.fontFamily || 'default') !== 'default' ||
         (Number.isFinite(nextPresentation.fontSize) &&
           Number(nextPresentation.fontSize) !== 14) ||
         (isPlainObject(nextPresentation.borders) &&
@@ -1026,6 +1115,11 @@ export class WorkbookStorageAdapter {
         : 14;
       cell.presentation.fontSize = cell.fontSize;
     }
+    if (
+      Object.prototype.hasOwnProperty.call(nextPresentation, 'trimDisplayValue')
+    ) {
+      cell.presentation.trimDisplayValue = nextPresentation.trimDisplayValue === true;
+    }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'borders')) {
       var nextBorders = isPlainObject(nextPresentation.borders)
         ? nextPresentation.borders
@@ -1054,6 +1148,7 @@ export class WorkbookStorageAdapter {
       cell.wrapText !== true &&
       cell.bold !== true &&
       cell.italic !== true &&
+      cell.presentation.trimDisplayValue !== true &&
       cell.decimalPlaces == null &&
       String(cell.backgroundColor || '') === '' &&
       String(cell.fontFamily || 'default') === 'default' &&

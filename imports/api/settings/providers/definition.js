@@ -44,6 +44,10 @@ export function defineAIProvider(definition) {
             placeholder: String(field.placeholder || '').trim(),
           }))
       : [],
+    capabilities:
+      source.capabilities && typeof source.capabilities === 'object'
+        ? JSON.parse(JSON.stringify(source.capabilities))
+        : {},
   };
 }
 

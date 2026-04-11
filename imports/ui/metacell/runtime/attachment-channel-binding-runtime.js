@@ -75,33 +75,17 @@ function getBoundChannelLabel(app, rawValue) {
   if (mentionMatch && mentionMatch[2]) {
     return normalizeChannelLabel(mentionMatch[2]);
   }
-  if (
-    !app ||
-    !app.formulaEngine ||
-    typeof app.formulaEngine.parseChannelFeedPromptSpec !== 'function'
-  ) {
-    return '';
-  }
-  var spec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
-  if (!spec || !Array.isArray(spec.labels) || !spec.labels.length) return '';
-  return normalizeChannelLabel(spec.labels[0]);
+  return '';
 }
 
 function getChannelBindingPrompt(app, rawValue) {
   var raw = String(rawValue == null ? '' : rawValue).trim();
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
+  var aiMode = getAIResultMode(raw, getCellMeta(app, activeCellId));
   if (!raw) return '';
 
   if (
-    app &&
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function'
-  ) {
-    var feedSpec = app.formulaEngine.parseChannelFeedPromptSpec(raw);
-    if (feedSpec && feedSpec.prompt) return stripChannelMentions(feedSpec.prompt);
-  }
-
-  if (
-    raw.charAt(0) === '#' &&
+    aiMode === 'table' &&
     app &&
     app.formulaEngine &&
     typeof app.formulaEngine.parseTablePromptSpec === 'function'
@@ -186,11 +170,16 @@ function focusFormulaInputAtEnd(app) {
 export function syncChannelBindingControl(app) {
   if (!app) return;
   var channels = Array.isArray(app.availableChannels) ? app.availableChannels : [];
+  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   var disabled =
     !!(app.isReportActive && app.isReportActive()) ||
     !app.hasSingleSelectedCell() ||
-    !channels.length;
-  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
+    !channels.length ||
+    !!(
+      activeCellId &&
+      typeof app.isCellLocked === 'function' &&
+      app.isCellLocked(activeCellId)
+    );
   var currentRaw = activeCellId ? app.getRawCellValue(activeCellId) : '';
   var storedBinding = activeCellId ? getStoredChannelBinding(app, activeCellId) : null;
   var matchedChannel = findAvailableChannel(
@@ -220,6 +209,13 @@ export function syncChannelBindingControl(app) {
 export function applyChannelBindingSelection(app, channelId, selectedMode) {
   var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   if (!activeCellId) {
+    syncChannelBindingControl(app);
+    return;
+  }
+  if (
+    typeof app.ensureEditableSourceCells === 'function' &&
+    !app.ensureEditableSourceCells([activeCellId])
+  ) {
     syncChannelBindingControl(app);
     return;
   }
@@ -305,6 +301,13 @@ export function applyChannelBindingSelection(app, channelId, selectedMode) {
 export function clearChannelBindingSelection(app) {
   var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   if (!activeCellId) {
+    syncChannelBindingControl(app);
+    return;
+  }
+  if (
+    typeof app.ensureEditableSourceCells === 'function' &&
+    !app.ensureEditableSourceCells([activeCellId])
+  ) {
     syncChannelBindingControl(app);
     return;
   }

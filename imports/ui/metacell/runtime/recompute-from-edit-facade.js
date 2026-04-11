@@ -84,14 +84,19 @@ export function recomputeFromRawEdit(app, options) {
     };
   }
 
+  var allTargets = localTargets.concat(serverTargets);
+  if (
+    allTargets.length &&
+    typeof app.markClientRecomputeTargetsPending === 'function'
+  ) {
+    app.markClientRecomputeTargetsPending(allTargets);
+    if (typeof app.renderCurrentSheetFromStorage === 'function') {
+      app.renderCurrentSheetFromStorage();
+    }
+  }
+
   if (localTargets.length && typeof app.recomputeLocalSyncTargets === 'function') {
     app.recomputeLocalSyncTargets(localTargets);
-  }
-  if (
-    serverTargets.length &&
-    typeof app.markServerRecomputeTargetsStale === 'function'
-  ) {
-    app.markServerRecomputeTargetsStale(serverTargets);
   }
 
   var shouldDeferManualAsyncRecompute =

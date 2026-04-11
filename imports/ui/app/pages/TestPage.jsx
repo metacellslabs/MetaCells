@@ -3,6 +3,8 @@ import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { SheetPage } from './SheetPage.jsx';
 import { getSelectedRangeDebugText } from '../../metacell/runtime/drag-debug-runtime.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
+import './settings-page.css';
 
 const FORMULA_SHEET_ID = 'sheet-1';
 const AI_SHEET_ID = 'sheet-3';
@@ -156,10 +158,14 @@ function buildAiResults(snapshot) {
     if (state && state !== 'resolved') {
       pass = false;
       note = `Cell state is ${state}${error ? ` (${error})` : ''}`;
-    } else if (raw.charAt(0) === "'") {
+    } else if (getAIResultMode(raw, cell && cell.meta ? cell.meta : null) === 'value') {
       pass = !!String(display || computed).trim() && String(display || computed) !== raw;
-      if (!pass) note = 'Quoted AI prompt did not resolve to a non-raw answer';
-    } else if (raw.charAt(0) === '>' || raw.charAt(0) === '#') {
+      if (!pass) note = 'AI value prompt did not resolve to a non-raw answer';
+    } else if (
+      ['list', 'table'].includes(
+        getAIResultMode(raw, cell && cell.meta ? cell.meta : null),
+      )
+    ) {
       pass = hasGeneratedValue;
       if (!pass) note = 'Structured AI prompt produced no generated descendant cells';
     } else if (/^=PDF\(/i.test(raw) || /^=DOCX\(/i.test(raw)) {

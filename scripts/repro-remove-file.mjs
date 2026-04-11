@@ -1,4 +1,5 @@
 import puppeteer from 'puppeteer';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 const TARGET_URL =
   process.argv[2] ||
@@ -171,7 +172,10 @@ async function main() {
       };
     });
 
-    console.log(JSON.stringify({ ...result, menuSnapshot, after }, null, 2));
+    debugLog(
+      'reproRemoveFile',
+      JSON.stringify({ ...result, menuSnapshot, after }, null, 2),
+    );
   } finally {
     await browser.close();
   }

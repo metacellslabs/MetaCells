@@ -16,8 +16,8 @@ function getVisibleSheetId(app) {
     : String(app.activeSheetId || '');
 }
 
-function getAIResultModeToken(rawValue) {
-  return getAIResultMode(rawValue, null) || 'none';
+function getAIResultModeToken(rawValue, metaValue) {
+  return getAIResultMode(rawValue, metaValue) || 'none';
 }
 
 function getAIResultModeLabel(mode) {
@@ -64,7 +64,15 @@ function hasAttachmentFilePreview(attachment, href) {
 
 function canRunFormula(app, raw) {
   var text = String(raw || '');
-  if (!text || (text.charAt(0) !== '=' && text.charAt(0) !== '>')) return false;
+  var activeCellId =
+    app && app.activeInput && app.activeInput.id
+      ? String(app.activeInput.id || '').toUpperCase()
+      : '';
+  var meta =
+    app && typeof app.getCellMeta === 'function' && activeCellId
+      ? app.getCellMeta(activeCellId)
+      : null;
+  if (!text || (!getAIResultMode(text, meta) && text.charAt(0) !== '=')) return false;
   return !!(
     app &&
     app.aiService &&
@@ -88,7 +96,7 @@ function getCurrentAIResultMode(app, cellId, rawValue) {
   ) {
     return metaMode;
   }
-  return getAIResultModeToken(rawValue);
+  return getAIResultModeToken(rawValue, meta);
 }
 
 function canConfigureAIResult(rawValue) {

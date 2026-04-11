@@ -10,6 +10,174 @@ describe('metacells', function () {
     assert.strictEqual(name, 'metacells');
   });
 
+  it('IMAGE formula delegates image generation to aiService and returns attachment source', async function () {
+    const { default: IMAGE } = await import('../imports/engine/formulas/IMAGE.js');
+
+    const calls = [];
+    const result = IMAGE.execute({
+      args: ['sunset over snowy forest'],
+      engine: {
+        aiService: {
+          generateImageAttachment(prompt, options) {
+            calls.push({
+              prompt,
+              options,
+            });
+            return '__ATTACHMENT__:{"name":"a1.png","type":"image/png","pending":true}';
+          },
+        },
+      },
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      options: {},
+      helpers: {
+        firstScalar(value) {
+          return value;
+        },
+      },
+    });
+
+    assert.strictEqual(
+      result,
+      '__ATTACHMENT__:{"name":"a1.png","type":"image/png","pending":true}',
+    );
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].prompt, 'sunset over snowy forest');
+    assert.strictEqual(calls[0].options.fileName, 'a1.png');
+    assert.strictEqual(calls[0].options.queueMeta.formulaKind, 'image');
+    assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'A1');
+  });
+
+  it('VIDEO formula delegates video generation to aiService and returns attachment source', async function () {
+    const { default: VIDEO } = await import('../imports/engine/formulas/VIDEO.js');
+
+    const calls = [];
+    const result = VIDEO.execute({
+      args: ['tracking shot through a neon city'],
+      engine: {
+        aiService: {
+          generateVideoAttachment(prompt, options) {
+            calls.push({
+              prompt,
+              options,
+            });
+            return '__ATTACHMENT__:{"name":"b2.mp4","type":"video/mp4","pending":true}';
+          },
+        },
+      },
+      cellId: 'B2',
+      options: {},
+      helpers: {
+        firstScalar(value) {
+          return value;
+        },
+      },
+    });
+
+    assert.strictEqual(
+      result,
+      '__ATTACHMENT__:{"name":"b2.mp4","type":"video/mp4","pending":true}',
+    );
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].prompt, 'tracking shot through a neon city');
+    assert.strictEqual(calls[0].options.fileName, 'b2.mp4');
+    assert.strictEqual(calls[0].options.queueMeta.formulaKind, 'video');
+    assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'B2');
+  });
+
+  it('AUDIO formula delegates audio generation to aiService and returns attachment source', async function () {
+    const { default: AUDIO } = await import('../imports/engine/formulas/AUDIO.js');
+
+    const calls = [];
+    const result = AUDIO.execute({
+      args: ['Weekly update ready for distribution'],
+      engine: {
+        aiService: {
+          generateAudioAttachment(prompt, options) {
+            calls.push({
+              prompt,
+              options,
+            });
+            return '__ATTACHMENT__:{"name":"c3.mp3","type":"audio/mpeg","pending":true}';
+          },
+        },
+      },
+      cellId: 'C3',
+      options: {},
+      helpers: {
+        firstScalar(value) {
+          return value;
+        },
+      },
+    });
+
+    assert.strictEqual(
+      result,
+      '__ATTACHMENT__:{"name":"c3.mp3","type":"audio/mpeg","pending":true}',
+    );
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].prompt, 'Weekly update ready for distribution');
+    assert.strictEqual(calls[0].options.fileName, 'c3.mp3');
+    assert.strictEqual(calls[0].options.queueMeta.formulaKind, 'audio');
+    assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'C3');
+  });
+
+  it('AIService accepted-only mode keeps formula request pending until workbook cache resolves', async function () {
+    const { AIService } = await import(
+      '../imports/ui/metacell/runtime/ai-service.js'
+    );
+    const { AI_MODE } = await import(
+      '../imports/ui/metacell/runtime/constants.js'
+    );
+
+    const cache = new Map();
+    const storage = {
+      getAIMode() {
+        return AI_MODE.auto;
+      },
+      getCacheValue(key) {
+        return cache.has(key) ? cache.get(key) : undefined;
+      },
+      setCacheValue(key, value) {
+        cache.set(key, value);
+      },
+      removeCacheValue(key) {
+        cache.delete(key);
+      },
+    };
+    let invalidations = 0;
+    const service = new AIService(
+      storage,
+      function () {
+        invalidations += 1;
+      },
+      {
+        acceptedOnlyTransport: true,
+      },
+    );
+    service.enrichPromptWithFetchedUrls = function (prompt) {
+      return Promise.resolve(prompt);
+    };
+    service.requestChatAccepted = function () {
+      return Promise.resolve({ accepted: true });
+    };
+
+    const firstValue = service.ask('hello');
+    assert.strictEqual(firstValue, '...');
+
+    await tick();
+
+    const cacheKey = 'AI_CACHE:\n---\nhello';
+    assert.ok(service.pending[cacheKey]);
+    assert.strictEqual(cache.has(cacheKey), false);
+    assert.strictEqual(invalidations, 0);
+
+    storage.setCacheValue(cacheKey, 'final answer');
+    const secondValue = service.ask('hello');
+    assert.strictEqual(secondValue, 'final answer');
+    assert.strictEqual(service.pending[cacheKey], undefined);
+  });
+
   if (isClient) {
     it('client is not server', function () {
       assert.strictEqual(isServer, false);
@@ -134,7 +302,7 @@ describe('metacells', function () {
       assert.strictEqual(app.mentionAutocompleteState, null);
     });
 
-    it('hides AI shortcut prefixes in formula bar display and rebuilds raw prompts', async function () {
+    it('uses raw values directly in formula bar display and edits', async function () {
       const {
         getFormulaBarDisplayValue,
         buildFormulaBarRawValue,
@@ -143,37 +311,20 @@ describe('metacells', function () {
       const app = {
         activeCellId: 'C3',
         getRawCellValue() {
-          return "' hello";
+          return 'hello';
         },
         getCellMeta() {
-          return null;
-        },
-        getCellChannelBinding() {
-          return null;
+          return { ai: { resultMode: 'value' } };
         },
       };
 
-      assert.strictEqual(getFormulaBarDisplayValue(app, "' hello", 'C3'), 'hello');
+      assert.strictEqual(getFormulaBarDisplayValue(app, 'hello', 'C3'), 'hello');
       assert.strictEqual(
         buildFormulaBarRawValue(app, 'hello', {
           cellId: 'C3',
-          baseRawValue: "' hello",
+          baseRawValue: 'hello',
         }),
-        "' hello",
-      );
-      assert.strictEqual(
-        buildFormulaBarRawValue(app, 'first row', {
-          cellId: 'C3',
-          baseRawValue: '> old',
-        }),
-        '> first row',
-      );
-      assert.strictEqual(
-        buildFormulaBarRawValue(app, 'new table', {
-          cellId: 'C3',
-          baseRawValue: '# old',
-        }),
-        '# new table',
+        'hello',
       );
     });
 
@@ -1140,7 +1291,10 @@ describe('metacells', function () {
         sheets: {
           'sheet-1': {
             cells: {
-              A1: { source: "'translate this into russian: @A1" },
+              A1: {
+                source: 'translate this into russian: @A1',
+                meta: { ai: { resultMode: 'value' } },
+              },
               F5: {
                 source: '=NEWFORMULA("rus_portable",@A1,@B2,"translate into russian")',
               },
@@ -1159,7 +1313,7 @@ describe('metacells', function () {
       assert.deepStrictEqual(pkg.definition.defaults.portableExecution, {
         mode: 'ask',
         promptTemplate: 'translate this into russian: @A1',
-        rawSource: "'translate this into russian: @A1",
+        rawSource: 'translate this into russian: @A1',
         sourceRef: {
           kind: 'local-cell',
           token: '@A1',
@@ -1309,7 +1463,8 @@ describe('metacells', function () {
                 source: '= @F4',
               },
               G10: {
-                source: "' summarise it: @G4, in Russian",
+                source: 'summarise it: @G4, in Russian',
+                meta: { ai: { resultMode: 'value' } },
               },
               G16: {
                 source: '=NEWFORMULA("file_test",@F4,@G10,"file test formula")',
@@ -1332,7 +1487,8 @@ describe('metacells', function () {
                   source: '= @F4',
                 },
                 G10: {
-                  source: "' summarise it: @G4, in Russian",
+                  source: 'summarise it: @G4, in Russian',
+                  meta: { ai: { resultMode: 'value' } },
                 },
                 G16: {
                   source: '=NEWFORMULA("file_test",@F4,@G10,"file test formula")',
@@ -3436,9 +3592,9 @@ describe('metacells', function () {
         await import('../imports/engine/formula-engine.js');
 
       const cells = {
-        A1: "'sum @B1",
-        A2: '>items from @B2',
-        A3: '#table from @B3;2;2',
+        A1: 'sum @B1',
+        A2: 'items from @B2',
+        A3: 'table from @B3;2;2',
         A4: '=askAI("explain @B4")',
         A5: '=listAI("ideas from @B5", 3)',
         B1: '11',
@@ -3450,6 +3606,12 @@ describe('metacells', function () {
       const storageService = {
         getCellValue(sheetId, cellId) {
           return cells[cellId] || '';
+        },
+        getCellMeta(sheetId, cellId) {
+          if (cellId === 'A1') return { ai: { resultMode: 'value' } };
+          if (cellId === 'A2') return { ai: { resultMode: 'list' } };
+          if (cellId === 'A3') return { ai: { resultMode: 'table' } };
+          return null;
         },
         getCellState() {
           return 'resolved';
@@ -3504,9 +3666,9 @@ describe('metacells', function () {
 
       const cells = {
         A1: '',
-        B1: "'summarize @A1 and @name",
-        B2: '>ideas from @A1 and @name',
-        B3: '#compare @A1 and @name;2;2',
+        B1: 'summarize @A1 and @name',
+        B2: 'ideas from @A1 and @name',
+        B3: 'compare @A1 and @name;2;2',
         B4: '=SUM(@A1, 1)',
       };
       const storageService = {
@@ -3518,6 +3680,12 @@ describe('metacells', function () {
         },
         getCellDisplayValue() {
           return '';
+        },
+        getCellMeta(sheetId, cellId) {
+          if (cellId === 'B1') return { ai: { resultMode: 'value' } };
+          if (cellId === 'B2') return { ai: { resultMode: 'list' } };
+          if (cellId === 'B3') return { ai: { resultMode: 'table' } };
+          return null;
         },
         resolveNamedCell(name) {
           if (name === 'name') return { sheetId: 'sheet-1', cellId: 'A1' };
@@ -3573,11 +3741,11 @@ describe('metacells', function () {
           {},
           { runtimeMeta: b4Meta },
         ),
-        '',
+        1,
       );
-      assert.strictEqual(b4Meta.displayValue, 'Params: @A1 are empty');
+      assert.strictEqual(b4Meta.displayValue, undefined);
     });
-    it('accepts an optional question marker after formula prefixes', async function () {
+    it('accepts an optional question marker after formula prompts', async function () {
       const { FormulaEngine } =
         await import('../imports/engine/formula-engine.js');
 
@@ -3608,7 +3776,7 @@ describe('metacells', function () {
 
       assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'B1', {}), 7);
       assert.deepStrictEqual(
-        formulaEngine.parseListShortcutSpec('>? brainstorm @A1'),
+        formulaEngine.parseListShortcutSpec('? brainstorm @A1'),
         {
           prompt: 'brainstorm @A1',
           includeAttachments: false,
@@ -3617,7 +3785,7 @@ describe('metacells', function () {
         },
       );
       assert.deepStrictEqual(
-        formulaEngine.parseTablePromptSpec('#? compare @A1;3;3'),
+        formulaEngine.parseTablePromptSpec('? compare @A1;3;3'),
         {
           prompt: 'compare @A1',
           cols: 3,
@@ -3633,7 +3801,7 @@ describe('metacells', function () {
 
       const cells = {
         A1: '',
-        B1: "'summarize @A1:[Waiting for input]",
+        B1: 'summarize @A1:[Waiting for input]',
         B2: '=TRIM(A1):[Nothing yet]',
       };
       const storageService = {
@@ -3645,6 +3813,10 @@ describe('metacells', function () {
         },
         getCellDisplayValue() {
           return '';
+        },
+        getCellMeta(sheetId, cellId) {
+          if (cellId === 'B1') return { ai: { resultMode: 'value' } };
+          return null;
         },
         resolveNamedCell() {
           return null;
@@ -3678,7 +3850,7 @@ describe('metacells', function () {
         ),
         '',
       );
-      assert.strictEqual(eqMeta.displayValue, 'Nothing yet');
+      assert.strictEqual(eqMeta.displayValue, undefined);
     });
 
     it('highlights only empty cells referenced by mention-style formulas', async function () {
@@ -3723,10 +3895,11 @@ describe('metacells', function () {
           'sheet-1': {
             cells: {
               B1: {
-                source: "'summarize @A1",
+                source: 'summarize @A1',
                 sourceType: 'formula',
                 value: '',
                 state: 'resolved',
+                meta: { ai: { resultMode: 'value' } },
               },
             },
           },
@@ -3750,11 +3923,15 @@ describe('metacells', function () {
 
       const cells = {
         B2: 'hello',
-        C1: '\'? "@B2" in russian',
+        C1: '? "@B2" in russian',
       };
       const storageService = {
         getCellValue(sheetId, cellId) {
           return cells[cellId] || '';
+        },
+        getCellMeta(sheetId, cellId) {
+          if (cellId === 'C1') return { ai: { resultMode: 'value' } };
+          return null;
         },
         getCellState() {
           return 'resolved';
@@ -3779,7 +3956,7 @@ describe('metacells', function () {
 
       assert.strictEqual(
         formulaEngine.evaluateCell('sheet-1', 'C1', {}),
-        '"hello" in russian',
+        '? "hello" in russian',
       );
     });
 
@@ -4484,7 +4661,7 @@ describe('metacells', function () {
       );
     });
 
-    it('parses channel-feed shortcuts without breaking table shortcuts', async function () {
+    it('parses list and table AI prompts without channel shortcuts', async function () {
       const { FormulaEngine } =
         await import('../imports/engine/formula-engine.js');
 
@@ -4506,41 +4683,8 @@ describe('metacells', function () {
         ['A1'],
       );
 
-      const todaySpec = formulaEngine.parseChannelFeedPromptSpec(
-        '# /sf summarise each message',
-      );
-      assert.deepStrictEqual(todaySpec, {
-        prompt: '/sf summarise each message',
-        days: 1,
-        labels: ['sf'],
-        includeAttachments: false,
-        placeholder: '',
-      });
-
-      const weekSpec = formulaEngine.parseChannelFeedPromptSpec(
-        '#7 /sf extract action items',
-      );
-      assert.deepStrictEqual(weekSpec, {
-        prompt: '/sf extract action items',
-        days: 7,
-        labels: ['sf'],
-        includeAttachments: false,
-        placeholder: '',
-      });
-
-      const attachmentOptInWeekSpec = formulaEngine.parseChannelFeedPromptSpec(
-        '#+7 /sf extract action items',
-      );
-      assert.deepStrictEqual(attachmentOptInWeekSpec, {
-        prompt: '/sf extract action items',
-        days: 7,
-        labels: ['sf'],
-        includeAttachments: true,
-        placeholder: '',
-      });
-
       const listSpec = formulaEngine.parseListShortcutSpec(
-        '> /sf any payment requests?',
+        '/sf any payment requests?',
       );
       assert.deepStrictEqual(listSpec, {
         prompt: '/sf any payment requests?',
@@ -4550,7 +4694,7 @@ describe('metacells', function () {
       });
 
       const listAttachmentSpec = formulaEngine.parseListShortcutSpec(
-        '>+7 /sf any payment requests?',
+        '+7 /sf any payment requests?',
       );
       assert.deepStrictEqual(listAttachmentSpec, {
         prompt: '/sf any payment requests?',
@@ -4559,12 +4703,8 @@ describe('metacells', function () {
         placeholder: '',
       });
 
-      assert.strictEqual(
-        formulaEngine.parseChannelFeedPromptSpec('#compare @idea;4;6'),
-        null,
-      );
       assert.deepStrictEqual(
-        formulaEngine.parseTablePromptSpec('#compare @idea;4;6'),
+        formulaEngine.parseTablePromptSpec('compare @idea;4;6'),
         {
           prompt: 'compare @idea',
           cols: 4,
@@ -4923,13 +5063,14 @@ describe('metacells', function () {
                 version: 1,
               },
               B1: {
-                source: "'summarize @file for /sf'",
+                source: 'summarize @file for /sf',
                 sourceType: 'formula',
                 value: '',
                 state: 'stale',
                 error: '',
                 generatedBy: '',
                 version: 1,
+                meta: { ai: { resultMode: 'value' } },
               },
             },
             columnWidths: {},
@@ -5321,7 +5462,7 @@ describe('metacells', function () {
           'sheet-1': {
             cells: {
               A1: {
-                source: '>facts about @B2',
+                source: 'facts about @B2',
                 sourceType: 'formula',
                 value: '...',
                 displayValue: '...',
@@ -5329,6 +5470,7 @@ describe('metacells', function () {
                 error: '',
                 generatedBy: '',
                 version: 1,
+                meta: { ai: { resultMode: 'list' } },
               },
               B2: {
                 source: 'duda',
@@ -5798,31 +5940,34 @@ describe('metacells', function () {
           'sheet-1': {
             cells: {
               A1: {
-                source: "'sum @B1",
+                source: 'sum @B1',
                 sourceType: 'formula',
                 value: 'cached ask',
                 state: 'resolved',
                 error: '',
                 generatedBy: '',
                 version: 1,
+                meta: { ai: { resultMode: 'value' } },
               },
               A2: {
-                source: '>items from @B1',
+                source: 'items from @B1',
                 sourceType: 'formula',
                 value: 'cached list item',
                 state: 'resolved',
                 error: '',
                 generatedBy: '',
                 version: 1,
+                meta: { ai: { resultMode: 'list' } },
               },
               A3: {
-                source: '#table from @B1;2;2',
+                source: 'table from @B1;2;2',
                 sourceType: 'formula',
                 value: '#',
                 state: 'resolved',
                 error: '',
                 generatedBy: '',
                 version: 1,
+                meta: { ai: { resultMode: 'table' } },
               },
               A4: {
                 source: '=askAI("explain @B1")',
@@ -5941,7 +6086,7 @@ describe('metacells', function () {
           'sheet-1': {
             cells: {
               A8: {
-                source: "'5+5+@B8+3",
+                source: '5+5+@B8+3',
                 sourceType: 'formula',
                 value: 'previous ai output',
                 state: 'resolved',
@@ -5953,6 +6098,7 @@ describe('metacells', function () {
                 dependencySignature:
                   '{"cells":[{"sheetId":"sheet-1","cellId":"B8","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
                 version: 1,
+                meta: { ai: { resultMode: 'value' } },
               },
               B8: {
                 source: '7',
@@ -6027,7 +6173,7 @@ describe('metacells', function () {
             'sheet-1': {
               cells: {
                 B4: {
-                  source: "'5+5+@C4",
+                  source: '5+5+@C4',
                   sourceType: 'formula',
                   value: 'previous ai output',
                   state: 'resolved',
@@ -6039,6 +6185,7 @@ describe('metacells', function () {
                   dependencySignature:
                     '{"cells":[{"sheetId":"sheet-1","cellId":"C4","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
                   version: 1,
+                  meta: { ai: { resultMode: 'value' } },
                 },
                 C4: {
                   source: '2',
@@ -6221,12 +6368,13 @@ describe('metacells', function () {
           'sheet-1': {
             cells: {
               A1: {
-                source: '>summarize /sf in one sentence',
+                source: 'summarize /sf in one sentence',
                 sourceType: 'formula',
                 value: '',
                 state: 'stale',
                 generatedBy: '',
                 version: 1,
+                meta: { ai: { resultMode: 'list' } },
               },
               A2: {
                 source: 'plain text',
@@ -6296,8 +6444,242 @@ describe('metacells', function () {
       }
     });
 
-    it('uses persisted workbook cache/runtime state when client snapshot lags', async function () {
+    it('routes the named jobs delivery contract through the inline backend selector', async function () {
+      const previousBackend = process.env.METACELLS_JOBS_BACKEND;
+      process.env.METACELLS_JOBS_BACKEND = 'inline';
+
+      try {
+        const {
+          enqueueJobToExecutionBackend,
+          getJobsBackendKind,
+          startJobsExecutionBackend,
+        } = await import('../imports/api/jobs/backend/index.js');
+
+        const deliveries = [];
+        await startJobsExecutionBackend({
+          listTypes: () => ['test.inline'],
+          onDelivery: async (delivery) => {
+            deliveries.push({
+              type: delivery.type,
+              jobId: delivery.jobId,
+              hasAck: typeof delivery.ack === 'function',
+              hasRetry: typeof delivery.retry === 'function',
+              hasFail: typeof delivery.fail === 'function',
+              hasHeartbeat: typeof delivery.heartbeat === 'function',
+            });
+            delivery.heartbeat();
+            delivery.ack();
+          },
+        });
+
+        const accepted = await enqueueJobToExecutionBackend({
+          type: 'test.inline',
+          jobId: 'inline-job-1',
+          payload: { value: 'hello inline backend' },
+        });
+
+        assert.strictEqual(getJobsBackendKind(), 'inline');
+        assert.strictEqual(accepted, true);
+
+        await tick();
+        await tick();
+
+        assert.deepStrictEqual(deliveries, [
+          {
+            type: 'test.inline',
+            jobId: 'inline-job-1',
+            hasAck: true,
+            hasRetry: true,
+            hasFail: true,
+            hasHeartbeat: true,
+          },
+        ]);
+      } finally {
+        if (previousBackend === undefined) {
+          delete process.env.METACELLS_JOBS_BACKEND;
+        } else {
+          process.env.METACELLS_JOBS_BACKEND = previousBackend;
+        }
+      }
+    });
+
+    it('retries delivery through the inline backend contract before acking', async function () {
+      const previousBackend = process.env.METACELLS_JOBS_BACKEND;
+      process.env.METACELLS_JOBS_BACKEND = 'inline';
+
+      try {
+        const {
+          enqueueJobToExecutionBackend,
+          ensureJobsExecutionBackendType,
+        } = await import('../imports/api/jobs/backend/index.js');
+
+        const attempts = [];
+        await ensureJobsExecutionBackendType('test.inline.retry', {
+          onDelivery: async (delivery) => {
+            attempts.push(String(delivery.jobId || ''));
+            if (attempts.length === 1) {
+              delivery.retry(1);
+              return;
+            }
+            delivery.ack();
+          },
+        });
+
+        const accepted = await enqueueJobToExecutionBackend({
+          type: 'test.inline.retry',
+          jobId: 'inline-retry-job-1',
+          payload: { value: 'retry me once' },
+        });
+
+        assert.strictEqual(accepted, true);
+
+        await tick();
+        await tick();
+        await tick();
+
+        assert.deepStrictEqual(attempts, [
+          'inline-retry-job-1',
+          'inline-retry-job-1',
+        ]);
+      } finally {
+        if (previousBackend === undefined) {
+          delete process.env.METACELLS_JOBS_BACKEND;
+        } else {
+          process.env.METACELLS_JOBS_BACKEND = previousBackend;
+        }
+      }
+    });
+
+    it('exposes portable backend capabilities, selectors, and cancel updates across sqlite inline and jetstream', async function () {
+      const {
+        validateJobsBackendImplementation,
+      } = await import('../imports/api/jobs/backend/contract.js');
+      const sqliteBackend = await import('../imports/api/jobs/backend/sqlite.js');
+      const inlineBackend = await import('../imports/api/jobs/backend/inline.js');
+      const jetstreamBackend = await import('../imports/api/jobs/backend/jetstream.js');
+
+      const backends = [
+        ['sqlite', sqliteBackend],
+        ['inline', inlineBackend],
+        ['jetstream', jetstreamBackend],
+      ];
+
+      backends.forEach(([name, implementation]) => {
+        validateJobsBackendImplementation(name, implementation);
+        const capabilities = implementation.getJobsBackendCapabilities();
+        assert.strictEqual(capabilities.kind, name);
+        assert.strictEqual(typeof capabilities.durable, 'boolean');
+        assert.strictEqual(typeof capabilities.delayedDelivery, 'boolean');
+        assert.strictEqual(typeof capabilities.claims, 'boolean');
+        assert.strictEqual(typeof capabilities.heartbeats, 'boolean');
+        assert.strictEqual(typeof capabilities.needsLocalDrainWakeup, 'boolean');
+
+        const selector = implementation.getActiveJobsSelector(new Date('2026-04-11T10:00:00.000Z'));
+        assert.ok(selector && typeof selector === 'object');
+
+        const modifier = implementation.buildJobCancellationUpdate(
+          new Date('2026-04-11T10:00:00.000Z'),
+          'test cancel',
+        );
+        assert.ok(modifier && typeof modifier === 'object');
+        assert.strictEqual(modifier.$set.status, 'cancelled');
+        assert.strictEqual(modifier.$set.lastError, 'test cancel');
+      });
+    });
+
+    it('wakes the sqlite backend through the enqueue contract without a signal bus', async function () {
+      const previousBackend = process.env.METACELLS_JOBS_BACKEND;
+      process.env.METACELLS_JOBS_BACKEND = 'sqlite';
+
+      try {
+        const {
+          enqueueJobToExecutionBackend,
+          ensureJobsExecutionBackendType,
+          getJobsBackendCapabilities,
+        } = await import('../imports/api/jobs/backend/index.js');
+
+        const wakeups = [];
+        await ensureJobsExecutionBackendType('test.sqlite.wakeup', {
+          onEnqueue: (request) => {
+            wakeups.push({
+              type: String(request && request.type ? request.type : ''),
+              jobId: String(request && request.jobId ? request.jobId : ''),
+            });
+            return true;
+          },
+        });
+
+        const accepted = await enqueueJobToExecutionBackend({
+          type: 'test.sqlite.wakeup',
+          jobId: 'sqlite-job-1',
+        });
+
+        assert.strictEqual(getJobsBackendCapabilities().needsLocalDrainWakeup, true);
+        assert.strictEqual(accepted, true);
+
+        await tick();
+        await tick();
+
+        assert.deepStrictEqual(wakeups, [
+          {
+            type: 'test.sqlite.wakeup',
+            jobId: 'sqlite-job-1',
+          },
+        ]);
+      } finally {
+        if (previousBackend === undefined) {
+          delete process.env.METACELLS_JOBS_BACKEND;
+        } else {
+          process.env.METACELLS_JOBS_BACKEND = previousBackend;
+        }
+      }
+    });
+
+    it('defers inline delivery until notBeforeAt from the enqueue contract', async function () {
+      const previousBackend = process.env.METACELLS_JOBS_BACKEND;
+      process.env.METACELLS_JOBS_BACKEND = 'inline';
+
+      try {
+        const {
+          enqueueJobToExecutionBackend,
+          ensureJobsExecutionBackendType,
+        } = await import('../imports/api/jobs/backend/index.js');
+
+        const attempts = [];
+        await ensureJobsExecutionBackendType('test.inline.defer', {
+          onDelivery: async (delivery) => {
+            attempts.push(String(delivery.jobId || ''));
+            delivery.ack();
+          },
+        });
+
+        const accepted = await enqueueJobToExecutionBackend({
+          type: 'test.inline.defer',
+          jobId: 'inline-deferred-job-1',
+          notBeforeAt: new Date(Date.now() + 40),
+        });
+
+        assert.strictEqual(accepted, true);
+
+        await tick();
+        assert.deepStrictEqual(attempts, []);
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        await tick();
+
+        assert.deepStrictEqual(attempts, ['inline-deferred-job-1']);
+      } finally {
+        if (previousBackend === undefined) {
+          delete process.env.METACELLS_JOBS_BACKEND;
+        } else {
+          process.env.METACELLS_JOBS_BACKEND = previousBackend;
+        }
+      }
+    });
+
+    it('retains persisted workbook cache/runtime state when client snapshot lags', async function () {
       const { Sheets } = await import('../imports/api/sheets/index.js');
+      const { decodeWorkbookDocument } =
+        await import('../imports/api/sheets/workbook-codec.js');
       const sheetId = await invokeRpc('sheets.create', 'Test Persisted Cache Merge');
 
       try {
@@ -6311,13 +6693,14 @@ describe('metacells', function () {
             'sheet-1': {
               cells: {
                 A1: {
-                  source: "'3+4",
+                  source: '3+4',
                   sourceType: 'formula',
                   value: '7',
                   state: 'resolved',
                   error: '',
                   generatedBy: '',
                   version: 1,
+                  meta: { ai: { resultMode: 'value' } },
                 },
               },
               columnWidths: {},
@@ -6369,12 +6752,14 @@ describe('metacells', function () {
           { workbookSnapshot: laggingClientSnapshot },
         );
 
-        assert.strictEqual(result.values.A1, '7');
+        assert.strictEqual(result.values.A1, '...');
         assert.strictEqual(
-          result.workbook.sheets['sheet-1'].cells.A1.state,
-          'resolved',
+          result.runtimePatchBySheet['sheet-1'].A1.state,
+          'pending',
         );
-        assert.strictEqual(result.workbook.caches['AI_CACHE:\n---\n3+4'], '7');
+        const saved = await Sheets.findOneAsync(sheetId);
+        const decodedWorkbook = decodeWorkbookDocument(saved.workbook || {});
+        assert.strictEqual(decodedWorkbook.caches['AI_CACHE:\n---\n3+4'], '7');
       } finally {
         await Sheets.removeAsync({ _id: sheetId });
       }
@@ -6397,13 +6782,14 @@ describe('metacells', function () {
             'sheet-1': {
               cells: {
                 A1: {
-                  source: "'4+4",
+                  source: '4+4',
                   sourceType: 'formula',
                   value: '8',
                   state: 'resolved',
                   error: '',
                   generatedBy: '',
                   version: 1,
+                  meta: { ai: { resultMode: 'value' } },
                 },
               },
               columnWidths: {},
@@ -6461,19 +6847,19 @@ describe('metacells', function () {
         );
 
         const saved = await Sheets.findOneAsync(sheetId);
-        const decoded = decodeWorkbookDocument(saved.workbook || {});
-        assert.strictEqual(decoded.sheets['sheet-1'].cells.A1.value, '8');
+        const decodedRuntime = decodeWorkbookDocument(saved.runtimeWorkbook || {});
+        assert.strictEqual(decodedRuntime.sheets['sheet-1'].cells.A1.value, '8');
         assert.strictEqual(
-          decoded.sheets['sheet-1'].cells.A1.state,
+          decodedRuntime.sheets['sheet-1'].cells.A1.state,
           'resolved',
         );
-        assert.strictEqual(decoded.caches['AI_CACHE:\n---\n4+4'], '8');
+        assert.strictEqual(decodedRuntime.caches['AI_CACHE:\n---\n4+4'], '8');
       } finally {
         await Sheets.removeAsync({ _id: sheetId });
       }
     });
 
-    it('preserves persisted generated spill cells when a lagging client workbook is saved', async function () {
+    it('drops stale generated spill cells when a lagging client workbook is saved', async function () {
       const { Sheets } = await import('../imports/api/sheets/index.js');
       const { decodeWorkbookDocument } =
         await import('../imports/api/sheets/workbook-codec.js');
@@ -6490,13 +6876,14 @@ describe('metacells', function () {
             'sheet-1': {
               cells: {
                 B4: {
-                  source: '#2 /sf any invoices to pay',
+                  source: '2 /sf any invoices to pay',
                   sourceType: 'formula',
-                  value: '#2 /sf any invoices to pay',
+                  value: '2 /sf any invoices to pay',
                   state: 'resolved',
                   error: '',
                   generatedBy: '',
                   version: 1,
+                  meta: { ai: { resultMode: 'table' } },
                 },
                 B5: {
                   source: 'Invoice A',
@@ -6558,14 +6945,15 @@ describe('metacells', function () {
         );
 
         const saved = await Sheets.findOneAsync(sheetId);
-        const decoded = decodeWorkbookDocument(saved.workbook || {});
+        const decodedWorkbook = decodeWorkbookDocument(saved.workbook || {});
+        const decodedRuntime = decodeWorkbookDocument(saved.runtimeWorkbook || {});
         assert.strictEqual(
-          decoded.sheets['sheet-1'].cells.B5.source,
-          'Invoice A',
+          decodedWorkbook.sheets['sheet-1'].cells.B5,
+          undefined,
         );
         assert.strictEqual(
-          decoded.sheets['sheet-1'].cells.B5.generatedBy,
-          'B4',
+          decodedRuntime.sheets['sheet-1'].cells.B5,
+          undefined,
         );
       } finally {
         await Sheets.removeAsync({ _id: sheetId });

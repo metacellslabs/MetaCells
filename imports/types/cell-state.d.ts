@@ -32,7 +32,14 @@ export interface CellRecordLike extends CellRuntimeSnapshot {
   meta?: {
     ai?: {
       resultMode?: 'value' | 'list' | 'table';
+      search?: string;
+      sort?: {
+        column?: string;
+        direction?: 'asc' | 'desc';
+      } | null;
+      filters?: Record<string, string> | null;
     } | null;
+    locked?: boolean;
   } | null;
 }
 

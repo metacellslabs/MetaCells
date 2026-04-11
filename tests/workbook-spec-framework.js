@@ -197,7 +197,7 @@ function buildWorkbookFromSpec(spec, specFilePath) {
 
       sheetRecord.cells[address] = {
         source,
-        sourceType: /^[='>#]/.test(source) ? 'formula' : 'raw',
+        sourceType: /^=/.test(source) ? 'formula' : 'raw',
         value: '',
         state: '',
         error: '',
@@ -497,7 +497,7 @@ async function applySetStep(sheetId, step) {
   workbook.sheets[ref.sheetId].cells[ref.cellId] = {
     ...currentCell,
     source: nextSource,
-    sourceType: /^[='>#]/.test(nextSource) ? 'formula' : 'raw',
+    sourceType: /^=/.test(nextSource) ? 'formula' : 'raw',
   };
 
   await computeWorkbook(sheetId, workbook);

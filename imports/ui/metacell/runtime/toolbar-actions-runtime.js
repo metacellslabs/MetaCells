@@ -121,6 +121,40 @@ export function applyPresentationToSelection(app, updates, historyKey) {
   app.syncCellPresentationControls();
 }
 
+export function getSelectionLockState(app) {
+  var cellIds = getSelectedRegionCellIds(app);
+  var lockedCount = 0;
+  for (var i = 0; i < cellIds.length; i++) {
+    if (app && typeof app.isCellLocked === 'function' && app.isCellLocked(cellIds[i])) {
+      lockedCount += 1;
+    }
+  }
+  return {
+    disabled: !cellIds.length || !!(app && app.isReportActive && app.isReportActive()),
+    selectedCellIds: cellIds,
+    anyLocked: lockedCount > 0,
+    allLocked: !!cellIds.length && lockedCount === cellIds.length,
+    lockedCount: lockedCount,
+  };
+}
+
+export function applyLockStateToSelection(app, locked) {
+  var lockState = getSelectionLockState(app);
+  var cellIds = lockState.selectedCellIds;
+  if (lockState.disabled || !cellIds.length) return false;
+  app.captureHistorySnapshot(
+    (locked ? 'lock' : 'unlock') + ':' + String(app.activeSheetId || ''),
+  );
+  for (var i = 0; i < cellIds.length; i++) {
+    app.setCellLocked(cellIds[i], locked === true);
+  }
+  app.renderCurrentSheetFromStorage();
+  app.syncCellFormatControl();
+  app.syncCellPresentationControls();
+  if (typeof app.publishUiState === 'function') app.publishUiState();
+  return true;
+}
+
 export function applyBordersPresetToSelection(app, preset) {
   if (!app.activeCellId || app.isReportActive()) return;
   var bounds = getSelectedRegionBounds(app);

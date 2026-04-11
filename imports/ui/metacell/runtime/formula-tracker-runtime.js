@@ -26,9 +26,7 @@ function getSheetName(app, sheetId) {
 }
 
 function normalizeRawForCommand(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  if (raw.charAt(0) === '>') raw = raw.substring(1).trim();
-  return raw;
+  return String(rawValue == null ? '' : rawValue).trim();
 }
 
 function getChannelSpec(app, rawValue) {
@@ -48,19 +46,6 @@ function getChannelSpec(app, rawValue) {
       kind: 'command',
       label: String(sendCommand.label || '').trim().toLowerCase(),
     };
-  }
-  if (
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function'
-  ) {
-    var feed = app.formulaEngine.parseChannelFeedPromptSpec(raw);
-    if (feed && Array.isArray(feed.labels) && feed.labels.length) {
-      return {
-        kind: 'feed',
-        label: String(feed.labels[0] || '').trim().toLowerCase(),
-        labels: feed.labels.slice(),
-      };
-    }
   }
   return null;
 }

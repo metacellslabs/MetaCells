@@ -31,12 +31,6 @@ const StatsPage = lazy(() =>
     default: module.StatsPage,
   })),
 );
-const StatesPage = lazy(() =>
-  import('./pages/StatesPage.jsx').then((module) => ({
-    default: module.StatesPage,
-  })),
-);
-
 function NotFoundPage() {
   return (
     <main className="home-page">
@@ -79,7 +73,6 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
-      <Route path="/states" element={<StatesPage />} />
       <Route path="/test" element={<TestPage />} />
       <Route path="/" element={<HomePage />} />
       <Route path="/home" element={<Navigate to="/" replace={true} />} />

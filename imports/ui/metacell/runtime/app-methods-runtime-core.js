@@ -17,6 +17,7 @@ import {
   startUncomputedMonitor as startUncomputedMonitorRuntime,
   renderCurrentSheetFromStorage as renderCurrentSheetFromStorageRuntime,
 } from './compute-runtime.js';
+import { syncAISpillMatrixOutline as syncAISpillMatrixOutlineRuntime } from './ai-spill-controls-runtime.js';
 import { getWorkbookSocketDebugSnapshot } from '../../../../lib/transport/ws-client.js';
 import { getClientCellDebugSnapshot as getClientCellDebugSnapshotRuntime } from './drag-debug-runtime.js';
 import {
@@ -76,6 +77,10 @@ export function installRuntimeCoreMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.renderCurrentSheetFromStorage = function () {
     renderCurrentSheetFromStorageRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.syncAISpillMatrixOutline = function () {
+    syncAISpillMatrixOutlineRuntime(this);
   };
 
   SpreadsheetApp.prototype.getRenderTargetsForComputeResult = function (

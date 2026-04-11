@@ -35,6 +35,10 @@ export function buildProviderDrafts(providers, savedProviders) {
         ? provider.availableModels.slice()
         : [],
       fields: Array.isArray(provider.fields) ? provider.fields.slice() : [],
+      capabilities:
+        provider.capabilities && typeof provider.capabilities === 'object'
+          ? JSON.parse(JSON.stringify(provider.capabilities))
+          : {},
     };
     return acc;
   }, {});

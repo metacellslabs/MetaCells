@@ -5,12 +5,11 @@ import { cloneCellRecordWithComputedValue } from './cell-record-helpers.js';
 import {
   getAIResultMode,
   getAIResultModeFromMeta,
+  getAISpillPromptControlsFromMeta,
 } from '../../lib/ai-formula.js';
 
 const FORMULA_PREFIXES = {
   '=': true,
-  '>': true,
-  '#': true,
 };
 
 function isPlainObject(value) {
@@ -19,10 +18,26 @@ function isPlainObject(value) {
 
 function normalizeCellMeta(metaValue) {
   const resultMode = getAIResultModeFromMeta(metaValue);
-  if (!resultMode) return null;
-  return {
-    ai: { resultMode },
-  };
+  const controls = getAISpillPromptControlsFromMeta(metaValue);
+  const meta = isPlainObject(metaValue) ? metaValue : null;
+  const locked = !!(meta && meta.locked === true);
+  const aiMeta = meta && isPlainObject(meta.ai) ? meta.ai : null;
+  const providerId = String((aiMeta && aiMeta.providerId) || '').trim();
+  const modelId = String((aiMeta && aiMeta.modelId) || '').trim();
+  if (!resultMode && !locked && !providerId && !modelId) return null;
+  const next = {};
+  if (resultMode || providerId || modelId) {
+    next.ai = {
+      ...(resultMode ? { resultMode } : {}),
+      ...(controls || {}),
+      ...(providerId ? { providerId } : {}),
+      ...(modelId ? { modelId } : {}),
+    };
+  }
+  if (locked) {
+    next.locked = true;
+  }
+  return next;
 }
 
 function isFormulaSource(value, metaValue) {

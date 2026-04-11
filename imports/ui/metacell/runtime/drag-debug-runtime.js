@@ -472,6 +472,57 @@ function getCellMetaForDebug(app, sheetId, cellId) {
   }
 }
 
+function getCellDependenciesForDebug(app, sheetId, cellId) {
+  if (!app || !app.storage || typeof app.storage.getCellDependencies !== 'function') {
+    return [];
+  }
+  try {
+    var deps = app.storage.getCellDependencies(
+      String(sheetId || ''),
+      String(cellId || '').toUpperCase(),
+    );
+    var cells = Array.isArray(deps && deps.cells) ? deps.cells : [];
+    return cells
+      .map(function (item) {
+        var dep = item && typeof item === 'object' ? item : null;
+        if (!dep) return '';
+        return formatDebugAddress(
+          sheetId,
+          String(dep.sheetId || ''),
+          String(dep.cellId || '').toUpperCase(),
+        );
+      })
+      .filter(Boolean);
+  } catch (_error) {
+    return [];
+  }
+}
+
+function getCellDependentsForDebug(app, sheetId, cellId) {
+  if (!app || typeof app.getTransitiveDependentSourceKeysForCell !== 'function') {
+    return [];
+  }
+  try {
+    var keys = app.getTransitiveDependentSourceKeysForCell(
+      String(sheetId || ''),
+      String(cellId || '').toUpperCase(),
+    );
+    return (Array.isArray(keys) ? keys : [])
+      .map(function (sourceKey) {
+        var parsed = parseDependencySourceKeyForDebug(sourceKey);
+        if (!parsed) return '';
+        return formatDebugAddress(
+          sheetId,
+          parsed.sheetId,
+          parsed.cellId,
+        );
+      })
+      .filter(Boolean);
+  } catch (_error) {
+    return [];
+  }
+}
+
 function serializeDebugEntryData(data) {
   var entry = data && typeof data === 'object' ? data : {};
   return [
@@ -491,6 +542,8 @@ function serializeDebugEntryData(data) {
     'shownHtml=' + JSON.stringify(String(entry.shownHtml || '')),
     'outputNodes=' + JSON.stringify(Number(entry.outputNodes || 0)),
     'mentionRefs=' + JSON.stringify(Array.isArray(entry.mentionRefs) ? entry.mentionRefs : []),
+    'depsIn=' + JSON.stringify(Array.isArray(entry.depsIn) ? entry.depsIn : []),
+    'depsOut=' + JSON.stringify(Array.isArray(entry.depsOut) ? entry.depsOut : []),
     'runtimeRevision=' + JSON.stringify(String(entry.runtimeRevision || '')),
     'serverPushEnabled=' + JSON.stringify(entry.serverPushEnabled === true),
     'serverPushState=' + JSON.stringify(String(entry.serverPushState || '')),
@@ -503,8 +556,8 @@ function serializeDebugEntryData(data) {
   ].join('\t');
 }
 
-function normalizeVisibleDebugDisplay(app, raw, storedDisplay) {
-  var visiblePrompt = getVisibleAIFormulaPrompt(app, raw);
+function normalizeVisibleDebugDisplay(app, raw, storedDisplay, meta) {
+  var visiblePrompt = getVisibleAIFormulaPrompt(app, raw, meta);
   return visiblePrompt &&
     String(storedDisplay || '').trim() === String(raw || '').trim()
     ? visiblePrompt
@@ -529,12 +582,13 @@ function normalizeVisibleDebugOutput(display, computed, output) {
 function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
   var normalizedCellId = String(cellId || '').toUpperCase();
   var raw = String(app.storage.getCellValue(sheetId, normalizedCellId) || '');
-  var aiResultMode = String(getAIResultMode(raw, getCellMetaForDebug(app, sheetId, normalizedCellId)) || '');
-  var userPrompt = String(getVisibleAIFormulaPrompt(app, raw) || '');
+  var cellMeta = getCellMetaForDebug(app, sheetId, normalizedCellId);
+  var aiResultMode = String(getAIResultMode(raw, cellMeta) || '');
+  var userPrompt = String(getVisibleAIFormulaPrompt(app, raw, cellMeta) || '');
   var storedDisplay = String(
     app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '',
   );
-  var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay);
+  var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay, cellMeta);
   var computed = String(app.storage.getCellComputedValue(sheetId, normalizedCellId) || '');
   var state = String(app.storage.getCellState(sheetId, normalizedCellId) || '');
   var errorHint = String(app.storage.getCellError(sheetId, normalizedCellId) || '');
@@ -555,6 +609,8 @@ function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
   var outputNodes = mountedInput ? countRenderedCellOutputs(mountedInput) : 0;
   var names = getNamedCellNamesForCell(app, sheetId, normalizedCellId);
   var mentionRefs = getMentionRefsForRaw(app, raw);
+  var depsIn = getCellDependenciesForDebug(app, sheetId, normalizedCellId);
+  var depsOut = getCellDependentsForDebug(app, sheetId, normalizedCellId);
   var versionInfo = getCellVersionInfoForDebug(app, sheetId, normalizedCellId);
   var generatedCount = getGeneratedCountForDebug(app, sheetId, normalizedCellId);
   var attachmentMeta = getAttachmentMetaForDebug(app, raw);
@@ -575,6 +631,8 @@ function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
     shownHtml: shownHtml,
     outputNodes: outputNodes,
     mentionRefs: mentionRefs,
+    depsIn: depsIn,
+    depsOut: depsOut,
     runtimeRevision: String(app.serverWorkbookRevision || ''),
     serverPushEnabled: app.serverPushEventsEnabled === true,
     serverPushState: String(app.serverPushConnectionState || ''),
@@ -726,15 +784,17 @@ function buildServerDebugEntryData(
       : rawRecord;
   var raw = String(rawRecord.source || '');
   var aiResultMode = String(getAIResultMode(raw, rawRecord.meta || null) || '');
-  var userPrompt = String(getVisibleAIFormulaPrompt(app, raw) || '');
+  var userPrompt = String(getVisibleAIFormulaPrompt(app, raw, rawRecord.meta || null) || '');
   var storedDisplay = String(effective.displayValue || rawRecord.displayValue || '');
   var computed = String(effective.value || rawRecord.value || '');
   var state = String(effective.state || rawRecord.state || '');
   var errorHint = String(effective.error || rawRecord.error || '');
   var generatedBy = String(effective.generatedBy || rawRecord.generatedBy || '');
   var mentionRefs = getMentionRefsForRaw(app, raw);
+  var depsIn = getCellDependenciesForDebug(app, sheetId, normalizedCellId);
+  var depsOut = getCellDependentsForDebug(app, sheetId, normalizedCellId);
   var attachmentMeta = getAttachmentMetaForDebug(app, raw);
-  var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay);
+  var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay, rawRecord.meta || null);
   var shownOutput = String(display || computed || '');
   return {
     address: formatDebugAddress(currentSheetId, sheetId, normalizedCellId),
@@ -753,6 +813,8 @@ function buildServerDebugEntryData(
     shownHtml: shownOutput,
     outputNodes: shownOutput ? 1 : 0,
     mentionRefs: mentionRefs,
+    depsIn: depsIn,
+    depsOut: depsOut,
     runtimeRevision: String((syncState && syncState.runtimeRevision) || ''),
     serverPushEnabled: false,
     serverPushState: 'server-snapshot',
@@ -783,6 +845,8 @@ function buildDebugDiffLine(entry, clientData, serverData) {
     'value',
     'computedValue',
     'mentionRefs',
+    'depsIn',
+    'depsOut',
     'sourceVersion',
     'computedVersion',
     'dependencyVersion',

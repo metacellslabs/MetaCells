@@ -1,7 +1,7 @@
 import claudeCodeHandler from './claude-code.js';
-import cardsHandler from './cards.js';
 import deepseekHandler from './deepseek.js';
 import imapHandler from './imap.js';
+import instagramHandler from './instagram.js';
 import telegramHandler from './telegram.js';
 import twitterHandler from './twitter.js';
 import linkedinHandler from './linkedin.js';
@@ -13,12 +13,19 @@ import sasInstituteHandler from './sas-institute.js';
 import shellHandler from './shell.js';
 import googleDriveHandler from './googledrive.js';
 import sharePointHandler from './sharepoint.js';
+import { createCardProviderChannelHandler } from '../../extensions/card-provider/server-handler.js';
+import { getRegisteredCardProviderAdapters } from '../../extensions/card-provider/registry.js';
+
+const CARD_PROVIDER_HANDLERS = getRegisteredCardProviderAdapters().map((adapter) =>
+  createCardProviderChannelHandler(adapter),
+);
 
 const CHANNEL_HANDLERS = [
   claudeCodeHandler,
-  cardsHandler,
+  ...CARD_PROVIDER_HANDLERS,
   deepseekHandler,
   imapHandler,
+  instagramHandler,
   telegramHandler,
   twitterHandler,
   linkedinHandler,

@@ -429,15 +429,15 @@ function getFormulaLanguageGuide() {
       },
       {
         title: 'AI list spill',
-        formula: '>top 10 customer pains for @B1',
+        formula: "'top 10 customer pains for @B1",
         meaning:
-          'Generates a list and spills one item per row below the cell.',
+          'With Prompt mode set to List, generates a list and spills one item per row below the cell.',
       },
       {
         title: 'AI table spill',
-        formula: '#compare @B1 with competitors;4;6',
+        formula: "'compare @B1 with competitors",
         meaning:
-          'Generates a table with up to 4 columns and 6 rows and spills it below/right.',
+          'With Prompt mode set to Table, generates a table and spills it below/right.',
       },
       {
         title: 'Region mention',
@@ -452,15 +452,14 @@ function getFormulaLanguageGuide() {
       },
       {
         title: 'Channel table feed',
-        formula: '#7 /sf extract action items for @B1',
+        formula: "'/sf extract action items for @B1",
         meaning:
-          'Processes the last 7 days of channel events and fills one result row per event.',
+          'With Prompt mode set to List or Table, processes matching channel events and spills one result per event.',
       },
     ],
     guidance: [
-      'Prefer the shortcut syntax when editing AI cells unless the user specifically wants a classic =formula form.',
       'When creating AI formulas, use mentions like @B1 or @idea instead of manually concatenating cell values into strings where possible.',
-      'Use single quote for one-cell AI, > for list spill, and # for table spill.',
+      'For AI cells without a leading =formula, rely on cell metadata to decide whether the result is value, list, or table.',
     ],
   };
 }
@@ -548,8 +547,8 @@ function buildChannelLanguageGuide(channels) {
   const guidance = [
     'Treat configured receive-capable channels as live event streams that the workbook can process with formulas.',
     'If the user asks about incoming emails, messages, notifications, tickets, or channel events, prefer workbook formulas using the configured channel label instead of generic prose.',
-    'To build a running list or table from incoming channel events, prefer # formulas like `# /label classify each event` or `#7 /label extract action items`.',
-    'A plain channel mention like `/label` inside a formula binds the prompt to that channel payload. Use # for row-per-event tables and > or single-quote only when the user clearly wants a different shape.',
+    "To build a running value, list, or table from incoming channel events, use formulas like `' /label classify each event` and let Prompt mode decide the output shape.",
+    "A plain channel mention like `/label` inside a single-quote AI formula binds the prompt to that channel payload. Use Prompt mode Value, List, or Table instead of separate formula prefixes.",
     'If the user asks to include only events matching a condition, encode that condition in the formula prompt so each event is filtered/classified during processing.',
     'Use outbound channel send tools or `/label:send:{...}` formulas only when the user wants to send a message. Do not confuse receive flows with send flows.',
   ];
@@ -576,9 +575,9 @@ function buildChannelLanguageGuide(channels) {
 
         if (connector.supportsReceive !== false) {
           receiveExamples.push(
-            `# /${label} summarise each incoming event in one line`,
-            `#7 /${label} extract action items`,
-            `# /${label} include only payment requests and return one row per matching event`,
+            `' /${label} summarise each incoming event in one line`,
+            `' /${label} extract action items`,
+            `' /${label} include only payment requests and return one result per matching event`,
           );
         }
         if (connector.supportsSend) {
@@ -821,7 +820,7 @@ function buildAssistantSystemPrompt(manifest) {
     'The user payload also includes workbookContext. Use workbookContext.fileCells first when the user refers to a document, attachment, or file cell like C3.',
     'The user payload also includes channelContext. Use it when the user refers to email, inbox, incoming messages, connected channels, notifications, or message automation.',
     'If configured receive-capable channels exist and the user asks to collect, list, classify, summarise, or filter incoming emails/messages, prefer creating or editing workbook formulas that use those channel labels.',
-    'For row-per-event results, prefer `# /label ...` formulas. For lookback windows, prefer `#7 /label ...` or `#30 /label ...` when the user implies recent history.',
+    "For channel-driven AI results, prefer `' /label ...` formulas and set Prompt mode to Value, List, or Table depending on the desired shape.",
     'If the user asks for a list of payment-request emails, assume they likely want a channel-driven table or list in the workbook, not a general explanation.',
     'Do not say that channel setup is required if channelContext already shows configured enabled channels.',
     'When responding, return JSON only with this schema:',

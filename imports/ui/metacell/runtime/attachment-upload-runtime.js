@@ -346,6 +346,15 @@ async function applyAttachmentFileToCell(app, ctx, file) {
       throw error;
     });
     var extracted = await readAttachedFileContent(app, file, base64, ctx);
+    if (
+      extracted &&
+      typeof extracted === 'object' &&
+      extracted.accepted === true
+    ) {
+      forceRenderAttachmentCell(app, ctx.sheetId, ctx.cellId);
+      refreshAttachmentUi(app, ctx.sheetId);
+      return true;
+    }
     setResolvedAttachmentCell(app, {
       sheetId: ctx.sheetId,
       cellId: ctx.cellId,
@@ -537,9 +546,12 @@ export function readAttachedFileContent(app, file, preparedBase64, ctx) {
         });
   return base64Promise
     .then(function (base64) {
+      var rpcMethod = buildAttachmentQueueMeta(app, ctx)
+        ? 'files.extractContentAccepted'
+        : 'files.extractContent';
       return withClientTimeout(
         rpc(
-          'files.extractContent',
+          rpcMethod,
           String(file.name || 'Attached file'),
           String(file.type || ''),
           base64,
@@ -552,6 +564,12 @@ export function readAttachedFileContent(app, file, preparedBase64, ctx) {
       );
     })
     .then(function (result) {
+      if (result && typeof result === 'object' && result.accepted === true) {
+        return {
+          accepted: true,
+          jobId: String(result.jobId || ''),
+        };
+      }
       return {
         content: String(result && result.content != null ? result.content : ''),
         contentArtifactId: String((result && result.contentArtifactId) || ''),
@@ -608,7 +626,7 @@ export function handleAttachmentPaste(app, input, clipboardData) {
     forceRenderAttachmentCell(app, ctx.sheetId, ctx.cellId);
     refreshAttachmentUi(app, ctx.sheetId);
     void withClientTimeout(
-      rpc('files.extractContentFromPath', fileUrl, {
+      rpc('files.extractContentFromPathAccepted', fileUrl, {
         queueMeta: buildAttachmentQueueMeta(app, ctx),
       }),
       ATTACHMENT_RPC_TIMEOUT_MS,
@@ -616,6 +634,11 @@ export function handleAttachmentPaste(app, input, clipboardData) {
     )
       .then(function (result) {
         if (!result) return false;
+        if (result && typeof result === 'object' && result.accepted === true) {
+          forceRenderAttachmentCell(app, ctx.sheetId, ctx.cellId);
+          refreshAttachmentUi(app, ctx.sheetId);
+          return true;
+        }
         return applyAttachmentResultToCell(app, ctx, result);
       })
       .catch(function () {

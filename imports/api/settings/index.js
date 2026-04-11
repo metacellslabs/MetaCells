@@ -3,6 +3,7 @@ import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import {
+  getRegisteredAIProviders,
   getRegisteredAIProviderById,
 } from './providers/index.js';
 import {
@@ -13,6 +14,7 @@ import {
   DEFAULT_CHANNEL_CONNECTORS,
   DEFAULT_JOB_SETTINGS,
 } from './client-defaults.js';
+import { debugLog } from '../../lib/debug-log.js';
 
 export { DEFAULT_AI_PROVIDERS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
 
@@ -31,6 +33,7 @@ export const DEFAULT_HUB_PUBLISH_SETTINGS = {
   token: '',
 };
 export const DEFAULT_WORKBOOK_UI_SETTINGS = {
+  theme: 'light',
   showDebugConsole: false,
 };
 let cachedJobSettings = { ...DEFAULT_JOB_SETTINGS };
@@ -71,6 +74,224 @@ function getDefaultProviderByType(type) {
   );
 }
 
+const CAPABILITY_ALIASES = {
+  text2text: ['text2text', 'chat', 'textGeneration'],
+  image2text: ['image2text', 'vision', 'imageUnderstanding'],
+  text2image: ['text2image', 'imageGeneration'],
+  text2video: ['text2video', 'videoGeneration'],
+  text2audio: ['text2audio', 'audioGeneration'],
+  text2embedding: ['text2embedding', 'embeddingGeneration'],
+  imageGeneration: ['imageGeneration', 'text2image'],
+  videoGeneration: ['videoGeneration', 'text2video'],
+  audioGeneration: ['audioGeneration', 'text2audio'],
+  embeddingGeneration: ['embeddingGeneration', 'text2embedding'],
+};
+
+function getCapabilityAliases(capabilityKey) {
+  const normalized = String(capabilityKey || '').trim();
+  if (!normalized) return [];
+  return Array.from(new Set(CAPABILITY_ALIASES[normalized] || [normalized]));
+}
+
+function providerLooksConfigured(provider) {
+  const source = provider && typeof provider === 'object' ? provider : null;
+  if (!source) return false;
+  const rawBaseUrl = String(source.baseUrl || '').trim();
+  if (!rawBaseUrl) return false;
+  try {
+    const hostname = String(new URL(rawBaseUrl).hostname || '')
+      .trim()
+      .toLowerCase();
+    if (!hostname) return false;
+    if (
+      hostname === 'ai-gateway.company.com' ||
+      hostname.endsWith('.example.com') ||
+      hostname.endsWith('.example.internal') ||
+      hostname === 'example.com' ||
+      hostname === 'example.internal'
+    ) {
+      return false;
+    }
+  } catch (_error) {
+    return false;
+  }
+  return true;
+}
+
+function cloneObject(value, fallback = {}) {
+  const source = value && typeof value === 'object' ? value : fallback;
+  return JSON.parse(JSON.stringify(source && typeof source === 'object' ? source : {}));
+}
+
+function normalizeCapabilities(capabilities, fallbackCapabilities) {
+  const source = capabilities && typeof capabilities === 'object' ? capabilities : {};
+  const fallback =
+    fallbackCapabilities && typeof fallbackCapabilities === 'object' ? fallbackCapabilities : {};
+  const keys = Array.from(
+    new Set([...Object.keys(fallback), ...Object.keys(source)]),
+  );
+  const next = {};
+  keys.forEach((key) => {
+    const candidate =
+      source[key] && typeof source[key] === 'object'
+        ? cloneObject(source[key])
+        : fallback[key] && typeof fallback[key] === 'object'
+          ? cloneObject(fallback[key])
+          : null;
+    if (!candidate) return;
+    next[key] = candidate;
+    getCapabilityAliases(key).forEach((aliasKey) => {
+      if (!next[aliasKey]) {
+        next[aliasKey] = cloneObject(candidate);
+      }
+    });
+  });
+  return next;
+}
+
+function pickProviderModelIds(provider) {
+  const models = [];
+  const source = provider && typeof provider === 'object' ? provider : {};
+  if (Array.isArray(source.availableModels)) {
+    source.availableModels.forEach((item) => {
+      const modelId = String(item || '').trim();
+      if (modelId) models.push(modelId);
+    });
+  }
+  if (source.capabilities && typeof source.capabilities === 'object') {
+    Object.values(source.capabilities).forEach((capability) => {
+      if (!capability || typeof capability !== 'object') return;
+      const capabilityModel = String(
+        capability.defaultModelId || capability.model || '',
+      ).trim();
+      if (capabilityModel) models.push(capabilityModel);
+      (Array.isArray(capability.models) ? capability.models : []).forEach((item) => {
+        const modelId = String(item || '').trim();
+        if (modelId) models.push(modelId);
+      });
+    });
+  }
+  return Array.from(new Set(models));
+}
+
+function buildInstalledProviderFields(providerRecord) {
+  const fields = [
+    {
+      key: 'baseUrl',
+      label: 'Base URL',
+      type: 'text',
+      placeholder: String(
+        (providerRecord && providerRecord.baseUrl) || 'http://127.0.0.1:0000',
+      ).trim(),
+    },
+    {
+      key: 'model',
+      label: 'Model',
+      type: 'text',
+      placeholder: String(
+        (providerRecord && providerRecord.defaultModelId) || '',
+      ).trim() || 'model-id',
+    },
+  ];
+  if (providerRecord && providerRecord.auth && providerRecord.auth.apiKey === true) {
+    fields.push({
+      key: 'apiKey',
+      label: 'API key',
+      type: 'password',
+      placeholder: 'secret',
+    });
+  }
+  return fields;
+}
+
+function normalizeInstalledProviderPackageRecord(definition, runtimeState) {
+  const pkg = definition && typeof definition === 'object' ? definition : {};
+  const provider = pkg.provider && typeof pkg.provider === 'object' ? pkg.provider : {};
+  const runtime = pkg.runtime && typeof pkg.runtime === 'object' ? pkg.runtime : {};
+  const network = runtime.network && typeof runtime.network === 'object' ? runtime.network : {};
+  const state = runtimeState && typeof runtimeState === 'object' ? runtimeState : {};
+  const availableModels = pickProviderModelIds(provider);
+  const primaryModel =
+    String(provider.defaultModelId || '').trim() ||
+    availableModels[0] ||
+    '';
+  const baseUrl = String(state.baseUrl || provider.baseUrl || pkg.metadata?.baseUrl || '').trim();
+  const name = String(provider.name || pkg.manifest?.title || provider.id || '').trim();
+  return {
+    id: String(provider.id || '').trim(),
+    packageId: String(pkg.manifest?.id || '').trim(),
+    packageTitle: String(pkg.manifest?.title || name).trim(),
+    sourceKind: 'package',
+    sourceType: 'local',
+    name,
+    type: String(provider.type || '').trim(),
+    baseUrl,
+    model: primaryModel,
+    defaultModelId: primaryModel,
+    apiKey: '',
+    enabled: provider.enabled !== false,
+    availableModels,
+    credentialLinks: [],
+    credentialSteps: [],
+    fields: buildInstalledProviderFields({
+      ...provider,
+      baseUrl,
+      defaultModelId: primaryModel,
+    }),
+    capabilities: normalizeCapabilities(provider.capabilities),
+    runtimeState: {
+      status: String(state.status || 'installed').trim(),
+      host: String(state.host || network.host || '').trim(),
+      port: Number(state.port || network.preferredPort || 0) || 0,
+      baseUrl,
+      lastHealthStatus: String(state.lastHealthStatus || '').trim(),
+      lastHealthError: String(state.lastHealthError || '').trim(),
+      lastHealthAt: state.lastHealthAt || null,
+    },
+  };
+}
+
+async function listAvailableAIProviders() {
+  const builtInProviders = getRegisteredAIProviders().map((provider) =>
+    normalizeProvider(provider, provider),
+  );
+  try {
+    const { ProviderPackageDefinitions, ProviderRuntimeStates } = await import('../provider-packages/index.js');
+    const [definitions, runtimeStates] = await Promise.all([
+      ProviderPackageDefinitions.find(
+        {},
+        { sort: { updatedAt: -1, _id: -1 } },
+      ).fetchAsync(),
+      ProviderRuntimeStates.find({}).fetchAsync(),
+    ]);
+    const runtimeByPackageId = new Map(
+      (Array.isArray(runtimeStates) ? runtimeStates : []).map((item) => [
+        String(item && item.packageId ? item.packageId : '').trim(),
+        item,
+      ]),
+    );
+    const installedProviders = (Array.isArray(definitions) ? definitions : [])
+      .map((definition) =>
+        normalizeInstalledProviderPackageRecord(
+          definition,
+          runtimeByPackageId.get(String(definition?.manifest?.id || '').trim()) || null,
+        ),
+      )
+      .filter((item) => item && item.id);
+    const seenIds = new Set();
+    return installedProviders
+      .concat(builtInProviders)
+      .filter((provider) => {
+        const providerId = String(provider && provider.id ? provider.id : '').trim();
+        if (!providerId || seenIds.has(providerId)) return false;
+        seenIds.add(providerId);
+        return true;
+      });
+  } catch (_error) {
+    return builtInProviders;
+  }
+}
+
 function normalizeProvider(provider, fallback) {
   const source = provider && typeof provider === 'object' ? provider : {};
   const base = fallback || DEFAULT_AI_PROVIDERS[0] || {};
@@ -82,18 +303,53 @@ function normalizeProvider(provider, fallback) {
     model: String(source.model || base.model || '').trim(),
     apiKey: String(source.apiKey || '').trim(),
     enabled: source.enabled !== false,
+    packageId: String(source.packageId || base.packageId || '').trim(),
+    packageTitle: String(source.packageTitle || base.packageTitle || '').trim(),
+    sourceKind: String(source.sourceKind || base.sourceKind || 'built-in').trim(),
+    sourceType: String(source.sourceType || base.sourceType || 'remote').trim(),
+    defaultModelId: String(source.defaultModelId || base.defaultModelId || source.model || base.model || '').trim(),
     availableModels: Array.isArray(base.availableModels)
-      ? base.availableModels.slice()
-      : [],
-    fields: Array.isArray(base.fields) ? base.fields.slice() : [],
+      ? Array.from(
+          new Set(
+            []
+              .concat(base.availableModels || [])
+              .concat(Array.isArray(source.availableModels) ? source.availableModels : []),
+          ),
+        )
+      : Array.isArray(source.availableModels)
+        ? source.availableModels.slice()
+        : [],
+    credentialLinks: Array.isArray(source.credentialLinks)
+      ? source.credentialLinks.slice()
+      : Array.isArray(base.credentialLinks)
+        ? base.credentialLinks.slice()
+        : [],
+    credentialSteps: Array.isArray(source.credentialSteps)
+      ? source.credentialSteps.slice()
+      : Array.isArray(base.credentialSteps)
+        ? base.credentialSteps.slice()
+        : [],
+    fields: Array.isArray(source.fields)
+      ? source.fields.slice()
+      : Array.isArray(base.fields)
+        ? base.fields.slice()
+        : [],
+    capabilities: normalizeCapabilities(source.capabilities, base.capabilities),
+    runtimeState:
+      source.runtimeState && typeof source.runtimeState === 'object'
+        ? cloneObject(source.runtimeState)
+        : base.runtimeState && typeof base.runtimeState === 'object'
+          ? cloneObject(base.runtimeState)
+          : null,
   };
 }
 
-function normalizeProviders(providers) {
+function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS) {
   const input = Array.isArray(providers) ? providers : [];
+  const availableProviders = Array.isArray(catalog) && catalog.length ? catalog : DEFAULT_AI_PROVIDERS;
   const byId = new Map();
   const byType = new Map();
-  const typeCounts = DEFAULT_AI_PROVIDERS.reduce((acc, provider) => {
+  const typeCounts = availableProviders.reduce((acc, provider) => {
     const type = String(provider && provider.type ? provider.type : '');
     if (!type) return acc;
     acc[type] = (acc[type] || 0) + 1;
@@ -109,9 +365,64 @@ function normalizeProviders(providers) {
     }
   }
 
-  return DEFAULT_AI_PROVIDERS.map((provider) => {
+  const normalized = availableProviders.map((provider) => {
     const matched = byId.get(provider.id) || byType.get(provider.type) || null;
     return normalizeProvider(matched, provider);
+  });
+  input.forEach((provider) => {
+    const providerId = String(provider && provider.id ? provider.id : '').trim();
+    if (!providerId) return;
+    const exists = normalized.some((item) => item && item.id === providerId);
+    if (!exists) {
+      normalized.push(normalizeProvider(provider, provider));
+    }
+  });
+  return normalized;
+}
+
+async function getNormalizedSettingsDoc(rawSettings) {
+  const settings = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
+  const availableAIProviders = await listAvailableAIProviders();
+  return {
+    ...settings,
+    aiProviders: normalizeProviders(settings.aiProviders, availableAIProviders),
+    availableAIProviders,
+  };
+}
+
+async function findProviderInCatalog(providerId, providerType) {
+  const availableProviders = await listAvailableAIProviders();
+  const normalizedProviderId = String(providerId || '').trim();
+  const normalizedProviderType = String(providerType || '').trim();
+  return (
+    availableProviders.find((item) => item && item.id === normalizedProviderId) ||
+    availableProviders.find((item) => item && item.type === normalizedProviderType) ||
+    getRegisteredAIProviderById(normalizedProviderId) ||
+    getDefaultProviderByType(normalizedProviderType)
+  );
+}
+
+function providerSupportsCapability(provider, capabilityKey) {
+  const capabilities =
+    provider && provider.capabilities && typeof provider.capabilities === 'object'
+      ? provider.capabilities
+      : {};
+  const aliases = getCapabilityAliases(capabilityKey);
+  const hasExplicitCapability = aliases.some((key) => {
+    const capability = capabilities[key];
+    return capability && typeof capability === 'object';
+  });
+  if (
+    !hasExplicitCapability &&
+    aliases.some(
+      (key) => key === 'text2text' || key === 'chat' || key === 'textGeneration',
+    )
+  ) {
+    return true;
+  }
+  return aliases.some((key) => {
+    const capability = capabilities[key];
+    return !!(capability && typeof capability === 'object' && capability.enabled === true);
   });
 }
 
@@ -179,6 +490,8 @@ function normalizeChannels(channels) {
         connectorId: connector.id,
         type: connector.type,
         label: String(channel.label || connector.name || '').trim(),
+        packageId: String(channel.packageId || '').trim(),
+        packageTitle: String(channel.packageTitle || '').trim(),
         enabled: channel.enabled !== false,
         status: String(channel.status || 'pending').trim(),
         settings: normalizeChannelSettings(connector, channel.settings),
@@ -286,7 +599,14 @@ function normalizeHubPublishSettings(hubPublish) {
 
 function normalizeWorkbookUiSettings(workbookUi) {
   const source = workbookUi && typeof workbookUi === 'object' ? workbookUi : {};
+  const theme = String(source.theme || DEFAULT_WORKBOOK_UI_SETTINGS.theme || 'light')
+    .trim()
+    .toLowerCase();
   return {
+    theme:
+      theme === 'dark' || theme === 'productive'
+        ? theme
+        : DEFAULT_WORKBOOK_UI_SETTINGS.theme,
     showDebugConsole: source.showDebugConsole === true,
   };
 }
@@ -416,8 +736,9 @@ export async function getLMStudioBaseUrl() {
 }
 
 export async function getActiveAIProvider() {
-  const settings = await ensureDefaultSettings();
-  const providers = normalizeProviders(settings.aiProviders);
+  const rawSettings = await ensureDefaultSettings();
+  const settings = await getNormalizedSettingsDoc(rawSettings);
+  const providers = normalizeProviders(settings.aiProviders, settings.availableAIProviders);
   const fallbackActiveId = String(
     DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
   );
@@ -440,6 +761,95 @@ export async function getActiveAIProvider() {
     ...fallbackProvider,
     baseUrl: rewriteLoopbackBaseUrl(fallbackProvider.baseUrl),
   };
+}
+
+function applyAIProviderOverride(provider, override) {
+  const source = provider && typeof provider === 'object' ? provider : null;
+  if (!source) return null;
+  const selection = override && typeof override === 'object' ? override : {};
+  const modelId = String(selection.modelId || '').trim();
+  if (!modelId) {
+    return {
+      ...source,
+      baseUrl: rewriteLoopbackBaseUrl(source.baseUrl),
+    };
+  }
+  const capabilities =
+    source.capabilities && typeof source.capabilities === 'object'
+      ? { ...source.capabilities }
+      : {};
+  Object.keys(capabilities).forEach((key) => {
+    const capability = capabilities[key];
+    if (!capability || typeof capability !== 'object') return;
+    capabilities[key] = {
+      ...capability,
+      model: modelId,
+      defaultModelId: modelId,
+    };
+  });
+  return {
+    ...source,
+    model: modelId,
+    defaultModelId: modelId,
+    capabilities,
+    baseUrl: rewriteLoopbackBaseUrl(source.baseUrl),
+  };
+}
+
+export async function getAIProviderForCapability(capabilityKey, override) {
+  const targetCapability = String(capabilityKey || '').trim();
+  if (!targetCapability) {
+    return getActiveAIProvider();
+  }
+
+  const rawSettings = await ensureDefaultSettings();
+  const settings = await getNormalizedSettingsDoc(rawSettings);
+  const providers = normalizeProviders(settings.aiProviders, settings.availableAIProviders);
+  const fallbackActiveId = String(
+    DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
+  );
+  const activeId = String(
+    (settings && settings.activeAIProviderId) || fallbackActiveId,
+  );
+  const activeProvider = providers.find(
+    (item) => item && item.id === activeId && item.enabled !== false,
+  );
+  const requestedProviderId = String(
+    override && override.providerId ? override.providerId : '',
+  ).trim();
+  const requestedProvider =
+    requestedProviderId &&
+    providers.find(
+      (item) => item && item.id === requestedProviderId && item.enabled !== false,
+    );
+  if (requestedProvider && providerSupportsCapability(requestedProvider, targetCapability)) {
+    return applyAIProviderOverride(requestedProvider, override);
+  }
+  if (activeProvider && providerSupportsCapability(activeProvider, targetCapability)) {
+    return applyAIProviderOverride(activeProvider, override);
+  }
+
+  const matchedConfiguredProvider = providers.find(
+    (item) =>
+      item &&
+      item.enabled !== false &&
+      providerSupportsCapability(item, targetCapability) &&
+      providerLooksConfigured(item),
+  );
+
+  if (matchedConfiguredProvider) {
+    return applyAIProviderOverride(matchedConfiguredProvider, override);
+  }
+
+  const matchedProvider = providers.find(
+    (item) => item && item.enabled !== false && providerSupportsCapability(item, targetCapability),
+  );
+
+  if (matchedProvider) {
+    return applyAIProviderOverride(matchedProvider, override);
+  }
+
+  return getActiveAIProvider();
 }
 
 export async function getJobSettings() {
@@ -476,27 +886,14 @@ export async function initSettings() {
   updateCachedJobSettings(settings && settings.jobSettings);
   updateCachedActiveAIProviderType(settings);
   const resetUrl = await resetLMStudioBaseUrlInDb();
-  console.log('[settings] lmStudioBaseUrl.reset', resetUrl);
+  debugLog('settingsLmStudioBaseUrl', '[settings] lmStudioBaseUrl.reset', resetUrl);
 }
 
 
 registerMethods({
   async 'settings.get'() {
-    return AppSettings.findOneAsync(
-      DEFAULT_SETTINGS_ID,
-      {
-        fields: {
-          aiProviders: 1,
-          activeAIProviderId: 1,
-          communicationChannels: 1,
-          jobSettings: 1,
-          hubPublish: 1,
-          workbookUi: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      },
-    );
+    const doc = await ensureDefaultSettings();
+    return getNormalizedSettingsDoc(doc);
   },
 
   async 'settings.resetLMStudioBaseUrl'() {
@@ -517,10 +914,12 @@ registerMethods({
     await ensureDefaultSettings();
 
     const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-    const nextProviders = normalizeProviders(current && current.aiProviders);
-    const fallback =
-      getRegisteredAIProviderById(provider.id) ||
-      getDefaultProviderByType(provider.type);
+    const availableProviders = await listAvailableAIProviders();
+    const nextProviders = normalizeProviders(
+      current && current.aiProviders,
+      availableProviders,
+    );
+    const fallback = await findProviderInCatalog(provider.id, provider.type);
     const nextProvider = normalizeProvider(provider, fallback);
 
     const index = nextProviders.findIndex(
@@ -552,7 +951,8 @@ registerMethods({
 
     await ensureDefaultSettings();
     const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-    const providers = normalizeProviders(current && current.aiProviders);
+    const availableProviders = await listAvailableAIProviders();
+    const providers = normalizeProviders(current && current.aiProviders, availableProviders);
     const exists = providers.some((item) => item && item.id === providerId);
     if (!exists) {
       throw new AppError('provider-not-found', 'AI provider not found');
@@ -640,6 +1040,7 @@ registerMethods({
 
   async 'settings.updateWorkbookUiSettings'(workbookUi) {
     check(workbookUi, {
+      theme: String,
       showDebugConsole: Boolean,
     });
 
@@ -710,5 +1111,87 @@ registerMethods({
         },
       },
     );
+  },
+
+  async 'settings.addCommunicationChannelPackage'(packageId) {
+    check(packageId, String);
+
+    await ensureDefaultSettings();
+    const { ChannelPackageDefinitions } = await import('../channel-packages/index.js');
+    const normalizedPackageId = String(packageId || '').trim();
+    if (!normalizedPackageId) {
+      throw new AppError('channel-package-invalid', 'Package id is required');
+    }
+
+    const pkg = await ChannelPackageDefinitions.findOneAsync({
+      'manifest.id': normalizedPackageId,
+    });
+    if (!pkg) {
+      throw new AppError('channel-package-not-found', 'Installed channel package not found');
+    }
+
+    const metadata = pkg && pkg.metadata && typeof pkg.metadata === 'object' ? pkg.metadata : {};
+    const activationConnectorId = String(
+      metadata.activationConnectorId ||
+        (pkg && pkg.manifest && pkg.manifest.connectorId) ||
+        (pkg && pkg.blueprint && pkg.blueprint.connectorId) ||
+        '',
+    ).trim();
+    const connector = getDefaultChannelConnectorById(activationConnectorId);
+    if (!connector) {
+      throw new AppError(
+        'channel-package-not-executable',
+        'Installed channel package is not executable in this app build',
+      );
+    }
+
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const nextChannels = normalizeChannels(current && current.communicationChannels);
+    const packageTitle = String(
+      (pkg && pkg.blueprint && pkg.blueprint.name) ||
+        (pkg && pkg.manifest && pkg.manifest.title) ||
+        connector.name,
+    ).trim();
+
+    const channelId = `${activationConnectorId}-${Date.now()}`;
+    nextChannels.push({
+      id: channelId,
+      connectorId: connector.id,
+      type: connector.type,
+      label: packageTitle || connector.name,
+      packageId: normalizedPackageId,
+      packageTitle,
+      enabled: true,
+      status: 'pending',
+      settings: normalizeChannelSettings(connector, {}),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      lastTestMessage: '',
+      lastTestAt: null,
+      lastSeenUid: 0,
+      lastEventId: '',
+      lastEventPreview: null,
+      lastEventAt: null,
+      lastPolledAt: null,
+      watchError: '',
+    });
+
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          communicationChannels: nextChannels,
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    return {
+      ok: true,
+      packageId: normalizedPackageId,
+      connectorId: connector.id,
+      channelId,
+      packageTitle,
+    };
   },
 });

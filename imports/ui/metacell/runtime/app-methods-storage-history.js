@@ -85,6 +85,14 @@ export function installStorageHistoryMethods(SpreadsheetApp) {
     return this.storage.getCellMeta(this.activeSheetId, cellId);
   };
 
+  SpreadsheetApp.prototype.isCellLocked = function (cellId, sheetId) {
+    var targetSheetId =
+      sheetId != null ? String(sheetId || '') : String(this.activeSheetId || '');
+    if (!targetSheetId) return false;
+    var meta = this.storage.getCellMeta(targetSheetId, cellId);
+    return !!(meta && meta.locked === true);
+  };
+
   SpreadsheetApp.prototype.setCellFormat = function (cellId, format) {
     this.storage.setCellFormat(this.activeSheetId, cellId, format);
     this.syncCellFormatControl();
@@ -107,6 +115,16 @@ export function installStorageHistoryMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setCellMeta = function (cellId, meta) {
     this.storage.setCellMeta(this.activeSheetId, cellId, meta);
     this.syncChannelBindingControl();
+  };
+
+  SpreadsheetApp.prototype.setCellLocked = function (cellId, locked) {
+    this.storage.setCellMeta(this.activeSheetId, cellId, {
+      locked: locked === true,
+    });
+    this.syncChannelBindingControl();
+    this.syncCellFormatControl();
+    this.syncCellPresentationControls();
+    this.publishUiState();
   };
 
   SpreadsheetApp.prototype.getWorkbookAdapter = function () {

@@ -1,12 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 function logProgress(message, payload) {
   if (payload && typeof payload === 'object') {
-    console.log(`[dsl] ${message}`, payload);
+    debugLog('dslE2E', `[dsl] ${message}`, payload);
     return;
   }
-  console.log(`[dsl] ${message}`);
+  debugLog('dslE2E', `[dsl] ${message}`);
 }
 
 function parseArgs(argv) {
@@ -98,7 +99,8 @@ function buildTargetUrl(args) {
 }
 
 function printUsage() {
-  console.log(
+  debugLog(
+    'dslE2E',
     [
       'Usage:',
       '  node scripts/run-workbook-client-e2e.mjs --sheet <sheetId> --script <path>',
@@ -124,6 +126,7 @@ function printUsage() {
       '  attach D8 ./fixtures/file.pdf',
       '  remove_file D8',
       '  seed_embedding "professional" query [1,0]',
+      '  profile_update E8 within 45000',
       '  expect D8 formula equals ""',
       '  expect D8 shownOutput contains "Select file"',
       '  expect_eventually E8 cellState equals "resolved" within 30000',
@@ -191,6 +194,39 @@ async function createWorkbookIfNeeded(args) {
     created: true,
     name: workbookName,
   };
+}
+
+async function callRpc(baseUrl, method, params = []) {
+  const normalizedBaseUrl = String(baseUrl || '').replace(/\/+$/, '');
+  if (!normalizedBaseUrl) {
+    throw new Error(`Missing baseUrl for RPC ${method}`);
+  }
+
+  const response = await fetch(`${normalizedBaseUrl}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      method: String(method || ''),
+      params: Array.isArray(params) ? params : [],
+    }),
+  });
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (_error) {
+    payload = null;
+  }
+
+  if (!response.ok || (payload && payload.error)) {
+    const reason =
+      payload && typeof payload === 'object'
+        ? String(payload.error || payload.reason || '')
+        : '';
+    throw new Error(`RPC ${method} failed${reason ? `: ${reason}` : ''}`);
+  }
+
+  return payload ? payload.result : null;
 }
 
 async function deleteWorkbook(baseUrl, sheetId) {
@@ -375,6 +411,17 @@ function parseScript(text) {
       continue;
     }
 
+    match = /^profile_update(?:\s+([A-Z]+[1-9][0-9]*|active))?\s+within\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'profile_update',
+        target: String(match[1] || 'active').toUpperCase(),
+        withinMs: Number(match[2] || 0),
+        line: index + 1,
+      });
+      continue;
+    }
+
     match = /^set\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)$/i.exec(line);
     if (match) {
       steps.push({
@@ -529,6 +576,7 @@ async function executeSingleScript(args) {
     },
     success: false,
     steps: [],
+    profiles: [],
   };
 
   let executionError = null;
@@ -536,6 +584,22 @@ async function executeSingleScript(args) {
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(args.timeoutMs);
+    const consoleMessages = [];
+    page.on('console', (message) => {
+      const text = message && typeof message.text === 'function' ? message.text() : '';
+      let parsed = null;
+      try {
+        parsed = text && text.startsWith('{') ? JSON.parse(text) : null;
+      } catch (_error) {
+        parsed = null;
+      }
+      consoleMessages.push({
+        ts: Date.now(),
+        type: typeof message.type === 'function' ? message.type() : '',
+        text,
+        parsed,
+      });
+    });
     logProgress('page.open');
     await ensureDebugPage(page, args);
     logProgress('page.ready');
@@ -588,6 +652,63 @@ async function executeSingleScript(args) {
           await runManualUpdate(page, cellId);
           lastActiveCellId = cellId;
           entry.cellId = cellId;
+        } else if (step.type === 'profile_update') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const profileOptions = {
+            sheetDocumentId: String(args.sheetId || ''),
+            activeSheetId: String(
+              result.testSheet && result.testSheet.sheetId ? result.testSheet.sheetId : '',
+            ),
+            sourceCellId: cellId,
+            maxAgeMinutes: 20,
+            limit: 300,
+          };
+          const consoleStartIndex = consoleMessages.length;
+          await callRpc(args.baseUrl, 'testing.clearAIProfiling', [
+            profileOptions,
+          ]);
+          const startedAt = Date.now();
+          await runManualUpdate(page, cellId);
+          const serverProfile = await waitForAIProfilingSummary(
+            args.baseUrl,
+            profileOptions,
+            step.withinMs,
+          );
+          const settled = await waitForCellResolution(page, cellId, step.withinMs);
+          await waitMs(page, 350);
+          const clientProfile = summarizeClientAIProfile(
+            consoleMessages.slice(consoleStartIndex),
+            cellId,
+          );
+          entry.cellId = cellId;
+          entry.withinMs = step.withinMs;
+          entry.elapsedMs = settled.elapsedMs;
+          lastActiveCellId = cellId;
+          entry.profile = {
+            startedAt: new Date(startedAt).toISOString(),
+            finishedAt: new Date().toISOString(),
+            summary: {
+              aiProviderDurationMs:
+                serverProfile &&
+                serverProfile.aiProvider &&
+                Number.isFinite(Number(serverProfile.aiProvider.durationMs))
+                  ? Number(serverProfile.aiProvider.durationMs)
+                  : null,
+              dispatchToRenderMs:
+                clientProfile &&
+                clientProfile.durationsMs &&
+                Number.isFinite(Number(clientProfile.durationsMs.dispatchToRender))
+                  ? Number(clientProfile.durationsMs.dispatchToRender)
+                  : null,
+            },
+            client: clientProfile,
+            server: serverProfile,
+          };
+          result.profiles.push({
+            cellId,
+            kind: 'profile_update',
+            profile: entry.profile,
+          });
         } else if (step.type === 'attach') {
           const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
           await attachFileToCell(page, cellId, step.filePath, args.timeoutMs);
@@ -1161,6 +1282,135 @@ async function waitForExpectation(page, cellId, field, op, expected, timeoutMs) 
   );
 }
 
+async function waitForCellResolution(page, cellId, timeoutMs) {
+  const startedAt = Date.now();
+  let lastState = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    const state = await getCellState(page, cellId);
+    lastState = state;
+    const cell = state && state.cell && typeof state.cell === 'object' ? state.cell : {};
+    const cellState = String(cell.cellState || cell.state || '').trim().toLowerCase();
+    if (
+      cellState &&
+      cellState !== 'pending' &&
+      cellState !== 'stale' &&
+      cellState !== 'loading' &&
+      cellState !== 'skeleton'
+    ) {
+      return {
+        state,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+    await waitMs(page, 250);
+  }
+  throw new Error(
+    `Timed out waiting for ${cellId} to resolve; lastState=${JSON.stringify(lastState)}`,
+  );
+}
+
+async function waitForAIProfilingSummary(baseUrl, options, timeoutMs) {
+  const startedAt = Date.now();
+  let lastSummary = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    const summary = await callRpc(baseUrl, 'testing.getAIProfilingSummary', [options || {}]);
+    lastSummary = summary;
+    const durations = summary && summary.durationsMs ? summary.durationsMs : {};
+    if (
+      summary &&
+      summary.found === true &&
+      (Number.isFinite(durations.providerFetch) ||
+        Number.isFinite(durations.apply) ||
+        Number.isFinite(durations.totalJobToApplyDone))
+    ) {
+      return summary;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(
+    `Timed out waiting for AI profiling summary; lastSummary=${JSON.stringify(lastSummary)}`,
+  );
+}
+
+function summarizeClientAIProfile(consoleMessages, cellId) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  const relevant = (Array.isArray(consoleMessages) ? consoleMessages : [])
+    .map((entry) => entry && typeof entry === 'object' ? entry : {})
+    .filter((entry) => entry.parsed && typeof entry.parsed === 'object')
+    .filter((entry) => {
+      const payload = entry.parsed || {};
+      const targetCellIds = Array.isArray(payload.targetCellIds)
+        ? payload.targetCellIds.map((value) => String(value || '').toUpperCase())
+        : [];
+      const traceId = String(payload.traceId || '').toUpperCase();
+      return (
+        targetCellIds.includes(normalizedCellId) ||
+        traceId.endsWith(`:${normalizedCellId}`) ||
+        String(payload.cellId || '').toUpperCase() === normalizedCellId
+      );
+    });
+
+  const findTs = (predicate) => {
+    const match = relevant.find((entry) => {
+      const payload = entry.parsed || {};
+      return predicate(payload);
+    });
+    const payload = match && match.parsed ? match.parsed : {};
+    return Number(payload.ts) || (match ? match.ts : 0) || null;
+  };
+
+  const dispatchTs = findTs(
+    (payload) =>
+      payload.block === 'aiRecomputeDispatch' &&
+      payload.step === 'requestRecompute.dispatch' &&
+      payload.reason === 'manual-ai',
+  );
+  const rpcStartTs = findTs(
+    (payload) =>
+      payload.block === 'aiComputeRpc' && payload.step === 'sheets.computeGrid.rpc.start',
+  );
+  const eventReceivedTs = findTs(
+    (payload) =>
+      payload.block === 'aiClientEvent' && payload.step === 'event.received',
+  );
+  const renderDoneTs = findTs(
+    (payload) =>
+      payload.block === 'aiClientPatch' && payload.step === 'event.render.done',
+  );
+  const remoteSyncCount = relevant.filter((entry) => {
+    const payload = entry.parsed || {};
+    return (
+      payload.block === 'aiRecomputeDispatch' &&
+      payload.step === 'requestRecompute.dispatch' &&
+      payload.reason === 'remote-sync'
+    );
+  }).length;
+
+  return {
+    eventCount: relevant.length,
+    remoteSyncCount,
+    durationsMs: {
+      dispatchToRpc:
+        Number.isFinite(dispatchTs) && Number.isFinite(rpcStartTs)
+          ? Math.max(0, rpcStartTs - dispatchTs)
+          : null,
+      rpcToEvent:
+        Number.isFinite(rpcStartTs) && Number.isFinite(eventReceivedTs)
+          ? Math.max(0, eventReceivedTs - rpcStartTs)
+          : null,
+      eventToRender:
+        Number.isFinite(eventReceivedTs) && Number.isFinite(renderDoneTs)
+          ? Math.max(0, renderDoneTs - eventReceivedTs)
+          : null,
+      dispatchToRender:
+        Number.isFinite(dispatchTs) && Number.isFinite(renderDoneTs)
+          ? Math.max(0, renderDoneTs - dispatchTs)
+          : null,
+    },
+    recentEvents: relevant.slice(-20).map((entry) => entry.parsed),
+  };
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -1199,7 +1449,8 @@ async function main() {
         });
       }
     }
-    console.log(
+    debugLog(
+      'dslE2E',
       JSON.stringify(
         {
           ...aggregate,
@@ -1212,7 +1463,7 @@ async function main() {
   }
 
   const result = await executeSingleScript(args);
-  console.log(JSON.stringify(result, null, 2));
+  debugLog('dslE2E', JSON.stringify(result, null, 2));
   if (!result.success) process.exit(1);
 }
 

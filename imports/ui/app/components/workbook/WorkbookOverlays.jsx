@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ToolbarDropdownOption,
+  ToolbarDropdownPopover,
+} from './ToolbarDropdownMenu.jsx';
+import {
   subscribeServerEvents,
   subscribeWorkbookEvents,
   subscribeWorkbookSocketStatus,
@@ -8,6 +12,83 @@ import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from '../../../metacell/runtime/formula-bar-display-runtime.js';
+
+function OverlayDropdown({
+  className = '',
+  value,
+  options,
+  disabled = false,
+  onChange,
+  placeholder = 'Select',
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const selectedOption =
+    Array.isArray(options) && options.length
+      ? options.find((option) => String(option.value || '') === String(value || '')) || null
+      : null;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handlePointerDown = (event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [open]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={`overlay-dropdown${className ? ` ${className}` : ''}${open ? ' is-open' : ''}${
+        disabled ? ' is-disabled' : ''
+      }`}
+      onMouseLeave={() => {
+        if (open) setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className="overlay-dropdown-trigger"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open ? 'true' : 'false'}
+        onClick={() => {
+          if (disabled) return;
+          setOpen((current) => !current);
+        }}
+      >
+        <span className="overlay-dropdown-trigger-label">
+          {selectedOption ? selectedOption.label : placeholder}
+        </span>
+        <span className="overlay-dropdown-trigger-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </button>
+      {open ? (
+        <ToolbarDropdownPopover className="overlay-dropdown-popover">
+          {(options || []).map((option) => (
+            <ToolbarDropdownOption
+              key={String(option.value || '')}
+              className="overlay-dropdown-option"
+              isActive={String(option.value || '') === String(value || '')}
+              onClick={() => {
+                if (typeof onChange === 'function') onChange(String(option.value || ''));
+                setOpen(false);
+              }}
+            >
+              {option.label}
+            </ToolbarDropdownOption>
+          ))}
+        </ToolbarDropdownPopover>
+      ) : null}
+    </div>
+  );
+}
 
 export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const toolbarUi =
@@ -57,25 +138,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const overlayCellId = overlayUi ? String(overlayUi.cellId || '') : '';
   const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
   const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
-  const channelDisabled = !!(formulaBarUi && formulaBarUi.channelDisabled);
-  const channelMode = formulaBarUi ? String(formulaBarUi.channelMode || 'incoming') : 'incoming';
-  const currentChannelLabel = formulaBarUi ? String(formulaBarUi.channelLabel || '') : '';
-  const rawChannelOptions =
-    formulaBarUi && Array.isArray(formulaBarUi.channelOptions)
-      ? formulaBarUi.channelOptions
-      : [];
-  const channelOptions = rawChannelOptions.some(
-    (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
-  )
-    ? rawChannelOptions
-    : currentChannelLabel
-      ? rawChannelOptions.concat([{ id: '', label: currentChannelLabel }])
-      : rawChannelOptions;
-  const selectedChannel =
-    channelOptions.find(
-      (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
-    ) || null;
-  const selectedChannelId = selectedChannel ? String(selectedChannel.id || '') : '';
 
   useEffect(() => {
     const input = inputRef.current;
@@ -178,35 +240,10 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     };
   }, []);
 
-  const handleAIResultModeChange = (event) => {
+  const handleAIResultModeSelect = (nextMode) => {
     const app = appRef?.current;
     if (!app || typeof app.applyAIResultMode !== 'function') return;
-    app.applyAIResultMode(String(event.target.value || 'none'));
-  };
-
-  const handleChannelChange = (event) => {
-    const app = appRef?.current;
-    if (!app) return;
-    const nextChannelId = String(event.target.value || '');
-    if (!nextChannelId) {
-      if (typeof app.clearChannelBindingSelection === 'function') {
-        app.clearChannelBindingSelection();
-      }
-      return;
-    }
-    if (typeof app.applyChannelBindingSelection === 'function') {
-      app.applyChannelBindingSelection(nextChannelId, channelMode || 'incoming');
-    }
-  };
-
-  const handleChannelModeChange = (event) => {
-    const app = appRef?.current;
-    if (!app || typeof app.applyChannelBindingSelection !== 'function') return;
-    if (!selectedChannel || !selectedChannel.id) return;
-    app.applyChannelBindingSelection(
-      String(selectedChannel.id || ''),
-      String(event.target.value || 'incoming'),
-    );
+    app.applyAIResultMode(String(nextMode || 'none'));
   };
 
   return (
@@ -318,45 +355,18 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           <div className="cell-editor-overlay-controls">
             <label className="cell-editor-overlay-field">
               <span className="cell-editor-overlay-field-label">Prompt type</span>
-              <select
-                className="cell-editor-overlay-select"
+              <OverlayDropdown
+                className="cell-editor-overlay-dropdown"
                 value={aiResultMode}
                 disabled={aiResultModeDisabled}
-                onChange={handleAIResultModeChange}
-              >
-                <option value="none">Plain</option>
-                <option value="value">Value</option>
-                <option value="list">List</option>
-                <option value="table">Table</option>
-              </select>
-            </label>
-            <label className="cell-editor-overlay-field">
-              <span className="cell-editor-overlay-field-label">Channel</span>
-              <select
-                className="cell-editor-overlay-select"
-                value={selectedChannelId}
-                disabled={channelDisabled}
-                onChange={handleChannelChange}
-              >
-                <option value="">None</option>
-                {channelOptions.map((option) => (
-                  <option key={`${option.id || option.label}`} value={String(option.id || '')}>
-                    {String(option.label || '')}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="cell-editor-overlay-field">
-              <span className="cell-editor-overlay-field-label">Mode</span>
-              <select
-                className="cell-editor-overlay-select"
-                value={channelMode}
-                disabled={channelDisabled || !currentChannelLabel}
-                onChange={handleChannelModeChange}
-              >
-                <option value="incoming">Incoming</option>
-                <option value="send">Send</option>
-              </select>
+                onChange={handleAIResultModeSelect}
+                options={[
+                  { value: 'none', label: 'Plain' },
+                  { value: 'value', label: 'Value' },
+                  { value: 'list', label: 'List' },
+                  { value: 'table', label: 'Table' },
+                ]}
+              />
             </label>
           </div>
           <textarea
@@ -1170,7 +1180,7 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
         position: 'absolute',
         inset: 0,
         pointerEvents: 'none',
-        zIndex: 40,
+        zIndex: 240,
       }}
     >
       {rangeRect ? (
@@ -1226,9 +1236,9 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
             width: `${Math.max(0, Number(activeRect.width || 0))}px`,
             height: `${Math.max(0, Number(activeRect.height || 0))}px`,
             boxSizing: 'border-box',
-            border: '0 solid transparent',
+            border: '2px solid var(--data-accent-strong)',
             borderRadius: '0',
-            boxShadow: 'none',
+            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--panel) 45%, transparent)',
             background: 'transparent',
             pointerEvents: 'none',
           }}
@@ -1394,25 +1404,6 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
   const draftValue = fullscreenUi ? String(fullscreenUi.draft || '') : '';
   const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
   const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
-  const channelDisabled = !!(formulaBarUi && formulaBarUi.channelDisabled);
-  const channelMode = formulaBarUi ? String(formulaBarUi.channelMode || 'incoming') : 'incoming';
-  const currentChannelLabel = formulaBarUi ? String(formulaBarUi.channelLabel || '') : '';
-  const rawChannelOptions =
-    formulaBarUi && Array.isArray(formulaBarUi.channelOptions)
-      ? formulaBarUi.channelOptions
-      : [];
-  const channelOptions = rawChannelOptions.some(
-    (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
-  )
-    ? rawChannelOptions
-    : currentChannelLabel
-      ? rawChannelOptions.concat([{ id: '', label: currentChannelLabel }])
-      : rawChannelOptions;
-  const selectedChannel =
-    channelOptions.find(
-      (option) => String(option && option.label ? option.label : '').trim() === currentChannelLabel,
-    ) || null;
-  const selectedChannelId = selectedChannel ? String(selectedChannel.id || '') : '';
 
   const syncFullscreenDraftFromRaw = () => {
     const app = appRef?.current;
@@ -1469,36 +1460,10 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
     }
   };
 
-  const handleAIResultModeChange = (event) => {
+  const handleAIResultModeSelect = (nextMode) => {
     const app = appRef?.current;
     if (!app || typeof app.applyAIResultMode !== 'function') return;
-    app.applyAIResultMode(String(event.target.value || 'none'));
-    requestAnimationFrame(syncFullscreenDraftFromRaw);
-  };
-
-  const handleChannelChange = (event) => {
-    const app = appRef?.current;
-    if (!app) return;
-    const nextChannelId = String(event.target.value || '');
-    if (!nextChannelId) {
-      if (typeof app.clearChannelBindingSelection === 'function') {
-        app.clearChannelBindingSelection();
-      }
-      requestAnimationFrame(syncFullscreenDraftFromRaw);
-      return;
-    }
-    if (typeof app.applyChannelBindingSelection === 'function') {
-      app.applyChannelBindingSelection(nextChannelId, channelMode || 'incoming');
-    }
-    requestAnimationFrame(syncFullscreenDraftFromRaw);
-  };
-
-  const handleChannelModeChange = (event) => {
-    const app = appRef?.current;
-    if (!app || typeof app.applyChannelBindingSelection !== 'function') return;
-    const nextMode = String(event.target.value || 'incoming');
-    if (!selectedChannel || !selectedChannel.id) return;
-    app.applyChannelBindingSelection(String(selectedChannel.id || ''), nextMode);
+    app.applyAIResultMode(String(nextMode || 'none'));
     requestAnimationFrame(syncFullscreenDraftFromRaw);
   };
 
@@ -1562,48 +1527,18 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
             <div className="fullscreen-inline-controls">
               <label className="fullscreen-inline-field">
                 <span className="fullscreen-inline-label">Prompt type</span>
-                <select
-                  className="fullscreen-inline-select"
+                <OverlayDropdown
+                  className="fullscreen-inline-dropdown"
                   value={aiResultMode}
                   disabled={aiResultModeDisabled}
-                  onChange={handleAIResultModeChange}
-                >
-                  <option value="none">Plain</option>
-                  <option value="value">Value</option>
-                  <option value="list">List</option>
-                  <option value="table">Table</option>
-                </select>
-              </label>
-              <label className="fullscreen-inline-field">
-                <span className="fullscreen-inline-label">Channel</span>
-                <select
-                  className="fullscreen-inline-select"
-                  value={selectedChannelId}
-                  disabled={channelDisabled}
-                  onChange={handleChannelChange}
-                >
-                  <option value="">None</option>
-                  {channelOptions.map((option) => (
-                    <option
-                      key={`${option.id || option.label}`}
-                      value={String(option.id || '')}
-                    >
-                      {String(option.label || '')}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="fullscreen-inline-field">
-                <span className="fullscreen-inline-label">Mode</span>
-                <select
-                  className="fullscreen-inline-select"
-                  value={channelMode}
-                  disabled={channelDisabled || !currentChannelLabel}
-                  onChange={handleChannelModeChange}
-                >
-                  <option value="incoming">Incoming</option>
-                  <option value="send">Send</option>
-                </select>
+                  onChange={handleAIResultModeSelect}
+                  options={[
+                    { value: 'none', label: 'Plain' },
+                    { value: 'value', label: 'Value' },
+                    { value: 'list', label: 'List' },
+                    { value: 'table', label: 'Table' },
+                  ]}
+                />
               </label>
             </div>
             <button type="button" className="fullscreen-md-button" data-cmd="heading" title="Heading" onClick={() => handleMarkdownCommand('heading')}>H</button>

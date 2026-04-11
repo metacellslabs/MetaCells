@@ -1,6 +1,6 @@
-
 import { readLinkedReportInputValue } from './report-input-facade.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
+import { getAIResultMode } from '../../../lib/ai-formula.js';
 
 export function parseReportControlToken(app, token, prefix) {
   var source = String(token == null ? '' : token);
@@ -334,27 +334,24 @@ export function createReportListElement(app, items) {
 }
 
 export function isListShortcutCell(app, sheetId, cellId) {
-  var raw = app.storage.getCellValue(
-    sheetId,
-    String(cellId || '').toUpperCase(),
-  );
-  if (!raw || raw.charAt(0) !== '>') return false;
+  var normalizedCellId = String(cellId || '').toUpperCase();
+  var raw = app.storage.getCellValue(sheetId, normalizedCellId);
+  var meta =
+    app.storage && typeof app.storage.getCellMeta === 'function'
+      ? app.storage.getCellMeta(sheetId, normalizedCellId)
+      : null;
+  if (getAIResultMode(raw, meta) !== 'list') return false;
   return !!app.formulaEngine.parseListShortcutPrompt(raw);
 }
 
 export function isTableShortcutCell(app, sheetId, cellId) {
-  var raw = app.storage.getCellValue(
-    sheetId,
-    String(cellId || '').toUpperCase(),
-  );
-  if (!raw || raw.charAt(0) !== '#') return false;
-  if (
-    app.formulaEngine &&
-    typeof app.formulaEngine.parseChannelFeedPromptSpec === 'function' &&
-    app.formulaEngine.parseChannelFeedPromptSpec(raw)
-  ) {
-    return false;
-  }
+  var normalizedCellId = String(cellId || '').toUpperCase();
+  var raw = app.storage.getCellValue(sheetId, normalizedCellId);
+  var meta =
+    app.storage && typeof app.storage.getCellMeta === 'function'
+      ? app.storage.getCellMeta(sheetId, normalizedCellId)
+      : null;
+  if (getAIResultMode(raw, meta) !== 'table') return false;
   return !!(
     app.formulaEngine &&
     typeof app.formulaEngine.parseTablePromptSpec === 'function' &&

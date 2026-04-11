@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 export const rootDir = process.cwd();
 const fileLineCache = new Map();
@@ -98,7 +99,7 @@ export function describeViolation(file, lineNumber, details = '') {
 
 export function printViolationsAndExit(title, violations, successMessage = 'No guard violations found.') {
   if (!violations.length) {
-    console.log(successMessage);
+    debugLog('guardUtils', successMessage);
     return;
   }
   console.error(`${title}:\n`);

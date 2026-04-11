@@ -10,6 +10,14 @@ function resolveCellInputFromEventTarget(target) {
   return cell.querySelector('.cell-anchor-input');
 }
 
+function isCellOutputLinkTarget(target) {
+  return !!(
+    target &&
+    target.closest &&
+    target.closest('.cell-output a[href]')
+  );
+}
+
 function handleCellShellClick(app, input, e) {
   if (app.selectionDragJustFinished) {
     app.selectionDragJustFinished = false;
@@ -73,6 +81,7 @@ function handleCellShellMouseDown(app, input, e) {
   if (e.button !== 0) return;
   if (e.target.closest && e.target.closest('.fill-handle')) return;
   if (e.target.closest && e.target.closest('.cell-actions')) return;
+  if (app && app.aiSpillDrag) return;
   app.startSelectionDrag(input, e);
 }
 
@@ -106,6 +115,7 @@ export function bindDelegatedCellShellEvents(app) {
   app.table.dataset.delegatedShellBound = 'true';
 
   app.table.addEventListener('click', function (e) {
+    if (isCellOutputLinkTarget(e.target)) return;
     var input = resolveCellInputFromEventTarget(e.target);
     if (
       e.target.closest &&
@@ -128,12 +138,14 @@ export function bindDelegatedCellShellEvents(app) {
   });
 
   app.table.addEventListener('dblclick', function (e) {
+    if (isCellOutputLinkTarget(e.target)) return;
     var input = resolveCellInputFromEventTarget(e.target);
     if (!input) return;
     handleCellShellDoubleClick(app, input, e);
   });
 
   app.table.addEventListener('mousedown', function (e) {
+    if (isCellOutputLinkTarget(e.target)) return;
     if (!(e.target.closest && e.target.closest('.cell-actions'))) {
       closeAllCellActionMenus(app.table);
     }

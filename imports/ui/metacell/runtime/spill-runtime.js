@@ -1,5 +1,5 @@
 export function clearSpillVisualState(app, options) {
-  if (!app || !Array.isArray(app.inputs)) return;
+  if (!app || !app.table) return;
   var opts = options && typeof options === 'object' ? options : {};
   var rowIndexes = Array.isArray(opts.rowIndexes) ? opts.rowIndexes : null;
   var rowMap = null;
@@ -12,18 +12,14 @@ export function clearSpillVisualState(app, options) {
     }
   }
 
-  var iterate =
-    typeof app.forEachInput === 'function'
-      ? app.forEachInput.bind(app)
-      : function (callback) {
-          (app.inputs || []).forEach(callback);
-        };
-  iterate(
-    function (input) {
-      if (!input || !input.parentElement) return;
-      var td = input.parentElement;
-      var row = td.parentElement;
-      if (rowMap && !rowMap[row ? row.rowIndex : 0]) return;
+  var rows = app.table.rows || [];
+  for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+    var row = rows[rowIndex];
+    if (!row || !row.cells) continue;
+    if (rowMap && !rowMap[row.rowIndex]) continue;
+    for (var cellIndex = 0; cellIndex < row.cells.length; cellIndex++) {
+      var td = row.cells[cellIndex];
+      if (!td) continue;
       var output = td.querySelector('.cell-output');
       if (output) {
         output.classList.remove('spill-overflow');
@@ -31,9 +27,8 @@ export function clearSpillVisualState(app, options) {
       }
       td.classList.remove('spill-covered');
       td.classList.remove('spill-source');
-    },
-    { includeDetached: false },
-  );
+    }
+  }
 }
 
 export function applySpillVisualStateFromModel(app, sheetId) {

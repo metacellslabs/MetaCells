@@ -39,6 +39,7 @@ export class AIService {
     this.queuedAutoRequests = {};
     this.urlContentCacheTTLms = 3 * 24 * 60 * 60 * 1000;
     this._pendingPromises = [];
+    this.acceptedOnlyTransport = !!context.acceptedOnlyTransport;
   }
 
   hasPendingRequests() {
@@ -70,6 +71,7 @@ export class AIService {
     var activeSheetId = '';
     var workbookSnapshot = null;
     var inferredTriggeredBy = '';
+    var sourceCellId = String(source.sourceCellId || '').trim().toUpperCase();
     try {
       activeSheetId = String(this.getQueueActiveSheetId() || '');
     } catch (e) {}
@@ -92,21 +94,58 @@ export class AIService {
     } else {
       inferredTriggeredBy = 'auto';
     }
+    var aiProviderOverride = this.getSourceCellAIProviderOverride(sourceCellId);
     return {
       ...source,
       sheetDocumentId: this.sheetDocumentId,
       activeSheetId: activeSheetId,
-      sourceCellId: String(source.sourceCellId || ''),
+      sourceCellId: sourceCellId,
       formulaKind: String(source.formulaKind || ''),
       triggerReason: String(
         source.triggerReason || source.computeReasonAI || source.reason || '',
       ).trim(),
       triggeredBy: inferredTriggeredBy,
+      aiProviderOverride: aiProviderOverride,
       workbookSnapshot:
         workbookSnapshot && typeof workbookSnapshot === 'object'
           ? workbookSnapshot
           : source.workbookSnapshot || null,
     };
+  }
+
+  getSourceCellAIProviderOverride(sourceCellId) {
+    var cellId = String(sourceCellId || '').trim().toUpperCase();
+    var activeSheetId = '';
+    if (!cellId) return null;
+    try {
+      activeSheetId = String(this.getQueueActiveSheetId() || '');
+    } catch (e) {}
+    if (!activeSheetId) return null;
+    if (
+      !this.storageService ||
+      typeof this.storageService.getCellMeta !== 'function'
+    ) {
+      return null;
+    }
+    var meta = this.storageService.getCellMeta(activeSheetId, cellId);
+    var aiMeta =
+      meta && meta.ai && typeof meta.ai === 'object' ? meta.ai : null;
+    if (!aiMeta) return null;
+    var providerId = String(aiMeta.providerId || '').trim();
+    var modelId = String(aiMeta.modelId || '').trim();
+    if (!providerId && !modelId) return null;
+    return {
+      providerId: providerId,
+      modelId: modelId,
+    };
+  }
+
+  buildAttachmentProviderCacheSuffix(override) {
+    var source = override && typeof override === 'object' ? override : {};
+    var providerId = String(source.providerId || '').trim();
+    var modelId = String(source.modelId || '').trim();
+    if (!providerId && !modelId) return '';
+    return '\nprovider=' + providerId + '\nmodel=' + modelId;
   }
 
   getMode() {
@@ -218,7 +257,10 @@ export class AIService {
       opts.systemPrompt == null ? '' : opts.systemPrompt,
     );
     var cacheKey = 'AI_CACHE:' + systemPrompt + '\n---\n' + prompt;
-    var cached = this.loadCache(cacheKey);
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadCache(cacheKey),
+    );
     var mode = this.getMode();
     var requestForced = !!opts.forceRefresh;
     var suppressionBlocked =
@@ -271,7 +313,10 @@ export class AIService {
 
     var cacheKey =
       'AI_LIST_CACHE:' + total + ':' + systemPrompt + '\n---\n' + prompt;
-    var cached = this.loadListCache(cacheKey);
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadListCache(cacheKey),
+    );
     if (cached && cached.length && typeof onResult === 'function') {
       onResult(cached);
     }
@@ -350,7 +395,10 @@ export class AIService {
       systemPrompt +
       '\n---\n' +
       prompt;
-    var cached = this.loadTableCache(cacheKey);
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadTableCache(cacheKey),
+    );
     if (cached && cached.length) {
       if (typeof opts.onResult === 'function') opts.onResult(cached);
       return Promise.resolve(cached);
@@ -481,6 +529,13 @@ export class AIService {
     return value;
   }
 
+  syncPendingWithResolvedCache(cacheKey, value) {
+    if (typeof value === 'undefined') return value;
+    delete this.pending[cacheKey];
+    delete SHARED_AI_PENDING[cacheKey];
+    return value;
+  }
+
   flushQueuedAutoRequests() {
     var queued = this.queuedAutoRequests;
     this.queuedAutoRequests = {};
@@ -564,6 +619,261 @@ export class AIService {
     return text + '\n\n' + markdown;
   }
 
+  buildImageAttachmentCacheKey(prompt, override) {
+    return (
+      'AI_IMAGE_CACHE:\n---\n' +
+      String(prompt == null ? '' : prompt) +
+      this.buildAttachmentProviderCacheSuffix(override)
+    );
+  }
+
+  buildPendingImageAttachmentSource(fileName, statusText) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'image.png').trim() || 'image.png',
+        type: 'image/png',
+        content: '',
+        generated: true,
+        pending: true,
+        statusText: String(statusText || 'Generating image...'),
+      })
+    );
+  }
+
+  buildFailedImageAttachmentSource(fileName, message) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'image.png').trim() || 'image.png',
+        type: 'image/png',
+        content: '',
+        generated: true,
+        pending: false,
+        error: String(message || 'Image generation failed').trim(),
+      })
+    );
+  }
+
+  buildVideoAttachmentCacheKey(prompt, override) {
+    return (
+      'AI_VIDEO_CACHE:\n---\n' +
+      String(prompt == null ? '' : prompt) +
+      this.buildAttachmentProviderCacheSuffix(override)
+    );
+  }
+
+  buildPendingVideoAttachmentSource(fileName, statusText) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'video.mp4').trim() || 'video.mp4',
+        type: 'video/mp4',
+        content: '',
+        generated: true,
+        pending: true,
+        statusText: String(statusText || 'Generating video...'),
+      })
+    );
+  }
+
+  buildFailedVideoAttachmentSource(fileName, message) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'video.mp4').trim() || 'video.mp4',
+        type: 'video/mp4',
+        content: '',
+        generated: true,
+        pending: false,
+        error: String(message || 'Video generation failed').trim(),
+      })
+    );
+  }
+
+  buildAudioAttachmentCacheKey(text, override) {
+    return (
+      'AI_AUDIO_CACHE:\n---\n' +
+      String(text == null ? '' : text) +
+      this.buildAttachmentProviderCacheSuffix(override)
+    );
+  }
+
+  buildPendingAudioAttachmentSource(fileName, statusText) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'audio.mp3').trim() || 'audio.mp3',
+        type: 'audio/mpeg',
+        content: '',
+        generated: true,
+        pending: true,
+        statusText: String(statusText || 'Generating audio...'),
+      })
+    );
+  }
+
+  buildFailedAudioAttachmentSource(fileName, message) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'audio.mp3').trim() || 'audio.mp3',
+        type: 'audio/mpeg',
+        content: '',
+        generated: true,
+        pending: false,
+        error: String(message || 'Audio generation failed').trim(),
+      })
+    );
+  }
+
+  generateImageAttachment(text, options) {
+    var prompt = String(text == null ? '' : text).trim();
+    if (!prompt) return '';
+    var opts = options || {};
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var cacheKey = String(
+      opts.cacheKey ||
+        this.buildImageAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+    );
+    var fileName = String(opts.fileName || 'image.png').trim() || 'image.png';
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadCache(cacheKey),
+    );
+    var mode = this.getMode();
+    var requestForced = !!opts.forceRefresh;
+    var suppressionBlocked =
+      (this.suppressRequests || this.editDraftLocked) && !requestForced;
+    var shouldRequest =
+      (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
+      !suppressionBlocked;
+    var forceRefresh =
+      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var pendingSource = String(
+      opts.pendingAttachmentSource ||
+        this.buildPendingImageAttachmentSource(
+          fileName,
+          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating image...',
+        ),
+    );
+
+    if (typeof cached !== 'undefined' && !forceRefresh) {
+      return cached;
+    }
+
+    if (shouldRequest) {
+      this.requestImageAttachment(
+        prompt,
+        cacheKey,
+        fileName,
+        forceRefresh,
+        queueMeta,
+      );
+    }
+
+    if (typeof cached !== 'undefined') return cached;
+    return pendingSource;
+  }
+
+  generateVideoAttachment(text, options) {
+    var prompt = String(text == null ? '' : text).trim();
+    if (!prompt) return '';
+    var opts = options || {};
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var cacheKey = String(
+      opts.cacheKey ||
+        this.buildVideoAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+    );
+    var fileName = String(opts.fileName || 'video.mp4').trim() || 'video.mp4';
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadCache(cacheKey),
+    );
+    var mode = this.getMode();
+    var requestForced = !!opts.forceRefresh;
+    var suppressionBlocked =
+      (this.suppressRequests || this.editDraftLocked) && !requestForced;
+    var shouldRequest =
+      (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
+      !suppressionBlocked;
+    var forceRefresh =
+      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var pendingSource = String(
+      opts.pendingAttachmentSource ||
+        this.buildPendingVideoAttachmentSource(
+          fileName,
+          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating video...',
+        ),
+    );
+
+    if (typeof cached !== 'undefined' && !forceRefresh) {
+      return cached;
+    }
+
+    if (shouldRequest) {
+      this.requestVideoAttachment(
+        prompt,
+        cacheKey,
+        fileName,
+        forceRefresh,
+        queueMeta,
+      );
+    }
+
+    if (typeof cached !== 'undefined') return cached;
+    return pendingSource;
+  }
+
+  generateAudioAttachment(text, options) {
+    var prompt = String(text == null ? '' : text).trim();
+    if (!prompt) return '';
+    var opts = options || {};
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var cacheKey = String(
+      opts.cacheKey ||
+        this.buildAudioAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+    );
+    var fileName = String(opts.fileName || 'audio.mp3').trim() || 'audio.mp3';
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadCache(cacheKey),
+    );
+    var mode = this.getMode();
+    var requestForced = !!opts.forceRefresh;
+    var suppressionBlocked =
+      (this.suppressRequests || this.editDraftLocked) && !requestForced;
+    var shouldRequest =
+      (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
+      !suppressionBlocked;
+    var forceRefresh =
+      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var pendingSource = String(
+      opts.pendingAttachmentSource ||
+        this.buildPendingAudioAttachmentSource(
+          fileName,
+          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating audio...',
+        ),
+    );
+
+    if (typeof cached !== 'undefined' && !forceRefresh) {
+      return cached;
+    }
+
+    if (shouldRequest) {
+      this.requestAudioAttachment(
+        prompt,
+        cacheKey,
+        fileName,
+        forceRefresh,
+        queueMeta,
+      );
+    }
+
+    if (typeof cached !== 'undefined') return cached;
+    return pendingSource;
+  }
+
   requestAsk(
     prompt,
     cacheKey,
@@ -604,16 +914,30 @@ export class AIService {
       role: 'user',
       content: this.buildUserMessageContent(prompt, userContent),
     });
+    var preparedQueueMeta =
+      queueMeta && typeof queueMeta === 'object'
+        ? {
+            ...queueMeta,
+            preparedCacheKey: cacheKey,
+            preparedCacheKind: 'ask',
+          }
+        : queueMeta;
 
+    var enqueueMethod = this.acceptedOnlyTransport
+      ? this.requestChatAccepted.bind(this)
+      : this.requestChat.bind(this);
     var requestPromise = this.enrichPromptWithFetchedUrls(prompt)
       .then((finalPrompt) => {
         messages[messages.length - 1] = {
           role: 'user',
           content: this.buildUserMessageContent(finalPrompt, userContent),
         };
-        return this.requestChat(messages, queueMeta);
+        return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
+        if (this.acceptedOnlyTransport) {
+          return content;
+        }
         var answer = this.appendAttachmentLinksToAnswer(
           String(content || '').trim() || '(empty response)',
           queueMeta,
@@ -681,16 +1005,30 @@ export class AIService {
       role: 'user',
       content: this.buildUserMessageContent(prompt, userContent),
     });
+    var preparedQueueMeta =
+      queueMeta && typeof queueMeta === 'object'
+        ? {
+            ...queueMeta,
+            preparedCacheKey: cacheKey,
+            preparedCacheKind: 'list',
+          }
+        : queueMeta;
 
+    var enqueueMethod = this.acceptedOnlyTransport
+      ? this.requestChatAccepted.bind(this)
+      : this.requestChat.bind(this);
     var requestPromise = this.enrichPromptWithFetchedUrls(prompt)
       .then((finalPrompt) => {
         messages[messages.length - 1] = {
           role: 'user',
           content: this.buildUserMessageContent(finalPrompt, userContent),
         };
-        return this.requestChat(messages, queueMeta);
+        return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
+        if (this.acceptedOnlyTransport) {
+          return [];
+        }
         var enriched = this.appendAttachmentLinksToAnswer(
           String(content || ''),
           queueMeta,
@@ -704,6 +1042,11 @@ export class AIService {
       })
       .catch((err) => {
         this.cache[cacheKey] = ['#AI_ERROR: ' + err.message];
+        this.storageService.setCacheValue(
+          cacheKey,
+          JSON.stringify(this.cache[cacheKey]),
+        );
+        SHARED_AI_RESULT_CACHE[cacheKey] = this.cache[cacheKey];
         if (typeof onResult === 'function') onResult(this.cache[cacheKey]);
         return done();
       });
@@ -757,16 +1100,30 @@ export class AIService {
       role: 'user',
       content: this.buildUserMessageContent(prompt, userContent),
     });
+    var preparedQueueMeta =
+      queueMeta && typeof queueMeta === 'object'
+        ? {
+            ...queueMeta,
+            preparedCacheKey: cacheKey,
+            preparedCacheKind: 'table',
+          }
+        : queueMeta;
 
+    var enqueueMethod = this.acceptedOnlyTransport
+      ? this.requestChatAccepted.bind(this)
+      : this.requestChat.bind(this);
     var requestPromise = this.enrichPromptWithFetchedUrls(prompt)
       .then((finalPrompt) => {
         messages[messages.length - 1] = {
           role: 'user',
           content: this.buildUserMessageContent(finalPrompt, userContent),
         };
-        return this.requestChat(messages, queueMeta);
+        return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
+        if (this.acceptedOnlyTransport) {
+          return [];
+        }
         var matrix = this.parseTableResponse(String(content || ''), cols, rows);
         this.cache[cacheKey] = matrix;
         this.storageService.setCacheValue(cacheKey, JSON.stringify(matrix));
@@ -781,6 +1138,201 @@ export class AIService {
         SHARED_AI_RESULT_CACHE[cacheKey] = errorMatrix;
         if (typeof onResult === 'function') onResult(errorMatrix);
         return done().then(() => errorMatrix);
+      });
+
+    this.pending[cacheKey] = requestPromise;
+    SHARED_AI_PENDING[cacheKey] = requestPromise;
+    this._trackPromise(requestPromise);
+    return requestPromise;
+  }
+
+  requestImageAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta) {
+    if (this.pending[cacheKey]) {
+      return this.pending[cacheKey];
+    }
+    if (
+      SHARED_AI_PENDING[cacheKey] &&
+      typeof SHARED_AI_PENDING[cacheKey].then === 'function'
+    ) {
+      return SHARED_AI_PENDING[cacheKey];
+    }
+
+    if (!forceRefresh) {
+      var existing = this.loadCache(cacheKey);
+      if (typeof existing !== 'undefined') {
+        return Promise.resolve(existing);
+      }
+    }
+
+    var done = () => {
+      delete this.pending[cacheKey];
+      delete SHARED_AI_PENDING[cacheKey];
+      return Promise.resolve(this.onInvalidate(queueMeta || null));
+    };
+
+    var rpcMethod = this.acceptedOnlyTransport
+      ? 'ai.generateImageAttachmentAccepted'
+      : 'ai.generateImageAttachment';
+    var requestPromise = rpc(rpcMethod, prompt, {
+      cacheKey: cacheKey,
+      fileName: fileName,
+      queueMeta: queueMeta,
+    })
+      .then((attachmentSource) => {
+        if (this.acceptedOnlyTransport) {
+          return '';
+        }
+        var result = String(attachmentSource || '').trim();
+        if (!result) {
+          result = this.buildFailedImageAttachmentSource(
+            fileName,
+            'Image generation returned no file',
+          );
+        }
+        this.cache[cacheKey] = result;
+        this.storageService.setCacheValue(cacheKey, result);
+        SHARED_AI_RESULT_CACHE[cacheKey] = result;
+        return done().then(() => result);
+      })
+      .catch((error) => {
+        var failure = this.buildFailedImageAttachmentSource(
+          fileName,
+          error && error.message ? error.message : String(error),
+        );
+        this.cache[cacheKey] = failure;
+        this.storageService.setCacheValue(cacheKey, failure);
+        SHARED_AI_RESULT_CACHE[cacheKey] = failure;
+        return done().then(() => failure);
+      });
+
+    this.pending[cacheKey] = requestPromise;
+    SHARED_AI_PENDING[cacheKey] = requestPromise;
+    this._trackPromise(requestPromise);
+    return requestPromise;
+  }
+
+  requestVideoAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta) {
+    if (this.pending[cacheKey]) {
+      return this.pending[cacheKey];
+    }
+    if (
+      SHARED_AI_PENDING[cacheKey] &&
+      typeof SHARED_AI_PENDING[cacheKey].then === 'function'
+    ) {
+      return SHARED_AI_PENDING[cacheKey];
+    }
+
+    if (!forceRefresh) {
+      var existing = this.loadCache(cacheKey);
+      if (typeof existing !== 'undefined') {
+        return Promise.resolve(existing);
+      }
+    }
+
+    var done = () => {
+      delete this.pending[cacheKey];
+      delete SHARED_AI_PENDING[cacheKey];
+      return Promise.resolve(this.onInvalidate(queueMeta || null));
+    };
+
+    var rpcMethod = this.acceptedOnlyTransport
+      ? 'ai.generateVideoAttachmentAccepted'
+      : 'ai.generateVideoAttachment';
+    var requestPromise = rpc(rpcMethod, prompt, {
+      cacheKey: cacheKey,
+      fileName: fileName,
+      queueMeta: queueMeta,
+    })
+      .then((attachmentSource) => {
+        if (this.acceptedOnlyTransport) {
+          return '';
+        }
+        var result = String(attachmentSource || '').trim();
+        if (!result) {
+          result = this.buildFailedVideoAttachmentSource(
+            fileName,
+            'Video generation returned no file',
+          );
+        }
+        this.cache[cacheKey] = result;
+        this.storageService.setCacheValue(cacheKey, result);
+        SHARED_AI_RESULT_CACHE[cacheKey] = result;
+        return done().then(() => result);
+      })
+      .catch((error) => {
+        var failure = this.buildFailedVideoAttachmentSource(
+          fileName,
+          error && error.message ? error.message : String(error),
+        );
+        this.cache[cacheKey] = failure;
+        this.storageService.setCacheValue(cacheKey, failure);
+        SHARED_AI_RESULT_CACHE[cacheKey] = failure;
+        return done().then(() => failure);
+      });
+
+    this.pending[cacheKey] = requestPromise;
+    SHARED_AI_PENDING[cacheKey] = requestPromise;
+    this._trackPromise(requestPromise);
+    return requestPromise;
+  }
+
+  requestAudioAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta) {
+    if (this.pending[cacheKey]) {
+      return this.pending[cacheKey];
+    }
+    if (
+      SHARED_AI_PENDING[cacheKey] &&
+      typeof SHARED_AI_PENDING[cacheKey].then === 'function'
+    ) {
+      return SHARED_AI_PENDING[cacheKey];
+    }
+
+    if (!forceRefresh) {
+      var existing = this.loadCache(cacheKey);
+      if (typeof existing !== 'undefined') {
+        return Promise.resolve(existing);
+      }
+    }
+
+    var done = () => {
+      delete this.pending[cacheKey];
+      delete SHARED_AI_PENDING[cacheKey];
+      return Promise.resolve(this.onInvalidate(queueMeta || null));
+    };
+
+    var rpcMethod = this.acceptedOnlyTransport
+      ? 'ai.generateAudioAttachmentAccepted'
+      : 'ai.generateAudioAttachment';
+    var requestPromise = rpc(rpcMethod, prompt, {
+      cacheKey: cacheKey,
+      fileName: fileName,
+      queueMeta: queueMeta,
+    })
+      .then((attachmentSource) => {
+        if (this.acceptedOnlyTransport) {
+          return '';
+        }
+        var result = String(attachmentSource || '').trim();
+        if (!result) {
+          result = this.buildFailedAudioAttachmentSource(
+            fileName,
+            'Audio generation returned no file',
+          );
+        }
+        this.cache[cacheKey] = result;
+        this.storageService.setCacheValue(cacheKey, result);
+        SHARED_AI_RESULT_CACHE[cacheKey] = result;
+        return done().then(() => result);
+      })
+      .catch((error) => {
+        var failure = this.buildFailedAudioAttachmentSource(
+          fileName,
+          error && error.message ? error.message : String(error),
+        );
+        this.cache[cacheKey] = failure;
+        this.storageService.setCacheValue(cacheKey, failure);
+        SHARED_AI_RESULT_CACHE[cacheKey] = failure;
+        return done().then(() => failure);
       });
 
     this.pending[cacheKey] = requestPromise;
@@ -1011,6 +1563,10 @@ export class AIService {
 
   requestChat(messages, queueMeta) {
     return rpc('ai.requestChat', messages, queueMeta || null);
+  }
+
+  requestChatAccepted(messages, queueMeta) {
+    return rpc('ai.requestChatAccepted', messages, queueMeta || null);
   }
 
   getModel() {

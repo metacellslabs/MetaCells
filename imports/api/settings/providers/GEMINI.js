@@ -23,6 +23,20 @@ export default defineAIProvider({
     'Keep the base URL as https://generativelanguage.googleapis.com/v1beta unless you use a proxy.',
     'Use a Gemini model such as gemini-flash-latest.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: false,
+    },
+    videoGeneration: {
+      enabled: true,
+      apiStyle: 'gemini-veo',
+      model: 'veo-3.0-fast-generate-001',
+      mimeType: 'video/mp4',
+      fileExtension: 'mp4',
+      pollIntervalMs: 10000,
+      aspectRatio: '16:9',
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

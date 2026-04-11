@@ -1,7 +1,4 @@
-import {
-  handleCellEditingArrowNavigate,
-  moveAfterCellEditingEnter,
-} from './editor-controller-runtime.js';
+import { moveAfterCellEditingEnter } from './editor-controller-runtime.js';
 
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 
@@ -30,8 +27,29 @@ function getOverlayDraftRaw(app, sourceInput, overlayInput) {
   return buildFormulaBarRawValue(app, String(overlayInput.value || ''), {
     cellId: sourceInput.id,
     baseRawValue:
-      baseRaw != null ? String(baseRaw) : String(sourceInput.value || ''),
+      baseRaw != null
+        ? String(baseRaw)
+        : String(
+            (typeof app.getRawCellValue === 'function'
+              ? app.getRawCellValue(sourceInput.id)
+              : '') || '',
+          ),
   });
+}
+
+function hasFormulaMentionPreview(app, input) {
+  return !!(
+    app &&
+    input &&
+    app.formulaMentionPreview &&
+    String(app.formulaMentionPreview.inputId || '') === String(input.id || '')
+  );
+}
+
+function shouldHandleFormulaMentionArrow(app, input, raw, event) {
+  void raw;
+  void event;
+  return hasFormulaMentionPreview(app, input);
 }
 
 export function bindCellInputEditingEvents(app, input) {
@@ -82,7 +100,12 @@ export function bindCellInputEditingEvents(app, input) {
         e.key === 'ArrowDown' ||
         e.key === 'ArrowLeft' ||
         e.key === 'ArrowRight') &&
-      app.canInsertFormulaMention(getCurrentEditingRaw(app, input))
+      shouldHandleFormulaMentionArrow(
+        app,
+        input,
+        getCurrentEditingRaw(app, input),
+        e,
+      )
     ) {
       e.preventDefault();
       app.handleCellMentionNavigation(input, e.key, {
@@ -90,20 +113,6 @@ export function bindCellInputEditingEvents(app, input) {
         extendRange: !!e.shiftKey,
         origin: 'cell',
       });
-      return;
-    }
-    if (
-      !e.metaKey &&
-      !e.ctrlKey &&
-      !e.altKey &&
-      !e.shiftKey &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
-    ) {
-      e.preventDefault();
-      handleCellEditingArrowNavigate(app, input, e.key, { origin: 'cell' });
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {

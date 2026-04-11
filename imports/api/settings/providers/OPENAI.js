@@ -22,6 +22,15 @@ export default defineAIProvider({
     'Ensure your account has billing or credits enabled for the models you want to use.',
     'Paste the key here and keep the base URL as https://api.openai.com/v1.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: true,
+      apiStyle: 'openai-images',
+      model: 'gpt-image-1',
+      mimeType: 'image/png',
+      fileExtension: 'png',
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

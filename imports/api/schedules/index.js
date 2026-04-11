@@ -203,6 +203,9 @@ function shouldConsiderScheduleText(text) {
 async function detectScheduleFromText(text) {
   const content = String(text || '').trim();
   if (!shouldConsiderScheduleText(content)) return null;
+  // Intentional sync wait: schedule detection needs the final parsed JSON
+  // in this request path and does not persist an intermediate workbook state
+  // that could be completed later over websocket events.
   const response = await enqueueAIChatRequest(
     [
       {
@@ -509,6 +512,7 @@ async function recomputeScheduledCell(scheduleDoc) {
     channelPayloads,
     forceRefreshAI: true,
     manualTriggerAI: true,
+    waitForPendingAI: false,
     changedSignals: [{ kind: 'cell', sheetId, cellId }],
     persistWorkbook: async (nextWorkbook) => {
       const persistedNextWorkbook = stripWorkbookAttachmentInlineData(
@@ -537,7 +541,11 @@ async function runScheduledCellJob(job) {
   const scheduleDoc = await CellSchedules.findOneAsync(scheduleId);
   if (!scheduleDoc || scheduleDoc.enabled === false) return null;
   const jobRunAt =
-    job && job.runAt instanceof Date ? job.runAt : null;
+    job && job.notBeforeAt instanceof Date
+      ? job.notBeforeAt
+      : job && job.runAt instanceof Date
+        ? job.runAt
+        : null;
   const currentNextRunAt =
     scheduleDoc.nextRunAt instanceof Date ? scheduleDoc.nextRunAt : null;
   if (

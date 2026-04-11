@@ -56,6 +56,7 @@ function normalizeWorkbookEvent(event) {
     type: String(source.type || ''),
     sheetDocumentId,
     activeSheetId: String(source.activeSheetId || ''),
+    debugTraceId: String(source.debugTraceId || ''),
     revision: String(source.revision || ''),
     documentRevision: String(source.documentRevision || ''),
     runtimeRevision: String(source.runtimeRevision || ''),

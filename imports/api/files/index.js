@@ -1,14 +1,14 @@
 import { AppError } from '../../../lib/app-error.js';
 import { Match, check } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
-import { randomUUID } from 'node:crypto';
+import crypto from 'node:crypto';
 import { execFile as execFileCallback } from 'node:child_process';
-import { promisify } from 'node:util';
+import util from 'node:util';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import {
+  enqueueDurableJob,
   enqueueDurableJobAndWait,
   isJobsWorkerStarted,
   registerJobHandler,
@@ -20,8 +20,9 @@ import {
   createTextArtifact,
   getArtifactBinary,
 } from '../artifacts/index.js';
+import { debugLog } from '../../lib/debug-log.js';
 
-const execFile = promisify(execFileCallback);
+const execFile = util.promisify(execFileCallback);
 const APP_ROOT =
   process.env.PWD || path.resolve(process.cwd(), '..', '..', '..', '..');
 const FILE_CONVERTER_BIN = path.join(
@@ -44,6 +45,21 @@ const extractOptionsMatch = Match.Maybe({
 });
 let applyQueuedAttachmentResultHook = null;
 let applyQueuedAttachmentFailureHook = null;
+
+function buildAcceptedEnqueueResponse(job) {
+  return {
+    accepted: true,
+    jobId: String(job && job._id ? job._id : ''),
+  };
+}
+
+function logFilesConverter(event, payload) {
+  debugLog('filesConverter', `[files] ${event}`, payload);
+}
+
+function logFilesExtract(event, payload) {
+  debugLog('filesExtract', `[files] ${event}`, payload);
+}
 
 function sanitizeFilename(name) {
   const raw = String(name || 'attachment');
@@ -143,7 +159,7 @@ async function runFileConverter(tempFilePath) {
       return markdown;
     }
   } catch (error) {
-    console.log('[files] converter.output_error', {
+    logFilesConverter('converter.output_error', {
       message: error && error.message ? error.message : String(error),
     });
   }
@@ -162,7 +178,7 @@ async function runFileConverter(tempFilePath) {
       return markdown;
     }
   } catch (error) {
-    console.log('[files] converter.stdout_error', {
+    logFilesConverter('converter.stdout_error', {
       message: error && error.message ? error.message : String(error),
     });
   }
@@ -183,7 +199,7 @@ async function runPdfToTextFallback(tempFilePath) {
     );
     return String(stdout || '').trim();
   } catch (error) {
-    console.log('[files] converter.pdftotext_error', {
+    logFilesConverter('converter.pdftotext_error', {
       message: error && error.message ? error.message : String(error),
     });
     return '';
@@ -213,7 +229,7 @@ export async function extractFileContentWithConverter({
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-file-'));
   const tempFilePath = path.join(
     tempDir,
-    `${randomUUID()}-${sanitizeFilename(fileName)}`,
+    `${crypto.randomUUID()}-${sanitizeFilename(fileName)}`,
   );
 
   try {
@@ -221,7 +237,7 @@ export async function extractFileContentWithConverter({
 
     const converted = await runFileConverter(tempFilePath);
     if (converted) {
-      console.log('[files] converter.content', {
+      logFilesConverter('converter.content', {
         name: normalizedName,
         type: String(mimeType || ''),
         length: converted.length,
@@ -233,7 +249,7 @@ export async function extractFileContentWithConverter({
     if (isPdfFile(normalizedName, mimeType)) {
       const pdfText = await runPdfToTextFallback(tempFilePath);
       if (pdfText) {
-        console.log('[files] converter.pdftotext_content', {
+        logFilesConverter('converter.pdftotext_content', {
           name: normalizedName,
           type: String(mimeType || ''),
           length: pdfText.length,
@@ -246,7 +262,7 @@ export async function extractFileContentWithConverter({
     if (isTextLikeMime(mimeType) || isTextLikeFilename(normalizedName)) {
       const textFallback = decodeUtf8Fallback(decoded);
       if (textFallback) {
-        console.log('[files] converter.fallback_text', {
+        logFilesConverter('converter.fallback_text', {
           name: normalizedName,
           type: String(mimeType || ''),
           length: textFallback.length,
@@ -256,7 +272,7 @@ export async function extractFileContentWithConverter({
       }
     }
 
-    console.log('[files] converter.fallback_placeholder', {
+    logFilesConverter('converter.fallback_placeholder', {
       name: normalizedName,
       type: String(mimeType || ''),
     });
@@ -299,13 +315,14 @@ registerJobHandler('files.extract_content', {
 
 async function extractContentFromBase64(fileName, mimeType, base64Data, options = null) {
   const queueMeta = normalizeQueueMeta(options && options.queueMeta);
-  console.log('[files] extract.request', {
+  logFilesExtract('extract.request', {
     fileName: String(fileName || ''),
     mimeType: String(mimeType || ''),
     base64Length: String(base64Data || '').length,
     queueMeta,
   });
-  const dedupeHash = createHash('sha256')
+  const dedupeHash = crypto
+    .createHash('sha256')
     .update(
       `${String(fileName || '')}\n${String(mimeType || '')}\n${String(base64Data || '')}`,
     )
@@ -322,7 +339,8 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
       }
     : {
         ownerType: 'workbook-attachment',
-        ownerId: createHash('sha256')
+        ownerId: crypto
+          .createHash('sha256')
           .update(
             `${String(fileName || '')}\n${String(mimeType || '')}\n${String(base64Data || '')}`,
           )
@@ -335,7 +353,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
     fileName,
     owner,
   });
-  console.log('[files] extract.binary_artifact', {
+  logFilesExtract('extract.binary_artifact', {
     fileName: String(fileName || ''),
     mimeType: String(mimeType || ''),
     binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
@@ -360,7 +378,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
         },
       );
     } else {
-      console.log('[files] extract.inline_fallback', {
+      logFilesExtract('extract.inline_fallback', {
         fileName: String(fileName || ''),
         mimeType: String(mimeType || ''),
         binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
@@ -371,7 +389,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
         buffer: Buffer.from(base64Data || '', 'base64'),
       });
     }
-    console.log('[files] extract.job_complete', {
+    logFilesExtract('extract.job_complete', {
       fileName: String(fileName || ''),
       mimeType: String(mimeType || ''),
       contentLength: String(content || '').length,
@@ -403,7 +421,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
       try {
         await applyQueuedAttachmentResultHook(queueMeta, result);
       } catch (hookError) {
-        console.log('[files] extract.apply_result.error', {
+        logFilesExtract('extract.apply_result.error', {
           message:
             hookError && hookError.message
               ? hookError.message
@@ -425,7 +443,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
           mimeType: String(mimeType || ''),
         });
       } catch (hookError) {
-        console.log('[files] extract.apply_failure.error', {
+        logFilesExtract('extract.apply_failure.error', {
           message:
             hookError && hookError.message
               ? hookError.message
@@ -438,6 +456,96 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
   }
 }
 
+async function enqueueAttachmentExtractionAccepted(
+  fileName,
+  mimeType,
+  base64Data,
+  options = null,
+) {
+  const queueMeta = normalizeQueueMeta(options && options.queueMeta);
+  const dedupeHash = crypto
+    .createHash('sha256')
+    .update(
+      `${String(fileName || '')}\n${String(mimeType || '')}\n${String(base64Data || '')}`,
+    )
+    .digest('hex');
+
+  const owner = queueMeta
+    ? {
+        ownerType: 'workbook-cell',
+        ownerId: [
+          String(queueMeta.sheetDocumentId || ''),
+          String(queueMeta.activeSheetId || ''),
+          String(queueMeta.sourceCellId || '').toUpperCase(),
+        ].join(':'),
+      }
+    : {
+        ownerType: 'workbook-attachment',
+        ownerId: crypto
+          .createHash('sha256')
+          .update(
+            `${String(fileName || '')}\n${String(mimeType || '')}\n${String(base64Data || '')}`,
+          )
+          .digest('hex'),
+      };
+
+  const binaryArtifact = await createBinaryArtifact({
+    base64Data,
+    mimeType,
+    fileName,
+    owner,
+  });
+  const job = await enqueueDurableJob({
+    type: 'files.extract_content',
+    payload: {
+      binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+      queueMeta,
+    },
+    dedupeKey: `files.extract_content:${dedupeHash}`,
+    stalePolicy: 'cell-latest',
+    maxAttempts: 3,
+    retryDelayMs: 1_000,
+  });
+  return buildAcceptedEnqueueResponse(job);
+}
+
+async function readAttachmentFileFromPath(filePathOrUrl) {
+  logFilesExtract('extract.path_request', {
+    filePathOrUrl: String(filePathOrUrl || ''),
+  });
+  const localPath = resolveLocalFilePath(filePathOrUrl);
+  const stat = await fs.stat(localPath);
+  if (!stat || !stat.isFile()) {
+    throw new AppError('files-invalid-path', 'Local path is not a file');
+  }
+  const binary = await fs.readFile(localPath);
+  const fileName = path.basename(localPath) || 'Attached file';
+  const ext = String(path.extname(fileName) || '').toLowerCase();
+  const mimeType =
+    ext === '.pdf'
+      ? 'application/pdf'
+      : ext === '.png'
+        ? 'image/png'
+        : ext === '.jpg' || ext === '.jpeg'
+          ? 'image/jpeg'
+          : ext === '.gif'
+            ? 'image/gif'
+            : ext === '.webp'
+              ? 'image/webp'
+              : ext === '.txt'
+                ? 'text/plain'
+                : ext === '.md' || ext === '.markdown'
+                  ? 'text/markdown'
+                  : ext === '.csv'
+                    ? 'text/csv'
+                    : 'application/octet-stream';
+  return {
+    fileName,
+    mimeType,
+    base64Data: Buffer.from(binary).toString('base64'),
+  };
+}
+
 registerMethods({
     async 'files.extractContent'(fileName, mimeType, base64Data, options) {
       check(fileName, String);
@@ -447,7 +555,7 @@ registerMethods({
       try {
         return await extractContentFromBase64(fileName, mimeType, base64Data, options);
       } catch (error) {
-        console.log('[files] extract.rpc_error', {
+        logFilesExtract('extract.rpc_error', {
           fileName: String(fileName || ''),
           mimeType: String(mimeType || ''),
           message: error && error.message ? error.message : String(error),
@@ -458,43 +566,12 @@ registerMethods({
     async 'files.extractContentFromPath'(filePathOrUrl, options) {
       check(filePathOrUrl, String);
       check(options, extractOptionsMatch);
-      console.log('[files] extract.path_request', {
-        filePathOrUrl: String(filePathOrUrl || ''),
-      });
-
-      const localPath = resolveLocalFilePath(filePathOrUrl);
-      const stat = await fs.stat(localPath);
-      if (!stat || !stat.isFile()) {
-        throw new AppError('files-invalid-path', 'Local path is not a file');
-      }
-      const binary = await fs.readFile(localPath);
-
-      const fileName = path.basename(localPath) || 'Attached file';
-      const ext = String(path.extname(fileName) || '').toLowerCase();
-      const mimeType =
-        ext === '.pdf'
-          ? 'application/pdf'
-          : ext === '.png'
-            ? 'image/png'
-            : ext === '.jpg' || ext === '.jpeg'
-              ? 'image/jpeg'
-              : ext === '.gif'
-                ? 'image/gif'
-                : ext === '.webp'
-                  ? 'image/webp'
-                  : ext === '.txt'
-                    ? 'text/plain'
-                    : ext === '.md' || ext === '.markdown'
-                      ? 'text/markdown'
-                      : ext === '.csv'
-                        ? 'text/csv'
-                        : 'application/octet-stream';
-
-      const base64Data = Buffer.from(binary).toString('base64');
+      const { fileName, mimeType, base64Data } =
+        await readAttachmentFileFromPath(filePathOrUrl);
       try {
         return await extractContentFromBase64(fileName, mimeType, base64Data, options);
       } catch (error) {
-        console.log('[files] extract.path_error', {
+        logFilesExtract('extract.path_error', {
           filePathOrUrl: String(filePathOrUrl || ''),
           fileName,
           mimeType,
@@ -502,5 +579,37 @@ registerMethods({
         });
         throw error;
       }
+    },
+    async 'files.extractContentAccepted'(fileName, mimeType, base64Data, options) {
+      check(fileName, String);
+      check(mimeType, String);
+      check(base64Data, String);
+      check(options, extractOptionsMatch);
+      if (!isJobsWorkerStarted()) {
+        return extractContentFromBase64(fileName, mimeType, base64Data, options);
+      }
+      return enqueueAttachmentExtractionAccepted(
+        fileName,
+        mimeType,
+        base64Data,
+        options,
+      );
+    },
+    async 'files.extractContentFromPathAccepted'(filePathOrUrl, options) {
+      check(filePathOrUrl, String);
+      check(options, extractOptionsMatch);
+      if (!isJobsWorkerStarted()) {
+        const { fileName, mimeType, base64Data } =
+          await readAttachmentFileFromPath(filePathOrUrl);
+        return extractContentFromBase64(fileName, mimeType, base64Data, options);
+      }
+      const { fileName, mimeType, base64Data } =
+        await readAttachmentFileFromPath(filePathOrUrl);
+      return enqueueAttachmentExtractionAccepted(
+        fileName,
+        mimeType,
+        base64Data,
+        options,
+      );
     },
   });

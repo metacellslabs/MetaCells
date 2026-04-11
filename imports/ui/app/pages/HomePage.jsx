@@ -6,6 +6,7 @@ import {
   buildVirtualFormulaDefinitionMap,
   fetchVirtualFormulasCached,
 } from './ui-data-cache.js';
+import './settings-page.css';
 
 function MarketplaceButtonIcon() {
   return (

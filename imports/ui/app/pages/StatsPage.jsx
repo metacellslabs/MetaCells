@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link } from '../router.jsx';
+import './settings-page.css';
 
 function normalizeJobRecord(job) {
   const source = job && typeof job === 'object' ? job : {};

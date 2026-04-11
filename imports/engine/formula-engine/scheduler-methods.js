@@ -161,7 +161,10 @@ export const schedulerMethods = {
 
   collectCellDependencies(sheetId, cellId) {
     var generatedBy = String(
-      this.storageService.getGeneratedCellSource(sheetId, cellId) || '',
+      this.storageService &&
+        typeof this.storageService.getGeneratedCellSource === 'function'
+        ? this.storageService.getGeneratedCellSource(sheetId, cellId) || ''
+        : '',
     );
     if (generatedBy) return [];
     var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
@@ -188,16 +191,6 @@ export const schedulerMethods = {
     }
 
     if (aiResultMode === 'table') {
-      var channelSpec =
-        typeof this.parseChannelFeedPromptSpec === 'function'
-          ? this.parseChannelFeedPromptSpec(raw)
-          : null;
-      if (channelSpec && channelSpec.prompt) {
-        return this.collectAIPromptDependencies(
-          sheetId,
-          channelSpec.prompt,
-        );
-      }
       var spec =
         typeof this.parseTablePromptSpec === 'function'
           ? this.parseTablePromptSpec(raw)

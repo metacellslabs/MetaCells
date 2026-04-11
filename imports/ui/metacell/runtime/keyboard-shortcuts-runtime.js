@@ -153,14 +153,22 @@ export function handleWorkbookGlobalKeydown(app, e) {
     if (!isReportEditing && key === '7' && !app.isReportActive()) {
       e.preventDefault();
       if (e.shiftKey) {
-        if (typeof app.runManualAIUpdate === 'function') {
-          app.runManualAIUpdate({ forceRefreshAI: true });
+        if (typeof app.copySelectedRangeDebugToClipboard === 'function') {
+          app.copySelectedRangeDebugToClipboard();
         }
         return true;
       }
-      if (typeof app.copySelectedRangeDebugToClipboard === 'function') {
-        app.copySelectedRangeDebugToClipboard();
-      }
+      var trimCellId = getActiveSourceCellId(app);
+      if (!trimCellId) return true;
+      var currentTrimPresentation = app.storage.getCellPresentation(
+        app.activeSheetId,
+        trimCellId,
+      );
+      applyPresentationToSelection(
+        app,
+        { trimDisplayValue: !(currentTrimPresentation && currentTrimPresentation.trimDisplayValue) },
+        'cell-trim-display-value',
+      );
       return true;
     }
     if (!isReportEditing && key === '8' && !app.isReportActive()) {

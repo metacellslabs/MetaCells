@@ -9,6 +9,47 @@ import {
 export function installCellUpdateMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
 
+  SpreadsheetApp.prototype.showLockedCellsNotice =
+    function showLockedCellsNotice(cellIds) {
+      var ids = Array.isArray(cellIds) ? cellIds.filter(Boolean) : [];
+      var label = ids.slice(0, 3).join(', ');
+      var suffix = ids.length > 3 ? ' +' + String(ids.length - 3) : '';
+      window.alert(
+        ids.length
+          ? 'Locked cells cannot be changed: ' + label + suffix
+          : 'Locked cells cannot be changed.',
+      );
+    };
+
+  SpreadsheetApp.prototype.getLockedSourceCellIds =
+    function getLockedSourceCellIds(cellIds, sheetId) {
+      var ids = Array.isArray(cellIds) ? cellIds : [];
+      var targetSheetId =
+        sheetId != null ? String(sheetId || '') : String(this.activeSheetId || '');
+      var locked = [];
+      for (var i = 0; i < ids.length; i++) {
+        var cellId = String(ids[i] || '').toUpperCase();
+        if (!cellId) continue;
+        if (typeof this.isCellLocked === 'function' && this.isCellLocked(cellId, targetSheetId)) {
+          locked.push(cellId);
+        }
+      }
+      return locked;
+    };
+
+  SpreadsheetApp.prototype.ensureEditableSourceCells =
+    function ensureEditableSourceCells(cellIds, options) {
+      var locked = this.getLockedSourceCellIds(
+        cellIds,
+        options && options.sheetId,
+      );
+      if (!locked.length) return true;
+      if (!options || options.alert !== false) {
+        this.showLockedCellsNotice(locked);
+      }
+      return false;
+    };
+
   SpreadsheetApp.prototype.hasPendingPersistence =
     function hasPendingPersistence() {
       if (
@@ -123,12 +164,21 @@ export function installCellUpdateMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.setRawCellValue = function setRawCellValue(cellId, value, meta) {
     var normalizedCellId = String(cellId || '').toUpperCase();
+    if (
+      typeof this.ensureEditableSourceCells === 'function' &&
+      !this.ensureEditableSourceCells([normalizedCellId])
+    ) {
+      return false;
+    }
     var nextRaw = String(value == null ? '' : value);
     var previousRaw = String(
       this.storage.getCellValue(this.activeSheetId, normalizedCellId) || '',
     );
 
-    if (this.isGeneratedAIResultSourceRaw(previousRaw) && previousRaw !== nextRaw) {
+    if (
+      previousRaw !== nextRaw &&
+      typeof this.clearGeneratedResultCellsForSource === 'function'
+    ) {
       this.clearGeneratedResultCellsForSource(
         this.activeSheetId,
         normalizedCellId,
@@ -137,6 +187,7 @@ export function installCellUpdateMethods(SpreadsheetApp) {
     }
 
     this.storage.setCellValue(this.activeSheetId, normalizedCellId, nextRaw, meta);
+    return true;
   };
 
   SpreadsheetApp.prototype.hasRawCellChanged = function hasRawCellChanged(

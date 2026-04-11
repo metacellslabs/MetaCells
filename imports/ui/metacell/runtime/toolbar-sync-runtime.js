@@ -8,6 +8,7 @@ import {
   hasMultiCellSelectionRange,
 } from './selection-range-facade.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
+import { collectAttachmentProviderUi } from './attachment-provider-runtime.js';
 export { getToolbarPickerOpenState } from './toolbar-popover-runtime.js';
 
 var BG_COLOR_RECENT_CACHE_KEY = 'UI_RECENT_BG_COLORS';
@@ -42,8 +43,8 @@ function getToolbarTargetCellId(app) {
   return String((app && app.activeCellId) || '').toUpperCase();
 }
 
-function getAIResultModeForRaw(rawValue) {
-  return getAIResultMode(rawValue, null) || 'none';
+function getAIResultModeForRaw(rawValue, metaValue) {
+  return getAIResultMode(rawValue, metaValue) || 'none';
 }
 
 function getAIResultModeForCell(app, cellId, rawValue) {
@@ -61,11 +62,11 @@ function getAIResultModeForCell(app, cellId, rawValue) {
   ) {
     return metaMode;
   }
-  return getAIResultModeForRaw(rawValue);
+  return getAIResultModeForRaw(rawValue, meta);
 }
 
-function isManualAIFormulaRaw(rawValue) {
-  return isAIFormula(rawValue, null);
+function isManualAIFormulaRaw(rawValue, metaValue) {
+  return isAIFormula(rawValue, metaValue);
 }
 
 function hasPendingManualAIWork(app) {
@@ -87,7 +88,11 @@ function hasPendingManualAIWork(app) {
     var input = inputs[i];
     if (!input || !input.id) continue;
     var raw = app.getRawCellValue(input.id);
-    if (!isManualAIFormulaRaw(raw)) continue;
+    var meta =
+      typeof app.getCellMeta === 'function'
+        ? app.getCellMeta(String(input.id || '').toUpperCase())
+        : null;
+    if (!isManualAIFormulaRaw(raw, meta)) continue;
     var state = String(app.storage.getCellState(visibleSheetId, input.id) || '');
     if (state !== 'resolved' && state !== 'error') return true;
     var displayValue = String(
@@ -529,6 +534,15 @@ export function syncCellPresentationControls(app) {
 export function collectFormulaBarUiState(app) {
   var activeCellId = getToolbarTargetCellId(app);
   var disabled = !activeCellId || !!(app && app.isReportActive && app.isReportActive());
+  var selectionLockState =
+    app && typeof app.getSelectionLockState === 'function'
+      ? app.getSelectionLockState()
+      : {
+          anyLocked: false,
+          allLocked: false,
+          disabled: disabled,
+        };
+  var locked = selectionLockState.anyLocked === true;
   var activeRawValue = getToolbarActiveRawValue(app);
   var currentFormat = disabled
     ? 'text'
@@ -576,9 +590,13 @@ export function collectFormulaBarUiState(app) {
     wrapText: !!(presentation && presentation.wrapText),
     bold: !!(presentation && presentation.bold),
     italic: !!(presentation && presentation.italic),
+    locked: locked,
+    allLocked: selectionLockState.allLocked === true,
+    lockDisabled: selectionLockState.disabled === true,
     aiResultMode: getAIResultModeForCell(app, activeCellId, activeRawValue),
     aiResultModeDisabled:
       disabled ||
+      locked ||
       !(app && typeof app.hasSingleSelectedCell === 'function' && app.hasSingleSelectedCell()) ||
       String(activeRawValue || '').trim().charAt(0) === '=',
     channelLabel:
@@ -605,8 +623,15 @@ export function collectFormulaBarUiState(app) {
       (app && app.currentChannelBindingUi
         ? app.currentChannelBindingUi.disabled === true
         : disabled) ||
+      locked ||
       !(app && app.availableChannels && app.availableChannels.length),
-    canAttachFile: !disabled,
+    attachmentProviderUi: collectAttachmentProviderUi(
+      app,
+      activeCellId,
+      activeRawValue,
+      locked,
+    ),
+    canAttachFile: !disabled && !locked,
     regionRecordingUi: getRegionRecordingUiState(app),
   };
 }

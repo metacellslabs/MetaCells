@@ -42,9 +42,16 @@ import {
 } from './toolbar-picker-runtime.js';
 import {
   adjustDecimalPlaces as adjustDecimalPlacesRuntime,
+  applyLockStateToSelection as applyLockStateToSelectionRuntime,
   adjustFontSize as adjustFontSizeRuntime,
+  getSelectionLockState as getSelectionLockStateRuntime,
   applyBordersPresetToSelection as applyBordersPresetToSelectionRuntime,
 } from './toolbar-actions-runtime.js';
+import {
+  applyAttachmentModelSelection as applyAttachmentModelSelectionRuntime,
+  applyAttachmentProviderSelection as applyAttachmentProviderSelectionRuntime,
+  setAvailableAIProviders as setAvailableAIProvidersRuntime,
+} from './attachment-provider-runtime.js';
 
 export function installToolbarMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setupDisplayModeControls = function () {
@@ -127,6 +134,14 @@ export function installToolbarMethods(SpreadsheetApp) {
     adjustFontSizeRuntime(this, delta);
   };
 
+  SpreadsheetApp.prototype.getSelectionLockState = function () {
+    return getSelectionLockStateRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.toggleSelectionLock = function (locked) {
+    return applyLockStateToSelectionRuntime(this, locked);
+  };
+
   SpreadsheetApp.prototype.setupAIModeControls = function () {
     setupAIModeControlsRuntime(this);
   };
@@ -193,5 +208,17 @@ export function installToolbarMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.navigateToNamedCell = function (name) {
     navigateToNamedCellRuntime(this, name);
+  };
+
+  SpreadsheetApp.prototype.setAvailableAIProviders = function (providers, activeProviderId) {
+    setAvailableAIProvidersRuntime(this, providers, activeProviderId);
+  };
+
+  SpreadsheetApp.prototype.applyAttachmentProviderSelection = function (providerId) {
+    applyAttachmentProviderSelectionRuntime(this, providerId);
+  };
+
+  SpreadsheetApp.prototype.applyAttachmentModelSelection = function (modelId) {
+    applyAttachmentModelSelectionRuntime(this, modelId);
   };
 }

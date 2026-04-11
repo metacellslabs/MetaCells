@@ -30,6 +30,11 @@ const activeChannelSubscriptionStarts = new Map();
 const CHANNEL_POLL_CONCURRENCY = 4;
 let channelPollingWorkerStarted = false;
 
+function unrefTimer(timer) {
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return timer;
+}
+
 function logChannelRuntime(event, payload) {
   logChannelServerMessage('channels', event, payload);
 }
@@ -780,8 +785,8 @@ export function startChannelPollingWorker() {
   if (channelPollingWorkerStarted) return;
   channelPollingWorkerStarted = true;
   logChannelRuntime('worker.started', { intervalMs: CHANNEL_POLL_INTERVAL_MS });
-  setTimeout(() => {
-    setTimeout(() => {
+  const startupTimer = setTimeout(() => {
+    const warmupTimer = setTimeout(() => {
       reconcileChannelSubscriptions().catch((error) => {
         logChannelRuntime('subscribe.startup.failed', {
           message: error && error.message ? error.message : String(error),
@@ -793,7 +798,8 @@ export function startChannelPollingWorker() {
         });
       });
     }, 5000);
-    setInterval(() => {
+    unrefTimer(warmupTimer);
+    const intervalTimer = setInterval(() => {
       reconcileChannelSubscriptions().catch((error) => {
         logChannelRuntime('subscribe.interval.failed', {
           message: error && error.message ? error.message : String(error),
@@ -805,7 +811,9 @@ export function startChannelPollingWorker() {
         });
       });
     }, CHANNEL_POLL_INTERVAL_MS);
+    unrefTimer(intervalTimer);
   });
+  unrefTimer(startupTimer);
 }
 
 export function isChannelPollingWorkerStarted() {
@@ -860,6 +868,8 @@ registerAIQueueSheetRuntimeHooks({
         connectorId: connector.id,
         type: connector.type,
         label: String(channel.label || connector.name).trim(),
+        packageId: String((existingChannel && existingChannel.packageId) || ''),
+        packageTitle: String((existingChannel && existingChannel.packageTitle) || ''),
         enabled: channel.enabled !== false,
         status:
           existingChannel && existingChannel.status

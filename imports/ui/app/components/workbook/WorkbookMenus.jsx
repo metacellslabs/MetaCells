@@ -49,6 +49,8 @@ export function WorkbookContextMenu({ workbookUiState, appRef }) {
   const left = menuUi ? Number(menuUi.left || 0) : 0;
   const top = menuUi ? Number(menuUi.top || 0) : 0;
   const showCellActions = menuUi ? menuUi.showCellActions === true : false;
+  const lockActionLabel = menuUi ? String(menuUi.lockActionLabel || 'Lock cells') : 'Lock cells';
+  const lockActionDisabled = menuUi ? menuUi.lockActionDisabled === true : true;
 
   const items = [
     { action: 'insert-row-before', label: 'Insert row before' },
@@ -60,6 +62,12 @@ export function WorkbookContextMenu({ workbookUiState, appRef }) {
     { sep: true },
     { action: 'recalc', label: 'Re-calc', cellOnly: true },
     { action: 'schedule', label: 'Schedule', cellOnly: true },
+    {
+      action: 'toggle-lock',
+      label: lockActionLabel,
+      cellOnly: true,
+      disabled: lockActionDisabled,
+    },
     { action: 'copy', label: 'Copy' },
     { action: 'paste', label: 'Paste' },
   ];
@@ -91,6 +99,7 @@ export function WorkbookContextMenu({ workbookUiState, appRef }) {
             key={item.action}
             type="button"
             className="sheet-context-item"
+            disabled={item.disabled === true}
             onClick={() => handleAction(item.action)}
           >
             {item.label}

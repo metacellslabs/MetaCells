@@ -1,9 +1,19 @@
-import { createHash } from 'node:crypto';
+import crypto from 'node:crypto';
 import { normalizeVectorSearchText, getCachedTextEmbedding, setCachedTextEmbedding } from '../../engine/vector-search.js';
 import { enqueueDurableJobAndWait, registerJobHandler } from '../jobs/index.js';
+import { debugLog } from '../../lib/debug-log.js';
 
 const inFlightEmbeddingRequests = new Map();
 const SEARCH_EMBED_TIMEOUT_MS = 60_000;
+
+function unrefTimer(timer) {
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return timer;
+}
+
+function logSearchEmbedding(event, payload) {
+  debugLog('searchEmbedding', `[search] ${event}`, payload);
+}
 
 function normalizeEmbeddingInputType(inputType) {
   return String(inputType || 'passage').trim().toLowerCase() === 'query'
@@ -18,7 +28,8 @@ function normalizeEmbeddingInputs(inputs) {
 }
 
 function buildEmbeddingDedupeKey(values, inputType) {
-  const hash = createHash('sha256')
+  const hash = crypto
+    .createHash('sha256')
     .update(
       JSON.stringify({
         inputType,
@@ -63,7 +74,7 @@ async function fetchSearchEmbeddingsViaHttp(inputs, inputType) {
   const normalizedType = normalizeEmbeddingInputType(inputType);
 
   const baseUrl = getSearchServiceBaseUrl();
-  console.log('[search] embed.request', {
+  logSearchEmbedding('embed.request', {
     baseUrl,
     inputType: normalizedType,
     count: values.length,
@@ -73,6 +84,7 @@ async function fetchSearchEmbeddingsViaHttp(inputs, inputType) {
   const timeoutId = setTimeout(() => {
     controller.abort();
   }, SEARCH_EMBED_TIMEOUT_MS);
+  unrefTimer(timeoutId);
   let response;
   try {
     response = await fetch(`${baseUrl}/embed`, {
@@ -108,7 +120,7 @@ async function fetchSearchEmbeddingsViaHttp(inputs, inputType) {
 
   const payload = await response.json();
   const vectors = Array.isArray(payload && payload.vectors) ? payload.vectors : [];
-  console.log('[search] embed.response', {
+  logSearchEmbedding('embed.response', {
     baseUrl,
     count: vectors.length,
     dimensions: Array.isArray(vectors[0]) ? vectors[0].length : 0,
@@ -210,7 +222,7 @@ export async function ensureCachedSearchEmbeddings(
   );
   if (!stillMissing.length) return values;
 
-  console.log('[search] embed.cache_miss', {
+  logSearchEmbedding('embed.cache_miss', {
     inputType: normalizedType,
     missingCount: stillMissing.length,
     sample: stillMissing.slice(0, 3),

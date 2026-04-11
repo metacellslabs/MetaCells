@@ -19,6 +19,11 @@ export default defineAIProvider({
     'Use http://localhost:11434/v1 as the base URL, or replace localhost with a host reachable from Docker if needed.',
     'Leave API key empty because local Ollama does not require one by default.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: false,
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

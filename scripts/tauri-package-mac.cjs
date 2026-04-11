@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 const { cargoTargetDir, ensureCleanCargoTarget, projectRoot } = require('./tauri-target.cjs');
+const { debugLog } = require('../imports/lib/debug-log.cjs');
 const nodeRuntimeEntitlementsPath = path.join(
   projectRoot,
   'src-tauri',
@@ -166,7 +167,7 @@ function resolveCodesignIdentity() {
   }
 
   if (matchingIdentities.length === 1) {
-    console.log('[desktop:dist:tauri:mac] using detected signing identity', {
+    debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] using detected signing identity', {
       identity: matchingIdentities[0],
     });
     return matchingIdentities[0];
@@ -174,7 +175,8 @@ function resolveCodesignIdentity() {
 
   if (!matchingIdentities.length) {
     if (!requestedIdentity && !requestedTeamId) {
-      console.log(
+      debugLog(
+        'desktopDistTauriMac',
         '[desktop:dist:tauri:mac] codesign skipped: no Developer ID Application identity found and APPLE_SIGN_IDENTITY is not set',
       );
       return '';
@@ -246,7 +248,7 @@ async function codesignEmbeddedBinaries(appBundlePath, identity) {
   }
 
   if (embeddedBinaries.length) {
-    console.log('[desktop:dist:tauri:mac] embedded binary codesign complete', {
+    debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] embedded binary codesign complete', {
       count: embeddedBinaries.length,
     });
   }
@@ -269,7 +271,7 @@ async function codesignApp(appBundlePath, identity) {
     appBundlePath,
   ]);
 
-  console.log('[desktop:dist:tauri:mac] codesign complete', { appBundlePath });
+  debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] codesign complete', { appBundlePath });
   return true;
 }
 
@@ -282,14 +284,14 @@ async function codesignDmg(dmgPath, identity) {
     dmgPath,
   ]);
 
-  console.log('[desktop:dist:tauri:mac] dmg codesign complete', { dmgPath });
+  debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] dmg codesign complete', { dmgPath });
   return true;
 }
 
 async function notarizeDmg(dmgPath) {
   const keychainProfile = getOptionalEnv('APPLE_NOTARY_PROFILE');
   if (!keychainProfile) {
-    console.log('[desktop:dist:tauri:mac] notarization skipped: APPLE_NOTARY_PROFILE is not set');
+    debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] notarization skipped: APPLE_NOTARY_PROFILE is not set');
     return false;
   }
 
@@ -303,7 +305,7 @@ async function notarizeDmg(dmgPath) {
   ]);
 
   await run('xcrun', ['stapler', 'staple', dmgPath]);
-  console.log('[desktop:dist:tauri:mac] notarization complete', { dmgPath });
+  debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] notarization complete', { dmgPath });
   return true;
 }
 
@@ -373,7 +375,7 @@ async function main() {
       await notarizeDmg(dmgPath);
     }
 
-    console.log('[desktop:dist:tauri:mac] ready', { appBundlePath, dmgPath });
+    debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] ready', { appBundlePath, dmgPath });
   } finally {
     removeIfExists(stagingDir);
   }

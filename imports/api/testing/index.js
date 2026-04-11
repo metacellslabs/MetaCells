@@ -1,8 +1,12 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promises as fs } from 'node:fs';
-import { check } from '../../../lib/check.js';
+import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
+import {
+  clearAIProfileEvents,
+  summarizeLatestAIProfile,
+} from '../ai/profile-events.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,5 +38,15 @@ registerMethods({
       filePath,
       relativePath: path.join('testing', fileName),
     };
+  },
+
+  async 'testing.clearAIProfiling'(options) {
+    check(options, Match.Maybe(Object));
+    return clearAIProfileEvents(options || {});
+  },
+
+  async 'testing.getAIProfilingSummary'(options) {
+    check(options, Match.Maybe(Object));
+    return summarizeLatestAIProfile(options || {});
   },
 });

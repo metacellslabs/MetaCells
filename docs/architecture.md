@@ -144,6 +144,33 @@ This allows workflows to incorporate:
 
 ---
 
+# Background job execution
+
+The `app/` runtime persists job metadata and results in SQLite, but execution is routed through a backend selector.
+
+The worker does not depend directly on one broker API. It consumes a named delivery contract:
+
+- `ack()`
+- `retry(delayMs)`
+- `fail(reason)`
+- `heartbeat()`
+
+Current backends:
+
+- `sqlite`
+  - local fallback backend
+  - keeps the DB-driven execution path available
+- `inline`
+  - in-process backend used to verify backend portability and contract behavior
+- `jetstream`
+  - NATS JetStream-backed execution plane with broker-owned delivery, ack, retry, and heartbeat semantics
+
+This keeps the job layer aligned to durable work-queue semantics instead of a specific transport library.
+
+As a result, future platform-specific brokers can be added by implementing the same backend contract without changing workbook, AI, file, or schedule job handlers.
+
+---
+
 # AI computation model
 
 MetaCells supports **AI-assisted workflows** where prompts and reasoning tasks are executed inside cells.
@@ -289,6 +316,11 @@ There are two main runtime roles:
   - runs durable background jobs such as AI and file processing
 
 In production, long-running work is handled by workers, not by the browser UI process.
+
+Local role-specific commands:
+
+- `npm run start:web`
+- `npm run start:worker`
 
 ---
 

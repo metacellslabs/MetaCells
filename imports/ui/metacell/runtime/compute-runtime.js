@@ -18,8 +18,10 @@ import {
   applyComputedCellRender,
   clearComputedCellRenderState,
 } from './compute-render-runtime.js';
+import { syncAISpillControls } from './ai-spill-controls-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
+import { debugLog } from '../../../lib/debug-log.js';
 import { isAIFormula } from '../../../lib/ai-formula.js';
 
 function getInputRowIndex(app, input) {
@@ -205,6 +207,7 @@ function renderChangedCellIds(app, cellIds) {
   app.syncAIModeUI();
   app.applyDependencyHighlight();
   app.renderReportLiveValues();
+  syncAISpillControls(app);
 }
 
 export { renderChangedCellIds };
@@ -381,6 +384,7 @@ export function renderCurrentSheetFromStorage(app) {
   app.syncAIModeUI();
   app.renderReportLiveValues(true);
   app.finishCalcProgress(formulaCount);
+  syncAISpillControls(app);
 }
 
 export function computeAll(app) {
@@ -452,6 +456,15 @@ export function computeAll(app) {
       : 0,
   });
   var hintedTargetCellIds = normalizeChangedCellIds(options.targetCellIds);
+  debugLog('aiComputeRpc', '[compute-rpc][client]', {
+    step: 'sheets.computeGrid.rpc.start',
+    strategy: 'computeAll',
+    activeSheetId: String(activeSheetId || ''),
+    forceRefreshAI: !!options.forceRefreshAI,
+    manualTriggerAI: isManualTrigger,
+    targetCellIds: hintedTargetCellIds,
+    ts: Date.now(),
+  });
   rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
@@ -646,6 +659,15 @@ export function refreshVisibleSheetFromServer(app) {
     return requestCache.refreshVisibleSheetRequest.promise;
   }
 
+  debugLog('aiComputeRpc', '[compute-rpc][client]', {
+    step: 'sheets.computeGrid.rpc.start',
+    strategy: 'refreshVisibleSheetFromServer',
+    activeSheetId: String(activeSheetId || ''),
+    forceRefreshAI: !!forceRefreshAI,
+    manualTriggerAI: false,
+    targetCellIds: hintedChangedCellIds,
+    ts: Date.now(),
+  });
   var requestPromise = rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: forceRefreshAI,
     manualTriggerAI: false,
@@ -795,9 +817,7 @@ function needsFormulaRecompute(app, sheetId, input, options) {
   if (
     !raw ||
     (!isAIFormula(raw, meta) &&
-      raw.charAt(0) !== '=' &&
-      raw.charAt(0) !== '>' &&
-      raw.charAt(0) !== '#')
+      raw.charAt(0) !== '=')
   ) {
     return false;
   }

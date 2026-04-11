@@ -1,7 +1,7 @@
 import { AppError } from '../../../lib/app-error.js';
 import { defineModel } from '../../../lib/orm.js';
 import { registerMethods } from '../../../lib/rpc.js';
-import { createHash, randomUUID } from 'node:crypto';
+import crypto from 'node:crypto';
 import {
   cloneCellRecordWithSource,
   listWorkbookCellEntries,
@@ -27,7 +27,8 @@ function normalizeOwner(owner) {
 }
 
 function buildArtifactHash(prefix, payload) {
-  return createHash('sha256')
+  return crypto
+    .createHash('sha256')
     .update(`${prefix}\n${String(payload || '')}`)
     .digest('hex');
 }
@@ -52,7 +53,7 @@ export async function createTextArtifact({
   if (existing) return existing;
 
   const doc = {
-    _id: randomUUID(),
+    _id: crypto.randomUUID(),
     kind: 'text',
     mimeType: String(mimeType || 'text/plain; charset=utf-8'),
     fileName: String(fileName || ''),
@@ -87,7 +88,7 @@ export async function createBinaryArtifact({
   await fs.writeFile(storagePath, buffer);
   const size = Buffer.from(normalizedBase64, 'base64').length;
   const doc = {
-    _id: randomUUID(),
+    _id: crypto.randomUUID(),
     kind: 'binary',
     mimeType: String(mimeType || 'application/octet-stream'),
     fileName: String(fileName || ''),

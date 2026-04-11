@@ -37,6 +37,15 @@ function normalizeCapabilities(source) {
   };
 }
 
+function normalizeFeatureFlags(source) {
+  const features = source && typeof source === 'object' ? source : {};
+  const normalized = {};
+  Object.keys(features).forEach((key) => {
+    normalized[String(key)] = !!features[key];
+  });
+  return normalized;
+}
+
 export function defineChannelHandler(definition) {
   const source = definition && typeof definition === 'object' ? definition : {};
   const id = String(source.id || '').trim();
@@ -51,6 +60,10 @@ export function defineChannelHandler(definition) {
     docs: Array.isArray(source.docs)
       ? source.docs.map((item) => String(item || '').trim()).filter(Boolean)
       : [],
+    providerTemplate: String(source.providerTemplate || '').trim(),
+    providerFeatures: normalizeFeatureFlags(
+      source.providerFeatures || source.features || {},
+    ),
     popularMethods: Array.isArray(source.popularMethods)
       ? source.popularMethods
           .map((item) => String(item || '').trim())
@@ -69,5 +82,11 @@ export function defineChannelHandler(definition) {
         ? source.normalizeEvent
         : noopNormalizeEvent,
     search: typeof source.search === 'function' ? source.search : noopSearch,
+    resolveFormulaInvocation:
+      typeof source.resolveFormulaInvocation === 'function'
+        ? source.resolveFormulaInvocation
+        : null,
+    createMiddleware:
+      typeof source.createMiddleware === 'function' ? source.createMiddleware : null,
   };
 }

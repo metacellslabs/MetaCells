@@ -22,6 +22,11 @@ export default defineAIProvider({
     'Use http://localhost:1234/v1 as the base URL, or replace localhost with a host reachable from Docker if needed.',
     'Leave API key empty unless your LM Studio setup explicitly requires one.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: false,
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

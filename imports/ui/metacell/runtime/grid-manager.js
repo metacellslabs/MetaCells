@@ -197,9 +197,14 @@ export class GridManager {
       value == null ? '' : String(value);
 
     var output = getDirectGridCellChild(input.parentElement, 'cell-output');
+    var lockNode = getDirectGridCellChild(input.parentElement, 'cell-lock-indicator');
     var statusNode = getDirectGridCellChild(input.parentElement, 'cell-status');
     var opts = options || {};
     var normalizedValue = value == null ? '' : String(value);
+    var isProgressDisplayValue =
+      normalizedValue === '...asking' ||
+      normalizedValue === '...asking ai' ||
+      normalizedValue === '...waiting';
     var formulaBadgeMatch = /^__FORMULA_BADGE__:(.+)$/.exec(normalizedValue);
     var aiSkeletonVariant = String(opts.aiSkeletonVariant || 'default');
     var scheduleNode = getDirectGridCellChild(
@@ -207,10 +212,12 @@ export class GridManager {
       'cell-schedule-indicator',
     );
     input.parentElement.classList.toggle('has-ai-skeleton', !!opts.aiSkeleton);
+    input.parentElement.classList.toggle('has-locked-cell', opts.locked === true);
     if (output) {
       output.classList.toggle('formula-value', !!hasFormula);
       output.classList.toggle('error-value', !!opts.error);
       output.classList.toggle('numeric-value', !!opts.alignRight);
+      output.classList.toggle('waiting-value', isProgressDisplayValue);
       output.classList.toggle('ai-skeleton-value', !!opts.aiSkeleton);
       output.classList.toggle(
         'ai-skeleton-list-value',
@@ -244,20 +251,36 @@ export class GridManager {
             '</span>';
         }
       } else {
-        output.innerHTML = formulaBadgeMatch
-          ? "<span class='cell-formula-badge'>FX:" +
+        if (formulaBadgeMatch) {
+          output.innerHTML =
+            "<span class='cell-formula-badge'>FX:" +
             this.escapeHtml(String(formulaBadgeMatch[1] || '').trim()) +
-            '</span>'
-          : opts.literal
+            '</span>';
+        } else if (isProgressDisplayValue) {
+          output.innerHTML =
+            "<span class='cell-waiting-text'>" +
+            (opts.literal
+              ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
+              : this.renderMarkdown(value)) +
+            '</span>' +
+            "<span class='cell-waiting-spinner' aria-hidden='true'>" +
+            "<span class='cell-waiting-dot cell-waiting-dot-a'></span>" +
+            "<span class='cell-waiting-dot cell-waiting-dot-b'></span>" +
+            "<span class='cell-waiting-dot cell-waiting-dot-c'></span>" +
+            "<span class='cell-waiting-dot cell-waiting-dot-d'></span>" +
+            '</span>';
+        } else {
+          output.innerHTML = opts.literal
             ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
             : this.renderMarkdown(value);
+        }
       }
     }
     input.style.fontSize = opts.fontSize ? String(opts.fontSize) + 'px' : '';
     input.style.fontFamily = getFontFamilyCssValue(opts.fontFamily);
     input.parentElement.style.setProperty(
       '--cell-bg',
-      opts.backgroundColor ? String(opts.backgroundColor) : '#fff',
+      opts.backgroundColor ? String(opts.backgroundColor) : 'var(--panel)',
     );
     input.parentElement.classList.toggle('display-numeric', !!opts.alignRight);
     input.parentElement.classList.toggle('display-align-left', opts.align === 'left');
@@ -272,6 +295,16 @@ export class GridManager {
     input.parentElement.classList.toggle('display-border-bottom', borders.bottom === true);
     input.parentElement.classList.toggle('display-border-left', borders.left === true);
     input.parentElement.classList.toggle('has-schedule', !!opts.hasSchedule);
+    if (lockNode) {
+      if (opts.locked === true) {
+        lockNode.innerHTML =
+          "<svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='5' y='11' width='14' height='9' rx='2'></rect><path d='M8 11V8a4 4 0 0 1 8 0v3'></path></svg>";
+        lockNode.setAttribute('title', 'Locked cell');
+      } else {
+        lockNode.innerHTML = '';
+        lockNode.removeAttribute('title');
+      }
+    }
     if (scheduleNode) {
       if (opts.hasSchedule) {
         scheduleNode.innerHTML =
@@ -288,7 +321,10 @@ export class GridManager {
     }
     if (statusNode) {
       var nextState = hasFormula ? String(opts.state || '') : '';
-      var showStatusBadge = !(opts.aiSkeleton && (nextState === 'pending' || nextState === 'stale'));
+      var showStatusBadge = !(
+        isProgressDisplayValue ||
+        (opts.aiSkeleton && (nextState === 'pending' || nextState === 'stale'))
+      );
       var title = '';
       if (showStatusBadge && (nextState === 'pending' || nextState === 'stale')) {
         title = nextState === 'stale' ? 'Waiting for recompute' : 'Computing';

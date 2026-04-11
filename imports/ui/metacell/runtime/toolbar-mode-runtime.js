@@ -1,7 +1,5 @@
 import { AI_MODE } from './constants.js';
-import { getAIResultMode } from '../../../lib/ai-formula.js';
 import {
-  getFormulaBarDisplayValue,
   getFormulaBarRawValue,
 } from './formula-bar-display-runtime.js';
 import {
@@ -28,40 +26,6 @@ function getCurrentSourceRaw(app) {
   var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   if (!activeCellId) return '';
   return getFormulaBarRawValue(app, activeCellId);
-}
-
-function extractAIResultPrompt(app, rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue).trim();
-  var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
-  var meta =
-    app && typeof app.getCellMeta === 'function' && activeCellId
-      ? app.getCellMeta(activeCellId)
-      : null;
-  var mode = getAIResultMode(raw, meta);
-  if (!raw) return '';
-  if (mode === 'value') {
-    return getFormulaBarDisplayValue(app, raw, activeCellId).trim();
-  }
-  if (mode === 'list' || mode === 'table') {
-    return getFormulaBarDisplayValue(app, raw, activeCellId).trim();
-  }
-  if (raw.charAt(0) === '=') return '';
-  return raw;
-}
-
-function buildAIResultRaw(mode, prompt) {
-  var content = String(prompt == null ? '' : prompt).trim();
-  var normalizedMode = normalizeAIResultMode(mode);
-  if (!content) {
-    if (normalizedMode === 'value') return "'";
-    if (normalizedMode === 'list') return '> ';
-    if (normalizedMode === 'table') return '# ';
-    return '';
-  }
-  if (normalizedMode === 'value') return "' " + content;
-  if (normalizedMode === 'list') return '> ' + content;
-  if (normalizedMode === 'table') return '# ' + content;
-  return content;
 }
 
 function updateAIResultModeMeta(app, cellId, mode) {
@@ -183,17 +147,15 @@ export function applyAIResultMode(app, mode) {
   if (!app || typeof app.commitRawCellEdit !== 'function') return;
   var activeCellId = String(getActiveSourceCellId(app) || '').toUpperCase();
   if (!activeCellId) return;
-  var currentRaw = getCurrentSourceRaw(app);
-  if (String(currentRaw || '').trim().charAt(0) === '=') return;
-  var nextRaw = buildAIResultRaw(
-    mode,
-    extractAIResultPrompt(app, currentRaw),
-  );
-  updateAIResultModeMeta(app, activeCellId, mode);
-  if (nextRaw === currentRaw) {
-    if (typeof app.publishUiState === 'function') app.publishUiState();
+  if (
+    typeof app.ensureEditableSourceCells === 'function' &&
+    !app.ensureEditableSourceCells([activeCellId])
+  ) {
     return;
   }
+  var currentRaw = getCurrentSourceRaw(app);
+  if (String(currentRaw || '').trim().charAt(0) === '=') return;
+  updateAIResultModeMeta(app, activeCellId, mode);
   var activeInput = typeof app.getActiveCellInput === 'function' ? app.getActiveCellInput() : null;
   if (
     activeInput &&
@@ -202,25 +164,15 @@ export function applyAIResultMode(app, mode) {
     app.isEditingCell(activeInput) &&
     typeof app.syncCellDraft === 'function'
   ) {
-    app.syncCellDraft(activeInput, nextRaw, {
+    app.syncCellDraft(activeInput, currentRaw, {
       origin: 'toolbar-ai-result-mode',
     });
-    if (
-      app.editorOverlayInput &&
-      typeof app.editorOverlayInput.value !== 'undefined'
-    ) {
-      app.editorOverlayInput.value = getFormulaBarDisplayValue(
-        app,
-        nextRaw,
-        activeCellId,
-      );
-    }
   }
   var trace =
     typeof app.beginCellUpdateTrace === 'function'
-      ? app.beginCellUpdateTrace(activeCellId, nextRaw)
+      ? app.beginCellUpdateTrace(activeCellId, currentRaw)
       : null;
-  app.commitRawCellEdit(activeCellId, nextRaw, trace, {
+  app.commitRawCellEdit(activeCellId, currentRaw, trace, {
     origin: 'toolbar-ai-result-mode',
     meta: {
       ai: {

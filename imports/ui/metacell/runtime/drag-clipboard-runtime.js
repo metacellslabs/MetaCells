@@ -197,9 +197,31 @@ export function applyPastedText(app, text) {
     .replace(/\r/g, '')
     .split('\n');
   if (!rows.length) return;
-  app.captureHistorySnapshot('paste:' + app.activeSheetId);
   var matrix = rows.map((row) => row.split('\t'));
   var changed = {};
+  var blocked = {};
+  var hasCapturedHistory = false;
+
+  var applyIfEditable = function (cellId, rawValue) {
+    var normalizedCellId = String(cellId || '').toUpperCase();
+    if (
+      typeof app.isCellLocked === 'function' &&
+      app.isCellLocked(normalizedCellId)
+    ) {
+      blocked[normalizedCellId] = true;
+      return;
+    }
+    if (!hasCapturedHistory) {
+      app.captureHistorySnapshot('paste:' + app.activeSheetId);
+      hasCapturedHistory = true;
+    }
+    applyActiveSourceCellEdit(app, {
+      cellId: normalizedCellId,
+      rawValue: rawValue,
+      alert: false,
+    });
+    changed[normalizedCellId] = true;
+  };
 
   var selectionRange = getSelectionRangeState(app);
   if (selectionRange && matrix.length === 1 && matrix[0].length === 1) {
@@ -219,11 +241,7 @@ export function applyPastedText(app, text) {
             ? app.getCellInput(cellId)
             : app.inputById[cellId]
         ) {
-          applyActiveSourceCellEdit(app, {
-            cellId: cellId,
-            rawValue: transformPastedValue(matrix[0][0]),
-          });
-          changed[cellId] = true;
+          applyIfEditable(cellId, transformPastedValue(matrix[0][0]));
         }
       }
     }
@@ -242,14 +260,19 @@ export function applyPastedText(app, text) {
           )
         )
           continue;
-        applyActiveSourceCellEdit(app, {
-          cellId: targetCellId,
-          rawValue: transformPastedValue(matrix[rowIndex][colIndex]),
-        });
-        changed[targetCellId] = true;
+        applyIfEditable(
+          targetCellId,
+          transformPastedValue(matrix[rowIndex][colIndex]),
+        );
       }
     }
   }
+
+  var blockedIds = Object.keys(blocked);
+  if (blockedIds.length && typeof app.showLockedCellsNotice === 'function') {
+    app.showLockedCellsNotice(blockedIds);
+  }
+  if (!Object.keys(changed).length) return;
 
   var activeCellId = String(getActiveCellId(app) || '');
   if (activeCellId && changed[activeCellId]) {
@@ -280,10 +303,27 @@ export function clearSelectedCells(app) {
   if (!ids.length) return;
   var sourceIds = resolveSelectionSourceCellIds(app, ids);
   if (!sourceIds.length) return;
+  var unlockedSourceIds = [];
+  var lockedSourceIds = [];
+  for (var i = 0; i < sourceIds.length; i++) {
+    var candidateId = String(sourceIds[i] || '').toUpperCase();
+    if (
+      typeof app.isCellLocked === 'function' &&
+      app.isCellLocked(candidateId)
+    ) {
+      lockedSourceIds.push(candidateId);
+    } else {
+      unlockedSourceIds.push(candidateId);
+    }
+  }
+  if (lockedSourceIds.length && typeof app.showLockedCellsNotice === 'function') {
+    app.showLockedCellsNotice(lockedSourceIds);
+  }
+  if (!unlockedSourceIds.length) return;
   app.captureHistorySnapshot('clear:' + app.activeSheetId);
 
-  for (var i = 0; i < sourceIds.length; i++) {
-    var sourceCellId = String(sourceIds[i] || '').toUpperCase();
+  for (var i = 0; i < unlockedSourceIds.length; i++) {
+    var sourceCellId = String(unlockedSourceIds[i] || '').toUpperCase();
     var previousRaw = String(app.getRawCellValue(sourceCellId) || '');
     if (
       previousRaw &&
@@ -302,11 +342,12 @@ export function clearSelectedCells(app) {
     applyActiveSourceCellEdit(app, {
       cellId: sourceCellId,
       rawValue: '',
+      alert: false,
     });
   }
 
   var activeSourceCellId = resolveSelectionSourceCellId(app, activeCellId);
-  if (activeSourceCellId && sourceIds.indexOf(activeSourceCellId) !== -1) {
+  if (activeSourceCellId && unlockedSourceIds.indexOf(activeSourceCellId) !== -1) {
     app.syncActiveEditorValue('');
   }
 
@@ -316,7 +357,7 @@ export function clearSelectedCells(app) {
     reason: 'clear',
     localMutation: true,
     computeOptions: {
-      targetCellIds: buildSelectiveTargetCellIds(app, sourceIds),
+      targetCellIds: buildSelectiveTargetCellIds(app, unlockedSourceIds),
     },
   });
 }

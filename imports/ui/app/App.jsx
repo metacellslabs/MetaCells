@@ -1,10 +1,15 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { HelpOverlay } from '../help/HelpOverlay.jsx';
 import { buildAppRoutes } from './routes.jsx';
 import { Routes } from './router.jsx';
+import { fetchSettingsCached } from './pages/ui-data-cache.js';
 
 export const App = () => {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+
+  useEffect(() => {
+    fetchSettingsCached().catch(() => {});
+  }, []);
 
   return (
     <>

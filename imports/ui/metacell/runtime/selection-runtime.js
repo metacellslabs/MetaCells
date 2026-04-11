@@ -148,6 +148,9 @@ export function setActiveInput(app, input) {
   if (typeof app.syncChannelBindingControl === 'function') {
     app.syncChannelBindingControl();
   }
+  if (typeof app.syncAISpillMatrixOutline === 'function') {
+    app.syncAISpillMatrixOutline();
+  }
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }
 
@@ -179,6 +182,9 @@ export function clearActiveInput(app) {
   }
   if (typeof app.syncChannelBindingControl === 'function') {
     app.syncChannelBindingControl();
+  }
+  if (typeof app.syncAISpillMatrixOutline === 'function') {
+    app.syncAISpillMatrixOutline();
   }
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }

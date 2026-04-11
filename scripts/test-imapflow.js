@@ -1,4 +1,5 @@
 import { ImapFlow } from 'imapflow';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 const CONFIG = {
   host: 'imap.mail.us-east-1.awsapps.com',
@@ -39,7 +40,7 @@ async function main() {
   });
 
   try {
-    console.log('[imapflow-test] connect.start', {
+    debugLog('imapflowTest', '[imapflow-test] connect.start', {
       host: CONFIG.host,
       port: CONFIG.port,
       secure: CONFIG.secure,
@@ -48,11 +49,11 @@ async function main() {
 
     await client.connect();
 
-    console.log('[imapflow-test] connect.success');
+    debugLog('imapflowTest', '[imapflow-test] connect.success');
 
     const lock = await client.mailboxOpen(CONFIG.mailbox);
 
-    console.log('[imapflow-test] mailbox.open.success', {
+    debugLog('imapflowTest', '[imapflow-test] mailbox.open.success', {
       path: lock.path,
       exists: lock.exists,
       uidNext: lock.uidNext,
@@ -80,7 +81,7 @@ async function main() {
       if (messages.length >= 5) break;
     }
 
-    console.log('[imapflow-test] fetch.success', {
+    debugLog('imapflowTest', '[imapflow-test] fetch.success', {
       mailbox: CONFIG.mailbox,
       count: messages.length,
       messages,
@@ -96,7 +97,7 @@ async function main() {
   } finally {
     try {
       await client.logout();
-      console.log('[imapflow-test] logout.success');
+      debugLog('imapflowTest', '[imapflow-test] logout.success');
     } catch (error) {
       console.error('[imapflow-test] logout.failed', {
         message: formatError(error),

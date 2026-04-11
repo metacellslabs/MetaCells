@@ -8,14 +8,17 @@ import _GITHUB from './GITHUB.js';
 import _GMAIL from './GMAIL.js';
 import _GOOGLEDRIVE from './GOOGLEDRIVE.js';
 import _IMAP from './IMAP.js';
+import _INSTAGRAM from './INSTAGRAM.js';
 import _LINKEDIN from './LINKEDIN.js';
 import _ONEDRIVE from './ONEDRIVE.js';
 import _REDDIT from './REDDIT.js';
+import _REVOLUT_CARDS from './REVOLUT_CARDS.js';
 import _SAS_INSTITUTE from './SAS_INSTITUTE.js';
 import _SHELL from './SHELL.js';
 import _SHAREPOINT from './SHAREPOINT.js';
 import _TELEGRAM from './TELEGRAM.js';
 import _TWITTER from './TWITTER.js';
+import _WISE_CARDS from './WISE_CARDS.js';
 
 const ALL_MODULES = {
   './CLAUDE_CODE.js': { default: _CLAUDE_CODE },
@@ -26,14 +29,17 @@ const ALL_MODULES = {
   './GMAIL.js': { default: _GMAIL },
   './GOOGLEDRIVE.js': { default: _GOOGLEDRIVE },
   './IMAP.js': { default: _IMAP },
+  './INSTAGRAM.js': { default: _INSTAGRAM },
   './LINKEDIN.js': { default: _LINKEDIN },
   './ONEDRIVE.js': { default: _ONEDRIVE },
   './REDDIT.js': { default: _REDDIT },
+  './REVOLUT_CARDS.js': { default: _REVOLUT_CARDS },
   './SAS_INSTITUTE.js': { default: _SAS_INSTITUTE },
   './SHELL.js': { default: _SHELL },
   './SHAREPOINT.js': { default: _SHAREPOINT },
   './TELEGRAM.js': { default: _TELEGRAM },
   './TWITTER.js': { default: _TWITTER },
+  './WISE_CARDS.js': { default: _WISE_CARDS },
 };
 
 function shouldIgnoreConnectorFile(key) {
@@ -126,9 +132,9 @@ export function buildChannelHelpSection() {
     items: [
       'Add and configure channels in `Settings -> Communication Channels`.',
       '`Connect to channel` in the toolbar binds the active cell to a configured channel in `Incoming` or `Send` mode.',
-      '`Incoming` is for prompts that read channel events. Use forms like `\' /label prompt`, `> /label prompt`, or `# /label prompt` depending on the selected `Prompt mode`.',
+      "`Incoming` is for prompts that read channel events. Use the `' /label prompt` form and let the selected `Prompt mode` decide whether results stay in one cell, spill as a list, or spill as a table.",
       '`Send` is for outbound delivery. Some connectors support direct send commands like `/label:send:...` or `/label ...`.',
-      '`# /label prompt`, `#7 /label prompt`, `#30 /label prompt` process one event per row for today, last 7 days, or last 30 days.',
+      "`' /label prompt` processes matching channel events. In list/table prompt modes it can spill one result per event.",
       'If a send command references workbook file cells, connectors with attachment support send the real files, not just the filenames.',
     ].concat(connectorItems),
   };

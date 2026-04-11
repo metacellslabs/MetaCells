@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
+const { debugLog } = require('../imports/lib/debug-log.cjs');
 
 const projectRoot = path.resolve(__dirname, '..');
 const runtimeRoot = path.join(projectRoot, '.desktop-runtime');
@@ -408,7 +409,7 @@ async function main() {
   await stageServerBundle();
   const nodeInfo = stageNodeBinary();
   writeManifest(nodeInfo);
-  console.log('[desktop:prepare] ready', {
+  debugLog('desktopPrepare', '[desktop:prepare] ready', {
     runtimeRoot,
     targetPlatform,
     targetArch,

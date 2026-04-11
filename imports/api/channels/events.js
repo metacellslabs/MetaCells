@@ -1,5 +1,5 @@
 import { defineModel } from '../../../lib/orm.js';
-import { randomUUID } from 'node:crypto';
+import crypto from 'node:crypto';
 
 export const ChannelEvents = defineModel('channel_events');
 
@@ -211,7 +211,7 @@ export async function insertChannelEvent(eventPayload) {
         binaryArtifactId: String((item && item.binaryArtifactId) || ''),
         contentArtifactId: String((item && item.contentArtifactId) || ''),
         previewUrl: String((item && item.previewUrl) || ''),
-        id: String((item && (item.id || item.attachmentId)) || randomUUID()),
+        id: String((item && (item.id || item.attachmentId)) || crypto.randomUUID()),
       }))
     : [];
 

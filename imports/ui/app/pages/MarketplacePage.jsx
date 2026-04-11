@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { Link } from '../router.jsx';
+import './marketplace-page.css';
+import './settings-page.css';
 
 const MARKETPLACE_TYPES = [
   { id: 'all', label: 'All' },
   { id: 'formulas', label: 'Formulas' },
+  { id: 'channels', label: 'Channels' },
   { id: 'workbooks', label: 'Workbooks' },
 ];
 
@@ -194,7 +197,39 @@ function inferMarketplaceCategory(item) {
   }
   return item && item.marketplaceType === 'formulas'
     ? { label: 'Formula', tone: 'default', icon: 'Fx' }
+    : item && item.marketplaceType === 'channels'
+      ? { label: 'Channel', tone: 'integrations', icon: 'Link' }
     : { label: 'Workbook', tone: 'default', icon: 'Grid' };
+}
+
+function buildMarketplaceCapabilityChips(item) {
+  const haystack = [
+    String((item && item.title) || ''),
+    String((item && item.shortDescription) || ''),
+    String((item && item.fullDescription) || ''),
+    ...(Array.isArray(item && item.tags) ? item.tags : []),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const capabilities = [
+    [/kyc/, 'KYC'],
+    [/(virtual|virtual cards?)/, 'Virtual'],
+    [/(physical|plastic)/, 'Physical'],
+    [/(sensitive|pan|cvv)/, 'Sensitive'],
+    [/(order|issuance)/, 'Orders'],
+    [/program/, 'Programs'],
+    [/permission/, 'Permissions'],
+    [/(limit|spending limit)/, 'Limits'],
+    [/reference/, 'References'],
+    [/contact/, 'Contacts'],
+    [/(relayed auth|authorisation|authorization)/, 'Relayed auth'],
+  ];
+
+  return capabilities
+    .filter(([pattern]) => pattern.test(haystack))
+    .map(([, label]) => label)
+    .slice(0, 5);
 }
 
 function formatMetric(value, label) {
@@ -238,7 +273,9 @@ function sortMarketplaceItems(items, sortMode) {
 export function MarketplacePage() {
   const [items, setItems] = useState([]);
   const [installedFormulaNames, setInstalledFormulaNames] = useState([]);
+  const [installedChannelTitles, setInstalledChannelTitles] = useState([]);
   const [installedFormulaResult, setInstalledFormulaResult] = useState(null);
+  const [installedChannelResult, setInstalledChannelResult] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [importingSlug, setImportingSlug] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -286,6 +323,21 @@ export function MarketplacePage() {
       .catch((error) => {
         console.error('Failed to load installed formulas for marketplace', error);
       });
+    rpc('channelPackages.listLocalPackages')
+      .then((records) => {
+        const titles = [];
+        (Array.isArray(records) ? records : []).forEach((record) => {
+          const manifest = record && record.manifest ? record.manifest : {};
+          const blueprint = record && record.blueprint ? record.blueprint : {};
+          const title = String(blueprint.name || manifest.title || '').trim().toUpperCase();
+          if (!title || titles.includes(title)) return;
+          titles.push(title);
+        });
+        setInstalledChannelTitles(titles);
+      })
+      .catch((error) => {
+        console.error('Failed to load installed channel packages for marketplace', error);
+      });
   }, []);
 
   useEffect(() => {
@@ -295,7 +347,8 @@ export function MarketplacePage() {
         ? Promise.all([
             rpc('hub.listMarketplaceWorkbooks', searchQuery),
             rpc('hub.listMarketplaceVirtualFormulas', searchQuery),
-          ]).then(([workbooks, formulas]) =>
+            rpc('hub.listMarketplaceChannels', searchQuery),
+          ]).then(([workbooks, formulas, channels]) =>
             []
               .concat(
                 (Array.isArray(workbooks) ? workbooks : []).map((item) => ({
@@ -308,11 +361,19 @@ export function MarketplacePage() {
                   ...item,
                   marketplaceType: 'formulas',
                 })),
+              )
+              .concat(
+                (Array.isArray(channels) ? channels : []).map((item) => ({
+                  ...item,
+                  marketplaceType: 'channels',
+                })),
               ),
           )
         : rpc(
             selectedType === 'formulas'
               ? 'hub.listMarketplaceVirtualFormulas'
+              : selectedType === 'channels'
+                ? 'hub.listMarketplaceChannels'
               : 'hub.listMarketplaceWorkbooks',
             searchQuery,
           ).then((result) =>
@@ -387,8 +448,13 @@ export function MarketplacePage() {
 
   const installedCount = visibleItems.filter(
     (item) =>
-      item.marketplaceType === 'formulas' &&
-      installedFormulaNames.includes(String((item && item.title) || '').trim().toUpperCase()),
+      (
+        item.marketplaceType === 'formulas' &&
+        installedFormulaNames.includes(String((item && item.title) || '').trim().toUpperCase())
+      ) || (
+        item.marketplaceType === 'channels' &&
+        installedChannelTitles.includes(String((item && item.title) || '').trim().toUpperCase())
+      ),
   ).length;
 
   const handleImport = (item) => {
@@ -401,7 +467,10 @@ export function MarketplacePage() {
     const isInstalledFormula =
       itemType === 'formulas' &&
       installedFormulaNames.includes(String((item && item.title) || '').trim().toUpperCase());
-    if (isInstalledFormula) return;
+    const isInstalledChannel =
+      itemType === 'channels' &&
+      installedChannelTitles.includes(String((item && item.title) || '').trim().toUpperCase());
+    if (isInstalledFormula || isInstalledChannel) return;
 
     setImportingSlug(slug);
     const solution = {
@@ -441,6 +510,8 @@ export function MarketplacePage() {
               allowPendingBindings: bindingRequirements.length > 0,
             });
           })
+        : itemType === 'channels'
+          ? rpc('hub.importMarketplaceChannel', { solution })
         : rpc('hub.importMarketplaceWorkbook', solution);
 
     importRequest
@@ -455,12 +526,41 @@ export function MarketplacePage() {
               ? result.definition.definition.name
               : item.title || item.slug || item.id || 'formula',
           ).trim();
+          const activatedChannels = Array.isArray(
+            result &&
+              result.channelSetup &&
+              result.channelSetup.activatedChannels,
+          )
+            ? result.channelSetup.activatedChannels.length
+            : 0;
           const installedName = installedLabel.toUpperCase();
           setInstalledFormulaNames((current) =>
             current.includes(installedName) ? current : current.concat(installedName),
           );
           setInstalledFormulaResult({
-            name: installedLabel || 'formula',
+            name:
+              `${installedLabel || 'formula'}${
+                activatedChannels ? ` (+${String(activatedChannels)} channel)` : ''
+              }`,
+          });
+          return;
+        }
+        if (itemType === 'channels') {
+          const installedLabel = String(
+            result &&
+              result.package &&
+              result.package.blueprint &&
+              result.package.blueprint.name
+              ? result.package.blueprint.name
+              : item.title || item.slug || item.id || 'channel',
+          ).trim();
+          const installedName = installedLabel.toUpperCase();
+          setInstalledChannelTitles((current) =>
+            current.includes(installedName) ? current : current.concat(installedName),
+          );
+          setInstalledChannelResult({
+            name: installedLabel || 'channel',
+            mode: String((result && result.mode) || '').trim() || 'installed',
           });
           return;
         }
@@ -473,6 +573,8 @@ export function MarketplacePage() {
             error.message ||
             (itemType === 'formulas'
               ? 'Failed to import formula'
+              : itemType === 'channels'
+                ? 'Failed to import channel package'
               : 'Failed to import workbook'),
         );
       });
@@ -634,6 +736,12 @@ export function MarketplacePage() {
                 installedFormulaNames.includes(
                   String((item && item.title) || '').trim().toUpperCase(),
                 );
+              const isInstalledChannel =
+                item.marketplaceType === 'channels' &&
+                installedChannelTitles.includes(
+                  String((item && item.title) || '').trim().toUpperCase(),
+                );
+              const isInstalled = isInstalledFormula || isInstalledChannel;
               const category = inferMarketplaceCategory(item);
               const visibleTags = (Array.isArray(item && item.tags) ? item.tags : [])
                 .filter(
@@ -645,8 +753,8 @@ export function MarketplacePage() {
 
               return (
                 <article
-                  key={item.slug}
-                  className={`marketplace-card marketplace-card-premium tone-${category.tone}${isInstalledFormula ? ' is-installed' : ''}`}
+                  key={item.slug || item.id}
+                  className={`marketplace-card marketplace-card-premium tone-${category.tone}${isInstalled ? ' is-installed' : ''}`}
                 >
                   {item.previewImageUrl ? (
                     <img
@@ -668,7 +776,11 @@ export function MarketplacePage() {
                         {category.label}
                       </span>
                       <span className="marketplace-card-type">
-                        {item.marketplaceType === 'formulas' ? 'Formula' : 'Workbook'}
+                        {item.marketplaceType === 'formulas'
+                          ? 'Formula'
+                          : item.marketplaceType === 'channels'
+                            ? 'Channel'
+                            : 'Workbook'}
                       </span>
                     </div>
                     <h3>{item.title}</h3>
@@ -684,11 +796,20 @@ export function MarketplacePage() {
                     ) : (
                       <div className="marketplace-tags marketplace-tags-empty" />
                     )}
+                    {item.marketplaceType === 'channels' && buildMarketplaceCapabilityChips(item).length ? (
+                      <div className="marketplace-tags">
+                        {buildMarketplaceCapabilityChips(item).map((label) => (
+                          <span key={`${item.slug || item.id}-${label}`} className="marketplace-tag">
+                            {label}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
                     <div className="marketplace-card-stats">
                       <span>{formatMetric(item.downloadsCount, 'installs')}</span>
                       <span>{formatMetric(item.starsCount, 'stars')}</span>
                       <span>{item.authorName || 'MetaCells'}</span>
-                      {isInstalledFormula ? (
+                      {isInstalled ? (
                         <span className="marketplace-card-installed">Installed</span>
                       ) : null}
                     </div>
@@ -696,16 +817,18 @@ export function MarketplacePage() {
                   <div className="marketplace-card-actions">
                     <button
                       type="button"
-                      className={`home-create-button marketplace-install-button${isInstalledFormula ? ' is-installed' : ''}`}
+                      className={`home-create-button marketplace-install-button${isInstalled ? ' is-installed' : ''}`}
                       onClick={() => handleImport(item)}
-                      disabled={importingSlug === item.slug || isInstalledFormula}
+                      disabled={importingSlug === item.slug || isInstalled}
                     >
-                      {isInstalledFormula
+                      {isInstalled
                         ? 'Installed'
                         : importingSlug === item.slug
                           ? 'Importing...'
                           : item.marketplaceType === 'formulas'
                             ? 'Install in app'
+                            : item.marketplaceType === 'channels'
+                              ? 'Install channel'
                             : 'Import to app'}
                     </button>
                     <Link className="home-secondary-link marketplace-preview-link" to="/settings">
@@ -756,6 +879,56 @@ export function MarketplacePage() {
                 type="button"
                 className="app-dialog-button"
                 onClick={() => setInstalledFormulaResult(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {installedChannelResult ? (
+        <div
+          className="app-dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setInstalledChannelResult(null);
+            }
+          }}
+        >
+          <div
+            className="app-dialog-modal workbook-publish-result-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="marketplace-installed-channel-title"
+          >
+            <div className="app-dialog-header">
+              <div className="workbook-publish-result-badge">Installed</div>
+              <h2
+                id="marketplace-installed-channel-title"
+                className="app-dialog-title"
+              >
+                Channel package installed
+              </h2>
+              <p className="app-dialog-description">
+                The channel package is now stored locally and will appear as installed in the marketplace and in Settings.
+              </p>
+            </div>
+            <div className="app-dialog-body workbook-publish-result-body">
+              <div className="marketplace-installed-formula-chip">
+                @{String(installedChannelResult.name || '').trim() || 'channel'}
+              </div>
+              <div className="marketplace-tags" style={{ marginTop: 12 }}>
+                <span className="marketplace-tag">
+                  {installedChannelResult.mode || 'installed'}
+                </span>
+              </div>
+            </div>
+            <div className="app-dialog-actions">
+              <button
+                type="button"
+                className="app-dialog-button"
+                onClick={() => setInstalledChannelResult(null)}
               >
                 Close
               </button>

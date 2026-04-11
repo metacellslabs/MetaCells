@@ -85,6 +85,11 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
     this.notifyLocalMutation();
   }
 
+  setCellMeta(sheetId, cellId, metaPatch) {
+    super.setCellMeta(sheetId, cellId, metaPatch);
+    this.notifyLocalMutation();
+  }
+
   setCellFormat(sheetId, cellId, format) {
     super.setCellFormat(sheetId, cellId, format);
     this.notifyLocalMutation();

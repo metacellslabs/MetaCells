@@ -20,6 +20,11 @@ export default defineAIProvider({
     'Enter the default model name exposed by your internal platform.',
     'Paste the bearer token or service token if your gateway requires one.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: false,
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

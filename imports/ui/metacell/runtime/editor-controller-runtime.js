@@ -1,38 +1,25 @@
 import { hasSelectionRange } from './selection-range-facade.js';
-import { getAIResultMode } from '../../../lib/ai-formula.js';
 import { getDirectGridCellChild } from './grid-cell-runtime.js';
 import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
 
-function getAIResultModeToken(rawValue) {
-  return getAIResultMode(rawValue, null);
-}
-
 function syncDraftCellPrefixStrip(app, input, rawValue) {
+  void rawValue;
   if (!input || !input.parentElement) return;
   var cell = input.parentElement;
   var prefixStrip = getDirectGridCellChild(cell, 'cell-prefix-strip');
-  if (!prefixStrip) {
-    prefixStrip = document.createElement('div');
-    prefixStrip.className = 'cell-prefix-strip';
-    prefixStrip.setAttribute('aria-hidden', 'true');
-    cell.insertBefore(prefixStrip, cell.firstChild || null);
+  if (prefixStrip && prefixStrip.parentNode === cell) {
+    prefixStrip.parentNode.removeChild(prefixStrip);
   }
-  var aiResultMode = getAIResultModeToken(rawValue);
   var channelBinding =
     app && typeof app.getCellChannelBinding === 'function'
       ? app.getCellChannelBinding(String(input.id || '').toUpperCase())
       : null;
-  prefixStrip.innerHTML = '';
-  prefixStrip.hidden = true;
   cell.classList.remove('has-cell-prefix');
-  cell.classList.toggle('has-ai-result-mode', !!aiResultMode);
-  cell.classList.toggle(
-    'has-channel-binding',
-    !!(channelBinding && channelBinding.label),
-  );
+  cell.classList.remove('has-ai-result-mode');
+  cell.classList.toggle('has-channel-binding', !!(channelBinding && channelBinding.label));
   cell.style.removeProperty('--cell-prefix-inline-size');
 }
 

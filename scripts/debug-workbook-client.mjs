@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 function parseArgs(argv) {
   const args = {
@@ -88,7 +89,8 @@ function buildTargetUrl(args) {
 }
 
 function printUsage() {
-  console.log(
+  debugLog(
+    'debugWorkbookClient',
     [
       'Usage:',
       '  node scripts/debug-workbook-client.mjs --sheet <sheetId> [--tab <tabId>] [--cells E8,E11]',
@@ -443,7 +445,7 @@ async function main() {
       console.error(`Saved debug snapshot to ${outputPath}`);
     }
 
-    console.log(JSON.stringify(result, null, 2));
+    debugLog('debugWorkbookClient', JSON.stringify(result, null, 2));
   } finally {
     await browser.close();
   }

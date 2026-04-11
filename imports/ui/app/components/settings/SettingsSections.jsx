@@ -1,5 +1,61 @@
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from '../../router.jsx';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
+
+const INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
+  'instagramAppId',
+  'instagramAppSecret',
+  'publicBaseUrl',
+]);
+
+function buildCapabilityChips(features) {
+  const source = features && typeof features === 'object' ? features : {};
+  const preferred = [
+    ['supportsKyc', 'KYC'],
+    ['supportsVirtualCards', 'Virtual'],
+    ['supportsPhysicalCards', 'Physical'],
+    ['supportsSensitiveReveal', 'Sensitive'],
+    ['supportsCardOrders', 'Orders'],
+    ['supportsPrograms', 'Programs'],
+    ['supportsPermissions', 'Permissions'],
+    ['supportsLimits', 'Limits'],
+    ['supportsReferences', 'References'],
+    ['supportsContacts', 'Contacts'],
+    ['supportsRelayedAuthorisation', 'Relayed auth'],
+    ['supportsOAuth', 'OAuth'],
+    ['supportsPublishing', 'Publish'],
+    ['supportsTextPosts', 'Text'],
+    ['supportsImagePosts', 'Images'],
+    ['supportsVideoPosts', 'Video'],
+    ['supportsShortVideo', 'Short video'],
+    ['supportsComments', 'Comments'],
+    ['supportsCommentReplies', 'Replies'],
+    ['supportsInsights', 'Insights'],
+    ['supportsPolling', 'Polling'],
+    ['supportsWebhooks', 'Webhooks'],
+    ['supportsMultiAccount', 'Multi-account'],
+  ];
+  return preferred
+    .filter(([key]) => !!source[key])
+    .map(([, label]) => label)
+    .slice(0, 6);
+}
+
+function normalizeSettingsSearchText(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function draftSettingsToText(settings) {
+  if (!settings || typeof settings !== 'object') return '';
+  return Object.values(settings)
+    .map((value) => {
+      if (value == null) return '';
+      if (typeof value === 'object') return '';
+      return String(value);
+    })
+    .filter(Boolean)
+    .join(' ');
+}
 
 export function SettingsTabs({ tabs, activeTab, onSelect }) {
   return (
@@ -316,7 +372,93 @@ export function SettingsChannelsSection(props) {
     handleTestChannel,
     testingChannelId,
     channelActivity,
+    connectingInstagramChannelId,
+    handleConnectInstagram,
   } = props;
+
+  const [channelSearchQuery, setChannelSearchQuery] = useState('');
+  const [selectedChannelEntryKey, setSelectedChannelEntryKey] = useState('');
+
+  const channelBrowserEntries = useMemo(() => {
+    const installedEntries = (Array.isArray(communicationChannels) ? communicationChannels : []).map(
+      (channel) => {
+        const connector = registeredChannelConnectors.find(
+          (item) => item.id === channel.connectorId,
+        );
+        const draft = channelDrafts[channel.id] || {};
+        const label = String(draft.label || channel.label || connector?.name || channel.connectorId || '')
+          .trim();
+        const connectorName = String(connector?.name || channel.connectorId || '').trim();
+        return {
+          key: `channel:${channel.id}`,
+          kind: 'installed',
+          installed: true,
+          channel,
+          connector,
+          label,
+          connectorName,
+          status: String(draft.status || channel.status || 'pending').trim(),
+          searchText: normalizeSettingsSearchText(
+            [label, connectorName, channel.connectorId, draftSettingsToText(draft.settings)].join(' '),
+          ),
+        };
+      },
+    );
+    const installedConnectorIds = new Set(
+      installedEntries.map((entry) => String(entry.connector?.id || entry.channel?.connectorId || '')),
+    );
+    const availableEntries = registeredChannelConnectors
+      .filter((connector) => !installedConnectorIds.has(String(connector.id || '')))
+      .map((connector) => ({
+        key: `connector:${connector.id}`,
+        kind: 'available',
+        installed: false,
+        channel: null,
+        connector,
+        label: String(connector.name || connector.id || '').trim(),
+        connectorName: String(connector.name || connector.id || '').trim(),
+        status: 'available',
+        searchText: normalizeSettingsSearchText(
+          [
+            connector.name,
+            connector.id,
+            connector.description,
+            ...(Array.isArray(connector.mentioningFormulas) ? connector.mentioningFormulas : []),
+          ].join(' '),
+        ),
+      }));
+    return installedEntries.concat(availableEntries);
+  }, [channelDrafts, communicationChannels, registeredChannelConnectors]);
+
+  const filteredChannelEntries = useMemo(() => {
+    const query = normalizeSettingsSearchText(channelSearchQuery);
+    if (!query) return channelBrowserEntries;
+    return channelBrowserEntries.filter((entry) => entry.searchText.includes(query));
+  }, [channelBrowserEntries, channelSearchQuery]);
+
+  useEffect(() => {
+    if (!filteredChannelEntries.length) {
+      setSelectedChannelEntryKey('');
+      return;
+    }
+    const hasSelected = filteredChannelEntries.some((entry) => entry.key === selectedChannelEntryKey);
+    if (hasSelected) return;
+    setSelectedChannelEntryKey(filteredChannelEntries[0].key);
+  }, [filteredChannelEntries, selectedChannelEntryKey]);
+
+  const selectedEntry =
+    filteredChannelEntries.find((entry) => entry.key === selectedChannelEntryKey) ||
+    filteredChannelEntries[0] ||
+    null;
+
+  const selectedChannel = selectedEntry && selectedEntry.kind === 'installed'
+    ? selectedEntry.channel
+    : null;
+  const selectedConnector = selectedEntry
+    ? selectedEntry.connector
+    : null;
+  const selectedDraft = selectedChannel ? channelDrafts[selectedChannel.id] || {} : {};
+  const selectedDraftSettings = selectedDraft.settings || {};
 
   return (
     <>
@@ -337,26 +479,6 @@ export function SettingsChannelsSection(props) {
         >
           {pollingNow ? 'Polling...' : 'Poll now'}
         </button>
-        {registeredChannelConnectors.map((connector) => (
-          <button
-            key={connector.id}
-            type="button"
-            onClick={() => handleAddChannel(connector.id)}
-            disabled={addingChannel === connector.id}
-          >
-            <span className="settings-inline-service-label">
-              <ServiceBadge
-                kind="channel"
-                id={connector.id}
-                name={connector.name}
-                size="sm"
-              />
-              <span>
-                {addingChannel === connector.id ? 'Adding...' : connector.name}
-              </span>
-            </span>
-          </button>
-        ))}
       </div>
 
       {channelActivity && channelActivity.length ? (
@@ -374,195 +496,396 @@ export function SettingsChannelsSection(props) {
         </div>
       ) : null}
 
-      {!communicationChannels.length ? (
-        <p className="home-empty-note">No communication channels added yet.</p>
-      ) : (
-        <div className="settings-channel-list">
-          {communicationChannels.map((channel) => {
-            const connector = registeredChannelConnectors.find(
-              (item) => item.id === channel.connectorId,
-            );
-            const draft = channelDrafts[channel.id] || {};
-            const draftSettings = draft.settings || {};
-
-            return (
-              <div key={channel.id} className="settings-provider-card">
-                <div className="settings-provider-head">
-                  <div className="settings-provider-title">
-                    <ServiceBadge
-                      kind="channel"
-                      id={connector?.id || channel.connectorId}
-                      name={connector?.name || channel.connectorId}
-                    />
-                    <div className="settings-provider-title-copy">
-                      <strong>{draft.label || channel.label}</strong>
-                      {connector ? (
-                        <span className="settings-provider-subtitle">
-                          {connector.name}
-                        </span>
+      <div className="settings-channel-browser">
+        <aside className="settings-channel-sidebar">
+          <div className="settings-channel-sidebar-head">
+            <div>
+              <div className="settings-live-feed-head">Channels</div>
+              <p className="settings-provider-note">
+                Installed channels stay pinned on top.
+              </p>
+            </div>
+            <span className="settings-channel-count">
+              {Array.isArray(communicationChannels) ? communicationChannels.length : 0}
+            </span>
+          </div>
+          <div className="settings-field">
+            <input
+              className="settings-input"
+              type="search"
+              value={channelSearchQuery}
+              onChange={(event) => setChannelSearchQuery(event.target.value)}
+              placeholder="Search channels"
+            />
+          </div>
+          <div className="settings-channel-browser-list">
+            {filteredChannelEntries.length ? (
+              filteredChannelEntries.map((entry) => {
+                const chips = buildCapabilityChips(entry.connector?.providerFeatures || {});
+                const isSelected = selectedEntry && selectedEntry.key === entry.key;
+                return (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    className={`settings-channel-browser-item${isSelected ? ' active' : ''}`}
+                    onClick={() => setSelectedChannelEntryKey(entry.key)}
+                  >
+                    <div className="settings-channel-browser-item-head">
+                      <ServiceBadge
+                        kind="channel"
+                        id={entry.connector?.id || entry.channel?.connectorId}
+                        name={entry.connector?.name || entry.channel?.connectorId}
+                        size="sm"
+                      />
+                      {entry.installed ? (
+                        <span className="settings-channel-browser-badge">Installed</span>
                       ) : null}
                     </div>
-                  </div>
-                  <span
-                    className={`settings-status settings-status-${String(
-                      draft.status || channel.status || 'pending',
-                    ).toLowerCase()}`}
-                  >
-                    {draft.status || channel.status}
-                  </span>
-                </div>
-                <div className="settings-checkbox-row">
-                  <label
-                    className="settings-checkbox-label"
-                    htmlFor={`channel-${channel.id}-enabled`}
-                  >
-                    <input
-                      id={`channel-${channel.id}-enabled`}
-                      type="checkbox"
-                      checked={draft.enabled !== false}
-                      onChange={(event) =>
-                        handleChannelDraftChange(
-                          channel.id,
-                          'enabled',
-                          event.target.checked,
-                        )
-                      }
-                    />
-                    <span>Enabled</span>
-                  </label>
-                </div>
-                <div className="settings-field">
-                  <label
-                    className="settings-label"
-                    htmlFor={`channel-${channel.id}-label`}
-                  >
-                    Channel label
-                  </label>
-                  <input
-                    id={`channel-${channel.id}-label`}
-                    className="settings-input"
-                    type="text"
-                    value={String(draft.label || channel.label || '')}
-                    onChange={(event) =>
-                      handleChannelDraftChange(channel.id, 'label', event.target.value)
-                    }
-                    placeholder="Channel label"
-                  />
-                </div>
-                {(connector?.settingsFields || []).map((field) =>
-                  field.key === 'label' ? null : (
-                    <div key={field.key} className="settings-field">
-                      <label
-                        className="settings-label"
-                        htmlFor={`channel-${channel.id}-${field.key}`}
-                      >
-                        {field.label}
-                      </label>
-                      {field.type === 'checkbox' ? (
-                        <input
-                          id={`channel-${channel.id}-${field.key}`}
-                          type="checkbox"
-                          checked={Boolean(draftSettings[field.key])}
-                          onChange={(event) =>
-                            handleChannelDraftChange(
-                              channel.id,
-                              'settings',
-                              event.target.checked,
-                              field.key,
-                            )
-                          }
-                        />
-                      ) : (
-                        <input
-                          id={`channel-${channel.id}-${field.key}`}
-                          className="settings-input"
-                          type={field.type === 'password' ? 'password' : 'text'}
-                          value={String(draftSettings[field.key] ?? '')}
-                          onChange={(event) =>
-                            handleChannelDraftChange(
-                              channel.id,
-                              'settings',
-                              event.target.value,
-                              field.key,
-                            )
-                          }
-                          placeholder={field.placeholder || ''}
-                        />
-                      )}
+                    <div className="settings-channel-browser-item-copy">
+                      <strong>{entry.label || entry.connectorName}</strong>
+                      {entry.connectorName &&
+                      normalizeSettingsSearchText(entry.connectorName) !==
+                        normalizeSettingsSearchText(entry.label) ? (
+                        <span className="settings-provider-subtitle">{entry.connectorName}</span>
+                      ) : null}
+                      {chips.length ? (
+                        <span className="settings-channel-browser-meta">{chips.join(' · ')}</span>
+                      ) : null}
                     </div>
-                  ),
-                )}
-                {connector ? (
-                  <p className="settings-provider-note">
-                    Mentioning: {connector.mentioningFormulas.join(' | ')}
-                  </p>
-                ) : null}
-                <div className="settings-kv-list settings-kv-list-compact">
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Last seen UID</span>
-                    <strong>{draft.lastSeenUid || 0}</strong>
-                  </div>
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Last event at</span>
-                    <strong>
-                      {draft.lastEventAt
-                        ? new Date(draft.lastEventAt).toLocaleString()
-                        : 'Never'}
-                    </strong>
-                  </div>
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Last polled at</span>
-                    <strong>
-                      {draft.lastPolledAt
-                        ? new Date(draft.lastPolledAt).toLocaleString()
-                        : 'Never'}
-                    </strong>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="settings-provider-card settings-provider-config-empty">
+                <p>No channels match your search.</p>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        <div className="settings-channel-detail">
+          {!selectedEntry ? (
+            <div className="settings-provider-card settings-provider-config-empty">
+              <p>Select a channel on the left to configure it.</p>
+            </div>
+          ) : selectedEntry.kind === 'available' ? (
+            <div className="settings-provider-card">
+              <div className="settings-provider-head">
+                <div className="settings-provider-title">
+                  <ServiceBadge
+                    kind="channel"
+                    id={selectedConnector?.id}
+                    name={selectedConnector?.name}
+                  />
+                  <div className="settings-provider-title-copy">
+                    <strong>{selectedConnector?.name || selectedConnector?.id}</strong>
+                    <span className="settings-provider-subtitle">
+                      {selectedConnector?.description || 'Available channel connector'}
+                    </span>
                   </div>
                 </div>
-                {draft.lastEventPreview ? (
-                  <div className="settings-channel-event">
-                    <div className="settings-channel-event-head">Latest event</div>
-                    {draft.lastEventId ? (
+                <span className="settings-status settings-status-pending">Available</span>
+              </div>
+              <div className="settings-provider-chips">
+                {buildCapabilityChips(selectedConnector?.providerFeatures || {}).map((chip) => (
+                  <span key={chip} className="settings-provider-chip">
+                    {chip}
+                  </span>
+                ))}
+              </div>
+              {selectedConnector?.help?.length ? (
+                <div className="settings-help-panel">
+                  {selectedConnector.help.map((item) => (
+                    <p key={item}>{item}</p>
+                  ))}
+                </div>
+              ) : null}
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  onClick={() => handleAddChannel(selectedConnector.id)}
+                  disabled={addingChannel === selectedConnector.id}
+                >
+                  {addingChannel === selectedConnector.id ? 'Adding...' : `Add ${selectedConnector.name}`}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="settings-provider-card">
+              <div className="settings-provider-head">
+                <div className="settings-provider-title">
+                  <ServiceBadge
+                    kind="channel"
+                    id={selectedConnector?.id || selectedChannel.connectorId}
+                    name={selectedConnector?.name || selectedChannel.connectorId}
+                  />
+                  <div className="settings-provider-title-copy">
+                    <strong>{selectedDraft.label || selectedChannel.label}</strong>
+                    {selectedConnector ? (
+                      <span className="settings-provider-subtitle">
+                        {selectedConnector.name}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <span
+                  className={`settings-status settings-status-${String(
+                    selectedDraft.status || selectedChannel.status || 'pending',
+                  ).toLowerCase()}`}
+                >
+                  {selectedDraft.status || selectedChannel.status}
+                </span>
+              </div>
+              <div className="settings-checkbox-row">
+                <label
+                  className="settings-checkbox-label"
+                  htmlFor={`channel-${selectedChannel.id}-enabled`}
+                >
+                  <input
+                    id={`channel-${selectedChannel.id}-enabled`}
+                    type="checkbox"
+                    checked={selectedDraft.enabled !== false}
+                    onChange={(event) =>
+                      handleChannelDraftChange(
+                        selectedChannel.id,
+                        'enabled',
+                        event.target.checked,
+                      )
+                    }
+                  />
+                  <span>Enabled</span>
+                </label>
+              </div>
+              <div className="settings-field">
+                <label
+                  className="settings-label"
+                  htmlFor={`channel-${selectedChannel.id}-label`}
+                >
+                  Channel label
+                </label>
+                <input
+                  id={`channel-${selectedChannel.id}-label`}
+                  className="settings-input"
+                  type="text"
+                  value={String(selectedDraft.label || selectedChannel.label || '')}
+                  onChange={(event) =>
+                    handleChannelDraftChange(selectedChannel.id, 'label', event.target.value)
+                  }
+                  placeholder="Channel label"
+                />
+              </div>
+              {(selectedConnector?.settingsFields || []).map((field) =>
+                field.key === 'label' ||
+                field.hidden ||
+                (String(selectedChannel.connectorId || '') === 'instagram' &&
+                  !INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS.has(String(field.key || '')))
+                  ? null
+                  : (
+                  <div key={field.key} className="settings-field">
+                    <label
+                      className="settings-label"
+                      htmlFor={`channel-${selectedChannel.id}-${field.key}`}
+                    >
+                      {String(selectedChannel.connectorId || '') === 'instagram' &&
+                      String(field.key || '') === 'publicBaseUrl'
+                        ? 'Instagram OAuth callback base URL'
+                        : field.label}
+                    </label>
+                    {field.type === 'checkbox' ? (
+                      <input
+                        id={`channel-${selectedChannel.id}-${field.key}`}
+                        type="checkbox"
+                        checked={Boolean(selectedDraftSettings[field.key])}
+                        disabled={field.readOnly}
+                        onChange={(event) =>
+                          handleChannelDraftChange(
+                            selectedChannel.id,
+                            'settings',
+                            event.target.checked,
+                            field.key,
+                          )
+                        }
+                      />
+                    ) : field.type === 'select' ? (
+                      <select
+                        id={`channel-${selectedChannel.id}-${field.key}`}
+                        className="settings-input"
+                        value={String(selectedDraftSettings[field.key] ?? field.defaultValue ?? '')}
+                        disabled={field.readOnly}
+                        onChange={(event) =>
+                          handleChannelDraftChange(
+                            selectedChannel.id,
+                            'settings',
+                            event.target.value,
+                            field.key,
+                          )
+                        }
+                      >
+                        {(field.options || []).map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : field.multiline ? (
+                      <textarea
+                        id={`channel-${selectedChannel.id}-${field.key}`}
+                        className="settings-input"
+                        value={String(selectedDraftSettings[field.key] ?? '')}
+                        readOnly={field.readOnly}
+                        onChange={(event) =>
+                          handleChannelDraftChange(
+                            selectedChannel.id,
+                            'settings',
+                            event.target.value,
+                            field.key,
+                          )
+                        }
+                        placeholder={field.placeholder || ''}
+                        rows={4}
+                      />
+                    ) : (
+                      <input
+                        id={`channel-${selectedChannel.id}-${field.key}`}
+                        className="settings-input"
+                        type={
+                          field.type === 'password'
+                            ? 'password'
+                            : field.type === 'number'
+                              ? 'number'
+                              : 'text'
+                        }
+                        value={String(selectedDraftSettings[field.key] ?? '')}
+                        readOnly={field.readOnly}
+                        onChange={(event) =>
+                          handleChannelDraftChange(
+                            selectedChannel.id,
+                            'settings',
+                            event.target.value,
+                            field.key,
+                          )
+                        }
+                        placeholder={field.placeholder || ''}
+                      />
+                    )}
+                    {field.helpText ? (
+                      <p className="settings-provider-note">{field.helpText}</p>
+                    ) : null}
+                    {String(selectedChannel.connectorId || '') === 'instagram' &&
+                    String(field.key || '') === 'publicBaseUrl' ? (
                       <p className="settings-provider-note">
-                        Event ID: {draft.lastEventId}
+                        Callback URI: {String(selectedDraftSettings.publicBaseUrl || '').trim()
+                          ? `${String(selectedDraftSettings.publicBaseUrl || '').trim().replace(/\/+$/, '')}/channels/instagram/oauth/callback`
+                          : '{your-public-backend-url}/channels/instagram/oauth/callback'}
                       </p>
                     ) : null}
-                    <pre className="settings-channel-event-body">
-                      {JSON.stringify(draft.lastEventPreview, null, 2)}
-                    </pre>
                   </div>
-                ) : (
-                  <p className="settings-provider-note">No event received yet.</p>
-                )}
-                {draft.lastTestMessage ? (
-                  <p className="settings-provider-note">{draft.lastTestMessage}</p>
-                ) : null}
-                {draft.watchError ? (
-                  <p className="settings-provider-note settings-provider-note-error">
-                    {draft.watchError}
-                  </p>
-                ) : null}
-                <div className="settings-actions">
-                  <button
-                    type="button"
-                    onClick={() => handleSaveChannel(channel.id)}
-                    disabled={savingChannelId === channel.id}
-                  >
-                    {savingChannelId === channel.id ? 'Saving...' : 'Save channel'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTestChannel(channel.id)}
-                    disabled={testingChannelId === channel.id}
-                  >
-                    {testingChannelId === channel.id ? 'Testing...' : 'Test connection'}
-                  </button>
+                ),
+              )}
+              {selectedConnector ? (
+                <p className="settings-provider-note">
+                  Mentioning: {selectedConnector.mentioningFormulas.join(' | ')}
+                </p>
+              ) : null}
+              {String(selectedChannel.connectorId || '') === 'instagram' ? (
+                <div className="settings-kv-list settings-kv-list-compact">
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Instagram status</span>
+                    <strong>{String(selectedDraft.status || selectedChannel.status || 'pending')}</strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Connected account</span>
+                    <strong>
+                      {String(selectedDraftSettings.connectedUsername || '').trim()
+                        ? `@${String(selectedDraftSettings.connectedUsername || '').trim()}`
+                        : 'Not connected'}
+                    </strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Channel enabled</span>
+                    <strong>{selectedDraft.enabled !== false ? 'On' : 'Off'}</strong>
+                  </div>
+                </div>
+              ) : null}
+              <div className="settings-kv-list settings-kv-list-compact">
+                <div className="settings-kv-item">
+                  <span className="settings-label">Last seen UID</span>
+                  <strong>{selectedDraft.lastSeenUid || 0}</strong>
+                </div>
+                <div className="settings-kv-item">
+                  <span className="settings-label">Last event at</span>
+                  <strong>
+                    {selectedDraft.lastEventAt
+                      ? new Date(selectedDraft.lastEventAt).toLocaleString()
+                      : 'Never'}
+                  </strong>
+                </div>
+                <div className="settings-kv-item">
+                  <span className="settings-label">Last polled at</span>
+                  <strong>
+                    {selectedDraft.lastPolledAt
+                      ? new Date(selectedDraft.lastPolledAt).toLocaleString()
+                      : 'Never'}
+                  </strong>
                 </div>
               </div>
-            );
-          })}
+              {selectedDraft.lastEventPreview ? (
+                <div className="settings-channel-event">
+                  <div className="settings-channel-event-head">Latest event</div>
+                  {selectedDraft.lastEventId ? (
+                    <p className="settings-provider-note">
+                      Event ID: {selectedDraft.lastEventId}
+                    </p>
+                  ) : null}
+                  <pre className="settings-channel-event-body">
+                    {JSON.stringify(selectedDraft.lastEventPreview, null, 2)}
+                  </pre>
+                </div>
+              ) : (
+                <p className="settings-provider-note">No event received yet.</p>
+              )}
+              {selectedDraft.lastTestMessage ? (
+                <p className="settings-provider-note">{selectedDraft.lastTestMessage}</p>
+              ) : null}
+              {selectedDraft.watchError ? (
+                <p className="settings-provider-note settings-provider-note-error">
+                  {selectedDraft.watchError}
+                </p>
+              ) : null}
+              <div className="settings-actions">
+                {String(selectedChannel.connectorId || '') === 'instagram' ? (
+                  <button
+                    type="button"
+                    onClick={() => handleConnectInstagram(selectedChannel.id)}
+                    disabled={connectingInstagramChannelId === selectedChannel.id}
+                  >
+                    {connectingInstagramChannelId === selectedChannel.id
+                      ? 'Redirecting...'
+                      : 'Connect Instagram'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveChannel(selectedChannel.id)}
+                      disabled={savingChannelId === selectedChannel.id}
+                    >
+                      {savingChannelId === selectedChannel.id ? 'Saving...' : 'Save channel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTestChannel(selectedChannel.id)}
+                      disabled={testingChannelId === selectedChannel.id}
+                    >
+                      {testingChannelId === selectedChannel.id ? 'Testing...' : 'Test connection'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </>
   );
 }
@@ -571,9 +894,25 @@ export function SettingsFormulasSection({
   installedFormulas,
   removingInstallationId,
   onRemoveInstallation,
+  installedChannelPackages,
+  removingChannelPackageId,
+  onRemoveChannelPackage,
+  onAddChannelFromPackage,
+  availableChannelBlueprints,
+  installingBlueprintId,
+  publishingBlueprintId,
+  onInstallChannelBlueprint,
+  onPublishChannelBlueprint,
+  addingChannel,
 }) {
   const items = Array.isArray(installedFormulas) ? installedFormulas : [];
   const activeCount = items.filter((item) => item && item.active !== false).length;
+  const channelPackages = Array.isArray(installedChannelPackages)
+    ? installedChannelPackages
+    : [];
+  const blueprints = Array.isArray(availableChannelBlueprints)
+    ? availableChannelBlueprints
+    : [];
 
   return (
     <>
@@ -682,6 +1021,216 @@ export function SettingsFormulasSection({
           })}
         </div>
       )}
+
+      <div className="home-section-head" style={{ marginTop: 32 }}>
+        <h2>Channel Packages</h2>
+      </div>
+      <div className="settings-section-copy">
+        <p>
+          Manage installed Hub channel packages. Built-in packages activate bundled
+          connectors, while blueprint-only packages stay as metadata for future installation.
+        </p>
+      </div>
+
+      {!channelPackages.length ? (
+        <p className="home-empty-note">No Hub channel packages installed yet.</p>
+      ) : (
+        <div className="settings-formulas-grid">
+          {channelPackages.map((item) => {
+            const manifest = item && item.manifest ? item.manifest : {};
+            const blueprint = item && item.blueprint ? item.blueprint : {};
+            const packageId = String(manifest.id || '');
+            const isRemoving = removingChannelPackageId === packageId;
+            const isBuiltIn = !!(item && item.metadata && item.metadata.executableBuiltIn);
+            const isAddingChannel = addingChannel === packageId;
+            return (
+              <div key={packageId} className="settings-provider-card settings-formula-card">
+                <div className="settings-formula-card-head">
+                  <div className="settings-formula-card-head-main">
+                    <div className="settings-formula-badge">
+                      @{String(blueprint.connectorId || manifest.connectorId || 'CHANNEL')}
+                    </div>
+                    <div className="settings-provider-title-copy">
+                      <strong className="settings-formula-title">
+                        {blueprint.name || manifest.title || packageId || 'Unnamed channel'}
+                      </strong>
+                      <span className="settings-provider-subtitle">
+                        {blueprint.summary || manifest.description || 'Installed Hub channel package'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="settings-formula-card-head-side">
+                    <span
+                      className={`settings-status settings-status-${
+                        isBuiltIn ? 'resolved' : 'pending'
+                      }`}
+                    >
+                      {isBuiltIn ? 'Built-in' : 'Blueprint'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="settings-formula-meta-row">
+                  <span className="settings-formula-chip">
+                    {manifest.providerTemplate || blueprint.providerTemplate || 'channel'}
+                  </span>
+                  <span className="settings-formula-chip">
+                    {blueprint.provider || blueprint.providerKey || 'provider'}
+                  </span>
+                  <span className="settings-formula-chip">
+                    {blueprint.maturity || blueprint.status || 'planned'}
+                  </span>
+                  <span className="settings-formula-chip">
+                    {isBuiltIn ? 'activate-built-in' : 'metadata-only'}
+                  </span>
+                  {buildCapabilityChips(
+                    (blueprint && blueprint.features) ||
+                      (manifest && manifest.providerFeatures) ||
+                      (item && item.connector && item.connector.providerFeatures) ||
+                      (item && item.handler && item.handler.providerFeatures),
+                  ).map((label) => (
+                    <span key={`${packageId}-${label}`} className="settings-formula-chip">
+                      {label}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="settings-formula-detail-grid">
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Package ID</span>
+                    <strong>{packageId || '—'}</strong>
+                  </div>
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Connector ID</span>
+                    <strong>{blueprint.connectorId || manifest.connectorId || '—'}</strong>
+                  </div>
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Updated</span>
+                    <strong>
+                      {item && item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '—'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="settings-actions settings-formula-actions">
+                  {isBuiltIn ? (
+                    <button
+                      type="button"
+                      onClick={() => onAddChannelFromPackage(packageId)}
+                      disabled={isRemoving || isAddingChannel}
+                    >
+                      {isAddingChannel ? 'Adding...' : 'Add channel'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="settings-formula-remove-button"
+                    onClick={() => onRemoveChannelPackage(packageId, blueprint.name || manifest.title)}
+                    disabled={isRemoving}
+                  >
+                    {isRemoving ? 'Removing...' : 'Remove'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="home-section-head" style={{ marginTop: 32 }}>
+        <h2>Available Blueprints</h2>
+      </div>
+      <div className="settings-section-copy">
+        <p>
+          Built-in channel blueprints that can be installed locally as channel packages
+          or published to Hub as `CHANNEL` packages.
+        </p>
+      </div>
+
+      {!blueprints.length ? (
+        <p className="home-empty-note">No channel blueprints available.</p>
+      ) : (
+        <div className="settings-formulas-grid">
+          {blueprints.map((item) => {
+            const blueprintId = String(item.id || '');
+            const isInstalling = installingBlueprintId === blueprintId;
+            const isPublishing = publishingBlueprintId === blueprintId;
+            return (
+              <div key={blueprintId} className="settings-provider-card settings-formula-card">
+                <div className="settings-formula-card-head">
+                  <div className="settings-formula-card-head-main">
+                    <div className="settings-formula-badge">
+                      @{String(item.connectorId || 'CHANNEL')}
+                    </div>
+                    <div className="settings-provider-title-copy">
+                      <strong className="settings-formula-title">
+                        {item.name || blueprintId || 'Blueprint'}
+                      </strong>
+                      <span className="settings-provider-subtitle">
+                        {item.summary || 'Channel blueprint'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="settings-formula-card-head-side">
+                    <span className="settings-status settings-status-pending">
+                      {item.status || 'blueprint'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="settings-formula-meta-row">
+                  <span className="settings-formula-chip">
+                    {item.providerTemplate || 'channel'}
+                  </span>
+                  <span className="settings-formula-chip">
+                    {item.provider || item.providerKey || 'provider'}
+                  </span>
+                  <span className="settings-formula-chip">
+                    {item.maturity || 'planned'}
+                  </span>
+                  {buildCapabilityChips(item.features).map((label) => (
+                    <span key={`${blueprintId}-${label}`} className="settings-formula-chip">
+                      {label}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="settings-formula-detail-grid">
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Blueprint ID</span>
+                    <strong>{blueprintId || '—'}</strong>
+                  </div>
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Connector ID</span>
+                    <strong>{item.connectorId || '—'}</strong>
+                  </div>
+                  <div className="settings-formula-detail">
+                    <span className="settings-label">Docs</span>
+                    <strong>{Array.isArray(item.docs) ? item.docs.length : 0}</strong>
+                  </div>
+                </div>
+
+                <div className="settings-actions settings-formula-actions">
+                  <button
+                    type="button"
+                    onClick={() => onInstallChannelBlueprint(blueprintId, item.name)}
+                    disabled={isInstalling || isPublishing}
+                  >
+                    {isInstalling ? 'Installing...' : 'Install locally'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPublishChannelBlueprint(blueprintId, item)}
+                    disabled={isInstalling || isPublishing}
+                  >
+                    {isPublishing ? 'Publishing...' : 'Publish to Hub'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }
@@ -697,6 +1246,7 @@ export function SettingsGeneralSection({
   savingHubPublishSettings,
   hubPublishDirty,
   workbookUiDraft,
+  workbookThemeOptions,
   onWorkbookUiDraftChange,
   onSaveWorkbookUiSettings,
   savingWorkbookUiSettings,
@@ -733,6 +1283,29 @@ export function SettingsGeneralSection({
         <div className="settings-provider-head">
           <strong>Workbook UI</strong>
           <span className="settings-status">local editing tools</span>
+        </div>
+        <div className="settings-checkbox-row">
+          <div className="settings-field">
+            <label className="settings-label" htmlFor="workbook-ui-theme">
+              Theme
+            </label>
+            <select
+              id="workbook-ui-theme"
+              className="settings-input"
+              value={String((workbookUiDraft && workbookUiDraft.theme) || 'light')}
+              onChange={(event) =>
+                onWorkbookUiDraftChange('theme', event.target.value)
+              }
+            >
+              {(Array.isArray(workbookThemeOptions) ? workbookThemeOptions : []).map(
+                (option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
         </div>
         <div className="settings-checkbox-row">
           <label

@@ -96,7 +96,9 @@ function CellShellSync({ cell, entry }) {
     if (!shouldRender) return;
     cell.style.setProperty(
       '--cell-bg',
-      entry && entry.cellBackgroundColor ? entry.cellBackgroundColor : '#fff',
+      entry && entry.cellBackgroundColor
+        ? entry.cellBackgroundColor
+        : 'var(--panel)',
     );
   }, [cell, shouldRender, entry && entry.cellBackgroundColor]);
 

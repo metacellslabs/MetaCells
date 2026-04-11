@@ -12,6 +12,14 @@ export function defineChannelConnector(definition) {
     id,
     type,
     name,
+    providerTemplate: String(source.providerTemplate || '').trim(),
+    providerFeatures:
+      source.providerFeatures && typeof source.providerFeatures === 'object'
+        ? Object.keys(source.providerFeatures).reduce((result, key) => {
+            result[String(key)] = !!source.providerFeatures[key];
+            return result;
+          }, {})
+        : {},
     description: String(source.description || '').trim(),
     packageName: String(source.packageName || '').trim(),
     supportsReceive: source.supportsReceive !== false,
@@ -60,6 +68,22 @@ export function defineChannelConnector(definition) {
             type: String(field.type || 'text').trim(),
             placeholder: String(field.placeholder || '').trim(),
             defaultValue: field.defaultValue == null ? '' : field.defaultValue,
+            helpText: String(field.helpText || '').trim(),
+            multiline: !!field.multiline,
+            hidden: !!field.hidden,
+            readOnly: !!field.readOnly,
+            options: Array.isArray(field.options)
+              ? field.options
+                  .map((option) =>
+                    option && typeof option === 'object'
+                      ? {
+                          value: String(option.value || '').trim(),
+                          label: String(option.label || option.value || '').trim(),
+                        }
+                      : null,
+                  )
+                  .filter(Boolean)
+              : [],
           }))
       : [],
     sendParams: Array.isArray(source.sendParams)

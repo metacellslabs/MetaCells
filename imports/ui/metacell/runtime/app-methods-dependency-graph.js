@@ -232,9 +232,6 @@ export function installDependencyGraphMethods(SpreadsheetApp) {
       }
       if (!matches) {
         var body = raw.charAt(0) === '=' ? raw.substring(1) : raw;
-        if (isAIFormula(raw, null) && /^['>#]$/.test(raw.charAt(0))) {
-          body = raw.substring(1);
-        }
         if (sourceSheetId === targetSheetId) {
           var cellPattern = new RegExp(
             '(^|[^A-Za-z0-9_!])@?' + escapeRegExp(targetCellId) + '\\b',

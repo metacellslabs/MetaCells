@@ -1,0 +1,4 @@
+https://localhost:3400 {
+  tls internal
+  reverse_proxy 127.0.0.1:3401
+}

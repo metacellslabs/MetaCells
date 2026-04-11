@@ -1,0 +1,281 @@
+:root {
+  --bg: #edf1ea;
+  --panel: #fcfcf9;
+  --text: #3f4b43;
+  --accent: #6f8768;
+  --success: #1f6a50;
+  --warning: #8f5b00;
+  --danger: #b91c1c;
+  --info: #24468f;
+  --overlay-ink: #233347;
+  --overlay-fg: #f8fafc;
+  --bg-soft: color-mix(in srgb, var(--bg) 70%, var(--panel));
+  --panel-muted: color-mix(in srgb, var(--panel) 58%, var(--bg));
+  --border: color-mix(in srgb, var(--text) 15%, var(--bg));
+  --border-strong: color-mix(in srgb, var(--text) 28%, var(--bg));
+  --grid-line: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --col-header-divider: var(--grid-line);
+  --text-muted: color-mix(in srgb, var(--text) 72%, var(--bg) 28%);
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, var(--panel));
+  --accent-strong: color-mix(in srgb, var(--accent) 68%, var(--text) 32%);
+  --ui-accent-soft: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  --ui-accent-strong: color-mix(in srgb, var(--accent) 28%, var(--text) 72%);
+  --data-accent: color-mix(in srgb, var(--accent) 82%, var(--success) 18%);
+  --data-accent-soft: color-mix(in srgb, var(--accent) 18%, var(--panel));
+  --data-accent-strong: color-mix(in srgb, var(--accent) 76%, var(--text) 24%);
+  --shadow: 0 8px 22px color-mix(in srgb, var(--text) 10%, transparent);
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --type-sm: 11px;
+  --type-md: 13px;
+  --type-lg: 18px;
+  --line-sm: 1.2;
+  --line-md: 1.4;
+  --line-lg: 1.6;
+  --radius-none: 0px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+  --radius-top-md: var(--radius-md) var(--radius-md) var(--radius-none) var(--radius-none);
+  --radius-top-lg: var(--radius-lg) var(--radius-lg) var(--radius-none) var(--radius-none);
+  --help-modal-radius: var(--radius-md);
+  --help-control-radius: var(--radius-sm);
+  --help-button-radius: var(--radius-pill);
+  --assistant-panel-radius: var(--radius-md);
+  --assistant-control-radius: var(--radius-sm);
+  --assistant-pill-radius: var(--radius-pill);
+  --toolbar-offset: 124px;
+  --control-height-md: 36px;
+  --control-height-sm: 28px;
+  --control-padding-x: 12px;
+  --control-radius: var(--radius-none);
+  --control-radius-lg: var(--radius-md);
+  --toolbar-icon-radius: var(--radius-sm);
+  --toolbar-format-width: 112px;
+  --control-border: color-mix(in srgb, var(--text) 20%, transparent);
+  --control-border-hover: color-mix(in srgb, var(--text) 34%, transparent);
+  --control-fg: color-mix(in srgb, var(--text) 54%, var(--bg) 46%);
+  --control-fg-strong: color-mix(in srgb, var(--text) 66%, var(--bg) 34%);
+  --control-active-bg: var(--ui-accent-soft);
+  --control-active-fg: var(--ui-accent-strong);
+  --toolbar-icon-size: 18px;
+  --toolbar-icon-size-sm: 16px;
+  --z-auto: auto;
+  --z-low: 8;
+  --z-mid: 120;
+  --z-high: 1000;
+  --motion-fast: 120ms;
+  --motion-base: 140ms;
+  --motion-slow: 180ms;
+  --ease-standard: ease;
+  --blur-sm: 4px;
+  --blur-md: 10px;
+  --blur-lg: 14px;
+  --shadow-none: none;
+  --shadow-sm: 0 4px 12px var(--ink-alpha-2);
+  --shadow-md: 0 10px 24px var(--ink-alpha-2);
+  --shadow-lg: 0 20px 48px var(--ink-alpha-2);
+  --surface-alpha-1: color-mix(in srgb, var(--panel) 72%, transparent);
+  --surface-alpha-2: color-mix(in srgb, var(--panel) 92%, transparent);
+  --surface-alpha-3: color-mix(in srgb, var(--panel) 98%, transparent);
+  --ink-alpha-1: color-mix(in srgb, var(--text) 8%, transparent);
+  --ink-alpha-2: color-mix(in srgb, var(--text) 18%, transparent);
+  --ink-alpha-3: color-mix(in srgb, var(--text) 28%, transparent);
+  --accent-alpha-1: color-mix(in srgb, var(--accent) 8%, transparent);
+  --accent-alpha-2: color-mix(in srgb, var(--accent) 18%, transparent);
+  --accent-alpha-3: color-mix(in srgb, var(--accent) 28%, transparent);
+  --ui-accent-alpha-1: color-mix(in srgb, var(--accent) 6%, transparent);
+  --ui-accent-alpha-2: color-mix(in srgb, var(--accent) 12%, transparent);
+  --ui-accent-alpha-3: color-mix(in srgb, var(--accent) 18%, transparent);
+  --data-accent-alpha-1: color-mix(in srgb, var(--data-accent) 10%, transparent);
+  --data-accent-alpha-2: color-mix(in srgb, var(--data-accent) 18%, transparent);
+  --data-accent-alpha-3: color-mix(in srgb, var(--data-accent) 28%, transparent);
+  --surface-soft: color-mix(in srgb, var(--panel) 70%, var(--bg) 30%);
+  --surface-softer: color-mix(in srgb, var(--panel) 45%, var(--bg) 55%);
+  --surface-subtle: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --surface-ghost: color-mix(in srgb, var(--panel) 88%, white);
+  --surface-field: color-mix(in srgb, var(--bg) 70%, var(--panel));
+  --text-soft: color-mix(in srgb, var(--text) 68%, var(--bg) 32%);
+  --text-softer: color-mix(in srgb, var(--text) 60%, var(--bg) 40%);
+  --text-faint: color-mix(in srgb, var(--text) 52%, var(--bg) 48%);
+  --text-quiet: color-mix(in srgb, var(--text) 64%, var(--bg) 36%);
+  --text-ink: color-mix(in srgb, var(--text) 82%, black 18%);
+  --text-link: var(--info);
+  --success-strong: color-mix(in srgb, var(--success) 84%, black 16%);
+  --success-soft: color-mix(in srgb, var(--success) 78%, var(--text) 22%);
+  --success-bright: color-mix(in srgb, var(--success) 84%, white 16%);
+  --success-bg: color-mix(in srgb, var(--success) 12%, var(--panel));
+  --success-border: color-mix(in srgb, var(--success) 28%, var(--panel));
+  --warning-strong: color-mix(in srgb, var(--warning) 78%, var(--danger) 22%);
+  --warning-bg: color-mix(in srgb, var(--warning) 12%, var(--panel));
+  --warning-border: color-mix(in srgb, var(--warning) 28%, var(--panel));
+  --danger-strong: color-mix(in srgb, var(--danger) 82%, black 18%);
+  --danger-soft: color-mix(in srgb, var(--danger) 78%, white 22%);
+  --danger-bg: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  --danger-surface: color-mix(in srgb, var(--danger) 8%, white 92%);
+  --danger-border: color-mix(in srgb, var(--danger) 24%, var(--panel));
+  --info-strong: color-mix(in srgb, var(--info) 82%, black 18%);
+  --info-accent: color-mix(in srgb, var(--info) 86%, white 14%);
+  --info-accent-strong: color-mix(in srgb, var(--info) 74%, black 26%);
+  --info-accent-soft: color-mix(in srgb, var(--info) 62%, white 38%);
+  --info-bg: color-mix(in srgb, var(--info) 10%, var(--panel));
+  --info-surface: color-mix(in srgb, var(--info) 12%, white 88%);
+  --info-border: color-mix(in srgb, var(--info) 24%, var(--panel));
+  --control-bg: linear-gradient(180deg, var(--panel), var(--bg-soft));
+  --control-bg-hover: linear-gradient(180deg, var(--surface-ghost), var(--panel-muted));
+  --gradient-success: linear-gradient(180deg, var(--success) 0%, var(--success-soft) 100%);
+  --gradient-success-strong: linear-gradient(180deg, var(--success-bright) 0%, var(--success) 100%);
+  --gradient-danger: linear-gradient(180deg, var(--danger-soft) 0%, var(--danger) 100%);
+  --gradient-control-soft: linear-gradient(180deg, var(--surface-ghost) 0%, var(--bg-soft) 100%);
+  --gradient-panel-soft: linear-gradient(180deg, var(--panel) 0%, var(--surface-soft) 100%);
+  --gradient-panel-softer: linear-gradient(180deg, var(--panel) 0%, var(--surface-softer) 100%);
+  --gradient-panel-muted: linear-gradient(180deg, var(--panel) 0%, var(--panel-muted) 100%);
+  --gradient-surface-alpha: linear-gradient(180deg, var(--surface-alpha-3), var(--surface-alpha-2));
+  --gradient-accent-wash: linear-gradient(180deg, var(--surface-subtle) 0%, var(--ui-accent-soft) 100%);
+  --gradient-accent-success: linear-gradient(135deg, var(--accent-soft), var(--success-bg));
+  --gradient-success-wash: linear-gradient(135deg, var(--success-bg) 0%, var(--surface-ghost) 100%);
+  --gradient-border-soft: linear-gradient(180deg, var(--accent-soft) 0%, var(--success-border) 100%);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #111614;
+  --panel: #1d2421;
+  --text: #cfd8d3;
+  --accent: #8baa7d;
+  --success: #44a37d;
+  --warning: #c78b2a;
+  --danger: #d76767;
+  --info: #7da6e8;
+  --overlay-ink: #0d1318;
+  --overlay-fg: #edf4ff;
+  --bg-soft: #18201c;
+  --panel-muted: #212a26;
+  --border: #2a3530;
+  --border-strong: #3a4841;
+  --grid-line: #23302a;
+  --text-muted: #9eaba4;
+  --accent-soft: #22302a;
+  --accent-strong: #9ab691;
+  --ui-accent-soft: #202823;
+  --ui-accent-strong: #93a19a;
+  --data-accent: #a9c99a;
+  --data-accent-soft: #24332b;
+  --data-accent-strong: #bbd5ae;
+  --control-fg: #8e9a94;
+  --control-fg-strong: #a4aea8;
+  --surface-alpha-1: rgba(29, 36, 33, 0.72);
+  --surface-alpha-2: rgba(29, 36, 33, 0.92);
+  --surface-alpha-3: rgba(29, 36, 33, 0.98);
+  --ink-alpha-1: rgba(228, 236, 231, 0.08);
+  --ink-alpha-2: rgba(228, 236, 231, 0.18);
+  --ink-alpha-3: rgba(228, 236, 231, 0.28);
+  --accent-alpha-1: rgba(139, 170, 125, 0.12);
+  --accent-alpha-2: rgba(139, 170, 125, 0.2);
+  --accent-alpha-3: rgba(139, 170, 125, 0.3);
+  --ui-accent-alpha-1: rgba(139, 170, 125, 0.07);
+  --ui-accent-alpha-2: rgba(139, 170, 125, 0.12);
+  --ui-accent-alpha-3: rgba(139, 170, 125, 0.18);
+  --data-accent-alpha-1: rgba(169, 201, 154, 0.14);
+  --data-accent-alpha-2: rgba(169, 201, 154, 0.24);
+  --data-accent-alpha-3: rgba(169, 201, 154, 0.36);
+  --surface-soft: #222b27;
+  --surface-softer: #1f2824;
+  --surface-subtle: #24302b;
+  --surface-ghost: #27322d;
+  --surface-field: #212b26;
+  --text-soft: #adb8b2;
+  --text-softer: #99a59e;
+  --text-faint: #85928b;
+  --text-quiet: #a4b0aa;
+  --text-ink: #dde5e0;
+  --success-bg: #1b382d;
+  --success-border: #2c5a48;
+  --warning-bg: #403116;
+  --warning-border: #725529;
+  --danger-bg: #3d2323;
+  --danger-surface: #472929;
+  --danger-border: #714343;
+  --info-bg: #203047;
+  --info-surface: #243651;
+  --info-border: #3f5f8f;
+  --control-bg: linear-gradient(180deg, #232c28, #1c2521);
+  --control-bg-hover: linear-gradient(180deg, #28332e, #212b26);
+  --gradient-panel-soft: linear-gradient(180deg, #222b27 0%, #1f2824 100%);
+  --gradient-panel-softer: linear-gradient(180deg, #1f2824 0%, #1a221e 100%);
+  --gradient-panel-muted: linear-gradient(180deg, #1d2421 0%, #212a26 100%);
+  --gradient-control-soft: linear-gradient(180deg, #27322d 0%, #1c2521 100%);
+  --gradient-accent-wash: linear-gradient(180deg, #24302b 0%, #22302a 100%);
+  --gradient-success-wash: linear-gradient(135deg, #1b382d 0%, #212b26 100%);
+}
+
+:root[data-theme='productive'] {
+  color-scheme: light;
+  --bg: #eff2e8;
+  --panel: #fbfbf4;
+  --text: #39443d;
+  --accent: #667a60;
+  --success: #2a7b5d;
+  --warning: #8c6418;
+  --danger: #ad4545;
+  --info: #315c9f;
+  --overlay-ink: #202d3a;
+  --overlay-fg: #f5f8fb;
+  --ui-accent-soft: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  --ui-accent-strong: color-mix(in srgb, var(--accent) 24%, var(--text) 76%);
+  --data-accent: color-mix(in srgb, var(--accent) 78%, var(--success) 22%);
+  --data-accent-soft: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  --data-accent-strong: color-mix(in srgb, var(--accent) 74%, var(--text) 26%);
+  --ui-accent-alpha-1: color-mix(in srgb, var(--accent) 5%, transparent);
+  --ui-accent-alpha-2: color-mix(in srgb, var(--accent) 10%, transparent);
+  --ui-accent-alpha-3: color-mix(in srgb, var(--accent) 16%, transparent);
+  --data-accent-alpha-1: color-mix(in srgb, var(--data-accent) 10%, transparent);
+  --data-accent-alpha-2: color-mix(in srgb, var(--data-accent) 18%, transparent);
+  --data-accent-alpha-3: color-mix(in srgb, var(--data-accent) 26%, transparent);
+}
+
+.region-recording-overlay {
+  --region-recording-corner-offset: 0px;
+  --region-recording-label-offset-x: 0px;
+  --region-recording-label-offset-y: 0px;
+}
+
+.cell-bg-color-swatch {
+  --swatch-color: transparent;
+}
+
+.cell-bg-color-chip {
+  --chip-color: transparent;
+}
+
+td.has-channel-binding:not(.has-attachment) {
+  --cell-bg: var(--accent-alpha-1);
+}
+
+.report-wrap {
+  --report-surface-max-width: 100%;
+}
+
+body.report-active {
+  --toolbar-offset: 72px;
+}
+
+.generated-attachment-card {
+  --attachment-fg: var(--accent-strong);
+  --attachment-font-size: 12px;
+  --attachment-font-weight: 700;
+  --attachment-line-height: 1.25;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --toolbar-offset: 282px;
+  }
+}

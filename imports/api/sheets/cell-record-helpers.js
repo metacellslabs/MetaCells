@@ -256,7 +256,7 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   const source = String(cell.source || '');
   const generatedBy = String(cell.generatedBy || '').toUpperCase();
   const isFormula =
-    !!source && (getAIResultMode(source, cell.meta) || /^[=>#]/.test(source));
+    !!source && (getAIResultMode(source, cell.meta) || /^=/.test(source));
   const channelBinding = normalizeChannelBinding(cell.channelBinding);
   const schedule =
     cell.schedule && typeof cell.schedule === 'object' ? cell.schedule : null;

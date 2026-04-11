@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import {
@@ -22,12 +22,16 @@ import {
 } from './settings-page-utils.js';
 import { Link, useSearchParam } from '../router.jsx';
 import {
+  DEFAULT_WORKBOOK_THEME,
+  WORKBOOK_THEME_OPTIONS,
+  applyWorkbookThemeFromSettings,
   buildInstalledFormulaRecords,
   fetchSettingsCached,
   fetchVirtualFormulasCached,
   invalidateSettingsCache,
   invalidateVirtualFormulasCache,
 } from './ui-data-cache.js';
+import './settings-page.css';
 
 const SETTINGS_TABS = [
   { id: 'ai', label: '🤖 AI Providers' },
@@ -69,9 +73,31 @@ function upsertSavedProvider(providers, nextProvider) {
   return nextList;
 }
 
+function buildInstagramOauthClientContext() {
+  if (typeof window === 'undefined') {
+    return {
+      clientType: 'web',
+      returnTo: '/settings?tab=channels',
+    };
+  }
+  const returnUrl = new URL(window.location.href);
+  returnUrl.searchParams.set('tab', 'channels');
+  returnUrl.searchParams.delete('instagram_oauth');
+  returnUrl.searchParams.delete('instagram_channel_id');
+  returnUrl.searchParams.delete('instagram_oauth_message');
+  return {
+    clientType: 'web',
+    returnTo: returnUrl.toString(),
+  };
+}
+
 export function SettingsPage() {
+  const handledInstagramOauthResultRef = useRef('');
   const [tabParam, setTabParam] = useSearchParam('tab');
-  const registeredProviders = DEFAULT_AI_PROVIDERS;
+  const [instagramOauthParam, setInstagramOauthParam] = useSearchParam('instagram_oauth');
+  const [, setInstagramChannelIdParam] = useSearchParam('instagram_channel_id');
+  const [, setInstagramOauthMessageParam] = useSearchParam('instagram_oauth_message');
+  const [registeredProviders, setRegisteredProviders] = useState(DEFAULT_AI_PROVIDERS);
   const registeredChannelConnectors = DEFAULT_CHANNEL_CONNECTORS;
   const defaultProviderId = String(
     (registeredProviders[0] && registeredProviders[0].id) || '',
@@ -93,6 +119,7 @@ export function SettingsPage() {
   const [channelDrafts, setChannelDrafts] = useState({});
   const [savingChannelId, setSavingChannelId] = useState('');
   const [testingChannelId, setTestingChannelId] = useState('');
+  const [connectingInstagramChannelId, setConnectingInstagramChannelId] = useState('');
   const [pollingNow, setPollingNow] = useState(false);
   const [jobSettingsDraft, setJobSettingsDraft] = useState(() =>
     buildJobSettingsDraft(DEFAULT_JOB_SETTINGS, DEFAULT_JOB_SETTINGS),
@@ -104,6 +131,7 @@ export function SettingsPage() {
     token: '',
   });
   const [workbookUiDraft, setWorkbookUiDraft] = useState({
+    theme: DEFAULT_WORKBOOK_THEME,
     showDebugConsole: false,
   });
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
@@ -115,7 +143,12 @@ export function SettingsPage() {
   const [channelActivity, setChannelActivity] = useState([]);
   const [jobActivity, setJobActivity] = useState([]);
   const [installedFormulas, setInstalledFormulas] = useState([]);
+  const [installedChannelPackages, setInstalledChannelPackages] = useState([]);
+  const [availableChannelBlueprints, setAvailableChannelBlueprints] = useState([]);
   const [removingInstallationId, setRemovingInstallationId] = useState('');
+  const [removingChannelPackageId, setRemovingChannelPackageId] = useState('');
+  const [installingBlueprintId, setInstallingBlueprintId] = useState('');
+  const [publishingBlueprintId, setPublishingBlueprintId] = useState('');
   const [jobStats, setJobStats] = useState({
     queued: 0,
     running: 0,
@@ -126,6 +159,11 @@ export function SettingsPage() {
 
   const reloadSettings = () =>
     fetchSettingsCached({ force: true }).then((data) => {
+      setRegisteredProviders(
+        Array.isArray(data && data.availableAIProviders) && data.availableAIProviders.length
+          ? data.availableAIProviders
+          : DEFAULT_AI_PROVIDERS,
+      );
       setSettings(data);
       setCommunicationChannels(
         Array.isArray(data && data.communicationChannels) ? data.communicationChannels : [],
@@ -138,6 +176,20 @@ export function SettingsPage() {
       const nextInstalled = buildInstalledFormulaRecords(bundle);
       setInstalledFormulas(nextInstalled);
       return nextInstalled;
+    });
+
+  const reloadInstalledChannelPackages = () =>
+    rpc('channelPackages.listLocalPackages').then((items) => {
+      const nextInstalled = Array.isArray(items) ? items : [];
+      setInstalledChannelPackages(nextInstalled);
+      return nextInstalled;
+    });
+
+  const reloadAvailableChannelBlueprints = () =>
+    rpc('channelPackages.listAvailableBlueprints').then((items) => {
+      const nextItems = Array.isArray(items) ? items : [];
+      setAvailableChannelBlueprints(nextItems);
+      return nextItems;
     });
 
   useEffect(() => {
@@ -164,8 +216,51 @@ export function SettingsPage() {
   }, [activeSettingsTab, setTabParam, tabParam]);
 
   useEffect(() => {
+    const status = String(instagramOauthParam || '').trim();
+    if (!status) return;
+    const params = new URLSearchParams(window.location.search || '');
+    const message = String(params.get('instagram_oauth_message') || '').trim();
+    const channelId = String(params.get('instagram_channel_id') || '').trim();
+    const handledKey = `${status}:${channelId}:${message}`;
+    if (handledInstagramOauthResultRef.current === handledKey) return;
+    handledInstagramOauthResultRef.current = handledKey;
+    invalidateSettingsCache();
+    reloadSettings().catch((error) => {
+      console.error('Failed to reload settings after Instagram OAuth', error);
+    });
+    window.setTimeout(() => {
+      window.alert(
+        message ||
+          (status === 'success'
+            ? 'Instagram account connected.'
+            : 'Instagram connection failed.'),
+      );
+    }, 0);
+    setConnectingInstagramChannelId('');
+    setInstagramOauthParam('', { replace: true });
+    setInstagramChannelIdParam('', { replace: true });
+    setInstagramOauthMessageParam('', { replace: true });
+  }, [
+    instagramOauthParam,
+    reloadSettings,
+    setInstagramChannelIdParam,
+    setInstagramOauthMessageParam,
+    setInstagramOauthParam,
+  ]);
+
+  useEffect(() => {
+    if (String(instagramOauthParam || '').trim()) return;
+    handledInstagramOauthResultRef.current = '';
+  }, [instagramOauthParam]);
+
+  useEffect(() => {
     fetchSettingsCached()
       .then((data) => {
+        setRegisteredProviders(
+          Array.isArray(data && data.availableAIProviders) && data.availableAIProviders.length
+            ? data.availableAIProviders
+            : DEFAULT_AI_PROVIDERS,
+        );
         setSettings(data);
         setCommunicationChannels(
           Array.isArray(data && data.communicationChannels) ? data.communicationChannels : [],
@@ -182,6 +277,20 @@ export function SettingsPage() {
       })
       .catch((err) => {
         console.error('Failed to load installed formulas', err);
+      });
+    rpc('channelPackages.listLocalPackages')
+      .then((items) => {
+        setInstalledChannelPackages(Array.isArray(items) ? items : []);
+      })
+      .catch((err) => {
+        console.error('Failed to load installed channel packages', err);
+      });
+    rpc('channelPackages.listAvailableBlueprints')
+      .then((items) => {
+        setAvailableChannelBlueprints(Array.isArray(items) ? items : []);
+      })
+      .catch((err) => {
+        console.error('Failed to load available channel blueprints', err);
       });
   }, []);
 
@@ -427,11 +536,17 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
+    const nextRegisteredProviders =
+      Array.isArray(settings && settings.availableAIProviders) &&
+      settings.availableAIProviders.length
+        ? settings.availableAIProviders
+        : DEFAULT_AI_PROVIDERS;
+    setRegisteredProviders(nextRegisteredProviders);
     const providers = Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [];
     const nextActiveId = (settings && settings.activeAIProviderId) || defaultProviderId;
     setActiveProviderId(nextActiveId);
     setSelectedChipId(nextActiveId);
-    setProviderDrafts(buildProviderDrafts(registeredProviders, providers));
+    setProviderDrafts(buildProviderDrafts(nextRegisteredProviders, providers));
     setJobSettingsDraft(
       buildJobSettingsDraft(settings && settings.jobSettings, DEFAULT_JOB_SETTINGS),
     );
@@ -455,6 +570,10 @@ export function SettingsPage() {
       ),
     });
     setWorkbookUiDraft({
+      theme: String(
+        (settings && settings.workbookUi && settings.workbookUi.theme) ||
+          DEFAULT_WORKBOOK_THEME,
+      ),
       showDebugConsole:
         !!(
           settings &&
@@ -462,7 +581,7 @@ export function SettingsPage() {
           settings.workbookUi.showDebugConsole
         ),
     });
-  }, [settings && settings.updatedAt ? new Date(settings.updatedAt).getTime() : 0]);
+  }, [settings]);
 
   useEffect(() => {
     setChannelDrafts(
@@ -624,6 +743,25 @@ export function SettingsPage() {
       });
   };
 
+  const handleAddChannelFromPackage = (packageId) => {
+    if (addingChannel) return;
+    const normalizedPackageId = String(packageId || '').trim();
+    if (!normalizedPackageId) return;
+    setAddingChannel(normalizedPackageId);
+    rpc('settings.addCommunicationChannelPackage', normalizedPackageId)
+      .then(() => {
+        invalidateSettingsCache();
+        return reloadSettings();
+      })
+      .then(() => setAddingChannel(''))
+      .catch((error) => {
+        setAddingChannel('');
+        window.alert(
+          error.reason || error.message || 'Failed to add communication channel from package',
+        );
+      });
+  };
+
   const handleChannelDraftChange = (channelId, fieldKey, value, nestedKey) => {
     setChannelDrafts((current) => ({
       ...current,
@@ -678,6 +816,39 @@ export function SettingsPage() {
         window.alert(
           error.reason || error.message || 'Failed to test communication channel',
         );
+      });
+  };
+
+  const handleConnectInstagram = (channelId) => {
+    if (connectingInstagramChannelId) return;
+    const draft = channelDrafts[channelId];
+    if (!draft) return;
+    const oauthClient = buildInstagramOauthClientContext();
+    setConnectingInstagramChannelId(channelId);
+    rpc('channels.instagram.getConnectUrl', {
+      channelId: String(draft.id || channelId || ''),
+      label: String(draft.label || '').trim(),
+      enabled: draft.enabled !== false,
+      settings: draft.settings || {},
+      clientType: oauthClient.clientType,
+      returnTo: oauthClient.returnTo,
+    })
+      .then((result) => {
+        const authUrl = String((result && result.authUrl) || '').trim();
+        console.info('[channels.instagram] connect.begin', {
+          channelId: String(draft.id || channelId || ''),
+          authUrl,
+          clientType: oauthClient.clientType,
+          returnTo: oauthClient.returnTo,
+        });
+        if (!authUrl) {
+          throw new Error('Instagram OAuth URL was not returned by the server');
+        }
+        window.location.assign(authUrl);
+      })
+      .catch((error) => {
+        setConnectingInstagramChannelId('');
+        window.alert(error.reason || error.message || 'Failed to start Instagram connect flow');
       });
   };
 
@@ -766,10 +937,12 @@ export function SettingsPage() {
     if (savingWorkbookUiSettings) return;
     setSavingWorkbookUiSettings(true);
     rpc('settings.updateWorkbookUiSettings', {
+      theme: String(workbookUiDraft.theme || DEFAULT_WORKBOOK_THEME),
       showDebugConsole: workbookUiDraft.showDebugConsole === true,
     })
       .then((nextWorkbookUi) => {
         invalidateSettingsCache();
+        applyWorkbookThemeFromSettings({ workbookUi: nextWorkbookUi });
         setSavingWorkbookUiSettings(false);
         setSettings((current) => ({
           ...(current || {}),
@@ -857,6 +1030,98 @@ export function SettingsPage() {
       });
   };
 
+  const handleRemoveChannelPackage = (packageId, packageName) => {
+    const normalizedPackageId = String(packageId || '').trim();
+    if (!normalizedPackageId || removingChannelPackageId) return;
+    const label = String(packageName || 'this channel package').trim() || 'this channel package';
+    if (!window.confirm(`Remove ${label} from local installed channel packages?`)) {
+      return;
+    }
+    setRemovingChannelPackageId(normalizedPackageId);
+    rpc('channelPackages.removePackage', normalizedPackageId)
+      .then(() => reloadInstalledChannelPackages())
+      .then(() => {
+        setRemovingChannelPackageId('');
+      })
+      .catch((error) => {
+        setRemovingChannelPackageId('');
+        window.alert(
+          error.reason || error.message || 'Failed to remove installed channel package',
+        );
+      });
+  };
+
+  const handleInstallChannelBlueprint = (blueprintId) => {
+    const normalizedBlueprintId = String(blueprintId || '').trim();
+    if (!normalizedBlueprintId || installingBlueprintId) return;
+    setInstallingBlueprintId(normalizedBlueprintId);
+    rpc('channelPackages.exportBlueprintPackage', normalizedBlueprintId)
+      .then((pkg) =>
+        rpc('channelPackages.importPackage', {
+          package: pkg,
+          publishState: 'installed',
+        }),
+      )
+      .then(() => reloadInstalledChannelPackages())
+      .then(() => {
+        setInstallingBlueprintId('');
+      })
+      .catch((error) => {
+        setInstallingBlueprintId('');
+        window.alert(
+          error.reason || error.message || 'Failed to install channel blueprint locally',
+        );
+      });
+  };
+
+  const handlePublishChannelBlueprint = (blueprintId, blueprint) => {
+    const normalizedBlueprintId = String(blueprintId || '').trim();
+    if (!normalizedBlueprintId || publishingBlueprintId) return;
+    const defaultTitle =
+      String((blueprint && blueprint.name) || normalizedBlueprintId).trim() ||
+      normalizedBlueprintId;
+    const title = window.prompt('Hub title', defaultTitle);
+    if (!title || !String(title).trim()) return;
+    const description = window.prompt(
+      'Hub description',
+      String((blueprint && blueprint.summary) || '').trim(),
+    );
+    if (!description || !String(description).trim()) return;
+    const tagsText = window.prompt(
+      'Hub tags (comma separated)',
+      [
+        'channel',
+        'card-provider',
+        String((blueprint && blueprint.providerKey) || '').trim(),
+      ]
+        .filter(Boolean)
+        .join(', '),
+    );
+    setPublishingBlueprintId(normalizedBlueprintId);
+    rpc('hub.publishChannelBlueprint', {
+      providerId: normalizedBlueprintId,
+      title: String(title).trim(),
+      description: String(description).trim(),
+      tags: String(tagsText || '')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      images: [],
+    })
+      .then((result) => {
+        setPublishingBlueprintId('');
+        window.alert(
+          `Published to Hub: ${String((result && result.slug) || title).trim() || title}`,
+        );
+      })
+      .catch((error) => {
+        setPublishingBlueprintId('');
+        window.alert(
+          error.reason || error.message || 'Failed to publish channel blueprint to Hub',
+        );
+      });
+  };
+
   const aiProviders = Array.isArray(settings && settings.aiProviders)
     ? settings.aiProviders
     : [];
@@ -891,6 +1156,10 @@ export function SettingsPage() {
   const hubPublishDirty =
     JSON.stringify(savedHubPublish) !== JSON.stringify(hubPublishDraft);
   const savedWorkbookUi = {
+    theme: String(
+      (settings && settings.workbookUi && settings.workbookUi.theme) ||
+        DEFAULT_WORKBOOK_THEME,
+    ),
     showDebugConsole:
       !!(
         settings &&
@@ -918,6 +1187,8 @@ export function SettingsPage() {
           handleTestChannel={handleTestChannel}
           testingChannelId={testingChannelId}
           channelActivity={channelActivity}
+          connectingInstagramChannelId={connectingInstagramChannelId}
+          handleConnectInstagram={handleConnectInstagram}
         />
       );
     }
@@ -934,6 +1205,7 @@ export function SettingsPage() {
           savingHubPublishSettings={savingHubPublishSettings}
           hubPublishDirty={hubPublishDirty}
           workbookUiDraft={workbookUiDraft}
+          workbookThemeOptions={WORKBOOK_THEME_OPTIONS}
           onWorkbookUiDraftChange={handleWorkbookUiDraftChange}
           onSaveWorkbookUiSettings={handleSaveWorkbookUiSettings}
           savingWorkbookUiSettings={savingWorkbookUiSettings}
@@ -959,6 +1231,16 @@ export function SettingsPage() {
           installedFormulas={installedFormulas}
           removingInstallationId={removingInstallationId}
           onRemoveInstallation={handleRemoveInstallation}
+          installedChannelPackages={installedChannelPackages}
+          removingChannelPackageId={removingChannelPackageId}
+          onRemoveChannelPackage={handleRemoveChannelPackage}
+          onAddChannelFromPackage={handleAddChannelFromPackage}
+          availableChannelBlueprints={availableChannelBlueprints}
+          installingBlueprintId={installingBlueprintId}
+          publishingBlueprintId={publishingBlueprintId}
+          onInstallChannelBlueprint={handleInstallChannelBlueprint}
+          onPublishChannelBlueprint={handlePublishChannelBlueprint}
+          addingChannel={addingChannel}
         />
       );
     }

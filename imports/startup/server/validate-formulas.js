@@ -35,6 +35,10 @@ function buildBundledManifestHashes(manifest) {
   }));
 }
 
+function isVirtualFormulaManifestFile(fileName) {
+  return String(fileName || '').includes('/');
+}
+
 export function validateDiscoveredFormulasOnServer() {
   const manifest = getRegisteredFormulaManifest();
   const formulasDir = getFormulaDirectory();
@@ -43,10 +47,12 @@ export function validateDiscoveredFormulasOnServer() {
     return buildBundledManifestHashes(manifest);
   }
 
+  const diskManifest = manifest.filter((item) => !isVirtualFormulaManifestFile(item.file));
+  const virtualManifest = manifest.filter((item) => isVirtualFormulaManifestFile(item.file));
   const manifestByFile = new Map();
 
-  for (let i = 0; i < manifest.length; i += 1) {
-    const item = manifest[i];
+  for (let i = 0; i < diskManifest.length; i += 1) {
+    const item = diskManifest[i];
     manifestByFile.set(String(item.file || ''), item);
   }
 
@@ -75,15 +81,15 @@ export function validateDiscoveredFormulasOnServer() {
     });
   }
 
-  if (manifest.length !== discoveredFiles.length) {
-    const manifestFiles = manifest.map((m) => m.file);
+  if (diskManifest.length !== discoveredFiles.length) {
+    const manifestFiles = diskManifest.map((m) => m.file);
     const missing = manifestFiles.filter((f) => !discoveredFiles.includes(f));
     const extra = discoveredFiles.filter((f) => !manifestFiles.includes(f));
 
     throw new Error(
-      `Formula auto-discovery manifest does not match files on disk (manifest: ${manifest.length}, disk: ${discoveredFiles.length}, missing from disk: [${missing.join(', ')}], extra on disk: [${extra.join(', ')}])`
+      `Formula auto-discovery manifest does not match files on disk (manifest: ${diskManifest.length}, disk: ${discoveredFiles.length}, missing from disk: [${missing.join(', ')}], extra on disk: [${extra.join(', ')}])`
     );
   }
 
-  return fileHashes;
+  return fileHashes.concat(buildBundledManifestHashes(virtualManifest));
 }

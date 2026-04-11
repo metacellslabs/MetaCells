@@ -3,9 +3,9 @@ import { AIService } from '../../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../../engine/storage-service.js';
 import { GRID_COLS, GRID_ROWS } from '../../../engine/constants.js';
 import {
-  applyCardsFormulaRuntimeMeta,
-  resolveCardsFormulaInvocation,
-} from '../../cards/index.js';
+  applyChannelFormulaRuntimeMeta,
+  resolveChannelFormulaInvocation,
+} from '../../channels/formula-runtime.js';
 import {
   ensureRuntimeVirtualFormulaRun,
   loadInstalledVirtualFormulaDefinitions,
@@ -23,6 +23,7 @@ import {
   isExplicitAsyncAIFormula,
   isGeneratedAIResultSource,
 } from '../../../lib/ai-formula.js';
+import { debugLog } from '../../../lib/debug-log.js';
 
 function columnIndexToLabel(index) {
   let n = index;
@@ -113,6 +114,83 @@ function buildChangedCellKeySet(changedSignals) {
     result[makeCellGraphKey(signal.sheetId, signal.cellId)] = true;
   }
   return result;
+}
+
+function getPendingMentionDependencyMessage(formulaEngine, sheetId, rawValue) {
+  const raw = String(rawValue || '').trim();
+  if (!raw) return '';
+  if (!(getAIResultMode(raw, null) || raw.charAt(0) === '=')) {
+    return '';
+  }
+  if (
+    !formulaEngine ||
+    typeof formulaEngine.collectExplicitMentionTokens !== 'function' ||
+    typeof formulaEngine.isExplicitMentionDependencyResolved !== 'function' ||
+    typeof formulaEngine.formatPendingMentionDependencyMessage !== 'function'
+  ) {
+    return '';
+  }
+  const mentions = formulaEngine.collectExplicitMentionTokens(raw);
+  if (!Array.isArray(mentions) || !mentions.length) return '';
+  const pendingMentions = mentions.filter(
+    (mention) =>
+      !formulaEngine.isExplicitMentionDependencyResolved(sheetId, mention),
+  );
+  if (!pendingMentions.length) return '';
+  return String(
+    formulaEngine.formatPendingMentionDependencyMessage(pendingMentions) || '',
+  ).trim();
+}
+
+function applyPendingDependencyResult({
+  storageService,
+  formulaEngine,
+  sheetId,
+  cellId,
+  rawValue,
+  valuesBySheet,
+  errorsBySheet,
+  dependenciesBySheet,
+  processedEventIdsBySheet,
+  channelPayloads,
+  dependencySignatureCache,
+  channelPayloadSignature,
+}) {
+  const waitingMessage = getPendingMentionDependencyMessage(
+    formulaEngine,
+    sheetId,
+    rawValue,
+  );
+  if (!waitingMessage) return false;
+  const storedDependencies = storageService.getCellDependencies(sheetId, cellId);
+  const dependencySignature = buildDependencySignatureCached(
+    storageService,
+    storedDependencies,
+    channelPayloads,
+    dependencySignatureCache,
+    channelPayloadSignature,
+  );
+  const processedEventIds = buildProcessedChannelEventIdsCached(
+    storedDependencies,
+    channelPayloads,
+    dependencySignatureCache,
+    channelPayloadSignature,
+  );
+  valuesBySheet[sheetId] = valuesBySheet[sheetId] || {};
+  errorsBySheet[sheetId] = errorsBySheet[sheetId] || {};
+  dependenciesBySheet[sheetId] = dependenciesBySheet[sheetId] || {};
+  processedEventIdsBySheet[sheetId] = processedEventIdsBySheet[sheetId] || {};
+  valuesBySheet[sheetId][cellId] = '...';
+  dependenciesBySheet[sheetId][cellId] = storedDependencies;
+  processedEventIdsBySheet[sheetId][cellId] = processedEventIds;
+  storageService.setComputedCellValue(sheetId, cellId, '...', 'pending', '', {
+    dependencySignature,
+    displayValue: waitingMessage,
+  });
+  storageService.setCellRuntimeState(sheetId, cellId, {
+    lastProcessedChannelEventIds: processedEventIds,
+  });
+  return true;
 }
 
 function readDependencySignatureForScan(storageService, sheetId, cellId) {
@@ -273,9 +351,9 @@ function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
   return { hasComputedValue: false, computedValue: '' };
 }
 
-function resolvePendingCardsFormulaResult(result, runtimeMeta) {
+function resolvePendingChannelFormulaResult(result, runtimeMeta, connectorId) {
   const output = result && typeof result === 'object' ? result : {};
-  applyCardsFormulaRuntimeMeta(output, runtimeMeta);
+  applyChannelFormulaRuntimeMeta(output, runtimeMeta, connectorId);
   return {
     hasComputedValue: Object.prototype.hasOwnProperty.call(output, 'computedValue'),
     computedValue: output.computedValue,
@@ -298,14 +376,12 @@ function stripChannelMentionsForReuse(text) {
 }
 
 function stripLeadingShortcutMarkersForReuse(text) {
-  return String(text == null ? '' : text)
-    .replace(/^\s*(?:[#>']\s*)+/, '')
-    .trim();
+  return String(text == null ? '' : text).trim();
 }
 
-function getVisibleAIPromptForReuse(rawValue) {
+function getVisibleAIPromptForReuse(rawValue, metaValue) {
   const raw = String(rawValue == null ? '' : rawValue);
-  const aiResultMode = getAIResultMode(raw, null);
+  const aiResultMode = getAIResultMode(raw, metaValue);
   if (!aiResultMode) return '';
   return stripChannelMentionsForReuse(
     stripLeadingShortcutMarkersForReuse(raw),
@@ -529,10 +605,14 @@ async function ensureChangedRawCellEmbeddings(storageService, changedSignals) {
   for (let i = 0; i < signals.length; i += 1) {
     const signal = signals[i] || {};
     if (signal.kind !== 'cell') continue;
+    const meta =
+      typeof storageService.getCellMeta === 'function'
+        ? storageService.getCellMeta(signal.sheetId, signal.cellId)
+        : null;
     const raw = String(
       storageService.getCellValue(signal.sheetId, signal.cellId) || '',
     ).trim();
-    if (!raw || /^[=>#]/.test(raw) || getAIResultMode(raw, null)) continue;
+    if (!raw || /^=/.test(raw) || getAIResultMode(raw, meta)) continue;
     rawValues.push(raw);
   }
   if (!rawValues.length) return;
@@ -872,6 +952,60 @@ export function buildExplicitTargetCellMap(activeSheetId, targetCellIds) {
   return Object.keys(bySheet).length ? bySheet : null;
 }
 
+function addTargetCellToMap(targetMap, sheetId, cellId) {
+  const normalizedSheetId = String(sheetId || '');
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  if (!normalizedSheetId || !normalizedCellId) return;
+  if (!targetMap[normalizedSheetId]) targetMap[normalizedSheetId] = {};
+  targetMap[normalizedSheetId][normalizedCellId] = true;
+}
+
+function buildExecutionTargetCellMap(workbookData, changedSignals) {
+  const signals = Array.isArray(changedSignals) ? changedSignals : [];
+  if (!signals.length) return null;
+  const rawStorage = new MemoryWorkbookStorage(workbookData);
+  const storageService = new StorageService(rawStorage);
+  const bySheet = {};
+  let hasTargets = false;
+
+  for (let i = 0; i < signals.length; i += 1) {
+    const signal = signals[i] || {};
+    if (signal.kind === 'cell') {
+      const sheetId = String(signal.sheetId || '');
+      const cellId = String(signal.cellId || '').toUpperCase();
+      if (!sheetId || !cellId) continue;
+      const rawValue = String(storageService.getCellValue(sheetId, cellId) || '');
+      const cellRecord =
+        storageService &&
+        storageService.storage &&
+        typeof storageService.storage.getCellRecord === 'function'
+          ? storageService.storage.getCellRecord(sheetId, cellId)
+          : null;
+      const meta = cellRecord && typeof cellRecord === 'object' ? cellRecord.meta : null;
+      if (isExplicitAsyncAIFormula(rawValue, meta)) {
+        addTargetCellToMap(bySheet, sheetId, cellId);
+        hasTargets = true;
+        continue;
+      }
+    }
+
+    const affectedKeys = collectAffectedCellKeysFromSignals(workbookData, [signal]);
+    if (!affectedKeys) return null;
+    Object.keys(affectedKeys).forEach((cellKey) => {
+      const separatorIndex = cellKey.indexOf(':');
+      if (separatorIndex === -1) return;
+      addTargetCellToMap(
+        bySheet,
+        cellKey.slice(0, separatorIndex),
+        cellKey.slice(separatorIndex + 1),
+      );
+      hasTargets = true;
+    });
+  }
+
+  return hasTargets ? bySheet : null;
+}
+
 export function invalidateWorkbookDependencies(workbookData, changedSignals) {
   const targetCellMap = buildTargetCellMap(workbookData, changedSignals);
   if (!targetCellMap) {
@@ -897,7 +1031,7 @@ export function invalidateWorkbookDependencies(workbookData, changedSignals) {
           ? storageService.storage.getCellRecord(sheetId, cellId)
           : null;
       const meta = cellRecord && typeof cellRecord === 'object' ? cellRecord.meta : null;
-      const isFormula = !!(getAIResultMode(rawValue, meta) || /^[=>#]/.test(rawValue));
+      const isFormula = !!(getAIResultMode(rawValue, meta) || /^=/.test(rawValue));
       const isDirectlyChanged = !!changedCellKeys[sourceKey];
       const isExplicitAsyncFormula = isExplicitAsyncAIFormula(rawValue, meta);
       const clearsGeneratedResults = isGeneratedAIResultSource(rawValue, meta);
@@ -991,7 +1125,7 @@ export function rebuildWorkbookDependencyGraph(
             ? storageService.storage.getCellRecord(sheetId, cellId)
             : null;
         const meta = cellRecord && typeof cellRecord === 'object' ? cellRecord.meta : null;
-        if (!rawValue || !(getAIResultMode(rawValue, meta) || /^[=>#]/.test(rawValue))) {
+        if (!rawValue || !(getAIResultMode(rawValue, meta) || /^=/.test(rawValue))) {
           storageService.clearCellDependencies(sheetId, cellId);
           return;
         }
@@ -1020,7 +1154,7 @@ export function rebuildWorkbookDependencyGraph(
   return rawStorage.snapshot();
 }
 
-function inferComputedCellState(rawValue, computedValue) {
+function inferComputedCellState(rawValue, computedValue, metaValue) {
   const raw = String(rawValue || '');
   const value = String(computedValue == null ? '' : computedValue);
   const attachment = parseAttachmentSource(raw);
@@ -1039,7 +1173,7 @@ function inferComputedCellState(rawValue, computedValue) {
   if (value === '#REF!' || value === '#ERROR' || value === '#SELECT_FILE')
     return 'error';
   if (value.indexOf('#AI_ERROR:') === 0) return 'error';
-  if (getAIResultMode(raw, null)) {
+  if (getAIResultMode(raw, metaValue)) {
     if (value === '...' || value === '(manual: click Update)') return 'pending';
     return 'resolved';
   }
@@ -1291,7 +1425,11 @@ function canReuseComputedCell(
     const state = String(storageService.getCellState(sheetId, cellId) || '');
     return state === 'resolved';
   }
-  if (!raw || !(getAIResultMode(raw, null) || /^[=>#]/.test(raw))) return false;
+  const meta =
+    storageService && typeof storageService.getCellMeta === 'function'
+      ? storageService.getCellMeta(sheetId, cellId)
+      : null;
+  if (!raw || !(getAIResultMode(raw, meta) || /^=/.test(raw))) return false;
   if (forceRefreshAI || manualTriggerAI) return false;
   if (raw.charAt(0) === '=') {
     const displayValue = String(
@@ -1305,11 +1443,11 @@ function canReuseComputedCell(
     storageService.getCellComputedValue(sheetId, cellId) || '',
   );
   if (!value) return false;
-  const aiResultMode = getAIResultMode(raw, null);
+  const aiResultMode = getAIResultMode(raw, meta);
   if (aiResultMode) {
     const normalizedValue = String(value || '').trim();
     const normalizedRaw = String(raw || '').trim();
-    const normalizedPrompt = getVisibleAIPromptForReuse(raw);
+    const normalizedPrompt = getVisibleAIPromptForReuse(raw, meta);
     if (
       !normalizedValue ||
       normalizedValue === normalizedRaw ||
@@ -1337,8 +1475,16 @@ export async function computeSheetSnapshot({
   computeReasonAI = '',
   changedSignals = [],
   explicitTargetCellMap = null,
+  waitForPendingAI = true,
 }) {
   const dependencySignatureCache = new Map();
+  const settleTraceId = [
+    'compute',
+    String(sheetDocumentId || '').trim(),
+    String(activeSheetId || '').trim(),
+  ]
+    .filter(Boolean)
+    .join(':');
   const channelPayloadSignature = buildChannelPayloadSignature(channelPayloads);
   const rebuiltWorkbookCache = new WeakMap();
   const getRebuiltWorkbook = (sourceWorkbook) => {
@@ -1443,6 +1589,28 @@ export async function computeSheetSnapshot({
         const sourceRuntimeMeta = {};
         let sourceCardsResult = null;
         try {
+          const sourceRawValue = storageService.getCellValue(
+            sourceSheetId,
+            sourceCellId,
+          );
+          if (
+            applyPendingDependencyResult({
+              storageService,
+              formulaEngine,
+              sheetId: sourceSheetId,
+              cellId: sourceCellId,
+              rawValue: sourceRawValue,
+              valuesBySheet: asyncComputedValues,
+              errorsBySheet: asyncComputedErrors,
+              dependenciesBySheet: asyncDependenciesBySheet,
+              processedEventIdsBySheet: asyncProcessedEventIds,
+              channelPayloads,
+              dependencySignatureCache,
+              channelPayloadSignature,
+            })
+          ) {
+            continue;
+          }
           let computedValue = await evaluateCellWithSearchEmbeddings(
             formulaEngine,
             storageService,
@@ -1480,17 +1648,18 @@ export async function computeSheetSnapshot({
             }
           }
           if (
-            sourceRuntimeMeta.cardsFormulaInvocation &&
-            sourceRuntimeMeta.cardsFormulaInvocation.pending
+            sourceRuntimeMeta.channelFormulaInvocation &&
+            sourceRuntimeMeta.channelFormulaInvocation.pending
           ) {
-            sourceCardsResult = resolvePendingCardsFormulaResult(
-              await resolveCardsFormulaInvocation({
-                ...sourceRuntimeMeta.cardsFormulaInvocation,
+            sourceCardsResult = resolvePendingChannelFormulaResult(
+              await resolveChannelFormulaInvocation({
+                ...sourceRuntimeMeta.channelFormulaInvocation,
                 sheetDocumentId,
                 activeSheetId: sourceSheetId,
                 rootCellId: sourceCellId,
               }),
               sourceRuntimeMeta,
+              sourceRuntimeMeta.channelFormulaInvocation.connectorId,
             );
             if (sourceCardsResult.hasComputedValue) {
               computedValue = sourceCardsResult.computedValue;
@@ -1523,6 +1692,7 @@ export async function computeSheetSnapshot({
               : inferComputedCellState(
                   storageService.getCellValue(sourceSheetId, sourceCellId),
                   computedValue,
+                  storageService.getCellMeta(sourceSheetId, sourceCellId),
                 ),
             sourceCardsResult ? String(sourceCardsResult.error || '') : '',
             {
@@ -1663,6 +1833,25 @@ export async function computeSheetSnapshot({
           const runtimeMeta = {};
           let cardsResult = null;
           try {
+            const rawValue = storageService.getCellValue(sheetId, cellId);
+            if (
+              applyPendingDependencyResult({
+                storageService,
+                formulaEngine,
+                sheetId,
+                cellId,
+                rawValue,
+                valuesBySheet: asyncComputedValues,
+                errorsBySheet: asyncComputedErrors,
+                dependenciesBySheet: asyncDependenciesBySheet,
+                processedEventIdsBySheet: asyncProcessedEventIds,
+                channelPayloads,
+                dependencySignatureCache,
+                channelPayloadSignature,
+              })
+            ) {
+              continue;
+            }
             let computedValue = await evaluateCellWithSearchEmbeddings(
               formulaEngine,
               storageService,
@@ -1700,17 +1889,18 @@ export async function computeSheetSnapshot({
               }
             }
             if (
-              runtimeMeta.cardsFormulaInvocation &&
-              runtimeMeta.cardsFormulaInvocation.pending
+              runtimeMeta.channelFormulaInvocation &&
+              runtimeMeta.channelFormulaInvocation.pending
             ) {
-              cardsResult = resolvePendingCardsFormulaResult(
-                await resolveCardsFormulaInvocation({
-                  ...runtimeMeta.cardsFormulaInvocation,
+              cardsResult = resolvePendingChannelFormulaResult(
+                await resolveChannelFormulaInvocation({
+                  ...runtimeMeta.channelFormulaInvocation,
                   sheetDocumentId,
                   activeSheetId: sheetId,
                   rootCellId: cellId,
                 }),
                 runtimeMeta,
+                runtimeMeta.channelFormulaInvocation.connectorId,
               );
               if (cardsResult.hasComputedValue) {
                 computedValue = cardsResult.computedValue;
@@ -1742,6 +1932,7 @@ export async function computeSheetSnapshot({
                 : inferComputedCellState(
                     storageService.getCellValue(sheetId, cellId),
                     computedValue,
+                    storageService.getCellMeta(sheetId, cellId),
                   ),
               cardsResult ? String(cardsResult.error || '') : '',
               {
@@ -1870,13 +2061,40 @@ export async function computeSheetSnapshot({
   const processedEventIdsBySheet = {};
   const targetWorkbookData =
     !forceRefreshAI &&
-    !explicitTargetCellMap &&
     !isDependencyGraphAuthoritative(workbookData)
       ? getRebuiltWorkbook(workbookData)
       : workbookData;
+  const normalizedComputeReasonAI = String(computeReasonAI || '')
+    .trim()
+    .toLowerCase();
+  const shouldNarrowAsyncExecutionToSourceOnly =
+    normalizedComputeReasonAI === 'edit-commit' ||
+    normalizedComputeReasonAI === 'raw-edit';
+  const executionTargetCellMap =
+    !forceRefreshAI &&
+    !manualTriggerAI &&
+    shouldNarrowAsyncExecutionToSourceOnly
+      ? buildExecutionTargetCellMap(targetWorkbookData, changedSignals)
+      : null;
   const targetCellMap = forceRefreshAI
     ? null
-    : explicitTargetCellMap || buildTargetCellMap(targetWorkbookData, changedSignals);
+    : executionTargetCellMap ||
+      explicitTargetCellMap ||
+      buildTargetCellMap(targetWorkbookData, changedSignals);
+  const shouldSkipUntargetedManualAI =
+    manualTriggerAI &&
+    !forceRefreshAI &&
+    !explicitTargetCellMap &&
+    (!Array.isArray(changedSignals) || changedSignals.length === 0);
+
+  if (shouldSkipUntargetedManualAI) {
+    rawStorage.markDependencyGraphAuthoritative(true, 'compute-manual-skip');
+    return {
+      values: {},
+      valuesBySheet,
+      workbook: rawStorage.snapshot(),
+    };
+  }
 
   const evaluateWorkbook = async () => {
     for (
@@ -1899,6 +2117,25 @@ export async function computeSheetSnapshot({
       for (let i = 0; i < evaluationPlan.length; i += 1) {
         const cellId = evaluationPlan[i];
         if (targetCellMap && !targetCells?.[cellId]) {
+          continue;
+        }
+        const rawValue = storageService.getCellValue(sheetId, cellId);
+        if (
+          applyPendingDependencyResult({
+            storageService,
+            formulaEngine,
+            sheetId,
+            cellId,
+            rawValue,
+            valuesBySheet,
+            errorsBySheet,
+            dependenciesBySheet,
+            processedEventIdsBySheet,
+            channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
+          })
+        ) {
           continue;
         }
         const storedDependencies = storageService.getCellDependencies(
@@ -1978,17 +2215,18 @@ export async function computeSheetSnapshot({
             }
           }
           if (
-            runtimeMeta.cardsFormulaInvocation &&
-            runtimeMeta.cardsFormulaInvocation.pending
+            runtimeMeta.channelFormulaInvocation &&
+            runtimeMeta.channelFormulaInvocation.pending
           ) {
-            cardsResult = resolvePendingCardsFormulaResult(
-              await resolveCardsFormulaInvocation({
-                ...runtimeMeta.cardsFormulaInvocation,
+            cardsResult = resolvePendingChannelFormulaResult(
+              await resolveChannelFormulaInvocation({
+                ...runtimeMeta.channelFormulaInvocation,
                 sheetDocumentId,
                 activeSheetId: sheetId,
                 rootCellId: cellId,
               }),
               runtimeMeta,
+              runtimeMeta.channelFormulaInvocation.connectorId,
             );
             if (cardsResult.hasComputedValue) {
               computedValue = cardsResult.computedValue;
@@ -2025,6 +2263,7 @@ export async function computeSheetSnapshot({
               : inferComputedCellState(
                   storageService.getCellValue(sheetId, cellId),
                   computedValue,
+                  storageService.getCellMeta(sheetId, cellId),
                 ),
             cardsResult ? String(cardsResult.error || '') : '',
             {
@@ -2105,6 +2344,15 @@ export async function computeSheetSnapshot({
 
   rawStorage.markDependencyGraphAuthoritative(true, 'compute');
 
+  if (waitForPendingAI === false) {
+    await saveSnapshot(valuesBySheet, errorsBySheet, processedEventIdsBySheet);
+    return {
+      values: valuesBySheet[activeSheetId] || {},
+      valuesBySheet,
+      workbook: rawStorage.snapshot(),
+    };
+  }
+
   // Wait for pending AI requests to complete before returning.
   // Loop because dependent cells (e.g. D5 depends on D4) may generate NEW
   // AI requests once their dependencies resolve — a single wait is not enough.
@@ -2119,7 +2367,20 @@ export async function computeSheetSnapshot({
     aiService.hasPendingRequests()
   ) {
     aiSettleRound += 1;
+    const settleStartedAt = Date.now();
+    debugLog('aiSettleLoop', '[ai-settle][server]', {
+      traceId: settleTraceId,
+      step: 'settle.wait.start',
+      round: aiSettleRound,
+      elapsedMs: 0,
+    });
     await aiService.waitForPendingRequests();
+    debugLog('aiSettleLoop', '[ai-settle][server]', {
+      traceId: settleTraceId,
+      step: 'settle.wait.done',
+      round: aiSettleRound,
+      elapsedMs: Date.now() - settleStartedAt,
+    });
 
     // After waiting:
     // - OWN requests: onInvalidate already updated rawStorage with correct AI results.
@@ -2129,7 +2390,20 @@ export async function computeSheetSnapshot({
     //
     // Re-run evaluateWorkbook() so valuesBySheet gets the correct (non-'...') values.
     // This also ensures rawStorage is updated for shared-request cases.
+    const reevaluateStartedAt = Date.now();
+    debugLog('aiSettleLoop', '[ai-settle][server]', {
+      traceId: settleTraceId,
+      step: 'settle.reevaluate.start',
+      round: aiSettleRound,
+      elapsedMs: 0,
+    });
     await evaluateWorkbook();
+    debugLog('aiSettleLoop', '[ai-settle][server]', {
+      traceId: settleTraceId,
+      step: 'settle.reevaluate.done',
+      round: aiSettleRound,
+      elapsedMs: Date.now() - reevaluateStartedAt,
+    });
     rawStorage.markDependencyGraphAuthoritative(true, 'compute');
   }
   await saveSnapshot(valuesBySheet, errorsBySheet, processedEventIdsBySheet);

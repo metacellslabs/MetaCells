@@ -42,6 +42,11 @@ Important: this runtime is SQLite-backed, not Meteor/Mongo-backed. When tracing 
   - runtime role setup
   - jobs worker / channel worker startup
   - mobile/workflow endpoints
+- `worker.js`
+  - worker-only bootstrap
+  - jobs worker startup
+  - channel polling startup
+  - no HTTP or websocket listener
 
 ### Main shared runtime
 
@@ -80,6 +85,8 @@ Important: this runtime is SQLite-backed, not Meteor/Mongo-backed. When tracing 
   - installable/runtime-executed virtual formulas and watcher integration
 - `imports/api/jobs/`
   - durable worker queue used by AI/files and other background tasks
+  - pluggable execution backends with a named delivery contract
+  - desktop operational model: `docs/jobs-backends-desktop-runtime.md`
 - `imports/api/schedules/`
   - schedule execution and AI-assisted scheduling flows
 - `server/`
@@ -141,16 +148,77 @@ At startup it:
 - initializes settings and sheets
 - mounts artifact and channel-attachment routes
 - starts websocket broadcasting on `/ws`
-- starts jobs and channel polling workers in the main web process
+- in `web` role, serves HTTP/API/WS
+- in `worker` role, background execution runs through `worker.js`
 
 Related files:
 
 - `imports/startup/server/runtime-role.js`
-  - normalized runtime-role helper; the standalone app now runs as a single web process
+  - normalized runtime-role helper for `web` and `worker`
 - `server/ws.js`
   - workbook websocket subscriptions, acks, and heartbeat
 - `server/ws-events.js`
   - server-scoped event fanout
+
+Local role-specific commands:
+
+- `npm run start:web`
+  - starts the web/API runtime
+- `npm run start:worker`
+  - starts the background worker runtime
+- `npm run dev`
+  - builds the frontend bundle first
+  - starts local NATS with JetStream via `docker compose`
+  - starts both the web runtime and the worker runtime against the local broker
+  - shuts the local compose stack down when the dev process exits
+
+## Jobs Backends
+
+The durable jobs layer is split into:
+
+- persisted job state in SQLite
+- a backend selector under `imports/api/jobs/backend/`
+- delivery semantics exposed to the worker through a named contract:
+  - `ack()`
+  - `retry(delayMs)`
+  - `fail(reason)`
+  - `heartbeat()`
+- enqueue metadata exposed to backends through a named request shape:
+  - `type`
+  - `jobId`
+  - `payload`
+  - `notBeforeAt`
+
+Available backends:
+
+- `sqlite`
+  - local fallback backend
+  - durable state remains in SQLite
+  - wakes the local executor directly through the backend contract
+  - fallback DB-driven worker orchestration path
+- `inline`
+  - in-process contract test backend
+  - useful for portability checks and narrow tests
+  - not durable across process restarts
+- `jetstream`
+  - NATS JetStream-backed execution plane
+  - delivery/claim/retry/heartbeat semantics come from the broker
+  - scheduled jobs project `notBeforeAt` in SQLite and defer execution with backend retry semantics
+  - retry timing projects `nextRetryAt` in SQLite for observability only; broker delivery remains the control plane
+  - worker startup republishes active SQLite jobs into JetStream by default
+  - set `METACELLS_JETSTREAM_REPUBLISH_ON_STARTUP=false` to opt out
+
+Backend selection:
+
+- `METACELLS_JOBS_BACKEND=sqlite`
+- `METACELLS_JOBS_BACKEND=inline`
+- `METACELLS_JOBS_BACKEND=jetstream`
+
+Compatibility aliases:
+
+- `nats` -> `jetstream`
+- `mongo` -> `sqlite`
+- `memory` / `in-memory` -> `inline`
 
 ## Workbook Persistence Model
 

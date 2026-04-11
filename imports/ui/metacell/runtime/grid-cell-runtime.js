@@ -14,8 +14,8 @@ export function buildGridCellMarkup(rowIndex, colIndex) {
   var cellId = letter + rowIndex;
   if (!rowIndex || !colIndex) return rowIndex || letter;
   return (
-    "<div class='cell-prefix-strip' aria-hidden='true'></div>" +
     "<div class='cell-output'></div>" +
+    "<div class='cell-lock-indicator' aria-hidden='true'></div>" +
     "<div class='cell-status' aria-hidden='true'></div>" +
     "<div class='cell-schedule-indicator' aria-hidden='true'></div>" +
     "<button type='button' class='cell-focus-proxy' tabindex='0' data-testid='grid-cell-focus-proxy' data-cell-id='" +
@@ -103,29 +103,32 @@ export function ensureGridCellChrome(cell, input) {
   removeDirectGridCellChild(cell, 'cell-react-shell');
   removeAllDirectGridCellChildren(cell, 'cell-prefix-strip');
   removeAllDirectGridCellChildren(cell, 'cell-output');
+  removeAllDirectGridCellChildren(cell, 'cell-lock-indicator');
   removeAllDirectGridCellChildren(cell, 'cell-status');
   removeAllDirectGridCellChildren(cell, 'cell-schedule-indicator');
-  var prefixStrip = getDirectGridCellChild(cell, 'cell-prefix-strip');
-  if (!prefixStrip) {
-    prefixStrip = document.createElement('div');
-    prefixStrip.className = 'cell-prefix-strip';
-    prefixStrip.setAttribute('aria-hidden', 'true');
-    cell.insertBefore(prefixStrip, cell.firstChild || null);
-  }
   var output = getDirectGridCellChild(cell, 'cell-output');
   if (!output) {
     output = document.createElement('div');
     output.className = 'cell-output';
-    if (prefixStrip.nextSibling) cell.insertBefore(output, prefixStrip.nextSibling);
+    if (cell.firstChild) cell.insertBefore(output, cell.firstChild);
     else cell.appendChild(output);
   }
 
   var status = getDirectGridCellChild(cell, 'cell-status');
+  var lockIndicator = getDirectGridCellChild(cell, 'cell-lock-indicator');
+  if (!lockIndicator) {
+    lockIndicator = document.createElement('div');
+    lockIndicator.className = 'cell-lock-indicator';
+    lockIndicator.setAttribute('aria-hidden', 'true');
+    if (output.nextSibling) cell.insertBefore(lockIndicator, output.nextSibling);
+    else cell.appendChild(lockIndicator);
+  }
+
   if (!status) {
     status = document.createElement('div');
     status.className = 'cell-status';
     status.setAttribute('aria-hidden', 'true');
-    if (output.nextSibling) cell.insertBefore(status, output.nextSibling);
+    if (lockIndicator.nextSibling) cell.insertBefore(status, lockIndicator.nextSibling);
     else cell.appendChild(status);
   }
 

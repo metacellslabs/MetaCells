@@ -20,6 +20,11 @@ export default defineAIProvider({
     'Set the deployed model name you want MetaCells to call.',
     'If your proxy requires a bearer token, paste it into API key.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: false,
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

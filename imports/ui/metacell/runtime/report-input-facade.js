@@ -7,7 +7,13 @@ export function readLinkedReportInputValue(app, sheetId, cellId) {
   if (!app) return '';
   var targetCellId = String(cellId || '').toUpperCase();
   var raw = app.storage.getCellValue(sheetId, targetCellId);
-  if (raw && raw.charAt(0) !== '=' && raw.charAt(0) !== '>') return String(raw);
+  var meta =
+    app.storage && typeof app.storage.getCellMeta === 'function'
+      ? app.storage.getCellMeta(sheetId, targetCellId)
+      : null;
+  if (raw && raw.charAt(0) !== '=' && !(meta && meta.ai && meta.ai.resultMode)) {
+    return String(raw);
+  }
   return String(app.readCellComputedValue(sheetId, targetCellId) || '');
 }
 

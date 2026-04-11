@@ -31,6 +31,7 @@ import './imports/api/artifacts/index.js';
 import './imports/api/assistant/index.js';
 import './imports/api/schedules/index.js';
 import './imports/api/testing/index.js';
+import './imports/api/provider-packages/index.js';
 
 // --- Import channel system ---
 import { startChannelPollingWorker } from './imports/api/channels/server/index.js';
@@ -43,7 +44,7 @@ import { validateDiscoveredChannelConnectorsOnServer } from './imports/startup/s
 // --- Import route handlers ---
 import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
-import { createCardsKycMiddleware } from './imports/api/cards/index.js';
+import { createChannelExtensionMiddleware } from './imports/api/channels/server/web-middleware.js';
 
 // --- Import init functions ---
 import { initSettings, getJobSettingsSync } from './imports/api/settings/index.js';
@@ -52,6 +53,7 @@ import {
   startSheetsStartupSelfHealBackground,
 } from './imports/api/sheets/index.js';
 import {
+  getJobsBackendKind,
   registerJobsRuntimeHooks,
   startJobsWorker,
 } from './imports/api/jobs/index.js';
@@ -68,13 +70,52 @@ import {
   parseAttachmentSourceValue,
 } from './imports/api/artifacts/index.js';
 import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
+import { debugLog } from './imports/lib/debug-log.js';
 
 // --- Build Express app ---
 const app = express();
 const server = http.createServer(app);
+let workbookWss = null;
+let shuttingDown = false;
+const activeSockets = new Set();
+const SERVER_STARTUP_TIMEOUT_MS = 30_000;
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+function unrefTimer(timer) {
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return timer;
+}
+
+async function withTimeout(promise, label, timeoutMs = SERVER_STARTUP_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${String(label || 'server startup step')} timed out after ${timeoutMs} ms`));
+        }, timeoutMs);
+        unrefTimer(timer);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function captureRawBody(req, _res, buffer) {
+  if (!buffer || !buffer.length) return;
+  req.rawBody = Buffer.from(buffer);
+}
+
+server.on('connection', (socket) => {
+  activeSockets.add(socket);
+  socket.on('close', () => {
+    activeSockets.delete(socket);
+  });
+});
+
+app.use(express.json({ limit: '50mb', verify: captureRawBody }));
+app.use(express.urlencoded({ extended: true, limit: '50mb', verify: captureRawBody }));
 
 function normalizeMobileText(value) {
   return String(value || '').trim();
@@ -376,7 +417,7 @@ async function cleanupStaleMobileRunSheetsOnStartup() {
     removed += 1;
   }
   if (removed) {
-    console.log('[mobile] startup.cleaned_mobile_run_sheets', { removed });
+    debugLog('mobileStartup', '[mobile] startup.cleaned_mobile_run_sheets', { removed });
   }
 }
 
@@ -1534,7 +1575,7 @@ app.get('/api/mobile/automations/runs/:runId', async (req, res) => {
 // --- Static asset routes ---
 app.use(createArtifactMiddleware());
 app.use(createChannelEventAttachmentMiddleware());
-app.use(createCardsKycMiddleware());
+app.use(createChannelExtensionMiddleware());
 
 // --- Serve frontend (Vite dev middleware or production static files) ---
 async function setupFrontend() {
@@ -1561,7 +1602,7 @@ function getDatabasePath() {
 }
 
 async function main() {
-  console.log('[server] startup.begin', {
+  debugLog('serverStartup', '[server] startup.begin', {
     pid: process.pid,
     marker: SERVER_STARTUP_MARKER,
     role: getRuntimeRole(),
@@ -1569,7 +1610,7 @@ async function main() {
     searchApiUrl: String(process.env.METACELLS_SEARCH_API_URL || ''),
   });
   const databasePath = getDatabasePath();
-  await connectToDatabase(databasePath);
+  await withTimeout(connectToDatabase(databasePath), 'connectToDatabase');
 
   // 2. Run startup validation
   validateDiscoveredFormulasOnServer();
@@ -1577,24 +1618,40 @@ async function main() {
   validateDiscoveredChannelConnectorsOnServer();
 
   // 3. Initialize data
-  await initSettings();
-  await initSheets();
-  await cleanupStaleMobileRunSheetsOnStartup();
+  await withTimeout(initSettings(), 'initSettings');
+  await withTimeout(initSheets(), 'initSheets');
+  await withTimeout(
+    cleanupStaleMobileRunSheetsOnStartup(),
+    'cleanupStaleMobileRunSheetsOnStartup',
+  );
 
   // 4. Run startup hooks registered by server modules
-  await runStartupHooks();
+  await withTimeout(runStartupHooks(), 'runStartupHooks');
 
   // 5. Set up job system
-  console.log('[runtime] role', { role: getRuntimeRole() });
+  debugLog('runtimeRole', '[runtime] role', { role: getRuntimeRole() });
+  debugLog('startupJobsSettings', '[runtime] jobs.settings', {
+    workerEnabled: getJobSettingsSync().workerEnabled,
+    backend: getJobsBackendKind(),
+  });
   registerJobsRuntimeHooks({
-    isWorkerEnabled: () => getJobSettingsSync().workerEnabled,
+    isWorkerEnabled: () => (isWorkerRuntime() ? getJobSettingsSync().workerEnabled : false),
   });
 
-  startJobsWorker();
-  startChannelPollingWorker();
+  if (isWorkerRuntime()) {
+    if (getJobSettingsSync().workerEnabled) {
+      startJobsWorker();
+    }
+    startChannelPollingWorker();
+    debugLog('serverStartup', '[server] worker runtime ready', {
+      role: getRuntimeRole(),
+      marker: SERVER_STARTUP_MARKER,
+    });
+    return;
+  }
 
   // 6. Set up frontend serving (Vite dev or production static)
-  await setupFrontend();
+  await withTimeout(setupFrontend(), 'setupFrontend');
 
   // 7. Start listening
   server.once('error', (error) => {
@@ -1609,29 +1666,86 @@ async function main() {
     process.exit(1);
   });
   server.listen(PORT, '0.0.0.0', () => {
-    setupWorkbookWebSocketServer(server);
-    console.log(`[server] listening on http://0.0.0.0:${PORT}`);
+    workbookWss = setupWorkbookWebSocketServer(server);
+    debugLog('serverStartup', `[server] listening on http://0.0.0.0:${PORT}`);
     startSheetsStartupSelfHealBackground(15000);
   });
 }
 
-process.on('SIGTERM', () => {
-  console.error('[server] received SIGTERM', {
+function shutdownServer(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const normalizedSignal = String(signal || 'unknown');
+  console.error('[server] shutdown.begin', {
+    signal: normalizedSignal,
     pid: process.pid,
     ppid: process.ppid,
+    activeSockets: activeSockets.size,
   });
+
+  const forceTimer = setTimeout(() => {
+    console.error('[server] shutdown.force', {
+      signal: normalizedSignal,
+      activeSockets: activeSockets.size,
+    });
+    activeSockets.forEach((socket) => {
+      try {
+        socket.destroy();
+      } catch (_error) {}
+    });
+    process.exit(1);
+  }, 5000);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
+  var pending = 1;
+  function finishOne() {
+    pending -= 1;
+    if (pending > 0) return;
+    clearTimeout(forceTimer);
+    console.error('[server] shutdown.complete', {
+      signal: normalizedSignal,
+    });
+    process.exit(0);
+  }
+
+  if (workbookWss && typeof workbookWss.close === 'function') {
+    pending += 1;
+    try {
+      workbookWss.clients.forEach((client) => {
+        try {
+          client.close();
+        } catch (_error) {}
+      });
+      workbookWss.close(() => {
+        finishOne();
+      });
+    } catch (_error) {
+      finishOne();
+    }
+  }
+
+  try {
+    server.close(() => {
+      finishOne();
+    });
+    activeSockets.forEach((socket) => {
+      try {
+        socket.end();
+      } catch (_error) {}
+    });
+  } catch (_error) {
+    finishOne();
+  }
+}
+
+process.on('SIGTERM', () => {
+  shutdownServer('SIGTERM');
 });
 process.on('SIGINT', () => {
-  console.error('[server] received SIGINT', {
-    pid: process.pid,
-    ppid: process.ppid,
-  });
+  shutdownServer('SIGINT');
 });
 process.on('SIGHUP', () => {
-  console.error('[server] received SIGHUP', {
-    pid: process.pid,
-    ppid: process.ppid,
-  });
+  shutdownServer('SIGHUP');
 });
 
 main().catch((err) => {

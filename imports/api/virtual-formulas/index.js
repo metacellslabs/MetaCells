@@ -8,6 +8,9 @@ import {
   ASYNC_CONTINUATION_KIND,
   registerAsyncContinuationHandler,
 } from '../async-continuations/index.js';
+import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
+import { getCardProviderBlueprintById } from '../channels/extensions/card-provider/registry.js';
+import { getSocialProviderBlueprintById } from '../channels/extensions/social-provider/registry.js';
 
 export const VirtualFormulaDefinitions = defineModel(
   'virtual_formula_definitions',
@@ -27,6 +30,13 @@ export const VirtualFormulaRunCheckpoints = defineModel(
 
 let refreshRuntimeInvocationHook = null;
 let evaluateRuntimeCellHook = null;
+const installedVirtualFormulaDefinitionsCache = new Map();
+const INSTALLED_VIRTUAL_FORMULA_DEFINITIONS_TTL_MS = 1_000;
+
+function unrefTimer(timer) {
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return timer;
+}
 
 function sha1(value) {
   return crypto.createHash('sha1').update(String(value || '')).digest('hex');
@@ -69,6 +79,55 @@ function normalizeStringArray(value) {
 
 function normalizeExternalSelectorValue(value) {
   return String(value || '').trim();
+}
+
+function resolveBlueprintForConnector(connectorId) {
+  const target = String(connectorId || '').trim();
+  if (!target) return null;
+  return getCardProviderBlueprintById(target) || getSocialProviderBlueprintById(target) || null;
+}
+
+function normalizeRequiredChannel(value, index) {
+  const item = asPlainObject(value);
+  const connectorId = String(item.connectorId || '').trim();
+  const connector = connectorId ? getRegisteredChannelConnectorById(connectorId) : null;
+  const blueprint = connectorId ? resolveBlueprintForConnector(connectorId) : null;
+  const blueprintId = String(
+    item.blueprintId ||
+      (blueprint && blueprint.id) ||
+      connectorId,
+  ).trim();
+  return {
+    id: normalizePackageId(
+      item.id || item.label || item.connectorId || `channel-${index + 1}`,
+      'channel',
+    ),
+    label: String(item.label || item.connectorId || `channel-${index + 1}`).trim(),
+    connectorId,
+    channelId: String(item.channelId || '').trim(),
+    packageId: String(item.packageId || '').trim(),
+    blueprintId,
+    providerTemplate: String(
+      item.providerTemplate ||
+        (blueprint && blueprint.providerTemplate) ||
+        (connector && connector.providerTemplate) ||
+        'channel',
+    ).trim(),
+    provider: String(
+      item.provider ||
+        (blueprint && blueprint.provider) ||
+        (connector && connector.name) ||
+        connectorId,
+    ).trim(),
+    oauth: item.oauth === true || !!(connector && connector.capabilities && connector.capabilities.oauth),
+    authKind: String(item.authKind || (connector && connector.capabilities && connector.capabilities.oauth ? 'oauth' : '')).trim(),
+    summary: String(
+      item.summary ||
+        (blueprint && blueprint.summary) ||
+        (connector && connector.description) ||
+        '',
+    ).trim(),
+  };
 }
 
 function mapRuntimeOutputKindToFormulaKind(outputKind) {
@@ -293,6 +352,10 @@ export function normalizeVirtualFormulaPackage(value) {
       resourceRoles,
       bundledResources,
       configurableCells,
+      requiredChannels: (Array.isArray(definition.requiredChannels)
+        ? definition.requiredChannels
+        : []
+      ).map(normalizeRequiredChannel),
       capabilities: (Array.isArray(definition.capabilities)
         ? definition.capabilities
         : []
@@ -401,6 +464,9 @@ export function buildInstallRequirements(definitionRecord) {
   const configurableCells = Array.isArray(definition.configurableCells)
     ? definition.configurableCells
     : [];
+  const requiredChannels = Array.isArray(definition.requiredChannels)
+    ? definition.requiredChannels.map(normalizeRequiredChannel)
+    : [];
 
   const bindingRequirements = sourceRoles
     .map((role) => ({
@@ -468,6 +534,31 @@ export function buildInstallRequirements(definitionRecord) {
         ? item.defaultValue
         : null,
     })),
+    requiredChannels,
+    requiredChannelPackages: requiredChannels
+      .filter((entry) => String(entry.blueprintId || '').trim() && String(entry.connectorId || '').trim())
+      .filter((entry, index, items) => {
+        const key = `${String(entry.blueprintId || '').trim()}::${String(entry.connectorId || '').trim()}`;
+        return (
+          items.findIndex(
+            (candidate) =>
+              `${String(candidate.blueprintId || '').trim()}::${String(candidate.connectorId || '').trim()}` ===
+              key,
+          ) === index
+        );
+      })
+      .map((entry) => ({
+        id: String(entry.blueprintId || '').trim(),
+        blueprintId: String(entry.blueprintId || '').trim(),
+        connectorId: String(entry.connectorId || '').trim(),
+        providerTemplate: String(entry.providerTemplate || 'channel').trim(),
+        provider: String(entry.provider || '').trim(),
+        label: String(entry.label || '').trim(),
+        oauth: entry.oauth === true,
+        authKind: String(entry.authKind || '').trim(),
+        summary: String(entry.summary || '').trim(),
+        installMode: 'channel-blueprint',
+      })),
   };
 }
 
@@ -705,6 +796,15 @@ function normalizeRunSnapshot(value) {
 
 export async function loadInstalledVirtualFormulaDefinitions(ownerId = 'local-runtime') {
   const normalizedOwnerId = String(ownerId || '').trim();
+  const cacheEntry = installedVirtualFormulaDefinitionsCache.get(normalizedOwnerId);
+  const now = Date.now();
+  if (
+    cacheEntry &&
+    cacheEntry.value &&
+    now - Number(cacheEntry.loadedAt || 0) < INSTALLED_VIRTUAL_FORMULA_DEFINITIONS_TTL_MS
+  ) {
+    return cacheEntry.value;
+  }
   const installations = await VirtualFormulaInstallations.find(
     {
       ownerId: normalizedOwnerId,
@@ -712,12 +812,24 @@ export async function loadInstalledVirtualFormulaDefinitions(ownerId = 'local-ru
     },
     { sort: { updatedAt: -1 } },
   ).fetchAsync();
-  if (!Array.isArray(installations) || !installations.length) return {};
+  if (!Array.isArray(installations) || !installations.length) {
+    installedVirtualFormulaDefinitionsCache.set(normalizedOwnerId, {
+      loadedAt: now,
+      value: {},
+    });
+    return {};
+  }
 
   const definitionIds = installations
     .map((item) => String(item && item.definitionId ? item.definitionId : '').trim())
     .filter(Boolean);
-  if (!definitionIds.length) return {};
+  if (!definitionIds.length) {
+    installedVirtualFormulaDefinitionsCache.set(normalizedOwnerId, {
+      loadedAt: now,
+      value: {},
+    });
+    return {};
+  }
 
   const definitions = await VirtualFormulaDefinitions.find(
     { 'definition.id': { $in: definitionIds } },
@@ -758,6 +870,10 @@ export async function loadInstalledVirtualFormulaDefinitions(ownerId = 'local-ru
     };
   });
 
+  installedVirtualFormulaDefinitionsCache.set(normalizedOwnerId, {
+    loadedAt: now,
+    value: byName,
+  });
   return byName;
 }
 
@@ -1103,6 +1219,7 @@ async function fetchStepUrl(step) {
   });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  unrefTimer(timer);
   try {
     const response = await fetch(url, {
       method,

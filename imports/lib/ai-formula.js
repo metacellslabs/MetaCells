@@ -2,6 +2,45 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function normalizeAISpillSort(sortValue) {
+  const sort = isPlainObject(sortValue) ? sortValue : null;
+  if (!sort) return null;
+  const column = String(sort.column || '').trim();
+  const direction = String(sort.direction || '')
+    .trim()
+    .toLowerCase();
+  if (!column || (direction !== 'asc' && direction !== 'desc')) return null;
+  return { column, direction };
+}
+
+function normalizeAISpillFilters(filtersValue) {
+  const filters = isPlainObject(filtersValue) ? filtersValue : null;
+  if (!filters) return null;
+  const next = {};
+  Object.keys(filters).forEach((key) => {
+    const column = String(key || '').trim();
+    const value = String(filters[key] == null ? '' : filters[key]).trim();
+    if (!column || !value) return;
+    next[column] = value;
+  });
+  return Object.keys(next).length ? next : null;
+}
+
+export function getAISpillPromptControlsFromMeta(metaValue) {
+  const meta = isPlainObject(metaValue) ? metaValue : null;
+  const aiMeta = meta && isPlainObject(meta.ai) ? meta.ai : null;
+  if (!aiMeta) return null;
+  const search = String(aiMeta.search || '').trim();
+  const sort = normalizeAISpillSort(aiMeta.sort);
+  const filters = normalizeAISpillFilters(aiMeta.filters);
+  if (!search && !sort && !filters) return null;
+  return {
+    ...(search ? { search } : {}),
+    ...(sort ? { sort } : {}),
+    ...(filters ? { filters } : {}),
+  };
+}
+
 export function getAIResultModeFromMeta(metaValue) {
   const meta = isPlainObject(metaValue) ? metaValue : null;
   const aiMeta =
@@ -16,20 +55,16 @@ export function getAIResultModeFromMeta(metaValue) {
 }
 
 export function getAIResultMode(rawValue, metaValue) {
-  const metaMode = getAIResultModeFromMeta(metaValue);
-  if (metaMode) return metaMode;
   const raw = String(rawValue == null ? '' : rawValue).trim();
-  if (!raw) return '';
-  if (raw.charAt(0) === "'") return 'value';
-  if (raw.charAt(0) === '>') return 'list';
-  if (raw.charAt(0) === '#') return 'table';
+  if (!raw) return getAIResultModeFromMeta(metaValue);
   if (
     raw.charAt(0) === '=' &&
     /\b(?:ASK|askAI)\s*\(/.test(raw.substring(1))
   ) {
     return 'value';
   }
-  return '';
+  if (raw.charAt(0) === '=') return '';
+  return getAIResultModeFromMeta(metaValue);
 }
 
 export function isAIFormula(rawValue, metaValue) {

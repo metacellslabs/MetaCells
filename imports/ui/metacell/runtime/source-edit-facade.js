@@ -24,6 +24,12 @@ export function applyActiveSourceCellEdit(app, options) {
   var cellId = String(opts.cellId || '').toUpperCase();
   if (!cellId) return false;
   var rawValue = String(opts.rawValue == null ? '' : opts.rawValue);
+  if (
+    typeof app.ensureEditableSourceCells === 'function' &&
+    !app.ensureEditableSourceCells([cellId], { alert: opts.alert !== false })
+  ) {
+    return false;
+  }
   var historyKey = String(opts.historyKey || '').trim();
   if (!historyKey && opts.withHistory) {
     historyKey = buildCellHistoryKey(

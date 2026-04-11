@@ -13,6 +13,7 @@ import {
   VirtualFormulaRunSteps,
   VirtualFormulaRunCheckpoints,
 } from '../imports/api/virtual-formulas/index.js';
+import { debugLog } from '../imports/lib/debug-log.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,7 +164,8 @@ async function main() {
     db.exec('VACUUM;');
   }
 
-  console.log(
+  debugLog(
+    'compactDbHistory',
     JSON.stringify(
       {
         dbPath,

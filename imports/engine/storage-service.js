@@ -120,6 +120,7 @@ export class StorageService {
           backgroundColor: '',
           fontFamily: 'default',
           fontSize: 14,
+          trimDisplayValue: false,
           borders: { top: false, right: false, bottom: false, left: false },
         }
       );
@@ -134,6 +135,7 @@ export class StorageService {
       backgroundColor: '',
       fontFamily: 'default',
       fontSize: 14,
+      trimDisplayValue: false,
       borders: { top: false, right: false, bottom: false, left: false },
     };
   }

@@ -25,6 +25,11 @@ export default defineAIProvider({
     'Set the target Bedrock model id.',
     'If your gateway requires a bearer token, paste it into API key.',
   ],
+  capabilities: {
+    imageGeneration: {
+      enabled: false,
+    },
+  },
   fields: [
     {
       key: 'baseUrl',

@@ -9,6 +9,115 @@ import { getAIResultMode } from '../../lib/ai-formula.js';
 
 // Description: ai methods extracted from FormulaEngine for smaller logical modules.
 export const aiMethods = {
+  buildAISpillPresentationMatrix(mode, matrix) {
+    var normalizedMode = String(mode || '').trim().toLowerCase();
+    var rows = Array.isArray(matrix) ? matrix : [];
+    if (normalizedMode === 'table') {
+      if (!rows.length) return [];
+      var headerRow = Array.isArray(rows[0]) ? rows[0].slice() : [rows[0]];
+      var searchRow = new Array(headerRow.length).fill('');
+      var controlRow = new Array(headerRow.length).fill('');
+      return [searchRow, headerRow, controlRow].concat(rows.slice(1));
+    }
+    if (normalizedMode === 'list') {
+      return [[''], ['Value'], ['']].concat(
+        rows.map(function (row) {
+          return Array.isArray(row) ? row : [row];
+        }),
+      );
+    }
+    return rows;
+  },
+
+  stripAISpillPresentationMatrix(mode, matrix) {
+    var normalizedMode = String(mode || '').trim().toLowerCase();
+    var rows = Array.isArray(matrix) ? matrix : [];
+    if (normalizedMode === 'table') {
+      if (rows.length >= 3 && Array.isArray(rows[0]) && Array.isArray(rows[2])) {
+        var isBlankSearch = rows[0].every(function (value) {
+          return String(value == null ? '' : value).trim() === '';
+        });
+        var isBlankControls = rows[2].every(function (value) {
+          return String(value == null ? '' : value).trim() === '';
+        });
+        if (isBlankSearch && isBlankControls) return [rows[1]].concat(rows.slice(3));
+      }
+      return rows;
+    }
+    if (normalizedMode === 'list') {
+      if (rows.length >= 3) {
+        return rows.slice(3);
+      }
+      return [];
+    }
+    return rows;
+  },
+
+  buildAISpillPromptControlInstruction(columnName, filterValue) {
+    var column = String(columnName || '').trim();
+    var value = String(filterValue || '').trim();
+    if (!column || !value) return '';
+    if (/^(?:[<>]=?|!?=)/.test(value) || /^[-+]?\d/.test(value)) {
+      return column + value;
+    }
+    return column + ' contains "' + value.replace(/"/g, '\\"') + '"';
+  },
+
+  applyAISpillPromptControls(sheetId, sourceCellId, promptText) {
+    var targetSheetId = String(sheetId || '');
+    var targetCellId = String(sourceCellId || '').toUpperCase();
+    var basePrompt = String(promptText == null ? '' : promptText).trim();
+    if (!targetSheetId || !targetCellId || !basePrompt) return basePrompt;
+    if (
+      !this.storageService ||
+      typeof this.storageService.getCellMeta !== 'function' ||
+      typeof this.storageService.getCellValue !== 'function'
+    ) {
+      return basePrompt;
+    }
+    var meta = this.storageService.getCellMeta(targetSheetId, targetCellId);
+    var raw = this.storageService.getCellValue(targetSheetId, targetCellId);
+    var mode = getAIResultMode(raw, meta);
+    if (mode !== 'list' && mode !== 'table') return basePrompt;
+    var aiMeta =
+      meta && meta.ai && typeof meta.ai === 'object' ? meta.ai : null;
+    if (!aiMeta) return basePrompt;
+    var lines = [];
+    var search = String((aiMeta && aiMeta.search) || '').trim();
+    if (search) {
+      lines.push('search "' + search.replace(/"/g, '\\"') + '"');
+    }
+    var filters =
+      aiMeta && aiMeta.filters && typeof aiMeta.filters === 'object'
+        ? aiMeta.filters
+        : null;
+    Object.keys(filters || {})
+      .sort()
+      .forEach((columnName) => {
+        var instruction = this.buildAISpillPromptControlInstruction(
+          columnName,
+          filters[columnName],
+        );
+        if (instruction) lines.push(instruction);
+      });
+    var sort =
+      aiMeta && aiMeta.sort && typeof aiMeta.sort === 'object'
+        ? aiMeta.sort
+        : null;
+    var sortColumn = String((sort && sort.column) || '').trim();
+    var sortDirection = String((sort && sort.direction) || '')
+      .trim()
+      .toLowerCase();
+    if (
+      sortColumn &&
+      (sortDirection === 'asc' || sortDirection === 'desc')
+    ) {
+      lines.push('by ' + sortDirection.toUpperCase() + ' ' + sortColumn);
+    }
+    if (!lines.length) return basePrompt;
+    return basePrompt + '\n\n' + lines.join('\n');
+  },
+
   shouldApplyAsyncPromptResult(
     sheetId,
     sourceCellId,
@@ -427,7 +536,12 @@ export const aiMethods = {
   isCellDependencyResolved(sheetId, cellId) {
     var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
     if (!raw) return true;
-    var isFormula = !!(getAIResultMode(raw, null) || /^[=>#]/.test(raw));
+    var meta =
+      this.storageService &&
+      typeof this.storageService.getCellMeta === 'function'
+        ? this.storageService.getCellMeta(sheetId, cellId)
+        : null;
+    var isFormula = !!(getAIResultMode(raw, meta) || /^=/.test(raw));
     var state = String(this.storageService.getCellState(sheetId, cellId) || '');
     var computedValue =
       this.storageService &&
@@ -889,39 +1003,6 @@ export const aiMethods = {
     return spec && spec.prompt ? spec.prompt : '';
   },
 
-  parseChannelFeedPromptSpec(rawValue) {
-    var raw = String(rawValue == null ? '' : rawValue);
-    if (!raw) return null;
-
-    var parsed = this.parseFormulaDisplayPlaceholder(
-      this.stripOptionalFormulaQuestionMarker(raw),
-    );
-    var payload = String(parsed.content || '').trim();
-    if (!payload) return null;
-
-    var match = /^(\+)?(\d+)?\s*(.+)$/.exec(payload);
-    if (!match) return null;
-
-    var includeAttachments = match[1] === '+';
-    var dayToken = String(match[2] || '').trim();
-    var prompt = String(match[3] || '').trim();
-    if (!prompt) return null;
-
-    var labels = extractChannelMentionLabels(prompt);
-    if (!labels.length) return null;
-
-    var days = dayToken ? parseInt(dayToken, 10) : 1;
-    if (isNaN(days) || days < 1) return null;
-
-    return {
-      prompt: prompt,
-      days: days,
-      labels: labels,
-      includeAttachments: includeAttachments,
-      placeholder: String(parsed.placeholder || ''),
-    };
-  },
-
   parseTablePromptSpec(rawValue) {
     var raw = String(rawValue == null ? '' : rawValue);
     if (!raw) return null;
@@ -1039,6 +1120,13 @@ export const aiMethods = {
     var sourceRaw = String(
       this.storageService.getCellValue(sheetId, sourceCellId) || '',
     );
+    var runtimeMeta =
+      options && options.runtimeMeta && typeof options.runtimeMeta === 'object'
+        ? options.runtimeMeta
+        : null;
+    var promptOptions = Object.assign({}, options || {}, {
+      aiPromptSourceCellId: sourceCellId,
+    });
     var dependencies = this.collectAIPromptDependencies(sheetId, text);
     if (typeof this.recordAIPromptDependencies === 'function') {
       this.recordAIPromptDependencies(options, dependencies);
@@ -1046,15 +1134,27 @@ export const aiMethods = {
     if (!this.arePromptDependenciesResolved(sheetId, text, options)) {
       return '...';
     }
-    var prepared = this.prepareAIPrompt(sheetId, text, stack, options);
+    var prepared = this.prepareAIPrompt(sheetId, text, stack, promptOptions);
     var prompt = prepared.userPrompt;
+    if (!String(prompt == null ? '' : prompt).trim()) {
+      if (runtimeMeta) {
+        runtimeMeta.spillMatrix = [];
+      }
+      if (
+        this.storageService &&
+        typeof this.storageService.clearGeneratedCellsBySource === 'function'
+      ) {
+        this.storageService.clearGeneratedCellsBySource(sheetId, sourceCellId);
+      }
+      return '';
+    }
     var total = parseInt(count, 10);
     if (isNaN(total) || total < 1) total = 5;
     if (total > 50) total = 50;
     var startIndex =
       typeof fillStartFromIndex === 'number' ? fillStartFromIndex : 1;
 
-    return this.aiService.list(
+    var immediateResult = this.aiService.list(
       prompt,
       total,
       (items) => {
@@ -1066,7 +1166,7 @@ export const aiMethods = {
             sourceRaw,
             prepared,
             stack,
-            options,
+            promptOptions,
           )
         ) {
           if (
@@ -1081,9 +1181,14 @@ export const aiMethods = {
         var rows = (Array.isArray(items) ? items : [])
           .slice(startIndex)
           .map((item) => [String(item == null ? '' : item)]);
-        this.spillMatrixToSheet(sheetId, sourceCellId, rows, {
+        this.spillMatrixToSheet(
+          sheetId,
+          sourceCellId,
+          this.buildAISpillPresentationMatrix('list', rows),
+          {
           preserveSourceCell: true,
-        });
+          },
+        );
       },
       {
         forceRefresh: !!forceRefresh,
@@ -1109,6 +1214,18 @@ export const aiMethods = {
         },
       },
     );
+    if (runtimeMeta) {
+      var cachedItems = Array.isArray(immediateResult) ? immediateResult : [];
+      runtimeMeta.spillMatrix = this.buildAISpillPresentationMatrix(
+        'list',
+        cachedItems
+          .slice(startIndex)
+          .map(function (item) {
+            return [String(item == null ? '' : item)];
+          }),
+      );
+    }
+    return immediateResult;
   },
 
   tableAI(
@@ -1124,6 +1241,13 @@ export const aiMethods = {
     var sourceRaw = String(
       this.storageService.getCellValue(sheetId, sourceCellId) || '',
     );
+    var runtimeMeta =
+      options && options.runtimeMeta && typeof options.runtimeMeta === 'object'
+        ? options.runtimeMeta
+        : null;
+    var promptOptions = Object.assign({}, options || {}, {
+      aiPromptSourceCellId: sourceCellId,
+    });
     var dependencies = this.collectAIPromptDependencies(sheetId, text);
     if (typeof this.recordAIPromptDependencies === 'function') {
       this.recordAIPromptDependencies(options, dependencies);
@@ -1131,8 +1255,20 @@ export const aiMethods = {
     if (!this.arePromptDependenciesResolved(sheetId, text, options)) {
       return '...';
     }
-    var prepared = this.prepareAIPrompt(sheetId, text, stack, options);
+    var prepared = this.prepareAIPrompt(sheetId, text, stack, promptOptions);
     var prompt = prepared.userPrompt;
+    if (!String(prompt == null ? '' : prompt).trim()) {
+      if (runtimeMeta) {
+        runtimeMeta.spillMatrix = [];
+      }
+      if (
+        this.storageService &&
+        typeof this.storageService.clearGeneratedCellsBySource === 'function'
+      ) {
+        this.storageService.clearGeneratedCellsBySource(sheetId, sourceCellId);
+      }
+      return '';
+    }
     var channelLabels = extractChannelMentionLabels(
       String(text == null ? '' : text),
     );
@@ -1143,8 +1279,7 @@ export const aiMethods = {
       options,
     );
 
-    this.aiService
-      .askTable(prompt, cols, rows, {
+    var tablePromiseOrValue = this.aiService.askTable(prompt, cols, rows, {
         forceRefresh: !!forceRefresh,
         onResult: (matrix) => {
           if (
@@ -1155,7 +1290,7 @@ export const aiMethods = {
               sourceRaw,
               prepared,
               stack,
-              options,
+              promptOptions,
             )
           ) {
             if (
@@ -1167,10 +1302,17 @@ export const aiMethods = {
             }
             return;
           }
-          this.spillMatrixToSheet(sheetId, sourceCellId, matrix, {
+          this.spillMatrixToSheet(
+            sheetId,
+            sourceCellId,
+            appendBelowExisting
+              ? matrix
+              : this.buildAISpillPresentationMatrix('table', matrix),
+            {
             preserveSourceCell: true,
             appendBelowExisting: appendBelowExisting,
-          });
+            },
+          );
         },
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
@@ -1193,8 +1335,15 @@ export const aiMethods = {
           dependencies: dependencies,
           attachmentLinks: prepared.attachmentLinks,
         },
-      })
-      .catch(() => {});
+      });
+    if (tablePromiseOrValue && typeof tablePromiseOrValue.catch === 'function') {
+      tablePromiseOrValue.catch(() => {});
+    }
+    if (runtimeMeta && Array.isArray(tablePromiseOrValue) && tablePromiseOrValue.length) {
+      runtimeMeta.spillMatrix = appendBelowExisting
+        ? tablePromiseOrValue
+        : this.buildAISpillPresentationMatrix('table', tablePromiseOrValue);
+    }
 
     var resolvedTableValue = this.readTableShortcutResult(
       sheetId,
@@ -1221,22 +1370,12 @@ export const aiMethods = {
 
   isTableShortcutRaw(rawValue) {
     var raw = String(rawValue == null ? '' : rawValue).trim();
-    if (!raw) return false;
-    var head = raw.charAt(0);
-    if (head !== '#') return false;
-    return (
-      this.stripOptionalFormulaQuestionMarker(raw.substring(1)).trim() !== ''
-    );
+    return !!raw;
   },
 
   isListShortcutRaw(rawValue) {
     var raw = String(rawValue == null ? '' : rawValue).trim();
-    if (!raw) return false;
-    var head = raw.charAt(0);
-    if (head !== '>') return false;
-    return (
-      this.stripOptionalFormulaQuestionMarker(raw.substring(1)).trim() !== ''
-    );
+    return !!raw;
   },
 
   readListShortcutResult(sheetId, sourceCellId, stack, options) {
@@ -1270,13 +1409,15 @@ export const aiMethods = {
         })
         .filter((value) => value.trim() !== '');
       if (generatedValues.length) {
-        return generatedValues.join('\n');
+        return generatedValues
+          .slice(3)
+          .join('\n');
       }
     }
     var bounds = this.getGridBounds();
     var maxRow = bounds.maxRow;
     var values = [];
-    for (var row = source.row + 1; row <= maxRow; row++) {
+    for (var row = source.row + 4; row <= maxRow; row++) {
       var cellId = this.columnIndexToLabel(source.col) + row;
       var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
       if (raw.trim() === '') break;
@@ -1366,7 +1507,9 @@ export const aiMethods = {
           }
           if (hasAny) generatedMatrix.push(rowValues);
         }
-        if (generatedMatrix.length) return generatedMatrix;
+        if (generatedMatrix.length) {
+          return this.stripAISpillPresentationMatrix('table', generatedMatrix);
+        }
       }
     }
     var bounds = this.getGridBounds();
@@ -1403,7 +1546,7 @@ export const aiMethods = {
       matrix.push(rowValues);
     }
 
-    return matrix;
+    return this.stripAISpillPresentationMatrix('table', matrix);
   },
 
   spillMatrixToSheet(sheetId, sourceCellId, matrix, spillOptions) {
@@ -1480,6 +1623,17 @@ export const aiMethods = {
 
   prepareAIPrompt(sheetId, text, stack, options) {
     var rawText = String(text == null ? '' : text);
+    var targetSourceCellId =
+      options && options.aiPromptSourceCellId
+        ? String(options.aiPromptSourceCellId || '').toUpperCase()
+        : '';
+    if (targetSourceCellId) {
+      rawText = this.applyAISpillPromptControls(
+        sheetId,
+        targetSourceCellId,
+        rawText,
+      );
+    }
     var mentionOptions = Object.assign({}, options || {}, {
       aiPromptPreferDisplay: true,
     });
@@ -1583,6 +1737,16 @@ export const aiMethods = {
         ? systemPrompt + '\n\n' + channelAttachmentSystemPrompt
         : channelAttachmentSystemPrompt;
     }
+    var outputFormatInstruction = this.buildAIOutputFormatInstruction(
+      sheetId,
+      targetSourceCellId,
+      options,
+    );
+    if (outputFormatInstruction) {
+      systemPrompt = systemPrompt
+        ? systemPrompt + '\n\n' + outputFormatInstruction
+        : outputFormatInstruction;
+    }
     return {
       userPrompt: userPrompt,
       systemPrompt: systemPrompt,
@@ -1595,5 +1759,58 @@ export const aiMethods = {
       ),
       attachmentLinks: attachmentLinks,
     };
+  },
+
+  buildAIOutputFormatInstruction(sheetId, sourceCellId, options) {
+    if (!options || options.aiOutputFormatMode !== 'value') return '';
+    if (
+      !this.storageService ||
+      typeof this.storageService.getCellFormat !== 'function'
+    ) {
+      return '';
+    }
+    var targetSheetId = String(sheetId || '').trim();
+    var targetCellId = String(sourceCellId || '').trim().toUpperCase();
+    if (!targetSheetId || !targetCellId) return '';
+    var format = String(
+      this.storageService.getCellFormat(targetSheetId, targetCellId) || 'text',
+    )
+      .trim()
+      .toLowerCase();
+    if (!format || format === 'text') {
+      return (
+        'Return plain text only. Output only the final value with no explanation, ' +
+        'no preamble, no labels, no bullets, no markdown, and no surrounding quotes.'
+      );
+    }
+    if (
+      format === 'number' ||
+      format === 'number_0' ||
+      format === 'number_2' ||
+      format === 'percent' ||
+      format === 'percent_2' ||
+      format === 'currency_usd' ||
+      format === 'currency_eur' ||
+      format === 'currency_gbp'
+    ) {
+      var precisionSuffix = '';
+      if (format === 'number_0') {
+        precisionSuffix = ' Use an integer with no decimal places.';
+      } else if (format === 'number_2') {
+        precisionSuffix = ' Use decimal notation with 2 fractional digits when needed.';
+      }
+      return (
+        'Return only a numeric value. No explanation, no words, no units, no currency symbol, ' +
+        'no percent sign, no commas, no markdown, and no surrounding quotes.' +
+        precisionSuffix
+      );
+    }
+    if (format === 'date') {
+      return (
+        'Return only a date in YYYY-MM-DD format. No explanation, no time, ' +
+        'no markdown, and no surrounding quotes.'
+      );
+    }
+    return '';
   },
 };

@@ -16,10 +16,31 @@ function getEditingOwnerSheetId(app) {
     : getVisibleSheetId(app);
 }
 
+function hasFormulaMentionPreview(app, input) {
+  return !!(
+    app &&
+    input &&
+    app.formulaMentionPreview &&
+    String(app.formulaMentionPreview.inputId || '') === String(input.id || '')
+  );
+}
+
+function shouldHandleFormulaMentionArrow(app, input, raw, event) {
+  void raw;
+  void event;
+  return hasFormulaMentionPreview(app, input);
+}
+
 export function commitFormulaBarValue(app, options) {
   var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
   var crossSheetPickContext = app.getCrossSheetPickContext();
   if (!activeInput) return;
+  if (
+    typeof app.ensureEditableSourceCells === 'function' &&
+    !app.ensureEditableSourceCells([String(activeInput.id || '').toUpperCase()])
+  ) {
+    return;
+  }
   if (
     crossSheetPickContext &&
     getEditingOwnerSheetId(app) !== crossSheetPickContext.sourceSheetId
@@ -52,6 +73,17 @@ export function bindFormulaBarEvents(app) {
     var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
     var crossSheetPickContext = app.getCrossSheetPickContext();
     if (!activeInput) return;
+    if (
+      typeof app.isCellLocked === 'function' &&
+      app.isCellLocked(String(activeInput.id || '').toUpperCase())
+    ) {
+      e.target.value = getFormulaBarDisplayValue(
+        app,
+        String(app.getRawCellValue(activeInput.id) || ''),
+        activeInput.id,
+      );
+      return;
+    }
     var displayValue = e.target.value;
     var currentRaw = getFormulaBarRawValue(app, activeInput.id);
     var raw = buildFormulaBarRawValue(app, displayValue, {
@@ -96,6 +128,21 @@ export function bindFormulaBarEvents(app) {
   app.formulaInput.addEventListener('keydown', function (e) {
     var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
     if (!activeInput) return;
+    if (
+      typeof app.isCellLocked === 'function' &&
+      app.isCellLocked(String(activeInput.id || '').toUpperCase())
+    ) {
+      if (
+        e.key.length === 1 ||
+        e.key === 'Backspace' ||
+        e.key === 'Delete' ||
+        e.key === 'Enter'
+      ) {
+        e.preventDefault();
+        app.showLockedCellsNotice([String(activeInput.id || '').toUpperCase()]);
+      }
+      return;
+    }
     if (app.handleMentionAutocompleteKeydown(e, app.formulaInput)) {
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') {
@@ -118,10 +165,15 @@ export function bindFormulaBarEvents(app) {
         e.key === 'ArrowDown' ||
         e.key === 'ArrowLeft' ||
         e.key === 'ArrowRight') &&
-      app.canInsertFormulaMention(
-        String(app.formulaInput && app.formulaInput.value != null
-          ? app.formulaInput.value
-          : ''),
+      shouldHandleFormulaMentionArrow(
+        app,
+        app.formulaInput,
+        String(
+          app.formulaInput && app.formulaInput.value != null
+            ? app.formulaInput.value
+            : '',
+        ),
+        e,
       )
     ) {
       e.preventDefault();

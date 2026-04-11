@@ -150,13 +150,13 @@ export default defineChannelConnector({
   ],
   sendParams: ['to', 'subj', 'body', 'attachments'],
   mentioningFormulas: [
-    '# /gmail summarise each incoming email in one line',
-    '#7 /gmail include only payment requests and return one row per matching email',
+    "' /gmail summarise each incoming email in one line",
+    "' /gmail include only payment requests and return one result per matching email",
     '/gmail:send:{"to":"user@example.com","subj":"Hi","body":"hello"}',
   ],
   help: [
     'Use /gmail in formulas to bind logic to the latest Gmail event and message payload.',
-    'Use `# /gmail ...`, `#7 /gmail ...`, or `#30 /gmail ...` to process Gmail events into workbook rows.',
+    "Use `' /gmail ...` with Prompt mode Value, List, or Table to process Gmail events into workbook results.",
     'Use `/gmail:send:{"to":"user@example.com","subj":"Hi","body":"hello"}` to send outbound mail through Gmail SMTP.',
     'OAuth mode uses Google client id, client secret, and refresh token to mint access tokens for IMAP/SMTP.',
     'App-password mode is still supported when OAuth is disabled. App passwords usually require 2-Step Verification to be enabled on the Google account.',

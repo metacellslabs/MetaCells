@@ -28,6 +28,8 @@ If you do not pass `--url` or `--sheet`, it also creates a fresh workbook first.
   - seeds deterministic embedding cache entries
   - verifies `VECLOOKUPS(...)` resolves and spills ranked matches
 
+For live AI latency profiling, use the opt-in scenarios in `tests/e2e-profile/`.
+
 ## Fixture
 
 - `../fixtures/transaction-note.txt`

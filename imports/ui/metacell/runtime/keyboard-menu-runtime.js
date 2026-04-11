@@ -157,6 +157,18 @@ export function openContextMenu(app, clientX, clientY) {
     left: Math.round(left),
     top: Math.round(top),
     showCellActions: isCellContext,
+    lockActionLabel:
+      isCellContext &&
+      app &&
+      typeof app.getSelectionLockState === 'function' &&
+      app.getSelectionLockState().allLocked
+        ? 'Unlock cells'
+        : 'Lock cells',
+    lockActionDisabled:
+      !isCellContext ||
+      !app ||
+      typeof app.getSelectionLockState !== 'function' ||
+      app.getSelectionLockState().disabled === true,
   };
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }
@@ -167,6 +179,8 @@ export function hideContextMenu(app) {
     left: 0,
     top: 0,
     showCellActions: false,
+    lockActionLabel: 'Lock cells',
+    lockActionDisabled: true,
   };
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }
@@ -181,6 +195,8 @@ export function getContextMenuUiState(app) {
     left: state ? Number(state.left || 0) : 0,
     top: state ? Number(state.top || 0) : 0,
     showCellActions: state ? state.showCellActions === true : false,
+    lockActionLabel: state ? String(state.lockActionLabel || 'Lock cells') : 'Lock cells',
+    lockActionDisabled: state ? state.lockActionDisabled === true : true,
   };
 }
 

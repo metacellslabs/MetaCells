@@ -2,6 +2,11 @@ import { WebSocketServer } from 'ws';
 import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
 import { subscribeServerEvents } from './ws-events.js';
 
+function unrefTimer(timer) {
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return timer;
+}
+
 function safeJsonParse(text) {
   try {
     return JSON.parse(String(text || ''));
@@ -41,6 +46,7 @@ export function setupWorkbookWebSocketServer(server) {
       } catch (error) {}
     });
   }, 15000);
+  unrefTimer(heartbeatInterval);
 
   const unsubscribe = subscribeWorkbookEvents((event) => {
     const payload = buildEnvelope(event);

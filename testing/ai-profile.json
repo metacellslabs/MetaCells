@@ -1,0 +1,542 @@
+{
+  "targetUrl": "http://127.0.0.1:3400/metacell/5e7e6b14d986ed9d5415aaeb",
+  "scriptPath": "/Users/zentelechia/projects/MetaCells/app/tests/e2e-profile/ai-request-profile.dsl",
+  "createTestSheet": true,
+  "workbook": {
+    "autoCreated": true,
+    "sheetDocumentId": "5e7e6b14d986ed9d5415aaeb",
+    "name": "E2E Workbook 2026-04-09T16:13:24.120Z"
+  },
+  "cleanup": {
+    "attempted": false,
+    "deletedWorkbook": false,
+    "deletedStaleWorkbooks": [],
+    "error": ""
+  },
+  "success": true,
+  "steps": [
+    {
+      "index": 0,
+      "line": 1,
+      "type": "activate",
+      "cellId": "C8",
+      "ok": true
+    },
+    {
+      "index": 1,
+      "line": 2,
+      "type": "set",
+      "cellId": "C8",
+      "value": "# Return a 2x2 markdown table with headers Metric and Value, with short rows.",
+      "ok": true
+    },
+    {
+      "index": 2,
+      "line": 3,
+      "type": "profile_update",
+      "cellId": "C8",
+      "withinMs": 45000,
+      "elapsedMs": 3787,
+      "profile": {
+        "startedAt": "2026-04-09T16:13:29.693Z",
+        "finishedAt": "2026-04-09T16:13:56.424Z",
+        "summary": {
+          "aiProviderDurationMs": null,
+          "dispatchToRenderMs": 18162
+        },
+        "client": {
+          "eventCount": 7,
+          "remoteSyncCount": 0,
+          "durationsMs": {
+            "dispatchToRpc": 0,
+            "rpcToEvent": 18158,
+            "eventToRender": 4,
+            "dispatchToRender": 18162
+          },
+          "recentEvents": [
+            {
+              "block": "aiRecomputeDispatch",
+              "prefix": "[recompute-dispatch][client]",
+              "step": "requestRecompute.dispatch",
+              "strategy": "computeAll",
+              "reason": "manual-ai",
+              "localMutation": true,
+              "hasPendingPersistence": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "ts": 1775751209700
+            },
+            {
+              "block": "aiComputeRpc",
+              "prefix": "[compute-rpc][client]",
+              "step": "sheets.computeGrid.rpc.start",
+              "strategy": "computeAll",
+              "activeSheetId": "sheet-1775751206263-290",
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "ts": 1775751209700
+            },
+            {
+              "block": "aiClientEvent",
+              "prefix": "[ai-latency][client]",
+              "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+              "step": "event.received",
+              "eventType": "workbook.ai.completed",
+              "receiveLagMs": 0,
+              "changedCellCount": 1,
+              "sequence": 7
+            },
+            {
+              "block": "aiClientPatch",
+              "prefix": "[ai-latency][client]",
+              "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+              "step": "event.patch.applied",
+              "eventType": "workbook.ai.completed",
+              "receiveLagMs": 1,
+              "applyMs": 0,
+              "changedCellCount": 1,
+              "visibleSheetId": "sheet-1775751206263-290"
+            },
+            {
+              "block": "aiClientPatch",
+              "prefix": "[ai-latency][client]",
+              "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+              "step": "event.render.done",
+              "eventType": "workbook.ai.completed",
+              "receiveLagMs": 1,
+              "totalClientMs": 4,
+              "changedCellCount": 1
+            },
+            {
+              "block": "aiRecomputeDispatch",
+              "prefix": "[recompute-dispatch][client]",
+              "step": "requestRecompute.dispatch",
+              "strategy": "computeAll",
+              "reason": "manual-ai",
+              "localMutation": true,
+              "hasPendingPersistence": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "ts": 1775751231192
+            },
+            {
+              "block": "aiComputeRpc",
+              "prefix": "[compute-rpc][client]",
+              "step": "sheets.computeGrid.rpc.start",
+              "strategy": "computeAll",
+              "activeSheetId": "sheet-1775751206263-290",
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "ts": 1775751231193
+            }
+          ]
+        },
+        "server": {
+          "found": true,
+          "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+          "sourceCellId": "C8",
+          "sheetDocumentId": "5e7e6b14d986ed9d5415aaeb",
+          "activeSheetId": "sheet-1775751206263-290",
+          "formulaKind": "",
+          "provider": "gemini",
+          "triggeredBy": "",
+          "recentEvents": [
+            {
+              "ts": "2026-04-09T16:13:34.173Z",
+              "step": "job.claimed",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 1,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:36.469Z",
+              "step": "job.running",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 1,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:36.471Z",
+              "step": "job.handler.enter",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 1,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:37.605Z",
+              "step": "job.start",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:37.607Z",
+              "step": "provider.fetch.start",
+              "elapsedMs": 1136,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": "gemini"
+            },
+            {
+              "ts": "2026-04-09T16:13:47.849Z",
+              "step": "provider.fetch.success",
+              "elapsedMs": 11378,
+              "fetchMs": 10242,
+              "attempts": 0,
+              "provider": "gemini"
+            },
+            {
+              "ts": "2026-04-09T16:13:47.849Z",
+              "step": "applyTaskResult.start",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:47.856Z",
+              "step": "applyTaskResult.hook.done",
+              "elapsedMs": 7,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:47.857Z",
+              "step": "applyTaskResult.done",
+              "elapsedMs": 8,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            }
+          ],
+          "durationsMs": {
+            "queueToClaim": null,
+            "queueToRunning": null,
+            "queueToHandlerEnter": null,
+            "queueToJobStart": null,
+            "queueToFetchStart": null,
+            "providerFetch": 10242,
+            "apply": 8,
+            "totalJobToApplyDone": null,
+            "totalJobToFetchSuccess": null
+          }
+        }
+      },
+      "ok": true
+    }
+  ],
+  "profiles": [
+    {
+      "cellId": "C8",
+      "kind": "profile_update",
+      "profile": {
+        "startedAt": "2026-04-09T16:13:29.693Z",
+        "finishedAt": "2026-04-09T16:13:56.424Z",
+        "summary": {
+          "aiProviderDurationMs": null,
+          "dispatchToRenderMs": 18162
+        },
+        "client": {
+          "eventCount": 7,
+          "remoteSyncCount": 0,
+          "durationsMs": {
+            "dispatchToRpc": 0,
+            "rpcToEvent": 18158,
+            "eventToRender": 4,
+            "dispatchToRender": 18162
+          },
+          "recentEvents": [
+            {
+              "block": "aiRecomputeDispatch",
+              "prefix": "[recompute-dispatch][client]",
+              "step": "requestRecompute.dispatch",
+              "strategy": "computeAll",
+              "reason": "manual-ai",
+              "localMutation": true,
+              "hasPendingPersistence": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "ts": 1775751209700
+            },
+            {
+              "block": "aiComputeRpc",
+              "prefix": "[compute-rpc][client]",
+              "step": "sheets.computeGrid.rpc.start",
+              "strategy": "computeAll",
+              "activeSheetId": "sheet-1775751206263-290",
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "ts": 1775751209700
+            },
+            {
+              "block": "aiClientEvent",
+              "prefix": "[ai-latency][client]",
+              "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+              "step": "event.received",
+              "eventType": "workbook.ai.completed",
+              "receiveLagMs": 0,
+              "changedCellCount": 1,
+              "sequence": 7
+            },
+            {
+              "block": "aiClientPatch",
+              "prefix": "[ai-latency][client]",
+              "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+              "step": "event.patch.applied",
+              "eventType": "workbook.ai.completed",
+              "receiveLagMs": 1,
+              "applyMs": 0,
+              "changedCellCount": 1,
+              "visibleSheetId": "sheet-1775751206263-290"
+            },
+            {
+              "block": "aiClientPatch",
+              "prefix": "[ai-latency][client]",
+              "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+              "step": "event.render.done",
+              "eventType": "workbook.ai.completed",
+              "receiveLagMs": 1,
+              "totalClientMs": 4,
+              "changedCellCount": 1
+            },
+            {
+              "block": "aiRecomputeDispatch",
+              "prefix": "[recompute-dispatch][client]",
+              "step": "requestRecompute.dispatch",
+              "strategy": "computeAll",
+              "reason": "manual-ai",
+              "localMutation": true,
+              "hasPendingPersistence": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "ts": 1775751231192
+            },
+            {
+              "block": "aiComputeRpc",
+              "prefix": "[compute-rpc][client]",
+              "step": "sheets.computeGrid.rpc.start",
+              "strategy": "computeAll",
+              "activeSheetId": "sheet-1775751206263-290",
+              "forceRefreshAI": false,
+              "manualTriggerAI": true,
+              "targetCellIds": [
+                "C8"
+              ],
+              "ts": 1775751231193
+            }
+          ]
+        },
+        "server": {
+          "found": true,
+          "traceId": "ai:60b5d457da2a39605f30088c:sheet-1775751206263-290:C8",
+          "sourceCellId": "C8",
+          "sheetDocumentId": "5e7e6b14d986ed9d5415aaeb",
+          "activeSheetId": "sheet-1775751206263-290",
+          "formulaKind": "",
+          "provider": "gemini",
+          "triggeredBy": "",
+          "recentEvents": [
+            {
+              "ts": "2026-04-09T16:13:34.173Z",
+              "step": "job.claimed",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 1,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:36.469Z",
+              "step": "job.running",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 1,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:36.471Z",
+              "step": "job.handler.enter",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 1,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:37.605Z",
+              "step": "job.start",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:37.607Z",
+              "step": "provider.fetch.start",
+              "elapsedMs": 1136,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": "gemini"
+            },
+            {
+              "ts": "2026-04-09T16:13:47.849Z",
+              "step": "provider.fetch.success",
+              "elapsedMs": 11378,
+              "fetchMs": 10242,
+              "attempts": 0,
+              "provider": "gemini"
+            },
+            {
+              "ts": "2026-04-09T16:13:47.849Z",
+              "step": "applyTaskResult.start",
+              "elapsedMs": 0,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:47.856Z",
+              "step": "applyTaskResult.hook.done",
+              "elapsedMs": 7,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            },
+            {
+              "ts": "2026-04-09T16:13:47.857Z",
+              "step": "applyTaskResult.done",
+              "elapsedMs": 8,
+              "fetchMs": 0,
+              "attempts": 0,
+              "provider": ""
+            }
+          ],
+          "durationsMs": {
+            "queueToClaim": null,
+            "queueToRunning": null,
+            "queueToHandlerEnter": null,
+            "queueToJobStart": null,
+            "queueToFetchStart": null,
+            "providerFetch": 10242,
+            "apply": 8,
+            "totalJobToApplyDone": null,
+            "totalJobToFetchSuccess": null
+          }
+        }
+      }
+    }
+  ],
+  "testSheet": {
+    "sheetId": "sheet-1775751206263-290",
+    "name": "E2E 2026-04-09T16-13-26-263Z"
+  },
+  "finalCell": {
+    "cellId": "C8",
+    "activeCellId": "C8",
+    "raw": "# Return a 2x2 markdown table with headers Metric and Value, with short rows.",
+    "cell": {
+      "address": "C8",
+      "name": "",
+      "aiResultMode": "table",
+      "userPrompt": "# Return a 2x2 markdown table with headers Metric and Value, with short rows.",
+      "serializedShortcut": false,
+      "formula": "# Return a 2x2 markdown table with headers Metric and Value, with short rows.",
+      "cellState": "resolved",
+      "errorHint": "",
+      "generatedBy": "",
+      "displayValue": "Metric,Value\nSpeed,High\nCost,Low",
+      "value": "Metric,Value\nSpeed,High\nCost,Low",
+      "computedValue": "Metric,Value\nSpeed,High\nCost,Low",
+      "shownOutput": "Metric,ValueSpeed,HighCost,Low",
+      "shownHtml": "Metric,Value<br>Speed,High<br>Cost,Low",
+      "outputNodes": 1,
+      "mentionRefs": [],
+      "runtimeRevision": "2026-04-09T16:13:54.501Z",
+      "serverPushEnabled": true,
+      "serverPushState": "connected",
+      "sourceVersion": 1,
+      "computedVersion": 2,
+      "dependencyVersion": 1,
+      "dependencySignature": "{\"cells\":[],\"namedRefs\":[],\"channelLabels\":[],\"attachments\":[]}",
+      "generatedCount": 0,
+      "attachmentMeta": null
+    },
+    "outputText": "Metric,ValueSpeed,HighCost,Low",
+    "outputHtml": "Metric,Value<br>Speed,High<br>Cost,Low",
+    "aiMode": "manual",
+    "recomputeRecent": [
+      {
+        "ts": 1775751206333,
+        "reason": "manual-ai",
+        "strategy": "computeAll",
+        "localMutation": true,
+        "preferServerRefresh": false,
+        "forceRefreshAI": false,
+        "manualTriggerAI": true,
+        "bypassPendingEdit": true,
+        "skipExpectedRevision": false,
+        "targetCellIds": 1
+      },
+      {
+        "ts": 1775751206391,
+        "reason": "unknown",
+        "strategy": "computeAll",
+        "localMutation": false,
+        "preferServerRefresh": false,
+        "forceRefreshAI": false,
+        "manualTriggerAI": false,
+        "bypassPendingEdit": false,
+        "skipExpectedRevision": false,
+        "targetCellIds": 0
+      },
+      {
+        "ts": 1775751209700,
+        "reason": "manual-ai",
+        "strategy": "computeAll",
+        "localMutation": true,
+        "preferServerRefresh": false,
+        "forceRefreshAI": false,
+        "manualTriggerAI": true,
+        "bypassPendingEdit": true,
+        "skipExpectedRevision": false,
+        "targetCellIds": 1
+      },
+      {
+        "ts": 1775751231192,
+        "reason": "manual-ai",
+        "strategy": "computeAll",
+        "localMutation": true,
+        "preferServerRefresh": false,
+        "forceRefreshAI": false,
+        "manualTriggerAI": true,
+        "bypassPendingEdit": true,
+        "skipExpectedRevision": false,
+        "targetCellIds": 1
+      }
+    ]
+  }
+}

@@ -36,6 +36,10 @@ import {
   getSelectionRangeState,
   hasSelectionRange,
 } from './selection-range-facade.js';
+import {
+  getActiveSourceCellId,
+  getSelectedSourceCellIds,
+} from './selection-source-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
 import {
@@ -100,15 +104,10 @@ function parseStructuredChannelSendMessage(message) {
 function parseChannelCommandCellInput(rawValue) {
   var raw = String(rawValue == null ? '' : rawValue).trim();
   if (!raw) return null;
-  var spill = false;
-  if (raw.charAt(0) === '>') {
-    spill = true;
-    raw = raw.substring(1).trim();
-  }
   var command = parseChannelSendCommand(raw);
   if (!command) return null;
   return {
-    spill: spill,
+    spill: false,
     label: String(command.label || '').trim().toLowerCase(),
     message: String(command.message || ''),
   };
@@ -174,6 +173,12 @@ export class SpreadsheetApp {
           })
           .filter(Boolean)
       : [];
+    this.availableAIProviders = Array.isArray(opts.availableAIProviders)
+      ? opts.availableAIProviders.map(function (provider) {
+          return provider && typeof provider === 'object' ? { ...provider } : null;
+        }).filter(Boolean)
+      : [];
+    this.activeAIProviderId = String(opts.activeAIProviderId || '');
     if (!this.sheetDocumentId) {
       throw new Error('SpreadsheetApp requires sheetDocumentId');
     }
@@ -631,6 +636,15 @@ export class SpreadsheetApp {
       this.showScheduleDialogForContextCell();
       return;
     }
+    if (action === 'toggle-lock') {
+      if (typeof this.getSelectionLockState !== 'function') return;
+      var lockState = this.getSelectionLockState();
+      if (lockState.disabled) return;
+      if (typeof this.toggleSelectionLock === 'function') {
+        this.toggleSelectionLock(!lockState.allLocked);
+      }
+      return;
+    }
 
     if (action === 'insert-row-before') {
       this.insertRowsAtContext('before');
@@ -641,6 +655,15 @@ export class SpreadsheetApp {
       return;
     }
     if (action === 'delete-row') {
+      if (typeof this.getSelectionLockState === 'function') {
+        var rowLockState = this.getSelectionLockState();
+        if (rowLockState.anyLocked) {
+          if (typeof this.showLockedCellsNotice === 'function') {
+            this.showLockedCellsNotice(rowLockState.selectedCellIds);
+          }
+          return;
+        }
+      }
       this.deleteRowsAtContext();
       return;
     }
@@ -653,6 +676,15 @@ export class SpreadsheetApp {
       return;
     }
     if (action === 'delete-col') {
+      if (typeof this.getSelectionLockState === 'function') {
+        var colLockState = this.getSelectionLockState();
+        if (colLockState.anyLocked) {
+          if (typeof this.showLockedCellsNotice === 'function') {
+            this.showLockedCellsNotice(colLockState.selectedCellIds);
+          }
+          return;
+        }
+      }
       this.deleteColumnsAtContext();
     }
   }
@@ -672,9 +704,7 @@ export class SpreadsheetApp {
     if (
       !raw ||
       (!isAIFormula(raw, this.getCellMeta(cellId)) &&
-        raw.charAt(0) !== '=' &&
-        raw.charAt(0) !== '>' &&
-        raw.charAt(0) !== '#')
+        raw.charAt(0) !== '=')
     ) {
       return;
     }
@@ -686,16 +716,21 @@ export class SpreadsheetApp {
   runManualAIUpdate(options) {
     var opts = options && typeof options === 'object' ? options : {};
     if (!this.aiService) return;
-    var targetCellId = String(
-      (typeof this.getActiveSourceCellId === 'function'
-        ? this.getActiveSourceCellId()
-        : this.activeCellId) || '',
-    )
-      .trim()
-      .toUpperCase();
     if (this.hasUnsavedFormulaBarEdit && this.hasUnsavedFormulaBarEdit()) {
       this.commitFormulaBarValue();
     }
+    var selectedSourceCellIds = getSelectedSourceCellIds(this);
+    var targetCellId = String(
+      (Array.isArray(selectedSourceCellIds) && selectedSourceCellIds.length
+        ? selectedSourceCellIds[0]
+        : '') ||
+        getActiveSourceCellId(this) ||
+        (this.activeInput && this.activeInput.id ? this.activeInput.id : '') ||
+        this.activeCellId ||
+        '',
+    )
+      .trim()
+      .toUpperCase();
     this.aiService.withManualTrigger(() =>
       requestRecompute(this, {
         reason: 'manual-ai',
@@ -849,7 +884,7 @@ export class SpreadsheetApp {
       typeof this.storage.getCellMeta === 'function'
         ? this.storage.getCellMeta(sheetId, normalizedId)
         : null;
-    if (raw && !getAIResultMode(raw, meta) && raw.charAt(0) !== '=' && raw.charAt(0) !== '>' && raw.charAt(0) !== '#') {
+    if (raw && !getAIResultMode(raw, meta) && raw.charAt(0) !== '=') {
       return String(raw);
     }
     var storedComputed = this.storage.getCellComputedValue(sheetId, normalizedId);

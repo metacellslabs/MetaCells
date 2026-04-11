@@ -1,10 +1,11 @@
 import { formulaHelpers } from './helpers.js';
 import { validateFormulaDefinition } from './definition.js';
+import { getRegisteredChannelFormulaDefinitions } from '../../api/channels/extensions/formulas.js';
 
 import _ABS from './ABS.js';
 import _AND from './AND.js';
+import _AUDIO from './AUDIO.js';
 import _AVERAGE from './AVERAGE.js';
-import _CARD from './CARD.js';
 import _COUNT from './COUNT.js';
 import _COUNTA from './COUNTA.js';
 import _COUNTIF from './COUNTIF.js';
@@ -14,6 +15,7 @@ import _FILE from './FILE.js';
 import _FILTER from './FILTER.js';
 import _IF from './IF.js';
 import _IFERROR from './IFERROR.js';
+import _IMAGE from './IMAGE.js';
 import _INDEX_FORMULA from './INDEX_FORMULA.js';
 import _LEFT from './LEFT.js';
 import _LEN from './LEN.js';
@@ -31,6 +33,7 @@ import _SUMIF from './SUMIF.js';
 import _TODAY from './TODAY.js';
 import _TRIM from './TRIM.js';
 import _UPPER from './UPPER.js';
+import _VIDEO from './VIDEO.js';
 import _VECLOOKUPS from './VECLOOKUPS.js';
 import _VECSEARCH from './VECSEARCH.js';
 import _VLOOKUP from './VLOOKUP.js';
@@ -39,8 +42,8 @@ import _XLOOKUP from './XLOOKUP.js';
 const ALL_MODULES = {
   './ABS.js': { default: _ABS },
   './AND.js': { default: _AND },
+  './AUDIO.js': { default: _AUDIO },
   './AVERAGE.js': { default: _AVERAGE },
-  './CARD.js': { default: _CARD },
   './COUNT.js': { default: _COUNT },
   './COUNTA.js': { default: _COUNTA },
   './COUNTIF.js': { default: _COUNTIF },
@@ -50,6 +53,7 @@ const ALL_MODULES = {
   './FILTER.js': { default: _FILTER },
   './IF.js': { default: _IF },
   './IFERROR.js': { default: _IFERROR },
+  './IMAGE.js': { default: _IMAGE },
   './INDEX_FORMULA.js': { default: _INDEX_FORMULA },
   './LEFT.js': { default: _LEFT },
   './LEN.js': { default: _LEN },
@@ -67,6 +71,7 @@ const ALL_MODULES = {
   './TODAY.js': { default: _TODAY },
   './TRIM.js': { default: _TRIM },
   './UPPER.js': { default: _UPPER },
+  './VIDEO.js': { default: _VIDEO },
   './VECLOOKUPS.js': { default: _VECLOOKUPS },
   './VECSEARCH.js': { default: _VECSEARCH },
   './VLOOKUP.js': { default: _VLOOKUP },
@@ -125,6 +130,26 @@ function discoverFormulaModules() {
         discoveryHash: buildDiscoveryHash(key, definition),
       });
     });
+
+  getRegisteredChannelFormulaDefinitions().forEach((definition) => {
+    const key = `channel/${String(definition && definition.name || 'UNKNOWN')}.js`;
+    const validated = validateFormulaDefinition(definition, key);
+    const formulaName = String(validated.name || '').toUpperCase();
+
+    if (seenNames[formulaName]) {
+      throw new Error(
+        `Duplicate formula name "${formulaName}" in ${key} and ${seenNames[formulaName]}`,
+      );
+    }
+
+    seenNames[formulaName] = key;
+    formulas.push(validated);
+    manifest.push({
+      file: key,
+      name: formulaName,
+      discoveryHash: buildDiscoveryHash(key, validated),
+    });
+  });
 
   return { formulas, manifest };
 }
