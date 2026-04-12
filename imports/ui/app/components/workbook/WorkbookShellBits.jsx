@@ -149,7 +149,7 @@ export function WorkbookTabBar({
               setExportMenuOpen((current) => !current);
             }}
           >
-            {isPreparingPublishDialog ? 'Preparing preview...' : 'Export'}
+            {isPreparingPublishDialog ? 'Preparing preview...' : 'export'}
           </button>
           {exportMenuOpen ? (
             <div className="tabs-export-popover" role="menu">

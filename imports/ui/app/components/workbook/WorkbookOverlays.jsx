@@ -1164,6 +1164,11 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
     selectionUi && selectionUi.rangeRect ? selectionUi.rangeRect : null;
   const fillHandleRect =
     selectionUi && selectionUi.fillHandleRect ? selectionUi.fillHandleRect : null;
+  const activeSelectionStroke = 2;
+  const gridLineThickness = 1;
+  const activeSelectionOffset =
+    (activeSelectionStroke - gridLineThickness) / 2;
+  const horizontalLineShift = gridLineThickness;
   const headerRects =
     selectionUi && selectionUi.headerRects ? selectionUi.headerRects : null;
   const dependencyRects =
@@ -1239,52 +1244,16 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
           data-active-cell-id={String(selectionUi?.activeCellId || '')}
           style={{
             position: 'absolute',
-            left: `${Number(activeRect.left || 0)}px`,
-            top: `${Number(activeRect.top || 0)}px`,
-            width: `${Math.max(0, Number(activeRect.width || 0))}px`,
-            height: `${Math.max(0, Number(activeRect.height || 0))}px`,
+            left: `${Number(activeRect.left || 0) - activeSelectionOffset - horizontalLineShift}px`,
+            top: `${Number(activeRect.top || 0) - activeSelectionOffset}px`,
+            width: `${Math.max(0, Number(activeRect.width || 0)) + activeSelectionStroke - gridLineThickness}px`,
+            height: `${Math.max(0, Number(activeRect.height || 0)) + activeSelectionStroke - gridLineThickness}px`,
             boxSizing: 'border-box',
-            border: '2px solid var(--data-accent-strong)',
+            border: `${activeSelectionStroke}px solid var(--selection-accent)`,
             borderRadius: '0',
             boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--panel) 45%, transparent)',
             background: 'transparent',
             pointerEvents: 'none',
-          }}
-        />
-      ) : null}
-      {fillHandleRect ? (
-        <div
-          className="selection-overlay-fill-handle fill-handle"
-          style={{
-            position: 'absolute',
-            left: `${Number(fillHandleRect.left || 0)}px`,
-            top: `${Number(fillHandleRect.top || 0)}px`,
-            width: `${Math.max(0, Number(fillHandleRect.width || 0))}px`,
-            height: `${Math.max(0, Number(fillHandleRect.height || 0))}px`,
-            display: 'block',
-            background: '#1f6bff',
-            cursor: 'crosshair',
-            pointerEvents: 'auto',
-            zIndex: 6,
-          }}
-          onMouseDown={(event) => {
-            const app = appRef && appRef.current ? appRef.current : null;
-            const activeCellId =
-              app && typeof app.getSelectionActiveCellId === 'function'
-                ? app.getSelectionActiveCellId()
-                : '';
-            const sourceInput =
-              app && typeof app.getCellInput === 'function' && activeCellId
-                ? app.getCellInput(activeCellId)
-                : app && app.inputById && activeCellId
-                  ? app.inputById[activeCellId]
-                  : null;
-            if (!app || !sourceInput || typeof app.startFillDrag !== 'function') {
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            app.startFillDrag(sourceInput, event.nativeEvent || event);
           }}
         />
       ) : null}

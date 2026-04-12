@@ -122,6 +122,21 @@ describe('metacells', function () {
     assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'C3');
   });
 
+  it('SPEAK formula returns the input text for client-side system TTS playback', async function () {
+    const { default: SPEAK } = await import('../imports/engine/formulas/SPEAK.js');
+
+    const result = SPEAK.execute({
+      args: ['Weekly update ready for playback'],
+      helpers: {
+        firstScalar(value) {
+          return value;
+        },
+      },
+    });
+
+    assert.strictEqual(result, 'Weekly update ready for playback');
+  });
+
   it('AIService accepted-only mode keeps formula request pending until workbook cache resolves', async function () {
     const { AIService } = await import(
       '../imports/ui/metacell/runtime/ai-service.js'
@@ -371,6 +386,56 @@ describe('metacells', function () {
       assert.strictEqual(handled, true);
       assert.strictEqual(event.preventDefaultCalled, true);
       assert.strictEqual(copied, 1);
+    });
+
+    it('routes cmd+1 through cmd+5 to AI result modes and attachment selection', async function () {
+      const { handleWorkbookGlobalKeydown } = await import(
+        '../imports/ui/metacell/runtime/keyboard-shortcuts-runtime.js'
+      );
+
+      const calls = [];
+      const app = {
+        formulaInput: null,
+        cellNameInput: null,
+        reportEditor: null,
+        activeInput: { id: 'C3' },
+        activeCellId: 'C3',
+        isReportActive() {
+          return false;
+        },
+        applyAIResultMode(mode) {
+          calls.push(['mode', mode]);
+        },
+        prepareActiveCellAttachmentSelection() {
+          calls.push(['attach']);
+        },
+      };
+
+      ['1', '2', '3', '4', '5'].forEach((key) => {
+        const event = {
+          metaKey: true,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+          key,
+          preventDefaultCalled: false,
+          preventDefault() {
+            this.preventDefaultCalled = true;
+          },
+        };
+
+        const handled = handleWorkbookGlobalKeydown(app, event);
+        assert.strictEqual(handled, true);
+        assert.strictEqual(event.preventDefaultCalled, true);
+      });
+
+      assert.deepStrictEqual(calls, [
+        ['mode', 'none'],
+        ['mode', 'value'],
+        ['mode', 'list'],
+        ['mode', 'table'],
+        ['attach'],
+      ]);
     });
 
     it('resolves attachment-backed report mentions as attachments instead of raw text', async function () {

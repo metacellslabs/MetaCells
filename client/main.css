@@ -83,7 +83,7 @@ body {
 .app-dialog-overlay {
   position: fixed;
   inset: 0;
-  z-index: var(--z-high);
+  z-index: var(--z-dialog);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -337,6 +337,24 @@ body {
   color: var(--text-faint);
 }
 
+.app-dialog-button-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+.app-dialog-button-quiet:hover {
+  background: var(--surface-alpha-2);
+  border-color: var(--ink-alpha-1);
+}
+
+.app-dialog-button-quiet:disabled,
+.app-dialog-button-quiet:disabled:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-faint);
+}
+
 .app-dialog-button.is-danger {
   border-color: var(--accent-alpha-2);
   background: var(--gradient-danger);
@@ -559,7 +577,7 @@ body {
   right: 16px;
   top: 12px;
   margin-bottom: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-toolbar);
   border-radius: var(--radius-none);
   padding: 8px 12px 7px;
   gap: 8px;
@@ -974,7 +992,7 @@ body.report-active .formula-bar {
 
 .formula-bar-row-main {
   align-items: stretch;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: flex-start;
   min-width: 0;
   width: 100%;
@@ -994,8 +1012,8 @@ body.report-active .formula-bar {
 }
 
 .formula-bar-zone-center {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 360px;
+  min-width: 320px;
 }
 
 .formula-bar-zone-right {
@@ -1099,11 +1117,11 @@ body.report-active .formula-bar {
 }
 
 .formula-cluster-editor {
-  flex: 1 1 0;
+  flex: 1 1 360px;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  min-width: 320px;
   width: 100%;
 }
 
@@ -1964,6 +1982,9 @@ body.report-active .formula-bar {
 }
 
 .formula-toolbar-icon {
+  --toolbar-icon-color: var(--control-fg);
+  --toolbar-icon-color-hover: var(--control-fg-strong);
+  --toolbar-icon-color-active: var(--ui-accent-strong);
   width: 28px;
   height: 28px;
   flex: 0 0 auto;
@@ -1972,7 +1993,7 @@ body.report-active .formula-bar {
   justify-content: center;
   border-radius: var(--radius-sm);
   background: var(--surface-field);
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color);
 }
 
 .formula-toolbar-icon svg {
@@ -1992,6 +2013,7 @@ body.report-active .formula-bar {
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  flex: 0 1 196px;
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
   background: var(--panel);
@@ -1999,6 +2021,213 @@ body.report-active .formula-bar {
   transition:
     border-color var(--motion-fast) ease,
     background-color var(--motion-fast) ease;
+}
+
+.workbook-brand-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.metacells-logo {
+  --logo-blue: var(--info);
+  --logo-gray: var(--sheet-grid-divider);
+  --logo-text: var(--text-ink);
+  --logo-dot-border: var(--panel);
+  --logo-frame: 0.12em;
+  --logo-circle-border: 0.1em;
+  --logo-circle-size: 0.78em;
+  --logo-segment-length: 0.48em;
+  --logo-segment-thickness: 0.05em;
+  --logo-corner-offset: calc(var(--logo-frame) / 2);
+  --logo-mark-size: 1em;
+  --logo-gap: 0.24em;
+  --logo-padding-inline: 0.34em;
+  --logo-padding-block: 0.2em;
+  --logo-content-padding-inline: 0;
+  --logo-content-padding-block: 0;
+  --logo-bleed-inline: 0;
+  --logo-bleed-block: 0;
+  --logo-robot-box-width: 1em;
+  --logo-robot-size: 0.82em;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--logo-bleed-block) var(--logo-bleed-inline);
+  box-sizing: border-box;
+  line-height: 1;
+  color: var(--logo-text);
+  white-space: nowrap;
+}
+
+.metacells-logo__surface {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--logo-padding-block) var(--logo-padding-inline);
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+.metacells-logo__surface--hero {
+  gap: var(--logo-gap);
+}
+
+.metacells-logo__content {
+  position: relative;
+  z-index: 2;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
+  justify-content: center;
+  gap: var(--logo-gap);
+  padding: var(--logo-content-padding-block) var(--logo-content-padding-inline);
+}
+
+.metacells-logo__wordmark {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 0.9em;
+  font-weight: 300;
+  line-height: 1;
+  color: inherit;
+}
+
+.metacells-logo__robot {
+  position: relative;
+  z-index: 2;
+  width: var(--logo-robot-box-width);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--logo-robot-size);
+  line-height: 1;
+  user-select: none;
+}
+
+.metacells-logo__frame {
+  position: absolute;
+  inset: 0;
+  border: var(--logo-frame) solid var(--logo-blue);
+  box-sizing: border-box;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.metacells-logo__dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--logo-circle-size);
+  height: var(--logo-circle-size);
+  border: var(--logo-circle-border) solid var(--logo-dot-border);
+  border-radius: 999px;
+  background: var(--logo-blue);
+  transform: translate(
+    calc(50% - var(--logo-corner-offset)),
+    calc(50% - var(--logo-corner-offset))
+  );
+  z-index: 4;
+  pointer-events: none;
+}
+
+.metacells-logo__corner {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.metacells-logo__segment {
+  position: absolute;
+  background: var(--logo-gray);
+}
+
+.metacells-logo__segment--horizontal {
+  width: var(--logo-segment-length);
+  height: var(--logo-segment-thickness);
+}
+
+.metacells-logo__segment--vertical {
+  width: var(--logo-segment-thickness);
+  height: var(--logo-segment-length);
+}
+
+.metacells-logo__corner--top-left .metacells-logo__segment--horizontal {
+  top: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+  left: calc(var(--logo-segment-length) * -1);
+}
+
+.metacells-logo__corner--top-left .metacells-logo__segment--vertical {
+  top: calc(var(--logo-segment-length) * -1);
+  left: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+}
+
+.metacells-logo__corner--top-right .metacells-logo__segment--horizontal {
+  top: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+  right: calc(var(--logo-segment-length) * -1);
+}
+
+.metacells-logo__corner--top-right .metacells-logo__segment--vertical {
+  top: calc(var(--logo-segment-length) * -1);
+  right: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+}
+
+.metacells-logo__corner--bottom-left .metacells-logo__segment--horizontal {
+  bottom: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+  left: calc(var(--logo-segment-length) * -1);
+}
+
+.metacells-logo__corner--bottom-left .metacells-logo__segment--vertical {
+  bottom: calc(var(--logo-segment-length) * -1);
+  left: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+}
+
+.metacells-logo__corner--bottom-right .metacells-logo__segment--horizontal {
+  bottom: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+  right: calc(var(--logo-segment-length) * -1);
+}
+
+.metacells-logo__corner--bottom-right .metacells-logo__segment--vertical {
+  bottom: calc(var(--logo-segment-length) * -1);
+  right: calc(var(--logo-corner-offset) - var(--logo-segment-thickness) / 2);
+}
+
+.metacells-logo--hero {
+  --logo-gap: 0.28em;
+  --logo-padding-inline: 0.68em;
+  --logo-padding-block: 0.42em;
+  --logo-content-padding-inline: 0.24em;
+  --logo-content-padding-block: 0.12em;
+  --logo-bleed-inline: 0.54em;
+  --logo-bleed-block: 0.54em;
+  --logo-robot-box-width: 1.06em;
+  --logo-robot-size: 0.92em;
+  font-size: 64px;
+}
+
+.metacells-logo--hero .metacells-logo__surface {
+  min-height: 1.95em;
+}
+
+.metacells-logo--hero .metacells-logo__wordmark {
+  font-size: 0.84em;
+}
+
+.metacells-logo--toolbar {
+  --logo-frame: 0.11em;
+  --logo-circle-border: 0.08em;
+  --logo-circle-size: 0.62em;
+  --logo-segment-length: 0.38em;
+  --logo-segment-thickness: 0.05em;
+  --logo-padding-inline: 0.24em;
+  --logo-padding-block: 0.16em;
+  --logo-robot-size: 0.68em;
+  font-size: 18px;
+}
+
+.metacells-logo--icon-only {
+  --logo-gap: 0;
 }
 
 .formula-home-link {
@@ -2011,16 +2240,21 @@ body.report-active .formula-bar {
   border: 0;
   border-radius: var(--toolbar-icon-radius);
   background: transparent;
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   text-decoration: none;
 }
 
 .workbook-picker {
   position: relative;
   flex: 0 0 auto;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
 }
 
-.workbook-picker-link {
+.workbook-picker-link,
+#named-cell-jump {
   width: 34px;
   min-width: 34px;
   max-width: 34px;
@@ -2029,17 +2263,23 @@ body.report-active .formula-bar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  margin: 0;
   border: 0;
   border-left: 0;
-  border-radius: var(--toolbar-icon-radius);
+  border-radius: var(--control-radius);
   background: transparent;
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   text-decoration: none;
   box-shadow: var(--shadow-none);
+  appearance: none;
+  -webkit-appearance: none;
   transition:
     background-color var(--motion-fast) ease,
     color var(--motion-fast) ease,
-    opacity var(--motion-fast) ease;
+    opacity var(--motion-fast) ease,
+    border-left-color var(--motion-fast) ease;
+  line-height: 0;
 }
 
 .formula-settings-link {
@@ -2061,11 +2301,12 @@ body.report-active .formula-bar {
 .formula-home-link:hover {
   background: var(--ink-alpha-1);
   border-color: var(--border);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .workbook-picker-link:hover {
   background-color: var(--ink-alpha-1);
-  color: var(--text);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .formula-settings-link:hover {
@@ -2087,20 +2328,9 @@ body.report-active .formula-bar {
   display: block;
 }
 
-.workbook-picker-link svg {
-  width: 14px;
-  height: 14px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.85;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 #formula-input,
 #workbook-name-input,
 #cell-name-input,
-#named-cell-jump,
 #display-mode,
 #cell-font-family {
   height: 34px;
@@ -2146,8 +2376,8 @@ body.report-active .formula-bar {
 }
 
 #workbook-name-input {
-  width: 180px;
-  min-width: 120px;
+  width: 100%;
+  min-width: 0;
   font-weight: 700;
   background: var(--panel);
   border: 0;
@@ -2168,6 +2398,14 @@ body.report-active .formula-bar {
 
 .workbook-name-combo:hover {
   border-color: var(--border-strong);
+}
+
+.workbook-name-combo:hover #workbook-picker-button {
+  border-left-color: transparent;
+}
+
+.workbook-name-combo:focus-within #workbook-picker-button {
+  border-left-color: var(--border-strong);
 }
 
 .calc-progress {
@@ -2272,8 +2510,8 @@ body.report-active .formula-bar {
 }
 
 #cell-name-input {
-  width: 118px;
-  min-width: 92px;
+  width: 92px;
+  min-width: 72px;
   max-width: 100%;
   background: var(--panel);
   font-size: var(--type-md);
@@ -2298,34 +2536,18 @@ body.report-active .formula-bar {
   box-shadow: var(--shadow-none);
 }
 
+.workbook-picker-link,
 #named-cell-jump {
-  width: 34px;
-  min-width: 34px;
-  max-width: 34px;
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--control-fg);
   cursor: pointer;
-  border: 0;
-  border-left: 0;
-  border-radius: var(--control-radius);
-  background: transparent;
-  box-shadow: var(--shadow-none);
-  transition:
-    background-color var(--motion-fast) ease,
-    color var(--motion-fast) ease,
-    border-left-color var(--motion-fast) ease;
 }
 
+.workbook-picker-link svg,
 #named-cell-jump svg {
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
   stroke: currentColor;
   fill: none;
-  stroke-width: 2;
+  stroke-width: 1.85;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -2360,7 +2582,7 @@ body.report-active .formula-bar {
 #cell-borders:hover,
 #cell-bg-color:hover {
   background-color: var(--ink-alpha-1);
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 #cell-name-input:hover,
@@ -2403,7 +2625,7 @@ body.report-active .formula-bar {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: var(--z-high);
+  z-index: var(--z-popover);
   min-width: 240px;
   max-width: 320px;
   max-height: 280px;
@@ -2427,7 +2649,7 @@ body.report-active .formula-bar {
 }
 
 .toolbar-dropdown-popover {
-  z-index: var(--z-high);
+  z-index: var(--z-popover);
 }
 
 .toolbar-dropdown-option {
@@ -2462,9 +2684,15 @@ body.report-active .formula-bar {
 }
 
 .toolbar-dropdown-option.is-active {
-  background: var(--gradient-surface-alpha);
+  background: var(--gradient-accent-wash);
   color: var(--ui-accent-strong);
-  box-shadow: inset 0 0 0 1px var(--ink-alpha-1);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
+}
+
+.toolbar-dropdown-option.is-active:hover {
+  background: var(--gradient-accent-wash);
+  color: var(--ui-accent-strong);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .named-cell-jump-option {
@@ -2477,11 +2705,19 @@ body.report-active .formula-bar {
 }
 
 .named-cell-jump-option:hover {
-  background: var(--gradient-panel-softer);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-accent-soft) 82%, var(--panel) 18%) 0%,
+    color-mix(in srgb, var(--ui-accent-soft) 56%, var(--bg-soft) 44%) 100%
+  );
+  color: var(--text-ink);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .named-cell-jump-option.is-active {
-  background: var(--gradient-surface-alpha);
+  background: var(--gradient-accent-wash);
+  color: var(--ui-accent-strong);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .named-cell-jump-name {
@@ -2521,7 +2757,7 @@ body.report-active .formula-bar {
   padding: 0 calc(var(--control-padding-x) + 18px) 0 var(--control-padding-x);
   border: 0;
   border-radius: var(--control-radius-lg);
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   font-size: var(--type-md);
   font-weight: 700;
   box-shadow: var(--shadow-none);
@@ -2545,7 +2781,7 @@ body.report-active .formula-bar {
 #cell-format:hover,
 #cell-font-family:hover {
   border-color: transparent;
-  color: var(--control-fg-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .ai-mode-picker {
@@ -2560,7 +2796,7 @@ body.report-active .formula-bar {
   border: 0;
   background: transparent;
   box-shadow: var(--shadow-none);
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
@@ -2585,7 +2821,7 @@ body.report-active .formula-bar {
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   min-width: 140px;
   display: grid;
   gap: 8px;
@@ -2611,6 +2847,16 @@ body.report-active .formula-bar {
   width: var(--toolbar-format-width);
   flex: 0 0 var(--toolbar-format-width);
   line-height: var(--line-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#cell-format.cell-format-button-icon-only {
+  width: 36px;
+  flex: 0 0 36px;
+  padding-left: 0;
+  padding-right: 0;
 }
 
 #cell-format:focus-visible {
@@ -2622,7 +2868,7 @@ body.report-active .formula-bar {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   min-width: 152px;
   display: grid;
   gap: 8px;
@@ -2639,6 +2885,16 @@ body.report-active .formula-bar {
   font-weight: 600;
 }
 
+.cell-format-button-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
 .display-mode-picker {
   position: relative;
 }
@@ -2651,7 +2907,7 @@ body.report-active .formula-bar {
   border: 0;
   background: transparent;
   box-shadow: var(--shadow-none);
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
@@ -2690,7 +2946,7 @@ body.report-active .formula-bar {
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-high);
+  z-index: var(--z-popover);
   min-width: 152px;
   display: grid;
   gap: 8px;
@@ -2750,7 +3006,7 @@ body.report-active .formula-bar {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   width: 152px;
   padding: 8px;
   border: 1px solid var(--border);
@@ -2788,13 +3044,19 @@ body.report-active .formula-bar {
 }
 
 .cell-borders-option:hover {
-  background: var(--ink-alpha-1);
-  border-color: transparent;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-accent-soft) 82%, var(--panel) 18%) 0%,
+    color-mix(in srgb, var(--ui-accent-soft) 56%, var(--bg-soft) 44%) 100%
+  );
+  color: var(--text-ink);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .cell-borders-option.is-active {
-  background: var(--ink-alpha-1);
+  background: var(--gradient-accent-wash);
   color: var(--ui-accent-strong);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .cell-font-family-picker {
@@ -2806,6 +3068,7 @@ body.report-active .formula-bar {
   width: auto;
   line-height: var(--line-sm);
   text-align: center;
+  font-weight: 500;
 }
 
 #cell-font-family:focus-visible {
@@ -2818,7 +3081,7 @@ body.report-active .formula-bar {
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   min-width: 152px;
   display: grid;
   gap: 8px;
@@ -2898,7 +3161,7 @@ body.report-active .formula-bar {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   width: 220px;
   padding: 12px;
   border: 1px solid var(--border);
@@ -3042,9 +3305,9 @@ body.report-active .formula-bar {
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-none);
   background: transparent;
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   box-shadow: var(--shadow-none);
 }
 
@@ -3055,8 +3318,9 @@ body.report-active .formula-bar {
 }
 
 .cell-align-button:hover:not(:disabled) {
+  background: var(--ink-alpha-1);
   border-color: transparent;
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .cell-align-button:focus-visible {
@@ -3065,7 +3329,7 @@ body.report-active .formula-bar {
 }
 
 .cell-align-button.is-active {
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
 }
 
 .cell-align-button:disabled {
@@ -3123,8 +3387,8 @@ button:hover {
   border: 0;
   border-color: transparent;
   background: transparent;
-  color: var(--control-fg);
-  border-radius: var(--toolbar-icon-radius);
+  color: var(--toolbar-icon-color, var(--control-fg));
+  border-radius: var(--radius-none);
   box-shadow: var(--shadow-none);
 }
 
@@ -3170,7 +3434,7 @@ button:hover {
   font-size: var(--type-md);
   border-color: transparent;
   background: transparent;
-  border-radius: var(--toolbar-icon-radius);
+  border-radius: var(--radius-none);
 }
 
 #cell-bold,
@@ -3194,7 +3458,7 @@ button:hover {
 .formula-bar .help-button:hover {
   background: var(--ink-alpha-1);
   border-color: transparent;
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 #undo-action:focus-visible,
@@ -3223,7 +3487,7 @@ button:hover {
 #cell-wrap.is-active {
   background: var(--ink-alpha-1);
   border-color: transparent;
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
 }
 
 #selection-lock-toggle.active,
@@ -3231,7 +3495,7 @@ button:hover {
   background: var(--ink-alpha-1);
   border: 0;
   border-color: transparent;
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
 }
 
 #update-ai {
@@ -3446,11 +3710,11 @@ td {
   inset: 0;
   pointer-events: none;
   z-index: var(--z-high);
-  box-shadow: inset 0 0 0 2px var(--data-accent-strong);
+  box-shadow: none;
 }
 
 td.active-cell .cell-react-shell::after {
-  content: '';
+  content: none;
 }
 
 tr:first-child td,
@@ -5052,7 +5316,7 @@ td.active-cell {
   background-image: none;
   border-color: transparent;
   z-index: var(--z-mid);
-  box-shadow: inset 0 0 0 2px var(--data-accent-strong);
+  box-shadow: none;
 }
 
 .cell-actions {
@@ -5415,17 +5679,32 @@ td:focus-within .cell-action-trigger,
 
 .fill-handle {
   position: absolute;
+  width: 18px;
+  height: 18px;
+  right: -9px;
+  bottom: -9px;
+  transform: none;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: crosshair;
+  z-index: var(--z-high);
+  display: none;
+  touch-action: none;
+}
+
+.fill-handle::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
   width: 8px;
   height: 8px;
-  right: -1px;
-  bottom: -1px;
-  transform: none;
-  background: var(--accent);
-  border: none;
-  box-shadow: var(--shadow-none);
-  cursor: crosshair;
-  z-index: var(--z-mid);
-  display: none;
+  border-radius: 999px;
+  background: var(--selection-accent);
+  box-shadow: 0 0 0 2px var(--panel);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 td.active-cell .fill-handle {
@@ -5442,11 +5721,26 @@ td.spill-covered + td.spill-covered {
 }
 
 td.fill-range {
-  background-color: var(--ink-alpha-1);
+  background-color: color-mix(in srgb, var(--selection-accent) 12%, transparent);
 }
 
 td.fill-range.fill-range-overwrite {
-  background-color: var(--accent-alpha-3);
+  background-color: color-mix(in srgb, var(--selection-accent) 20%, transparent);
+}
+
+td.fill-range::before,
+td.fill-range.has-display-value::before,
+td.fill-range.has-formula::before {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+td.fill-range .cell-output,
+td.fill-range .cell-output.spill-overflow,
+td.fill-range.has-attachment .cell-output {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  border-radius: var(--radius-none) !important;
 }
 
 td.selected-range {
@@ -5501,13 +5795,7 @@ td.dependency-ref {
 }
 
 td.dependency-ref::after {
-  content: '';
-  position: absolute;
-  inset: 2px;
-  border: 1px dashed var(--ink-alpha-3);
-  border-radius: var(--radius-sm);
-  pointer-events: none;
-  z-index: var(--z-low);
+  content: none;
 }
 
 tr:first-child td.selected-col-header,
@@ -6808,6 +7096,10 @@ body.report-active .tabs-bar {
     width: 100%;
   }
 
+  .workbook-brand-group {
+    width: 100%;
+  }
+
   #ai-mode,
   #display-mode,
   #cell-format,
@@ -6932,12 +7224,8 @@ body.route-sheet .formula-bar {
 }
 
 .home-brand-logo {
-  width: auto;
-  height: 140px;
-  min-height: 48px;
-  display: block;
-  object-fit: contain;
-  max-width: none;
+  font-size: 64px;
+  flex: 0 0 auto;
 }
 
 .home-hero h1 {
@@ -7455,7 +7743,97 @@ body.route-sheet .formula-bar {
   }
 }
 
-@media (max-width: 640px) {
+@media (min-width: 501px) and (max-width: 900px) {
+  :root {
+    --toolbar-offset: 96px;
+  }
+
+  .formula-bar-row-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .formula-bar-zone-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    order: 1;
+  }
+
+  .formula-bar-zone-left,
+  .formula-bar-zone-center,
+  .formula-bar-zone-right {
+    min-width: 0;
+  }
+
+  .formula-bar-zone-right {
+    order: 2;
+    margin-left: auto;
+    width: auto;
+  }
+
+  .formula-bar-zone-center {
+    order: 3;
+    flex: 1 0 100%;
+    min-width: 320px;
+    width: 100%;
+  }
+
+  .formula-cluster-brand,
+  .formula-cluster-address,
+  .formula-cluster-editor {
+    width: auto;
+    min-width: 0;
+  }
+
+  .workbook-brand-group {
+    width: auto;
+    min-width: 0;
+  }
+
+  .workbook-name-combo {
+    flex: 0 1 180px;
+    min-width: 140px;
+  }
+
+  .formula-cluster-address .cell-name-combo {
+    width: 88px;
+    min-width: 88px;
+  }
+
+  #cell-name-input {
+    width: 54px;
+    min-width: 54px;
+  }
+
+  .formula-cluster-editor {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 320px;
+  }
+
+  .formula-input-combo {
+    width: 100%;
+  }
+
+  body.route-sheet {
+    padding: calc(var(--toolbar-offset) - 24px) 0 0;
+  }
+
+  body.route-sheet #react-target,
+  .sheet-page-shell {
+    height: calc(100vh - var(--toolbar-offset) + 24px);
+  }
+}
+
+@media (max-width: 500px) {
+  :root {
+    --toolbar-offset: 108px;
+  }
+
   .automation-list-row,
   .automation-result-file,
   .automation-composer-head {
@@ -7465,6 +7843,365 @@ body.route-sheet .formula-bar {
 
   .automation-list-actions {
     justify-content: flex-start;
+  }
+
+  .formula-bar,
+  .tabs-bar {
+    padding: 6px;
+    gap: 6px;
+  }
+
+  .formula-bar-row-main {
+    grid-template-columns: minmax(0, 84px) minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand brand actions'
+      'address center center';
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+
+  .formula-bar-zone-left,
+  .formula-bar-zone-right,
+  .formula-bar-zone-center {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .formula-bar-zone-left {
+    display: contents;
+  }
+
+  .formula-cluster-brand,
+  .formula-cluster-address,
+  .formula-cluster-editor,
+  .formula-cluster-modes,
+  .formula-cluster-actions {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .formula-cluster-brand {
+    grid-area: brand;
+    display: flex;
+  }
+
+  .formula-cluster-address {
+    grid-area: address;
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .formula-bar-zone-right {
+    grid-area: actions;
+    width: auto;
+    min-width: 0;
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .workbook-brand-group {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    width: 100%;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .formula-cluster-address .cell-name-combo,
+  .formula-cluster-brand .workbook-name-combo,
+  .formula-cluster-editor .formula-input-combo {
+    width: 100%;
+  }
+
+  .formula-cluster-address .cell-name-combo {
+    width: 84px;
+  }
+
+  #cell-name-input {
+    width: 50px;
+    min-width: 50px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .formula-bar-zone-center {
+    grid-area: center;
+  }
+
+  .formula-cluster-editor {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .formula-cluster-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-left: 0;
+    margin-left: 0;
+    width: auto;
+  }
+
+  .formula-cluster-actions {
+    width: auto;
+    margin-left: auto;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding-left: 0;
+  }
+
+  .formula-cluster-actions::before,
+  .formula-cluster-modes::before {
+    display: none;
+  }
+
+  #ai-mode,
+  #display-mode {
+    min-height: 34px;
+  }
+
+  #ai-mode,
+  #display-mode {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    background-position:
+      0 0,
+      50% 50%;
+  }
+
+  #ai-mode .toolbar-mode-label,
+  #display-mode .toolbar-mode-label {
+    display: none;
+  }
+
+  #ai-mode .toolbar-mode-icon,
+  #display-mode .toolbar-mode-icon {
+    display: inline-flex;
+  }
+
+  #update-ai {
+    min-width: 0;
+    padding: 0 12px;
+  }
+
+  .surface-status-indicator {
+    min-width: 0;
+    padding: 0 8px;
+  }
+
+  .formula-bar-zone-right .formula-cluster-modes {
+    width: auto;
+  }
+
+  .formula-bar-zone-right .formula-cluster-actions {
+    width: auto;
+    margin-left: 0;
+  }
+
+  .tabs-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: 'add tabs export delete';
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 0;
+    overflow: hidden;
+  }
+
+  .tabs-bar #add-tab {
+    grid-area: add;
+    justify-self: start;
+  }
+
+  .tabs-bar #tabs {
+    grid-area: tabs;
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .tabs-bar #tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tabs-export-menu {
+    grid-area: export;
+    justify-self: end;
+  }
+
+  .tabs-bar #delete-tab {
+    grid-area: delete;
+    justify-self: end;
+  }
+
+  body.route-sheet {
+    padding: calc(var(--toolbar-offset) - 24px) 0 0;
+  }
+
+  body.route-sheet #react-target,
+  .sheet-page-shell {
+    height: calc(100vh - var(--toolbar-offset) + 24px);
+  }
+}
+
+@media (max-width: 380px) {
+  :root {
+    --toolbar-offset: 102px;
+  }
+
+  .formula-bar,
+  .tabs-bar {
+    padding: 5px;
+    gap: 5px;
+  }
+
+  .formula-bar-row {
+    gap: 5px;
+  }
+
+  .formula-bar-row-main {
+    grid-template-columns: minmax(0, 74px) minmax(0, 1fr) auto;
+    column-gap: 6px;
+    row-gap: 5px;
+  }
+
+  .workbook-brand-group {
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .formula-home-link {
+    width: 32px;
+    height: 32px;
+  }
+
+  .workbook-picker-link,
+  #named-cell-jump,
+  #display-mode {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 32px;
+  }
+
+  .workbook-name-combo,
+  .cell-name-combo,
+  .formula-input-combo {
+    min-height: 32px;
+  }
+
+  #workbook-name-input,
+  #cell-name-input,
+  #formula-input,
+  #cell-format,
+  #cell-font-family {
+    font-size: 12px;
+  }
+
+  .formula-cluster-address .cell-name-combo {
+    width: 74px;
+  }
+
+  #cell-name-input {
+    width: 42px;
+    min-width: 42px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .formula-input-prefix {
+    min-width: 34px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .formula-cluster-editor {
+    gap: 6px;
+  }
+
+  .formula-bar-zone-right,
+  .formula-cluster-actions,
+  .formula-cluster-modes {
+    gap: 6px;
+  }
+
+  #ai-mode,
+  #display-mode,
+  #update-ai,
+  .formula-bar .help-button,
+  #assistant-chat-button {
+    min-height: 32px;
+  }
+
+  #ai-mode {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    font-size: 12px;
+    gap: 0;
+  }
+
+  .toolbar-mode-label {
+    font-size: 12px;
+  }
+
+  #update-ai {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .surface-status-indicator {
+    padding: 0 6px;
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .surface-status-indicator-label {
+    font-size: 11px;
+  }
+
+  .formula-bar-row-format {
+    padding-bottom: 4px;
+  }
+
+  .formula-cluster-format {
+    gap: 5px;
+  }
+
+  .tabs-bar {
+    column-gap: 6px;
+    row-gap: 6px;
+  }
+
+  .tab-button {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .tabs-export-button,
+  .tabs-bar #add-tab,
+  .tabs-bar #delete-tab {
+    font-size: 12px;
+  }
+
+  body.route-sheet {
+    padding: calc(var(--toolbar-offset) - 24px) 0 0;
+  }
+
+  body.route-sheet #react-target,
+  .sheet-page-shell {
+    height: calc(100vh - var(--toolbar-offset) + 24px);
   }
 }
 
@@ -7853,7 +8590,7 @@ body.route-published-report .report-live {
 
 
   .home-brand-logo {
-    height: 92px;
+    font-size: 52px;
   }
 
   .home-hero h1 {
@@ -8000,15 +8737,15 @@ body.route-published-report .report-live {
   height: var(--control-height-md);
   padding: 0;
   border: none;
-  border-radius: var(--control-radius-lg);
+  border-radius: var(--radius-none);
   background: transparent;
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   box-shadow: var(--shadow-none);
 }
 
 .toolbar-ai-result-button:hover {
   background: var(--ui-accent-alpha-1);
-  color: var(--control-fg-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .toolbar-ai-result-button:disabled {
@@ -8027,7 +8764,7 @@ body.route-published-report .report-live {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   display: grid;
   gap: 8px;
   min-width: 252px;
@@ -8087,7 +8824,7 @@ body.route-published-report .report-live {
   border: 1px solid var(--control-border);
   border-radius: var(--control-radius-lg);
   background: var(--control-bg);
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   font-size: var(--type-md);
   font-weight: 700;
   box-shadow: var(--shadow-none);
@@ -8102,18 +8839,27 @@ body.route-published-report .report-live {
   height: var(--control-height-md);
   padding: 0 var(--control-padding-x);
   border: 1px solid var(--control-border);
-  border-radius: var(--control-radius-lg);
+  border-radius: var(--radius-none);
   background: var(--control-bg);
-  color: var(--control-fg);
+  color: var(--toolbar-icon-color, var(--control-fg));
   font-size: var(--type-md);
   font-weight: 700;
   box-shadow: var(--shadow-none);
 }
 
+.toolbar-provider-button-icon-only {
+  min-width: 34px;
+  width: 34px;
+  max-width: 34px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+}
+
 .toolbar-provider-button:hover {
   border-color: var(--control-border-hover);
   background: var(--control-bg-hover);
-  color: var(--control-fg-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .toolbar-provider-button:disabled {
@@ -8132,7 +8878,7 @@ body.route-published-report .report-live {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   display: grid;
   gap: 8px;
   min-width: 272px;
@@ -8152,12 +8898,19 @@ body.route-published-report .report-live {
 }
 
 .toolbar-provider-option:hover {
-  background: var(--gradient-panel-muted);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-accent-soft) 82%, var(--panel) 18%) 0%,
+    color-mix(in srgb, var(--ui-accent-soft) 56%, var(--bg-soft) 44%) 100%
+  );
+  color: var(--text-ink);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .toolbar-provider-option.is-active {
   background: var(--gradient-accent-wash);
-  color: var(--ui-accent-strong);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .toolbar-provider-option-title {
@@ -8186,7 +8939,7 @@ body.route-published-report .report-live {
   border: 1px solid var(--control-border);
   border-radius: var(--control-radius-lg);
   background: var(--control-bg);
-  color: var(--control-fg-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
   font-size: var(--type-md);
   font-weight: 600;
 }
@@ -8194,7 +8947,7 @@ body.route-published-report .report-live {
 .toolbar-channel-button:hover {
   border-color: var(--control-border-hover);
   background: var(--control-bg-hover);
-  color: var(--control-fg-strong);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
 .toolbar-channel-button:disabled {
@@ -8212,7 +8965,7 @@ body.route-published-report .report-live {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: var(--z-mid);
+  z-index: var(--z-popover);
   display: grid;
   gap: 8px;
   min-width: 272px;
@@ -8237,8 +8990,9 @@ body.route-published-report .report-live {
 }
 
 .toolbar-channel-popover-item.is-active {
-  border-color: var(--ui-accent-alpha-3);
   background: var(--gradient-accent-wash);
+  border-color: var(--ui-accent-alpha-3);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
 }
 
 .toolbar-channel-popover-copy {
@@ -8278,7 +9032,7 @@ body.route-published-report .report-live {
 .toolbar-channel-popover-actions button.is-active {
   border-color: var(--ui-accent-alpha-3);
   background: var(--info-surface);
-  color: var(--info-strong);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
 }
 
 .toolbar-channel-popover-empty {

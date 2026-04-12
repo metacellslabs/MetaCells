@@ -153,4 +153,5 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.regionRecordingLastSelectionKey = '';
   app.regionRecordingStatus = '';
   app.regionRecordingTimerId = null;
+  app.spokenCellSignatureByKey = Object.create(null);
 }

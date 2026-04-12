@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link } from '../router.jsx';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import './settings-page.css';
 
 function normalizeJobRecord(job) {
@@ -151,7 +152,7 @@ export function StatsPage() {
       <section className="home-hero settings-hero">
         <div className="home-hero-copy">
           <div className="home-brand">
-            <img className="home-brand-logo" src="/logo.png" alt="Stats" />
+            <MetaCellsLogo className="home-brand-logo" decorative />
           </div>
           <h1>Stats</h1>
           <p className="home-subtitle">Live jobs overview updated through WebSocket events.</p>

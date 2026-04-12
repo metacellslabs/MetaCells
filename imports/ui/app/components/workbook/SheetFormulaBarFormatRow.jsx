@@ -23,6 +23,16 @@ function announceToolbarMenuOpen(source) {
   );
 }
 
+function shouldIgnoreToolbarMouseLeave(event) {
+  const nextTarget = event.relatedTarget;
+  return !!(
+    nextTarget &&
+    event.currentTarget &&
+    typeof event.currentTarget.contains === 'function' &&
+    event.currentTarget.contains(nextTarget)
+  );
+}
+
 const STANDARD_BG_COLORS = [
   ['#fff7cc', 'Soft yellow'],
   ['#e6f4f1', 'Mint'],
@@ -46,6 +56,21 @@ const BORDER_PRESETS = [
   ['right', <><path d="M17 5v14" /><rect x="5" y="5" width="14" height="14" rx="1.5" opacity="0.18" /></>],
 ];
 
+function renderCellFormatButtonContent(format) {
+  if (String(format || 'text') !== 'text') {
+    return getFormatLabel(format);
+  }
+  return (
+    <span className="cell-format-button-icon" aria-hidden="true">
+      123
+    </span>
+  );
+}
+
+function isIconOnlyCellFormat(format) {
+  return String(format || 'text') === 'text';
+}
+
 export function SheetFormulaBarFormatRow({
   workbookUiState,
   bgColorCustomValue,
@@ -68,7 +93,6 @@ export function SheetFormulaBarFormatRow({
   onToggleCellBold,
   onToggleCellItalic,
   onToggleSelectionLock,
-  onToggleAssistantPanel,
   onToggleFormulaTrackerPanel,
   onApplyAIResultMode,
   onApplyAttachmentProviderSelection,
@@ -80,6 +104,8 @@ export function SheetFormulaBarFormatRow({
   const [attachmentProviderMenuOpen, setAttachmentProviderMenuOpen] = useState(false);
   const aiResultMenuRef = useRef(null);
   const attachmentProviderMenuRef = useRef(null);
+  const cellFormatCloseTimerRef = useRef(null);
+  const cellFontFamilyCloseTimerRef = useRef(null);
   const toolbarUi =
     workbookUiState &&
     workbookUiState.toolbarUi &&
@@ -105,6 +131,40 @@ export function SheetFormulaBarFormatRow({
   const attachmentButtonLabel = attachmentProviderUi.label
     ? `${attachmentProviderUi.label}: ${attachmentProviderName}`
     : attachmentProviderName;
+
+  const clearCellFormatCloseTimer = () => {
+    if (cellFormatCloseTimerRef.current != null) {
+      window.clearTimeout(cellFormatCloseTimerRef.current);
+      cellFormatCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleCellFormatClose = () => {
+    clearCellFormatCloseTimer();
+    cellFormatCloseTimerRef.current = window.setTimeout(() => {
+      cellFormatCloseTimerRef.current = null;
+      if (formulaBarUi.formatPickerOpen) {
+        onToggleCellFormatPicker();
+      }
+    }, 140);
+  };
+
+  const clearCellFontFamilyCloseTimer = () => {
+    if (cellFontFamilyCloseTimerRef.current != null) {
+      window.clearTimeout(cellFontFamilyCloseTimerRef.current);
+      cellFontFamilyCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleCellFontFamilyClose = () => {
+    clearCellFontFamilyCloseTimer();
+    cellFontFamilyCloseTimerRef.current = window.setTimeout(() => {
+      cellFontFamilyCloseTimerRef.current = null;
+      if (formulaBarUi.fontFamilyPickerOpen) {
+        onToggleCellFontFamilyPicker();
+      }
+    }, 140);
+  };
 
   useEffect(() => {
     if (!aiResultMenuOpen) return undefined;
@@ -133,6 +193,14 @@ export function SheetFormulaBarFormatRow({
     window.addEventListener('mousedown', handlePointerDown);
     return () => window.removeEventListener('mousedown', handlePointerDown);
   }, [attachmentProviderMenuOpen]);
+
+  useEffect(
+    () => () => {
+      clearCellFormatCloseTimer();
+      clearCellFontFamilyCloseTimer();
+    },
+    [],
+  );
 
   useEffect(() => {
     const handleToolbarMenuOpen = (event) => {
@@ -184,21 +252,42 @@ export function SheetFormulaBarFormatRow({
       </div>
       <div className="formula-cluster formula-cluster-format">
         <div className="formula-icon-select">
-          <div className="cell-format-picker">
-            <div>
+          <div
+            className="cell-format-picker"
+            onMouseEnter={() => {
+              clearCellFormatCloseTimer();
+            }}
+            onMouseLeave={(event) => {
+              if (
+                !formulaBarUi.formatPickerOpen ||
+                shouldIgnoreToolbarMouseLeave(event)
+              ) {
+                return;
+              }
+              scheduleCellFormatClose();
+            }}
+          >
             <button
               id="cell-format"
               type="button"
               data-testid="cell-format-button"
+              className={
+                isIconOnlyCellFormat(formulaBarUi.currentFormat)
+                  ? 'cell-format-button-icon-only'
+                  : ''
+              }
               aria-label="Cell format"
               title="Cell format"
               aria-haspopup="dialog"
               aria-expanded={formulaBarUi.formatPickerOpen ? 'true' : 'false'}
               disabled={formulaBarUi.disabled === true}
               onMouseDown={preventToolbarFocusSteal}
-              onClick={onToggleCellFormatPicker}
+              onClick={() => {
+                clearCellFormatCloseTimer();
+                onToggleCellFormatPicker();
+              }}
             >
-              {getFormatLabel(formulaBarUi.currentFormat)}
+              {renderCellFormatButtonContent(formulaBarUi.currentFormat)}
             </button>
             <ToolbarDropdownPopover
               id="cell-format-popover"
@@ -229,7 +318,6 @@ export function SheetFormulaBarFormatRow({
                 </ToolbarDropdownOption>
               ))}
             </ToolbarDropdownPopover>
-            </div>
           </div>
         </div>
         <button
@@ -482,8 +570,21 @@ export function SheetFormulaBarFormatRow({
               <path d="M6 12h12" />
             </LucideIcon>
           </button>
-          <div className="cell-font-family-picker">
-            <div>
+          <div
+            className="cell-font-family-picker"
+            onMouseEnter={() => {
+              clearCellFontFamilyCloseTimer();
+            }}
+            onMouseLeave={(event) => {
+              if (
+                !formulaBarUi.fontFamilyPickerOpen ||
+                shouldIgnoreToolbarMouseLeave(event)
+              ) {
+                return;
+              }
+              scheduleCellFontFamilyClose();
+            }}
+          >
             <button
               id="cell-font-family"
               type="button"
@@ -497,7 +598,10 @@ export function SheetFormulaBarFormatRow({
                 formulaBarUi.fontFamily || 'default',
               )}
               onMouseDown={preventToolbarFocusSteal}
-              onClick={onToggleCellFontFamilyPicker}
+              onClick={() => {
+                clearCellFontFamilyCloseTimer();
+                onToggleCellFontFamilyPicker();
+              }}
             >
               {getFontFamilyLabel(formulaBarUi.fontFamily)}
             </button>
@@ -526,7 +630,6 @@ export function SheetFormulaBarFormatRow({
                 </ToolbarDropdownOption>
               ))}
             </ToolbarDropdownPopover>
-            </div>
           </div>
           <button
             id="cell-font-size-increase"
@@ -619,6 +722,10 @@ export function SheetFormulaBarFormatRow({
         <div
           ref={aiResultMenuRef}
           className={`toolbar-ai-result-menu${aiResultMenuOpen ? ' is-open' : ''}`}
+          onMouseLeave={(event) => {
+            if (!aiResultMenuOpen || shouldIgnoreToolbarMouseLeave(event)) return;
+            setAiResultMenuOpen(false);
+          }}
         >
           <button
             id="ai-result-mode-button"
@@ -701,14 +808,23 @@ export function SheetFormulaBarFormatRow({
           ref={attachmentProviderMenuRef}
           className={`toolbar-provider-menu${attachmentProviderMenuOpen ? ' is-open' : ''}`}
           hidden={!attachmentProviderUi.visible}
+          onMouseLeave={(event) => {
+            if (
+              !attachmentProviderMenuOpen ||
+              shouldIgnoreToolbarMouseLeave(event)
+            ) {
+              return;
+            }
+            setAttachmentProviderMenuOpen(false);
+          }}
         >
           <button
             id="attachment-provider-button"
             type="button"
             data-testid="attachment-provider-button"
-            className="toolbar-provider-button"
-            aria-label="Attachment provider"
-            title="Attachment provider"
+            className="toolbar-provider-button toolbar-provider-button-icon-only"
+            aria-label={attachmentButtonLabel}
+            title={attachmentButtonLabel}
             aria-expanded={attachmentProviderMenuOpen ? 'true' : 'false'}
             aria-haspopup="menu"
             disabled={attachmentProviderUi.disabled === true}
@@ -721,15 +837,10 @@ export function SheetFormulaBarFormatRow({
             }
           >
             <LucideIcon size={16}>
-              <path d="M5 7h14" />
-              <path d="M5 12h14" />
-              <path d="M5 17h9" />
-            </LucideIcon>
-            <span className="toolbar-provider-button-label">
-              {attachmentButtonLabel}
-            </span>
-            <LucideIcon size={14}>
-              <path d="M6 9l6 6 6-6" />
+              <path d="M4.5 18.5v-5a3.5 3.5 0 0 1 3.5-3.5h1.25a1.75 1.75 0 0 0 1.75-1.75V6.75a1.75 1.75 0 1 1 3.5 0V10" />
+              <path d="M8 20h5.5a4.5 4.5 0 0 0 4.24-2.99l.78-2.19A2.5 2.5 0 0 0 16.16 11H14" />
+              <path d="M17.5 4.5v5" />
+              <path d="M15 7h5" />
             </LucideIcon>
           </button>
           {attachmentProviderMenuOpen ? (
@@ -795,20 +906,6 @@ export function SheetFormulaBarFormatRow({
         >
           <LucideIcon size={16}>
             <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L8.76 18.07a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-          </LucideIcon>
-        </button>
-        <button
-          id="assistant-chat-button"
-          type="button"
-          data-testid="assistant-chat-button"
-          aria-label="Open AI assistant"
-          title="Open AI assistant"
-          onClick={onToggleAssistantPanel}
-        >
-          <LucideIcon size={16}>
-            <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
-            <path d="M8 9h8" />
-            <path d="M8 13h5" />
           </LucideIcon>
         </button>
       </div>

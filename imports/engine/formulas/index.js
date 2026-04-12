@@ -28,6 +28,7 @@ import _OR from './OR.js';
 import _PDF from './PDF.js';
 import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
+import _SPEAK from './SPEAK.js';
 import _SUM from './SUM.js';
 import _SUMIF from './SUMIF.js';
 import _TODAY from './TODAY.js';
@@ -66,6 +67,7 @@ const ALL_MODULES = {
   './PDF.js': { default: _PDF },
   './RIGHT.js': { default: _RIGHT },
   './ROUND.js': { default: _ROUND },
+  './SPEAK.js': { default: _SPEAK },
   './SUM.js': { default: _SUM },
   './SUMIF.js': { default: _SUMIF },
   './TODAY.js': { default: _TODAY },
@@ -198,9 +200,14 @@ export function buildFormulaContext(engine, executionContext) {
 }
 
 export function buildFormulaHelpSection() {
+  const builtInFormulaItems = getRegisteredFormulas().filter((_, index) => {
+    const manifestEntry = FORMULA_MANIFEST[index];
+    return !String((manifestEntry && manifestEntry.file) || '').startsWith('channel/');
+  });
+
   return {
     title: 'Built-in formulas',
-    items: getRegisteredFormulas().map((formula) => {
+    items: builtInFormulaItems.map((formula) => {
       const lines = [`\`${formula.signature}\` ${formula.summary}`];
       if (formula.examples.length) {
         lines.push(`Examples: ${formula.examples.join(' | ')}`);

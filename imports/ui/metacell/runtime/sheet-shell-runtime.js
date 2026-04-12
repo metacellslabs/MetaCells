@@ -57,18 +57,21 @@ function showSheetShellDialog(options) {
 
     var cancelButton = document.createElement('button');
     cancelButton.type = 'button';
-    cancelButton.className = 'app-dialog-button';
+    cancelButton.className =
+      'app-dialog-button' +
+      (config.destructive || config.cancelDanger ? ' is-danger' : '');
     cancelButton.textContent = String(config.cancelLabel || 'Cancel');
 
     var confirmButton = document.createElement('button');
     confirmButton.type = 'submit';
     confirmButton.className =
-      'app-dialog-button app-dialog-button-primary' +
+      'app-dialog-button ' +
+      (config.quietConfirm ? 'app-dialog-button-quiet' : 'app-dialog-button-primary') +
       (config.destructive ? ' is-danger' : '');
     confirmButton.textContent = String(config.confirmLabel || 'Confirm');
 
-    actions.appendChild(cancelButton);
     actions.appendChild(confirmButton);
+    actions.appendChild(cancelButton);
     form.appendChild(actions);
 
     modal.appendChild(header);
@@ -285,7 +288,8 @@ export async function deleteActiveTab(app) {
       active.name +
       '" from the workbook.',
     confirmLabel: 'Delete',
-    destructive: true,
+    cancelDanger: true,
+    quietConfirm: true,
   });
   if (!result.confirmed) return;
   app.captureHistorySnapshot('tabs');

@@ -31,3 +31,21 @@ export function printWindow() {
     window.print();
   } catch (e) {}
 }
+
+export function speakText(text) {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !window.speechSynthesis ||
+      typeof window.SpeechSynthesisUtterance !== 'function'
+    ) {
+      return false;
+    }
+    var normalized = String(text == null ? '' : text).trim();
+    if (!normalized) return false;
+    var utterance = new window.SpeechSynthesisUtterance(normalized);
+    window.speechSynthesis.speak(utterance);
+    return true;
+  } catch (e) {}
+  return false;
+}

@@ -31,6 +31,7 @@ import {
   invalidateSettingsCache,
   invalidateVirtualFormulasCache,
 } from './ui-data-cache.js';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import './settings-page.css';
 
 const SETTINGS_TABS = [
@@ -1278,7 +1279,7 @@ export function SettingsPage() {
       <section className="home-hero settings-hero">
         <div className="home-hero-copy">
           <div className="home-brand">
-            <img className="home-brand-logo" src="/logo.png" alt="Settings" />
+            <MetaCellsLogo className="home-brand-logo" decorative />
           </div>
           <h1>Settings</h1>
           <p className="home-subtitle">

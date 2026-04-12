@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { HELP_SECTIONS } from './helpContent.js';
+import { fetchSettingsCached } from '../app/pages/ui-data-cache.js';
+import { buildHelpSections } from './helpContent.js';
 
 function renderHelpItem(text) {
   const lines = String(text || '').split('\n');
@@ -68,6 +69,24 @@ function renderExampleItem(text) {
 export function HelpOverlay({ isOpen, onClose }) {
   const [query, setQuery] = useState('');
   const [activeSectionTitle, setActiveSectionTitle] = useState('');
+  const [settings, setSettings] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    fetchSettingsCached()
+      .then((data) => {
+        if (!cancelled) setSettings(data || null);
+      })
+      .catch(() => {
+        if (!cancelled) setSettings(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  const helpSections = useMemo(() => buildHelpSections(settings || {}), [settings]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -91,9 +110,9 @@ export function HelpOverlay({ isOpen, onClose }) {
     const normalizedQuery = String(query || '')
       .trim()
       .toLowerCase();
-    if (!normalizedQuery) return HELP_SECTIONS;
+    if (!normalizedQuery) return helpSections;
 
-    return HELP_SECTIONS.map((section) => {
+    return helpSections.map((section) => {
       const titleMatches = section.title
         .toLowerCase()
         .includes(normalizedQuery);
@@ -104,7 +123,7 @@ export function HelpOverlay({ isOpen, onClose }) {
           );
       return { ...section, items };
     }).filter((section) => section.items.length > 0);
-  }, [query]);
+  }, [helpSections, query]);
 
   useEffect(() => {
     if (!filteredSections.length) {

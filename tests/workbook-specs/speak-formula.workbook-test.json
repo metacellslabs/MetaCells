@@ -1,0 +1,27 @@
+{
+  "name": "Speak Formula Workbook",
+  "workbook": {
+    "activeTabId": "sheet-1",
+    "tabs": [
+      {
+        "id": "sheet-1",
+        "name": "Main",
+        "type": "sheet",
+        "cells": [
+          { "address": "A1", "value": "Hello from MetaCells" },
+          { "address": "B1", "formula": "=SPEAK(@A1)" }
+        ]
+      }
+    ]
+  },
+  "tests": [
+    {
+      "name": "returns the input text for SPEAK formulas",
+      "steps": [
+        { "expect": { "target": "B1", "value": "Hello from MetaCells", "state": "resolved" } },
+        { "set": { "target": "A1", "value": "Updated spoken text" } },
+        { "expect": { "target": "B1", "value": "Updated spoken text", "state": "resolved" } }
+      ]
+    }
+  ]
+}

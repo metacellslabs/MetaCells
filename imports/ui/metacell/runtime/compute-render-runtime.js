@@ -8,6 +8,47 @@ import {
   getDirectGridCellChild,
   removeDirectGridCellChild,
 } from './grid-cell-runtime.js';
+import { speakText } from './browser-runtime.js';
+
+function isSpeakFormulaRaw(rawValue) {
+  return /^\s*=\s*SPEAK\s*\(/i.test(String(rawValue || ''));
+}
+
+function syncSpeakFormulaPlayback(app, model) {
+  if (!app || !model) return;
+  var storage =
+    app.spokenCellSignatureByKey &&
+    typeof app.spokenCellSignatureByKey === 'object'
+      ? app.spokenCellSignatureByKey
+      : null;
+  if (!storage) {
+    app.spokenCellSignatureByKey = Object.create(null);
+    storage = app.spokenCellSignatureByKey;
+  }
+  var cellKey =
+    String(model.sheetId || '') + ':' + String(model.cellId || '').toUpperCase();
+  if (!cellKey || !isSpeakFormulaRaw(model.raw)) {
+    if (cellKey) delete storage[cellKey];
+    return;
+  }
+  if (model.showFormulas || model.attachment || model.errorHint) return;
+  if (String(model.cellState || '').toLowerCase() !== 'resolved') return;
+  var text = String(
+    model.storedComputed || model.displayValue || '',
+  ).trim();
+  if (!text) {
+    delete storage[cellKey];
+    return;
+  }
+  var signature = JSON.stringify({
+    raw: String(model.raw || ''),
+    text: text,
+  });
+  if (storage[cellKey] === signature) return;
+  if (speakText(text)) {
+    storage[cellKey] = signature;
+  }
+}
 
 function inferAttachmentFromRawFormula(rawValue) {
   var text = String(rawValue || '').trim();
@@ -314,6 +355,7 @@ export function applyComputedCellRender(app, input, options) {
     cell.dataset.renderSignature = renderSignature;
     cell.removeAttribute('data-viewport-pruned');
   }
+  syncSpeakFormulaPlayback(app, model);
   return model;
 }
 

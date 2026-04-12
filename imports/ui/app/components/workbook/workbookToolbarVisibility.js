@@ -74,6 +74,11 @@ export const WORKBOOK_TOOLBAR_VISIBILITY = {
       [SURFACE_REPORT_EDIT]: false,
       [SURFACE_REPORT_VIEW]: false,
     },
+    assistant: {
+      [SURFACE_SHEET]: true,
+      [SURFACE_REPORT_EDIT]: false,
+      [SURFACE_REPORT_VIEW]: false,
+    },
     help: {
       [SURFACE_SHEET]: true,
       [SURFACE_REPORT_EDIT]: true,

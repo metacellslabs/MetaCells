@@ -1378,6 +1378,7 @@ export function SheetPage({
             onApplyAIMode={handleApplyAIMode}
             onToggleDisplayModePicker={handleToggleDisplayModePicker}
             onApplyDisplayMode={handleApplyDisplayMode}
+            onToggleAssistantPanel={handleToggleAssistantPanel}
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
             activeVirtualFormulaUi={activeVirtualFormulaUi}
           />
@@ -1403,7 +1404,6 @@ export function SheetPage({
             onToggleCellBold={handleToggleCellBold}
             onToggleCellItalic={handleToggleCellItalic}
             onToggleSelectionLock={handleToggleSelectionLock}
-            onToggleAssistantPanel={handleToggleAssistantPanel}
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
             onApplyAIResultMode={handleApplyAIResultMode}
             onApplyAttachmentProviderSelection={

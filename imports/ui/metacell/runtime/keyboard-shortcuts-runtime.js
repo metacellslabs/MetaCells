@@ -1,6 +1,12 @@
 import { applyPresentationToSelection } from './toolbar-actions-runtime.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 
+function canUseWorkbookActiveCellShortcut(app, activeEl, isEditableTarget) {
+  if (!app || app.isReportActive() || !app.activeInput) return false;
+  if (!isEditableTarget) return true;
+  return activeEl === app.activeInput || activeEl === app.formulaInput;
+}
+
 export function handleWorkbookGlobalClick(app, e) {
   if (!app.addTabMenu || app.addTabMenu.style.display === 'none') return;
   if (e.target === app.addTabButton) return;
@@ -149,6 +155,33 @@ export function handleWorkbookGlobalKeydown(app, e) {
         app.runManualAIUpdate();
       }
       return true;
+    }
+    if (
+      !isReportEditing &&
+      canUseWorkbookActiveCellShortcut(app, activeEl, isEditableTarget)
+    ) {
+      if (key === '1' || key === '2' || key === '3' || key === '4') {
+        e.preventDefault();
+        if (typeof app.applyAIResultMode === 'function') {
+          app.applyAIResultMode(
+            key === '1'
+              ? 'none'
+              : key === '2'
+                ? 'value'
+                : key === '3'
+                  ? 'list'
+                  : 'table',
+          );
+        }
+        return true;
+      }
+      if (key === '5') {
+        e.preventDefault();
+        if (typeof app.prepareActiveCellAttachmentSelection === 'function') {
+          app.prepareActiveCellAttachmentSelection();
+        }
+        return true;
+      }
     }
     if (!isReportEditing && key === '7' && !app.isReportActive()) {
       e.preventDefault();

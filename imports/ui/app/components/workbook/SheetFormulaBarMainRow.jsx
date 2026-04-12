@@ -1,8 +1,8 @@
 import { LucideIcon } from '../icons/LucideIcon.jsx';
+import { MetaCellsLogo } from '../MetaCellsLogo.jsx';
 import { Link, useNavigate } from '../../router.jsx';
 import { rpc } from '../../../../../lib/rpc-client.js';
 import {
-  ToolbarDropdown,
   ToolbarDropdownOption,
   ToolbarDropdownPopover,
 } from './ToolbarDropdownMenu.jsx';
@@ -30,6 +30,58 @@ function announceToolbarMenuOpen(source) {
   );
 }
 
+function AssistantToolbarButton({ onClick }) {
+  return (
+    <button
+      id="assistant-chat-button"
+      type="button"
+      data-testid="assistant-chat-button"
+      aria-label="Open AI assistant"
+      title="Open AI assistant"
+      onClick={onClick}
+    >
+      <LucideIcon size={16}>
+        <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+        <path d="M8 9h8" />
+        <path d="M8 13h5" />
+      </LucideIcon>
+    </button>
+  );
+}
+
+function shouldIgnoreToolbarMouseLeave(event) {
+  const nextTarget = event.relatedTarget;
+  return !!(
+    nextTarget &&
+    event.currentTarget &&
+    typeof event.currentTarget.contains === 'function' &&
+    event.currentTarget.contains(nextTarget)
+  );
+}
+
+function isHiddenMobileRunWorkbook(sheet) {
+  const name = String((sheet && sheet.name) || '').trim();
+  return name.startsWith('Mobile Run:');
+}
+
+function isHiddenE2EWorkbook(sheet) {
+  const name = String((sheet && sheet.name) || '').trim();
+  return /^E2E Workbook\b/i.test(name);
+}
+
+function isHiddenRuntimeWorkbook(sheet) {
+  const name = String((sheet && sheet.name) || '').trim();
+  return /^runtime(?:\b|[-:\s_])/i.test(name) || /\bruntime workbook\b/i.test(name);
+}
+
+function shouldShowWorkbookPickerItem(sheet) {
+  return !(
+    isHiddenMobileRunWorkbook(sheet) ||
+    isHiddenE2EWorkbook(sheet) ||
+    isHiddenRuntimeWorkbook(sheet)
+  );
+}
+
 export function SheetFormulaBarMainRow({
   workbookName,
   currentWorkbookName,
@@ -46,12 +98,14 @@ export function SheetFormulaBarMainRow({
   onApplyAIMode,
   onToggleDisplayModePicker,
   onApplyDisplayMode,
+  onToggleAssistantPanel,
 }) {
   const navigate = useNavigate();
   const namedCellJumpRef = useRef(null);
   const aiModePickerRef = useRef(null);
   const displayModePickerRef = useRef(null);
   const workbookPickerRef = useRef(null);
+  const workbookPickerCloseTimerRef = useRef(null);
   const [workbookPickerOpen, setWorkbookPickerOpen] = useState(false);
   const [workbookPickerLoading, setWorkbookPickerLoading] = useState(false);
   const [workbookPickerItems, setWorkbookPickerItems] = useState([]);
@@ -108,7 +162,28 @@ export function SheetFormulaBarMainRow({
   const showAddressZone = isVisible('namedCellInput');
   const showEditorZone = isVisible('formulaInput');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
-  const showActionsZone = isVisible('updateAi') || isVisible('help');
+  const showActionsZone =
+    isVisible('updateAi') || isVisible('assistant') || isVisible('help');
+
+  const clearWorkbookPickerCloseTimer = () => {
+    if (workbookPickerCloseTimerRef.current != null) {
+      window.clearTimeout(workbookPickerCloseTimerRef.current);
+      workbookPickerCloseTimerRef.current = null;
+    }
+  };
+
+  const closeWorkbookPicker = () => {
+    clearWorkbookPickerCloseTimer();
+    setWorkbookPickerOpen(false);
+  };
+
+  const scheduleWorkbookPickerClose = () => {
+    clearWorkbookPickerCloseTimer();
+    workbookPickerCloseTimerRef.current = window.setTimeout(() => {
+      workbookPickerCloseTimerRef.current = null;
+      setWorkbookPickerOpen(false);
+    }, 140);
+  };
 
   useEffect(() => {
     if (!workbookPickerOpen) return undefined;
@@ -117,7 +192,9 @@ export function SheetFormulaBarMainRow({
     rpc('sheets.list')
       .then((items) => {
         if (cancelled) return;
-        setWorkbookPickerItems(Array.isArray(items) ? items : []);
+        setWorkbookPickerItems(
+          Array.isArray(items) ? items.filter(shouldShowWorkbookPickerItem) : [],
+        );
       })
       .catch(() => {
         if (cancelled) return;
@@ -131,6 +208,13 @@ export function SheetFormulaBarMainRow({
       cancelled = true;
     };
   }, [workbookPickerOpen]);
+
+  useEffect(
+    () => () => {
+      clearWorkbookPickerCloseTimer();
+    },
+    [],
+  );
 
   useEffect(() => {
     const handleToolbarMenuOpen = (event) => {
@@ -148,7 +232,7 @@ export function SheetFormulaBarMainRow({
         onToggleDisplayModePicker();
       }
       if (workbookPickerOpen && source !== 'workbookPicker') {
-        setWorkbookPickerOpen(false);
+        closeWorkbookPicker();
       }
     };
     window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
@@ -200,7 +284,7 @@ export function SheetFormulaBarMainRow({
         workbookPickerRef.current &&
         !workbookPickerRef.current.contains(target)
       ) {
-        setWorkbookPickerOpen(false);
+        closeWorkbookPicker();
       }
     };
     window.addEventListener('mousedown', handlePointerDown);
@@ -221,7 +305,7 @@ export function SheetFormulaBarMainRow({
         <div className={getZoneClassName('brand')}>
           {showBrandZone ? (
             <div className="formula-cluster formula-cluster-brand">
-              <div className="workbook-name-combo">
+              <div className="workbook-brand-group">
                 {isVisible('home') ? (
                   <Link
                     className="formula-home-link"
@@ -229,13 +313,11 @@ export function SheetFormulaBarMainRow({
                     aria-label="Home"
                     data-testid="toolbar-home-link"
                   >
-                    <LucideIcon>
-                      <path d="M3 9.5 12 3l9 6.5" />
-                      <path d="M5 10v10a1 1 0 0 0 1 1h4v-6a2 2 0 0 1 2 -2h0a2 2 0 0 1 2 2v6h4a1 1 0 0 0 1 -1V10" />
-                    </LucideIcon>
+                    <MetaCellsLogo variant="toolbar" iconOnly decorative />
                   </Link>
                 ) : null}
                 {isVisible('workbookName') ? (
+                  <div className="workbook-name-combo">
                   <input
                     id="workbook-name-input"
                     type="text"
@@ -256,31 +338,53 @@ export function SheetFormulaBarMainRow({
                     placeholder="Metacell name"
                     disabled={isRenaming}
                   />
-                ) : null}
-                {isVisible('workbookName') ? (
-                  <div className="workbook-picker" ref={workbookPickerRef}>
-                    <ToolbarDropdown
-                      className="workbook-picker-dropdown"
-                      triggerClassName="workbook-picker-link"
-                      popoverClassName="workbook-picker-popover"
-                      open={workbookPickerOpen}
-                      ariaLabel="Select workbook"
+                  <div
+                    className="workbook-picker"
+                    ref={workbookPickerRef}
+                    onMouseEnter={() => {
+                      clearWorkbookPickerCloseTimer();
+                    }}
+                    onMouseLeave={(event) => {
+                      if (
+                        !workbookPickerOpen ||
+                        shouldIgnoreToolbarMouseLeave(event)
+                      ) {
+                        return;
+                      }
+                      scheduleWorkbookPickerClose();
+                    }}
+                  >
+                    <button
+                      id="workbook-picker-button"
+                      type="button"
+                      data-testid="workbook-picker-button"
+                      className="workbook-picker-link"
+                      aria-label="Select workbook"
                       title="Select workbook"
+                      aria-haspopup="menu"
+                      aria-expanded={workbookPickerOpen ? 'true' : 'false'}
                       onMouseDown={preventToolbarFocusSteal}
-                      onOpenChange={(nextOpen) => {
-                        if (nextOpen && !workbookPickerOpen) {
+                      onClick={() => {
+                        clearWorkbookPickerCloseTimer();
+                        if (!workbookPickerOpen) {
                           announceToolbarMenuOpen('workbookPicker');
                         }
-                        setWorkbookPickerOpen(!!nextOpen);
+                        setWorkbookPickerOpen(!workbookPickerOpen);
                       }}
-                      trigger={
-                        <LucideIcon size={14}>
-                          <path d="M6 9l6 6 6-6" />
-                        </LucideIcon>
-                      }
+                    >
+                      <LucideIcon size={14}>
+                        <path d="M6 9l6 6 6-6" />
+                      </LucideIcon>
+                    </button>
+                    <ToolbarDropdownPopover
+                      id="workbook-picker-popover"
+                      className="named-cell-jump-popover workbook-picker-popover"
+                      hidden={!workbookPickerOpen}
                     >
                       {workbookPickerLoading ? (
-                        <div className="workbook-picker-empty">Loading...</div>
+                        <div className="named-cell-jump-empty workbook-picker-empty">
+                          Loading...
+                        </div>
                       ) : workbookPickerItems.length ? (
                         workbookPickerItems.map((item) => {
                           const workbookId = String((item && item._id) || '');
@@ -294,12 +398,14 @@ export function SheetFormulaBarMainRow({
                               isActive={workbookId === String(ui.sheetDocumentId || '')}
                               onMouseDown={preventToolbarFocusSteal}
                               onClick={() => {
-                                setWorkbookPickerOpen(false);
+                                closeWorkbookPicker();
                                 if (!workbookId) return;
                                 navigate(`/metacell/${workbookId}`);
                               }}
                             >
-                              {workbookLabel}
+                              <span className="named-cell-jump-name">
+                                {workbookLabel}
+                              </span>
                             </ToolbarDropdownOption>
                           );
                         })
@@ -308,7 +414,8 @@ export function SheetFormulaBarMainRow({
                           No workbooks
                         </div>
                       )}
-                    </ToolbarDropdown>
+                    </ToolbarDropdownPopover>
+                  </div>
                   </div>
                 ) : null}
               </div>
@@ -324,8 +431,19 @@ export function SheetFormulaBarMainRow({
                   placeholder="A1 or @name"
                   defaultValue={String(ui.activeInputId || '')}
                 />
-                <div className="named-cell-jump-picker" ref={namedCellJumpRef}>
-                  <div>
+                <div
+                  className="named-cell-jump-picker"
+                  ref={namedCellJumpRef}
+                  onMouseLeave={(event) => {
+                    if (
+                      !namedCellJumpUi.pickerOpen ||
+                      shouldIgnoreToolbarMouseLeave(event)
+                    ) {
+                      return;
+                    }
+                    onToggleNamedCellJumpPicker();
+                  }}
+                >
                   <button
                     id="named-cell-jump"
                     type="button"
@@ -385,7 +503,6 @@ export function SheetFormulaBarMainRow({
                       <span className="named-cell-jump-empty">No named cells</span>
                     )}
                   </ToolbarDropdownPopover>
-                  </div>
                 </div>
               </div>
             </div>
@@ -426,33 +543,6 @@ export function SheetFormulaBarMainRow({
                 aria-live="polite"
               ></span>
             ) : null}
-            {isVisible('surfaceStatus') ? (
-              <span
-                className={`surface-status-indicator is-${surfaceStatus}`}
-                data-testid="surface-status"
-                data-surface-scope={surfaceScope}
-                data-surface-status={surfaceStatus}
-                data-surface-processing={surfaceStatus === 'processing' ? 'true' : 'false'}
-                title={
-                  surfaceStatusDetail
-                    ? `${surfaceScope}: ${surfaceStatusLabel} (${surfaceStatusDetail})`
-                    : `${surfaceScope}: ${surfaceStatusLabel}`
-                }
-                aria-label={
-                  surfaceStatusDetail
-                    ? `${surfaceScope} ${surfaceStatusLabel} ${surfaceStatusDetail}`
-                    : `${surfaceScope} ${surfaceStatusLabel}`
-                }
-              >
-                <span
-                  className="surface-status-indicator-dot"
-                  aria-hidden="true"
-                ></span>
-                <span className="surface-status-indicator-label">
-                  {surfaceStatusLabel}
-                </span>
-              </span>
-            ) : null}
           </div>
         </div>
       ) : null}
@@ -470,7 +560,19 @@ export function SheetFormulaBarMainRow({
                 className="formula-icon-select"
                 style={{ display: isVisible('aiMode') ? undefined : 'none' }}
               >
-                <div className="ai-mode-picker" ref={aiModePickerRef}>
+                <div
+                  className="ai-mode-picker"
+                  ref={aiModePickerRef}
+                  onMouseLeave={(event) => {
+                    if (
+                      !aiModeUi.pickerOpen ||
+                      shouldIgnoreToolbarMouseLeave(event)
+                    ) {
+                      return;
+                    }
+                    onToggleAIModePicker();
+                  }}
+                >
                   <div>
                   <button
                     id="ai-mode"
@@ -540,7 +642,19 @@ export function SheetFormulaBarMainRow({
                 className="formula-icon-select"
                 style={{ display: isVisible('displayMode') ? undefined : 'none' }}
               >
-                <div className="display-mode-picker" ref={displayModePickerRef}>
+                <div
+                  className="display-mode-picker"
+                  ref={displayModePickerRef}
+                  onMouseLeave={(event) => {
+                    if (
+                      !displayModeUi.pickerOpen ||
+                      shouldIgnoreToolbarMouseLeave(event)
+                    ) {
+                      return;
+                    }
+                    onToggleDisplayModePicker();
+                  }}
+                >
                   <div>
                   <button
                     id="display-mode"
@@ -604,6 +718,33 @@ export function SheetFormulaBarMainRow({
                   </div>
                 </div>
               </div>
+              {isVisible('surfaceStatus') ? (
+                <span
+                  className={`surface-status-indicator is-${surfaceStatus}`}
+                  data-testid="surface-status"
+                  data-surface-scope={surfaceScope}
+                  data-surface-status={surfaceStatus}
+                  data-surface-processing={surfaceStatus === 'processing' ? 'true' : 'false'}
+                  title={
+                    surfaceStatusDetail
+                      ? `${surfaceScope}: ${surfaceStatusLabel} (${surfaceStatusDetail})`
+                      : `${surfaceScope}: ${surfaceStatusLabel}`
+                  }
+                  aria-label={
+                    surfaceStatusDetail
+                      ? `${surfaceScope} ${surfaceStatusLabel} ${surfaceStatusDetail}`
+                      : `${surfaceScope} ${surfaceStatusLabel}`
+                  }
+                >
+                  <span
+                    className="surface-status-indicator-dot"
+                    aria-hidden="true"
+                  ></span>
+                  <span className="surface-status-indicator-label">
+                    {surfaceStatusLabel}
+                  </span>
+                </span>
+              ) : null}
             </div>
           ) : null}
           {showActionsZone ? (
@@ -624,6 +765,9 @@ export function SheetFormulaBarMainRow({
                 >
                   {aiModeUi.updateButtonLoading ? 'Updating...' : 'Update'}
                 </button>
+              ) : null}
+              {isVisible('assistant') ? (
+                <AssistantToolbarButton onClick={onToggleAssistantPanel} />
               ) : null}
               {isVisible('help') ? (
                 <button

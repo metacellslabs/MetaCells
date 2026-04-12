@@ -6,6 +6,7 @@ import {
   buildVirtualFormulaDefinitionMap,
   fetchVirtualFormulasCached,
 } from './ui-data-cache.js';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import './settings-page.css';
 
 function MarketplaceButtonIcon() {
@@ -669,7 +670,7 @@ export function HomePage() {
       <section className="home-hero">
         <div className="home-hero-copy">
           <div className="home-brand">
-            <img className="home-brand-logo" src="/logo.png" alt="MetaCells" />
+            <MetaCellsLogo className="home-brand-logo" decorative />
           </div>
           <h1>AI workflows at your fingertips</h1>
           <p className="home-subtitle">

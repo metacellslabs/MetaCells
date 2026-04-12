@@ -6,14 +6,15 @@
   --success: #1f6a50;
   --warning: #8f5b00;
   --danger: #b91c1c;
-  --info: #24468f;
+  --info: #4c72c9;
   --overlay-ink: #233347;
   --overlay-fg: #f8fafc;
   --bg-soft: color-mix(in srgb, var(--bg) 70%, var(--panel));
   --panel-muted: color-mix(in srgb, var(--panel) 58%, var(--bg));
   --border: color-mix(in srgb, var(--text) 15%, var(--bg));
   --border-strong: color-mix(in srgb, var(--text) 28%, var(--bg));
-  --grid-line: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --sheet-grid-divider: color-mix(in srgb, var(--selection-accent) 16%, var(--bg) 84%);
+  --grid-line: var(--sheet-grid-divider);
   --col-header-divider: var(--grid-line);
   --text-muted: color-mix(in srgb, var(--text) 72%, var(--bg) 28%);
   --accent-soft: color-mix(in srgb, var(--accent) 18%, var(--panel));
@@ -67,6 +68,9 @@
   --z-low: 8;
   --z-mid: 120;
   --z-high: 1000;
+  --z-toolbar: 1100;
+  --z-popover: 1200;
+  --z-dialog: 1300;
   --motion-fast: 120ms;
   --motion-base: 140ms;
   --motion-slow: 180ms;
@@ -124,6 +128,9 @@
   --info-bg: color-mix(in srgb, var(--info) 10%, var(--panel));
   --info-surface: color-mix(in srgb, var(--info) 12%, white 88%);
   --info-border: color-mix(in srgb, var(--info) 24%, var(--panel));
+  --selection-accent: var(--info);
+  --selection-accent-soft: var(--info-accent);
+  --selection-accent-strong: var(--info-accent-strong);
   --control-bg: linear-gradient(180deg, var(--panel), var(--bg-soft));
   --control-bg-hover: linear-gradient(180deg, var(--surface-ghost), var(--panel-muted));
   --gradient-success: linear-gradient(180deg, var(--success) 0%, var(--success-soft) 100%);
@@ -153,14 +160,15 @@
   --success: #44a37d;
   --warning: #c78b2a;
   --danger: #d76767;
-  --info: #7da6e8;
+  --info: #97bcff;
   --overlay-ink: #0d1318;
   --overlay-fg: #edf4ff;
   --bg-soft: #18201c;
   --panel-muted: #212a26;
   --border: #2a3530;
   --border-strong: #3a4841;
-  --grid-line: #23302a;
+  --sheet-grid-divider: color-mix(in srgb, var(--selection-accent) 22%, var(--bg) 78%);
+  --grid-line: var(--sheet-grid-divider);
   --text-muted: #9eaba4;
   --accent-soft: #22302a;
   --accent-strong: #9ab691;
@@ -206,6 +214,9 @@
   --info-bg: #203047;
   --info-surface: #243651;
   --info-border: #3f5f8f;
+  --selection-accent: var(--info);
+  --selection-accent-soft: var(--info-accent);
+  --selection-accent-strong: var(--info-accent-strong);
   --control-bg: linear-gradient(180deg, #232c28, #1c2521);
   --control-bg-hover: linear-gradient(180deg, #28332e, #212b26);
   --gradient-panel-soft: linear-gradient(180deg, #222b27 0%, #1f2824 100%);
@@ -225,9 +236,11 @@
   --success: #2a7b5d;
   --warning: #8c6418;
   --danger: #ad4545;
-  --info: #315c9f;
+  --info: #557ed4;
   --overlay-ink: #202d3a;
   --overlay-fg: #f5f8fb;
+  --sheet-grid-divider: color-mix(in srgb, var(--selection-accent) 18%, var(--bg) 82%);
+  --grid-line: var(--sheet-grid-divider);
   --ui-accent-soft: color-mix(in srgb, var(--accent) 8%, var(--panel));
   --ui-accent-strong: color-mix(in srgb, var(--accent) 24%, var(--text) 76%);
   --data-accent: color-mix(in srgb, var(--accent) 78%, var(--success) 22%);
@@ -239,6 +252,9 @@
   --data-accent-alpha-1: color-mix(in srgb, var(--data-accent) 10%, transparent);
   --data-accent-alpha-2: color-mix(in srgb, var(--data-accent) 18%, transparent);
   --data-accent-alpha-3: color-mix(in srgb, var(--data-accent) 26%, transparent);
+  --selection-accent: var(--info);
+  --selection-accent-soft: var(--info-accent);
+  --selection-accent-strong: var(--info-accent-strong);
 }
 
 .region-recording-overlay {
