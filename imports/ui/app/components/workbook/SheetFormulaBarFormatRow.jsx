@@ -81,7 +81,6 @@ export function SheetFormulaBarFormatRow({
   onRedo,
   onPaintFormat,
   onPrint,
-  onApplyGridZoom,
   onToggleCellFormatPicker,
   onApplyCellFormat,
   onAdjustDecimalPlaces,
@@ -106,7 +105,6 @@ export function SheetFormulaBarFormatRow({
 }) {
   const [aiResultMenuOpen, setAiResultMenuOpen] = useState(false);
   const [attachmentProviderMenuOpen, setAttachmentProviderMenuOpen] = useState(false);
-  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const aiResultMenuRef = useRef(null);
   const attachmentProviderMenuRef = useRef(null);
   const cellFormatCloseTimerRef = useRef(null);
@@ -219,14 +217,11 @@ export function SheetFormulaBarFormatRow({
       if (attachmentProviderMenuOpen && source !== 'attachmentProvider') {
         setAttachmentProviderMenuOpen(false);
       }
-      if (zoomMenuOpen && source !== 'zoom') {
-        setZoomMenuOpen(false);
-      }
     };
     window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
     return () =>
       window.removeEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
-  }, [aiResultMenuOpen, attachmentProviderMenuOpen, zoomMenuOpen]);
+  }, [aiResultMenuOpen, attachmentProviderMenuOpen]);
 
   return (
     <div className="formula-bar-row formula-bar-row-format">
@@ -287,34 +282,6 @@ export function SheetFormulaBarFormatRow({
             <path d="M16 11h.01" />
           </LucideIcon>
         </button>
-        <ToolbarDropdown
-          className="toolbar-zoom-menu"
-          triggerClassName="toolbar-zoom-button"
-          popoverClassName="toolbar-zoom-popover"
-          open={zoomMenuOpen}
-          ariaLabel="Grid zoom"
-          title="Grid zoom"
-          onMouseDown={preventToolbarFocusSteal}
-          onOpenChange={(nextOpen) => {
-            if (nextOpen) announceToolbarMenuOpen('zoom');
-            setZoomMenuOpen(nextOpen);
-          }}
-          trigger={<span className="toolbar-zoom-button-label">{`${Number(formulaBarUi.zoomPercent || 100)}%`}</span>}
-        >
-          {[50, 75, 90, 100, 110, 125, 150].map((zoomPercent) => (
-            <ToolbarDropdownOption
-              key={zoomPercent}
-              className="toolbar-zoom-option"
-              isActive={Number(formulaBarUi.zoomPercent || 100) === zoomPercent}
-              onClick={() => {
-                onApplyGridZoom(zoomPercent);
-                setZoomMenuOpen(false);
-              }}
-            >
-              {zoomPercent}%
-            </ToolbarDropdownOption>
-          ))}
-        </ToolbarDropdown>
       </div>
       <div className="formula-cluster formula-cluster-format">
         <div className="formula-icon-select">

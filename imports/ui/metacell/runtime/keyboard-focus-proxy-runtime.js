@@ -111,7 +111,6 @@ export function bindCellFocusProxyEvents(app, input) {
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
-      app.clearSelectionRange();
       app.grid.focusCellByArrow(targetInput, e.shiftKey ? 'ArrowLeft' : 'ArrowRight');
       return;
     }
@@ -207,15 +206,6 @@ export function bindCellFocusProxyEvents(app, input) {
       e.preventDefault();
       app.moveSelectionByArrow(targetInput, e.key);
       return;
-    }
-    if (
-      !e.shiftKey &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
-    ) {
-      app.clearSelectionRange();
     }
     if (!e.shiftKey && e.key === 'Enter') {
       app.clearSelectionRange();

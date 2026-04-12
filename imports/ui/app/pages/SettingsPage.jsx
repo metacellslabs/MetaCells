@@ -35,12 +35,12 @@ import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import './settings-page.css';
 
 const SETTINGS_TABS = [
-  { id: 'ai', label: '🤖 AI Providers' },
-  { id: 'channels', label: '📨 Channels' },
-  { id: 'formulas', label: '🧩 Formulas' },
-  { id: 'jobs', label: '🧱 Jobs' },
-  { id: 'general', label: '⚙️ General' },
-  { id: 'advanced', label: '🛠️ Advanced' },
+  { id: 'ai', label: 'AI Providers' },
+  { id: 'channels', label: 'Channels' },
+  { id: 'formulas', label: 'Formulas' },
+  { id: 'jobs', label: 'Jobs' },
+  { id: 'general', label: 'General' },
+  { id: 'advanced', label: 'Advanced' },
 ];
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
 

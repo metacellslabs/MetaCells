@@ -1158,16 +1158,6 @@ export function SheetPage({
     }
   };
 
-  const handleApplyGridZoom = (zoomPercent) => {
-    if (
-      !appRef.current ||
-      typeof appRef.current.applyGridZoomPercent !== 'function'
-    ) {
-      return;
-    }
-    appRef.current.applyGridZoomPercent(zoomPercent);
-  };
-
   const handleToggleAssistantPanel = () => {
     if (
       !appRef.current ||
@@ -1462,7 +1452,6 @@ export function SheetPage({
             onRedo={handleRedo}
             onPaintFormat={handlePaintFormat}
             onPrint={handlePrint}
-            onApplyGridZoom={handleApplyGridZoom}
             onToggleCellFormatPicker={handleToggleCellFormatPicker}
             onApplyCellFormat={handleApplyCellFormat}
             onAdjustDecimalPlaces={handleAdjustDecimalPlaces}

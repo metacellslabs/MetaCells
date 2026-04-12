@@ -31,6 +31,11 @@ const StatsPage = lazy(() =>
     default: module.StatsPage,
   })),
 );
+const LogoIconPreviewPage = lazy(() =>
+  import('./pages/LogoIconPreviewPage.jsx').then((module) => ({
+    default: module.LogoIconPreviewPage,
+  })),
+);
 function NotFoundPage() {
   return (
     <main className="home-page">
@@ -73,6 +78,7 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
+      <Route path="/__logo-icon" element={<LogoIconPreviewPage />} />
       <Route path="/test" element={<TestPage />} />
       <Route path="/" element={<HomePage />} />
       <Route path="/home" element={<Navigate to="/" replace={true} />} />

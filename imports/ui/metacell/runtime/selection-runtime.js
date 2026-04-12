@@ -151,7 +151,9 @@ export function setActiveInput(app, input) {
   if (typeof app.syncAISpillMatrixOutline === 'function') {
     app.syncAISpillMatrixOutline();
   }
-  if (typeof app.publishUiState === 'function') app.publishUiState();
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState({ immediate: true });
+  }
 }
 
 export function clearActiveInput(app) {
@@ -186,7 +188,9 @@ export function clearActiveInput(app) {
   if (typeof app.syncAISpillMatrixOutline === 'function') {
     app.syncAISpillMatrixOutline();
   }
-  if (typeof app.publishUiState === 'function') app.publishUiState();
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState({ immediate: true });
+  }
 }
 
 export function ensureActiveCell(app) {
@@ -218,7 +222,9 @@ export function clearSelectionRange(app) {
   clearSelectionRangeModel(app);
   clearSelectionHighlight(app);
   app.syncAttachButtonState();
-  if (typeof app.publishUiState === 'function') app.publishUiState();
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState({ immediate: true });
+  }
 }
 
 export function clearSelectionHighlight(app) {
@@ -244,7 +250,9 @@ export function setSelectionRange(app, anchorId, targetId) {
   });
   highlightSelectionRange(app);
   app.syncAttachButtonState();
-  if (typeof app.publishUiState === 'function') app.publishUiState();
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState({ immediate: true });
+  }
 }
 
 export function highlightSelectionRange(app) {

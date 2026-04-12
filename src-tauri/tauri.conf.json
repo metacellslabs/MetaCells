@@ -23,6 +23,10 @@
   },
   "bundle": {
     "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.icns"
+    ],
     "resources": [
       "../.desktop-runtime/**/*",
       "../public/logo.png"

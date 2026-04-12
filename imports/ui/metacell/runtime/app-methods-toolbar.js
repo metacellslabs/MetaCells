@@ -152,24 +152,6 @@ export function installToolbarMethods(SpreadsheetApp) {
     return printWindowRuntime();
   };
 
-  SpreadsheetApp.prototype.getGridZoomPercent = function () {
-    var current = Number(this.gridZoomPercent || 100);
-    if (!Number.isFinite(current) || current <= 0) return 100;
-    return Math.max(50, Math.min(200, Math.round(current)));
-  };
-
-  SpreadsheetApp.prototype.applyGridZoomPercent = function (percent) {
-    var next = Number(percent || 100);
-    if (!Number.isFinite(next) || next <= 0) next = 100;
-    next = Math.max(50, Math.min(200, Math.round(next)));
-    this.gridZoomPercent = next;
-    if (this.table) {
-      this.table.style.zoom = String(next / 100);
-    }
-    if (typeof this.publishUiState === 'function') this.publishUiState();
-    return next;
-  };
-
   SpreadsheetApp.prototype.setupAIModeControls = function () {
     setupAIModeControlsRuntime(this);
   };

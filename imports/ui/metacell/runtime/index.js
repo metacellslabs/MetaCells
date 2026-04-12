@@ -157,6 +157,9 @@ export class SpreadsheetApp {
     this.initialSheetId = String(opts.initialSheetId || '');
     this.onUiStateChange =
       typeof opts.onUiStateChange === 'function' ? opts.onUiStateChange : null;
+    this._uiPublishFrameId = 0;
+    this._uiPublishPending = false;
+    this._uiPublishLastSnapshot = null;
     this.onActiveSheetChange =
       typeof opts.onActiveSheetChange === 'function'
         ? opts.onActiveSheetChange
@@ -515,9 +518,36 @@ export class SpreadsheetApp {
     return collectAppUiStateSnapshotRuntime(this);
   }
 
-  publishUiState() {
+  publishUiState(options) {
     if (typeof this.onUiStateChange !== 'function') return null;
-    return this.onUiStateChange(this.collectUiStateSnapshot());
+    var opts = options && typeof options === 'object' ? options : null;
+    if (opts && opts.immediate === true) {
+      if (
+        this._uiPublishFrameId &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelAnimationFrame === 'function'
+      ) {
+        window.cancelAnimationFrame(this._uiPublishFrameId);
+      }
+      this._uiPublishFrameId = 0;
+      this._uiPublishPending = false;
+      this._uiPublishLastSnapshot = this.collectUiStateSnapshot();
+      return this.onUiStateChange(this._uiPublishLastSnapshot);
+    }
+    if (this._uiPublishPending) return null;
+    this._uiPublishPending = true;
+    var self = this;
+    var flush = function () {
+      self._uiPublishFrameId = 0;
+      self._uiPublishPending = false;
+      self._uiPublishLastSnapshot = self.collectUiStateSnapshot();
+      return self.onUiStateChange(self._uiPublishLastSnapshot);
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      this._uiPublishFrameId = window.requestAnimationFrame(flush);
+      return null;
+    }
+    return flush();
   }
 
   setupGridResizing() {

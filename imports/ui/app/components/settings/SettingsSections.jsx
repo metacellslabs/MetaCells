@@ -69,7 +69,7 @@ export function SettingsTabs({ tabs, activeTab, onSelect }) {
           className={`settings-tab-button${activeTab === tab.id ? ' active' : ''}`}
           onClick={() => onSelect(tab.id)}
         >
-          {tab.label}
+          <span className="settings-tab-button-label">{tab.label}</span>
         </button>
       ))}
     </div>
@@ -588,7 +588,7 @@ export function SettingsChannelsSection(props) {
               </div>
               <div className="settings-provider-chips">
                 {buildCapabilityChips(selectedConnector?.providerFeatures || {}).map((chip) => (
-                  <span key={chip} className="settings-provider-chip">
+                  <span key={chip} className="settings-item-chip">
                     {chip}
                   </span>
                 ))}
@@ -1616,7 +1616,7 @@ export function SettingsAdvancedSection({ registeredProviders, providerDrafts })
                   name={provider.name}
                   size="sm"
                 />
-                <span className="settings-label">{provider.name}</span>
+                <span className="settings-provider-name-inline">{provider.name}</span>
               </span>
               <strong>{draft.baseUrl || draft.model || 'Not configured'}</strong>
             </div>

@@ -204,6 +204,11 @@ function collectSurfaceStatusUiState(app) {
 
 function collectSelectionUiState(app, activeCellId) {
   if (!app.tableWrap || !app.table) return null;
+  var selectionRange = getSelectionRangeState(app);
+  var selectionSheetId =
+    typeof app.getVisibleSheetId === 'function'
+      ? String(app.getVisibleSheetId() || '')
+      : String(app.activeSheetId || '');
   var wrapRect = app.tableWrap.getBoundingClientRect();
   var getCellByCoords = function (rowIndex, colIndex) {
     return typeof app.getCellElementByCoords === 'function'
@@ -325,11 +330,6 @@ function collectSelectionUiState(app, activeCellId) {
   if (activeInput) {
     activeRect = toRelativeRect(activeInput.parentElement);
   }
-  var selectionRange = getSelectionRangeState(app);
-  var selectionSheetId =
-    typeof app.getVisibleSheetId === 'function'
-      ? String(app.getVisibleSheetId() || '')
-      : String(app.activeSheetId || '');
   var selectionStartCellId = '';
   var selectionEndCellId = '';
   if (
