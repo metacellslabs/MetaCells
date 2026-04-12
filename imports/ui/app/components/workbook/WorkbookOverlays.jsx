@@ -23,6 +23,9 @@ function OverlayDropdown({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
+  const closeDropdown = () => {
+    setOpen(false);
+  };
   const selectedOption =
     Array.isArray(options) && options.length
       ? options.find((option) => String(option.value || '') === String(value || '')) || null
@@ -32,7 +35,7 @@ function OverlayDropdown({
     if (!open) return undefined;
     const handlePointerDown = (event) => {
       if (rootRef.current && !rootRef.current.contains(event.target)) {
-        setOpen(false);
+        closeDropdown();
       }
     };
     window.addEventListener('mousedown', handlePointerDown);
@@ -45,8 +48,13 @@ function OverlayDropdown({
       className={`overlay-dropdown${className ? ` ${className}` : ''}${open ? ' is-open' : ''}${
         disabled ? ' is-disabled' : ''
       }`}
-      onMouseLeave={() => {
-        if (open) setOpen(false);
+      onMouseLeave={(event) => {
+        if (!open) return;
+        const nextTarget = event.relatedTarget;
+        if (nextTarget && rootRef.current && rootRef.current.contains(nextTarget)) {
+          return;
+        }
+        closeDropdown();
       }}
     >
       <button
@@ -78,7 +86,7 @@ function OverlayDropdown({
               isActive={String(option.value || '') === String(value || '')}
               onClick={() => {
                 if (typeof onChange === 'function') onChange(String(option.value || ''));
-                setOpen(false);
+                closeDropdown();
               }}
             >
               {option.label}

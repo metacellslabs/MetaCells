@@ -1,6 +1,8 @@
 [
   "express",
   "imapflow",
+  "jszip",
+  "nats",
   "nodemailer",
   "telegraf",
   "ws"

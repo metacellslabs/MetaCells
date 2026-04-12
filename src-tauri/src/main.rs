@@ -15,19 +15,21 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct RuntimeState {
-  child: Mutex<Option<Child>>,
+  children: Mutex<Vec<Child>>,
 }
 
 #[derive(Debug)]
 struct LaunchTarget {
   app_url: String,
-  child: Option<Child>,
+  children: Vec<Child>,
 }
 
 #[derive(Clone, Debug)]
 struct RuntimeManifest {
   backend_main: String,
   node_binary: String,
+  worker_main: String,
+  nats_server: String,
 }
 
 fn main() {
@@ -58,12 +60,12 @@ fn main() {
 fn run_cleanup(app: &tauri::AppHandle, event: RunEvent) {
   if let RunEvent::Exit = event {
     let state = app.state::<Arc<RuntimeState>>().inner().clone();
-    let guard_result = state.child.lock();
+    let guard_result = state.children.lock();
     if let Ok(mut guard) = guard_result {
-      if let Some(child) = guard.as_mut() {
+      for child in guard.iter_mut() {
         terminate_child(child);
       }
-      *guard = None;
+      guard.clear();
     }
   }
 }
@@ -77,21 +79,22 @@ fn bootstrap_window(
   set_startup_detail(window, "Preparing desktop workspace...");
 
   let launch_target = resolve_launch_target(app, window)?;
+  let LaunchTarget { app_url, children } = launch_target;
 
-  if let Some(child) = launch_target.child {
+  if !children.is_empty() {
     let mut guard = runtime_state
-      .child
+      .children
       .lock()
       .map_err(|_| String::from("Failed to store backend process state"))?;
-    *guard = Some(child);
+    guard.extend(children);
   }
 
   set_startup_detail(window, "Opening MetaCells...");
   write_bootstrap_log(
     app,
-    &format!("bootstrap_window.navigate {}", launch_target.app_url),
+    &format!("bootstrap_window.navigate {}", app_url),
   );
-  navigate_window(window, &launch_target.app_url)
+  navigate_window(window, &app_url)
 }
 
 fn resolve_launch_target(
@@ -109,7 +112,7 @@ fn resolve_launch_target(
       wait_for_http(&url, STARTUP_TIMEOUT)?;
       return Ok(LaunchTarget {
         app_url: url,
-        child: None,
+        children: Vec::new(),
       });
     }
   }
@@ -166,6 +169,7 @@ fn start_dev_backend(
     &app_url,
     &sqlite_path,
     &log_path,
+    &[],
   )?;
 
   wait_for_http(&app_url, STARTUP_TIMEOUT)?;
@@ -173,7 +177,7 @@ fn start_dev_backend(
 
   Ok(LaunchTarget {
     app_url,
-    child: Some(child),
+    children: vec![child],
   })
 }
 
@@ -185,6 +189,16 @@ fn start_bundled_backend(
   let manifest = read_runtime_manifest(&runtime_root)?;
   let server_entry = runtime_root.join(&manifest.backend_main);
   let node_binary = runtime_root.join(&manifest.node_binary);
+  let worker_entry = if manifest.worker_main.is_empty() {
+    PathBuf::new()
+  } else {
+    runtime_root.join(&manifest.worker_main)
+  };
+  let nats_binary = if manifest.nats_server.is_empty() {
+    PathBuf::new()
+  } else {
+    runtime_root.join(&manifest.nats_server)
+  };
 
   if !server_entry.exists() {
     return Err(format!(
@@ -198,30 +212,67 @@ fn start_bundled_backend(
       node_binary.display()
     ));
   }
+  if !worker_entry.as_os_str().is_empty() && !worker_entry.exists() {
+    return Err(format!(
+      "Bundled worker entry is missing: {}",
+      worker_entry.display()
+    ));
+  }
+  if !nats_binary.as_os_str().is_empty() && !nats_binary.exists() {
+    return Err(format!(
+      "Bundled NATS server is missing: {}",
+      nats_binary.display()
+    ));
+  }
 
   let app_port = get_free_port()?;
   let app_url = format!("http://127.0.0.1:{app_port}");
+  let nats_port = get_free_port()?;
+  let nats_http_port = get_free_port()?;
+  let nats_url = format!("nats://127.0.0.1:{nats_port}");
   let data_root = app_data_root(app)?;
   let logs_dir = data_root.join("logs");
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
   let sqlite_path = data_root.join("metacells.db");
+  let nats_store_dir = data_root.join("nats").join("jetstream");
+  fs::create_dir_all(&nats_store_dir)
+    .map_err(|error| format!("Failed to create NATS store dir: {error}"))?;
   let log_path = logs_dir.join("tauri-backend.log");
+  let worker_log_path = logs_dir.join("tauri-worker.log");
+  let nats_log_path = logs_dir.join("tauri-nats.log");
   write_bootstrap_log(
     app,
     &format!(
-      "start_bundled_backend node={} server={} cwd={} url={} sqlite={} log={}",
+      "start_bundled_backend node={} server={} worker={} nats={} cwd={} url={} sqlite={} nats_url={} nats_store={} log={} worker_log={} nats_log={}",
       node_binary.display(),
       server_entry.display(),
+      worker_entry.display(),
+      nats_binary.display(),
       server_entry
         .parent()
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
       sqlite_path.display(),
-      log_path.display()
+      nats_url,
+      nats_store_dir.display(),
+      log_path.display(),
+      worker_log_path.display(),
+      nats_log_path.display()
     ),
   );
+
+  set_startup_detail(window, "Launching bundled broker...");
+  let nats_child = spawn_nats_process(
+    &nats_binary,
+    &runtime_root,
+    &nats_store_dir,
+    nats_port,
+    nats_http_port,
+    &nats_log_path,
+  )?;
+  wait_for_tcp("127.0.0.1", nats_port, STARTUP_TIMEOUT)?;
 
   set_startup_detail(window, "Launching bundled backend...");
   let child = spawn_backend_process(
@@ -233,14 +284,42 @@ fn start_bundled_backend(
     &app_url,
     &sqlite_path,
     &log_path,
+    &[
+      ("METACELLS_ROLE", "web".to_string()),
+      ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
+      ("METACELLS_NATS_URL", nats_url.clone()),
+      ("NATS_URL", nats_url.clone()),
+    ],
   )?;
+
+  let mut children = vec![nats_child, child];
+  if !worker_entry.as_os_str().is_empty() {
+    set_startup_detail(window, "Launching bundled worker...");
+    let worker_child = spawn_backend_process(
+      &node_binary,
+      &worker_entry,
+      worker_entry
+        .parent()
+        .ok_or_else(|| String::from("Failed to resolve bundled worker directory"))?,
+      &app_url,
+      &sqlite_path,
+      &worker_log_path,
+      &[
+        ("METACELLS_ROLE", "worker".to_string()),
+        ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
+        ("METACELLS_NATS_URL", nats_url.clone()),
+        ("NATS_URL", nats_url.clone()),
+      ],
+    )?;
+    children.push(worker_child);
+  }
 
   wait_for_http(&app_url, STARTUP_TIMEOUT)?;
   write_bootstrap_log(app, &format!("start_bundled_backend.ready {}", app_url));
 
   Ok(LaunchTarget {
     app_url,
-    child: Some(child),
+    children,
   })
 }
 
@@ -335,6 +414,20 @@ fn read_runtime_manifest(runtime_root: &Path) -> Result<RuntimeManifest, String>
     .unwrap_or("")
     .trim()
     .to_string();
+  let worker_main = manifest_json
+    .get("worker")
+    .and_then(|worker| worker.get("main"))
+    .and_then(|value| value.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let nats_server = manifest_json
+    .get("broker")
+    .and_then(|broker| broker.get("natsServer"))
+    .and_then(|value| value.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
 
   if backend_main.is_empty() {
     return Err(String::from("Runtime manifest is missing backend.main"));
@@ -346,6 +439,8 @@ fn read_runtime_manifest(runtime_root: &Path) -> Result<RuntimeManifest, String>
   Ok(RuntimeManifest {
     backend_main,
     node_binary,
+    worker_main,
+    nats_server,
   })
 }
 
@@ -364,6 +459,7 @@ fn spawn_backend_process(
   app_url: &str,
   sqlite_path: &Path,
   log_path: &Path,
+  extra_env: &[(&str, String)],
 ) -> Result<Child, String> {
   let mut command = Command::new(node_binary);
   command.arg(server_entry);
@@ -372,6 +468,9 @@ fn spawn_backend_process(
   command.env("SQLITE_PATH", sqlite_path);
   command.env("BIND_IP", "127.0.0.1");
   command.stdin(Stdio::null());
+  for (name, value) in extra_env.iter() {
+    command.env(name, value);
+  }
 
   let log_file = fs::OpenOptions::new()
     .create(true)
@@ -387,6 +486,43 @@ fn spawn_backend_process(
   command
     .spawn()
     .map_err(|error| format!("Failed to spawn backend process {}: {error}", node_binary.display()))
+}
+
+fn spawn_nats_process(
+  nats_binary: &Path,
+  cwd: &Path,
+  store_dir: &Path,
+  port: u16,
+  http_port: u16,
+  log_path: &Path,
+) -> Result<Child, String> {
+  let mut command = Command::new(nats_binary);
+  command.current_dir(cwd);
+  command.arg("--jetstream");
+  command.arg("--addr");
+  command.arg("127.0.0.1");
+  command.arg("--port");
+  command.arg(port.to_string());
+  command.arg("--http_port");
+  command.arg(http_port.to_string());
+  command.arg("--store_dir");
+  command.arg(store_dir);
+  command.stdin(Stdio::null());
+
+  let log_file = fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(log_path)
+    .map_err(|error| format!("Failed to open log file {}: {error}", log_path.display()))?;
+  let stderr_log = log_file
+    .try_clone()
+    .map_err(|error| format!("Failed to clone log file handle: {error}"))?;
+  command.stdout(Stdio::from(log_file));
+  command.stderr(Stdio::from(stderr_log));
+
+  command
+    .spawn()
+    .map_err(|error| format!("Failed to spawn NATS server {}: {error}", nats_binary.display()))
 }
 
 fn app_url_port(app_url: &str) -> Result<u16, String> {
@@ -408,6 +544,17 @@ fn get_free_port() -> Result<u16, String> {
     .port();
   drop(listener);
   Ok(port)
+}
+
+fn wait_for_tcp(host: &str, port: u16, timeout: Duration) -> Result<(), String> {
+  let deadline = Instant::now() + timeout;
+  while Instant::now() < deadline {
+    if TcpStream::connect((host, port)).is_ok() {
+      return Ok(());
+    }
+    thread::sleep(Duration::from_millis(250));
+  }
+  Err(format!("Timed out waiting for tcp://{host}:{port}"))
 }
 
 fn wait_for_http(url: &str, timeout: Duration) -> Result<(), String> {

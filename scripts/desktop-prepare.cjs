@@ -18,6 +18,7 @@ const targetPlatform = process.env.METACELLS_DESKTOP_TARGET_PLATFORM || process.
 const targetArch = process.env.METACELLS_DESKTOP_TARGET_ARCH || process.arch;
 const desktopMode = String(process.env.METACELLS_DESKTOP_MODE || 'build').trim().toLowerCase();
 const NODE_MODULES_PRUNE_DIR_NAMES = new Set([
+  '.bin',
   'test',
   'tests',
   'docs',
@@ -28,6 +29,11 @@ const NODE_MODULES_PRUNE_DIR_NAMES = new Set([
   '.husky',
   'benchmarks',
 ]);
+const NODE_MODULES_PRUNE_FILE_PATTERNS = [
+  /\.d\.ts$/i,
+  /\.map$/i,
+  /(?:^|\/)(?:readme|changelog|changes|history|contributing|security)(?:\.[^/]+)?$/i,
+];
 
 function getSpawnEnv() {
   const env = { ...process.env };
@@ -74,8 +80,15 @@ function pruneNodeModulesJunk(nodeModulesRoot) {
     }
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
       const entryPath = path.join(currentPath, entry.name);
+      if (entry.isFile()) {
+        const relativePath = path.relative(nodeModulesRoot, entryPath).replaceAll(path.sep, '/');
+        if (NODE_MODULES_PRUNE_FILE_PATTERNS.some((pattern) => pattern.test(relativePath))) {
+          fs.rmSync(entryPath, { force: true });
+        }
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
       if (NODE_MODULES_PRUNE_DIR_NAMES.has(entry.name)) {
         fs.rmSync(entryPath, { recursive: true, force: true });
         continue;
@@ -85,8 +98,17 @@ function pruneNodeModulesJunk(nodeModulesRoot) {
   }
 }
 
+function removeBundleRuntimeJunk(bundleRoot) {
+  fs.rmSync(path.join(bundleRoot, 'package-lock.json'), { force: true });
+  pruneNodeModulesJunk(path.join(bundleRoot, 'node_modules'));
+}
+
 function getBundledNodeFilename() {
   return targetPlatform === 'win32' ? 'node.exe' : 'node';
+}
+
+function getBundledNatsFilename() {
+  return targetPlatform === 'win32' ? 'nats-server.exe' : 'nats-server';
 }
 
 function getDesktopToolsTargetSuffix() {
@@ -164,6 +186,25 @@ function resolveManagedNodeBinarySource() {
   return '';
 }
 
+function resolveManagedNatsServerSource() {
+  if (!fs.existsSync(desktopToolsRoot)) return '';
+
+  const natsFilename = getBundledNatsFilename();
+  const targetSuffix = getDesktopToolsTargetSuffix();
+  const candidates = fs
+    .readdirSync(desktopToolsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.includes(targetSuffix))
+    .flatMap((entry) => [
+      path.join(desktopToolsRoot, entry.name, natsFilename),
+      path.join(desktopToolsRoot, entry.name, 'bin', natsFilename),
+    ])
+    .filter((candidatePath) => fs.existsSync(candidatePath))
+    .sort()
+    .reverse();
+
+  return candidates[0] || '';
+}
+
 function resolveNodeBinarySource() {
   const explicitPath = String(process.env.METACELLS_DESKTOP_NODE_BINARY || '').trim();
   if (explicitPath) {
@@ -199,6 +240,29 @@ function resolveNodeBinarySource() {
       `No portable bundled Node runtime was found for ${targetPlatform}/${targetArch}.`,
       'Desktop build mode does not allow falling back to the builder machine Node binary.',
       'Provide METACELLS_DESKTOP_NODE_BINARY or stage a standalone runtime under .desktop-tools.',
+    ].join('\n'),
+  );
+}
+
+function resolveNatsServerBinarySource() {
+  const explicitPath = String(process.env.METACELLS_DESKTOP_NATS_SERVER_BINARY || '').trim();
+  if (explicitPath) {
+    const resolved = path.resolve(projectRoot, explicitPath);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`METACELLS_DESKTOP_NATS_SERVER_BINARY does not exist: ${resolved}`);
+    }
+    return resolved;
+  }
+
+  const managedBinary = resolveManagedNatsServerSource();
+  if (managedBinary) {
+    return managedBinary;
+  }
+
+  throw new Error(
+    [
+      `No bundled NATS server runtime was found for ${targetPlatform}/${targetArch}.`,
+      'Provide METACELLS_DESKTOP_NATS_SERVER_BINARY or stage a nats-server build under .desktop-tools.',
     ].join('\n'),
   );
 }
@@ -287,7 +351,7 @@ async function stageServerBundle() {
   const bundleRoot = path.join(stagedBackendRoot, 'bundle');
   ensureDir(bundleRoot);
 
-  const filesToCopy = ['server.js'];
+  const filesToCopy = ['server.js', 'worker.js', 'debug-log-blocks.json'];
   for (const file of filesToCopy) {
     const src = path.join(projectRoot, file);
     if (fs.existsSync(src)) {
@@ -357,7 +421,7 @@ async function stageServerBundle() {
       console.warn('[desktop:prepare] npm install failed, falling back to copied workspace node_modules');
       console.warn(error.message);
       copyRootNodeModules(bundleRoot);
-      pruneNodeModulesJunk(path.join(bundleRoot, 'node_modules'));
+      removeBundleRuntimeJunk(bundleRoot);
       return;
     }
     throw new Error(
@@ -368,7 +432,7 @@ async function stageServerBundle() {
     );
   }
 
-  pruneNodeModulesJunk(path.join(bundleRoot, 'node_modules'));
+  removeBundleRuntimeJunk(bundleRoot);
 }
 
 function stageNodeBinary() {
@@ -386,17 +450,38 @@ function stageNodeBinary() {
   };
 }
 
-function writeManifest(nodeInfo) {
+function stageNatsServerBinary() {
+  const stagedNatsRoot = path.join(runtimeRoot, 'nats');
+  ensureDir(stagedNatsRoot);
+  const sourceBinary = resolveNatsServerBinarySource();
+  const targetBinary = path.join(stagedNatsRoot, getBundledNatsFilename());
+  fs.copyFileSync(sourceBinary, targetBinary);
+  if (targetPlatform !== 'win32') {
+    fs.chmodSync(targetBinary, 0o755);
+  }
+  return {
+    sourceBinary,
+    targetBinary,
+  };
+}
+
+function writeManifest(nodeInfo, natsInfo) {
   const manifestPath = path.join(runtimeRoot, 'manifest.json');
   const manifest = {
     createdAt: new Date().toISOString(),
     backend: {
       main: 'backend/bundle/server.js',
     },
+    worker: {
+      main: 'backend/bundle/worker.js',
+    },
     node: {
       binary: `node/${path.basename(nodeInfo.targetBinary)}`,
       targetPlatform,
       targetArch,
+    },
+    broker: {
+      natsServer: `nats/${path.basename(natsInfo.targetBinary)}`,
     },
   };
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
@@ -408,12 +493,14 @@ async function main() {
 
   await stageServerBundle();
   const nodeInfo = stageNodeBinary();
-  writeManifest(nodeInfo);
+  const natsInfo = stageNatsServerBinary();
+  writeManifest(nodeInfo, natsInfo);
   debugLog('desktopPrepare', '[desktop:prepare] ready', {
     runtimeRoot,
     targetPlatform,
     targetArch,
     nodeBinary: nodeInfo.targetBinary,
+    natsServerBinary: natsInfo.targetBinary,
   });
 }
 

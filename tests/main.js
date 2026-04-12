@@ -6676,6 +6676,54 @@ describe('metacells', function () {
       }
     });
 
+    it('falls back to inline accepted AI execution when jetstream enqueue is refused', async function () {
+      this.timeout(5000);
+      const previousBackend = process.env.METACELLS_JOBS_BACKEND;
+      const previousNatsUrl = process.env.METACELLS_NATS_URL;
+      const previousLegacyNatsUrl = process.env.NATS_URL;
+      process.env.METACELLS_JOBS_BACKEND = 'jetstream';
+      process.env.METACELLS_NATS_URL = 'nats://127.0.0.1:1';
+      process.env.NATS_URL = 'nats://127.0.0.1:1';
+
+      try {
+        const { enqueueAIChatRequestAccepted } = await import(
+          '../imports/api/ai/index.js'
+        );
+
+        const accepted = await enqueueAIChatRequestAccepted(
+          [{ role: 'user', content: 'hello fallback' }],
+          {
+            sheetDocumentId: '',
+            activeSheetId: 'sheet-1',
+            sourceCellId: 'A1',
+            formulaKind: 'ask',
+            triggeredBy: 'auto',
+          },
+        );
+
+        assert.strictEqual(accepted.accepted, true);
+        assert.ok(
+          String(accepted.jobId || '').startsWith('accepted-fallback-'),
+        );
+      } finally {
+        if (previousBackend === undefined) {
+          delete process.env.METACELLS_JOBS_BACKEND;
+        } else {
+          process.env.METACELLS_JOBS_BACKEND = previousBackend;
+        }
+        if (previousNatsUrl === undefined) {
+          delete process.env.METACELLS_NATS_URL;
+        } else {
+          process.env.METACELLS_NATS_URL = previousNatsUrl;
+        }
+        if (previousLegacyNatsUrl === undefined) {
+          delete process.env.NATS_URL;
+        } else {
+          process.env.NATS_URL = previousLegacyNatsUrl;
+        }
+      }
+    });
+
     it('retains persisted workbook cache/runtime state when client snapshot lags', async function () {
       const { Sheets } = await import('../imports/api/sheets/index.js');
       const { decodeWorkbookDocument } =

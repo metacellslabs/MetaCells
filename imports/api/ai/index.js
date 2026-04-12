@@ -27,6 +27,7 @@ import {
   deferJobExecution,
   enqueueDurableJob,
   enqueueDurableJobAndWait,
+  getJobsBackendKind,
   registerJobHandler,
   waitForJobResult,
 } from '../jobs/index.js';
@@ -2983,6 +2984,66 @@ function buildAcceptedEnqueueResponse(job) {
   };
 }
 
+function isJetStreamEnqueueFallbackError(error) {
+  if (String(getJobsBackendKind() || '').trim().toLowerCase() !== 'jetstream') {
+    return false;
+  }
+  const message = String(
+    error && error.message ? error.message : error || '',
+  ).toLowerCase();
+  if (!message) return false;
+  return (
+    message.includes('connection refused') ||
+    message.includes('econnrefused') ||
+    message.includes('jetstream connect') ||
+    message.includes('jetstream publish') ||
+    message.includes('backend enqueue failed')
+  );
+}
+
+function buildInlineAcceptedFallbackJob(messages, queueMeta) {
+  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  const payload = {
+    messages: Array.isArray(messages)
+      ? messages.map((message) => ({
+          role: String((message && message.role) || 'user'),
+          content:
+            message && Object.prototype.hasOwnProperty.call(message, 'content')
+              ? message.content
+              : '',
+        }))
+      : [],
+    queueMeta: normalizedMeta,
+  };
+  const dedupeKey = createTaskKey('chat', payload, normalizedMeta);
+  return {
+    _id:
+      'accepted-fallback-' +
+      Date.now() +
+      '-' +
+      Math.random().toString(36).slice(2),
+    createdAt: new Date(),
+    dedupeKey,
+    payload,
+  };
+}
+
+function runAcceptedChatFallback(messages, queueMeta) {
+  const fallbackJob = buildInlineAcceptedFallbackJob(messages, queueMeta);
+  Promise.resolve()
+    .then(() => runAIChatJob(fallbackJob))
+    .catch((error) => {
+      log('method.ai.requestChatAccepted.inline_fallback.error', {
+        jobId: String(fallbackJob && fallbackJob._id ? fallbackJob._id : ''),
+        sourceCellId: String(queueMeta && queueMeta.sourceCellId ? queueMeta.sourceCellId : '')
+          .trim()
+          .toUpperCase(),
+        message: error && error.message ? error.message : String(error),
+      });
+    });
+  return fallbackJob;
+}
+
 async function enqueueAIMediaRequestJob(
   jobType,
   taskType,
@@ -3031,9 +3092,23 @@ async function enqueueAIMediaRequestJob(
 }
 
 export async function enqueueAIChatRequestAccepted(messages, queueMeta) {
-  const job = await enqueueAIChatRequestJob(messages, queueMeta, {
-    stalePolicy: 'cell-latest',
-  });
+  let job = null;
+  try {
+    job = await enqueueAIChatRequestJob(messages, queueMeta, {
+      stalePolicy: 'cell-latest',
+    });
+  } catch (error) {
+    if (!isJetStreamEnqueueFallbackError(error)) {
+      throw error;
+    }
+    log('method.ai.requestChatAccepted.inline_fallback', {
+      sourceCellId: String(queueMeta && queueMeta.sourceCellId ? queueMeta.sourceCellId : '')
+        .trim()
+        .toUpperCase(),
+      message: error && error.message ? error.message : String(error),
+    });
+    job = runAcceptedChatFallback(messages, queueMeta);
+  }
   return buildAcceptedEnqueueResponse(job);
 }
 
