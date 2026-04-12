@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LucideIcon } from '../icons/LucideIcon.jsx';
 import {
+  ToolbarDropdown,
   ToolbarDropdownOption,
   ToolbarDropdownPopover,
 } from './ToolbarDropdownMenu.jsx';
@@ -78,6 +79,9 @@ export function SheetFormulaBarFormatRow({
   onAttachFileClick,
   onUndo,
   onRedo,
+  onPaintFormat,
+  onPrint,
+  onApplyGridZoom,
   onToggleCellFormatPicker,
   onApplyCellFormat,
   onAdjustDecimalPlaces,
@@ -102,6 +106,7 @@ export function SheetFormulaBarFormatRow({
 }) {
   const [aiResultMenuOpen, setAiResultMenuOpen] = useState(false);
   const [attachmentProviderMenuOpen, setAttachmentProviderMenuOpen] = useState(false);
+  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const aiResultMenuRef = useRef(null);
   const attachmentProviderMenuRef = useRef(null);
   const cellFormatCloseTimerRef = useRef(null);
@@ -214,11 +219,14 @@ export function SheetFormulaBarFormatRow({
       if (attachmentProviderMenuOpen && source !== 'attachmentProvider') {
         setAttachmentProviderMenuOpen(false);
       }
+      if (zoomMenuOpen && source !== 'zoom') {
+        setZoomMenuOpen(false);
+      }
     };
     window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
     return () =>
       window.removeEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
-  }, [aiResultMenuOpen, attachmentProviderMenuOpen]);
+  }, [aiResultMenuOpen, attachmentProviderMenuOpen, zoomMenuOpen]);
 
   return (
     <div className="formula-bar-row formula-bar-row-format">
@@ -249,6 +257,64 @@ export function SheetFormulaBarFormatRow({
             <path d="M20 9H9a4 4 0 1 0 0 8h1" />
           </LucideIcon>
         </button>
+        <button
+          id="paint-format-action"
+          type="button"
+          data-testid="toolbar-paint-format-button"
+          aria-label="Paint format"
+          title="Paint format"
+          disabled={formulaBarUi.disabled === true}
+          onClick={onPaintFormat}
+        >
+          <LucideIcon size={18}>
+            <path d="m14 4 6 6" />
+            <path d="m17 7-8.5 8.5" />
+            <path d="M7 17H4v3h3l8.5-8.5-3-3Z" />
+          </LucideIcon>
+        </button>
+        <button
+          id="print-action"
+          type="button"
+          data-testid="toolbar-print-button"
+          aria-label="Print"
+          title="Print"
+          onClick={onPrint}
+        >
+          <LucideIcon size={18}>
+            <path d="M6 9V4h12v5" />
+            <rect x="4" y="9" width="16" height="8" rx="2" />
+            <path d="M7 14h10v6H7z" />
+            <path d="M16 11h.01" />
+          </LucideIcon>
+        </button>
+        <ToolbarDropdown
+          className="toolbar-zoom-menu"
+          triggerClassName="toolbar-zoom-button"
+          popoverClassName="toolbar-zoom-popover"
+          open={zoomMenuOpen}
+          ariaLabel="Grid zoom"
+          title="Grid zoom"
+          onMouseDown={preventToolbarFocusSteal}
+          onOpenChange={(nextOpen) => {
+            if (nextOpen) announceToolbarMenuOpen('zoom');
+            setZoomMenuOpen(nextOpen);
+          }}
+          trigger={<span className="toolbar-zoom-button-label">{`${Number(formulaBarUi.zoomPercent || 100)}%`}</span>}
+        >
+          {[50, 75, 90, 100, 110, 125, 150].map((zoomPercent) => (
+            <ToolbarDropdownOption
+              key={zoomPercent}
+              className="toolbar-zoom-option"
+              isActive={Number(formulaBarUi.zoomPercent || 100) === zoomPercent}
+              onClick={() => {
+                onApplyGridZoom(zoomPercent);
+                setZoomMenuOpen(false);
+              }}
+            >
+              {zoomPercent}%
+            </ToolbarDropdownOption>
+          ))}
+        </ToolbarDropdown>
       </div>
       <div className="formula-cluster formula-cluster-format">
         <div className="formula-icon-select">

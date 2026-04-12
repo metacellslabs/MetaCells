@@ -251,6 +251,7 @@ export function SheetPage({
   const sheetId = String(sheetIdProp || params.sheetId || '');
   const initialTabId = String(initialTabIdProp || params.tabId || '');
   const appRef = useRef(null);
+  const formulaBarRef = useRef(null);
   const cellContentStoreRef = useRef(null);
   const storageRef = useRef(null);
   const syncControllerRef = useRef(null);
@@ -408,10 +409,50 @@ export function SheetPage({
     document.body.classList.remove('route-settings');
 
     return () => {
+      document.body.style.removeProperty('--sheet-toolbar-clearance');
       document.body.classList.remove('route-sheet');
       document.body.classList.remove('route-published-report');
     };
   }, [publishedMode]);
+
+  useEffect(() => {
+    if (publishedMode || typeof window === 'undefined' || typeof document === 'undefined') {
+      document.body.style.removeProperty('--sheet-toolbar-clearance');
+      return undefined;
+    }
+    const formulaBar = formulaBarRef.current;
+    if (!formulaBar) return undefined;
+
+    let frameId = 0;
+    const updateToolbarClearance = () => {
+      frameId = 0;
+      const rect = formulaBar.getBoundingClientRect();
+      const nextClearance = Math.max(0, Math.ceil(rect.bottom));
+      document.body.style.setProperty('--sheet-toolbar-clearance', `${nextClearance}px`);
+    };
+    const scheduleUpdate = () => {
+      if (frameId) return;
+      frameId = window.requestAnimationFrame(updateToolbarClearance);
+    };
+
+    scheduleUpdate();
+    window.addEventListener('resize', scheduleUpdate);
+
+    let resizeObserver = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleUpdate();
+      });
+      resizeObserver.observe(formulaBar);
+    }
+
+    return () => {
+      if (frameId) window.cancelAnimationFrame(frameId);
+      window.removeEventListener('resize', scheduleUpdate);
+      if (resizeObserver) resizeObserver.disconnect();
+      document.body.style.removeProperty('--sheet-toolbar-clearance');
+    };
+  }, [publishedMode, workbookUiState]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -1097,6 +1138,36 @@ export function SheetPage({
     appRef.current.toggleSelectionLock(!lockState.allLocked);
   };
 
+  const handlePaintFormat = () => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.paintActiveCellFormatToSelection !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.paintActiveCellFormatToSelection();
+  };
+
+  const handlePrint = () => {
+    if (appRef.current && typeof appRef.current.printWindow === 'function') {
+      appRef.current.printWindow();
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
+
+  const handleApplyGridZoom = (zoomPercent) => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.applyGridZoomPercent !== 'function'
+    ) {
+      return;
+    }
+    appRef.current.applyGridZoomPercent(zoomPercent);
+  };
+
   const handleToggleAssistantPanel = () => {
     if (
       !appRef.current ||
@@ -1361,7 +1432,7 @@ export function SheetPage({
       <div
         className={`sheet-page-shell${publishedMode ? ' is-published-report' : ''}`}
       >
-        <div className="formula-bar">
+        <div className="formula-bar" ref={formulaBarRef}>
           <SheetFormulaBarMainRow
             workbookName={workbookName}
             currentWorkbookName={sheet && sheet.name ? sheet.name : ''}
@@ -1389,6 +1460,9 @@ export function SheetPage({
             onAttachFileClick={handleToolbarAttachFileClick}
             onUndo={handleUndo}
             onRedo={handleRedo}
+            onPaintFormat={handlePaintFormat}
+            onPrint={handlePrint}
+            onApplyGridZoom={handleApplyGridZoom}
             onToggleCellFormatPicker={handleToggleCellFormatPicker}
             onApplyCellFormat={handleApplyCellFormat}
             onAdjustDecimalPlaces={handleAdjustDecimalPlaces}

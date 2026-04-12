@@ -1169,6 +1169,9 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
   const activeSelectionOffset =
     (activeSelectionStroke - gridLineThickness) / 2;
   const horizontalLineShift = gridLineThickness;
+  const activeHandleOuterSize = 12;
+  const activeHandleInnerSize = 8;
+  const activeHandleBorderSize = 2;
   const headerRects =
     selectionUi && selectionUi.headerRects ? selectionUi.headerRects : null;
   const dependencyRects =
@@ -1256,6 +1259,35 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
             pointerEvents: 'none',
           }}
         />
+      ) : null}
+      {fillHandleRect ? (
+        <div
+          className="selection-overlay-fill-handle"
+          style={{
+            position: 'absolute',
+            left: `${Number(activeRect?.left || 0) + Math.max(0, Number(activeRect?.width || 0)) - horizontalLineShift - activeHandleOuterSize / 2}px`,
+            top: `${Number(activeRect?.top || 0) + Math.max(0, Number(activeRect?.height || 0)) - activeHandleOuterSize / 2}px`,
+            width: `${activeHandleOuterSize}px`,
+            height: `${activeHandleOuterSize}px`,
+            borderRadius: '999px',
+            background: '#fff',
+            boxSizing: 'border-box',
+            pointerEvents: 'none',
+            zIndex: 2,
+          }}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              left: `${activeHandleBorderSize}px`,
+              top: `${activeHandleBorderSize}px`,
+              width: `${activeHandleInnerSize}px`,
+              height: `${activeHandleInnerSize}px`,
+              borderRadius: '999px',
+              background: 'var(--selection-accent)',
+            }}
+          />
+        </div>
       ) : null}
       {headerRects
         ? renderRectList(

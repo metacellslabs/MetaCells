@@ -121,6 +121,23 @@ export function applyPresentationToSelection(app, updates, historyKey) {
   app.syncCellPresentationControls();
 }
 
+export function paintActiveCellFormatToSelection(app) {
+  var activeCellId = getActiveSourceCellId(app);
+  var cellIds = getSelectedRegionCellIds(app);
+  if (!activeCellId || !cellIds.length || app.isReportActive()) return false;
+  var presentation = app.getCellPresentation(activeCellId);
+  if (!presentation || typeof presentation !== 'object') return false;
+  app.captureHistorySnapshot('paint-format');
+  for (var i = 0; i < cellIds.length; i++) {
+    app.setCellPresentation(cellIds[i], presentation);
+  }
+  app.renderCurrentSheetFromStorage();
+  app.syncCellFormatControl();
+  app.syncCellPresentationControls();
+  if (typeof app.publishUiState === 'function') app.publishUiState();
+  return true;
+}
+
 export function getSelectionLockState(app) {
   var cellIds = getSelectedRegionCellIds(app);
   var lockedCount = 0;

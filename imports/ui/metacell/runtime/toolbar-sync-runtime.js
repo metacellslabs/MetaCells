@@ -633,6 +633,10 @@ export function collectFormulaBarUiState(app) {
     ),
     canAttachFile: !disabled && !locked,
     regionRecordingUi: getRegionRecordingUiState(app),
+    zoomPercent:
+      app && typeof app.getGridZoomPercent === 'function'
+        ? app.getGridZoomPercent()
+        : 100,
   };
 }
 

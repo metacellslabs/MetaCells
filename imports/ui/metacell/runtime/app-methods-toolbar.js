@@ -46,7 +46,9 @@ import {
   adjustFontSize as adjustFontSizeRuntime,
   getSelectionLockState as getSelectionLockStateRuntime,
   applyBordersPresetToSelection as applyBordersPresetToSelectionRuntime,
+  paintActiveCellFormatToSelection as paintActiveCellFormatToSelectionRuntime,
 } from './toolbar-actions-runtime.js';
+import { printWindow as printWindowRuntime } from './browser-runtime.js';
 import {
   applyAttachmentModelSelection as applyAttachmentModelSelectionRuntime,
   applyAttachmentProviderSelection as applyAttachmentProviderSelectionRuntime,
@@ -140,6 +142,32 @@ export function installToolbarMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.toggleSelectionLock = function (locked) {
     return applyLockStateToSelectionRuntime(this, locked);
+  };
+
+  SpreadsheetApp.prototype.paintActiveCellFormatToSelection = function () {
+    return paintActiveCellFormatToSelectionRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.printWindow = function () {
+    return printWindowRuntime();
+  };
+
+  SpreadsheetApp.prototype.getGridZoomPercent = function () {
+    var current = Number(this.gridZoomPercent || 100);
+    if (!Number.isFinite(current) || current <= 0) return 100;
+    return Math.max(50, Math.min(200, Math.round(current)));
+  };
+
+  SpreadsheetApp.prototype.applyGridZoomPercent = function (percent) {
+    var next = Number(percent || 100);
+    if (!Number.isFinite(next) || next <= 0) next = 100;
+    next = Math.max(50, Math.min(200, Math.round(next)));
+    this.gridZoomPercent = next;
+    if (this.table) {
+      this.table.style.zoom = String(next / 100);
+    }
+    if (typeof this.publishUiState === 'function') this.publishUiState();
+    return next;
   };
 
   SpreadsheetApp.prototype.setupAIModeControls = function () {
