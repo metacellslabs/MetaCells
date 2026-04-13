@@ -1,0 +1,46 @@
+{
+  "name": "file-converter-md",
+  "version": "1.0.0",
+  "description": "Universal file-to-Markdown converter. Supports XLSX, DOCX, PDF, PPTX, ODT, EPUB, HTML, RTF, CSV, and image formats.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "file-converter": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build",
+    "test": "node --test dist/test/"
+  },
+  "keywords": [
+    "markdown",
+    "converter",
+    "docx",
+    "xlsx",
+    "pdf",
+    "pptx",
+    "epub",
+    "odt",
+    "html",
+    "rtf"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "exceljs": "^4.4.0",
+    "pdf-parse": "^1.1.1",
+    "cheerio": "^1.0.0",
+    "image-size": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/pdf-parse": "^1.1.4",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
