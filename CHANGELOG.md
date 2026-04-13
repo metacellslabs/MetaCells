@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-04-13
+
+### Changed
+
+- `CONFIRM` now supports deferred channel actions in the form `=CONFIRM(message, media, channel_action)`, so channel formulas such as `INSTAGRAM_POST(...)` are preserved as raw action descriptors and executed only after approval.
+- Confirm request payload fingerprinting now includes deferred action descriptors, so approval requests reset correctly when the deferred channel formula changes.
+- Confirmed requests with deferred channel actions now materialize and persist the final channel result in the action request instead of returning only a boolean.
+- Channel attachment resolution now uses shared workbook/runtime-aware helpers, which fixes channel formulas that depend on attachments generated into `runtimeWorkbook`.
+
+### Documentation
+
+- Added markdown documentation for deferred `CONFIRM(...)` channel actions and updated the human action runtime plan to reflect the current argument contract.
+
 ## 2026-04-05
 
 ### Changed
