@@ -47,6 +47,10 @@ export const DEFAULT_AI_PROVIDER_DEFAULTS = {
       DEFAULT_ACTIVE_AI_PROVIDER?.model || DEFAULT_AI_PROVIDERS[0]?.model || '',
     ).trim(),
   },
+  image2text: {
+    providerId: '',
+    modelId: '',
+  },
   imageGeneration: {
     providerId: '',
     modelId: '',
@@ -234,6 +238,37 @@ function normalizeProviderModelCapabilities(capabilities) {
   };
 }
 
+function modelSupportsImageInput(provider, modelId) {
+  const providerType = String((provider && provider.type) || '').trim().toLowerCase();
+  const modelName = String(modelId || '').trim().toLowerCase();
+  if (!providerType || !modelName) return false;
+  if (providerType === 'deepseek') {
+    return modelName.includes('vl') || modelName.includes('vision');
+  }
+  if (providerType === 'openai') {
+    return modelName.includes('gpt-4o') || modelName.includes('gpt-4.1');
+  }
+  if (providerType === 'vertex' || providerType === 'bedrock' || providerType === 'corporate') {
+    return (
+      modelName.includes('vision') ||
+      modelName.includes('image') ||
+      modelName.includes('gemini') ||
+      modelName.includes('claude')
+    );
+  }
+  if (providerType === 'gemini') {
+    return modelName.includes('gemini');
+  }
+  if (providerType === 'lm_studio') {
+    return (
+      modelName.includes('vision') ||
+      modelName.includes('vl') ||
+      modelName.includes('llava')
+    );
+  }
+  return false;
+}
+
 function normalizeProviderModelCatalogEntry(entry) {
   const source = entry && typeof entry === 'object' ? entry : {};
   const models = (Array.isArray(source.models) ? source.models : [])
@@ -343,9 +378,17 @@ function getProviderModelsForCapability(provider, capabilityKey) {
           : String(item || '').trim();
       if (modelId) models.push(modelId);
     });
-    if (models.length || liveModelCatalog) return Array.from(new Set(models));
+    if (models.length || liveModelCatalog) {
+      const normalizedModels = Array.from(new Set(models));
+      return String(capabilityKey || '').trim() === 'image2text'
+        ? normalizedModels.filter((modelId) => modelSupportsImageInput(source, modelId))
+        : normalizedModels;
+    }
   }
-  return pickProviderModelIds(source);
+  const fallbackModels = pickProviderModelIds(source);
+  return String(capabilityKey || '').trim() === 'image2text'
+    ? fallbackModels.filter((modelId) => modelSupportsImageInput(source, modelId))
+    : fallbackModels;
 }
 
 function buildInstalledProviderFields(providerRecord) {
@@ -644,6 +687,9 @@ function providerSupportsCapability(provider, capabilityKey) {
     provider && provider.capabilities && typeof provider.capabilities === 'object'
       ? provider.capabilities
       : {};
+  if (String(capabilityKey || '').trim() === 'image2text') {
+    return getProviderModelsForCapability(provider, capabilityKey).length > 0;
+  }
   const aliases = getCapabilityAliases(capabilityKey);
   const hasExplicitCapability = aliases.some((key) => {
     const capability = capabilities[key];
@@ -711,6 +757,12 @@ function normalizeDefaultAIProviders(defaultAIProviders, catalog, activeAIProvid
     text2text: normalizeDefaultAIProviderSelection(
       source.text2text,
       'text2text',
+      catalog,
+      activeAIProviderId,
+    ),
+    image2text: normalizeDefaultAIProviderSelection(
+      source.image2text,
+      'image2text',
       catalog,
       activeAIProviderId,
     ),
@@ -1056,7 +1108,7 @@ function normalizeWorkbookUiSettings(workbookUi) {
     .toLowerCase();
   return {
     theme:
-      theme === 'dark' || theme === 'productive'
+      theme === 'dark' || theme === 'minimal' || theme === 'productive'
         ? theme
         : DEFAULT_WORKBOOK_UI_SETTINGS.theme,
     showDebugConsole: source.showDebugConsole === true,
@@ -1538,6 +1590,10 @@ registerMethods({
   async 'settings.updateDefaultAIProviders'(defaultAIProviders) {
     check(defaultAIProviders, {
       text2text: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
+      image2text: {
         providerId: Match.Maybe(String),
         modelId: Match.Maybe(String),
       },

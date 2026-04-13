@@ -11,8 +11,10 @@ export default defineFormula({
   ],
   execute: ({ engine, sheetId, cellId, options }) => {
     const raw =
-      engine && engine.storageService
-        ? String(engine.storageService.getCellValue(sheetId, cellId) || '')
+      engine && typeof engine.getCellSourceValue === 'function'
+        ? String(engine.getCellSourceValue(sheetId, cellId, options) || '')
+        : engine && engine.storageService
+          ? String(engine.storageService.getCellValue(sheetId, cellId) || '')
         : '';
     const definition =
       engine && typeof engine.parseNewFormulaDefinitionSource === 'function'

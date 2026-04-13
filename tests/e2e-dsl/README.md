@@ -27,6 +27,16 @@ If you do not pass `--url` or `--sheet`, it also creates a fresh workbook first.
 - `veclookups.dsl`
   - seeds deterministic embedding cache entries
   - verifies `VECLOOKUPS(...)` resolves and spills ranked matches
+- `interact-image.dsl`
+  - creates `INTERACT(IMAGE(...))`
+  - waits for pending interact request materialization
+  - sends a refinement message through the action runtime
+  - confirms the final image result
+- `interact-video.dsl`
+  - creates `INTERACT(VIDEO(...))`
+  - waits for pending interact request materialization
+  - sends a refinement message through the action runtime
+  - confirms the final video result
 
 For live AI latency profiling, use the opt-in scenarios in `tests/e2e-profile/`.
 
@@ -70,6 +80,11 @@ npm run test:client:dsl -- --url http://127.0.0.1:3400/metacell/<sheetId>/sheet-
 
 - The scripts intentionally use `expect_eventually ... within <ms>` instead of fixed sleeps for AI cells.
 - For manual AI mode, use `update <cell>` after `set <cell> ...` to trigger the same recompute path as the UI Update action.
+- For interact flows, use:
+  - `interact_message <cell> "<text>"`
+  - `interact_confirm <cell>`
+  - `interact_cancel <cell>`
+  - `expect_request_eventually <cell> <field.path> <op> <value> within <ms>`
 - By default they run on a newly created writable sheet tab, so they do not depend on the workbook's existing `sheet-1` contents.
 - The scenario itself still uses cells `D8`, `E8`, and `E11` on that fresh sheet.
 - `vecsearch.dsl` and `veclookups.dsl` use `seed_embedding` to prefill workbook cache entries for deterministic semantic search in browser e2e runs.

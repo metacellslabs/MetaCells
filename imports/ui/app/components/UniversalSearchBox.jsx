@@ -17,6 +17,26 @@ function SearchIcon() {
   );
 }
 
+function ClearIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="14"
+      height="14"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9 9l6 6" />
+      <path d="M15 9l-6 6" />
+    </svg>
+  );
+}
+
 export function UniversalSearchBox({
   id = '',
   label = 'Search',
@@ -91,7 +111,7 @@ export function UniversalSearchBox({
             onClick={() => onChange('')}
             aria-label={`Clear ${String(label || 'search').toLowerCase()}`}
           >
-            Clear
+            <ClearIcon />
           </button>
         ) : null}
       </span>

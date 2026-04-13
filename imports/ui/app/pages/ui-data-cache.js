@@ -6,6 +6,7 @@ export const DEFAULT_WORKBOOK_THEME = 'light';
 export const WORKBOOK_THEME_OPTIONS = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+  { value: 'minimal', label: 'Minimal' },
   { value: 'productive', label: 'Productive' },
 ];
 
@@ -27,7 +28,7 @@ function hasFreshCache(entry) {
 
 export function normalizeWorkbookTheme(value) {
   const theme = String(value || '').trim().toLowerCase();
-  if (theme === 'dark' || theme === 'productive') return theme;
+  if (theme === 'dark' || theme === 'minimal' || theme === 'productive') return theme;
   return DEFAULT_WORKBOOK_THEME;
 }
 

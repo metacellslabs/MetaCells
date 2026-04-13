@@ -1,5 +1,5 @@
 .marketplace-page {
-  --app-page-sidebar-width: 280px;
+  --app-page-sidebar-width: var(--sidebar-width-lg);
 }
 
 .marketplace-shell-header {
@@ -16,8 +16,8 @@
 .marketplace-search-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: min(860px, 100%);
+  gap: var(--control-padding-x-sm);
+  width: min(var(--search-row-width-main), 100%);
 }
 
 .marketplace-search-box {
@@ -27,19 +27,19 @@
 
 .marketplace-search-button {
   flex: 0 0 auto;
-  min-height: 38px;
-  padding: 0 14px;
+  min-height: calc(var(--control-height-md) + var(--space-2xs));
+  padding: 0 var(--control-padding-x-lg);
 }
 
 .marketplace-layout {
-  gap: 18px;
+  gap: var(--page-section-gap);
   align-items: start;
 }
 
 .marketplace-sidebar {
   display: grid;
   align-content: start;
-  gap: 14px;
+  gap: var(--space-md-sm);
 }
 
 .marketplace-sidebar--hidden {
@@ -53,14 +53,14 @@
 .marketplace-content {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-sm-md);
 }
 
 .marketplace-results-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-sm-md);
   padding-bottom: 0;
 }
 
@@ -77,14 +77,14 @@
 .marketplace-hero-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--control-padding-x-sm);
 }
 
 .marketplace-hero-metric {
   min-width: 0;
-  padding: 8px 0 10px;
+  padding: var(--space-sm) 0 var(--control-padding-x-sm);
   border: 0;
-  border-bottom: 1px solid var(--accent-alpha-3);
+  border-bottom: var(--border-width-thin) solid var(--divider-color);
   background: transparent;
 }
 
@@ -100,7 +100,7 @@
 }
 
 .marketplace-hero-metric span {
-  margin-top: 4px;
+  margin-top: var(--space-xs);
   color: var(--text-soft);
   font-size: var(--type-sm);
   font-weight: 700;
@@ -110,7 +110,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--space-sm) - var(--space-2xs));
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -121,14 +121,14 @@
 }
 
 .marketplace-sort-tab {
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 6px;
-  border: 1px solid var(--accent-alpha-3);
+  min-height: calc(var(--control-height-sm) + var(--space-sm) - var(--space-2xs));
+  padding: 0 var(--control-padding-x);
+  border-radius: var(--control-radius-sm);
+  border: var(--border-width-thin) solid var(--accent-alpha-3);
   background: transparent;
   color: var(--text-muted);
   font-size: var(--type-sm);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   white-space: nowrap;
 }
 

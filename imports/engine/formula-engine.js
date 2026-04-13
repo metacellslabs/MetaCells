@@ -43,16 +43,21 @@ function getCellContextPrototype(cellIds) {
   for (var i = 0; i < cellIds.length; i += 1) {
     var id = String(cellIds[i] || '').toUpperCase();
     if (!id) continue;
-    Object.defineProperty(prototype, id, {
-      enumerable: false,
-      configurable: false,
-      get: buildCellContextGetter(id),
-    });
-    Object.defineProperty(prototype, id.toLowerCase(), {
-      enumerable: false,
-      configurable: false,
-      get: buildCellContextGetter(id),
-    });
+    if (!Object.prototype.hasOwnProperty.call(prototype, id)) {
+      Object.defineProperty(prototype, id, {
+        enumerable: false,
+        configurable: false,
+        get: buildCellContextGetter(id),
+      });
+    }
+    var lowerId = id.toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(prototype, lowerId)) {
+      Object.defineProperty(prototype, lowerId, {
+        enumerable: false,
+        configurable: false,
+        get: buildCellContextGetter(id),
+      });
+    }
   }
   cellContextPrototypeCache.set(cellIds, prototype);
   return prototype;
@@ -63,7 +68,15 @@ export class FormulaEngine {
     this.storageService = storageService;
     this.aiService = aiService;
     this.getTabs = getTabs;
-    this.cellIds = cellIds;
+    this.cellIds = Array.isArray(cellIds)
+      ? Array.from(
+          new Set(
+            cellIds
+              .map((cellId) => String(cellId || '').toUpperCase())
+              .filter(Boolean),
+          ),
+        )
+      : cellIds;
     this.recalcState = {};
     this.recalcQueued = {};
   }

@@ -87,6 +87,7 @@ export function buildHelpSections(settings = {}) {
       'Title: Report input placeholder\nFormula: `Input:@case:[Enter your business case]`\nValue: `renders a report input with custom placeholder text and writes the typed value into @case`',
       'Title: Report file picker\nFormula: `File:@policy:[Upload policy PDF]`\nValue: `renders a report file picker with hint text; after upload it shows the filename and stores extracted content in @policy`',
       'Title: File content in AI\nFormula: `Summarise @policy`\nValue: `if @policy is a file cell, sends the extracted file content to AI rather than the filename when the cell result type is AI value`',
+      'Title: Confirm before publish\nFormula: `=CONFIRM("Publish this post?", @media, INSTAGRAM_POST(@media, @caption))`\nValue: `creates an approval request first and only publishes to Instagram after Confirm; the cell then resolves to the published post result`',
       'Title: Inline report input\nFormula: `Enter your business case: Input:@case`\nValue: `shows a report input; typing there updates the cell named case`',
       'Title: Report link\nFormula: `!@idea`\nValue: `renders a clickable report link that jumps to the idea cell`',
       'Title: Named reference formula\nFormula: `=@idea`\nValue: `pulls the current computed value from the named cell into this cell`',

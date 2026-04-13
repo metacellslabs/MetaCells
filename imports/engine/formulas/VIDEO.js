@@ -43,7 +43,9 @@ function resolveReferenceImageArg(engine, sheetId, cellId, value, options) {
     throw new Error('VIDEO: second argument must be an image attachment');
   }
   const formulaSource = String(
-    engine.storageService.getCellValue(sourceSheetId, sourceCellId) || '',
+    (typeof engine.getCellSourceValue === 'function'
+      ? engine.getCellSourceValue(sourceSheetId, sourceCellId, options)
+      : engine.storageService.getCellValue(sourceSheetId, sourceCellId)) || '',
   ).trim();
   const match = /^=\s*VIDEO\s*\(([\s\S]*)\)\s*$/i.exec(formulaSource);
   if (!match) {
@@ -131,6 +133,9 @@ export default defineFormula({
       queueMeta: {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
+          : {}),
+        ...(options && options.interactionQueueMeta
+          ? { interaction: options.interactionQueueMeta }
           : {}),
         formulaKind: 'video',
         sourceCellId: String(cellId || '').toUpperCase(),

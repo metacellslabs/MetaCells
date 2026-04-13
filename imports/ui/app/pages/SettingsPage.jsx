@@ -36,8 +36,8 @@ import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import './settings-page.css';
 
 const SETTINGS_TABS = [
-  { id: 'ai', label: 'AI Providers' },
   { id: 'capabilities', label: 'Capabilities' },
+  { id: 'ai', label: 'AI Providers' },
   { id: 'channels', label: 'Channels' },
   { id: 'formulas', label: 'Formulas' },
   { id: 'jobs', label: 'Jobs' },
@@ -46,6 +46,7 @@ const SETTINGS_TABS = [
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
 const DEFAULT_CAPABILITY_DEFAULTS = {
   text2text: { providerId: '', modelId: '' },
+  image2text: { providerId: '', modelId: '' },
   imageGeneration: { providerId: '', modelId: '' },
   videoGeneration: { providerId: '', modelId: '' },
   audioGeneration: { providerId: '', modelId: '' },
@@ -57,6 +58,10 @@ function normalizeCapabilityDefaults(value) {
     text2text: {
       providerId: String(source.text2text?.providerId || '').trim(),
       modelId: String(source.text2text?.modelId || '').trim(),
+    },
+    image2text: {
+      providerId: String(source.image2text?.providerId || '').trim(),
+      modelId: String(source.image2text?.modelId || '').trim(),
     },
     imageGeneration: {
       providerId: String(source.imageGeneration?.providerId || '').trim(),

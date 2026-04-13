@@ -138,29 +138,19 @@ export function ActionRequestCard({
   const createdAt = formatRequestTime(request && request.createdAt);
   const progress = buildRequestProgress(request);
   const statusLabel = buildRequestStatusLabel(request);
-  const statusText = String(request && request.statusText ? request.statusText : '').trim();
-  const originLabel = String(payload.originLabel || '').trim() || 'Workbook request';
+  const payloadTitle = String(payload.title || '').trim();
+  const bodyText = String(payload.text || '').trim();
+  const showBodyText = Boolean(bodyText) && bodyText !== title && Boolean(payloadTitle);
 
   return (
     <article className={`action-request-card${className ? ` ${className}` : ''}`}>
       <div className="action-request-card__head">
         <div className="action-request-card__title-row">
-          <div className="action-request-card__title">{title}</div>
+          <div className="action-request-card__title-group">
+            <div className="action-request-card__title">{title}</div>
+            {createdAt ? <div className="action-request-card__time">{createdAt}</div> : null}
+          </div>
           <div className="action-request-card__status">{statusLabel}</div>
-        </div>
-        <div className="action-request-card__meta">
-          {typeof onOpenOrigin === 'function' ? (
-            <button
-              type="button"
-              className="action-request-card__origin-link"
-              onClick={() => onOpenOrigin(request)}
-            >
-              {originLabel}
-            </button>
-          ) : (
-            originLabel
-          )}
-          {createdAt ? ` • ${createdAt}` : ''}
         </div>
       </div>
       <div className="action-request-card__progress-row">
@@ -176,12 +166,7 @@ export function ActionRequestCard({
           </div>
         ) : null}
       </div>
-      {statusText ? (
-        <div className="action-request-card__status-text">{statusText}</div>
-      ) : null}
-      {String(payload.text || '').trim() ? (
-        <div className="action-request-card__body">{String(payload.text || '').trim()}</div>
-      ) : null}
+      {showBodyText ? <div className="action-request-card__body">{bodyText}</div> : null}
       {mediaPreview ? (
         <div className="action-request-card__media">
           {mediaPreview.kind === 'image' ? (

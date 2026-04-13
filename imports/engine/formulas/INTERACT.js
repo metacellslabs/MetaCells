@@ -1,0 +1,336 @@
+import { defineFormula } from './definition.js';
+
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function normalizeText(value) {
+  return String(value == null ? '' : value).trim();
+}
+
+function readCurrentCellRaw(engine, sheetId, cellId, options) {
+  if (!engine) return '';
+  if (typeof engine.getCellSourceValue === 'function') {
+    return String(engine.getCellSourceValue(sheetId, cellId, options) || '');
+  }
+  if (
+    engine.storageService &&
+    typeof engine.storageService.getCellValue === 'function'
+  ) {
+    return String(engine.storageService.getCellValue(sheetId, cellId) || '');
+  }
+  return '';
+}
+
+export function parseInteractFormulaSource(rawValue) {
+  const raw = String(rawValue == null ? '' : rawValue).trim();
+  const match = /^=\s*INTERACT\s*\(([\s\S]*)\)\s*$/i.exec(raw);
+  if (!match) return null;
+  return {
+    raw,
+    wrappedFormulaSource: String(match[1] || '').trim(),
+  };
+}
+
+function getTopLevelArgs(engine, expression) {
+  const source = String(expression || '').trim();
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)\s*$/i.exec(source);
+  if (!match) return null;
+  const formulaName = String(match[1] || '').trim().toUpperCase();
+  const argSource = String(match[2] || '');
+  const args =
+    engine && typeof engine.splitFormulaArgumentList === 'function'
+      ? engine.splitFormulaArgumentList(argSource)
+      : [argSource];
+  return {
+    formulaName,
+    args,
+  };
+}
+
+function evaluateExpression(engine, sheetId, cellId, expression, options) {
+  if (
+    !engine ||
+    typeof engine.createContext !== 'function' ||
+    typeof engine.preprocessFormula !== 'function'
+  ) {
+    return '';
+  }
+  const source = String(expression || '').trim();
+  if (!source) return '';
+  const rawOverrideValue = '=' + source;
+  const sheetKey = String(sheetId || '');
+  const cellKey = String(cellId || '').toUpperCase();
+  const existingOverrides =
+    options &&
+    options.virtualFormulaOverrides &&
+    typeof options.virtualFormulaOverrides === 'object'
+      ? options.virtualFormulaOverrides
+      : {};
+  const sheetOverrides =
+    existingOverrides[sheetKey] && typeof existingOverrides[sheetKey] === 'object'
+      ? existingOverrides[sheetKey]
+      : {};
+  const evaluationOptions = {
+    ...(options && typeof options === 'object' ? options : {}),
+    virtualFormulaOverrides: {
+      ...existingOverrides,
+      [sheetKey]: {
+        ...sheetOverrides,
+        [cellKey]: rawOverrideValue,
+      },
+    },
+  };
+  const context = engine.createContext(sheetId, cellId, {}, evaluationOptions, {
+    emptyMentionAsZero:
+      typeof engine.shouldTreatEmptyMentionsAsZero === 'function'
+        ? engine.shouldTreatEmptyMentionsAsZero(source)
+        : false,
+  });
+  const processed = engine.preprocessFormula(source, cellId);
+  const fn = Function('context', 'with (context) { return (' + processed + '); }');
+  return fn(context);
+}
+
+function stringifyLiteral(value) {
+  return JSON.stringify(String(value == null ? '' : value));
+}
+
+function getPromptSlotIndex(formulaName, args) {
+  const normalized = String(formulaName || '').trim().toUpperCase();
+  if (
+    normalized === 'IMAGE' ||
+    normalized === 'VIDEO' ||
+    normalized === 'AUDIO'
+  ) {
+    return 0;
+  }
+  return Array.isArray(args) && args.length ? 0 : -1;
+}
+
+function readInteractionState(options, sheetId, cellId) {
+  const opts = asPlainObject(options);
+  const byCell = asPlainObject(opts.interactionStateByCell);
+  const sheetState = asPlainObject(byCell[String(sheetId || '')]);
+  return asPlainObject(sheetState[String(cellId || '').toUpperCase()]);
+}
+
+function normalizeChatMessages(items) {
+  return (Array.isArray(items) ? items : [])
+    .map((item, index) => {
+      const source = asPlainObject(item);
+      const text = normalizeText(source.text || source.content);
+      if (!text) return null;
+      return {
+        id: normalizeText(source.id) || `msg-${index + 1}`,
+        role: normalizeText(source.role) || 'assistant',
+        kind: normalizeText(source.kind) || 'message',
+        text,
+        createdAt: source.createdAt || null,
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeRevisions(items) {
+  return (Array.isArray(items) ? items : [])
+    .map((item, index) => {
+      const source = asPlainObject(item);
+      const text = normalizeText(source.text || source.value || item);
+      if (!text) return null;
+      return {
+        id: normalizeText(source.id) || `rev-${index + 1}`,
+        kind: normalizeText(source.kind) || 'global_instruction',
+        text,
+      };
+    })
+    .filter(Boolean);
+}
+
+function buildSlotLabel(rawArg, index) {
+  const raw = String(rawArg || '').trim();
+  if (raw.indexOf('@') === 0) return raw;
+  if (index === 0) return 'Prompt';
+  return `Arg ${index + 1}`;
+}
+
+function normalizePreviewAttachment(attachment) {
+  const source = asPlainObject(attachment);
+  if (!Object.keys(source).length) return null;
+  return {
+    kind: 'attachment',
+    name: normalizeText(source.name),
+    type: normalizeText(source.type),
+    url: normalizeText(source.url || source.downloadUrl),
+    previewUrl: normalizeText(source.previewUrl),
+    binaryArtifactId: normalizeText(source.binaryArtifactId),
+    contentArtifactId: normalizeText(source.contentArtifactId),
+    pending: source.pending === true,
+    converting: source.converting === true,
+    statusText: normalizeText(source.statusText),
+    generatedAs: normalizeText(source.generatedAs),
+  };
+}
+
+export function buildInteractPreviewFromValue(engine, value) {
+  const rawValue = String(value == null ? '' : value);
+  const attachment =
+    engine && typeof engine.parseAttachmentSource === 'function'
+      ? engine.parseAttachmentSource(rawValue)
+      : null;
+  if (attachment) {
+    const type = String(attachment.type || '').toLowerCase();
+    return {
+      kind:
+        type.indexOf('video/') === 0
+          ? 'video'
+          : type.indexOf('image/') === 0
+            ? 'image'
+            : 'attachment',
+      value: rawValue,
+      rawValue,
+      displayValue:
+        normalizeText(attachment.name) ||
+        normalizeText(attachment.statusText) ||
+        normalizeText(attachment.generatedAs) ||
+        'Generated attachment',
+      attachment: normalizePreviewAttachment(attachment),
+      pending: attachment.pending === true || attachment.converting === true,
+    };
+  }
+  return {
+    kind: 'text',
+    value: rawValue,
+    rawValue,
+    displayValue: rawValue,
+    attachment: null,
+    pending: rawValue === '...',
+  };
+}
+
+export function buildInteractSpec(engine, sheetId, cellId, options) {
+  const parsed = parseInteractFormulaSource(
+    readCurrentCellRaw(engine, sheetId, cellId, options),
+  );
+  if (!parsed || !parsed.wrappedFormulaSource) return null;
+  const interactionState = readInteractionState(options, sheetId, cellId);
+  const topLevel = getTopLevelArgs(engine, parsed.wrappedFormulaSource);
+  const revisions = normalizeRevisions(interactionState.revisions);
+  const chat = normalizeChatMessages(interactionState.chat);
+  const slotOverrides = asPlainObject(interactionState.slotOverrides);
+  const slots = [];
+  let effectiveFormulaSource = parsed.wrappedFormulaSource;
+
+  if (topLevel && Array.isArray(topLevel.args) && topLevel.args.length) {
+    const nextArgs = topLevel.args.slice();
+    const promptSlotIndex = getPromptSlotIndex(topLevel.formulaName, topLevel.args);
+    for (let index = 0; index < topLevel.args.length; index += 1) {
+      const slotId = `arg:${index}`;
+      const rawArg = String(topLevel.args[index] || '').trim();
+      let resolvedValue = '';
+      try {
+        const evaluated = evaluateExpression(engine, sheetId, cellId, rawArg, options);
+        resolvedValue = String(
+          evaluated == null ? '' : evaluated,
+        );
+      } catch (_error) {
+        resolvedValue = rawArg;
+      }
+      let effectiveValue = Object.prototype.hasOwnProperty.call(slotOverrides, slotId)
+        ? String(slotOverrides[slotId] == null ? '' : slotOverrides[slotId])
+        : resolvedValue;
+      if (index === promptSlotIndex && revisions.length) {
+        effectiveValue = [
+          effectiveValue,
+          '',
+          'Additional instructions:',
+          ...revisions.map((item) => `- ${item.text}`),
+        ].join('\n');
+      }
+      slots.push({
+        id: slotId,
+        kind: index === promptSlotIndex ? 'prompt_text' : 'parameter',
+        label: buildSlotLabel(rawArg, index),
+        rawValue: rawArg,
+        baseValue: resolvedValue,
+        effectiveValue,
+        editable: true,
+      });
+      if (Object.prototype.hasOwnProperty.call(slotOverrides, slotId)) {
+        nextArgs[index] = stringifyLiteral(slotOverrides[slotId]);
+      } else if (index === promptSlotIndex && revisions.length) {
+        nextArgs[index] = stringifyLiteral(effectiveValue);
+      }
+    }
+    effectiveFormulaSource = `${topLevel.formulaName}(${nextArgs.join(', ')})`;
+  }
+
+  const previewValue = evaluateExpression(
+    engine,
+    sheetId,
+    cellId,
+    effectiveFormulaSource,
+    {
+      ...(options && typeof options === 'object' ? options : {}),
+      interactionQueueMeta: asPlainObject(
+        options && options.interactionQueueMeta,
+      ),
+    },
+  );
+  const preview = {
+    iteration: Math.max(1, Number(interactionState.iteration) || revisions.length + 1),
+    status: 'ready',
+    ...buildInteractPreviewFromValue(engine, previewValue),
+  };
+
+  return {
+    sourceKind:
+      preview.kind === 'image'
+        ? 'image'
+        : preview.kind === 'video'
+          ? 'video'
+          : 'ai-value',
+    wrappedFormulaSource: parsed.wrappedFormulaSource,
+    effectiveFormulaSource,
+    slots,
+    revisions,
+    chat,
+    preview,
+    rewriteStrategy: 'self_contained_formula',
+  };
+}
+
+export default defineFormula({
+  name: 'INTERACT',
+  signature: 'INTERACT(formula)',
+  summary:
+    'Runs a formula through an interactive preview-confirm loop before returning the final result.',
+  examples: ['`=INTERACT(IMAGE(@A1))`', '`=INTERACT(VIDEO(@A1, @B1, 6))`'],
+  execute: ({ engine, options, sheetId, cellId }) => {
+    const runtimeMeta =
+      engine && typeof engine.getRuntimeMeta === 'function'
+        ? engine.getRuntimeMeta(options)
+        : null;
+    const interactionSpec = buildInteractSpec(engine, sheetId, cellId, options);
+    if (runtimeMeta && typeof runtimeMeta === 'object' && interactionSpec) {
+      runtimeMeta.displayValue =
+        normalizeText(
+          interactionSpec.preview && interactionSpec.preview.displayValue,
+        ) || 'Waiting for review';
+      runtimeMeta.actionFormulaInvocation = {
+        pending: true,
+        kind: 'interact',
+        formulaName: 'INTERACT',
+        actorId:
+          options && typeof options === 'object'
+            ? String(options.actionActorId || '').trim()
+            : '',
+        statusText: 'Waiting for review',
+        title: 'Review generated result',
+        originLabel: `${String(sheetId || '').trim()}!${String(cellId || '').trim().toUpperCase()}`,
+        interactionSpec,
+      };
+    }
+    return '';
+  },
+});

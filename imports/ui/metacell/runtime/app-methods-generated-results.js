@@ -4,7 +4,10 @@ import {
   isExplicitAsyncAIFormula,
   isGeneratedAIResultSource,
 } from '../../../lib/ai-formula.js';
-import { isConfirmFormulaRaw } from '../../../api/actions/formula-runtime.js';
+import {
+  isConfirmFormulaRaw,
+  isInteractFormulaRaw,
+} from '../../../api/actions/formula-runtime.js';
 import {
   clearGeneratedResultCell,
   writeGeneratedResultCell,
@@ -95,7 +98,11 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.isExplicitAsyncFormulaRaw =
     function isExplicitAsyncFormulaRaw(rawValue) {
-      return isExplicitAsyncAIFormula(rawValue, null) || isConfirmFormulaRaw(rawValue);
+      return (
+        isExplicitAsyncAIFormula(rawValue, null) ||
+        isConfirmFormulaRaw(rawValue) ||
+        isInteractFormulaRaw(rawValue)
+      );
     };
 
   SpreadsheetApp.prototype.isGeneratedAIResultSourceRaw =

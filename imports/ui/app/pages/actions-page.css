@@ -1,3 +1,15 @@
+.actions-page__header {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.actions-page__header .app-page-header__aside {
+  justify-content: flex-start;
+}
+
 .actions-page__body {
   min-height: 0;
 }
@@ -10,19 +22,19 @@
 .actions-page__panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-md);
   min-width: 0;
 }
 
 .actions-page__header-links {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-sm-md);
 }
 
 .actions-page__count {
   color: var(--text-soft);
-  font-size: 13px;
+  font-size: var(--type-md);
 }
 
 .actions-page__error {
@@ -36,7 +48,13 @@
 .actions-page__list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  align-items: flex-start;
+  gap: var(--space-sm-md);
   width: 100%;
   min-width: 0;
+}
+
+.actions-page__list .action-request-card {
+  align-self: flex-start;
+  width: min(100%, 350px);
 }

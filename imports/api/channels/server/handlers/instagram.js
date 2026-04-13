@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import jpeg from 'jpeg-js';
+import { PNG } from 'pngjs';
 import { defineModel } from '../../../../../lib/orm.js';
 import { AppError } from '../../../../../lib/app-error.js';
 import { check, Match } from '../../../../../lib/check.js';
@@ -27,6 +29,11 @@ import {
 } from '../../../settings/index.js';
 import { Sheets } from '../../../sheets/index.js';
 import { decodeWorkbookDocument } from '../../../sheets/workbook-codec.js';
+import {
+  buildArtifactPath,
+  createBinaryArtifact,
+  getArtifactBinary,
+} from '../../../artifacts/index.js';
 import { getRegisteredChannelConnectorById } from '../../connectors/index.js';
 import {
   insertChannelEvent,
@@ -34,6 +41,15 @@ import {
 } from '../../events.js';
 import { StorageService } from '../../../../engine/storage-service.js';
 import { WorkbookStorageAdapter } from '../../../../engine/workbook-storage-adapter.js';
+import { resolveAttachmentFromWorkbookStorage } from '../../attachment-cell.js';
+import {
+  getWorkbookCellRecord,
+  listWorkbookCellEntries,
+} from '../../../sheets/cell-record-helpers.js';
+import {
+  listWorkbookSheetIds,
+  setWorkbookCellRecord,
+} from '../../../sheets/cell-snapshot-facade.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -659,13 +675,45 @@ async function loadWorkbookStorage(sheetDocumentId) {
   if (!normalizedId) throw new Error('Sheet document id is required');
   const sheetDocument = await Sheets.findOneAsync(
     { _id: normalizedId },
-    { fields: { workbook: 1 } },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
   );
   if (!sheetDocument) throw new Error('Workbook not found for Instagram formula');
   const workbook = decodeWorkbookDocument(sheetDocument.workbook || {});
-  const adapter = new WorkbookStorageAdapter(workbook);
+  const runtimeWorkbook = decodeWorkbookDocument(sheetDocument.runtimeWorkbook || {});
+  const mergedWorkbook = decodeWorkbookDocument(workbook);
+
+  listWorkbookSheetIds(runtimeWorkbook).forEach((sheetId) => {
+    listWorkbookCellEntries(runtimeWorkbook)
+      .filter((entry) => entry.sheetId === sheetId)
+      .forEach(
+      ({ cellId, cell: runtimeCell }) => {
+        const runtimeCellWithoutSource = { ...runtimeCell };
+        if (!normalizeText(runtimeCell && runtimeCell.generatedBy).toUpperCase()) {
+          delete runtimeCellWithoutSource.source;
+        }
+        const previousCell = getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
+        const previousCellWithoutRuntimeFields = { ...previousCell };
+        delete previousCellWithoutRuntimeFields.value;
+        delete previousCellWithoutRuntimeFields.displayValue;
+        delete previousCellWithoutRuntimeFields.state;
+        delete previousCellWithoutRuntimeFields.error;
+        delete previousCellWithoutRuntimeFields.generatedBy;
+        delete previousCellWithoutRuntimeFields.computedVersion;
+        delete previousCellWithoutRuntimeFields.dependencyVersion;
+        delete previousCellWithoutRuntimeFields.dependencySignature;
+        const mergedCell = {
+          ...previousCellWithoutRuntimeFields,
+          ...runtimeCellWithoutSource,
+          runtime: { ...runtimeCellWithoutSource },
+        };
+        setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, mergedCell);
+      },
+    );
+  });
+
+  const adapter = new WorkbookStorageAdapter(mergedWorkbook);
   const storageService = new StorageService(adapter);
-  return { sheetDocument, workbook, adapter, storageService };
+  return { sheetDocument, workbook: mergedWorkbook, adapter, storageService };
 }
 
 function findSheetIdByName(storageService, sheetName) {
@@ -747,44 +795,6 @@ function resolveInstagramFormulaReferenceTarget(storageService, activeSheetId, r
   return null;
 }
 
-function parseAttachmentSource(rawValue) {
-  const raw = String(rawValue == null ? '' : rawValue);
-  if (!raw.startsWith('__ATTACHMENT__:')) return null;
-  try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
-function loadAttachmentFromWorkbookCell(storageService, sheetId, cellId, publicBaseUrl = '') {
-  if (!storageService || !sheetId || !cellId) return null;
-  const raw =
-    typeof storageService.getCellValue === 'function'
-      ? storageService.getCellValue(sheetId, cellId)
-      : '';
-  const computed =
-    typeof storageService.getCellComputedValue === 'function'
-      ? storageService.getCellComputedValue(sheetId, cellId)
-      : '';
-  const attachment = parseAttachmentSource(raw) || parseAttachmentSource(computed);
-  if (!attachment) return null;
-  return {
-    ...attachment,
-    name: normalizeText(attachment.name) || cellId,
-    type: normalizeText(attachment.type).toLowerCase(),
-    downloadUrl: absolutizePublicUrl(
-      publicBaseUrl,
-      firstNonEmpty(attachment.downloadUrl, attachment.previewUrl),
-    ),
-    previewUrl: absolutizePublicUrl(
-      publicBaseUrl,
-      firstNonEmpty(attachment.previewUrl, attachment.downloadUrl),
-    ),
-  };
-}
-
 function resolveWorkbookCellText(storageService, sheetId, cellId) {
   if (!storageService || !sheetId || !cellId) return '';
   const computed =
@@ -823,6 +833,107 @@ function extractInstagramPermalinkKey(value) {
   if (!normalized) return '';
   const match = /\/(?:p|reel|tv)\/([^/?#]+)/i.exec(normalized);
   return normalizeText(match && match[1]);
+}
+
+function replaceFilenameExtension(fileName, extension) {
+  const normalizedName = normalizeText(fileName);
+  const normalizedExtension = normalizeText(extension).replace(/^\.+/, '');
+  if (!normalizedExtension) return normalizedName || 'attachment';
+  if (!normalizedName) return `attachment.${normalizedExtension}`;
+  if (/\.[A-Za-z0-9]+$/.test(normalizedName)) {
+    return normalizedName.replace(/\.[A-Za-z0-9]+$/, `.${normalizedExtension}`);
+  }
+  return `${normalizedName}.${normalizedExtension}`;
+}
+
+async function convertPngArtifactToJpegAttachment(attachment, settings) {
+  const binaryArtifactId = normalizeText(attachment && attachment.binaryArtifactId);
+  if (!binaryArtifactId) {
+    throw new Error(
+      'Instagram image publish requires a JPEG attachment or a binary artifact that can be converted to JPEG',
+    );
+  }
+  const binary = await getArtifactBinary(binaryArtifactId);
+  if (!binary || !Buffer.isBuffer(binary.buffer) || !binary.buffer.length) {
+    throw new Error('Instagram image publish could not load the source image binary');
+  }
+
+  let decoded = null;
+  try {
+    decoded = PNG.sync.read(binary.buffer);
+  } catch (_error) {
+    decoded = null;
+  }
+  if (!decoded || !decoded.width || !decoded.height || !decoded.data) {
+    throw new Error('Instagram image publish could not convert the source PNG image to JPEG');
+  }
+
+  const encoded = jpeg.encode(
+    {
+      data: decoded.data,
+      width: decoded.width,
+      height: decoded.height,
+    },
+    92,
+  );
+  const derivedArtifact = await createBinaryArtifact({
+    base64Data: Buffer.from(encoded.data).toString('base64'),
+    mimeType: 'image/jpeg',
+    fileName: replaceFilenameExtension(
+      firstNonEmpty(attachment && attachment.name, binary.fileName, 'instagram-image'),
+      'jpg',
+    ),
+    owner: {
+      ownerType: 'channel',
+      ownerId: 'instagram',
+      scope: 'instagram.publish.jpeg',
+    },
+  });
+  const absoluteUrl = absolutizePublicUrl(
+    settings && settings.publicBaseUrl,
+    buildArtifactPath(derivedArtifact && derivedArtifact._id),
+  );
+
+  return {
+    ...(attachment && typeof attachment === 'object' ? attachment : {}),
+    name: replaceFilenameExtension(
+      firstNonEmpty(
+        attachment && attachment.name,
+        derivedArtifact && derivedArtifact.fileName,
+        binary.fileName,
+        'instagram-image',
+      ),
+      'jpg',
+    ),
+    type: 'image/jpeg',
+    binaryArtifactId: normalizeText(derivedArtifact && derivedArtifact._id),
+    url: absoluteUrl,
+    downloadUrl: absoluteUrl,
+    previewUrl: absoluteUrl,
+  };
+}
+
+async function ensureInstagramPublishableAttachment(attachment, settings) {
+  const normalizedAttachment =
+    attachment && typeof attachment === 'object' ? attachment : null;
+  if (!normalizedAttachment) return null;
+
+  const mediaType = normalizeText(normalizedAttachment.type).toLowerCase();
+  if (mediaType.startsWith('video/')) {
+    return normalizedAttachment;
+  }
+  if (mediaType === 'image/jpeg' || mediaType === 'image/jpg') {
+    return normalizedAttachment;
+  }
+  if (mediaType === 'image/png') {
+    return convertPngArtifactToJpegAttachment(normalizedAttachment, settings);
+  }
+  if (mediaType.startsWith('image/')) {
+    throw new Error(
+      'Instagram Publishing API accepts only JPEG images. Convert this attachment to JPEG before publishing.',
+    );
+  }
+  throw new Error('Only photo or video can be accepted as media type.');
 }
 
 async function findInstagramMediaByUrl(validated, postUrl) {
@@ -1773,27 +1884,31 @@ async function resolveInstagramFormulaInvocation(source) {
       if (!mediaTarget) {
         throw new Error('INSTAGRAM_POST requires a valid @MEDIA attachment reference');
       }
-      const attachment = loadAttachmentFromWorkbookCell(
+      const attachment = resolveAttachmentFromWorkbookStorage(
         storageService,
         mediaTarget.sheetId,
         mediaTarget.cellId,
-        settings && settings.publicBaseUrl,
+        { publicBaseUrl: settings && settings.publicBaseUrl },
       );
       if (!attachment || !attachment.downloadUrl) {
         throw new Error('INSTAGRAM_POST attachment must expose a download URL');
       }
+      const publishableAttachment = await ensureInstagramPublishableAttachment(
+        attachment,
+        settings,
+      );
       const isVideo =
-        attachment.type.startsWith('video/') ||
-        /\.(mp4|mov|m4v|webm)(?:$|\?)/i.test(attachment.downloadUrl);
+        publishableAttachment.type.startsWith('video/') ||
+        /\.(mp4|mov|m4v|webm)(?:$|\?)/i.test(publishableAttachment.downloadUrl);
       const mediaCellKey = `${mediaTarget.sheetId}:${mediaTarget.cellId}`;
       const requestSignature = buildInstagramPostRequestSignature({
         channelId: normalizeText(channel && channel.id),
         mediaRef: normalizeText(input.mediaRef),
         mediaCell: mediaCellKey,
-        mediaType: attachment.type,
-        mediaUrl: attachment.downloadUrl,
-        binaryArtifactId: normalizeText(attachment.binaryArtifactId),
-        previewUrl: attachment.previewUrl,
+        mediaType: publishableAttachment.type,
+        mediaUrl: publishableAttachment.downloadUrl,
+        binaryArtifactId: normalizeText(publishableAttachment.binaryArtifactId),
+        previewUrl: publishableAttachment.previewUrl,
         caption: normalizeText(input.caption),
         publishKind: isVideo ? 'video' : 'image',
       });
@@ -1839,16 +1954,16 @@ async function resolveInstagramFormulaInvocation(source) {
         channelLabel: normalizeText(channel && channel.label),
         mediaRef: normalizeText(input.mediaRef),
         mediaCell: mediaCellKey,
-        mediaType: attachment.type,
-        mediaUrl: attachment.downloadUrl,
-        previewUrl: attachment.previewUrl,
+        mediaType: publishableAttachment.type,
+        mediaUrl: publishableAttachment.downloadUrl,
+        previewUrl: publishableAttachment.previewUrl,
         publishKind: isVideo ? 'video' : 'image',
         requestSignature,
       });
       const publishResult = await publishInstagramMedia(validated, {
         caption: normalizeText(input.caption),
-        imageUrl: isVideo ? '' : attachment.downloadUrl,
-        videoUrl: isVideo ? attachment.downloadUrl : '',
+        imageUrl: isVideo ? '' : publishableAttachment.downloadUrl,
+        videoUrl: isVideo ? publishableAttachment.downloadUrl : '',
         publishKind: isVideo ? 'video' : 'image',
       });
       const postId = normalizeText(publishResult && publishResult.postId);
@@ -1864,10 +1979,10 @@ async function resolveInstagramFormulaInvocation(source) {
         channelLabel: normalizeText(channel && channel.label),
         mediaRef: normalizeText(input.mediaRef),
         mediaCell: mediaCellKey,
-        mediaType: attachment.type,
-        mediaUrl: attachment.downloadUrl,
-        previewUrl: attachment.previewUrl,
-        binaryArtifactId: normalizeText(attachment.binaryArtifactId),
+        mediaType: publishableAttachment.type,
+        mediaUrl: publishableAttachment.downloadUrl,
+        previewUrl: publishableAttachment.previewUrl,
+        binaryArtifactId: normalizeText(publishableAttachment.binaryArtifactId),
         caption: normalizeText(input.caption),
         publishKind: isVideo ? 'video' : 'image',
         requestSignature,

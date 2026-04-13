@@ -13,10 +13,18 @@ function scalarText(args, helpers, index) {
   );
 }
 
-function extractFormulaArgumentSources(engine, sheetId, cellId, formulaNames = []) {
+function extractFormulaArgumentSources(
+  engine,
+  sheetId,
+  cellId,
+  options,
+  formulaNames = [],
+) {
   const raw =
-    engine && engine.storageService
-      ? String(engine.storageService.getCellValue(sheetId, cellId) || '')
+    engine && typeof engine.getCellSourceValue === 'function'
+      ? String(engine.getCellSourceValue(sheetId, cellId, options) || '')
+      : engine && engine.storageService
+        ? String(engine.storageService.getCellValue(sheetId, cellId) || '')
       : '';
   const source = raw.trim().replace(/^=/, '').trim();
   if (!source) return [];
@@ -81,7 +89,7 @@ export const instagramChannelFormulaDefinitions = [
       '`=INSTAGRAM_POST(@A2, B2)`',
     ],
     execute: buildFormulaExecute(({ args, helpers, engine, options, sheetId, cellId }) => {
-      const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, [
+      const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, options, [
         'INSTAGRAM_POST',
         'INSTAGRAN_POST',
       ]);
@@ -105,7 +113,7 @@ export const instagramChannelFormulaDefinitions = [
       'Appends new comments for an Instagram post URL to the current cell value and keeps previously seen comments out of the next run.',
     examples: ['`=INSTAGRAM_COMMENTS(@URL)`', '`=INSTAGRAM_COMMENTS(A4)`'],
     execute: buildFormulaExecute(({ args, helpers, engine, options, sheetId, cellId }) => {
-      const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, [
+      const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, options, [
         'INSTAGRAM_COMMENTS',
       ]);
       recordMentionDependencies(engine, sheetId, options, argSources);
@@ -130,7 +138,7 @@ export const instagramChannelFormulaDefinitions = [
       '`=INSTAGRAM_COMMENT(A4, B4)`',
     ],
     execute: buildFormulaExecute(({ args, helpers, engine, options, sheetId, cellId }) => {
-      const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, [
+      const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, options, [
         'INSTAGRAM_COMMENT',
       ]);
       recordMentionDependencies(engine, sheetId, options, argSources);

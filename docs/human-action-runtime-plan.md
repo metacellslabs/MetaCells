@@ -7,6 +7,7 @@ Introduce a universal human-in-the-loop runtime for formulas and workflow steps.
 The first consumer is:
 
 - `=CONFIRM(@Text, @mediafile)`
+- `=CONFIRM(message, media, channel_action)`
 
 The runtime must work across:
 
@@ -29,11 +30,13 @@ Implemented now:
 - backend `ActionRequests` and `ActionResponses`
 - backend `ActionDeliveries` for transport fanout state
 - `=CONFIRM(message, media)` formula
+- `=CONFIRM(message, media, channel_action)` deferred execution for supported channel formulas
 - request fingerprinting and supersede-on-input-change reset
 - aggregation over distinct actor responses with `requiredApprovals`
 - targeted recompute after resolution
 - desktop approvals inbox
 - mobile approvals inbox through the same backend RPC contract
+- shared attachment resolution for workbook/runtime-backed channel media references
 
 Current delivery surface:
 
@@ -65,32 +68,49 @@ This keeps formula semantics stable while allowing many delivery surfaces.
 
 ## MVP Formula Contract
 
-Formula:
+Supported formulas:
 
 ```text
 =CONFIRM(message, media)
+```
+
+```text
+=CONFIRM(message, media, channel_action)
 ```
 
 Arguments:
 
 1. `message`: text shown to the user
 2. `media`: attached file, media reference, or artifact reference
+3. `channel_action` optional raw channel formula invocation to execute only after `Confirm`
+
+Current deferred-action examples:
+
+```text
+=CONFIRM("Publish this post?", @B2, INSTAGRAM_POST(@B2, C2))
+```
+
+```text
+=CONFIRM("Reply to this post?", @B5, INSTAGRAM_COMMENT(@A5, C5))
+```
 
 Return value:
 
-- `true` after `Confirm`
+- `true` after `Confirm` when no deferred action is supplied
+- deferred action result after `Confirm` when `channel_action` is supplied
 - `false` after `Cancel`
-- `''` while waiting for a response
+- `false` while waiting for a response
 
 Cell state:
 
 - `pending` while request is unresolved
-- `resolved` after `true` or `false`
+- `resolved` after `true`, `false`, or deferred action result
 - `stale` when formula source or effective inputs changed
 
 UI behavior:
 
 - `Confirm` resolves to `true`
+- if `channel_action` exists, `Confirm` resolves the request first and then runs the deferred channel formula once
 - `Cancel` resolves to `false`
 - dismissing or closing the prompt without a choice leaves the request `pending`
 
@@ -283,7 +303,7 @@ What is not implemented yet:
 - resolving actor ids from workbook/user expressions
 - validating policy configuration in the formula authoring UX
 
-The next step should expose policy in a way that keeps `CONFIRM()` readable and backward-compatible.
+The next step should expose policy in a way that keeps `CONFIRM()` readable and backward-compatible without conflicting with the existing third argument used for deferred channel actions.
 
 Recommended rollout order:
 
@@ -293,13 +313,19 @@ Recommended rollout order:
 =CONFIRM(message, media)
 ```
 
-2. add an optional third argument for policy:
+2. keep deferred action syntax working:
 
 ```text
-=CONFIRM(message, media, policy)
+=CONFIRM(message, media, channel_action)
 ```
 
-3. allow policy to be passed as a structured object or JSON text that normalizes into:
+3. if policy is added later, add it as an optional fourth argument:
+
+```text
+=CONFIRM(message, media, channel_action, policy)
+```
+
+4. allow policy to be passed as a structured object or JSON text that normalizes into:
 
 ```json
 {
@@ -320,11 +346,11 @@ Recommended semantics:
 Possible future examples:
 
 ```text
-=CONFIRM(@A1, @B1, {"eligibleActors":["alice","bob","carol"],"requiredApprovals":2})
+=CONFIRM(@A1, @B1, INSTAGRAM_POST(@B1, C1), {"eligibleActors":["alice","bob","carol"],"requiredApprovals":2})
 ```
 
 ```text
-=CONFIRM(@A1, @B1, @C1)
+=CONFIRM(@A1, @B1, INSTAGRAM_POST(@B1, C1), @C1)
 ```
 
 Where `@C1` could contain a structured policy object or JSON text.
@@ -342,7 +368,7 @@ This may become a convenience wrapper later, but the core runtime should remain 
 When policy configuration is implemented, the formula/runtime contract should extend in three places:
 
 1. formula execution:
-   - parse the third argument
+   - parse the optional fourth argument
    - normalize policy
    - attach it to `runtimeMeta.actionFormulaInvocation`
 2. server request creation:
@@ -393,23 +419,25 @@ This should be attached to the existing `pendingInvocation` path used by virtual
 
 ## Formula Evaluation Lifecycle
 
-When evaluating `CONFIRM(message, media)`:
+When evaluating `CONFIRM(message, media)` or `CONFIRM(message, media, channel_action)`:
 
 1. Normalize inputs.
 2. Preserve attachment/media references in the request payload when `media` comes from a cell mention such as `@C10`, so approval inboxes can render image/video/file previews instead of only extracted text.
-3. Resolve actor scope for the current session.
-4. Compute `requestKey`.
-5. Compute `inputFingerprint`.
-6. Find current request by `requestKey`.
-7. If a matching request exists with the same fingerprint:
-   - `confirmed` -> return `true`
+3. If `channel_action` is provided, preserve its raw formula source without evaluating it during the initial `CONFIRM()` pass.
+4. Resolve actor scope for the current session.
+5. Compute `requestKey`.
+6. Compute `inputFingerprint`.
+7. Find current request by `requestKey`.
+8. If a matching request exists with the same fingerprint:
+   - `confirmed` and no deferred action -> return `true`
+   - `confirmed` with deferred action -> execute the deferred channel formula once and return its final result
    - `cancelled` -> return `false`
-   - `pending` -> return `''` and `pendingInvocation`
-8. If a request exists but the fingerprint changed:
+   - `pending` -> return `false` and `pendingInvocation`
+9. If a request exists but the fingerprint changed:
    - mark old request `superseded`
-9. Create a new `pending` request.
-10. Create one or more deliveries.
-11. Return `''` and `pendingInvocation`.
+10. Create a new `pending` request.
+11. Create one or more deliveries.
+12. Return `false` and `pendingInvocation`.
 
 ## Response Lifecycle
 
@@ -422,7 +450,12 @@ When a user acts on a request:
    - store final result
    - set status to `confirmed` or `cancelled`
    - set `resolvedAt`
-5. Trigger recompute of dependent cells.
+5. If `confirmed` and the request payload includes `deferredAction`:
+   - build the deferred channel invocation from its preserved raw formula source
+   - execute the channel handler once
+   - store channel output as the request final result
+   - store execution error text if the deferred action fails
+6. Trigger recompute of dependent cells.
 
 ## Headless And Worker Semantics
 

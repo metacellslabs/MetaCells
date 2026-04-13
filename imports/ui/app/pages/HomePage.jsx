@@ -725,7 +725,7 @@ export function HomePage({ mode = 'run' }) {
         headerClassName="home-card home-dashboard-header app-page-shell-header"
         bodyClassName="home-card app-page-shell-body home-workspace-card home-workspace-card--single-column"
         sidebarClassName="home-layout-sidebar--hidden"
-        contentClassName={`app-page-shell-content${workspaceTab === 'playground' ? ' home-workspace-main' : ' automation-home-composer'}`}
+        contentClassName={`app-page-shell-content${workspaceTab === 'playground' ? ' home-workspace-main' : ''}`}
         header={
           <AppPageHeader
             showLogo={true}
@@ -853,7 +853,7 @@ export function HomePage({ mode = 'run' }) {
               </div>
             </>
           ) : (
-            <div className="automation-home-layout">
+            <div className="automation-home-layout automation-home-layout--list-only">
               <div className="automation-home-list">
                 <div className="home-list-toolbar">
                   <UniversalSearchBox
@@ -912,7 +912,12 @@ export function HomePage({ mode = 'run' }) {
 
                   {String(automationQuery || '').trim() ? (
                     <div className="automation-hub-results">
-                      <div className="automation-hub-results-head">Hub results</div>
+                      <div className="automation-hub-results-head">
+                        <span>Hub results</span>
+                        <Link className="home-secondary-link" to="/marketplace">
+                          More results at Marketplace
+                        </Link>
+                      </div>
                       {isLoadingHubAutomations ? (
                         <div className="home-empty-note">Searching Hub...</div>
                       ) : null}
@@ -1082,9 +1087,7 @@ export function HomePage({ mode = 'run' }) {
                       </div>
                     ) : null}
                 </form>
-              ) : (
-                <div className="automation-composer-card automation-empty-state" />
-              )}
+              ) : null}
             </div>
           )
         }

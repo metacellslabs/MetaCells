@@ -1,3 +1,4 @@
+import { Link } from '../router.jsx';
 import { MetaCellsLogo } from './MetaCellsLogo.jsx';
 
 function joinClassNames(...values) {
@@ -28,13 +29,13 @@ export function AppPageHeader({
       {hasMain ? (
         <div className="app-page-header__main">
           {showLogo ? (
-            <div className="app-page-header__brand">
+            <Link className="app-page-header__brand" to="/" aria-label="Go to home">
               <MetaCellsLogo
                 className="app-page-header__logo"
                 compact={compactLogo}
                 decorative
               />
-            </div>
+            </Link>
           ) : null}
           <div className="app-page-header__copy">
             {top ? <div className="app-page-header__top">{top}</div> : null}

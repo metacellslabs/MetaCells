@@ -17,6 +17,7 @@ import _FILTER from './FILTER.js';
 import _IF from './IF.js';
 import _IFERROR from './IFERROR.js';
 import _IMAGE from './IMAGE.js';
+import _INTERACT from './INTERACT.js';
 import _INDEX_FORMULA from './INDEX_FORMULA.js';
 import _LEFT from './LEFT.js';
 import _LEN from './LEN.js';
@@ -57,6 +58,7 @@ const ALL_MODULES = {
   './IF.js': { default: _IF },
   './IFERROR.js': { default: _IFERROR },
   './IMAGE.js': { default: _IMAGE },
+  './INTERACT.js': { default: _INTERACT },
   './INDEX_FORMULA.js': { default: _INDEX_FORMULA },
   './LEFT.js': { default: _LEFT },
   './LEN.js': { default: _LEN },

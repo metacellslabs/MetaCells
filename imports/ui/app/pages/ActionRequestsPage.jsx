@@ -39,6 +39,14 @@ export function ActionRequestsPage() {
   }, []);
 
   useEffect(() => {
+    document.body.classList.add('route-home');
+    document.body.classList.remove('route-sheet');
+    return () => {
+      document.body.classList.remove('route-home');
+    };
+  }, []);
+
+  useEffect(() => {
     loadRequests();
   }, [loadRequests]);
 
@@ -106,8 +114,8 @@ export function ActionRequestsPage() {
   return (
     <AppPageTemplate
       className="home-page actions-page"
-      headerClassName="home-card app-page-shell-header"
-      bodyClassName="home-card app-page-shell-body actions-page__body"
+      headerClassName="home-card actions-page__header app-page-shell-header"
+      bodyClassName="home-card app-page-shell-body home-workspace-card--single-column actions-page__body"
       sidebarClassName="home-layout-sidebar--hidden"
       contentClassName="app-page-shell-content actions-page__content"
       header={

@@ -21,12 +21,14 @@ const GOOGLE_DRIVE_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
 ]);
 const CAPABILITY_DEFAULT_ROWS = [
   { key: 'text2text', label: 'Text', hint: 'Default text generation' },
+  { key: 'image2text', label: 'Vision', hint: 'Describe file-cell images' },
   { key: 'imageGeneration', label: 'Image', hint: '=IMAGE' },
   { key: 'videoGeneration', label: 'Video', hint: '=VIDEO' },
   { key: 'audioGeneration', label: 'Speak', hint: '=SPEAK' },
 ];
 const CAPABILITY_ALIASES = {
   text2text: ['text2text', 'chat', 'textGeneration'],
+  image2text: ['image2text', 'vision', 'imageUnderstanding'],
   imageGeneration: ['imageGeneration', 'text2image'],
   videoGeneration: ['videoGeneration', 'text2video'],
   audioGeneration: ['audioGeneration', 'text2audio'],
@@ -161,11 +163,47 @@ function getLiveModelsForCapability(provider, capabilityKey) {
   );
 }
 
+function modelSupportsImageInput(provider, modelId) {
+  const providerType = String((provider && provider.type) || '').trim().toLowerCase();
+  const modelName = String(modelId || '').trim().toLowerCase();
+  if (!providerType || !modelName) return false;
+  if (providerType === 'deepseek') {
+    return modelName.includes('vl') || modelName.includes('vision');
+  }
+  if (providerType === 'openai') {
+    return modelName.includes('gpt-4o') || modelName.includes('gpt-4.1');
+  }
+  if (providerType === 'vertex' || providerType === 'bedrock' || providerType === 'corporate') {
+    return (
+      modelName.includes('vision') ||
+      modelName.includes('image') ||
+      modelName.includes('gemini') ||
+      modelName.includes('claude')
+    );
+  }
+  if (providerType === 'gemini') {
+    return modelName.includes('gemini');
+  }
+  if (providerType === 'lm_studio') {
+    return (
+      modelName.includes('vision') ||
+      modelName.includes('vl') ||
+      modelName.includes('llava')
+    );
+  }
+  return false;
+}
+
 function providerSupportsCapability(provider, capabilityKey) {
   const liveModels = getLiveModelsForCapability(provider, capabilityKey);
   if (liveModels.length) return true;
   if (getLiveModelCatalog(provider) && capabilityKey !== 'text2text') {
     return false;
+  }
+  if (capabilityKey === 'image2text') {
+    return getProviderModelsForCapability(provider, capabilityKey).some((modelId) =>
+      modelSupportsImageInput(provider, modelId),
+    );
   }
   const capability = getProviderCapabilityConfig(provider, capabilityKey);
   if (capability) {
@@ -221,7 +259,11 @@ function getProviderModelsForCapability(provider, capabilityKey) {
         : String(item || '').trim();
     if (modelId) models.push(modelId);
   });
-  return Array.from(new Set(models));
+  const normalizedModels = Array.from(new Set(models));
+  if (capabilityKey === 'image2text') {
+    return normalizedModels.filter((modelId) => modelSupportsImageInput(provider, modelId));
+  }
+  return normalizedModels;
 }
 
 export function SettingsTabs({ tabs, activeTab, onSelect }) {
@@ -301,9 +343,6 @@ export function SettingsAIProvidersSection(props) {
       {activeProvider ? (
         <div className="settings-provider-browser">
           <aside className="settings-provider-sidebar">
-            <div className="settings-provider-sidebar-head">
-              <div className="settings-live-feed-head">Providers</div>
-            </div>
             <div className="settings-provider-browser-list">
               {registeredProviders.map((provider) => {
                 const isSelected = selectedChipId === provider.id;
@@ -321,7 +360,6 @@ export function SettingsAIProvidersSection(props) {
                     onClick={() => setSelectedChipId(provider.id)}
                   >
                     <div className="settings-provider-browser-item-head">
-                      <ServiceBadge kind="provider" id={provider.id} name={provider.name} size="sm" />
                       <div className="settings-provider-browser-item-badges">
                         {isProviderActive ? (
                           <span className="settings-provider-browser-badge">Active</span>
@@ -346,11 +384,6 @@ export function SettingsAIProvidersSection(props) {
             <div className="settings-provider-config">
               <div className="settings-provider-config-head">
                 <div className="settings-provider-title">
-                  <ServiceBadge
-                    kind="provider"
-                    id={selectedProvider.id}
-                    name={selectedProvider.name}
-                  />
                   <strong>{selectedProvider.name}</strong>
                 </div>
               </div>
@@ -589,7 +622,7 @@ export function SettingsCapabilitiesSection(props) {
           <div className="settings-provider-title-copy settings-provider-title-compact">
             <strong>AI provider active per capability</strong>
             <span className="settings-provider-subtitle">
-              Pick provider and model for Text, Image, Video, and Speak.
+              Pick provider and model for Text, Vision, Image, Video, and Speak.
             </span>
           </div>
           <button
@@ -859,7 +892,6 @@ export function SettingsChannelsSection(props) {
           <div className="settings-channel-browser-list">
             {filteredChannelEntries.length ? (
               filteredChannelEntries.map((entry) => {
-                const chips = buildCapabilityChips(entry.connector?.providerFeatures || {});
                 const isSelected = selectedEntry && selectedEntry.key === entry.key;
                 return (
                   <button
@@ -868,32 +900,21 @@ export function SettingsChannelsSection(props) {
                     className={`settings-channel-browser-item${isSelected ? ' active' : ''}`}
                     onClick={() => setSelectedChannelEntryKey(entry.key)}
                   >
-                    <div className="settings-channel-browser-item-head">
-                      <ServiceBadge
-                        kind="channel"
-                        id={entry.connector?.id || entry.channel?.connectorId}
-                        name={entry.connector?.name || entry.channel?.connectorId}
-                        size="sm"
-                      />
-                      {entry.installed ? (
-                        <span className="settings-channel-browser-badge">Installed</span>
-                      ) : entry.installedCount > 0 ? (
-                        <span className="settings-channel-browser-badge">
-                          {entry.installedCount} connected
-                        </span>
-                      ) : null}
-                    </div>
                     <div className="settings-channel-browser-item-copy">
-                      <strong>{entry.label || entry.connectorName}</strong>
+                      <div className="settings-channel-browser-item-title-row">
+                        <strong>{entry.label || entry.connectorName}</strong>
+                        {entry.installed ? (
+                          <span className="settings-channel-browser-badge">Installed</span>
+                        ) : entry.installedCount > 0 ? (
+                          <span className="settings-channel-browser-badge">
+                            {entry.installedCount} connected
+                          </span>
+                        ) : null}
+                      </div>
                       {entry.connectorName &&
                       normalizeSettingsSearchText(entry.connectorName) !==
                         normalizeSettingsSearchText(entry.label) ? (
                         <span className="settings-provider-subtitle">{entry.connectorName}</span>
-                      ) : null}
-                      {entry.channelTypeLabel || chips.length ? (
-                        <span className="settings-channel-browser-meta">
-                          {[entry.channelTypeLabel, ...chips].filter(Boolean).join(' · ')}
-                        </span>
                       ) : null}
                     </div>
                   </button>
@@ -916,11 +937,6 @@ export function SettingsChannelsSection(props) {
             <div className="settings-provider-card">
               <div className="settings-provider-head">
                 <div className="settings-provider-title">
-                  <ServiceBadge
-                    kind="channel"
-                    id={selectedConnector?.id}
-                    name={selectedConnector?.name}
-                  />
                   <div className="settings-provider-title-copy">
                     <strong>{selectedConnector?.name || selectedConnector?.id}</strong>
                     <span className="settings-provider-subtitle">
@@ -931,13 +947,6 @@ export function SettingsChannelsSection(props) {
                 <span className="settings-status settings-status-pending">
                   {selectedEntry.installedCount > 0 ? 'Add another' : 'Available'}
                 </span>
-              </div>
-              <div className="settings-provider-chips">
-                {buildCapabilityChips(selectedConnector?.providerFeatures || {}).map((chip) => (
-                  <span key={chip} className="settings-item-chip">
-                    {chip}
-                  </span>
-                ))}
               </div>
               {selectedConnector?.help?.length ? (
                 <div className="settings-help-panel">
@@ -964,11 +973,6 @@ export function SettingsChannelsSection(props) {
             <div className="settings-provider-card">
               <div className="settings-provider-head">
                 <div className="settings-provider-title">
-                  <ServiceBadge
-                    kind="channel"
-                    id={selectedConnector?.id || selectedChannel.connectorId}
-                    name={selectedConnector?.name || selectedChannel.connectorId}
-                  />
                   <div className="settings-provider-title-copy">
                     <strong>{selectedDraft.label || selectedChannel.label}</strong>
                     {selectedConnector ? (

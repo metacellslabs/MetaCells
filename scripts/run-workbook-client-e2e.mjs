@@ -505,6 +505,51 @@ function parseScript(text) {
       continue;
     }
 
+    match = /^interact_message\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'interact_message',
+        target: String(match[1] || 'active').toUpperCase(),
+        message: unquote(match[2]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^interact_confirm(?:\s+([A-Z]+[1-9][0-9]*|active))?$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'interact_confirm',
+        target: String(match[1] || 'active').toUpperCase(),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^interact_cancel(?:\s+([A-Z]+[1-9][0-9]*|active))?$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'interact_cancel',
+        target: String(match[1] || 'active').toUpperCase(),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^expect_request_eventually\s+([A-Z]+[1-9][0-9]*|active)\s+([A-Za-z0-9_.-]+)\s+(equals|contains|not_equals|matches)\s+(.+?)\s+within\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'expect_request_eventually',
+        target: String(match[1] || 'active').toUpperCase(),
+        field: String(match[2] || ''),
+        op: String(match[3] || '').toLowerCase(),
+        expected: unquote(match[4]),
+        withinMs: Number(match[5] || 0),
+        line: index + 1,
+      });
+      continue;
+    }
+
     throw new Error(`Unsupported DSL line ${index + 1}: ${originalLine}`);
   }
 
@@ -757,6 +802,65 @@ async function executeSingleScript(args) {
           entry.actual = settled.actual;
           entry.withinMs = step.withinMs;
           entry.elapsedMs = settled.elapsedMs;
+        } else if (step.type === 'interact_message') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const request = await waitForInteractRequest(
+            args.baseUrl,
+            String(args.sheetId || ''),
+            cellId,
+            20000,
+          );
+          await callRpc(args.baseUrl, 'actions.respond', [
+            {
+              requestId: String(request._id || ''),
+              actorId: 'local-user',
+              decision: 'message',
+              message: step.message,
+              channel: 'desktop',
+            },
+          ]);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+          entry.message = step.message;
+          entry.requestId = String(request._id || '');
+        } else if (step.type === 'interact_confirm' || step.type === 'interact_cancel') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const request = await waitForInteractRequest(
+            args.baseUrl,
+            String(args.sheetId || ''),
+            cellId,
+            20000,
+          );
+          await callRpc(args.baseUrl, 'actions.respond', [
+            {
+              requestId: String(request._id || ''),
+              actorId: 'local-user',
+              decision: step.type === 'interact_confirm' ? 'confirm' : 'cancel',
+              channel: 'desktop',
+            },
+          ]);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+          entry.requestId = String(request._id || '');
+        } else if (step.type === 'expect_request_eventually') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const settled = await waitForInteractRequestExpectation(
+            args.baseUrl,
+            String(args.sheetId || ''),
+            cellId,
+            step.field,
+            step.op,
+            step.expected,
+            step.withinMs,
+          );
+          entry.cellId = cellId;
+          entry.field = step.field;
+          entry.op = step.op;
+          entry.expected = step.expected;
+          entry.actual = settled.actual;
+          entry.withinMs = step.withinMs;
+          entry.elapsedMs = settled.elapsedMs;
+          entry.requestId = String((settled.request && settled.request._id) || '');
         } else {
           throw new Error(`Unsupported step type: ${step.type}`);
         }
@@ -1247,6 +1351,96 @@ function readFieldFromState(state, field) {
   if (key === 'outputHtml') return String(state.outputHtml || '');
   const cell = state && state.cell && typeof state.cell === 'object' ? state.cell : {};
   return String(cell[key] == null ? '' : cell[key]);
+}
+
+function readPathValue(source, field) {
+  const pathParts = String(field || '')
+    .split('.')
+    .map((part) => String(part || '').trim())
+    .filter(Boolean);
+  let current = source;
+  for (let index = 0; index < pathParts.length; index += 1) {
+    if (current == null) return '';
+    const part = pathParts[index];
+    if (Array.isArray(current) && /^[0-9]+$/.test(part)) {
+      current = current[Number(part)];
+      continue;
+    }
+    if (typeof current !== 'object') return '';
+    current = current[part];
+  }
+  if (current == null) return '';
+  if (typeof current === 'string') return current;
+  if (typeof current === 'number' || typeof current === 'boolean') return String(current);
+  return JSON.stringify(current);
+}
+
+async function listPendingInteractRequests(baseUrl, sheetDocumentId) {
+  const items = await callRpc(baseUrl, 'actions.listPending', [
+    {
+      actorId: 'local-user',
+      sheetDocumentId: String(sheetDocumentId || ''),
+      limit: 50,
+    },
+  ]);
+  return (Array.isArray(items) ? items : []).filter(
+    (item) => String(item && item.kind ? item.kind : '').toLowerCase() === 'interact',
+  );
+}
+
+async function waitForInteractRequest(baseUrl, sheetDocumentId, cellId, timeoutMs) {
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  const startedAt = Date.now();
+  let lastRequests = [];
+  while (Date.now() - startedAt < timeoutMs) {
+    const requests = await listPendingInteractRequests(baseUrl, sheetDocumentId);
+    lastRequests = requests;
+    const match = requests.find(
+      (item) => String(item && item.cellId ? item.cellId : '').trim().toUpperCase() === normalizedCellId,
+    );
+    if (match) return match;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(
+    `Timed out waiting for interact request on ${normalizedCellId}; lastRequests=${JSON.stringify(lastRequests)}`,
+  );
+}
+
+async function waitForInteractRequestExpectation(
+  baseUrl,
+  sheetDocumentId,
+  cellId,
+  field,
+  op,
+  expected,
+  timeoutMs,
+) {
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  const startedAt = Date.now();
+  let lastActual = '';
+  let lastRequest = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    const request = await waitForInteractRequest(
+      baseUrl,
+      sheetDocumentId,
+      normalizedCellId,
+      Math.min(timeoutMs, 5000),
+    );
+    lastRequest = request;
+    const actual = readPathValue(request, field);
+    lastActual = actual;
+    if (evaluateExpectation(actual, op, expected)) {
+      return {
+        request,
+        actual,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(
+    `Timed out waiting for request ${normalizedCellId}.${field}: ${op} ${JSON.stringify(expected)}; lastActual=${JSON.stringify(lastActual)}; lastRequest=${JSON.stringify(lastRequest)}`,
+  );
 }
 
 function evaluateExpectation(actual, op, expected) {

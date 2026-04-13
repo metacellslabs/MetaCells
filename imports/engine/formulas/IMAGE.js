@@ -34,6 +34,9 @@ export default defineFormula({
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
+        ...(options && options.interactionQueueMeta
+          ? { interaction: options.interactionQueueMeta }
+          : {}),
         formulaKind: 'image',
         sourceCellId: String(cellId || '').toUpperCase(),
         triggeredBy:

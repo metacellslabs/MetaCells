@@ -309,7 +309,7 @@ export async function describeImageWithAI(input, providerOverride) {
   const buffer = Buffer.isBuffer(source.buffer)
     ? source.buffer
     : Buffer.from(source.buffer || []);
-  const provider = await getAIProviderForCapability('text2text', providerOverride);
+  const provider = await getAIProviderForCapability('image2text', providerOverride);
   const model = String(provider?.model || '').trim();
   if (!provider || !model || !providerSupportsImageInput(provider, model)) {
     return {

@@ -8,6 +8,15 @@ export const parserMethods = {
     return source;
   },
 
+  buildConfirmDeferredActionRawArgument(argumentText) {
+    var source = String(argumentText == null ? '' : argumentText).trim();
+    var encoded = '';
+    for (var i = 0; i < source.length; i += 1) {
+      encoded += source.charCodeAt(i).toString(16).padStart(4, '0');
+    }
+    return '"__CONFIRM_DEFERRED__:' + encoded + '"';
+  },
+
   preprocessConfirmCalls(formula) {
     var source = String(formula == null ? '' : formula);
     if (!source) return source;
@@ -75,11 +84,96 @@ export const parserMethods = {
             i = endIndex + 1;
             continue;
           }
+          if (args.length === 3) {
+            out +=
+              'CONFIRM(' +
+              args[0] +
+              ', ' +
+              args[1] +
+              ', ' +
+              this.buildConfirmMediaRawArgument(args[1]) +
+              ', ' +
+              this.buildConfirmDeferredActionRawArgument(args[2]) +
+              ')';
+            i = endIndex + 1;
+            continue;
+          }
         }
       }
 
       out += ch;
       i += 1;
+    }
+
+    return out;
+  },
+
+  preprocessInteractCalls(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!source) return source;
+    var out = '';
+    var i = 0;
+    var quote = '';
+
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        out += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var slice = source.slice(i);
+      var match = /^(INTERACT)\s*\(/i.exec(slice);
+      if (!match) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var openParenIndex = i + match[0].lastIndexOf('(');
+      var depth = 0;
+      var innerQuote = '';
+      var endIndex = -1;
+      for (var j = openParenIndex; j < source.length; j += 1) {
+        var currentCh = source.charAt(j);
+        var currentPrev = j > 0 ? source.charAt(j - 1) : '';
+        if (innerQuote) {
+          if (currentCh === innerQuote && currentPrev !== '\\') innerQuote = '';
+          continue;
+        }
+        if (currentCh === '"' || currentCh === "'") {
+          innerQuote = currentCh;
+          continue;
+        }
+        if (currentCh === '(') {
+          depth += 1;
+          continue;
+        }
+        if (currentCh === ')') {
+          depth -= 1;
+          if (depth === 0) {
+            endIndex = j;
+            break;
+          }
+        }
+      }
+      if (endIndex === -1) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      out += match[1] + '()';
+      i = endIndex + 1;
     }
 
     return out;
@@ -127,7 +221,8 @@ export const parserMethods = {
 
   preprocessFormula(formula, sourceCellId) {
     var withConfirmCalls = this.preprocessConfirmCalls(formula);
-    var withNewFormulaCalls = this.preprocessNewFormulaCalls(withConfirmCalls);
+    var withInteractCalls = this.preprocessInteractCalls(withConfirmCalls);
+    var withNewFormulaCalls = this.preprocessNewFormulaCalls(withInteractCalls);
     var withInlineAsk = this.preprocessInlineAskCalls(withNewFormulaCalls);
     var withStrippedDollars = this.stripAbsoluteReferenceMarkers(withInlineAsk);
     var withUpdateTargets = this.preprocessUpdateTargets(

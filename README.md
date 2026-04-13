@@ -412,7 +412,14 @@ Representative formulas currently implemented include:
 - arithmetic/aggregation: `SUM`, `AVERAGE`, `COUNT`, `COUNTA`, `MIN`, `MAX`, `SUMIF`, `COUNTIF`
 - lookup/text/date: `VLOOKUP`, `XLOOKUP`, `MATCH`, `INDEX_FORMULA`, `LEFT`, `RIGHT`, `LOWER`, `UPPER`, `TRIM`, `LEN`, `DATEDIF`, `ROUND`
 - logic: `IF`, `IFERROR`, `AND`, `OR`
+- human-in-the-loop: `CONFIRM`, `INTERACT`
 - AI/file/search helpers: `FILE`, `PDF`, `DOCX`, `VECSEARCH`, `VECLOOKUPS`, `NEWFORMULA`
+
+`CONFIRM` supports both direct approval and deferred channel execution patterns such as:
+
+```text
+=CONFIRM("Publish this post?", @B2, INSTAGRAM_POST(@B2, C2))
+```
 
 ## AI Runtime
 

@@ -85,6 +85,140 @@ describe('metacells', function () {
     assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'B2');
   });
 
+  it('IMAGE formula includes interaction queue metadata for iterative preview refreshes', async function () {
+    const { default: IMAGE } = await import('../imports/engine/formulas/IMAGE.js');
+
+    const calls = [];
+    IMAGE.execute({
+      args: ['storm over the harbor'],
+      engine: {
+        aiService: {
+          generateImageAttachment(prompt, options) {
+            calls.push({ prompt, options });
+            return '__ATTACHMENT__:{"name":"a1.png","type":"image/png","pending":true}';
+          },
+        },
+      },
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      options: {
+        interactionQueueMeta: {
+          requestId: 'req-1',
+          sheetDocumentId: 'doc-1',
+        },
+      },
+      helpers: {
+        firstScalar(value) {
+          return value;
+        },
+      },
+    });
+
+    assert.strictEqual(calls.length, 1);
+    assert.deepStrictEqual(calls[0].options.queueMeta.interaction, {
+      requestId: 'req-1',
+      sheetDocumentId: 'doc-1',
+    });
+  });
+
+  it('INTERACT formula evaluates nested IMAGE preview and exposes interaction runtime metadata', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=INTERACT(IMAGE("storm over the harbor"))',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellState() {
+        return 'pending';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const aiService = {
+      generateImageAttachment(prompt) {
+        assert.strictEqual(prompt, 'storm over the harbor');
+        return '__ATTACHMENT__:{"name":"a1.png","type":"image/png","url":"https://example.test/a1.png","previewUrl":"https://example.test/a1-preview.png"}';
+      },
+      getMode() {
+        return 'auto';
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      aiService,
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      ['A1'],
+    );
+
+    const runtimeMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'A1', {}, { runtimeMeta });
+
+    assert.strictEqual(result, '');
+    assert.ok(runtimeMeta.actionFormulaInvocation);
+    assert.strictEqual(runtimeMeta.actionFormulaInvocation.pending, true);
+    assert.strictEqual(runtimeMeta.actionFormulaInvocation.kind, 'interact');
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.wrappedFormulaSource,
+      'IMAGE("storm over the harbor")',
+    );
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.preview.kind,
+      'image',
+    );
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.preview.attachment.previewUrl,
+      'https://example.test/a1-preview.png',
+    );
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.slots[0].effectiveValue,
+      'storm over the harbor',
+    );
+  });
+
+  it('interact action runtime returns final resolved values after confirmation', async function () {
+    const {
+      resolveActionFormulaInvocation,
+      applyActionFormulaRuntimeMeta,
+    } = await import('../imports/api/actions/formula-runtime.js');
+
+    const resolved = await resolveActionFormulaInvocation({
+      kind: 'interact',
+      ensureRequest: async () => ({
+        _id: 'req-1',
+        kind: 'interact',
+        status: 'confirmed',
+        statusText: '',
+        payload: {
+          interaction: {
+            preview: {
+              kind: 'image',
+            },
+          },
+        },
+        result: {
+          finalValue: '__ATTACHMENT__:{"name":"a1.png","type":"image/png"}',
+          finalRawValue: '__ATTACHMENT__:{"name":"a1.png","type":"image/png"}',
+          finalDisplayValue: 'a1.png',
+          finalPreviewKind: 'image',
+        },
+      }),
+    });
+
+    assert.strictEqual(
+      resolved.computedValue,
+      '__ATTACHMENT__:{"name":"a1.png","type":"image/png"}',
+    );
+    assert.strictEqual(resolved.displayValue, 'a1.png');
+
+    const runtimeMeta = {};
+    applyActionFormulaRuntimeMeta(resolved, runtimeMeta);
+    assert.strictEqual(runtimeMeta.actionFormulaInvocation, undefined);
+  });
+
   it('AUDIO formula delegates audio generation to aiService and returns attachment source', async function () {
     const { default: AUDIO } = await import('../imports/engine/formulas/AUDIO.js');
 
