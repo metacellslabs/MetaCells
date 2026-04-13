@@ -56,6 +56,48 @@ Estimated delivery: 10-14 weeks
   - cleaner connector model for APIs, email, messaging, databases, and file sources
   - connector-triggered workflows and data ingestion paths
   - export and action hooks back into external systems
+  - multi-instance channel support for multiple accounts of the same connector type
+    - Phase 1: channel instance foundation
+      - Done
+        - multiple channel records are already stored in `communicationChannels` rather than a single per-connector slot
+        - channel package activation can already create a new channel instance with its own `channelId`
+        - channel routing in workbook/help flows already leans on channel label rather than connector type alone
+      - In Progress
+      - stable channel instance model with separate `channelId`, `connectorId`, `label`, `packageId`, and account fingerprint
+      - unique label and dedupe policy for repeated account connections
+      - universal persisted connect lifecycle instead of connector-specific in-memory flows
+      - explicit separation of normal settings versus secret fields, with masking and non-export rules
+      - workbook and formula bindings resolved to channel instances rather than connector type
+      - Next
+        - formalize the channel instance schema and migration rules
+        - make `channelId` the canonical identity across settings, runtime, OAuth, polling, and bindings
+        - define secret-field handling and account fingerprint policy per connector type
+    - Phase 2: auth and runtime isolation
+      - Done
+        - connector handlers already support per-channel runtime state such as status, polling metadata, and last-event tracking
+        - Instagram already has a per-instance OAuth session and callback flow keyed to a specific channel
+      - In Progress
+      - shared OAuth framework with per-instance begin/callback/refresh/disconnect handling
+      - account discovery and scope tracking after connect
+      - per-instance auth, polling cursors, webhook state, retry state, and runtime caches
+      - cleanup rules for disconnect/remove, including token, webhook, subscription, and cursor teardown
+      - observability keyed by `channelId`, connector type, label, and account identity
+      - Next
+        - extract a common OAuth contract from Instagram and apply it to Gmail, Google Drive, and other OAuth-capable connectors
+        - move polling, webhook, and retry state to explicitly isolated per-instance runtime records
+        - add per-instance account discovery, scope persistence, and reconnect status
+    - Phase 3: import, rebinding, and reliability polish
+      - Done
+        - virtual formula import already has a first pass that detects required channels and can auto-activate built-in channel packages
+      - In Progress
+      - install-time rebinding when imported workbook or formula dependencies do not match local labels
+      - package and workbook import flow that can materialize channel dependencies instead of only downloading workbook files
+      - stronger UI support for adding another account, reconnecting one instance, and reviewing per-instance status
+      - test coverage for multiple same-type accounts, reconnect, rename, import rebinding, and partial auth failure
+      - Next
+        - extend workbook package manifests to declare channel dependencies explicitly
+        - make workbook import run the same dependency planner used by installable formulas
+        - finish per-instance UI flows for add another account, reconnect, remove, and rebinding review
 - reusable automation modules
   - workbooks that behave more like callable modules with defined inputs and outputs
   - packaging and sharing of reusable worksheet/workbook automations
@@ -98,3 +140,5 @@ The expected outcome is a platform where:
 - Q1 work is already substantially underway in the current codebase.
 - Q2-Q4 estimates depend on how much effort goes into product polish versus platform depth.
 - Ecosystem distribution and enterprise controls can move earlier if partner or customer demand requires it.
+- Multi-instance channels depend on a proper package/install contract for workbook, formula, and channel imports rather than workbook-only file download flows.
+- A stable OAuth story requires a shared connector framework; provider-specific flows such as Instagram should become implementations of that common contract.

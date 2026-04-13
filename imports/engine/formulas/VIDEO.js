@@ -1,5 +1,90 @@
 import { defineFormula } from './definition.js';
 
+function normalizeReferenceAttachment(attachment) {
+  if (!attachment || typeof attachment !== 'object') return null;
+  const type = String(attachment.type || '').trim().toLowerCase();
+  if (type.indexOf('image/') !== 0) {
+    throw new Error('VIDEO: second argument must be an image attachment');
+  }
+  const binaryArtifactId = String(attachment.binaryArtifactId || '').trim();
+  if (!binaryArtifactId) {
+    throw new Error('VIDEO: reference image must be a stored image attachment');
+  }
+  return {
+    binaryArtifactId,
+    name: String(attachment.name || '').trim(),
+    type: String(attachment.type || '').trim(),
+  };
+}
+
+function resolveReferenceImageArg(engine, sheetId, cellId, value, options) {
+  if (!engine) return null;
+  const raw = String(value == null ? '' : value).trim();
+  if (
+    raw &&
+    typeof engine.parseAttachmentSource === 'function'
+  ) {
+    const parsed = engine.parseAttachmentSource(raw);
+    if (parsed) {
+      return normalizeReferenceAttachment(parsed);
+    }
+  }
+  const sourceSheetId = String(sheetId || '').trim();
+  const sourceCellId = String(cellId || '').trim().toUpperCase();
+  if (
+    !sourceSheetId ||
+    !sourceCellId ||
+    !engine.storageService ||
+    typeof engine.storageService.getCellValue !== 'function' ||
+    typeof engine.splitFormulaArgumentList !== 'function' ||
+    typeof engine.resolveImageAttachmentMention !== 'function'
+  ) {
+    if (!raw) return null;
+    throw new Error('VIDEO: second argument must be an image attachment');
+  }
+  const formulaSource = String(
+    engine.storageService.getCellValue(sourceSheetId, sourceCellId) || '',
+  ).trim();
+  const match = /^=\s*VIDEO\s*\(([\s\S]*)\)\s*$/i.exec(formulaSource);
+  if (!match) {
+    if (!raw) return null;
+    throw new Error('VIDEO: second argument must be an image attachment');
+  }
+  const argList = engine.splitFormulaArgumentList(String(match[1] || ''));
+  const secondArg = String(argList[1] || '').trim();
+  if (!secondArg) return null;
+  const mentionMatch = /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$|^@([A-Za-z_][A-Za-z0-9_]*)$/i.exec(
+    secondArg,
+  );
+  if (!mentionMatch) {
+    throw new Error('VIDEO: second argument must be an @image reference');
+  }
+  const token = secondArg.slice(1);
+  const attachment = engine.resolveImageAttachmentMention(
+    sourceSheetId,
+    token,
+    options,
+  );
+  if (!attachment) {
+    throw new Error('VIDEO: second argument must reference an image attachment');
+  }
+  return normalizeReferenceAttachment(attachment);
+}
+
+function resolveDurationArg(value) {
+  if (value == null) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const duration = Number(raw);
+  if (!Number.isFinite(duration)) {
+    throw new Error('VIDEO: third argument must be a number of seconds');
+  }
+  if (duration <= 0) {
+    throw new Error('VIDEO: third argument must be greater than 0');
+  }
+  return Math.round(duration);
+}
+
 function buildPendingAttachment(name, statusText) {
   return (
     '__ATTACHMENT__:' +
@@ -16,26 +101,48 @@ function buildPendingAttachment(name, statusText) {
 
 export default defineFormula({
   name: 'VIDEO',
-  signature: 'VIDEO(prompt)',
+  signature: 'VIDEO(prompt, [firstImage], [durationSeconds])',
   summary:
-    'Generates a video attachment from text when the active AI provider supports video generation.',
-  examples: ['`=VIDEO(@description)`', '`=VIDEO("cinematic product reveal with soft studio light")`'],
-  execute: ({ args, engine, cellId, helpers, options }) => {
+    'Generates a video attachment from text, optionally using an image attachment as the first frame and a custom duration in seconds.',
+  examples: [
+    '`=VIDEO(@prompt)`',
+    '`=VIDEO(@prompt, @A1)`',
+    '`=VIDEO(@prompt, @A1, 6)`',
+    '`=VIDEO("cinematic product reveal with soft studio light", , 8)`',
+  ],
+  execute: ({ args, engine, sheetId, cellId, helpers, options }) => {
     const prompt = String(
       helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
     ).trim();
+    const referenceImage = resolveReferenceImageArg(
+      engine,
+      sheetId,
+      cellId,
+      helpers.firstScalar(args[1]),
+      options,
+    );
+    const durationSeconds = resolveDurationArg(helpers.firstScalar(args[2]));
     if (!prompt) return '';
     if (!engine || !engine.aiService || typeof engine.aiService.generateVideoAttachment !== 'function') {
       throw new Error('VIDEO: AI video generation is unavailable');
     }
     return engine.aiService.generateVideoAttachment(prompt, {
+      forceRefresh: !!(options && options.forceRefreshAI),
       queueMeta: {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
         formulaKind: 'video',
         sourceCellId: String(cellId || '').toUpperCase(),
+        triggeredBy:
+          options && options.manualTriggerAI
+            ? 'user'
+            : options && options.forceRefreshAI
+              ? 'refresh'
+              : 'auto',
       },
+      referenceImage,
+      durationSeconds,
       fileName: `${String(cellId || 'video').toLowerCase()}.mp4`,
       pendingAttachmentSource: buildPendingAttachment(
         `${String(cellId || 'video').toLowerCase()}.mp4`,

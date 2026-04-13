@@ -349,6 +349,18 @@ export function applyComputedCellRender(app, input, options) {
       locked: !!model.isLocked,
       hasSchedule: !!model.cellSchedule,
       scheduleTitle: model.scheduleTitle,
+      confirmationRequestLink:
+        String(model.displayValue || '').trim() === 'Waiting for confirmation'
+          ? {
+              sheetId: normalizedSheetId,
+              cellId: normalizedCellId,
+              label: 'Request',
+            }
+          : null,
+      onConfirmationRequestOpen:
+        typeof app.openConfirmationRequestForCell === 'function'
+          ? app.openConfirmationRequestForCell
+          : null,
     },
   );
   if (cell) {

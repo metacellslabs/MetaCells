@@ -1,4 +1,3 @@
-import { Telegraf } from 'telegraf';
 import { randomUUID } from 'node:crypto';
 import {
   buildArtifactPath,
@@ -14,6 +13,8 @@ const TELEGRAM_CAPTION_MAX_CHARS = 1024;
 const TELEGRAM_API_TIMEOUT_MS = 30000;
 const TELEGRAM_FILE_TIMEOUT_MS = 60000;
 const telegramPollingModeByToken = new Set();
+const TELEGRAM_CHANNEL_PACKAGE_ERROR =
+  'Telegram channel package is not installed in this build. Install the Telegram channel from Hub to use it.';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -53,6 +54,18 @@ function validateTelegramSettings(settings) {
   }
 
   return { token, chatId };
+}
+
+async function loadTelegraf() {
+  try {
+    const module = await import('telegraf');
+    if (typeof module.Telegraf !== 'function') {
+      throw new Error('Telegraf export is missing');
+    }
+    return module.Telegraf;
+  } catch (error) {
+    throw new Error(TELEGRAM_CHANNEL_PACKAGE_ERROR, { cause: error });
+  }
 }
 
 async function callTelegramApi(token, method, body) {
@@ -630,6 +643,7 @@ export async function subscribeTelegramUpdates({
   onState,
 }) {
   const { token, chatId } = validateTelegramSettings(settings);
+  const Telegraf = await loadTelegraf();
   logTelegram('subscribe.starting', {
     chatId,
     channelId: String((channel && channel.id) || '').trim(),

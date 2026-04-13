@@ -1,5 +1,90 @@
 // Description: parser methods extracted from FormulaEngine for smaller logical modules.
 export const parserMethods = {
+  buildConfirmMediaRawArgument(argumentText) {
+    var source = String(argumentText == null ? '' : argumentText).trim();
+    if (!source) return '""';
+    if (source.indexOf('_@') === 0) return source;
+    if (source.charAt(0) === '@') return '_' + source;
+    return source;
+  },
+
+  preprocessConfirmCalls(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!source) return source;
+    var out = '';
+    var i = 0;
+    var quote = '';
+
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        out += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var upperRest = source.substring(i).toUpperCase();
+      if (
+        upperRest.indexOf('CONFIRM(') === 0 &&
+        (i === 0 || !/[A-Za-z0-9_]/.test(source.charAt(i - 1)))
+      ) {
+        var openIndex = i + 'CONFIRM'.length;
+        var depth = 0;
+        var innerQuote = '';
+        var endIndex = openIndex;
+        for (; endIndex < source.length; endIndex += 1) {
+          var innerCh = source.charAt(endIndex);
+          var innerPrev = endIndex > openIndex ? source.charAt(endIndex - 1) : '';
+          if (innerQuote) {
+            if (innerCh === innerQuote && innerPrev !== '\\') innerQuote = '';
+            continue;
+          }
+          if (innerCh === '"' || innerCh === "'") {
+            innerQuote = innerCh;
+            continue;
+          }
+          if (innerCh === '(') {
+            depth += 1;
+            continue;
+          }
+          if (innerCh === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        if (endIndex < source.length && source.charAt(openIndex) === '(') {
+          var body = source.substring(openIndex + 1, endIndex);
+          var args = this.splitFormulaArgumentList(body);
+          if (args.length === 2) {
+            out +=
+              'CONFIRM(' +
+              args[0] +
+              ', ' +
+              args[1] +
+              ', ' +
+              this.buildConfirmMediaRawArgument(args[1]) +
+              ')';
+            i = endIndex + 1;
+            continue;
+          }
+        }
+      }
+
+      out += ch;
+      i += 1;
+    }
+
+    return out;
+  },
+
   stripOptionalFormulaQuestionMarker(text) {
     var source = String(text == null ? '' : text);
     if (source.charAt(0) !== '?') return source;
@@ -41,7 +126,8 @@ export const parserMethods = {
   },
 
   preprocessFormula(formula, sourceCellId) {
-    var withNewFormulaCalls = this.preprocessNewFormulaCalls(formula);
+    var withConfirmCalls = this.preprocessConfirmCalls(formula);
+    var withNewFormulaCalls = this.preprocessNewFormulaCalls(withConfirmCalls);
     var withInlineAsk = this.preprocessInlineAskCalls(withNewFormulaCalls);
     var withStrippedDollars = this.stripAbsoluteReferenceMarkers(withInlineAsk);
     var withUpdateTargets = this.preprocessUpdateTargets(

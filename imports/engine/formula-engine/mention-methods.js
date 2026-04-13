@@ -357,6 +357,31 @@ export const mentionMethods = {
       );
     }
 
+    var computedAttachment = null;
+    if (
+      this.storageService &&
+      typeof this.storageService.getCellComputedValue === 'function'
+    ) {
+      var computedRaw = this.storageService.getCellComputedValue(
+        sheetId,
+        targetCellId,
+      );
+      computedAttachment =
+        typeof this.parseAttachmentSource === 'function'
+          ? this.parseAttachmentSource(computedRaw)
+          : null;
+    }
+    if (computedAttachment) {
+      if (typeof this.recordDependencyAttachment === 'function') {
+        this.recordDependencyAttachment(options, sheetId, targetCellId);
+      }
+      return this.resolveAttachmentContentOrThrow(
+        computedAttachment,
+        sheetId,
+        targetCellId,
+      );
+    }
+
     var targetMeta =
       this.storageService &&
       typeof this.storageService.getCellMeta === 'function'
@@ -403,7 +428,27 @@ export const mentionMethods = {
       }
     }
 
-    return this.evaluateCell(sheetId, targetCellId, stack, resolutionOptions);
+    var evaluated = this.evaluateCell(
+      sheetId,
+      targetCellId,
+      stack,
+      resolutionOptions,
+    );
+    var evaluatedAttachment =
+      typeof this.parseAttachmentSource === 'function'
+        ? this.parseAttachmentSource(evaluated)
+        : null;
+    if (evaluatedAttachment) {
+      if (typeof this.recordDependencyAttachment === 'function') {
+        this.recordDependencyAttachment(options, sheetId, targetCellId);
+      }
+      return this.resolveAttachmentContentOrThrow(
+        evaluatedAttachment,
+        sheetId,
+        targetCellId,
+      );
+    }
+    return evaluated;
   },
 
   getMentionRawValue(sheetId, cellId) {
@@ -417,6 +462,19 @@ export const mentionMethods = {
       return typeof override.value === 'string'
         ? override.value
         : String(override.value == null ? '' : override.value);
+    }
+    if (
+      this.storageService &&
+      typeof this.storageService.getCellComputedValue === 'function' &&
+      typeof this.parseAttachmentSource === 'function'
+    ) {
+      var computedRaw = this.storageService.getCellComputedValue(
+        sheetId,
+        targetCellId,
+      );
+      if (this.parseAttachmentSource(computedRaw)) {
+        return String(computedRaw || '');
+      }
     }
     return String(this.getCellSourceValue(sheetId, targetCellId, options) || '');
   },

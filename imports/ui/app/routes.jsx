@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Navigate, Route } from './router.jsx';
+import { Route } from './router.jsx';
 
 const HomePage = lazy(() =>
   import('./pages/HomePage.jsx').then((module) => ({
@@ -14,6 +14,11 @@ const MarketplacePage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage.jsx').then((module) => ({
     default: module.SettingsPage,
+  })),
+);
+const ActionRequestsPage = lazy(() =>
+  import('./pages/ActionRequestsPage.jsx').then((module) => ({
+    default: module.ActionRequestsPage,
   })),
 );
 const SheetPage = lazy(() =>
@@ -76,12 +81,15 @@ export function buildAppRoutes(onOpenHelp) {
       />
       <Route path="/sheet/:sheetId" element={<SheetPage onOpenHelp={onOpenHelp} />} />
       <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/actions" element={<ActionRequestsPage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
       <Route path="/__logo-icon" element={<LogoIconPreviewPage />} />
       <Route path="/test" element={<TestPage />} />
-      <Route path="/" element={<HomePage />} />
-      <Route path="/home" element={<Navigate to="/" replace={true} />} />
+      <Route path="/run" element={<HomePage mode="run" />} />
+      <Route path="/sandbox" element={<HomePage mode="sandbox" />} />
+      <Route path="/" element={<HomePage mode="run" />} />
+      <Route path="/home" element={<HomePage mode="run" />} />
       <Route path="*" element={<NotFoundPage />} />
     </>
   );

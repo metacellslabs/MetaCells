@@ -21,6 +21,7 @@ import {
   getJobSettingsSync,
   getLMStudioBaseUrl,
 } from '../settings/index.js';
+import { fetchProviderModelCatalog } from '../settings/provider-model-catalog.js';
 import {
   Jobs,
   JOB_STATUS,
@@ -47,6 +48,8 @@ import {
   buildArtifactPath,
   createBinaryArtifact,
   createTextArtifact,
+  getArtifactBinary,
+  parseAttachmentSourceValue,
 } from '../artifacts/index.js';
 
 const URL_MARKDOWN_MAX_CHARS = 50000;
@@ -60,6 +63,18 @@ const queueMetaMatch = Match.Maybe(
     (value) =>
       value == null ||
       (!!value && typeof value === 'object' && !Array.isArray(value)),
+  ),
+);
+const mediaReferenceImageMatch = Match.Maybe(
+  Match.Where(
+    (value) =>
+      value == null ||
+      (!!value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        typeof value.binaryArtifactId === 'string' &&
+        typeof value.name === 'string' &&
+        typeof value.type === 'string'),
   ),
 );
 const editLockOwnerMatch = Match.Maybe(String);
@@ -288,6 +303,133 @@ function providerSupportsImageInput(provider, model) {
   return false;
 }
 
+export async function describeImageWithAI(input, providerOverride) {
+  const source = input && typeof input === 'object' ? input : {};
+  const mimeType = String(source.mimeType || '').trim() || 'image/png';
+  const buffer = Buffer.isBuffer(source.buffer)
+    ? source.buffer
+    : Buffer.from(source.buffer || []);
+  const provider = await getAIProviderForCapability('text2text', providerOverride);
+  const model = String(provider?.model || '').trim();
+  if (!provider || !model || !providerSupportsImageInput(provider, model)) {
+    return {
+      ok: false,
+      reason: 'select_visual_model',
+      message: 'Choose a visual model to describe this image.',
+    };
+  }
+
+  const requestBaseUrl =
+    provider.type === 'lm_studio'
+      ? provider.baseUrl
+      : String(provider.baseUrl || '');
+  let requestUrl =
+    provider.type === 'gemini'
+      ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
+      : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+  }
+
+  const requestHeaders = { 'Content-Type': 'application/json' };
+  if (
+    (
+      provider.type === 'deepseek' ||
+      provider.type === 'openai' ||
+      provider.type === 'bedrock' ||
+      provider.type === 'vertex' ||
+      provider.type === 'corporate'
+    ) &&
+    provider.apiKey
+  ) {
+    requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+  }
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestHeaders['X-goog-api-key'] = provider.apiKey;
+  }
+
+  const prompt =
+    'Describe this image in concise plain text for spreadsheet context. Mention the main scene, objects, and any clearly readable text.';
+  const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
+  const requestBody = JSON.stringify(
+    provider.type === 'gemini'
+      ? buildGeminiRequestPayload([
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } },
+            ],
+          },
+        ])
+      : {
+          model,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+        },
+  );
+
+  const response = await fetchAIProviderJson(requestUrl, {
+    method: 'POST',
+    headers: requestHeaders,
+    body: requestBody,
+    timeoutMs: Math.max(
+      AI_PROVIDER_FETCH_TIMEOUT_MS,
+      Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+    ),
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    let details = body;
+    try {
+      const parsed = JSON.parse(body);
+      details =
+        parsed &&
+        parsed.error &&
+        (parsed.error.message || parsed.error.code || parsed.error.type)
+          ? String(parsed.error.message || parsed.error.code || parsed.error.type)
+          : body;
+    } catch (_error) {}
+    throw new Error(String(details || `HTTP ${response.status}`).trim());
+  }
+
+  const data = await response.json();
+  const content =
+    provider.type === 'gemini'
+      ? String(extractGeminiResponseText(data) || '').trim()
+      : String(
+          (() => {
+            const message =
+              data && data.choices && data.choices[0] && data.choices[0].message;
+            let responseContent = message && message.content;
+            if (Array.isArray(responseContent)) {
+              responseContent = responseContent
+                .map((part) =>
+                  typeof part === 'string' ? part : (part && part.text) || '',
+                )
+                .join('');
+            }
+            return responseContent || '';
+          })(),
+        ).trim();
+  if (!content) {
+    throw new Error('Visual model returned no description for the image.');
+  }
+  return {
+    ok: true,
+    providerId: String(provider.id || '').trim(),
+    modelId: model,
+    content,
+  };
+}
+
 function getProviderImageGenerationConfig(provider) {
   const capabilities =
     provider && provider.capabilities && typeof provider.capabilities === 'object'
@@ -389,9 +531,20 @@ function sanitizeGeneratedImageFileName(fileName, extension) {
   return withBase.replace(/\.[^./\\]+$/, '') + '.' + safeExtension;
 }
 
-async function fetchRemoteAssetAsBase64(url) {
-  const response = await fetchAIProviderJson(String(url || '').trim(), {
+async function fetchRemoteAssetAsBase64(url, options = {}) {
+  const sourceUrl = String(url || '').trim();
+  const apiKey = String(options && options.apiKey ? options.apiKey : '').trim();
+  const headers =
+    options && options.headers && typeof options.headers === 'object'
+      ? { ...options.headers }
+      : {};
+  const requestUrl = apiKey ? appendApiKeyQuery(sourceUrl, apiKey) : sourceUrl;
+  if (apiKey && !headers['X-goog-api-key']) {
+    headers['X-goog-api-key'] = apiKey;
+  }
+  const response = await fetchAIProviderJson(requestUrl, {
     method: 'GET',
+    headers,
     timeoutMs: Math.max(
       AI_PROVIDER_FETCH_TIMEOUT_MS,
       Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
@@ -514,6 +667,27 @@ function extractGeminiResponseText(data) {
     .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
     .filter(Boolean)
     .join('');
+}
+
+function extractGeminiInlineDataParts(data) {
+  const candidates =
+    data && Array.isArray(data.candidates) ? data.candidates : [];
+  const first = candidates[0] && typeof candidates[0] === 'object' ? candidates[0] : null;
+  const content =
+    first && first.content && typeof first.content === 'object' ? first.content : null;
+  const parts = content && Array.isArray(content.parts) ? content.parts : [];
+  return parts
+    .map((part) => {
+      if (!part || typeof part !== 'object') return null;
+      if (part.inlineData && typeof part.inlineData === 'object') {
+        return part.inlineData;
+      }
+      if (part.inline_data && typeof part.inline_data === 'object') {
+        return part.inline_data;
+      }
+      return null;
+    })
+    .filter(Boolean);
 }
 
 function stripUnsupportedImageParts(messages) {
@@ -710,7 +884,10 @@ function normalizeAIOutputFormat(value) {
 }
 
 function normalizeAIOutputText(value) {
-  return String(value == null ? '' : value)
+  const raw = String(value == null ? '' : value);
+  const attachment = parseAttachmentSourceValue(raw);
+  if (attachment) return buildAttachmentSourceValue(attachment);
+  return raw
     .replace(/^```[\w-]*\s*/i, '')
     .replace(/\s*```$/i, '')
     .replace(/\*\*(.*?)\*\*/g, '$1')
@@ -743,6 +920,9 @@ function normalizeDateOutput(text) {
 
 function coerceAIOutputForFormat(content, outputFormat) {
   const format = normalizeAIOutputFormat(outputFormat);
+  const rawContent = String(content == null ? '' : content);
+  const attachment = parseAttachmentSourceValue(rawContent);
+  if (attachment) return buildAttachmentSourceValue(attachment);
   const normalizedContent = normalizeAIOutputText(content);
   if (!normalizedContent) return normalizedContent;
   if (!format || format === 'text') return normalizedContent;
@@ -1361,6 +1541,21 @@ async function shouldSkipQueuedResolvedTask(queueMeta) {
   if (!queueMeta || queueMeta.forceRefresh === true) return false;
   const currentValue = String(await getResolvedSourceCellValue(queueMeta) || '').trim();
   if (!currentValue) return false;
+  const attachment = parseAttachmentSourceValue(currentValue);
+  if (attachment) {
+    if (attachment.pending === true || attachment.converting === true) {
+      return false;
+    }
+    const hasResolvedAttachmentPayload = !!(
+      String(attachment.binaryArtifactId || '').trim() ||
+      String(attachment.downloadUrl || '').trim() ||
+      String(attachment.previewUrl || '').trim() ||
+      String(attachment.contentArtifactId || '').trim()
+    );
+    if (!hasResolvedAttachmentPayload) {
+      return false;
+    }
+  }
   if (
     currentValue === '...' ||
     currentValue === '(manual: click Update)'
@@ -2284,7 +2479,8 @@ async function runAIImageJob(job) {
   }
   if (
     imageConfig.apiStyle !== 'openai-images' &&
-    imageConfig.apiStyle !== 'local-image-generator'
+    imageConfig.apiStyle !== 'local-image-generator' &&
+    imageConfig.apiStyle !== 'gemini-images'
   ) {
     throw new Error(
       `Unsupported image generation API style: ${String(imageConfig.apiStyle || 'unknown')}`,
@@ -2320,6 +2516,69 @@ async function runAIImageJob(job) {
     }
     const arrayBuffer = await response.arrayBuffer();
     base64Data = Buffer.from(arrayBuffer).toString('base64');
+  } else if (imageConfig.apiStyle === 'gemini-images') {
+    if (!model) {
+      throw new Error('Active AI provider image generation model is not configured');
+    }
+    let requestUrl = `${requestBaseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+    if (provider.apiKey) {
+      requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+    }
+    const requestHeaders = {
+      'Content-Type': 'application/json',
+    };
+    if (provider.apiKey) {
+      requestHeaders['X-goog-api-key'] = provider.apiKey;
+    }
+    const requestBody = JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: prompt }],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+      },
+    });
+
+    const response = await fetchAIProviderJson(requestUrl, {
+      method: 'POST',
+      headers: requestHeaders,
+      body: requestBody,
+      timeoutMs: Math.max(
+        AI_PROVIDER_FETCH_TIMEOUT_MS,
+        Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+      ),
+    });
+
+    if (!response.ok) {
+      const body = await response.text();
+      let details = body;
+      try {
+        const parsed = JSON.parse(body);
+        details =
+          parsed &&
+          parsed.error &&
+          (parsed.error.message || parsed.error.code || parsed.error.type)
+            ? String(
+                parsed.error.message || parsed.error.code || parsed.error.type,
+              )
+            : body;
+      } catch (_error) {}
+      throw new Error(String(details || `HTTP ${response.status}`).trim());
+    }
+
+    const data = await response.json();
+    const inlineData = extractGeminiInlineDataParts(data).find((item) =>
+      String(item.mimeType || item.mime_type || '')
+        .trim()
+        .toLowerCase()
+        .startsWith('image/'),
+    );
+    base64Data = String(
+      (inlineData && (inlineData.data || inlineData.bytesBase64Encoded)) || '',
+    ).trim();
   } else {
     if (!model) {
       throw new Error('Active AI provider image generation model is not configured');
@@ -2449,6 +2708,11 @@ async function runAIVideoJob(job) {
   const prompt = String(task.payload.prompt || '').trim();
   const cacheKey = String(task.payload.cacheKey || '').trim();
   const requestedFileName = String(task.payload.fileName || '').trim();
+  const referenceImage =
+    task.payload && task.payload.referenceImage && typeof task.payload.referenceImage === 'object'
+      ? task.payload.referenceImage
+      : null;
+  const durationSeconds = Number(task.payload && task.payload.durationSeconds);
 
   if (!prompt) {
     throw new Error('Video prompt is required');
@@ -2481,6 +2745,24 @@ async function runAIVideoJob(job) {
     throw new Error('Active AI provider video generation model is not configured');
   }
 
+  let referenceFrameImage = null;
+  if (referenceImage && String(referenceImage.binaryArtifactId || '').trim()) {
+    const binary = await getArtifactBinary(
+      String(referenceImage.binaryArtifactId || '').trim(),
+    );
+    if (!binary || !binary.buffer) {
+      throw new Error('Reference image binary could not be loaded');
+    }
+    const mimeType = String(binary.mimeType || referenceImage.type || '').trim().toLowerCase();
+    if (mimeType !== 'image/png' && mimeType !== 'image/jpeg' && mimeType !== 'image/jpg') {
+      throw new Error('Reference image must be PNG or JPEG');
+    }
+    referenceFrameImage = {
+      mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+      bytesBase64Encoded: Buffer.from(binary.buffer).toString('base64'),
+    };
+  }
+
   const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
   let requestUrl = `${requestBaseUrl}/models/${encodeURIComponent(model)}:predictLongRunning`;
   if (provider.apiKey) {
@@ -2494,14 +2776,17 @@ async function runAIVideoJob(job) {
     requestHeaders['X-goog-api-key'] = provider.apiKey;
   }
 
+  const requestInstance = { prompt };
+  if (referenceFrameImage) {
+    requestInstance.image = referenceFrameImage;
+  }
   const requestBody = JSON.stringify({
-    instances: [
-      {
-        prompt,
-      },
-    ],
+    instances: [requestInstance],
     parameters: {
       aspectRatio: String(videoConfig.aspectRatio || '16:9'),
+      ...(Number.isFinite(durationSeconds) && durationSeconds > 0
+        ? { durationSeconds: Math.round(durationSeconds) }
+        : {}),
     },
   });
 
@@ -2581,7 +2866,10 @@ async function runAIVideoJob(job) {
     throw new Error('Video provider returned no downloadable video URI');
   }
 
-  const base64Data = await fetchRemoteAssetAsBase64(videoUri);
+  const base64Data = await fetchRemoteAssetAsBase64(videoUri, {
+    apiKey: provider.apiKey,
+    headers: requestHeaders,
+  });
   const mimeType = String(videoConfig.mimeType || 'video/mp4').trim();
   const fileName = sanitizeGeneratedImageFileName(
     requestedFileName || 'video',
@@ -2848,6 +3136,8 @@ registerJobHandler('ai.generate_video', {
     cacheKey: String,
     fileName: String,
     queueMeta: Match.Maybe(Object),
+    referenceImage: mediaReferenceImageMatch,
+    durationSeconds: Match.Maybe(Number),
   },
   payloadSchemaDescription:
     'Object with prompt, cacheKey, fileName, and optional queueMeta',
@@ -3051,6 +3341,8 @@ async function enqueueAIMediaRequestJob(
   cacheKey,
   fileName,
   queueMeta,
+  referenceImage = null,
+  durationSeconds = null,
   options = {},
 ) {
   const normalizedMeta = normalizeQueueMeta(queueMeta || null);
@@ -3062,6 +3354,20 @@ async function enqueueAIMediaRequestJob(
     cacheKey: String(cacheKey || '').trim(),
     fileName: String(fileName || '').trim(),
     queueMeta: normalizedMeta,
+    referenceImage:
+      referenceImage &&
+      typeof referenceImage === 'object' &&
+      String(referenceImage.binaryArtifactId || '').trim()
+        ? {
+            binaryArtifactId: String(referenceImage.binaryArtifactId || '').trim(),
+            name: String(referenceImage.name || '').trim(),
+            type: String(referenceImage.type || '').trim(),
+          }
+        : null,
+    durationSeconds:
+      Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0
+        ? Math.round(Number(durationSeconds))
+        : null,
   };
   const dedupeKey = createTaskKey(taskType, payload, normalizedMeta);
 
@@ -3134,6 +3440,8 @@ export async function enqueueAIImageRequestAccepted(
     cacheKey,
     fileName,
     queueMeta,
+    null,
+    null,
     { stalePolicy: 'cell-latest' },
   );
   return buildAcceptedEnqueueResponse(job);
@@ -3146,6 +3454,19 @@ export async function enqueueAIImageRequest(
   queueMeta,
   options = {},
 ) {
+  if (getJobsBackendKind() === 'sqlite') {
+    return runAIImageJob({
+      _id: `inline-image:${Date.now()}`,
+      createdAt: new Date(),
+      dedupeKey: cacheKey || '',
+      payload: {
+        prompt,
+        cacheKey,
+        fileName,
+        queueMeta,
+      },
+    });
+  }
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
     'image',
@@ -3153,6 +3474,8 @@ export async function enqueueAIImageRequest(
     cacheKey,
     fileName,
     queueMeta,
+    null,
+    null,
   );
   const waitOptions = {
     timeoutMs:
@@ -3166,6 +3489,8 @@ export async function enqueueAIVideoRequestAccepted(
   cacheKey,
   fileName,
   queueMeta,
+  referenceImage = null,
+  durationSeconds = null,
 ) {
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_video',
@@ -3174,6 +3499,8 @@ export async function enqueueAIVideoRequestAccepted(
     cacheKey,
     fileName,
     queueMeta,
+    referenceImage,
+    durationSeconds,
     { stalePolicy: 'cell-latest' },
   );
   return buildAcceptedEnqueueResponse(job);
@@ -3184,6 +3511,8 @@ export async function enqueueAIVideoRequest(
   cacheKey,
   fileName,
   queueMeta,
+  referenceImage = null,
+  durationSeconds = null,
   options = {},
 ) {
   const job = await enqueueAIMediaRequestJob(
@@ -3193,6 +3522,8 @@ export async function enqueueAIVideoRequest(
     cacheKey,
     fileName,
     queueMeta,
+    referenceImage,
+    durationSeconds,
   );
   const waitOptions = {
     timeoutMs:
@@ -3380,6 +3711,8 @@ registerMethods({
       cacheKey: String,
       fileName: String,
       queueMeta: queueMetaMatch,
+      referenceImage: mediaReferenceImageMatch,
+      durationSeconds: Match.Maybe(Number),
     });
 
     return enqueueAIVideoRequest(
@@ -3387,6 +3720,10 @@ registerMethods({
       String(options && options.cacheKey ? options.cacheKey : ''),
       String(options && options.fileName ? options.fileName : ''),
       options && options.queueMeta ? options.queueMeta : null,
+      options && options.referenceImage ? options.referenceImage : null,
+      options && typeof options.durationSeconds !== 'undefined'
+        ? options.durationSeconds
+        : null,
       { timeoutMs: 600_000 },
     );
   },
@@ -3397,6 +3734,8 @@ registerMethods({
       cacheKey: String,
       fileName: String,
       queueMeta: queueMetaMatch,
+      referenceImage: mediaReferenceImageMatch,
+      durationSeconds: Match.Maybe(Number),
     });
 
     return enqueueAIVideoRequestAccepted(
@@ -3404,6 +3743,10 @@ registerMethods({
       String(options && options.cacheKey ? options.cacheKey : ''),
       String(options && options.fileName ? options.fileName : ''),
       options && options.queueMeta ? options.queueMeta : null,
+      options && options.referenceImage ? options.referenceImage : null,
+      options && typeof options.durationSeconds !== 'undefined'
+        ? options.durationSeconds
+        : null,
     );
   },
 
@@ -3465,112 +3808,18 @@ registerMethods({
     check(baseUrl, String);
     check(apiKey, Match.Maybe(String));
 
-    let effectiveUrl = String(baseUrl || '').trim().replace(/\/+$/, '');
-    if (!effectiveUrl) {
-      throw new AppError('invalid-url', 'Base URL is required');
-    }
-
-    const alias = String(
-      process.env.METACELLS_CONTAINER_HOST_ALIAS || '',
-    ).trim();
-    if (alias) {
-      try {
-        const parsed = new URL(effectiveUrl);
-        const host = String(parsed.hostname || '').trim().toLowerCase();
-        if (
-          host === 'localhost' ||
-          host === '127.0.0.1' ||
-          host === '[::1]'
-        ) {
-          parsed.hostname = alias;
-          effectiveUrl = parsed.toString().replace(/\/$/, '');
-        }
-      } catch (e) {}
-    }
-
     const normalizedType = String(providerType || '').trim().toLowerCase();
-    const headers = { 'Content-Type': 'application/json' };
-    if (
-      (
-        normalizedType === 'openai' ||
-        normalizedType === 'deepseek' ||
-        normalizedType === 'bedrock' ||
-        normalizedType === 'vertex' ||
-        normalizedType === 'corporate'
-      ) &&
-      apiKey
-    ) {
-      headers.Authorization = `Bearer ${apiKey}`;
-    }
-    if (normalizedType === 'gemini' && apiKey) {
-      headers['X-goog-api-key'] = apiKey;
-    }
 
     log('method.ai.fetchProviderModels.start', {
       provider: normalizedType,
-      url: effectiveUrl,
+      url: String(baseUrl || '').trim(),
     });
-
-    if (normalizedType === 'image_generator') {
-      return [
-        {
-          id: 'comfyui-local',
-          name: 'ComfyUI Local',
-          owned_by: 'local',
-        },
-      ];
-    }
-
-    const modelsUrl =
-      normalizedType === 'gemini' && apiKey
-        ? appendApiKeyQuery(`${effectiveUrl}/models`, apiKey)
-        : `${effectiveUrl}/models`;
-    const response = await fetch(modelsUrl, {
-      method: 'GET',
-      headers,
-    });
-
-    if (!response.ok) {
-      const body = await response.text();
-      log('method.ai.fetchProviderModels.error', {
-        provider: normalizedType,
-        status: response.status,
-        body: body.slice(0, 500),
-      });
-      throw new AppError(
-        'fetch-models-error',
-        `HTTP ${response.status}: ${body.slice(0, 200)}`,
-      );
-    }
-
-    const data = await response.json();
-    const rawModels =
-      normalizedType === 'gemini'
-        ? data && Array.isArray(data.models)
-          ? data.models
-          : []
-        : data && Array.isArray(data.data)
-          ? data.data
-          : [];
-    const models = rawModels
-      .map((m) => {
-        if (normalizedType === 'gemini') {
-          const rawName = String((m && m.name) || '').trim();
-          const modelId = rawName.replace(/^models\//, '');
-          return {
-            id: modelId,
-            name: String((m && m.displayName) || modelId || rawName),
-            owned_by: 'google',
-          };
-        }
-        return {
-          id: String((m && m.id) || ''),
-          name: String((m && (m.name || m.id)) || ''),
-          owned_by: String((m && m.owned_by) || ''),
-        };
-      })
-      .filter((m) => m.id)
-      .sort((a, b) => a.id.localeCompare(b.id));
+    const catalog = await fetchProviderModelCatalog(providerType, baseUrl, apiKey);
+    const models = (Array.isArray(catalog.models) ? catalog.models : []).map((item) => ({
+      id: String(item.id || '').trim(),
+      name: String(item.name || item.id || '').trim(),
+      owned_by: String(item.ownedBy || '').trim(),
+    }));
 
     log('method.ai.fetchProviderModels.success', {
       provider: normalizedType,

@@ -189,6 +189,10 @@ function getChannelHandler(connectorId) {
   );
 }
 
+function normalizeChannelInstanceLabel(label) {
+  return String(label || '').trim().toLowerCase();
+}
+
 function buildNormalizedChannels(current) {
   return Array.isArray(current && current.communicationChannels)
     ? [...current.communicationChannels]
@@ -912,6 +916,20 @@ registerAIQueueSheetRuntimeHooks({
         updatedAt: new Date(),
       };
 
+      const duplicateLabelChannel = nextChannels.find(
+        (item) =>
+          item &&
+          item.id !== normalizedChannel.id &&
+          normalizeChannelInstanceLabel(item.label) ===
+            normalizeChannelInstanceLabel(normalizedChannel.label),
+      );
+      if (duplicateLabelChannel) {
+        throw new AppError(
+          'channel-duplicate-label',
+          `Channel label "${normalizedChannel.label}" is already used by "${String(duplicateLabelChannel.id || '')}"`,
+        );
+      }
+
       if (connector.id === 'telegram') {
         logChannelRuntime('settings.upsert.telegram', {
           channelId: normalizedChannel.id,
@@ -1005,6 +1023,21 @@ registerAIQueueSheetRuntimeHooks({
             $set: {
               'communicationChannels.$.status':
                 result && result.ok ? 'connected' : 'error',
+              'communicationChannels.$.authState':
+                result && result.ok ? 'connected' : 'error',
+              'communicationChannels.$.authUpdatedAt': new Date(),
+              'communicationChannels.$.authError':
+                result && result.ok
+                  ? ''
+                  : String((result && result.message) || ''),
+              'communicationChannels.$.accountLabel': String(
+                (result &&
+                  (result.accountLabel || result.username || result.name || result.email)) ||
+                  '',
+              ).trim(),
+              'communicationChannels.$.externalAccountId': String(
+                (result && (result.accountId || result.id)) || '',
+              ).trim(),
               'communicationChannels.$.lastTestAt': new Date(),
               'communicationChannels.$.lastTestMessage': String(
                 (result && result.message) || '',
@@ -1026,6 +1059,9 @@ registerAIQueueSheetRuntimeHooks({
           {
             $set: {
               'communicationChannels.$.status': 'error',
+              'communicationChannels.$.authState': 'error',
+              'communicationChannels.$.authUpdatedAt': new Date(),
+              'communicationChannels.$.authError': message,
               'communicationChannels.$.lastTestAt': new Date(),
               'communicationChannels.$.lastTestMessage': message,
               updatedAt: new Date(),
@@ -1035,6 +1071,60 @@ registerAIQueueSheetRuntimeHooks({
 
         throw new AppError('channel-test-failed', message);
       }
+    },
+
+    async 'channels.oauth.getConnectUrl'(input) {
+      check(input, {
+        channelId: String,
+        label: Match.Maybe(String),
+        enabled: Match.Maybe(Boolean),
+        settings: Match.Maybe(Object),
+        clientType: Match.Maybe(String),
+        returnTo: Match.Maybe(String),
+      });
+
+      await ensureDefaultSettings();
+      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const channels = Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [];
+      const channel = channels.find(
+        (item) => item && String(item.id || '') === String(input.channelId || ''),
+      );
+      if (!channel) {
+        throw new AppError('channel-not-found', 'Communication channel not found');
+      }
+
+      const connector = getRegisteredChannelConnectorById(channel.connectorId);
+      if (!connector) {
+        throw new AppError(
+          'channel-connector-not-found',
+          'Channel connector not found',
+        );
+      }
+      if (!(connector.capabilities && connector.capabilities.oauth)) {
+        throw new AppError(
+          'channel-oauth-not-supported',
+          `Channel ${String(channel.connectorId || '')} does not support OAuth`,
+        );
+      }
+
+      const handler = getChannelHandler(channel.connectorId);
+      if (!handler || typeof handler.getConnectUrl !== 'function') {
+        throw new AppError(
+          'channel-interactive-oauth-not-supported',
+          `Channel ${String(channel.connectorId || '')} does not yet support interactive OAuth connect`,
+        );
+      }
+
+      return handler.getConnectUrl({
+        channelId: String(input.channelId || ''),
+        label: input.label,
+        enabled: input.enabled !== false,
+        settings: input.settings || {},
+        clientType: input.clientType,
+        returnTo: input.returnTo,
+      });
     },
 
     async 'channels.send'(channelId, payload) {

@@ -72,8 +72,24 @@ export function buildChannelDrafts(connectors, savedChannels) {
       connectorId: String(channel.connectorId || ''),
       label: String(channel.label || connector?.name || ''),
       enabled: channel.enabled !== false,
+      packageId: String(channel.packageId || ''),
+      packageTitle: String(channel.packageTitle || ''),
       status: String(channel.status || 'pending'),
+      accountKey: String(channel.accountKey || ''),
+      accountLabel: String(channel.accountLabel || ''),
+      externalAccountId: String(channel.externalAccountId || ''),
+      authType: String(channel.authType || ''),
+      authState: String(channel.authState || ''),
+      authUpdatedAt: channel.authUpdatedAt || null,
+      authError: String(channel.authError || ''),
+      grantedScopes: Array.isArray(channel.grantedScopes)
+        ? channel.grantedScopes.slice()
+        : [],
+      requiredScopes: Array.isArray(channel.requiredScopes)
+        ? channel.requiredScopes.slice()
+        : [],
       lastTestMessage: String(channel.lastTestMessage || ''),
+      lastTestAt: channel.lastTestAt || null,
       lastSeenUid: Number(channel.lastSeenUid) || 0,
       lastEventId: String(channel.lastEventId || ''),
       lastEventPreview:

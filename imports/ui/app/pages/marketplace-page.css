@@ -1,93 +1,91 @@
-.marketplace-shell {
-  position: relative;
-  overflow: hidden;
-  border-color: var(--accent-alpha-3);
-  background:
-    radial-gradient(circle at top right, var(--accent-alpha-2), transparent 30%),
-    radial-gradient(circle at bottom left, var(--accent-alpha-1), transparent 30%),
-    var(--surface-alpha-2);
+.marketplace-page {
+  --app-page-sidebar-width: 280px;
 }
 
-.marketplace-shell::after {
-  content: "";
-  position: absolute;
-  right: -80px;
-  bottom: -80px;
-  width: 220px;
-  height: 220px;
-  border-radius: var(--radius-pill);
-  background: radial-gradient(circle, var(--accent-alpha-2), transparent 68%);
-  pointer-events: none;
+.marketplace-shell-header {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.marketplace-headline,
-.marketplace-hero-metrics,
-.marketplace-type-tabs,
-.marketplace-search-row,
-.marketplace-toolbar-row,
-.marketplace-category-pills,
-.marketplace-tag-cloud,
-.marketplace-grid,
-.marketplace-empty-card {
-  position: relative;
-  z-index: var(--z-low);
+.marketplace-shell-header .app-page-header__copy {
+  min-height: 100%;
 }
 
-.marketplace-headline h2 {
-  margin: 0;
-  font-size: clamp(30px, 4vw, 48px);
-  line-height: var(--line-sm);
-  letter-spacing: -0.04em;
-}
-
-.marketplace-headline-top {
+.marketplace-search-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
+  gap: 10px;
+  width: min(860px, 100%);
 }
 
-.marketplace-kicker {
-  display: inline-flex;
+.marketplace-search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.marketplace-search-button {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 14px;
+}
+
+.marketplace-layout {
+  gap: 18px;
+  align-items: start;
+}
+
+.marketplace-sidebar {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.marketplace-sidebar--hidden {
+  display: none;
+}
+
+.marketplace-layout--single-column {
+  grid-template-columns: 1fr;
+}
+
+.marketplace-content {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+}
+
+.marketplace-results-head {
+  display: flex;
   align-items: center;
-  min-height: 30px;
-  padding: 0 12px;
-  margin-bottom: 0;
-  border-radius: var(--radius-pill);
-  background: var(--ink-alpha-3);
-  color: var(--overlay-fg);
-  font-size: var(--type-md);
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 0;
+}
+
+.marketplace-results-meta,
+.marketplace-filter-label {
+  color: var(--text-muted);
+  font-size: var(--type-sm);
   font-weight: 800;
+  line-height: 1.2;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-.marketplace-back-link {
-  flex: 0 0 auto;
-}
-
-.marketplace-lede {
-  margin: 14px 0 0;
-  max-width: 60ch;
-  color: var(--text-soft);
-  font-size: var(--type-md);
-  line-height: var(--line-lg);
-}
-
 .marketplace-hero-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 0 0 20px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .marketplace-hero-metric {
-  min-width: 150px;
-  padding: 14px 16px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-lg);
-  background: var(--surface-alpha-1);
+  min-width: 0;
+  padding: 8px 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--accent-alpha-3);
+  background: transparent;
 }
 
 .marketplace-hero-metric strong,
@@ -96,125 +94,63 @@
 }
 
 .marketplace-hero-metric strong {
-  color: var(--overlay-ink);
+  color: var(--text);
   font-size: var(--type-lg);
   line-height: var(--line-sm);
 }
 
 .marketplace-hero-metric span {
-  margin-top: 6px;
-  color: var(--text-softer);
-  font-size: var(--type-md);
+  margin-top: 4px;
+  color: var(--text-soft);
+  font-size: var(--type-sm);
   font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
 }
 
-.marketplace-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 20px;
-}
-
-.marketplace-type-tabs,
 .marketplace-sort-tabs {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-alpha-2);
-  width: fit-content;
-  max-width: 100%;
-  overflow-x: auto;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  width: 100%;
+  max-width: none;
+  overflow: visible;
 }
 
-.marketplace-type-tabs {
-  margin-bottom: 14px;
-}
-
-.marketplace-type-tab,
 .marketplace-sort-tab {
   min-height: 34px;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-alpha-3);
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--type-md);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--type-sm);
+  font-weight: 700;
   white-space: nowrap;
 }
 
-.marketplace-type-tab:hover,
 .marketplace-sort-tab:hover {
-  background: var(--surface-alpha-2);
-  border-color: var(--accent-alpha-2);
+  background: var(--surface-alpha-1);
+  border-color: var(--accent-alpha-3);
 }
 
-.marketplace-type-tab.active,
 .marketplace-sort-tab.active {
-  background: linear-gradient(135deg, var(--accent-alpha-2), var(--ink-alpha-1));
+  background: var(--surface-alpha-2);
   border-color: var(--accent-alpha-3);
   color: var(--text-link);
 }
 
-.marketplace-search-row {
-  margin-bottom: 16px;
-}
-
-.marketplace-search-input {
-  width: 100%;
-  max-width: none;
-  min-height: 54px;
-  padding-inline: 18px;
-  border-radius: var(--radius-md);
-  border-color: var(--accent-alpha-3);
-  background: var(--surface-alpha-2);
-}
-
-.marketplace-toolbar-row {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 14px;
-}
-
-.marketplace-category-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 0 0 16px;
-}
-
-.marketplace-category-pill {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-alpha-2);
-  color: var(--success-soft);
-  font-size: var(--type-md);
-  font-weight: 800;
-  letter-spacing: 0.03em;
-}
-
-.marketplace-category-pill.is-active {
-  border-color: var(--accent-alpha-3);
-  background: linear-gradient(135deg, var(--accent-alpha-2), var(--ink-alpha-1));
-  color: var(--text-link);
-  box-shadow: 0 12px 24px var(--accent-alpha-2);
-}
-
+.marketplace-category-pills,
 .marketplace-tag-cloud {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: -4px 0 18px;
+  gap: 8px;
 }
 
+.marketplace-category-pill,
 .marketplace-tag-cloud-item {
   min-height: 32px;
   display: inline-flex;
@@ -222,50 +158,54 @@
   gap: 8px;
   padding: 0 12px;
   border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-alpha-2);
-  color: var(--success-soft);
-  font-size: var(--type-md);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
   font-weight: 700;
 }
 
+.marketplace-category-pill.is-active,
+.marketplace-tag-cloud-item.is-active {
+  background: var(--surface-alpha-2);
+  color: var(--text-link);
+  box-shadow: none;
+}
+
 .marketplace-tag-cloud-item strong {
-  color: var(--text-softer);
+  color: var(--text-soft);
   font-size: var(--type-sm);
 }
 
-.marketplace-tag-cloud-item.is-active {
-  border-color: var(--accent-alpha-3);
-  background: linear-gradient(180deg, var(--accent-alpha-1), var(--ink-alpha-2));
-  color: var(--success-soft);
-}
-
-.marketplace-tag-cloud-item.is-active strong {
-  color: var(--success-soft);
+.marketplace-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 18px;
+  min-height: 0;
+  align-content: start;
 }
 
 .marketplace-card {
   display: grid;
   grid-template-rows: auto 1fr auto;
   border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-lg);
-  background: var(--surface-alpha-2);
+  border-radius: 6px;
+  background: transparent;
   overflow: hidden;
-  box-shadow: 0 18px 40px var(--ink-alpha-1);
+  box-shadow: none;
 }
 
 .marketplace-card-premium {
   position: relative;
   transition:
     transform var(--motion-slow) ease,
-    box-shadow var(--motion-slow) ease,
     border-color var(--motion-slow) ease;
 }
 
 .marketplace-card-premium:hover {
-  transform: translateY(-4px);
+  transform: translateY(-1px);
   border-color: var(--accent-alpha-3);
-  box-shadow: 0 26px 52px var(--ink-alpha-2);
+  box-shadow: none;
 }
 
 .marketplace-card-premium.is-installed {
@@ -299,9 +239,8 @@
   align-items: center;
   justify-content: center;
   padding: 0 14px;
-  border-radius: var(--radius-md);
+  border-radius: 6px;
   background: var(--surface-alpha-2);
-  box-shadow: 0 10px 24px var(--ink-alpha-1);
   color: var(--overlay-ink);
 }
 
@@ -313,15 +252,15 @@
 
 .marketplace-card-copy {
   display: grid;
-  gap: 12px;
-  padding: 20px 20px 14px;
+  gap: 10px;
+  padding: 16px 16px 12px;
 }
 
 .marketplace-card-copy h3 {
   margin: 0;
   font-size: var(--type-lg);
   line-height: var(--line-sm);
-  letter-spacing: -0.03em;
+  letter-spacing: 0;
 }
 
 .marketplace-card-copy p {
@@ -342,16 +281,17 @@
   font-weight: 700;
 }
 
-.marketplace-card-category {
+.marketplace-card-category,
+.marketplace-card-type,
+.marketplace-card-installed,
+.marketplace-tag {
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
+  min-height: 26px;
   padding: 0 10px;
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   font-size: var(--type-sm);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 700;
 }
 
 .marketplace-card-category.tone-ai {
@@ -381,31 +321,13 @@
 }
 
 .marketplace-card-type {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
   background: var(--accent-alpha-1);
   color: var(--text-link);
-  font-size: var(--type-sm);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .marketplace-card-installed {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
   background: var(--accent-alpha-1);
   color: var(--success);
-  font-size: var(--type-sm);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .marketplace-tags {
@@ -420,21 +342,14 @@
 }
 
 .marketplace-tag {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
   background: var(--success-bg);
   color: var(--success);
-  font-size: var(--type-md);
-  font-weight: 700;
 }
 
 .marketplace-card-actions {
   display: flex;
   gap: 10px;
-  padding: 0 20px 20px;
+  padding: 0 14px 14px;
 }
 
 .marketplace-install-button {
@@ -443,9 +358,9 @@
 }
 
 .marketplace-install-button.is-installed {
-  background: linear-gradient(180deg, var(--surface-alpha-2), var(--surface-alpha-2));
+  background: transparent;
   color: var(--text-link);
-  box-shadow: var(--shadow-none);
+  box-shadow: none;
 }
 
 .marketplace-preview-link {
@@ -454,7 +369,7 @@
 
 .marketplace-empty-card {
   border-style: dashed;
-  background: var(--surface-alpha-2);
+  background: transparent;
 }
 
 .marketplace-empty-title {
@@ -472,7 +387,7 @@
 
 .marketplace-skeleton-line,
 .marketplace-skeleton-button {
-  border-radius: var(--radius-pill);
+  border-radius: 999px;
   background: linear-gradient(90deg, var(--surface-alpha-2), var(--surface-alpha-3), var(--surface-alpha-2));
   background-size: 200% 100%;
   animation: marketplace-skeleton-shimmer 1.4s linear infinite;
@@ -514,20 +429,19 @@
   align-items: center;
   justify-content: center;
   align-self: flex-start;
-  min-height: 48px;
-  padding: 0 16px;
+  min-height: 42px;
+  padding: 0 14px;
   border: 1px solid var(--accent-alpha-2);
-  border-radius: var(--radius-md);
-  background: linear-gradient(180deg, var(--surface-alpha-2), var(--surface-alpha-2));
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-link);
-  font-size: var(--type-lg);
+  font-size: var(--type-md);
   font-weight: 800;
-  letter-spacing: -0.02em;
 }
 
 @media (max-width: 900px) {
-  .marketplace-toolbar-row {
-    justify-content: flex-start;
+  .marketplace-layout {
+    grid-template-columns: 1fr;
   }
 
   .marketplace-card-actions {
@@ -537,5 +451,87 @@
   .marketplace-preview-link,
   .marketplace-install-button {
     width: 100%;
+  }
+}
+
+.marketplace-page {
+  --app-page-sidebar-width: 220px;
+}
+
+.marketplace-sidebar {
+  gap: 8px;
+}
+
+.marketplace-content {
+  gap: 12px;
+}
+
+.marketplace-results-head {
+  padding-bottom: 0;
+}
+
+.marketplace-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.marketplace-card,
+.marketplace-card-premium {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: none;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--accent-alpha-3);
+  border-radius: 0;
+  overflow: visible;
+}
+
+.marketplace-card:last-child,
+.marketplace-card-premium:last-child {
+  border-bottom: 0;
+}
+
+.marketplace-card-copy {
+  gap: 6px;
+  padding: 0;
+}
+
+.marketplace-card-copy p {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.marketplace-tags {
+  gap: 6px;
+}
+
+.marketplace-card-actions {
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.marketplace-install-button {
+  min-width: 132px;
+}
+
+.marketplace-card-skeleton {
+  padding: 16px 0;
+}
+
+.marketplace-card-skeleton .marketplace-card-copy {
+  padding: 0;
+}
+
+@media (max-width: 900px) {
+  .marketplace-card,
+  .marketplace-card-premium {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .marketplace-card-actions {
+    justify-content: flex-start;
   }
 }

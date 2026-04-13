@@ -1,0 +1,5 @@
+[
+  { "name": "imapflow", "version": "latest" },
+  { "name": "nodemailer", "version": "latest" },
+  { "name": "telegraf", "version": "latest" }
+]

@@ -1,9 +1,10 @@
 [
+  "cheerio",
+  "exceljs",
   "express",
-  "imapflow",
+  "image-size",
   "jszip",
   "nats",
-  "nodemailer",
-  "telegraf",
+  "pdf-parse",
   "ws"
 ]

@@ -6,28 +6,10 @@ import {
   buildVirtualFormulaDefinitionMap,
   fetchVirtualFormulasCached,
 } from './ui-data-cache.js';
-import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
+import { AppPageHeader } from '../components/AppPageHeader.jsx';
+import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
 import './settings-page.css';
-
-function MarketplaceButtonIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="16"
-      height="16"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 7.5 12 3l9 4.5-9 4.5z" />
-      <path d="M3 12l9 4.5 9-4.5" />
-      <path d="M3 16.5 12 21l9-4.5" />
-    </svg>
-  );
-}
 
 function isHiddenMobileRunSheet(sheet) {
   const name = String((sheet && sheet.name) || '').trim();
@@ -309,8 +291,9 @@ function pickLocalFile(options = {}) {
   });
 }
 
-export function HomePage() {
+export function HomePage({ mode = 'run' }) {
   const navigate = useNavigate();
+  const workspaceTab = mode === 'sandbox' ? 'playground' : 'run';
   useEffect(() => {
     document.body.classList.add('route-home');
     document.body.classList.remove('route-sheet');
@@ -324,6 +307,10 @@ export function HomePage() {
   const [sheets, setSheets] = useState([]);
   const [automations, setAutomations] = useState([]);
   const [isLoadingAutomations, setIsLoadingAutomations] = useState(true);
+  const [hubAutomationResults, setHubAutomationResults] = useState([]);
+  const [isLoadingHubAutomations, setIsLoadingHubAutomations] = useState(false);
+  const [installingHubAutomationId, setInstallingHubAutomationId] = useState('');
+  const [sheetQuery, setSheetQuery] = useState('');
   const [automationQuery, setAutomationQuery] = useState('');
   const [selectedAutomationId, setSelectedAutomationId] = useState('');
   const [automationFormValues, setAutomationFormValues] = useState({});
@@ -403,6 +390,37 @@ export function HomePage() {
   useEffect(() => {
     loadAutomations();
   }, [loadAutomations]);
+
+  useEffect(() => {
+    const query = String(automationQuery || '').trim();
+    if (!query) {
+      setHubAutomationResults([]);
+      setIsLoadingHubAutomations(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setIsLoadingHubAutomations(true);
+      rpc('hub.listMarketplaceVirtualFormulas', query)
+        .then((items) => {
+          if (cancelled) return;
+          setHubAutomationResults(Array.isArray(items) ? items : []);
+          setIsLoadingHubAutomations(false);
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          console.error('Failed to load hub automations', error);
+          setHubAutomationResults([]);
+          setIsLoadingHubAutomations(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [automationQuery]);
 
   useEffect(() => () => {
     if (automationPollTimerRef.current) {
@@ -531,9 +549,21 @@ export function HomePage() {
 
   const selectedAutomation =
     automations.find((item) => item.installationId === selectedAutomationId) || null;
+  const visibleSheets = sheets.filter((sheet) =>
+    String((sheet && sheet.name) || '')
+      .toLowerCase()
+      .includes(String(sheetQuery || '').trim().toLowerCase()),
+  );
   const visibleAutomations = automations.filter((item) =>
     String(item.title || '').toLowerCase().includes(String(automationQuery || '').trim().toLowerCase()),
   );
+  const visibleHubAutomations = hubAutomationResults.filter((item) => {
+    const title = String((item && item.title) || '').trim().toUpperCase();
+    if (!title) return false;
+    return !automations.some(
+      (automation) => String(automation.title || '').trim().toUpperCase() === title,
+    );
+  });
   const canRunSelectedAutomation =
     !!selectedAutomation &&
     visibleAutomationInputSchema(selectedAutomation).every((field) => {
@@ -665,327 +695,400 @@ export function HomePage() {
     setAutomationRunResult(null);
   }, [openAutomationComposer]);
 
+  const handleInstallHubAutomation = useCallback((item) => {
+    const solutionId = String((item && item.id) || '').trim();
+    if (!solutionId || installingHubAutomationId) return;
+    setInstallingHubAutomationId(solutionId);
+    rpc('hub.importMarketplaceVirtualFormula', {
+      solution: {
+        id: solutionId,
+        slug: String((item && item.slug) || '').trim(),
+        title: String((item && item.title) || '').trim(),
+      },
+    })
+      .then(() => loadAutomations())
+      .then(() => {
+        setInstallingHubAutomationId('');
+      })
+      .catch((error) => {
+        setInstallingHubAutomationId('');
+        window.alert(
+          error.reason || error.message || 'Failed to install automation from Hub',
+        );
+      });
+  }, [installingHubAutomationId, loadAutomations]);
+
   return (
-    <main className="home-page">
-      <section className="home-hero">
-        <div className="home-hero-copy">
-          <div className="home-brand">
-            <MetaCellsLogo className="home-brand-logo" decorative />
-          </div>
-          <h1>AI workflows at your fingertips</h1>
-          <p className="home-subtitle">
-            Get everyday work done with ready-to-use automations. Use
-            AI-powered cells created by your colleagues or explore workflows
-            from the marketplace - all inside your spreadsheet.
-          </p>
-          <div className="home-actions">
-            <button
-              type="button"
-              className="home-create-button"
-              onClick={handleCreateSheet}
-              disabled={isCreating}
-            >
-              {isCreating ? 'Creating...' : 'Add metacell'}
-            </button>
-            <Link
-              className="home-secondary-button"
-              to="/marketplace"
-              title="Browse workbooks from the hub marketplace"
-            >
-              <MarketplaceButtonIcon />
-              Workflows hub
-            </Link>
-            <Link className="home-secondary-link" to="/settings">
-              Settings
-            </Link>
-            <span className="home-meta">
-              {isLoading
-                ? 'Loading metacells...'
-                : `${sheets.length} metacell${sheets.length === 1 ? '' : 's'}`}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <section className="home-card">
-        <div className="home-section-head">
-          <h2>Run automation</h2>
-          <div className="home-actions">
-            <span className="home-meta">
-              {isLoadingAutomations
-                ? 'Loading automations...'
-                : `${automations.length} automation${automations.length === 1 ? '' : 's'}`}
-            </span>
-          </div>
-        </div>
-
-        <div className="automation-home-layout">
-          <div className="automation-home-list">
-            <input
-              className="settings-input automation-search-input"
-              type="search"
-              value={automationQuery}
-              onChange={(event) => setAutomationQuery(event.target.value)}
-              placeholder="Search installed automations"
-            />
-
-            {!isLoadingAutomations && !automations.length ? (
-              <div className="home-empty-card">
-                <p className="home-empty">No automations installed.</p>
-                <p className="home-empty-note">
-                  Add formulas from the marketplace, then run them here.
-                </p>
-              </div>
-            ) : null}
-
-            {!isLoadingAutomations && visibleAutomations.length ? (
-              <div className="automation-list">
-                {visibleAutomations.slice(0, 8).map((automation) => (
-                  <div key={automation.installationId} className="automation-list-row">
-                    <button
-                      type="button"
-                      className="automation-list-main"
-                      onClick={() => openAutomationComposer(automation)}
+    <>
+      <AppPageTemplate
+        className="home-page home-page--dashboard"
+        headerClassName="home-card home-dashboard-header app-page-shell-header"
+        bodyClassName="home-card app-page-shell-body home-workspace-card home-workspace-card--single-column"
+        sidebarClassName="home-layout-sidebar--hidden"
+        contentClassName={`app-page-shell-content${workspaceTab === 'playground' ? ' home-workspace-main' : ' automation-home-composer'}`}
+        header={
+          <AppPageHeader
+            showLogo={true}
+            title="Workspace"
+            subtitle="Run automations instantly - explore, experiment, and build your own to share."
+            aside={
+              <div className="home-dashboard-controls">
+                <div className="home-dashboard-nav">
+                  <div className="home-workspace-tabs" role="tablist" aria-label="Home workspace views">
+                    <Link
+                      to="/sandbox"
+                      role="tab"
+                      aria-selected={workspaceTab === 'playground'}
+                      className={`home-workspace-tab home-workspace-tab--sandbox${workspaceTab === 'playground' ? ' active' : ''}`}
                     >
-                      <span className="automation-list-title">{automation.title}</span>
-                      {automation.description ? (
-                        <span className="automation-list-description">
-                          {automation.description}
-                        </span>
-                      ) : null}
-                    </button>
-                    <div className="automation-list-actions">
-                      {firstAutomationFileField(automation) ? (
-                        <button
-                          type="button"
-                          className="home-secondary-button automation-inline-button"
-                          onClick={() => pickAutomationFile(automation)}
-                        >
-                          Choose file
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="home-secondary-button automation-inline-button"
-                        onClick={() => openAutomationComposer(automation)}
-                      >
-                        Run
-                      </button>
-                    </div>
+                      Sandbox
+                    </Link>
+                    <Link
+                      to="/run"
+                      role="tab"
+                      aria-selected={workspaceTab === 'run'}
+                      className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
+                    >
+                      Run
+                    </Link>
                   </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="automation-home-composer">
-            {selectedAutomation ? (
-              <form className="automation-composer-card" onSubmit={submitAutomationRun}>
-                <div className="automation-composer-head">
-                  <div>
-                    <h3>{selectedAutomation.title}</h3>
-                    {selectedAutomation.description ? (
-                      <p>{selectedAutomation.description}</p>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    className="home-secondary-button automation-inline-button"
-                    onClick={() => resetAutomationComposer(null)}
+                </div>
+                <div className="home-dashboard-actions">
+                  <Link
+                    className="home-secondary-button"
+                    to="/actions"
+                    title="Review pending confirmation requests"
                   >
-                    Clear
-                  </button>
-                </div>
-
-                <div className="automation-fields">
-                  {visibleAutomationInputSchema(selectedAutomation).map((field) =>
-                    field.kind === 'file' ? (
-                      <label key={field.key} className="automation-field">
-                        <span className="automation-field-label">{field.label || 'Upload file'}</span>
-                        <div className="automation-file-picker">
-                          <span className="automation-file-picker-button">Choose file</span>
-                          <span className="automation-file-picker-name">
-                            {selectedAutomationFiles[field.key]
-                              ? selectedAutomationFiles[field.key].name
-                              : 'No file chosen'}
-                          </span>
-                          <input
-                            className="automation-file-picker-input"
-                            type="file"
-                            onChange={(event) => {
-                              const file =
-                                event.currentTarget.files && event.currentTarget.files[0]
-                                  ? event.currentTarget.files[0]
-                                  : null;
-                              if (
-                                file &&
-                                Number(file.size || 0) > MAX_AUTOMATION_FILE_SIZE_BYTES
-                              ) {
-                                setAutomationRunError(
-                                  `File "${String(file.name || field.key)}" is too large. Keep each file under 8 MB.`,
-                                );
-                                return;
-                              }
-                              setSelectedAutomationFiles((current) => ({
-                                ...current,
-                                [field.key]: file,
-                              }));
-                              setAutomationRunError('');
-                            }}
-                          />
-                        </div>
-                      </label>
-                    ) : field.kind === 'textarea' ? (
-                      <label key={field.key} className="automation-field">
-                        {field.label && field.label !== 'Input' ? (
-                          <span className="automation-field-label">{field.label}</span>
-                        ) : null}
-                        <textarea
-                          className="settings-input automation-textarea"
-                          rows="7"
-                          value={automationFormValues[field.key] || ''}
-                          placeholder={field.placeholder || field.label || 'Input'}
-                          onChange={(event) =>
-                            setAutomationFormValues((current) => ({
-                              ...current,
-                              [field.key]: event.currentTarget.value,
-                            }))
-                          }
-                        />
-                      </label>
-                    ) : (
-                      <label key={field.key} className="automation-field">
-                        {field.label && field.label !== 'Input' ? (
-                          <span className="automation-field-label">{field.label}</span>
-                        ) : null}
-                        <input
-                          className="settings-input"
-                          type={field.kind === 'url' ? 'url' : 'text'}
-                          value={automationFormValues[field.key] || ''}
-                          placeholder={field.placeholder || field.label || 'Input'}
-                          onChange={(event) =>
-                            setAutomationFormValues((current) => ({
-                              ...current,
-                              [field.key]: event.currentTarget.value,
-                            }))
-                          }
-                        />
-                      </label>
-                    ),
-                  )}
-                </div>
-
-                {automationRunError ? (
-                  <div className="automation-run-error">{automationRunError}</div>
-                ) : null}
-
-                {isSubmittingAutomation && automationSubmitPhase ? (
-                  <div className="home-empty-note">{automationSubmitPhase}</div>
-                ) : null}
-
-                <div className="automation-composer-actions">
-                  <button
-                    type="submit"
-                    className="home-create-button automation-run-button"
-                    disabled={!canRunSelectedAutomation || isSubmittingAutomation}
+                    Approvals
+                  </Link>
+                  <Link
+                    className="home-secondary-button"
+                    to="/marketplace"
+                    reloadDocument={true}
+                    title="Browse workbooks from the hub marketplace"
                   >
-                    {isSubmittingAutomation ? 'Running...' : 'Run'}
-                  </button>
+                    Marketplace
+                  </Link>
+                  <Link className="home-secondary-link" to="/settings">
+                    Settings
+                  </Link>
                 </div>
-
-                {automationRunResult ? (
-                  <div className="automation-run-result">
-                    <div className="automation-run-status">
-                      {String(automationRunResult.statusText || automationRunResult.status || '').trim() || 'Completed'}
-                    </div>
-                    {automationRunResult.resultFileUrl ? (
-                      <div className="automation-result-file">
-                        <span className="automation-result-file-name">
-                          {automationRunResult.resultFileName || 'Result file'}
-                        </span>
-                        <a
-                          className="home-secondary-button automation-inline-button"
-                          href={automationRunResult.resultFileUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={automationRunResult.resultFileName || true}
-                        >
-                          Open
-                        </a>
-                      </div>
-                    ) : null}
-                    {automationRunResult.resultText ? (
-                      <pre className="automation-result-text">
-                        {automationRunResult.resultText}
-                      </pre>
-                    ) : null}
-                  </div>
-                ) : null}
-              </form>
-            ) : (
-              <div className="home-empty-card automation-empty-state">
-                <p className="home-empty">Pick an automation to run.</p>
-                <p className="home-empty-note">
-                  Installed formulas appear here and run without opening a worksheet.
-                </p>
               </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      <section className="home-card">
-        <div className="home-section-head">
-          <h2>AI Automation Studio</h2>
-        </div>
-
-        {isLoading ? (
-          <div className="home-loading-card" aria-live="polite">
-            <div className="home-loading-header">Loading metacells...</div>
-            <div className="home-loading-list" aria-hidden="true">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <div key={`sheet-loading-${index + 1}`} className="home-loading-row">
-                  <span className="home-loading-bar home-loading-bar-title" />
-                  <span className="home-loading-bar home-loading-bar-action" />
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {!isLoading && !sheets.length ? (
-          <div className="home-empty-card">
-            <p className="home-empty">No metacells yet.</p>
-            <p className="home-empty-note">
-              Start with a blank metacell and the app will create a persistent
-              document for it.
-            </p>
-          </div>
-        ) : null}
-
-        {!isLoading && sheets.length ? (
-          <div className="sheet-list">
-            {sheets.map((sheet) => (
-              <div key={sheet._id} className="sheet-list-item">
-                <Link className="sheet-list-link" to={`/metacell/${sheet._id}`}>
-                  <div className="sheet-list-copy">
-                    <span className="sheet-list-name">{sheet.name}</span>
-                  </div>
-                </Link>
+            }
+          />
+        }
+        sidebar={null}
+        content={
+          workspaceTab === 'playground' ? (
+            <>
+              <div className="home-list-toolbar">
+                <UniversalSearchBox
+                  className="home-search-box"
+                  label=""
+                  value={sheetQuery}
+                  onChange={setSheetQuery}
+                  onAction={() => setSheetQuery((current) => String(current || '').trim())}
+                  actionLabel="Search"
+                  placeholder="Search metacells"
+                  countText={!isLoading ? `${visibleSheets.length} shown` : ''}
+                />
                 <button
                   type="button"
-                  className="sheet-list-delete"
-                  onClick={() => handleDeleteSheet(sheet._id, sheet.name)}
-                  disabled={deletingSheetId === sheet._id}
-                  aria-label={`Delete ${sheet.name}`}
+                  className="home-create-button home-list-toolbar-action"
+                  onClick={handleCreateSheet}
+                  disabled={isCreating}
                 >
-                  {deletingSheetId === sheet._id ? 'Deleting...' : 'Delete'}
+                  {isCreating ? 'Creating...' : 'Create'}
                 </button>
               </div>
-            ))}
-          </div>
-        ) : null}
-      </section>
+              <div className="home-panel-scroll-area">
+                {isLoading ? (
+                  <div className="home-loading-card" aria-live="polite">
+                    <div className="home-loading-header">Loading metacells...</div>
+                    <div className="home-loading-list" aria-hidden="true">
+                      {Array.from({ length: 5 }).map((_, index) => (
+                        <div key={`sheet-loading-${index + 1}`} className="home-loading-row">
+                          <span className="home-loading-bar home-loading-bar-title" />
+                          <span className="home-loading-bar home-loading-bar-action" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {!isLoading && !sheets.length ? (
+                  <div className="home-empty-card">
+                    <p className="home-empty">No metacells yet.</p>
+                  </div>
+                ) : null}
+
+                {!isLoading && sheets.length && !visibleSheets.length ? (
+                  <div className="home-empty-card">
+                    <p className="home-empty">No metacells match.</p>
+                  </div>
+                ) : null}
+
+                {!isLoading && visibleSheets.length ? (
+                  <div className="sheet-list">
+                    {visibleSheets.map((sheet) => (
+                      <div key={sheet._id} className="sheet-list-item">
+                        <Link className="sheet-list-link" to={`/metacell/${sheet._id}`}>
+                          <div className="sheet-list-copy">
+                            <span className="sheet-list-name">{sheet.name}</span>
+                          </div>
+                        </Link>
+                        <button
+                          type="button"
+                          className="home-secondary-button automation-inline-button sheet-list-delete"
+                          onClick={() => handleDeleteSheet(sheet._id, sheet.name)}
+                          disabled={deletingSheetId === sheet._id}
+                          aria-label={`Delete ${sheet.name}`}
+                        >
+                          {deletingSheetId === sheet._id ? 'Deleting...' : 'Delete'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <div className="automation-home-layout">
+              <div className="automation-home-list">
+                <div className="home-list-toolbar">
+                  <UniversalSearchBox
+                    className="home-search-box"
+                    label=""
+                    value={automationQuery}
+                    onChange={setAutomationQuery}
+                    onAction={() => setAutomationQuery((current) => String(current || '').trim())}
+                    actionLabel="Search"
+                    placeholder="Run automations instantly - explore, experiment, and build your own to share."
+                    countText=""
+                  />
+                </div>
+                <div className="automation-home-list-scroll">
+                  {!isLoadingAutomations && !automations.length ? (
+                    <div className="home-empty-card">
+                      <p className="home-empty">No automations installed.</p>
+                    </div>
+                  ) : null}
+
+                  {!isLoadingAutomations && automations.length && !visibleAutomations.length ? (
+                    <div className="home-empty-card">
+                      <p className="home-empty">No automations match.</p>
+                    </div>
+                  ) : null}
+
+                  {!isLoadingAutomations && visibleAutomations.length ? (
+                    <div className="automation-list">
+                      {visibleAutomations.slice(0, 12).map((automation) => (
+                        <div key={automation.installationId} className="automation-list-row">
+                          <div className="automation-list-main">
+                            <span className="automation-list-title">{automation.title}</span>
+                            {firstAutomationFileField(automation) ? (
+                              <span className="settings-item-chip">File</span>
+                            ) : visibleAutomationInputSchema(automation).length ? (
+                              <span className="settings-item-chip">Text</span>
+                            ) : null}
+                          </div>
+                          <div className="automation-list-actions">
+                            <button
+                              type="button"
+                              className="home-secondary-button automation-inline-button"
+                              onClick={() =>
+                                firstAutomationFileField(automation)
+                                  ? pickAutomationFile(automation)
+                                  : openAutomationComposer(automation)
+                              }
+                            >
+                              Run
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {String(automationQuery || '').trim() ? (
+                    <div className="automation-hub-results">
+                      <div className="automation-hub-results-head">Hub results</div>
+                      {isLoadingHubAutomations ? (
+                        <div className="home-empty-note">Searching Hub...</div>
+                      ) : null}
+                      {!isLoadingHubAutomations && !visibleHubAutomations.length ? (
+                        <div className="home-empty-note">No Hub matches.</div>
+                      ) : null}
+                      {!isLoadingHubAutomations && visibleHubAutomations.length ? (
+                        <div className="automation-list">
+                          {visibleHubAutomations.slice(0, 8).map((automation) => (
+                            <div
+                              key={String((automation && automation.id) || (automation && automation.slug) || '')}
+                              className="automation-list-row automation-list-row-hub"
+                            >
+                              <div className="automation-list-main">
+                                <span className="automation-list-title">
+                                  {String((automation && automation.title) || 'Untitled')}
+                                </span>
+                              </div>
+                              <div className="automation-list-actions">
+                                <button
+                                  type="button"
+                                  className="home-secondary-button automation-inline-button"
+                                  onClick={() => handleInstallHubAutomation(automation)}
+                                  disabled={
+                                    installingHubAutomationId ===
+                                    String((automation && automation.id) || '').trim()
+                                  }
+                                >
+                                  {installingHubAutomationId ===
+                                  String((automation && automation.id) || '').trim()
+                                    ? 'Installing...'
+                                    : 'Install'}
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {selectedAutomation ? (
+                <form className="automation-composer-card" onSubmit={submitAutomationRun}>
+                    <div className="automation-composer-head">
+                      <div>
+                        <h3>{selectedAutomation.title}</h3>
+                      </div>
+                    </div>
+
+                    <div className="automation-fields">
+                      {visibleAutomationInputSchema(selectedAutomation).map((field) =>
+                        field.kind === 'file' ? (
+                          <label key={field.key} className="automation-field">
+                            <div className="automation-file-picker">
+                              <span className="automation-file-picker-button">Choose file</span>
+                              <span className="automation-file-picker-name">
+                                {selectedAutomationFiles[field.key]
+                                  ? selectedAutomationFiles[field.key].name
+                                  : 'No file chosen'}
+                              </span>
+                              <input
+                                className="automation-file-picker-input"
+                                type="file"
+                                onChange={(event) => {
+                                  const file =
+                                    event.currentTarget.files && event.currentTarget.files[0]
+                                      ? event.currentTarget.files[0]
+                                      : null;
+                                  if (
+                                    file &&
+                                    Number(file.size || 0) > MAX_AUTOMATION_FILE_SIZE_BYTES
+                                  ) {
+                                    setAutomationRunError(
+                                      `File "${String(file.name || field.key)}" is too large. Keep each file under 8 MB.`,
+                                    );
+                                    return;
+                                  }
+                                  setSelectedAutomationFiles((current) => ({
+                                    ...current,
+                                    [field.key]: file,
+                                  }));
+                                  setAutomationRunError('');
+                                }}
+                              />
+                            </div>
+                          </label>
+                        ) : field.kind === 'textarea' || field.kind === 'text' ? (
+                          <label key={field.key} className="automation-field">
+                            <textarea
+                              className="settings-input automation-textarea"
+                              rows="7"
+                              value={automationFormValues[field.key] || ''}
+                              placeholder={field.placeholder || field.label || 'Input'}
+                              onChange={(event) =>
+                                setAutomationFormValues((current) => ({
+                                  ...current,
+                                  [field.key]: event.currentTarget.value,
+                                }))
+                              }
+                            />
+                          </label>
+                        ) : (
+                          <label key={field.key} className="automation-field">
+                            <input
+                              className="settings-input"
+                              type={field.kind === 'url' ? 'url' : 'text'}
+                              value={automationFormValues[field.key] || ''}
+                              placeholder={field.placeholder || field.label || 'Input'}
+                              onChange={(event) =>
+                                setAutomationFormValues((current) => ({
+                                  ...current,
+                                  [field.key]: event.currentTarget.value,
+                                }))
+                              }
+                            />
+                          </label>
+                        ),
+                      )}
+                    </div>
+
+                    {automationRunError ? (
+                      <div className="automation-run-error">{automationRunError}</div>
+                    ) : null}
+
+                    {isSubmittingAutomation && automationSubmitPhase ? (
+                      <div className="home-empty-note">{automationSubmitPhase}</div>
+                    ) : null}
+
+                    <div className="automation-composer-actions">
+                      <button
+                        type="submit"
+                        className="home-create-button automation-run-button"
+                        disabled={!canRunSelectedAutomation || isSubmittingAutomation}
+                      >
+                        {isSubmittingAutomation ? 'Running...' : 'Run'}
+                      </button>
+                    </div>
+
+                    {automationRunResult ? (
+                      <div className="automation-run-result">
+                        <div className="automation-run-status">
+                          {String(automationRunResult.statusText || automationRunResult.status || '').trim() || 'Completed'}
+                        </div>
+                        {automationRunResult.resultFileUrl ? (
+                          <div className="automation-result-file">
+                            <span className="automation-result-file-name">
+                              {automationRunResult.resultFileName || 'Result file'}
+                            </span>
+                            <a
+                              className="home-secondary-button automation-inline-button"
+                              href={automationRunResult.resultFileUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              download={automationRunResult.resultFileName || true}
+                            >
+                              Open
+                            </a>
+                          </div>
+                        ) : null}
+                        {automationRunResult.resultText ? (
+                          <pre className="automation-result-text">
+                            {automationRunResult.resultText}
+                          </pre>
+                        ) : null}
+                      </div>
+                    ) : null}
+                </form>
+              ) : (
+                <div className="automation-composer-card automation-empty-state" />
+              )}
+            </div>
+          )
+        }
+      />
       {deleteSheetDialog ? (
         <div
           className="app-dialog-overlay"
@@ -1029,6 +1132,6 @@ export function HomePage() {
           </div>
         </div>
       ) : null}
-    </main>
+    </>
   );
 }

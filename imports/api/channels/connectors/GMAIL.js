@@ -6,7 +6,7 @@ export default defineChannelConnector({
   name: 'Gmail',
   description:
     'Read incoming Gmail messages and send outbound email using Gmail IMAP/SMTP defaults.',
-  packageName: 'imapflow + nodemailer',
+  packageName: 'Hub: Email channel',
   supportsReceive: true,
   supportsSend: true,
   capabilities: {

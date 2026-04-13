@@ -11,7 +11,7 @@ const AI_SHEET_ID = 'sheet-3';
 const FORMULA_CHECK_START_ROW = 2;
 const FORMULA_CHECK_END_ROW = 52;
 const AI_CHECK_START_ROW = 2;
-const AI_CHECK_END_ROW = 15;
+const AI_CHECK_END_ROW = 19;
 
 function formatOpenedAtToken(date) {
   const value = date instanceof Date ? date : new Date();
@@ -38,13 +38,24 @@ function nextFrame() {
 
 function parseAttachmentSource(rawValue) {
   const raw = String(rawValue || '');
-  if (!raw.startsWith('__ATTACHMENT__:')) return null;
+  const prefix = raw.startsWith('__ATTACHMENT__:')
+    ? '__ATTACHMENT__:'
+    : (raw.startsWith('ATTACHMENT:') ? 'ATTACHMENT:' : '');
+  if (!prefix) return null;
   try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    const parsed = JSON.parse(raw.slice(prefix.length));
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch (_error) {
     return null;
   }
+}
+
+function getResolvedAttachment(snapshot, sheetId, cellId) {
+  return (
+    parseAttachmentSource(getCellComputed(snapshot, sheetId, cellId)) ||
+    parseAttachmentSource(getCellDisplay(snapshot, sheetId, cellId)) ||
+    parseAttachmentSource(getCellSource(snapshot, sheetId, cellId))
+  );
 }
 
 function getSheetCellMap(snapshot, sheetId) {
@@ -134,10 +145,59 @@ function buildFormulaResults(snapshot) {
   return results;
 }
 
-function buildAiResults(snapshot) {
+async function describeImageAttachment(snapshot, sheetId, targetCellId) {
+  const attachment = getResolvedAttachment(snapshot, sheetId, targetCellId);
+  if (!attachment) {
+    return {
+      ok: false,
+      actual: '',
+      note: `Image attachment ${targetCellId} did not resolve`,
+    };
+  }
+  const binaryArtifactId = String(attachment.binaryArtifactId || '').trim();
+  if (!binaryArtifactId) {
+    return {
+      ok: false,
+      actual: '',
+      note: `Image attachment ${targetCellId} is missing binaryArtifactId`,
+    };
+  }
+  try {
+    const result = await rpc('files.describeImageAttachment', binaryArtifactId, {});
+    const description = String((result && result.content) || '').trim();
+    const info = String((result && result.info) || '').trim();
+    if (description) {
+      return {
+        ok: true,
+        actual: description,
+        note: '',
+      };
+    }
+    return {
+      ok: false,
+      actual: '',
+      note: info || 'Describe image returned empty content',
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      actual: '',
+      note: error && (error.reason || error.message)
+        ? error.reason || error.message
+        : String(error),
+    };
+  }
+}
+
+async function buildAiResults(snapshot) {
   const results = [];
   for (let row = AI_CHECK_START_ROW; row <= AI_CHECK_END_ROW; row += 1) {
     const cellId = `A${row}`;
+    const cellRecord = getCellRecord(snapshot, AI_SHEET_ID, cellId);
+    const cellMeta =
+      cellRecord && cellRecord.meta && typeof cellRecord.meta === 'object'
+        ? cellRecord.meta
+        : null;
     const raw = getCellSource(snapshot, AI_SHEET_ID, cellId);
     const label = getCellDisplay(snapshot, AI_SHEET_ID, `B${row}`) || `AI row ${row}`;
     const expected = getCellDisplay(snapshot, AI_SHEET_ID, `C${row}`);
@@ -149,31 +209,75 @@ function buildAiResults(snapshot) {
     const hasGeneratedValue = generated.some(({ record }) =>
       String((record && (record.displayValue || record.computedValue || record.source)) || '').trim(),
     );
-    const attachment = parseAttachmentSource(computed || display);
+    const attachment = getResolvedAttachment(snapshot, AI_SHEET_ID, cellId);
     let pass = false;
     let note = '';
+    let actual = pass ? 'PASS' : 'FAIL';
 
     if (!raw) continue;
 
-    if (state && state !== 'resolved') {
+    if (/^__DESCRIBE_IMAGE__:/i.test(raw)) {
+      const match = /^__DESCRIBE_IMAGE__:\s*([A-Z]+[0-9]+)\s*$/i.exec(raw);
+      const targetCellId = match ? String(match[1] || '').toUpperCase() : '';
+      const described = await describeImageAttachment(snapshot, AI_SHEET_ID, targetCellId);
+      pass = described.ok;
+      actual = described.actual || (pass ? 'PASS' : 'FAIL');
+      note = described.note;
+      if (!pass && !note) {
+        note = `Failed to describe image from ${targetCellId || 'unknown cell'}`;
+      }
+    } else if (state && state !== 'resolved') {
       pass = false;
       note = `Cell state is ${state}${error ? ` (${error})` : ''}`;
-    } else if (getAIResultMode(raw, cell && cell.meta ? cell.meta : null) === 'value') {
+      actual = 'FAIL';
+    } else if (/^=IMAGE\(/i.test(raw) || /^=VIDEO\(/i.test(raw)) {
+      const expectedMimePrefix = /^=IMAGE\(/i.test(raw) ? 'image/' : 'video/';
+      pass = !!(
+        attachment &&
+        String(attachment.type || '').toLowerCase().startsWith(expectedMimePrefix) &&
+        String(attachment.name || '').trim() &&
+        String(
+          attachment.binaryArtifactId ||
+            attachment.downloadUrl ||
+            attachment.previewUrl ||
+            '',
+        ).trim()
+      );
+      actual =
+        attachment && String(attachment.type || '').trim()
+          ? String(attachment.type || '').trim()
+          : '';
+      if (!pass) {
+        note = `${expectedMimePrefix} attachment did not resolve`;
+      }
+    } else if (/^=SPEAK\(/i.test(raw)) {
+      const resolvedText = String(display || computed).trim();
+      pass = !!resolvedText;
+      actual = resolvedText;
+      if (!pass) note = 'SPEAK returned empty output';
+    } else if (getAIResultMode(raw, cellMeta) === 'value') {
       pass = !!String(display || computed).trim() && String(display || computed) !== raw;
       if (!pass) note = 'AI value prompt did not resolve to a non-raw answer';
+      actual = pass ? 'PASS' : 'FAIL';
     } else if (
       ['list', 'table'].includes(
-        getAIResultMode(raw, cell && cell.meta ? cell.meta : null),
+        getAIResultMode(raw, cellMeta),
       )
     ) {
       pass = hasGeneratedValue;
       if (!pass) note = 'Structured AI prompt produced no generated descendant cells';
+      actual = pass ? 'PASS' : 'FAIL';
     } else if (/^=PDF\(/i.test(raw) || /^=DOCX\(/i.test(raw)) {
       pass = !!(attachment && String(attachment.name || '').trim());
       if (!pass) note = 'Generated file formula did not resolve to an attachment';
+      actual =
+        attachment && String(attachment.name || '').trim()
+          ? String(attachment.name || '').trim()
+          : '';
     } else {
       pass = !!String(display || computed).trim();
       if (!pass) note = 'AI cell resolved empty output';
+      actual = String(display || computed).trim();
     }
 
     results.push({
@@ -182,7 +286,7 @@ function buildAiResults(snapshot) {
       cellId,
       label,
       expected,
-      actual: pass ? 'PASS' : 'FAIL',
+      actual,
       status: pass ? 'PASS' : 'FAIL',
       note,
     });
@@ -467,9 +571,10 @@ export function TestPage() {
         typeof appRef.current.getWorkbookSnapshot === 'function'
           ? appRef.current.getWorkbookSnapshot()
           : null;
+      const aiResults = await buildAiResults(snapshot);
       const nextResults = [
         ...buildFormulaResults(snapshot),
-        ...buildAiResults(snapshot),
+        ...aiResults,
       ];
       writeRunnerResultsToWorkbook(appRef.current, nextResults);
 

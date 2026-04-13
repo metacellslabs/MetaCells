@@ -12,6 +12,10 @@ export function defineAIProvider(definition) {
     id,
     type,
     name,
+    auth:
+      source.auth && typeof source.auth === 'object'
+        ? JSON.parse(JSON.stringify(source.auth))
+        : {},
     baseUrl: String(source.baseUrl || '').trim(),
     model: String(source.model || '').trim(),
     apiKey: String(source.apiKey || '').trim(),

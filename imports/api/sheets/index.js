@@ -115,6 +115,7 @@ import { debugLog } from '../../lib/debug-log.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { getCardProviderBlueprintById } from '../channels/extensions/card-provider/registry.js';
 import { getSocialProviderBlueprintById } from '../channels/extensions/social-provider/registry.js';
+import { registerActionRequestResolutionHandler } from '../actions/index.js';
 
 function logSheetsStartupSelfHeal(event, payload) {
   debugLog('sheetsStartupSelfHeal', `[sheets] ${event}`, payload);
@@ -124,11 +125,83 @@ function logChannelFeed(event, payload) {
   debugLog('channelFeed', `[channel] ${event}`, payload);
 }
 
+function runSerializedRuntimeMutation(sheetDocumentId, fn) {
+  const key = String(sheetDocumentId || '').trim();
+  if (!key) {
+    return Promise.resolve().then(() => (typeof fn === 'function' ? fn() : null));
+  }
+  const previous = runtimeMutationQueueBySheetId.get(key) || Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(() => (typeof fn === 'function' ? fn() : null));
+  runtimeMutationQueueBySheetId.set(
+    key,
+    next.finally(() => {
+      if (runtimeMutationQueueBySheetId.get(key) === next) {
+        runtimeMutationQueueBySheetId.delete(key);
+      }
+    }),
+  );
+  return next;
+}
+
 function resolveChannelBlueprintForConnector(connectorId) {
   const target = String(connectorId || '').trim();
   if (!target) return null;
   return getCardProviderBlueprintById(target) || getSocialProviderBlueprintById(target) || null;
 }
+
+async function recomputeSheetCellForResolvedActionRequest(request) {
+  const source = request && typeof request === 'object' ? request : {};
+  const sheetDocumentId = String(source.sheetDocumentId || '').trim();
+  const activeSheetId = String(source.sheetId || '').trim();
+  const cellId = String(source.cellId || '').trim().toUpperCase();
+  if (!sheetDocumentId || !activeSheetId || !cellId) return false;
+
+  const sheetDocument = await normalizeSheetDocument(sheetDocumentId);
+  if (!sheetDocument) return false;
+  const persistedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
+  const repairedWorkbook = isDependencyGraphAuthoritative(persistedWorkbook)
+    ? persistedWorkbook
+    : rebuildWorkbookDependencyGraph(persistedWorkbook);
+  const hydratedWorkbook = await hydrateWorkbookAttachmentArtifacts(repairedWorkbook);
+  const channelPayloads = await getActiveChannelPayloadMap();
+  await computeSheetSnapshot({
+    sheetDocumentId,
+    workbookData: hydratedWorkbook,
+    activeSheetId,
+    channelPayloads,
+    forceRefreshAI: false,
+    manualTriggerAI: false,
+    computeReasonAI: 'action-response',
+    waitForPendingAI: false,
+    changedSignals: [{ kind: 'cell', sheetId: activeSheetId, cellId }],
+    explicitTargetCellMap: buildExplicitTargetCellMap(activeSheetId, [cellId]),
+    persistWorkbook: async (nextWorkbook) => {
+      const latestSheetDocument = await Sheets.findOneAsync(
+        { _id: sheetDocumentId },
+        { fields: { workbook: 1, runtimeWorkbook: 1 } },
+      );
+      const latestPersistedWorkbook =
+        getMergedWorkbookFromSheetDocument(latestSheetDocument);
+      await applyRuntimeWorkbookMutation({
+        sheetDocumentId,
+        activeSheetId,
+        previousWorkbook: latestPersistedWorkbook,
+        nextWorkbook: decodeWorkbookDocument(nextWorkbook),
+      });
+    },
+  });
+  return true;
+}
+
+registerActionRequestResolutionHandler(async (request) => {
+  try {
+    await recomputeSheetCellForResolvedActionRequest(request);
+  } catch (error) {
+    console.error('[actions] failed to recompute resolved request', error);
+  }
+});
 
 async function resolveRequiredChannelsForFormula(sheetDocument, activeSheetId, cellId) {
   await ensureDefaultSettings();
@@ -202,6 +275,7 @@ async function resolveRequiredChannelsForFormula(sheetDocument, activeSheetId, c
 }
 
 export const Sheets = defineModel('sheets');
+const runtimeMutationQueueBySheetId = new Map();
 export { RecomputeTraces };
 
 function collectChangedSignalKinds(signals) {
@@ -938,21 +1012,32 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
   if (!binaryArtifact) return null;
   const extractedContent =
     job && Object.prototype.hasOwnProperty.call(job, 'result')
-      ? String(job.result == null ? '' : job.result)
+      ? typeof job.result === 'object' && job.result
+        ? String(job.result.content || '')
+        : String(job.result == null ? '' : job.result)
       : '';
-  const textArtifact = await createTextArtifact({
-    text: extractedContent,
-    mimeType: 'text/plain; charset=utf-8',
-    fileName: `${String(binaryArtifact.fileName || source.name || 'attachment')}.txt`,
-    owner: {
-      ownerType: 'workbook-cell',
-      ownerId: [
-        String(sheetDocumentId || '').trim(),
-        String(sheetId || '').trim(),
-        String(cellId || '').trim().toUpperCase(),
-      ].join(':'),
-    },
-  });
+  const infoMessage =
+    job &&
+    job.result &&
+    typeof job.result === 'object' &&
+    String(job.result.info || '').trim()
+      ? String(job.result.info || '').trim()
+      : '';
+  const textArtifact = extractedContent
+    ? await createTextArtifact({
+        text: extractedContent,
+        mimeType: 'text/plain; charset=utf-8',
+        fileName: `${String(binaryArtifact.fileName || source.name || 'attachment')}.txt`,
+        owner: {
+          ownerType: 'workbook-cell',
+          ownerId: [
+            String(sheetDocumentId || '').trim(),
+            String(sheetId || '').trim(),
+            String(cellId || '').trim().toUpperCase(),
+          ].join(':'),
+        },
+      })
+    : null;
   const mimeType = String(binaryArtifact.mimeType || source.type || '').trim();
   return {
     ...source,
@@ -968,6 +1053,7 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
         : '',
     statusText: '',
     error: '',
+    info: infoMessage,
     pending: false,
     converting: false,
     attachmentRequestId: '',
@@ -3525,7 +3611,9 @@ async function applyRuntimeFileDependencyBindings({
         nextSource = String(getCellSourceText(localRecord) || '').trim();
       }
     }
-    const nextAttachmentSource = String(nextSource || '').startsWith('__ATTACHMENT__:')
+    const nextAttachmentSource =
+      (String(nextSource || '').startsWith('__ATTACHMENT__:') ||
+        String(nextSource || '').startsWith('ATTACHMENT:'))
       ? nextSource
       : '';
     const existing = getWorkbookCellRecord(workbook, sheetId, cellId);
@@ -4261,6 +4349,7 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
           binaryArtifactId: String(result.binaryArtifactId || '').trim(),
           downloadUrl: String(result.downloadUrl || '').trim(),
           previewUrl: String(result.previewUrl || '').trim(),
+          info: String(result.info || '').trim(),
           statusText: '',
           error: '',
           pending: false,
@@ -4286,6 +4375,15 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
 
   const result =
     source.result && typeof source.result === 'object' ? source.result : null;
+  const resultContent = String(
+    result && Object.prototype.hasOwnProperty.call(result, 'content')
+      ? result.content
+      : '',
+  );
+  const resultAttachment = parseAttachmentSourceValue(resultContent);
+  const canonicalResultContent = resultAttachment
+    ? buildAttachmentSourceValue(resultAttachment)
+    : resultContent;
   return continueAsyncCellRun(normalizedMeta, {
     debugTraceId: String(source.debugTraceId || ''),
     computeReasonAI: 'ai-result-apply',
@@ -4306,9 +4404,20 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
       );
       formulaEngine.installedVirtualFormulaDefinitions =
         await loadInstalledVirtualFormulaDefinitions('local-runtime');
-      if (result && result.cacheKey) {
+      if (resultAttachment) {
+        storageService.setComputedCellValue(
+          sourceSheetId,
+          normalizedMeta.sourceCellId,
+          canonicalResultContent,
+          'resolved',
+          '',
+          {
+            displayValue: String(resultAttachment.name || '').trim(),
+          },
+        );
+      } else if (result && result.cacheKey) {
         const cacheKind = String(result.cacheKind || '').trim().toLowerCase();
-        const content = String(result.content == null ? '' : result.content);
+        const content = resultContent;
         if (cacheKind === 'table') {
           const parsedTable = aiService.parseTableResponse(content);
           storageService.setCacheValue(
@@ -4353,15 +4462,18 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
             },
           );
         } else if (cacheKind === 'ask') {
-          storageService.setCacheValue(String(result.cacheKey), content.trim());
+          const canonicalContent = parseAttachmentSourceValue(content)
+            ? buildAttachmentSourceValue(parseAttachmentSourceValue(content))
+            : content.trim();
+          storageService.setCacheValue(String(result.cacheKey), canonicalContent);
           storageService.setComputedCellValue(
             sourceSheetId,
             normalizedMeta.sourceCellId,
-            content.trim(),
+            canonicalContent,
             'resolved',
             '',
             {
-              displayValue: content.trim(),
+              displayValue: canonicalContent,
             },
           );
         }
@@ -4749,69 +4861,71 @@ export async function applyRuntimeWorkbookMutation({
   suppressEvents = false,
 }) {
   const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
-  const normalizedActiveSheetId = String(activeSheetId || '').trim();
-  if (!normalizedSheetDocumentId) {
-    throw new AppError(
-      'sheet-not-found',
-      'Runtime workbook mutation requires a sheetDocumentId',
-    );
-  }
-
-  const normalizedNextWorkbook = decodeWorkbookDocument(nextWorkbook || {});
-  const normalizedPreviousWorkbook = previousWorkbook
-    ? decodeWorkbookDocument(previousWorkbook)
-    : getMergedWorkbookFromSheetDocument(
-        await Sheets.findOneAsync(
-          { _id: normalizedSheetDocumentId },
-          { fields: { workbook: 1, runtimeWorkbook: 1 } },
-        ),
+  return runSerializedRuntimeMutation(normalizedSheetDocumentId, async () => {
+    const normalizedActiveSheetId = String(activeSheetId || '').trim();
+    if (!normalizedSheetDocumentId) {
+      throw new AppError(
+        'sheet-not-found',
+        'Runtime workbook mutation requires a sheetDocumentId',
       );
-  const changedCellIds = normalizedActiveSheetId
-    ? collectChangedRuntimeCellIdsForSheet(
-        normalizedPreviousWorkbook,
-        normalizedNextWorkbook,
-        normalizedActiveSheetId,
-      )
-    : [];
-  const persistedAt = new Date();
-  await updateSheetRuntimeFields(normalizedSheetDocumentId, {
-    set: {
-      runtimeWorkbook: encodeWorkbookForDocument(
-        buildRuntimeWorkbookSnapshot(
-          stripWorkbookAttachmentInlineData(
-            decodeWorkbookDocument(normalizedNextWorkbook),
+    }
+
+    const normalizedNextWorkbook = decodeWorkbookDocument(nextWorkbook || {});
+    const normalizedPreviousWorkbook = previousWorkbook
+      ? decodeWorkbookDocument(previousWorkbook)
+      : getMergedWorkbookFromSheetDocument(
+          await Sheets.findOneAsync(
+            { _id: normalizedSheetDocumentId },
+            { fields: { workbook: 1, runtimeWorkbook: 1 } },
+          ),
+        );
+    const changedCellIds = normalizedActiveSheetId
+      ? collectChangedRuntimeCellIdsForSheet(
+          normalizedPreviousWorkbook,
+          normalizedNextWorkbook,
+          normalizedActiveSheetId,
+        )
+      : [];
+    const persistedAt = new Date();
+    await updateSheetRuntimeFields(normalizedSheetDocumentId, {
+      set: {
+        runtimeWorkbook: encodeWorkbookForDocument(
+          buildRuntimeWorkbookSnapshot(
+            stripWorkbookAttachmentInlineData(
+              decodeWorkbookDocument(normalizedNextWorkbook),
+            ),
           ),
         ),
-      ),
-      ...buildSheetChannelIndexFields(normalizedNextWorkbook),
-      runtimeUpdatedAt: persistedAt,
-    },
-    unset: {
-      storage: '',
-    },
-  });
-  const runtimeRevision = toWorkbookRevision(persistedAt);
-  if (!suppressEvents && normalizedActiveSheetId && changedCellIds.length) {
-    publishWorkbookRuntimeUpdatedEvent({
-      sheetDocumentId: normalizedSheetDocumentId,
-      activeSheetId: normalizedActiveSheetId,
-      debugTraceId: String(debugTraceId || ''),
-      revision: runtimeRevision,
+        ...buildSheetChannelIndexFields(normalizedNextWorkbook),
+        runtimeUpdatedAt: persistedAt,
+      },
+      unset: {
+        storage: '',
+      },
+    });
+    const runtimeRevision = toWorkbookRevision(persistedAt);
+    if (!suppressEvents && normalizedActiveSheetId && changedCellIds.length) {
+      publishWorkbookRuntimeUpdatedEvent({
+        sheetDocumentId: normalizedSheetDocumentId,
+        activeSheetId: normalizedActiveSheetId,
+        debugTraceId: String(debugTraceId || ''),
+        revision: runtimeRevision,
+        runtimeRevision,
+        changedCellIds,
+        cellPatchBySheet: buildCellPatchBySheet(
+          normalizedNextWorkbook,
+          normalizedActiveSheetId,
+          changedCellIds,
+        ),
+        channelLabel: String(channelLabel || ''),
+      });
+    }
+    return {
       runtimeRevision,
       changedCellIds,
-      cellPatchBySheet: buildCellPatchBySheet(
-        normalizedNextWorkbook,
-        normalizedActiveSheetId,
-        changedCellIds,
-      ),
-      channelLabel: String(channelLabel || ''),
-    });
-  }
-  return {
-    runtimeRevision,
-    changedCellIds,
-    workbook: normalizedNextWorkbook,
-  };
+      workbook: normalizedNextWorkbook,
+    };
+  });
 }
 
 function buildWorkbookCellPatchRecord(workbook, sheetId, cellId) {

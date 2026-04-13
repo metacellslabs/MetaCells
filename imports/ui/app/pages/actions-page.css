@@ -1,0 +1,42 @@
+.actions-page__body {
+  min-height: 0;
+}
+
+.actions-page__content {
+  width: 100%;
+  min-width: 0;
+}
+
+.actions-page__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.actions-page__header-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.actions-page__count {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.actions-page__error {
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-soft);
+  border-radius: var(--radius-sm);
+}
+
+.actions-page__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}

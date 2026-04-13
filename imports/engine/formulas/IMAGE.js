@@ -29,12 +29,19 @@ export default defineFormula({
       throw new Error('IMAGE: AI image generation is unavailable');
     }
     return engine.aiService.generateImageAttachment(prompt, {
+      forceRefresh: !!(options && options.forceRefreshAI),
       queueMeta: {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
         formulaKind: 'image',
         sourceCellId: String(cellId || '').toUpperCase(),
+        triggeredBy:
+          options && options.manualTriggerAI
+            ? 'user'
+            : options && options.forceRefreshAI
+              ? 'refresh'
+              : 'auto',
       },
       fileName: `${String(cellId || 'image').toLowerCase()}.png`,
       pendingAttachmentSource: buildPendingAttachment(

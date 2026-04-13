@@ -44,12 +44,31 @@ function buildAttachmentQueueMeta(app, ctx) {
   var activeSheetId = String(sourceCtx.sheetId || '').trim();
   var sourceCellId = String(sourceCtx.cellId || '').toUpperCase().trim();
   if (!sheetDocumentId || !activeSheetId || !sourceCellId) return null;
+  var cellMeta =
+    sourceApp && typeof sourceApp.getCellMeta === 'function'
+      ? sourceApp.getCellMeta(sourceCellId)
+      : null;
+  var aiMeta = cellMeta && cellMeta.ai && typeof cellMeta.ai === 'object'
+    ? cellMeta.ai
+    : null;
   return {
     sheetDocumentId: sheetDocumentId,
     activeSheetId: activeSheetId,
     sourceCellId: sourceCellId,
     attachmentRequestId: String(sourceCtx.attachmentRequestId || '').trim(),
+    providerId: String((aiMeta && aiMeta.providerId) || '').trim(),
+    modelId: String((aiMeta && aiMeta.modelId) || '').trim(),
   };
+}
+
+function isImageAttachmentWithoutContent(attachment) {
+  var source = attachment && typeof attachment === 'object' ? attachment : {};
+  return (
+    String(source.type || '').toLowerCase().indexOf('image/') === 0 &&
+    !!String(source.binaryArtifactId || '').trim() &&
+    !String(source.content || '').trim() &&
+    !String(source.contentArtifactId || '').trim()
+  );
 }
 
 function createAttachmentRequestId() {
@@ -366,6 +385,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         binaryArtifactId: extracted && extracted.binaryArtifactId,
         downloadUrl: extracted && extracted.downloadUrl,
         previewUrl: extracted && extracted.previewUrl,
+        info: extracted && extracted.info,
         statusText: '',
         error: '',
         startedAt: '',
@@ -434,6 +454,7 @@ async function applyAttachmentResultToCell(app, ctx, result) {
       binaryArtifactId: result && result.binaryArtifactId,
       downloadUrl: result && result.downloadUrl,
       previewUrl: result && result.previewUrl,
+      info: result && result.info,
       statusText: '',
       error: '',
       startedAt: '',
@@ -465,6 +486,38 @@ async function applyAttachmentResultToCell(app, ctx, result) {
   revealAttachmentCell(app, ctx.sheetId, ctx.cellId);
   forceRenderAttachmentCell(app, ctx.sheetId, ctx.cellId);
   refreshAttachmentUi(app, ctx.sheetId);
+  return true;
+}
+
+export async function refreshImageAttachmentDescription(app, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  if (!app) return false;
+  var sheetId = String(opts.sheetId || getVisibleSheetId(app) || '');
+  var cellId = String(opts.cellId || '').toUpperCase();
+  if (!sheetId || !cellId) return false;
+  var attachment = resolveCellAttachment(app, sheetId, cellId);
+  if (!isImageAttachmentWithoutContent(attachment)) return false;
+  var result = await withClientTimeout(
+    rpc('files.describeImageAttachment', String(attachment.binaryArtifactId || ''), {
+      queueMeta: buildAttachmentQueueMeta(app, {
+        sheetId: sheetId,
+        cellId: cellId,
+      }),
+    }),
+    ATTACHMENT_RPC_TIMEOUT_MS,
+    'Image description timed out',
+  );
+  await applyAttachmentResultToCell(
+    app,
+    {
+      sheetId: sheetId,
+      cellId: cellId,
+    },
+    {
+      ...(attachment || {}),
+      ...(result && typeof result === 'object' ? result : {}),
+    },
+  );
   return true;
 }
 
@@ -576,6 +629,7 @@ export function readAttachedFileContent(app, file, preparedBase64, ctx) {
         binaryArtifactId: String((result && result.binaryArtifactId) || ''),
         downloadUrl: String((result && result.downloadUrl) || ''),
         previewUrl: String((result && result.previewUrl) || ''),
+        info: String((result && result.info) || ''),
       };
     });
 }

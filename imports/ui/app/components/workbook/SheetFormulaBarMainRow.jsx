@@ -49,6 +49,35 @@ function AssistantToolbarButton({ onClick }) {
   );
 }
 
+function ApprovalsToolbarButton({ count = 0, onClick }) {
+  const normalizedCount = Math.max(0, Number(count) || 0);
+  return (
+    <button
+      type="button"
+      className="approvals-toolbar-button"
+      aria-label={
+        normalizedCount > 0
+          ? `Open approvals, ${normalizedCount} pending`
+          : 'Open approvals'
+      }
+      title={normalizedCount > 0 ? `${normalizedCount} pending approvals` : 'Open approvals'}
+      onClick={onClick}
+    >
+      <span className="approvals-toolbar-button__icon" aria-hidden="true">
+        <LucideIcon size={16}>
+          <path d="M15 17h5l-1.4-1.4a2 2 0 0 1-.6-1.4V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5" />
+          <path d="M10 17a2 2 0 0 0 4 0" />
+        </LucideIcon>
+      </span>
+      {normalizedCount > 0 ? (
+        <span className="approvals-toolbar-button__badge">
+          {normalizedCount > 99 ? '99+' : normalizedCount}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 function shouldIgnoreToolbarMouseLeave(event) {
   const nextTarget = event.relatedTarget;
   return !!(
@@ -99,12 +128,16 @@ export function SheetFormulaBarMainRow({
   onToggleDisplayModePicker,
   onApplyDisplayMode,
   onToggleAssistantPanel,
+  onOpenApprovals,
+  approvalsCount = 0,
 }) {
   const navigate = useNavigate();
   const namedCellJumpRef = useRef(null);
   const aiModePickerRef = useRef(null);
   const displayModePickerRef = useRef(null);
   const workbookPickerRef = useRef(null);
+  const aiModePickerCloseTimerRef = useRef(null);
+  const displayModePickerCloseTimerRef = useRef(null);
   const workbookPickerCloseTimerRef = useRef(null);
   const [workbookPickerOpen, setWorkbookPickerOpen] = useState(false);
   const [workbookPickerLoading, setWorkbookPickerLoading] = useState(false);
@@ -163,7 +196,10 @@ export function SheetFormulaBarMainRow({
   const showEditorZone = isVisible('formulaInput');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
   const showActionsZone =
-    isVisible('updateAi') || isVisible('assistant') || isVisible('help');
+    isVisible('updateAi') ||
+    isVisible('assistant') ||
+    isVisible('help') ||
+    typeof onOpenApprovals === 'function';
 
   const clearWorkbookPickerCloseTimer = () => {
     if (workbookPickerCloseTimerRef.current != null) {
@@ -182,6 +218,40 @@ export function SheetFormulaBarMainRow({
     workbookPickerCloseTimerRef.current = window.setTimeout(() => {
       workbookPickerCloseTimerRef.current = null;
       setWorkbookPickerOpen(false);
+    }, 140);
+  };
+
+  const clearAIModePickerCloseTimer = () => {
+    if (aiModePickerCloseTimerRef.current != null) {
+      window.clearTimeout(aiModePickerCloseTimerRef.current);
+      aiModePickerCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleAIModePickerClose = () => {
+    clearAIModePickerCloseTimer();
+    aiModePickerCloseTimerRef.current = window.setTimeout(() => {
+      aiModePickerCloseTimerRef.current = null;
+      if (aiModeUi.pickerOpen) {
+        onToggleAIModePicker();
+      }
+    }, 140);
+  };
+
+  const clearDisplayModePickerCloseTimer = () => {
+    if (displayModePickerCloseTimerRef.current != null) {
+      window.clearTimeout(displayModePickerCloseTimerRef.current);
+      displayModePickerCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleDisplayModePickerClose = () => {
+    clearDisplayModePickerCloseTimer();
+    displayModePickerCloseTimerRef.current = window.setTimeout(() => {
+      displayModePickerCloseTimerRef.current = null;
+      if (displayModeUi.pickerOpen) {
+        onToggleDisplayModePicker();
+      }
     }, 140);
   };
 
@@ -211,6 +281,8 @@ export function SheetFormulaBarMainRow({
 
   useEffect(
     () => () => {
+      clearAIModePickerCloseTimer();
+      clearDisplayModePickerCloseTimer();
       clearWorkbookPickerCloseTimer();
     },
     [],
@@ -563,6 +635,9 @@ export function SheetFormulaBarMainRow({
                 <div
                   className="ai-mode-picker"
                   ref={aiModePickerRef}
+                  onMouseEnter={() => {
+                    clearAIModePickerCloseTimer();
+                  }}
                   onMouseLeave={(event) => {
                     if (
                       !aiModeUi.pickerOpen ||
@@ -570,7 +645,7 @@ export function SheetFormulaBarMainRow({
                     ) {
                       return;
                     }
-                    onToggleAIModePicker();
+                    scheduleAIModePickerClose();
                   }}
                 >
                   <div>
@@ -645,6 +720,9 @@ export function SheetFormulaBarMainRow({
                 <div
                   className="display-mode-picker"
                   ref={displayModePickerRef}
+                  onMouseEnter={() => {
+                    clearDisplayModePickerCloseTimer();
+                  }}
                   onMouseLeave={(event) => {
                     if (
                       !displayModeUi.pickerOpen ||
@@ -652,7 +730,7 @@ export function SheetFormulaBarMainRow({
                     ) {
                       return;
                     }
-                    onToggleDisplayModePicker();
+                    scheduleDisplayModePickerClose();
                   }}
                 >
                   <div>
@@ -768,6 +846,12 @@ export function SheetFormulaBarMainRow({
               ) : null}
               {isVisible('assistant') ? (
                 <AssistantToolbarButton onClick={onToggleAssistantPanel} />
+              ) : null}
+              {typeof onOpenApprovals === 'function' ? (
+                <ApprovalsToolbarButton
+                  count={approvalsCount}
+                  onClick={onOpenApprovals}
+                />
               ) : null}
               {isVisible('help') ? (
                 <button

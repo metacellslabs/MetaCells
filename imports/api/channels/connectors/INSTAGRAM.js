@@ -11,6 +11,7 @@ export default defineChannelConnector({
   providerTemplate: 'social-provider',
   providerFeatures: {
     supportsOAuth: true,
+    supportsInteractiveOAuth: true,
     supportsPublishing: true,
     supportsImagePosts: true,
     supportsVideoPosts: true,

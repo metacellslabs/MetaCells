@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync, spawn } = require('child_process');
+const JSZip = require('jszip');
 const { debugLog } = require('../imports/lib/debug-log.cjs');
 
 const projectRoot = path.resolve(__dirname, '..');
@@ -12,8 +14,14 @@ const backendRuntimeDependenciesPath = path.join(
   'scripts',
   'desktop-backend-runtime-dependencies.json',
 );
+const channelRuntimeDependenciesPath = path.join(
+  projectRoot,
+  'scripts',
+  'desktop-channel-runtime-dependencies.json',
+);
 const stagedBackendRoot = path.join(runtimeRoot, 'backend');
 const stagedNodeRoot = path.join(runtimeRoot, 'node');
+const hubArtifactsRoot = path.join(projectRoot, 'dist', 'hub-channel-runtime');
 const targetPlatform = process.env.METACELLS_DESKTOP_TARGET_PLATFORM || process.platform;
 const targetArch = process.env.METACELLS_DESKTOP_TARGET_ARCH || process.arch;
 const desktopMode = String(process.env.METACELLS_DESKTOP_MODE || 'build').trim().toLowerCase();
@@ -32,7 +40,42 @@ const NODE_MODULES_PRUNE_DIR_NAMES = new Set([
 const NODE_MODULES_PRUNE_FILE_PATTERNS = [
   /\.d\.ts$/i,
   /\.map$/i,
+  /\.md$/i,
+  /\.markdown$/i,
+  /\.pdf$/i,
+  /(?:^|\/)tsconfig(?:\.[^/]+)?$/i,
   /(?:^|\/)(?:readme|changelog|changes|history|contributing|security)(?:\.[^/]+)?$/i,
+];
+const BUNDLE_PRUNE_DIR_NAMES = new Set([
+  'src',
+  'test',
+  'tests',
+  'docs',
+  'doc',
+  'example',
+  'examples',
+  '.github',
+]);
+const BUNDLE_PRUNE_FILE_PATTERNS = [
+  /\.d\.ts$/i,
+  /\.ts$/i,
+  /\.map$/i,
+  /\.md$/i,
+  /\.markdown$/i,
+  /\.pdf$/i,
+  /(?:^|\/)tsconfig(?:\.[^/]+)?$/i,
+  /(?:^|\/)package-lock\.json$/i,
+  /(?:^|\/)(?:readme|changelog|changes|history|contributing|security)(?:\.[^/]+)?$/i,
+];
+const CHANNEL_RUNTIME_SOURCE_RELATIVE_PATHS = [
+  'imports/api/channels',
+  'imports/api/channel-packages',
+];
+const BASE_BUNDLE_CHANNEL_STRIP_RELATIVE_PATHS = [
+  'imports/api/channels/connectors',
+  'imports/api/channels/server/handlers',
+  'imports/api/channels/extensions',
+  'imports/api/channel-packages',
 ];
 
 function getSpawnEnv() {
@@ -64,6 +107,11 @@ function run(command, args, options = {}) {
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function writeTextFile(filePath, content) {
+  ensureDir(path.dirname(filePath));
+  fs.writeFileSync(filePath, String(content || ''));
 }
 
 function pruneNodeModulesJunk(nodeModulesRoot) {
@@ -98,9 +146,45 @@ function pruneNodeModulesJunk(nodeModulesRoot) {
   }
 }
 
+function pruneBundleJunk(bundleRoot) {
+  if (!fs.existsSync(bundleRoot)) return;
+
+  const stack = [bundleRoot];
+  while (stack.length) {
+    const currentPath = stack.pop();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(currentPath, { withFileTypes: true });
+    } catch (_error) {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const entryPath = path.join(currentPath, entry.name);
+      const relativePath = path.relative(bundleRoot, entryPath).replaceAll(path.sep, '/');
+      if (entry.isFile()) {
+        if (BUNDLE_PRUNE_FILE_PATTERNS.some((pattern) => pattern.test(relativePath))) {
+          fs.rmSync(entryPath, { force: true });
+        }
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      if (entry.name === 'node_modules') {
+        continue;
+      }
+      if (BUNDLE_PRUNE_DIR_NAMES.has(entry.name)) {
+        fs.rmSync(entryPath, { recursive: true, force: true });
+        continue;
+      }
+      stack.push(entryPath);
+    }
+  }
+}
+
 function removeBundleRuntimeJunk(bundleRoot) {
   fs.rmSync(path.join(bundleRoot, 'package-lock.json'), { force: true });
   pruneNodeModulesJunk(path.join(bundleRoot, 'node_modules'));
+  pruneBundleJunk(bundleRoot);
 }
 
 function getBundledNodeFilename() {
@@ -301,15 +385,38 @@ function readProjectPackageJson() {
 }
 
 function readBackendRuntimeDependencies() {
-  const source = JSON.parse(
-    fs.readFileSync(backendRuntimeDependenciesPath, 'utf8'),
-  );
+  return readRuntimeDependencies(backendRuntimeDependenciesPath);
+}
+
+function readChannelRuntimeDependencies() {
+  return readRuntimeDependencies(channelRuntimeDependenciesPath);
+}
+
+function readRuntimeDependencyDescriptors(filePath) {
+  const source = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   if (!Array.isArray(source) || !source.length) {
-    throw new Error(
-      `Backend runtime dependency list is empty: ${backendRuntimeDependenciesPath}`,
-    );
+    throw new Error(`Runtime dependency list is empty: ${filePath}`);
   }
-  return source.map((value) => String(value || '').trim()).filter(Boolean);
+
+  return source
+    .map((entry) => {
+      if (typeof entry === 'string') {
+        const name = String(entry || '').trim();
+        return name ? { name, version: '' } : null;
+      }
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return null;
+      }
+      const name = String(entry.name || '').trim();
+      const version = String(entry.version || '').trim();
+      if (!name) return null;
+      return { name, version };
+    })
+    .filter(Boolean);
+}
+
+function readRuntimeDependencies(filePath) {
+  return readRuntimeDependencyDescriptors(filePath).map((item) => item.name);
 }
 
 function readInstalledPackageVersion(name) {
@@ -326,29 +433,566 @@ function resolveRuntimeDependencyVersion(name, rootDependencies) {
   throw new Error(`Missing runtime dependency "${name}" in package.json and node_modules`);
 }
 
-function buildDesktopRuntimePackageJson() {
+function buildRuntimePackageJson(options = {}) {
+  const {
+    dependencyFilePath = backendRuntimeDependenciesPath,
+    packageNameSuffix = 'desktop-runtime',
+    main = 'server.js',
+  } = options;
   const rootPackageJson = readProjectPackageJson();
   const rootDependencies = rootPackageJson.dependencies || {};
-  const runtimeDependencyNames = readBackendRuntimeDependencies();
+  const runtimeDependencies = readRuntimeDependencyDescriptors(dependencyFilePath);
   const dependencies = {};
 
-  runtimeDependencyNames.forEach((name) => {
-    dependencies[name] = resolveRuntimeDependencyVersion(name, rootDependencies);
+  runtimeDependencies.forEach(({ name, version }) => {
+    dependencies[name] = version || resolveRuntimeDependencyVersion(name, rootDependencies);
   });
 
   return {
-    name: `${rootPackageJson.name || 'metacells'}-desktop-runtime`,
+    name: `${rootPackageJson.name || 'metacells'}-${packageNameSuffix}`,
     private: true,
     type: 'module',
     version: rootPackageJson.version || '0.0.0',
-    main: 'server.js',
+    main,
     dependencies,
+  };
+}
+
+function buildDesktopRuntimePackageJson() {
+  return buildRuntimePackageJson({
+    dependencyFilePath: backendRuntimeDependenciesPath,
+    packageNameSuffix: 'desktop-runtime',
+    main: 'server.js',
+  });
+}
+
+function buildChannelRuntimePackageJson() {
+  return buildRuntimePackageJson({
+    dependencyFilePath: channelRuntimeDependenciesPath,
+    packageNameSuffix: 'desktop-channel-runtime',
+    main: 'imports/api/channels/connectors/index.js',
+  });
+}
+
+function createChannelConnectorsStub() {
+  return `const CONNECTORS = [];
+const CONNECTOR_MANIFEST = [];
+
+export function getRegisteredChannelConnectors() {
+  return CONNECTORS.slice();
+}
+
+export function getRegisteredChannelConnectorManifest() {
+  return CONNECTOR_MANIFEST.slice();
+}
+
+export function getRegisteredChannelConnectorById(_connectorId) {
+  return null;
+}
+
+export function buildChannelHelpSection() {
+  return {
+    title: 'Channels',
+    items: [
+      'This desktop build does not bundle channel executables.',
+      'Download and install the channel runtime pack from Hub to enable channels.',
+    ],
+  };
+}
+`;
+}
+
+function createChannelHandlersStub() {
+  return `const CHANNEL_HANDLERS = [];
+
+export function getRegisteredChannelHandlers() {
+  return CHANNEL_HANDLERS.slice();
+}
+
+export function getRegisteredChannelHandlerById(_connectorId) {
+  return null;
+}
+`;
+}
+
+function createChannelPackagesStub() {
+  return `import { defineModel } from '../../../lib/orm.js';
+import { AppError } from '../../../lib/app-error.js';
+import { check, Match } from '../../../lib/check.js';
+import { registerMethods } from '../../../lib/rpc.js';
+
+export const ChannelPackageDefinitions = defineModel('channel_package_definitions');
+
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function normalizeText(value) {
+  return String(value == null ? '' : value).trim();
+}
+
+function normalizeStringArray(values) {
+  return (Array.isArray(values) ? values : [])
+    .map((item) => normalizeText(item))
+    .filter(Boolean);
+}
+
+function normalizeFeatureFlags(features) {
+  const source = asPlainObject(features);
+  const normalized = {};
+  Object.keys(source).forEach((key) => {
+    normalized[String(key)] = !!source[key];
+  });
+  return normalized;
+}
+
+function sanitizeConnector(connector) {
+  const source = asPlainObject(connector);
+  if (!source.id) return null;
+  return {
+    id: normalizeText(source.id),
+    type: normalizeText(source.type),
+    name: normalizeText(source.name),
+    description: normalizeText(source.description),
+    packageName: normalizeText(source.packageName),
+    providerTemplate: normalizeText(source.providerTemplate),
+    providerFeatures: normalizeFeatureFlags(source.providerFeatures),
+    capabilities: asPlainObject(source.capabilities),
+    settingsFields: Array.isArray(source.settingsFields) ? source.settingsFields : [],
+    mentioningFormulas: normalizeStringArray(source.mentioningFormulas),
+    help: normalizeStringArray(source.help),
+  };
+}
+
+function sanitizeHandler(handler) {
+  const source = asPlainObject(handler);
+  if (!source.id) return null;
+  return {
+    id: normalizeText(source.id),
+    name: normalizeText(source.name),
+    summary: normalizeText(source.summary),
+    docs: normalizeStringArray(source.docs),
+    providerTemplate: normalizeText(source.providerTemplate),
+    providerFeatures: normalizeFeatureFlags(source.providerFeatures),
+    capabilities: asPlainObject(source.capabilities),
+    popularMethods: normalizeStringArray(source.popularMethods),
+  };
+}
+
+function normalizeChannelPackage(input) {
+  const source = asPlainObject(input);
+  const manifest = asPlainObject(source.manifest);
+  const blueprint = asPlainObject(source.blueprint);
+  const connector = sanitizeConnector(source.connector);
+  const handler = sanitizeHandler(source.handler);
+  const packageId = normalizeText(
+    manifest.id || blueprint.id || source.id || (connector && connector.id) || (handler && handler.id),
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  if (!packageId) {
+    throw new AppError('channel-package-invalid', 'Channel package is missing an id');
+  }
+
+  const title = normalizeText(
+    manifest.title || blueprint.name || (connector && connector.name) || (handler && handler.name) || packageId,
+  );
+  const connectorId = normalizeText(
+    manifest.connectorId || blueprint.connectorId || (connector && connector.id) || (handler && handler.id),
+  );
+  const providerTemplate = normalizeText(
+    manifest.providerTemplate || blueprint.providerTemplate || (connector && connector.providerTemplate) || (handler && handler.providerTemplate) || 'channel',
+  );
+
+  return {
+    manifest: {
+      format: 'metacells-hub-package',
+      kind: 'channel',
+      id: packageId,
+      packageVersion: Number(manifest.packageVersion || manifest.version) || 1,
+      title,
+      description: normalizeText(manifest.description || blueprint.summary),
+      tags: normalizeStringArray(manifest.tags),
+      connectorId,
+      providerKey: normalizeText(manifest.providerKey || blueprint.providerKey || blueprint.provider),
+      providerTemplate,
+      exportedAt: normalizeText(manifest.exportedAt) || new Date().toISOString(),
+    },
+    blueprint: {
+      id: normalizeText(blueprint.id || packageId),
+      connectorId,
+      providerKey: normalizeText(blueprint.providerKey || blueprint.provider || packageId),
+      name: normalizeText(blueprint.name || title),
+      provider: normalizeText(blueprint.provider || title),
+      providerTemplate,
+      status: normalizeText(blueprint.status || 'published'),
+      maturity: normalizeText(blueprint.maturity || blueprint.status || 'published'),
+      docs: normalizeStringArray(blueprint.docs),
+      summary: normalizeText(blueprint.summary || manifest.description),
+      popularMethods: normalizeStringArray(blueprint.popularMethods),
+      entities: normalizeStringArray(blueprint.entities),
+      features: normalizeFeatureFlags(blueprint.features),
+      notes: normalizeStringArray(blueprint.notes),
+    },
+    connector,
+    handler,
+    metadata: {
+      executableBuiltIn: false,
+      activationConnectorId:
+        normalizeText(source.metadata && source.metadata.activationConnectorId) || connectorId,
+    },
+  };
+}
+
+async function upsertChannelPackageDefinition(normalizedPackage, publishState = 'installed') {
+  const pkg = normalizeChannelPackage(normalizedPackage);
+  const existing = await ChannelPackageDefinitions.findOneAsync({
+    'manifest.id': pkg.manifest.id,
+  });
+  const payload = {
+    manifest: pkg.manifest,
+    blueprint: pkg.blueprint,
+    connector: pkg.connector,
+    handler: pkg.handler,
+    metadata: pkg.metadata,
+    publishState: normalizeText(publishState || 'installed').toLowerCase() || 'installed',
+  };
+  if (existing && existing._id) {
+    await ChannelPackageDefinitions.updateAsync(existing._id, { $set: payload });
+    return ChannelPackageDefinitions.findByIdAsync(existing._id);
+  }
+  return ChannelPackageDefinitions.createAsync(payload);
+}
+
+registerMethods({
+  async 'channelPackages.exportBlueprintPackage'(providerId) {
+    check(providerId, String);
+    throw new AppError(
+      'channel-package-not-built-in',
+      'This desktop build does not bundle channel executables. Download channel packages from Hub.',
+    );
+  },
+
+  async 'channelPackages.previewImportPackage'(pkg) {
+    check(pkg, Object);
+    const normalized = normalizeChannelPackage(pkg);
+    return {
+      package: normalized,
+      installable: false,
+      mode: 'metadata-only',
+    };
+  },
+
+  async 'channelPackages.importPackage'(input) {
+    check(input, {
+      package: Object,
+      publishState: Match.Maybe(String),
+    });
+    const normalized = normalizeChannelPackage(input.package || {});
+    const record = await upsertChannelPackageDefinition(
+      normalized,
+      normalizeText(input.publishState || 'installed'),
+    );
+    return {
+      definition: record,
+      package: normalized,
+      installable: false,
+      mode: 'metadata-only',
+    };
+  },
+
+  async 'channelPackages.listLocalPackages'() {
+    return ChannelPackageDefinitions.find({}, { sort: { updatedAt: -1, _id: -1 } }).fetchAsync();
+  },
+
+  async 'channelPackages.listAvailableBlueprints'() {
+    return [];
+  },
+
+  async 'channelPackages.removePackage'(packageId) {
+    check(packageId, String);
+    const normalizedPackageId = normalizeText(packageId);
+    if (!normalizedPackageId) {
+      throw new AppError('channel-package-invalid', 'Package id is required');
+    }
+    const existing = await ChannelPackageDefinitions.findOneAsync({
+      'manifest.id': normalizedPackageId,
+    });
+    if (!existing || !existing._id) {
+      throw new AppError('channel-package-not-found', 'Installed channel package not found');
+    }
+    await ChannelPackageDefinitions.removeAsync(existing._id);
+    return { ok: true, packageId: normalizedPackageId };
+  },
+});
+`;
+}
+
+function stripBundledChannelRuntime(bundleRoot) {
+  BASE_BUNDLE_CHANNEL_STRIP_RELATIVE_PATHS.forEach((relativePath) => {
+    fs.rmSync(path.join(bundleRoot, relativePath), { recursive: true, force: true });
+  });
+
+  writeTextFile(
+    path.join(bundleRoot, 'imports', 'api', 'channels', 'connectors', 'index.js'),
+    createChannelConnectorsStub(),
+  );
+  writeTextFile(
+    path.join(bundleRoot, 'imports', 'api', 'channels', 'server', 'handlers', 'index.js'),
+    createChannelHandlersStub(),
+  );
+  writeTextFile(
+    path.join(bundleRoot, 'imports', 'api', 'channel-packages', 'index.js'),
+    createChannelPackagesStub(),
+  );
+}
+
+async function installRuntimeDependencies(packageRoot, packageJson) {
+  fs.writeFileSync(
+    path.join(packageRoot, 'package.json'),
+    JSON.stringify(packageJson, null, 2),
+  );
+
+  const npmCacheDir = path.join(cacheRoot, 'npm-cache');
+  ensureDir(npmCacheDir);
+  const installArgs = ['install', '--omit=dev', '--cache', npmCacheDir];
+  if (isCrossTargetBuild()) {
+    installArgs.push('--ignore-scripts');
+  }
+  await run('npm', installArgs, { cwd: packageRoot });
+  removeBundleRuntimeJunk(packageRoot);
+}
+
+function collectRelativeFileEntries(rootDir) {
+  const results = [];
+  const stack = [''];
+
+  while (stack.length) {
+    const relativeDir = stack.pop();
+    const absoluteDir = path.join(rootDir, relativeDir);
+    const entries = fs.readdirSync(absoluteDir, { withFileTypes: true });
+    entries.forEach((entry) => {
+      const relativePath = path.join(relativeDir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(relativePath);
+        return;
+      }
+      if (entry.isFile()) {
+        results.push(relativePath.replaceAll(path.sep, '/'));
+      }
+    });
+  }
+
+  return results.sort();
+}
+
+async function zipDirectory(rootDir, zipPath) {
+  const zip = new JSZip();
+  const files = collectRelativeFileEntries(rootDir);
+  files.forEach((relativePath) => {
+    zip.file(relativePath, fs.readFileSync(path.join(rootDir, relativePath)));
+  });
+  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  fs.writeFileSync(zipPath, buffer);
+  return buffer;
+}
+
+function sha256Hex(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function buildConnectorPackageDescriptor(sourceRoot, connectorId) {
+  const connectorPath = path.join(
+    sourceRoot,
+    'imports',
+    'api',
+    'channels',
+    'connectors',
+    `${connectorId}.js`,
+  );
+  if (!fs.existsSync(connectorPath)) return null;
+  const source = fs.readFileSync(connectorPath, 'utf8');
+  const idMatch = source.match(/id:\s*'([^']+)'/);
+  const nameMatch = source.match(/name:\s*'([^']+)'/);
+  const typeMatch = source.match(/type:\s*'([^']+)'/);
+  const descriptionMatch = source.match(/description:\s*'([^']+)'/);
+  const packageNameMatch = source.match(/packageName:\s*'([^']+)'/);
+  const providerTemplateMatch = source.match(/providerTemplate:\s*'([^']+)'/);
+  const normalizedId = String((idMatch && idMatch[1]) || '').trim();
+  if (!normalizedId) return null;
+  const title = String((nameMatch && nameMatch[1]) || normalizedId).trim() || normalizedId;
+  const packageId = normalizedId.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return {
+    manifest: {
+      format: 'metacells-hub-package',
+      kind: 'channel',
+      id: packageId,
+      packageVersion: 1,
+      title,
+      description: String((descriptionMatch && descriptionMatch[1]) || `${title} channel package`).trim(),
+      tags: ['channel', normalizedId],
+      connectorId: normalizedId,
+      providerKey: normalizedId,
+      providerTemplate: String((providerTemplateMatch && providerTemplateMatch[1]) || 'channel').trim() || 'channel',
+      exportedAt: new Date().toISOString(),
+    },
+    blueprint: {
+      id: packageId,
+      connectorId: normalizedId,
+      providerKey: normalizedId,
+      name: title,
+      provider: title,
+      providerTemplate: String((providerTemplateMatch && providerTemplateMatch[1]) || 'channel').trim() || 'channel',
+      status: 'published',
+      maturity: 'published',
+      docs: [],
+      summary: String((descriptionMatch && descriptionMatch[1]) || `${title} channel package`).trim(),
+      popularMethods: [],
+      entities: [],
+      features: {},
+      notes: [
+        'Executable runtime is distributed separately as the desktop channels runtime pack.',
+      ],
+    },
+    connector: {
+      id: normalizedId,
+      type: String((typeMatch && typeMatch[1]) || normalizedId).trim(),
+      name: title,
+      description: String((descriptionMatch && descriptionMatch[1]) || '').trim(),
+      packageName: String((packageNameMatch && packageNameMatch[1]) || 'Hub channel package').trim(),
+      providerTemplate: String((providerTemplateMatch && providerTemplateMatch[1]) || 'channel').trim() || 'channel',
+      providerFeatures: {},
+      capabilities: {},
+      settingsFields: [],
+      mentioningFormulas: [],
+      help: [],
+    },
+    handler: {
+      id: normalizedId,
+      name: title,
+      summary: String((descriptionMatch && descriptionMatch[1]) || `${title} channel package`).trim(),
+      docs: [],
+      providerTemplate: String((providerTemplateMatch && providerTemplateMatch[1]) || 'channel').trim() || 'channel',
+      providerFeatures: {},
+      capabilities: {},
+      popularMethods: [],
+    },
+    metadata: {
+      executableBuiltIn: false,
+      activationConnectorId: normalizedId,
+      runtimePackId: `desktop-channels-runtime-${targetPlatform}-${targetArch}`,
+    },
+  };
+}
+
+async function stageChannelRuntimePack() {
+  removeDirRobust(hubArtifactsRoot);
+  ensureDir(hubArtifactsRoot);
+
+  const packId = `desktop-channels-runtime-${targetPlatform}-${targetArch}`;
+  const packRoot = path.join(hubArtifactsRoot, packId);
+  const payloadRoot = path.join(packRoot, 'payload');
+  ensureDir(payloadRoot);
+
+  CHANNEL_RUNTIME_SOURCE_RELATIVE_PATHS.forEach((relativePath) => {
+    const sourcePath = path.join(projectRoot, relativePath);
+    if (!fs.existsSync(sourcePath)) return;
+    fs.cpSync(sourcePath, path.join(payloadRoot, relativePath), { recursive: true });
+  });
+
+  await installRuntimeDependencies(payloadRoot, buildChannelRuntimePackageJson());
+
+  const connectorDescriptors = fs
+    .readdirSync(path.join(projectRoot, 'imports', 'api', 'channels', 'connectors'))
+    .filter((fileName) => /\.js$/i.test(fileName))
+    .filter((fileName) => !/^(?:index|definition)\.js$/i.test(fileName))
+    .map((fileName) => buildConnectorPackageDescriptor(projectRoot, path.basename(fileName, '.js')))
+    .filter(Boolean)
+    .sort((left, right) => {
+      const leftId = String(left && left.manifest && left.manifest.connectorId ? left.manifest.connectorId : '');
+      const rightId = String(right && right.manifest && right.manifest.connectorId ? right.manifest.connectorId : '');
+      return leftId.localeCompare(rightId);
+    });
+
+  const connectorIds = connectorDescriptors
+    .map((item) => String(item.manifest.connectorId || '').trim())
+    .filter(Boolean)
+    .sort();
+
+  const runtimeManifest = {
+    format: 'metacells-desktop-runtime-pack',
+    kind: 'channels',
+    id: packId,
+    version: 1,
+    targetPlatform,
+    targetArch,
+    overlayTarget: 'backend/bundle',
+    exportedAt: new Date().toISOString(),
+    connectors: connectorIds,
+    dependencyNames: readChannelRuntimeDependencies(),
+  };
+  writeTextFile(path.join(packRoot, 'manifest.json'), JSON.stringify(runtimeManifest, null, 2));
+  writeTextFile(path.join(payloadRoot, 'runtime.pack.json'), JSON.stringify(runtimeManifest, null, 2));
+
+  const metadataRoot = path.join(packRoot, 'channel-packages');
+  ensureDir(metadataRoot);
+  for (const descriptor of connectorDescriptors) {
+    const zip = new JSZip();
+    zip.file(
+      'manifest.json',
+      JSON.stringify(
+        {
+          format: 'metacells-hub-package',
+          kind: 'channel',
+          version: 1,
+          title: descriptor.manifest.title,
+          description: descriptor.manifest.description,
+          tags: descriptor.manifest.tags,
+          exportedAt: new Date().toISOString(),
+          packageId: descriptor.manifest.id,
+          packageVersion: descriptor.manifest.packageVersion,
+          connectorId: descriptor.manifest.connectorId,
+          providerTemplate: descriptor.manifest.providerTemplate,
+        },
+        null,
+        2,
+      ),
+    );
+    zip.file('channel.package.json', JSON.stringify(descriptor, null, 2));
+    const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    fs.writeFileSync(path.join(metadataRoot, `${descriptor.manifest.id}.zip`), buffer);
+  }
+
+  const zipPath = path.join(hubArtifactsRoot, `${packId}.zip`);
+  const zipBuffer = await zipDirectory(payloadRoot, zipPath);
+  writeTextFile(
+    path.join(hubArtifactsRoot, `${packId}.json`),
+    JSON.stringify(
+      {
+        ...runtimeManifest,
+        zipFile: path.basename(zipPath),
+        zipSize: zipBuffer.length,
+        sha256: sha256Hex(zipBuffer),
+      },
+      null,
+      2,
+    ),
+  );
+
+  return {
+    packId,
+    packRoot,
+    zipPath,
+    zipSize: zipBuffer.length,
   };
 }
 
 async function stageServerBundle() {
   ensureDir(stagedBackendRoot);
   const bundleRoot = path.join(stagedBackendRoot, 'bundle');
+  removeDirRobust(bundleRoot);
   ensureDir(bundleRoot);
 
   const filesToCopy = ['server.js', 'worker.js', 'debug-log-blocks.json'];
@@ -422,6 +1066,7 @@ async function stageServerBundle() {
       console.warn(error.message);
       copyRootNodeModules(bundleRoot);
       removeBundleRuntimeJunk(bundleRoot);
+      stripBundledChannelRuntime(bundleRoot);
       return;
     }
     throw new Error(
@@ -433,6 +1078,7 @@ async function stageServerBundle() {
   }
 
   removeBundleRuntimeJunk(bundleRoot);
+  stripBundledChannelRuntime(bundleRoot);
 }
 
 function stageNodeBinary() {
@@ -492,6 +1138,7 @@ async function main() {
   ensureDir(runtimeRoot);
 
   await stageServerBundle();
+  const channelRuntimePack = await stageChannelRuntimePack();
   const nodeInfo = stageNodeBinary();
   const natsInfo = stageNatsServerBinary();
   writeManifest(nodeInfo, natsInfo);
@@ -501,6 +1148,7 @@ async function main() {
     targetArch,
     nodeBinary: nodeInfo.targetBinary,
     natsServerBinary: natsInfo.targetBinary,
+    channelRuntimePack,
   });
 }
 

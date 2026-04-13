@@ -1,6 +1,7 @@
 import {
   WorkbookAttachmentOverlays,
   WorkbookCellContentLayer,
+  WorkbookConfirmationRequestLayer,
   WorkbookDebugConsole,
   WorkbookEditorOverlay,
   WorkbookFullscreenOverlay,
@@ -23,6 +24,8 @@ export function SheetWorkbookViewport({
   settings,
   appRef,
   cellContentStore,
+  approvalRequests,
+  onOpenApprovalRequest,
   onPublishReport,
   onExportPdf,
   children,
@@ -31,6 +34,15 @@ export function SheetWorkbookViewport({
     <>
       <div className="table-wrap">
         <WorkbookCellContentLayer cellContentStore={cellContentStore} />
+        <WorkbookConfirmationRequestLayer
+          requests={approvalRequests}
+          visibleSheetId={
+            workbookUiState && workbookUiState.visibleSheetId
+              ? workbookUiState.visibleSheetId
+              : ''
+          }
+          onOpenRequest={onOpenApprovalRequest}
+        />
         <WorkbookEditorOverlay workbookUiState={workbookUiState} appRef={appRef} />
         <WorkbookSelectionOverlay
           workbookUiState={workbookUiState}

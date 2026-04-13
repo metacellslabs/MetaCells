@@ -1,15 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
-import { Link } from '../router.jsx';
+import { Link, useNavigate } from '../router.jsx';
+import { AppPageHeader } from '../components/AppPageHeader.jsx';
+import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
+import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
 import './marketplace-page.css';
 import './settings-page.css';
-
-const MARKETPLACE_TYPES = [
-  { id: 'all', label: 'All' },
-  { id: 'formulas', label: 'Formulas' },
-  { id: 'channels', label: 'Channels' },
-  { id: 'workbooks', label: 'Workbooks' },
-];
 
 const SORT_OPTIONS = [
   { id: 'popular', label: 'Popular' },
@@ -271,6 +267,7 @@ function sortMarketplaceItems(items, sortMode) {
 }
 
 export function MarketplacePage() {
+  const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [installedFormulaNames, setInstalledFormulaNames] = useState([]);
   const [installedChannelTitles, setInstalledChannelTitles] = useState([]);
@@ -280,7 +277,7 @@ export function MarketplacePage() {
   const [importingSlug, setImportingSlug] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
-  const [selectedType, setSelectedType] = useState('formulas');
+  const [selectedType] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [sortMode, setSortMode] = useState('popular');
 
@@ -581,266 +578,139 @@ export function MarketplacePage() {
   };
 
   return (
-    <main className="home-page marketplace-page">
-      <section className="home-card marketplace-shell">
-        <div className="home-section-head">
-          <div className="marketplace-headline">
-            <div className="marketplace-headline-top">
-              <Link className="home-secondary-link marketplace-back-link" to="/">
+    <>
+      <AppPageTemplate
+        className="home-page marketplace-page"
+        headerClassName="home-card marketplace-shell-header app-page-shell-header"
+        bodyClassName="home-card app-page-shell-body marketplace-layout marketplace-layout--single-column"
+        sidebarClassName="marketplace-sidebar marketplace-sidebar--hidden"
+        contentClassName="app-page-shell-content marketplace-content"
+        header={
+          <AppPageHeader
+            title="Marketplace"
+            subtitle="Browse and install."
+            aside={
+              <Link className="home-secondary-link app-page-back-link" to="/run">
                 ← Back
               </Link>
-              <div className="marketplace-kicker">Workflows hub</div>
-            </div>
-            <h2>Install intelligent formulas without leaving the app.</h2>
-            <p className="marketplace-lede">
-              Browse faster, compare at a glance, and install the right workflow in a few clicks.
-            </p>
-          </div>
-        </div>
-
-        <div className="marketplace-hero-metrics">
-          <div className="marketplace-hero-metric">
-            <strong>{visibleItems.length}</strong>
-            <span>matching items</span>
-          </div>
-          <div className="marketplace-hero-metric">
-            <strong>{totalInstalls}</strong>
-            <span>recorded installs</span>
-          </div>
-          <div className="marketplace-hero-metric">
-            <strong>{installedCount}</strong>
-            <span>already installed</span>
-          </div>
-        </div>
-
-        <div className="marketplace-type-tabs" role="tablist" aria-label="Workflows hub types">
-          {MARKETPLACE_TYPES.map((type) => (
-            <button
-              key={type.id}
-              type="button"
-              role="tab"
-              aria-selected={selectedType === type.id}
-              className={`marketplace-type-tab${selectedType === type.id ? ' active' : ''}`}
-              onClick={() => setSelectedType(type.id)}
-            >
-              {type.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="marketplace-search-row">
-          <input
-            className="settings-input marketplace-search-input"
-            type="search"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder={
-              selectedType === 'formulas'
-                ? 'Search AI formulas (e.g. KYB, onboarding, lead scoring...)'
-                : selectedType === 'all'
-                  ? 'Search formulas and workbooks: finance dashboard, onboarding helper, hiring workflow...'
-                  : 'Search workbooks: finance dashboard, sales pipeline tracker, hiring workflow...'
             }
           />
-        </div>
+        }
+        sidebar={null}
+        content={
+          <>
+            <div className="marketplace-search-row">
+              <UniversalSearchBox
+                className="marketplace-search-box"
+                label=""
+                value={searchQuery}
+                onChange={setSearchQuery}
+                onAction={() => setSearchQuery((current) => String(current || '').trim())}
+                actionLabel="Search"
+                placeholder="Search formulas, channels, and workbooks"
+                countText=""
+              />
+            </div>
+            <div className="marketplace-results-head">
+              <div className="marketplace-filter-label">
+                {isLoading ? 'Loading...' : `${visibleItems.length} results`}
+              </div>
+            </div>
 
-        <div className="marketplace-toolbar-row">
-          <div className="marketplace-sort-tabs" role="tablist" aria-label="Sort marketplace items">
-            {SORT_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                role="tab"
-                aria-selected={sortMode === option.id}
-                className={`marketplace-sort-tab${sortMode === option.id ? ' active' : ''}`}
-                onClick={() => setSortMode(option.id)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
+            {!isLoading && !visibleItems.length ? (
+              <div className="home-empty-card marketplace-empty-card">
+                <p className="home-empty marketplace-empty-title">No results found.</p>
+                <p className="home-empty-note marketplace-empty-note">
+                  Try a broader search.
+                </p>
+              </div>
+            ) : null}
 
-        {categories.length > 1 ? (
-          <div className="marketplace-category-pills">
-            {categories.map((category) => (
-              <button
-                key={category}
-                type="button"
-                className={`marketplace-category-pill${selectedCategory === category ? ' is-active' : ''}`}
-                onClick={() => setSelectedCategory(category)}
-              >
-                {category}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {availableTags.length ? (
-          <div className="marketplace-tag-cloud">
-            {availableTags.map((entry) => (
-              <button
-                key={entry.tag}
-                type="button"
-                className={`marketplace-tag-cloud-item${selectedTag === entry.tag ? ' is-active' : ''}`}
-                onClick={() =>
-                  setSelectedTag((current) => (current === entry.tag ? '' : entry.tag))
-                }
-              >
-                <span>{entry.tag}</span>
-                <strong>{entry.count}</strong>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {!isLoading && !visibleItems.length ? (
-          <div className="home-empty-card marketplace-empty-card">
-            <p className="home-empty marketplace-empty-title">
-              {selectedType === 'formulas'
-                ? 'No formulas found.'
-                : selectedType === 'all'
-                  ? 'No workflows found.'
-                  : 'No workbooks found.'}
-            </p>
-            <p className="home-empty-note marketplace-empty-note">
-              Try a broader search, switch category, or clear the selected tag filter.
-            </p>
-          </div>
-        ) : null}
-
-        {isLoading ? (
-          <div className="marketplace-grid">
-            {Array.from({ length: 6 }).map((_, index) => (
-              <article key={`skeleton-${index}`} className="marketplace-card marketplace-card-premium marketplace-card-skeleton">
-                <div className="marketplace-card-image" />
-                <div className="marketplace-card-copy">
-                  <div className="marketplace-skeleton-line short" />
-                  <div className="marketplace-skeleton-line medium" />
-                  <div className="marketplace-skeleton-line long" />
-                  <div className="marketplace-skeleton-line medium" />
-                </div>
-                <div className="marketplace-card-actions">
-                  <div className="marketplace-skeleton-button" />
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        {!isLoading && visibleItems.length ? (
-          <div className="marketplace-grid">
-            {visibleItems.map((item) => {
-              const isInstalledFormula =
-                item.marketplaceType === 'formulas' &&
-                installedFormulaNames.includes(
-                  String((item && item.title) || '').trim().toUpperCase(),
-                );
-              const isInstalledChannel =
-                item.marketplaceType === 'channels' &&
-                installedChannelTitles.includes(
-                  String((item && item.title) || '').trim().toUpperCase(),
-                );
-              const isInstalled = isInstalledFormula || isInstalledChannel;
-              const category = inferMarketplaceCategory(item);
-              const visibleTags = (Array.isArray(item && item.tags) ? item.tags : [])
-                .filter(
-                  (tag) =>
-                    String(tag || '').trim() &&
-                    String(tag || '').trim() !== category.label,
-                )
-                .slice(0, 2);
-
-              return (
-                <article
-                  key={item.slug || item.id}
-                  className={`marketplace-card marketplace-card-premium tone-${category.tone}${isInstalled ? ' is-installed' : ''}`}
-                >
-                  {item.previewImageUrl ? (
-                    <img
-                      className="marketplace-card-image"
-                      src={item.previewImageUrl}
-                      alt={item.title}
-                    />
-                  ) : (
-                    <div className="marketplace-card-image marketplace-card-image-placeholder">
-                      <div className="marketplace-card-illustration-badge" aria-hidden="true">
-                        <MarketplaceIcon name={category.icon} />
-                      </div>
-                      <span>{category.label}</span>
+            {isLoading ? (
+              <div className="marketplace-grid">
+                {Array.from({ length: 6 }).map((_, index) => (
+                  <article key={`skeleton-${index}`} className="marketplace-card marketplace-card-skeleton">
+                    <div className="marketplace-card-copy">
+                      <div className="marketplace-skeleton-line short" />
+                      <div className="marketplace-skeleton-line medium" />
                     </div>
-                  )}
-                  <div className="marketplace-card-copy">
-                    <div className="marketplace-card-topline">
-                      <span className={`marketplace-card-category tone-${category.tone}`}>
-                        {category.label}
-                      </span>
-                      <span className="marketplace-card-type">
-                        {item.marketplaceType === 'formulas'
-                          ? 'Formula'
-                          : item.marketplaceType === 'channels'
-                            ? 'Channel'
-                            : 'Workbook'}
-                      </span>
+                    <div className="marketplace-card-actions">
+                      <div className="marketplace-skeleton-button" />
                     </div>
-                    <h3>{item.title}</h3>
-                    <p>{item.shortDescription || item.fullDescription}</p>
-                    {visibleTags.length ? (
-                      <div className="marketplace-tags">
-                        {visibleTags.map((tag) => (
-                          <span key={`${item.slug}-${tag}`} className="marketplace-tag">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="marketplace-tags marketplace-tags-empty" />
-                    )}
-                    {item.marketplaceType === 'channels' && buildMarketplaceCapabilityChips(item).length ? (
-                      <div className="marketplace-tags">
-                        {buildMarketplaceCapabilityChips(item).map((label) => (
-                          <span key={`${item.slug || item.id}-${label}`} className="marketplace-tag">
-                            {label}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                    <div className="marketplace-card-stats">
-                      <span>{formatMetric(item.downloadsCount, 'installs')}</span>
-                      <span>{formatMetric(item.starsCount, 'stars')}</span>
-                      <span>{item.authorName || 'MetaCells'}</span>
-                      {isInstalled ? (
-                        <span className="marketplace-card-installed">Installed</span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="marketplace-card-actions">
-                    <button
-                      type="button"
-                      className={`home-create-button marketplace-install-button${isInstalled ? ' is-installed' : ''}`}
-                      onClick={() => handleImport(item)}
-                      disabled={importingSlug === item.slug || isInstalled}
+                  </article>
+                ))}
+              </div>
+            ) : null}
+
+            {!isLoading && visibleItems.length ? (
+              <div className="marketplace-grid">
+                {visibleItems.map((item) => {
+                  const isInstalledFormula =
+                    item.marketplaceType === 'formulas' &&
+                    installedFormulaNames.includes(
+                      String((item && item.title) || '').trim().toUpperCase(),
+                    );
+                  const isInstalledChannel =
+                    item.marketplaceType === 'channels' &&
+                    installedChannelTitles.includes(
+                      String((item && item.title) || '').trim().toUpperCase(),
+                    );
+                  const isInstalled = isInstalledFormula || isInstalledChannel;
+                  const category = inferMarketplaceCategory(item);
+                  const visibleTags = [category.label]
+                    .concat(
+                      (Array.isArray(item && item.tags) ? item.tags : []).filter(
+                        (tag) =>
+                          String(tag || '').trim() &&
+                          String(tag || '').trim() !== category.label,
+                      ),
+                    )
+                    .slice(0, 2);
+
+                  return (
+                    <article
+                      key={item.slug || item.id}
+                      className={`marketplace-card tone-${category.tone}${isInstalled ? ' is-installed' : ''}`}
                     >
-                      {isInstalled
-                        ? 'Installed'
-                        : importingSlug === item.slug
-                          ? 'Importing...'
-                          : item.marketplaceType === 'formulas'
-                            ? 'Install in app'
-                            : item.marketplaceType === 'channels'
-                              ? 'Install channel'
-                            : 'Import to app'}
-                    </button>
-                    <Link className="home-secondary-link marketplace-preview-link" to="/settings">
-                      View installed
-                    </Link>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : null}
-      </section>
+                      <div className="marketplace-card-copy">
+                        <h3>{item.title}</h3>
+                        <p>{item.shortDescription || item.fullDescription}</p>
+                        {visibleTags.length ? (
+                          <div className="marketplace-tags">
+                            {visibleTags.map((tag) => (
+                              <span key={`${item.slug}-${tag}`} className="marketplace-tag">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="marketplace-card-actions">
+                        <button
+                          type="button"
+                          className={`home-create-button marketplace-install-button${isInstalled ? ' is-installed' : ''}`}
+                          onClick={() => handleImport(item)}
+                          disabled={importingSlug === item.slug || isInstalled}
+                        >
+                          {isInstalled
+                            ? 'Installed'
+                            : importingSlug === item.slug
+                              ? 'Importing...'
+                              : item.marketplaceType === 'formulas'
+                                ? 'Install in app'
+                              : item.marketplaceType === 'channels'
+                                  ? 'Install channel'
+                                  : 'Import to app'}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : null}
+          </>
+        }
+      />
       {installedFormulaResult ? (
         <div
           className="app-dialog-overlay"
@@ -936,6 +806,6 @@ export function MarketplacePage() {
           </div>
         </div>
       ) : null}
-    </main>
+    </>
   );
 }

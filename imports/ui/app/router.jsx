@@ -225,7 +225,7 @@ export function Routes({ children }) {
   );
 }
 
-export function Link({ to, onClick, children, ...props }) {
+export function Link({ to, onClick, children, reloadDocument = false, ...props }) {
   const href = useHref(to);
   const navigate = useNavigate();
 
@@ -236,6 +236,7 @@ export function Link({ to, onClick, children, ...props }) {
       onClick={(event) => {
         if (typeof onClick === 'function') onClick(event);
         if (
+          reloadDocument ||
           event.defaultPrevented ||
           event.button !== 0 ||
           event.metaKey ||

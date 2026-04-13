@@ -21,6 +21,12 @@ function getAttachmentPreviewKind(attachment) {
   if (type.indexOf('image/') === 0 || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) {
     return 'image';
   }
+  if (
+    type.indexOf('video/') === 0 ||
+    /\.(mp4|mov|m4v|webm|ogg|ogv)$/i.test(name)
+  ) {
+    return 'video';
+  }
   if (type === 'application/pdf' || /\.pdf$/i.test(name)) {
     return 'pdf';
   }
@@ -29,7 +35,7 @@ function getAttachmentPreviewKind(attachment) {
 
 export function canPreviewAttachmentFile(attachment) {
   var kind = getAttachmentPreviewKind(attachment);
-  return kind === 'image' || kind === 'pdf';
+  return kind === 'image' || kind === 'video' || kind === 'pdf';
 }
 
 export function hideAttachmentContentOverlay(app) {
@@ -148,7 +154,7 @@ export function setupAttachmentLinkPreview(app) {
     var target =
       event && event.target && event.target.closest
         ? event.target.closest(
-            '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url]',
+            '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url], .attachment-select[data-preview-url]',
           )
         : null;
     if (!target) return;
@@ -163,7 +169,7 @@ export function setupAttachmentLinkPreview(app) {
     var target =
       event && event.target && event.target.closest
         ? event.target.closest(
-            '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url]',
+            '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url], .attachment-select[data-preview-url]',
           )
         : null;
     if (!target) return;

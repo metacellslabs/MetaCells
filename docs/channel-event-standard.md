@@ -1,6 +1,6 @@
 # Channel Event Standard
 
-This document defines the unified event/message object for all MetaCells channels.
+This document defines the normalized event envelope used by channel handlers and the universal channel layer.
 
 ## Canonical Shape
 
@@ -52,7 +52,7 @@ Every normalized channel event should be readable as:
 
 ### `event`
 
-Normalized event kind produced by the connector.
+Legacy normalized event kind produced by the connector runtime.
 
 Examples:
 
@@ -60,6 +60,17 @@ Examples:
 - `repository.event`
 - `file.new`
 - `story.new`
+
+The universal channel layer maps these into higher-level event families such as:
+
+- `CHANNEL_ON_CREATE`
+- `CHANNEL_ON_UPDATE`
+- `CHANNEL_ON_DELETE`
+- `CHANNEL_ON_MESSAGE`
+- `CHANNEL_ON_REPLY`
+- `CHANNEL_ON_COMMENT`
+- `CHANNEL_ON_REACTION`
+- `CHANNEL_ON_EVENT`
 
 ### `channel`
 
@@ -114,10 +125,10 @@ Examples:
 - Hacker News:
   score, descendants, story url
 
-The rule is:
+Rule:
 
-- use the unified fields for cross-channel logic
-- keep connector-native details in `data`
+- use unified fields for workbook and cross-channel logic
+- keep provider-native details in `data`
 
 ## Attachments Format
 
@@ -156,7 +167,7 @@ Server route:
 
 ## Access Pattern In Runtime
 
-The active channel payload map now exposes both:
+The active channel payload map exposes both:
 
 - legacy root fields for backward compatibility
 - unified fields:
@@ -171,4 +182,4 @@ The active channel payload map now exposes both:
     - `threadId`
     - `subchannel`
 
-This is assembled in [runtime-state.js](/Users/zentelechia/playground/thinker/imports/api/channels/runtime-state.js#L1).
+This legacy event envelope is then re-normalized by the universal channel layer into `ChannelEvent`, `ChannelObject`, `ChannelComment`, `ChannelThread`, and `ChannelFile` models.

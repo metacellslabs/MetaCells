@@ -27,6 +27,38 @@ function logChannelTest(event, payload) {
 }
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const EMAIL_CHANNEL_PACKAGE_ERROR =
+  'Email channel package is not installed in this build. Install the email channel from Hub to use IMAP/SMTP.';
+
+async function loadImapFlow() {
+  try {
+    const module = await import('imapflow');
+    if (typeof module.ImapFlow !== 'function') {
+      throw new Error('ImapFlow export is missing');
+    }
+    return module.ImapFlow;
+  } catch (error) {
+    throw new Error(EMAIL_CHANNEL_PACKAGE_ERROR, { cause: error });
+  }
+}
+
+async function loadNodemailer() {
+  try {
+    const module = await import('nodemailer');
+    const nodemailer =
+      module &&
+      module.default &&
+      typeof module.default.createTransport === 'function'
+        ? module.default
+        : module;
+    if (!nodemailer || typeof nodemailer.createTransport !== 'function') {
+      throw new Error('nodemailer createTransport export is missing');
+    }
+    return nodemailer;
+  } catch (error) {
+    throw new Error(EMAIL_CHANNEL_PACKAGE_ERROR, { cause: error });
+  }
+}
 
 function normalizeAddressList(list) {
   if (!Array.isArray(list)) return [];
@@ -357,8 +389,8 @@ export async function testImapConnection(settings) {
   const smtp = validateSmtpSettings(settings);
   const authBundle = await buildEmailAuth(settings, username);
 
-  const { ImapFlow } = await import('imapflow');
-  const nodemailer = await import('nodemailer');
+  const ImapFlow = await loadImapFlow();
+  const nodemailer = await loadNodemailer();
   const client = new ImapFlow({
     host,
     port: Number(settings.port || 993) || 993,
@@ -459,7 +491,7 @@ export async function sendImapMessage(payload) {
       : {};
   const smtp = validateSmtpSettings(settings);
   const authBundle = await buildEmailAuth(settings, smtp.username);
-  const nodemailer = await import('nodemailer');
+  const nodemailer = await loadNodemailer();
   const transporter = nodemailer.createTransport({
     host: smtp.host,
     port: Number(settings.smtpPort || 465) || 465,
@@ -641,7 +673,7 @@ async function fetchImapEventsSince({
 export async function pollImapMessages(settings, channel) {
   const { host, username, mailbox } = validateImapSettings(settings);
   const authBundle = await buildEmailAuth(settings, username);
-  const { ImapFlow } = await import('imapflow');
+  const ImapFlow = await loadImapFlow();
   const client = new ImapFlow({
     host,
     port: Number(settings.port || 993) || 993,
@@ -812,7 +844,7 @@ export async function subscribeImapMessages({
 }) {
   const { host, username, mailbox } = validateImapSettings(settings);
   const authBundle = await buildEmailAuth(settings, username);
-  const { ImapFlow } = await import('imapflow');
+  const ImapFlow = await loadImapFlow();
   const client = new ImapFlow({
     host,
     port: Number(settings.port || 993) || 993,

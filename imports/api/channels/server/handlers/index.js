@@ -1,5 +1,4 @@
 import claudeCodeHandler from './claude-code.js';
-import deepseekHandler from './deepseek.js';
 import imapHandler from './imap.js';
 import instagramHandler from './instagram.js';
 import telegramHandler from './telegram.js';
@@ -23,7 +22,6 @@ const CARD_PROVIDER_HANDLERS = getRegisteredCardProviderAdapters().map((adapter)
 const CHANNEL_HANDLERS = [
   claudeCodeHandler,
   ...CARD_PROVIDER_HANDLERS,
-  deepseekHandler,
   imapHandler,
   instagramHandler,
   telegramHandler,

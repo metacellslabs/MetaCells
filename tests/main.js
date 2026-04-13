@@ -4292,6 +4292,27 @@ describe('metacells', function () {
       );
     });
 
+    it('detects configured AI providers using auth requirements', async function () {
+      const { providerLooksConfigured } =
+        await import('../imports/api/settings/provider-status.js');
+      const { getRegisteredAIProviders } =
+        await import('../imports/api/settings/providers/index.js');
+
+      const providers = getRegisteredAIProviders();
+      const openai = providers.find((item) => item && item.id === 'openai');
+      const ollama = providers.find((item) => item && item.id === 'ollama');
+
+      assert.strictEqual(providerLooksConfigured(openai), false);
+      assert.strictEqual(providerLooksConfigured(ollama), true);
+      assert.strictEqual(
+        providerLooksConfigured({
+          ...openai,
+          apiKey: 'sk-test',
+        }),
+        true,
+      );
+    });
+
     it('persists simple cell formats in workbook storage', async function () {
       const { WorkbookStorageAdapter } =
         await import('../imports/engine/workbook-storage-adapter.js');

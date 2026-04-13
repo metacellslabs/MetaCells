@@ -2,6 +2,7 @@ import { validateAIProviderDefinition } from './definition.js';
 
 import _AWS_BEDROCK from './AWS_BEDROCK.js';
 import _CORPORATE_AI_MODEL from './CORPORATE_AI_MODEL.js';
+import _DEEPSEEK from './DEEPSEEK.js';
 import _GEMINI from './GEMINI.js';
 import _GOOGLE_VERTEX_AI from './GOOGLE_VERTEX_AI.js';
 import _IMAGE_GENERATOR from './IMAGE_GENERATOR.js';
@@ -12,6 +13,7 @@ import _OPENAI from './OPENAI.js';
 const ALL_MODULES = {
   './AWS_BEDROCK.js': { default: _AWS_BEDROCK },
   './CORPORATE_AI_MODEL.js': { default: _CORPORATE_AI_MODEL },
+  './DEEPSEEK.js': { default: _DEEPSEEK },
   './GEMINI.js': { default: _GEMINI },
   './GOOGLE_VERTEX_AI.js': { default: _GOOGLE_VERTEX_AI },
   './IMAGE_GENERATOR.js': { default: _IMAGE_GENERATOR },

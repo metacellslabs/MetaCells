@@ -7,6 +7,8 @@ import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDia
 import { VirtualFormulaPublishDialog } from '../components/workbook/VirtualFormulaPublishDialog.jsx';
 import { applyWorkbookThemeFromSettings } from './ui-data-cache.js';
 import { Link, useNavigate, useParams } from '../router.jsx';
+import { LucideIcon } from '../components/icons/LucideIcon.jsx';
+import { ActionRequestCard } from '../components/actions/ActionRequestCard.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
   import('../components/workbook/SheetFormulaBarMainRow.jsx').then((module) => ({
@@ -35,6 +37,11 @@ const publishPreviewGifWorkerUrl = new URL(
   '../../../../node_modules/gif.js/dist/gif.worker.js',
   import.meta.url,
 ).toString();
+const DEFAULT_ACTION_ACTOR_ID = 'local-user';
+
+function normalizeActionRequests(items) {
+  return Array.isArray(items) ? items : [];
+}
 
 function isNewFormulaDefinitionRaw(rawValue) {
   return /^=\s*NEWFORMULA\s*\(/i.test(String(rawValue || '').trim());
@@ -42,9 +49,12 @@ function isNewFormulaDefinitionRaw(rawValue) {
 
 function parseAttachmentSource(rawValue) {
   const raw = String(rawValue || '');
-  if (!raw.startsWith('__ATTACHMENT__:')) return null;
+  const prefix = raw.startsWith('__ATTACHMENT__:')
+    ? '__ATTACHMENT__:'
+    : (raw.startsWith('ATTACHMENT:') ? 'ATTACHMENT:' : '');
+  if (!prefix) return null;
   try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    const parsed = JSON.parse(raw.slice(prefix.length));
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch (_error) {
     return null;
@@ -256,6 +266,10 @@ export function SheetPage({
   const storageRef = useRef(null);
   const syncControllerRef = useRef(null);
   const channelRefreshTimerRef = useRef(null);
+  const approvalListRef = useRef(null);
+  const approvalCardRefs = useRef({});
+  const previousApprovalRequestIdsRef = useRef(null);
+  const pendingApprovalScrollRequestIdRef = useRef('');
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
   const [isRenaming, setIsRenaming] = useState(false);
@@ -273,6 +287,11 @@ export function SheetPage({
   const [virtualFormulaPublishDialogState, setVirtualFormulaPublishDialogState] =
     useState(null);
   const [isPublishingVirtualFormula, setIsPublishingVirtualFormula] = useState(false);
+  const [approvalRequests, setApprovalRequests] = useState([]);
+  const [isApprovalSidebarOpen, setIsApprovalSidebarOpen] = useState(false);
+  const [isLoadingApprovalRequests, setIsLoadingApprovalRequests] = useState(false);
+  const [approvalErrorText, setApprovalErrorText] = useState('');
+  const [busyApprovalRequestId, setBusyApprovalRequestId] = useState('');
 
   if (!cellContentStoreRef.current) {
     cellContentStoreRef.current = createCellContentStore();
@@ -469,6 +488,97 @@ export function SheetPage({
       });
   }, [sheetId]);
 
+  const loadApprovalRequests = useMemo(
+    () => () => {
+      if (!sheetId) {
+        setApprovalRequests([]);
+        setIsLoadingApprovalRequests(false);
+        return Promise.resolve([]);
+      }
+      setIsLoadingApprovalRequests(true);
+      setApprovalErrorText('');
+      return rpc('actions.listPending', {
+        actorId: DEFAULT_ACTION_ACTOR_ID,
+        sheetDocumentId: sheetId,
+      })
+        .then((items) => {
+          const normalized = normalizeActionRequests(items);
+          setApprovalRequests(normalized);
+          setIsLoadingApprovalRequests(false);
+          return normalized;
+        })
+        .catch((error) => {
+          console.error('Failed to load approval requests', error);
+          setApprovalRequests([]);
+          setApprovalErrorText(
+            error.reason || error.message || 'Failed to load approvals',
+          );
+          setIsLoadingApprovalRequests(false);
+          return [];
+        });
+    },
+    [sheetId],
+  );
+
+  useEffect(() => {
+    loadApprovalRequests();
+  }, [loadApprovalRequests]);
+
+  useEffect(() => {
+    const previousIds = previousApprovalRequestIdsRef.current;
+    const nextIds = approvalRequests.map((item) => String(item && item._id ? item._id : ''));
+    previousApprovalRequestIdsRef.current = nextIds;
+    if (!previousIds) return;
+
+    const previousIdSet = new Set(previousIds);
+    const addedRequests = approvalRequests.filter((item) => {
+      const requestId = String(item && item._id ? item._id : '');
+      return requestId && !previousIdSet.has(requestId);
+    });
+    if (!addedRequests.length) return;
+
+    const activeCellId = String(
+      workbookUiState && workbookUiState.activeCellId
+        ? workbookUiState.activeCellId
+        : '',
+    )
+      .trim()
+      .toUpperCase();
+    const preferredRequest =
+      addedRequests.find(
+        (item) =>
+          String(item && item.cellId ? item.cellId : '').trim().toUpperCase() ===
+          activeCellId,
+      ) || addedRequests[0];
+    const requestId = String(preferredRequest && preferredRequest._id ? preferredRequest._id : '');
+    if (!requestId) return;
+    pendingApprovalScrollRequestIdRef.current = requestId;
+    setIsApprovalSidebarOpen(true);
+  }, [approvalRequests, workbookUiState]);
+
+  useEffect(() => {
+    if (!isApprovalSidebarOpen) return;
+    const requestId = String(pendingApprovalScrollRequestIdRef.current || '').trim();
+    if (!requestId) return;
+    const frameId = window.requestAnimationFrame(() => {
+      const node = approvalCardRefs.current[requestId];
+      if (node && typeof node.scrollIntoView === 'function') {
+        node.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'nearest',
+        });
+      } else if (
+        approvalListRef.current &&
+        typeof approvalListRef.current.scrollTo === 'function'
+      ) {
+        approvalListRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      pendingApprovalScrollRequestIdRef.current = '';
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isApprovalSidebarOpen, approvalRequests]);
+
   useEffect(() => {
     return () => {
       if (channelRefreshTimerRef.current) {
@@ -488,6 +598,8 @@ export function SheetPage({
           ? message.event
           : null;
       if (!event) return;
+      const payload =
+        event.payload && typeof event.payload === 'object' ? event.payload : {};
 
       if (String(event.scope || '') === 'channels') {
         if (
@@ -516,11 +628,23 @@ export function SheetPage({
         return;
       }
 
+      if (String(event.scope || '') === 'actions') {
+        const request =
+          payload.request && typeof payload.request === 'object'
+            ? payload.request
+            : null;
+        if (
+          request &&
+          String(request.sheetDocumentId || '') === String(sheetId || '')
+        ) {
+          loadApprovalRequests();
+        }
+        return;
+      }
+
       if (String(event.scope || '') !== 'sheets') return;
 
       const type = String(event.type || '');
-      const payload =
-        event.payload && typeof event.payload === 'object' ? event.payload : {};
       const eventSheetId = String(event.sheetId || payload.sheetId || '');
       if (!eventSheetId || eventSheetId !== String(sheetId || '')) return;
 
@@ -543,7 +667,93 @@ export function SheetPage({
       }
     });
     return unsubscribe;
-  }, [navigate, sheetId]);
+  }, [loadApprovalRequests, navigate, sheetId]);
+
+  const handleRespondToApprovalRequest = async (request, decision) => {
+    const requestId = String(request && request._id ? request._id : '').trim();
+    if (!requestId) return;
+    setBusyApprovalRequestId(requestId);
+    setApprovalErrorText('');
+    try {
+      await rpc('actions.respond', {
+        requestId,
+        actorId: DEFAULT_ACTION_ACTOR_ID,
+        decision,
+        channel: 'desktop',
+      });
+      await loadApprovalRequests();
+    } catch (error) {
+      console.error('Failed to respond to approval request', error);
+      setApprovalErrorText(
+        error.reason || error.message || 'Failed to send approval response',
+      );
+    } finally {
+      setBusyApprovalRequestId('');
+    }
+  };
+
+  const handleOpenApprovalOrigin = (request) => {
+    const targetSheetId = String(request && request.sheetId ? request.sheetId : '').trim();
+    const targetCellId = String(request && request.cellId ? request.cellId : '')
+      .trim()
+      .toUpperCase();
+    if (!appRef.current || !targetSheetId || !targetCellId) return;
+    if (typeof appRef.current.switchToSheet === 'function') {
+      appRef.current.switchToSheet(targetSheetId);
+    }
+    window.requestAnimationFrame(() => {
+      if (!appRef.current) return;
+      if (typeof appRef.current.ensureGridCapacityForCellIds === 'function') {
+        appRef.current.ensureGridCapacityForCellIds([targetCellId]);
+      }
+      const input =
+        typeof appRef.current.getCellInput === 'function'
+          ? appRef.current.getCellInput(targetCellId)
+          : null;
+      const cell =
+        typeof appRef.current.getCellElement === 'function'
+          ? appRef.current.getCellElement(targetCellId)
+          : null;
+      if (cell && typeof cell.scrollIntoView === 'function') {
+        cell.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+          inline: 'center',
+        });
+      } else if (input && typeof input.scrollIntoView === 'function') {
+        input.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+          inline: 'center',
+        });
+      }
+      if (input) {
+        appRef.current.activeInput = input;
+        appRef.current.activeCellId = targetCellId;
+        if (typeof appRef.current.focusCellProxy === 'function') {
+          appRef.current.focusCellProxy(input);
+        } else if (typeof input.focus === 'function') {
+          input.focus();
+        }
+      }
+    });
+  };
+
+  const handleOpenApprovalRequestForCell = (targetSheetId, targetCellId) => {
+    const normalizedSheetId = String(targetSheetId || '').trim();
+    const normalizedCellId = String(targetCellId || '').trim().toUpperCase();
+    if (!normalizedCellId) return;
+    const matchingRequest = approvalRequests.find(
+      (item) =>
+        String(item && item.sheetId ? item.sheetId : '').trim() === normalizedSheetId &&
+        String(item && item.cellId ? item.cellId : '').trim().toUpperCase() ===
+          normalizedCellId,
+    );
+    if (matchingRequest && matchingRequest._id) {
+      pendingApprovalScrollRequestIdRef.current = String(matchingRequest._id || '');
+    }
+    setIsApprovalSidebarOpen(true);
+  };
 
   const availableChannels = useMemo(
     () =>
@@ -837,6 +1047,50 @@ export function SheetPage({
     availableAIProviderSignature,
     activeAIProviderId,
   ]);
+
+  useEffect(() => {
+    if (!appRef.current) return undefined;
+    appRef.current.openConfirmationRequestForCell = handleOpenApprovalRequestForCell;
+    if (typeof window !== 'undefined') {
+      window.__metacellsOpenConfirmationRequest = (
+        targetSheetId,
+        targetCellId,
+      ) => {
+        handleOpenApprovalRequestForCell(targetSheetId, targetCellId);
+      };
+    }
+    return () => {
+      if (appRef.current) {
+        delete appRef.current.openConfirmationRequestForCell;
+      }
+      if (typeof window !== 'undefined') {
+        delete window.__metacellsOpenConfirmationRequest;
+      }
+    };
+  }, [handleOpenApprovalRequestForCell]);
+
+  useEffect(() => {
+    const handleOpenRequestTrigger = (event) => {
+      const target = event && event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.cell-confirmation-request-link')
+        : null;
+      if (!target) return;
+      event.preventDefault();
+      if (typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      handleOpenApprovalRequestForCell(
+        String(target.getAttribute('data-sheet-id') || ''),
+        String(target.getAttribute('data-cell-id') || ''),
+      );
+    };
+    document.addEventListener('pointerdown', handleOpenRequestTrigger, true);
+    document.addEventListener('click', handleOpenRequestTrigger, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOpenRequestTrigger, true);
+      document.removeEventListener('click', handleOpenRequestTrigger, true);
+    };
+  }, [approvalRequests]);
 
   useEffect(() => {
     if (!appRef.current || !initialTabId) return;
@@ -1442,6 +1696,8 @@ export function SheetPage({
             onToggleAssistantPanel={handleToggleAssistantPanel}
             onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
             activeVirtualFormulaUi={activeVirtualFormulaUi}
+            onOpenApprovals={() => setIsApprovalSidebarOpen((current) => !current)}
+            approvalsCount={approvalRequests.length}
           />
           <SheetFormulaBarFormatRow
             workbookUiState={workbookUiState}
@@ -1484,9 +1740,88 @@ export function SheetPage({
           settings={settings}
           appRef={appRef}
           cellContentStore={cellContentStoreRef.current}
+          approvalRequests={approvalRequests}
+          onOpenApprovalRequest={handleOpenApprovalRequestForCell}
           onPublishReport={handlePublishReport}
           onExportPdf={handleExportPdf}
         />
+        <aside
+          className={`sheet-approvals-sidebar${
+            isApprovalSidebarOpen ? ' is-open' : ''
+          }`}
+          aria-hidden={isApprovalSidebarOpen ? 'false' : 'true'}
+        >
+          <div className="sheet-approvals-sidebar__header">
+            <div>
+              <h2 className="sheet-approvals-sidebar__title">Approvals</h2>
+              <p className="sheet-approvals-sidebar__subtitle">
+                {approvalRequests.length
+                  ? `${approvalRequests.length} pending`
+                  : 'No pending approvals'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="sheet-approvals-sidebar__close"
+              aria-label="Close approvals"
+              onClick={() => setIsApprovalSidebarOpen(false)}
+            >
+              <LucideIcon size={16}>
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </LucideIcon>
+            </button>
+          </div>
+          <div className="sheet-approvals-sidebar__body">
+            {approvalErrorText ? (
+              <div className="sheet-approvals-sidebar__error">
+                {approvalErrorText}
+              </div>
+            ) : null}
+            {isLoadingApprovalRequests ? (
+              <div className="sheet-approvals-sidebar__empty">Loading...</div>
+            ) : approvalRequests.length ? (
+              <div
+                className="sheet-approvals-sidebar__list"
+                ref={approvalListRef}
+              >
+                {approvalRequests.map((request) => (
+                  <div
+                    key={String(request && request._id ? request._id : '')}
+                    ref={(node) => {
+                      const requestId = String(request && request._id ? request._id : '');
+                      if (!requestId) return;
+                      if (node) {
+                        approvalCardRefs.current[requestId] = node;
+                        return;
+                      }
+                      delete approvalCardRefs.current[requestId];
+                    }}
+                  >
+                    <ActionRequestCard
+                      request={request}
+                      busy={busyApprovalRequestId === String(request._id || '')}
+                      onRespond={handleRespondToApprovalRequest}
+                      onOpenOrigin={handleOpenApprovalOrigin}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="sheet-approvals-sidebar__empty">
+                No pending approvals.
+              </div>
+            )}
+          </div>
+        </aside>
+        {isApprovalSidebarOpen ? (
+          <button
+            type="button"
+            className="sheet-approvals-sidebar__backdrop"
+            aria-label="Close approvals"
+            onClick={() => setIsApprovalSidebarOpen(false)}
+          ></button>
+        ) : null}
         <WorkbookTabBar
           workbookUiState={workbookUiState}
           appRef={appRef}

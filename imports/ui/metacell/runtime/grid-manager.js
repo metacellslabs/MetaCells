@@ -205,6 +205,65 @@ export class GridManager {
       normalizedValue === '...asking' ||
       normalizedValue === '...asking ai' ||
       normalizedValue === '...waiting';
+    var isConfirmationDisplayValue =
+      normalizedValue === 'Waiting for confirmation';
+    var confirmationLinkSheetId = String(
+      (opts.confirmationRequestLink &&
+        opts.confirmationRequestLink.sheetId) ||
+        '',
+    );
+    var confirmationLinkCellId = String(
+      (opts.confirmationRequestLink &&
+        opts.confirmationRequestLink.cellId) ||
+        '',
+    ).toUpperCase();
+    var confirmationRequestLinkHtml = opts.confirmationRequestLink
+      ? "<button type='button' class='cell-confirmation-request-link' data-sheet-id='" +
+        this.escapeHtml(confirmationLinkSheetId) +
+        "' data-cell-id='" +
+        this.escapeHtml(confirmationLinkCellId) +
+        "' onclick='window.__metacellsOpenConfirmationRequest && window.__metacellsOpenConfirmationRequest(\"" +
+        this.escapeForDoubleQuotedString(confirmationLinkSheetId) +
+        "\", \"" +
+        this.escapeForDoubleQuotedString(confirmationLinkCellId) +
+        "\"); return false;' onpointerdown='window.__metacellsOpenConfirmationRequest && window.__metacellsOpenConfirmationRequest(\"" +
+        this.escapeForDoubleQuotedString(confirmationLinkSheetId) +
+        "\", \"" +
+        this.escapeForDoubleQuotedString(confirmationLinkCellId) +
+        "\"); return false;' " +
+        ">" +
+        this.escapeHtml(
+          String(
+            (opts.confirmationRequestLink &&
+              opts.confirmationRequestLink.label) ||
+              'View request',
+          ),
+        ) +
+        '</button>'
+      : '';
+    var confirmationStatusLinkHtml = opts.confirmationRequestLink
+      ? "<button type='button' class='cell-confirmation-status-link' data-sheet-id='" +
+        this.escapeHtml(confirmationLinkSheetId) +
+        "' data-cell-id='" +
+        this.escapeHtml(confirmationLinkCellId) +
+        "' onclick='window.__metacellsOpenConfirmationRequest && window.__metacellsOpenConfirmationRequest(\"" +
+        this.escapeForDoubleQuotedString(confirmationLinkSheetId) +
+        "\", \"" +
+        this.escapeForDoubleQuotedString(confirmationLinkCellId) +
+        "\"); return false;' onpointerdown='window.__metacellsOpenConfirmationRequest && window.__metacellsOpenConfirmationRequest(\"" +
+        this.escapeForDoubleQuotedString(confirmationLinkSheetId) +
+        "\", \"" +
+        this.escapeForDoubleQuotedString(confirmationLinkCellId) +
+        "\"); return false;'>" +
+        this.escapeHtml(
+          String(
+            (opts.confirmationRequestLink &&
+              opts.confirmationRequestLink.label) ||
+              'Request',
+          ),
+        ) +
+        '</button>'
+      : '';
     var formulaBadgeMatch = /^__FORMULA_BADGE__:(.+)$/.exec(normalizedValue);
     var aiSkeletonVariant = String(opts.aiSkeletonVariant || 'default');
     var scheduleNode = getDirectGridCellChild(
@@ -214,6 +273,10 @@ export class GridManager {
     input.parentElement.classList.toggle('has-ai-skeleton', !!opts.aiSkeleton);
     input.parentElement.classList.toggle('has-locked-cell', opts.locked === true);
     if (output) {
+      output.classList.toggle(
+        'has-confirmation-request-link',
+        !!confirmationRequestLinkHtml,
+      );
       output.classList.toggle('formula-value', !!hasFormula);
       output.classList.toggle('error-value', !!opts.error);
       output.classList.toggle('numeric-value', !!opts.alignRight);
@@ -256,6 +319,13 @@ export class GridManager {
             "<span class='cell-formula-badge'>FX:" +
             this.escapeHtml(String(formulaBadgeMatch[1] || '').trim()) +
             '</span>';
+        } else if (isConfirmationDisplayValue && confirmationRequestLinkHtml) {
+          output.innerHTML =
+            "<span class='cell-confirmation-request-text'>" +
+            (opts.literal
+              ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
+              : this.renderMarkdown(value)) +
+            '</span>';
         } else if (isProgressDisplayValue) {
           output.innerHTML =
             "<span class='cell-waiting-text'>" +
@@ -263,6 +333,7 @@ export class GridManager {
               ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
               : this.renderMarkdown(value)) +
             '</span>' +
+            confirmationRequestLinkHtml +
             "<span class='cell-waiting-spinner' aria-hidden='true'>" +
             "<span class='cell-waiting-dot cell-waiting-dot-a'></span>" +
             "<span class='cell-waiting-dot cell-waiting-dot-b'></span>" +
@@ -270,9 +341,11 @@ export class GridManager {
             "<span class='cell-waiting-dot cell-waiting-dot-d'></span>" +
             '</span>';
         } else {
-          output.innerHTML = opts.literal
-            ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
-            : this.renderMarkdown(value);
+          output.innerHTML =
+            (opts.literal
+              ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
+              : this.renderMarkdown(value)) +
+            confirmationRequestLinkHtml;
         }
       }
     }
@@ -326,22 +399,27 @@ export class GridManager {
         (opts.aiSkeleton && (nextState === 'pending' || nextState === 'stale'))
       );
       var title = '';
-      if (showStatusBadge && (nextState === 'pending' || nextState === 'stale')) {
+      if (opts.confirmationRequestLink && confirmationStatusLinkHtml) {
+        statusNode.innerHTML = confirmationStatusLinkHtml;
+        statusNode.className = 'cell-status has-request-link';
+        statusNode.removeAttribute('title');
+      } else if (showStatusBadge && (nextState === 'pending' || nextState === 'stale')) {
         title = nextState === 'stale' ? 'Waiting for recompute' : 'Computing';
-      } else if (nextState === 'error') {
-        title = 'Error';
-      }
-      if (showStatusBadge && (nextState === 'pending' || nextState === 'stale')) {
         statusNode.innerHTML =
           "<svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='10' stroke-dasharray='3 3' /><path d='M12 6v6l4 2' /></svg>";
+        statusNode.className =
+          'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
       } else if (nextState === 'error') {
+        title = 'Error';
         statusNode.innerHTML =
           "<svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z' /><path d='M12 9v4' /><path d='M12 17h.01' /></svg>";
+        statusNode.className =
+          'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
       } else {
         statusNode.innerHTML = '';
+        statusNode.className =
+          'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
       }
-      statusNode.className =
-        'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
       if (title) statusNode.setAttribute('title', title);
       else statusNode.removeAttribute('title');
     }

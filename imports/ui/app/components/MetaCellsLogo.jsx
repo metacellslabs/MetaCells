@@ -5,6 +5,7 @@ function joinClassNames(...values) {
 export function MetaCellsLogo({
   className = '',
   variant = 'hero',
+  compact = false,
   iconOnly = false,
   decorative = false,
   title = 'MetaCells',
@@ -17,6 +18,7 @@ export function MetaCellsLogo({
       className={joinClassNames(
         'metacells-logo',
         variant ? `metacells-logo--${variant}` : '',
+        compact ? 'metacells-logo--compact' : '',
         iconOnly ? 'metacells-logo--icon-only' : '',
         className,
       )}

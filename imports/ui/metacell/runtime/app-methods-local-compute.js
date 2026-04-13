@@ -198,7 +198,12 @@ export function installLocalComputeMethods(SpreadsheetApp) {
           );
         }
       }
-      var nextState = nextValue === '...' ? 'pending' : 'resolved';
+      var nextState =
+        nextValue === '...' ||
+        (runtimeMeta.actionFormulaInvocation &&
+          runtimeMeta.actionFormulaInvocation.pending === true)
+          ? 'pending'
+          : 'resolved';
       if (nextState === 'pending') {
         applyPendingRuntimeState(app, {
           sheetId: parsed.sheetId,

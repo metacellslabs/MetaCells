@@ -33,12 +33,19 @@ export default defineFormula({
       throw new Error('AUDIO: TTS service is unavailable');
     }
     return engine.aiService.generateAudioAttachment(text, {
+      forceRefresh: !!(options && options.forceRefreshAI),
       queueMeta: {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
         formulaKind: 'audio',
         sourceCellId: String(cellId || '').toUpperCase(),
+        triggeredBy:
+          options && options.manualTriggerAI
+            ? 'user'
+            : options && options.forceRefreshAI
+              ? 'refresh'
+              : 'auto',
       },
       fileName: `${String(cellId || 'audio').toLowerCase()}.mp3`,
       pendingAttachmentSource: buildPendingAttachment(

@@ -592,6 +592,26 @@ export async function buildComputedFormulaTestWorkbook() {
       'AI output to DOCX',
       'Turns AI-generated text derived from an attached file into a DOCX attachment.',
     ],
+    [
+      '=IMAGE("Minimal spreadsheet-themed product illustration with bright accent colors")',
+      'Image generation',
+      'Returns an image attachment generated from a text prompt.',
+    ],
+    [
+      '=VIDEO("Short cinematic pan across a spreadsheet dashboard with animated charts", @A16, 6)',
+      'Video generation',
+      'Returns a video attachment generated from a text prompt, optional first image, and duration.',
+    ],
+    [
+      '=SPEAK("Quarterly finance update ready for review.")',
+      'Speak',
+      'Returns the spoken text after triggering client TTS playback.',
+    ],
+    [
+      '__DESCRIBE_IMAGE__:A16',
+      'Describe image',
+      'Describes the generated image attachment from A16 with a visual model.',
+    ],
   ];
 
   aiRows.forEach((row, index) => {

@@ -1,4 +1,3 @@
-import { ImapFlow } from 'imapflow';
 import { debugLog } from '../imports/lib/debug-log.js';
 
 const CONFIG = {
@@ -27,7 +26,23 @@ function formatError(error) {
   return String(error.message || error.code || error || '').trim();
 }
 
+async function loadImapFlow() {
+  try {
+    const module = await import('imapflow');
+    if (typeof module.ImapFlow !== 'function') {
+      throw new Error('ImapFlow export is missing');
+    }
+    return module.ImapFlow;
+  } catch (error) {
+    throw new Error(
+      'imapflow is not installed locally. Install the email channel package from Hub before running this helper.',
+      { cause: error },
+    );
+  }
+}
+
 async function main() {
+  const ImapFlow = await loadImapFlow();
   const client = new ImapFlow({
     host: CONFIG.host,
     port: CONFIG.port,

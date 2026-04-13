@@ -7,8 +7,8 @@ import {
   DEFAULT_JOB_SETTINGS,
 } from '../../../api/settings/client-defaults.js';
 import {
-  SettingsAdvancedSection,
   SettingsAIProvidersSection,
+  SettingsCapabilitiesSection,
   SettingsChannelsSection,
   SettingsFormulasSection,
   SettingsGeneralSection,
@@ -31,18 +31,47 @@ import {
   invalidateSettingsCache,
   invalidateVirtualFormulasCache,
 } from './ui-data-cache.js';
-import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import { AppPageHeader } from '../components/AppPageHeader.jsx';
+import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import './settings-page.css';
 
 const SETTINGS_TABS = [
   { id: 'ai', label: 'AI Providers' },
+  { id: 'capabilities', label: 'Capabilities' },
   { id: 'channels', label: 'Channels' },
   { id: 'formulas', label: 'Formulas' },
   { id: 'jobs', label: 'Jobs' },
   { id: 'general', label: 'General' },
-  { id: 'advanced', label: 'Advanced' },
 ];
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
+const DEFAULT_CAPABILITY_DEFAULTS = {
+  text2text: { providerId: '', modelId: '' },
+  imageGeneration: { providerId: '', modelId: '' },
+  videoGeneration: { providerId: '', modelId: '' },
+  audioGeneration: { providerId: '', modelId: '' },
+};
+
+function normalizeCapabilityDefaults(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    text2text: {
+      providerId: String(source.text2text?.providerId || '').trim(),
+      modelId: String(source.text2text?.modelId || '').trim(),
+    },
+    imageGeneration: {
+      providerId: String(source.imageGeneration?.providerId || '').trim(),
+      modelId: String(source.imageGeneration?.modelId || '').trim(),
+    },
+    videoGeneration: {
+      providerId: String(source.videoGeneration?.providerId || '').trim(),
+      modelId: String(source.videoGeneration?.modelId || '').trim(),
+    },
+    audioGeneration: {
+      providerId: String(source.audioGeneration?.providerId || '').trim(),
+      modelId: String(source.audioGeneration?.modelId || '').trim(),
+    },
+  };
+}
 
 function normalizeProviderDraft(value) {
   return {
@@ -109,7 +138,6 @@ export function SettingsPage() {
   );
   const [activeProviderId, setActiveProviderId] = useState(defaultProviderId);
   const [selectedChipId, setSelectedChipId] = useState(() => defaultProviderId);
-  const [fetchedModels, setFetchedModels] = useState({});
   const [fetchingModelsForId, setFetchingModelsForId] = useState('');
   const [providerDrafts, setProviderDrafts] = useState(() =>
     buildProviderDrafts(registeredProviders),
@@ -120,7 +148,7 @@ export function SettingsPage() {
   const [channelDrafts, setChannelDrafts] = useState({});
   const [savingChannelId, setSavingChannelId] = useState('');
   const [testingChannelId, setTestingChannelId] = useState('');
-  const [connectingInstagramChannelId, setConnectingInstagramChannelId] = useState('');
+  const [connectingOauthChannelId, setConnectingOauthChannelId] = useState('');
   const [pollingNow, setPollingNow] = useState(false);
   const [jobSettingsDraft, setJobSettingsDraft] = useState(() =>
     buildJobSettingsDraft(DEFAULT_JOB_SETTINGS, DEFAULT_JOB_SETTINGS),
@@ -138,6 +166,10 @@ export function SettingsPage() {
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
   const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
   const [savingJobSettings, setSavingJobSettings] = useState(false);
+  const [capabilityDefaultsDraft, setCapabilityDefaultsDraft] = useState(
+    DEFAULT_CAPABILITY_DEFAULTS,
+  );
+  const [savingCapabilityDefaults, setSavingCapabilityDefaults] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(null);
   const [communicationChannels, setCommunicationChannels] = useState([]);
@@ -237,7 +269,7 @@ export function SettingsPage() {
             : 'Instagram connection failed.'),
       );
     }, 0);
-    setConnectingInstagramChannelId('');
+    setConnectingOauthChannelId('');
     setInstagramOauthParam('', { replace: true });
     setInstagramChannelIdParam('', { replace: true });
     setInstagramOauthMessageParam('', { replace: true });
@@ -582,6 +614,9 @@ export function SettingsPage() {
           settings.workbookUi.showDebugConsole
         ),
     });
+    setCapabilityDefaultsDraft(
+      normalizeCapabilityDefaults(settings && settings.defaultAIProviders),
+    );
   }, [settings]);
 
   useEffect(() => {
@@ -612,17 +647,16 @@ export function SettingsPage() {
     }
     setFetchingModelsForId(providerId);
     rpc(
-      'ai.fetchProviderModels',
+      'settings.refreshAIProviderModelCatalog',
+      String(providerId || '').trim(),
       String(draft.type || '').trim(),
       String(draft.baseUrl || '').trim(),
       String(draft.apiKey || '').trim() || null,
     )
-      .then((models) => {
+      .then((nextSettings) => {
         setFetchingModelsForId('');
-        setFetchedModels((current) => ({
-          ...current,
-          [providerId]: Array.isArray(models) ? models : [],
-        }));
+        invalidateSettingsCache();
+        setSettings(nextSettings && typeof nextSettings === 'object' ? nextSettings : null);
       })
       .catch((error) => {
         setFetchingModelsForId('');
@@ -820,13 +854,13 @@ export function SettingsPage() {
       });
   };
 
-  const handleConnectInstagram = (channelId) => {
-    if (connectingInstagramChannelId) return;
+  const handleConnectChannel = (channelId) => {
+    if (connectingOauthChannelId) return;
     const draft = channelDrafts[channelId];
     if (!draft) return;
     const oauthClient = buildInstagramOauthClientContext();
-    setConnectingInstagramChannelId(channelId);
-    rpc('channels.instagram.getConnectUrl', {
+    setConnectingOauthChannelId(channelId);
+    rpc('channels.oauth.getConnectUrl', {
       channelId: String(draft.id || channelId || ''),
       label: String(draft.label || '').trim(),
       enabled: draft.enabled !== false,
@@ -836,7 +870,7 @@ export function SettingsPage() {
     })
       .then((result) => {
         const authUrl = String((result && result.authUrl) || '').trim();
-        console.info('[channels.instagram] connect.begin', {
+        console.info('[channels.oauth] connect.begin', {
           channelId: String(draft.id || channelId || ''),
           authUrl,
           clientType: oauthClient.clientType,
@@ -848,8 +882,8 @@ export function SettingsPage() {
         window.location.assign(authUrl);
       })
       .catch((error) => {
-        setConnectingInstagramChannelId('');
-        window.alert(error.reason || error.message || 'Failed to start Instagram connect flow');
+        setConnectingOauthChannelId('');
+        window.alert(error.reason || error.message || 'Failed to start channel connect flow');
       });
   };
 
@@ -955,6 +989,46 @@ export function SettingsPage() {
         setSavingWorkbookUiSettings(false);
         window.alert(
           error.reason || error.message || 'Failed to save workbook UI settings',
+        );
+      });
+  };
+
+  const handleCapabilityDefaultChange = (capabilityKey, fieldKey, value) => {
+    const normalizedCapabilityKey = String(capabilityKey || '').trim();
+    setCapabilityDefaultsDraft((current) => {
+      const next = normalizeCapabilityDefaults(current);
+      if (!next[normalizedCapabilityKey]) return next;
+      next[normalizedCapabilityKey] = {
+        ...next[normalizedCapabilityKey],
+        [fieldKey]: String(value || '').trim(),
+      };
+      if (fieldKey === 'providerId') {
+        next[normalizedCapabilityKey].modelId = '';
+      }
+      return next;
+    });
+  };
+
+  const handleSaveCapabilityDefaults = () => {
+    if (savingCapabilityDefaults) return;
+    const nextDefaults = normalizeCapabilityDefaults(capabilityDefaultsDraft);
+    setSavingCapabilityDefaults(true);
+    rpc('settings.updateDefaultAIProviders', nextDefaults)
+      .then((savedDefaults) => {
+        const normalized = normalizeCapabilityDefaults(savedDefaults);
+        invalidateSettingsCache();
+        setSavingCapabilityDefaults(false);
+        setCapabilityDefaultsDraft(normalized);
+        setSettings((current) => ({
+          ...(current || {}),
+          defaultAIProviders: normalized,
+          updatedAt: new Date(),
+        }));
+      })
+      .catch((error) => {
+        setSavingCapabilityDefaults(false);
+        window.alert(
+          error.reason || error.message || 'Failed to save capability defaults',
         );
       });
   };
@@ -1170,6 +1244,12 @@ export function SettingsPage() {
   };
   const workbookUiDirty =
     JSON.stringify(savedWorkbookUi) !== JSON.stringify(workbookUiDraft);
+  const savedCapabilityDefaults = normalizeCapabilityDefaults(
+    settings && settings.defaultAIProviders,
+  );
+  const capabilityDefaultsDirty =
+    JSON.stringify(normalizeCapabilityDefaults(capabilityDefaultsDraft)) !==
+    JSON.stringify(savedCapabilityDefaults);
 
   const renderSettingsPanel = () => {
     if (activeSettingsTab === 'channels') {
@@ -1188,8 +1268,8 @@ export function SettingsPage() {
           handleTestChannel={handleTestChannel}
           testingChannelId={testingChannelId}
           channelActivity={channelActivity}
-          connectingInstagramChannelId={connectingInstagramChannelId}
-          handleConnectInstagram={handleConnectInstagram}
+          connectingOauthChannelId={connectingOauthChannelId}
+          handleConnectChannel={handleConnectChannel}
         />
       );
     }
@@ -1245,11 +1325,15 @@ export function SettingsPage() {
         />
       );
     }
-    if (activeSettingsTab === 'advanced') {
+    if (activeSettingsTab === 'capabilities') {
       return (
-        <SettingsAdvancedSection
+        <SettingsCapabilitiesSection
           registeredProviders={registeredProviders}
-          providerDrafts={providerDrafts}
+          capabilityDefaultsDraft={capabilityDefaultsDraft}
+          capabilityDefaultsDirty={capabilityDefaultsDirty}
+          savingCapabilityDefaults={savingCapabilityDefaults}
+          onCapabilityDefaultChange={handleCapabilityDefaultChange}
+          onSaveCapabilityDefaults={handleSaveCapabilityDefaults}
         />
       );
     }
@@ -1260,7 +1344,6 @@ export function SettingsPage() {
         setSelectedChipId={setSelectedChipId}
         providerDrafts={providerDrafts}
         providerDraftDirtyById={providerDraftDirtyById}
-        fetchedModels={fetchedModels}
         fetchingModelsForId={fetchingModelsForId}
         activeProviderId={activeProviderId}
         handleProviderDraftChange={handleProviderDraftChange}
@@ -1275,34 +1358,38 @@ export function SettingsPage() {
   };
 
   return (
-    <main className="home-page settings-page">
-      <section className="home-hero settings-hero">
-        <div className="home-hero-copy">
-          <div className="home-brand">
-            <MetaCellsLogo className="home-brand-logo" decorative />
-          </div>
-          <h1>Settings</h1>
-          <p className="home-subtitle">
-            Manage AI providers and communication channel connections.
-          </p>
-          <div className="home-actions">
-            <Link className="home-secondary-link" to="/">
+    <AppPageTemplate
+      className="home-page settings-page"
+      headerClassName="home-card app-page-shell-header"
+      bodyClassName="home-card app-page-shell-body settings-card settings-layout"
+      sidebarClassName="settings-shell-sidebar"
+      contentClassName="app-page-shell-content settings-shell-content"
+      header={
+        <AppPageHeader
+          title="Settings"
+          subtitle="Manage AI providers and communication channel connections."
+          aside={
+            <Link className="home-secondary-link app-page-back-link" to="/">
               ← Back
             </Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="home-card settings-card settings-layout">
+          }
+        />
+      }
+      sidebar={
         <SettingsTabs
           tabs={SETTINGS_TABS}
           activeTab={activeSettingsTab}
           onSelect={setActiveSettingsTab}
         />
-        <div className="settings-panel" role="tabpanel">
+      }
+      content={
+        <div
+          className={`settings-panel${activeSettingsTab === 'channels' ? ' settings-panel--channels' : ''}`}
+          role="tabpanel"
+        >
           {isLoading ? <p className="home-empty-note">Loading settings...</p> : renderSettingsPanel()}
         </div>
-      </section>
-    </main>
+      }
+    />
   );
 }

@@ -7,6 +7,11 @@ import {
   resolveChannelFormulaInvocation,
 } from '../../channels/formula-runtime.js';
 import {
+  applyActionFormulaRuntimeMeta,
+  resolveActionFormulaInvocation,
+} from '../../actions/formula-runtime.js';
+import { ensureActionRequest } from '../../actions/index.js';
+import {
   ensureRuntimeVirtualFormulaRun,
   loadInstalledVirtualFormulaDefinitions,
 } from '../../virtual-formulas/index.js';
@@ -1186,9 +1191,12 @@ function inferComputedCellState(rawValue, computedValue, metaValue) {
 
 function parseAttachmentSource(rawValue) {
   const raw = String(rawValue == null ? '' : rawValue);
-  if (!raw.startsWith('__ATTACHMENT__:')) return null;
+  const prefix = raw.startsWith('__ATTACHMENT__:')
+    ? '__ATTACHMENT__:'
+    : (raw.startsWith('ATTACHMENT:') ? 'ATTACHMENT:' : '');
+  if (!prefix) return null;
   try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    const parsed = JSON.parse(raw.slice(prefix.length));
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch (_error) {
     return null;
@@ -1235,6 +1243,21 @@ function classifyComputeFailure(error, rawValue) {
     error: message,
     state: 'error',
   };
+}
+
+function buildActionEnsureRequest(input) {
+  return ensureActionRequest(input);
+}
+
+function inferFormulaRuntimeState(rawValue, computedValue, metaValue, runtimeMeta) {
+  if (
+    runtimeMeta &&
+    runtimeMeta.actionFormulaInvocation &&
+    runtimeMeta.actionFormulaInvocation.pending === true
+  ) {
+    return 'pending';
+  }
+  return inferComputedCellState(rawValue, computedValue, metaValue);
 }
 
 function buildProcessedChannelEventIds(dependencies, channelPayloads) {
@@ -1618,7 +1641,7 @@ export async function computeSheetSnapshot({
             sourceCellId,
             {},
             {
-              forceRefreshAI: false,
+              forceRefreshAI: true,
               computeReasonAI: 'ai-invalidate',
               channelPayloads,
               dependencyCollector: sourceDependencyCollector,
@@ -1645,6 +1668,23 @@ export async function computeSheetSnapshot({
             );
             if (resolvedRun.hasComputedValue) {
               computedValue = resolvedRun.computedValue;
+            }
+          }
+          let sourceActionResult = null;
+          if (
+            sourceRuntimeMeta.actionFormulaInvocation &&
+            sourceRuntimeMeta.actionFormulaInvocation.pending
+          ) {
+            sourceActionResult = await resolveActionFormulaInvocation({
+              ...sourceRuntimeMeta.actionFormulaInvocation,
+              sheetDocumentId,
+              sheetId: sourceSheetId,
+              cellId: sourceCellId,
+              ensureRequest: buildActionEnsureRequest,
+            });
+            applyActionFormulaRuntimeMeta(sourceActionResult, sourceRuntimeMeta);
+            if (Object.prototype.hasOwnProperty.call(sourceActionResult, 'computedValue')) {
+              computedValue = sourceActionResult.computedValue;
             }
           }
           if (
@@ -1686,14 +1726,15 @@ export async function computeSheetSnapshot({
           storageService.setComputedCellValue(
             sourceSheetId,
             sourceCellId,
-            computedValue,
-            sourceCardsResult && sourceCardsResult.state
-              ? sourceCardsResult.state
-              : inferComputedCellState(
-                  storageService.getCellValue(sourceSheetId, sourceCellId),
-                  computedValue,
-                  storageService.getCellMeta(sourceSheetId, sourceCellId),
-                ),
+              computedValue,
+              sourceCardsResult && sourceCardsResult.state
+                ? sourceCardsResult.state
+                : inferFormulaRuntimeState(
+                    storageService.getCellValue(sourceSheetId, sourceCellId),
+                    computedValue,
+                    storageService.getCellMeta(sourceSheetId, sourceCellId),
+                    sourceRuntimeMeta,
+                  ),
             sourceCardsResult ? String(sourceCardsResult.error || '') : '',
             {
               dependencySignature,
@@ -1888,6 +1929,23 @@ export async function computeSheetSnapshot({
                 computedValue = resolvedRun.computedValue;
               }
             }
+            let actionResult = null;
+            if (
+              runtimeMeta.actionFormulaInvocation &&
+              runtimeMeta.actionFormulaInvocation.pending
+            ) {
+              actionResult = await resolveActionFormulaInvocation({
+                ...runtimeMeta.actionFormulaInvocation,
+                sheetDocumentId,
+                sheetId,
+                cellId,
+                ensureRequest: buildActionEnsureRequest,
+              });
+              applyActionFormulaRuntimeMeta(actionResult, runtimeMeta);
+              if (Object.prototype.hasOwnProperty.call(actionResult, 'computedValue')) {
+                computedValue = actionResult.computedValue;
+              }
+            }
             if (
               runtimeMeta.channelFormulaInvocation &&
               runtimeMeta.channelFormulaInvocation.pending
@@ -1929,10 +1987,11 @@ export async function computeSheetSnapshot({
               computedValue,
               cardsResult && cardsResult.state
                 ? cardsResult.state
-                : inferComputedCellState(
+                : inferFormulaRuntimeState(
                     storageService.getCellValue(sheetId, cellId),
                     computedValue,
                     storageService.getCellMeta(sheetId, cellId),
+                    runtimeMeta,
                   ),
               cardsResult ? String(cardsResult.error || '') : '',
               {
@@ -2214,6 +2273,23 @@ export async function computeSheetSnapshot({
               computedValue = resolvedRun.computedValue;
             }
           }
+          let actionResult = null;
+          if (
+            runtimeMeta.actionFormulaInvocation &&
+            runtimeMeta.actionFormulaInvocation.pending
+          ) {
+            actionResult = await resolveActionFormulaInvocation({
+              ...runtimeMeta.actionFormulaInvocation,
+              sheetDocumentId,
+              sheetId,
+              cellId,
+              ensureRequest: buildActionEnsureRequest,
+            });
+            applyActionFormulaRuntimeMeta(actionResult, runtimeMeta);
+            if (Object.prototype.hasOwnProperty.call(actionResult, 'computedValue')) {
+              computedValue = actionResult.computedValue;
+            }
+          }
           if (
             runtimeMeta.channelFormulaInvocation &&
             runtimeMeta.channelFormulaInvocation.pending
@@ -2260,10 +2336,11 @@ export async function computeSheetSnapshot({
             computedValue,
             cardsResult && cardsResult.state
               ? cardsResult.state
-              : inferComputedCellState(
+              : inferFormulaRuntimeState(
                   storageService.getCellValue(sheetId, cellId),
                   computedValue,
                   storageService.getCellMeta(sheetId, cellId),
+                  runtimeMeta,
                 ),
             cardsResult ? String(cardsResult.error || '') : '',
             {

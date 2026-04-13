@@ -28,8 +28,7 @@
       "icons/icon.icns"
     ],
     "resources": [
-      "../.desktop-runtime/**/*",
-      "../public/logo.png"
+      "../.desktop-runtime/**/*"
     ],
     "macOS": {
       "minimumSystemVersion": "12.0"

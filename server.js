@@ -1634,12 +1634,15 @@ async function main() {
     workerEnabled: getJobSettingsSync().workerEnabled,
     backend: getJobsBackendKind(),
   });
+  const shouldRunLocalJobsWorker =
+    getJobSettingsSync().workerEnabled &&
+    (isWorkerRuntime() || getJobsBackendKind() === 'sqlite');
   registerJobsRuntimeHooks({
-    isWorkerEnabled: () => (isWorkerRuntime() ? getJobSettingsSync().workerEnabled : false),
+    isWorkerEnabled: () => shouldRunLocalJobsWorker,
   });
 
   if (isWorkerRuntime()) {
-    if (getJobSettingsSync().workerEnabled) {
+    if (shouldRunLocalJobsWorker) {
       startJobsWorker();
     }
     startChannelPollingWorker();
@@ -1648,6 +1651,10 @@ async function main() {
       marker: SERVER_STARTUP_MARKER,
     });
     return;
+  }
+
+  if (shouldRunLocalJobsWorker) {
+    startJobsWorker();
   }
 
   // 6. Set up frontend serving (Vite dev or production static)

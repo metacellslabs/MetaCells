@@ -663,6 +663,21 @@ export class AIService {
     );
   }
 
+  buildReferenceImageCacheSuffix(referenceImage) {
+    var source =
+      referenceImage && typeof referenceImage === 'object' ? referenceImage : null;
+    if (!source) return '';
+    var binaryArtifactId = String(source.binaryArtifactId || '').trim();
+    if (!binaryArtifactId) return '';
+    return '\nreference-image:' + binaryArtifactId;
+  }
+
+  buildVideoDurationCacheSuffix(durationSeconds) {
+    var duration = Number(durationSeconds);
+    if (!Number.isFinite(duration) || duration <= 0) return '';
+    return '\nduration-seconds:' + Math.round(duration);
+  }
+
   buildPendingVideoAttachmentSource(fileName, statusText) {
     return (
       '__ATTACHMENT__:' +
@@ -781,9 +796,16 @@ export class AIService {
     if (!prompt) return '';
     var opts = options || {};
     var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var referenceImage =
+      opts.referenceImage && typeof opts.referenceImage === 'object'
+        ? opts.referenceImage
+        : null;
+    var durationSeconds = Number(opts.durationSeconds);
     var cacheKey = String(
       opts.cacheKey ||
-        this.buildVideoAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+        this.buildVideoAttachmentCacheKey(prompt, queueMeta.aiProviderOverride) +
+          this.buildReferenceImageCacheSuffix(referenceImage) +
+          this.buildVideoDurationCacheSuffix(durationSeconds),
     );
     var fileName = String(opts.fileName || 'video.mp4').trim() || 'video.mp4';
     var cached = this.syncPendingWithResolvedCache(
@@ -818,6 +840,8 @@ export class AIService {
         fileName,
         forceRefresh,
         queueMeta,
+        referenceImage,
+        durationSeconds,
       );
     }
 
@@ -1211,7 +1235,15 @@ export class AIService {
     return requestPromise;
   }
 
-  requestVideoAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta) {
+  requestVideoAttachment(
+    prompt,
+    cacheKey,
+    fileName,
+    forceRefresh,
+    queueMeta,
+    referenceImage,
+    durationSeconds,
+  ) {
     if (this.pending[cacheKey]) {
       return this.pending[cacheKey];
     }
@@ -1242,6 +1274,14 @@ export class AIService {
       cacheKey: cacheKey,
       fileName: fileName,
       queueMeta: queueMeta,
+      referenceImage:
+        referenceImage && typeof referenceImage === 'object'
+          ? referenceImage
+          : null,
+      durationSeconds:
+        Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0
+          ? Math.round(Number(durationSeconds))
+          : null,
     })
       .then((attachmentSource) => {
         if (this.acceptedOnlyTransport) {

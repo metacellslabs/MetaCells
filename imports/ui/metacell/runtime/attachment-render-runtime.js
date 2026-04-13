@@ -27,8 +27,10 @@ export function getAttachmentDisplayLabel(attachment) {
 
 export function getAttachmentStatusLabel(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
+  var info = String(meta.info || '').trim();
   var error = String(meta.error || '').trim();
   if (error) return error;
+  if (info) return info;
   if (String(meta.statusText || '').trim()) return String(meta.statusText || '').trim();
   if (isAttachmentPlaceholder(meta)) return '';
   if (meta.converting) return 'Converting file...';
@@ -36,10 +38,27 @@ export function getAttachmentStatusLabel(attachment) {
   return '';
 }
 
+function getAttachmentPreviewKind(meta) {
+  var source = meta && typeof meta === 'object' ? meta : {};
+  var type = String(source.type || '').toLowerCase();
+  var name = String(source.name || '').toLowerCase();
+  if (type.indexOf('image/') === 0 || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) {
+    return 'image';
+  }
+  if (type.indexOf('video/') === 0 || /\.(mp4|mov|m4v|webm|ogg|ogv)$/i.test(name)) {
+    return 'video';
+  }
+  if (type === 'application/pdf' || /\.pdf$/i.test(name)) {
+    return 'pdf';
+  }
+  return '';
+}
+
 export function renderAttachmentValue(grid, attachment) {
   var meta = attachment || {};
   var pending = !!meta.pending;
   var failed = !!String(meta.error || '').trim();
+  var info = String(meta.info || '').trim();
   var placeholder = isAttachmentPlaceholder(meta);
   var label = getAttachmentDisplayLabel(meta);
   var status = getAttachmentStatusLabel(meta);
@@ -52,19 +71,20 @@ export function renderAttachmentValue(grid, attachment) {
   var generated = meta.generated === true;
   var isImage =
     String(meta.type || '').toLowerCase().indexOf('image/') === 0 && !!previewUrl;
-  if (pending || failed || placeholder) {
+  if (pending || failed || placeholder || info) {
     var escapedStatus = grid.escapeHtml(String(status || 'Choose file'));
     var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
+    var isInformational = !pending && !failed && !placeholder && !!info;
     return (
       "<div class='attachment-chip " +
-      (failed ? 'failed' : pending ? 'pending' : 'placeholder') +
+      (failed ? 'failed' : pending ? 'pending' : isInformational ? 'info' : 'placeholder') +
       " full' data-full-name='" +
       (name || 'Attached file') +
       "'><button type='button' class='attachment-select'>" +
       "<span class='attachment-select-icon' aria-hidden='true'>" +
-      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
-      "<path d='m21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.82l8.49-8.48' />" +
-      '</svg>' +
+      (isInformational
+        ? '(i)'
+        : "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='m21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.82l8.49-8.48' /></svg>") +
       '</span>' +
       "<span class='attachment-select-text'>" +
       "<span class='attachment-select-label'>" +
@@ -108,6 +128,17 @@ function renderStandardAttachmentChip(
   hasDirectFileUrl,
   isImage,
 ) {
+  var previewKind = getAttachmentPreviewKind(meta);
+  var previewAttrs =
+    previewKind && downloadUrl
+      ? " data-preview-kind='" +
+        grid.escapeHtml(previewKind) +
+        "' data-preview-url='" +
+        grid.escapeHtml(downloadUrl) +
+        "' data-preview-name='" +
+        (name || 'Attached file') +
+        "'"
+      : '';
   var contentPreviewable =
     isImage || !!String(meta.content || '').trim();
   return (
@@ -117,6 +148,7 @@ function renderStandardAttachmentChip(
     (name || 'Attached file') +
     "'>" +
     "<button type='button' class='attachment-select'" +
+    previewAttrs +
     (isImage
       ? " style=\"background-image:url('" +
         grid.escapeHtml(previewUrl) +
@@ -194,6 +226,7 @@ export function renderInternalAttachmentLink(grid, label, href) {
   var safeHref = grid.escapeHtml(String(href || ''));
   var lower = name.toLowerCase();
   var isImage = /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(lower);
+  var isVideo = /\.(mp4|mov|m4v|webm|ogg|ogv)$/i.test(lower);
   var isPdf = /\.pdf$/i.test(lower);
 
   if (isImage) {
@@ -201,6 +234,20 @@ export function renderInternalAttachmentLink(grid, label, href) {
       "<span class='embedded-attachment-link has-preview is-image'><a class='embedded-attachment-open' href='" +
       safeHref +
       "' target='_blank' rel='noopener noreferrer' data-preview-kind='image' data-preview-url='" +
+      safeHref +
+      "' data-preview-name='" +
+      safeName +
+      "'>" +
+      safeName +
+      '</a></span>'
+    );
+  }
+
+  if (isVideo) {
+    return (
+      "<span class='embedded-attachment-link has-preview is-video'><a class='embedded-attachment-open' href='" +
+      safeHref +
+      "' target='_blank' rel='noopener noreferrer' data-preview-kind='video' data-preview-url='" +
       safeHref +
       "' data-preview-name='" +
       safeName +

@@ -14,6 +14,8 @@ import {
   DEFAULT_CHANNEL_CONNECTORS,
   DEFAULT_JOB_SETTINGS,
 } from './client-defaults.js';
+import { fetchProviderModelCatalog } from './provider-model-catalog.js';
+import { providerLooksConfigured } from './provider-status.js';
 import { debugLog } from '../../lib/debug-log.js';
 
 export { DEFAULT_AI_PROVIDERS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
@@ -35,6 +37,28 @@ export const DEFAULT_HUB_PUBLISH_SETTINGS = {
 export const DEFAULT_WORKBOOK_UI_SETTINGS = {
   theme: 'light',
   showDebugConsole: false,
+};
+export const DEFAULT_AI_PROVIDER_DEFAULTS = {
+  text2text: {
+    providerId: String(
+      DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
+    ).trim(),
+    modelId: String(
+      DEFAULT_ACTIVE_AI_PROVIDER?.model || DEFAULT_AI_PROVIDERS[0]?.model || '',
+    ).trim(),
+  },
+  imageGeneration: {
+    providerId: '',
+    modelId: '',
+  },
+  videoGeneration: {
+    providerId: '',
+    modelId: '',
+  },
+  audioGeneration: {
+    providerId: '',
+    modelId: '',
+  },
 };
 let cachedJobSettings = { ...DEFAULT_JOB_SETTINGS };
 let cachedActiveAIProviderType = String(
@@ -93,29 +117,39 @@ function getCapabilityAliases(capabilityKey) {
   return Array.from(new Set(CAPABILITY_ALIASES[normalized] || [normalized]));
 }
 
-function providerLooksConfigured(provider) {
-  const source = provider && typeof provider === 'object' ? provider : null;
-  if (!source) return false;
-  const rawBaseUrl = String(source.baseUrl || '').trim();
-  if (!rawBaseUrl) return false;
-  try {
-    const hostname = String(new URL(rawBaseUrl).hostname || '')
-      .trim()
-      .toLowerCase();
-    if (!hostname) return false;
-    if (
-      hostname === 'ai-gateway.company.com' ||
-      hostname.endsWith('.example.com') ||
-      hostname.endsWith('.example.internal') ||
-      hostname === 'example.com' ||
-      hostname === 'example.internal'
-    ) {
-      return false;
-    }
-  } catch (_error) {
-    return false;
+function getProviderCapabilityConfig(provider, capabilityKey) {
+  const capabilities =
+    provider && provider.capabilities && typeof provider.capabilities === 'object'
+      ? provider.capabilities
+      : {};
+  const aliases = getCapabilityAliases(capabilityKey);
+  for (let i = 0; i < aliases.length; i += 1) {
+    const candidate = capabilities[aliases[i]];
+    if (candidate && typeof candidate === 'object') return candidate;
   }
-  return true;
+  return null;
+}
+
+function getProviderDefaultModelForCapability(provider, capabilityKey) {
+  const capability = getProviderCapabilityConfig(provider, capabilityKey);
+  if (capability) {
+    const capabilityModel = String(
+      capability.defaultModelId || capability.model || '',
+    ).trim();
+    if (capabilityModel) return capabilityModel;
+    const capabilityModels = Array.isArray(capability.models) ? capability.models : [];
+    for (let i = 0; i < capabilityModels.length; i += 1) {
+      const item = capabilityModels[i];
+      const modelId =
+        item && typeof item === 'object'
+          ? String(item.id || '').trim()
+          : String(item || '').trim();
+      if (modelId) return modelId;
+    }
+  }
+  return String(
+    (provider && (provider.defaultModelId || provider.model)) || '',
+  ).trim();
 }
 
 function cloneObject(value, fallback = {}) {
@@ -132,13 +166,28 @@ function normalizeCapabilities(capabilities, fallbackCapabilities) {
   );
   const next = {};
   keys.forEach((key) => {
+    const sourceCandidate =
+      source[key] && typeof source[key] === 'object' ? cloneObject(source[key]) : null;
+    const fallbackCandidate =
+      fallback[key] && typeof fallback[key] === 'object'
+        ? cloneObject(fallback[key])
+        : null;
     const candidate =
-      source[key] && typeof source[key] === 'object'
-        ? cloneObject(source[key])
-        : fallback[key] && typeof fallback[key] === 'object'
-          ? cloneObject(fallback[key])
-          : null;
+      sourceCandidate || fallbackCandidate
+        ? {
+            ...(fallbackCandidate || {}),
+            ...(sourceCandidate || {}),
+          }
+        : null;
     if (!candidate) return;
+    if (
+      fallbackCandidate &&
+      fallbackCandidate.enabled === true &&
+      sourceCandidate &&
+      sourceCandidate.enabled !== true
+    ) {
+      candidate.enabled = true;
+    }
     next[key] = candidate;
     getCapabilityAliases(key).forEach((aliasKey) => {
       if (!next[aliasKey]) {
@@ -172,6 +221,131 @@ function pickProviderModelIds(provider) {
     });
   }
   return Array.from(new Set(models));
+}
+
+function normalizeProviderModelCapabilities(capabilities) {
+  const source = capabilities && typeof capabilities === 'object' ? capabilities : {};
+  return {
+    text2text: source.text2text === true,
+    image2text: source.image2text === true,
+    imageGeneration: source.imageGeneration === true,
+    videoGeneration: source.videoGeneration === true,
+    audioGeneration: source.audioGeneration === true,
+  };
+}
+
+function normalizeProviderModelCatalogEntry(entry) {
+  const source = entry && typeof entry === 'object' ? entry : {};
+  const models = (Array.isArray(source.models) ? source.models : [])
+    .map((item) => {
+      const model = item && typeof item === 'object' ? item : {};
+      const modelId = String(model.id || '').trim();
+      if (!modelId) return null;
+      return {
+        id: modelId,
+        name: String(model.name || modelId).trim(),
+        ownedBy: String(model.ownedBy || model.owned_by || '').trim(),
+        inputModalities: normalizeStringList(model.inputModalities),
+        outputModalities: normalizeStringList(model.outputModalities),
+        supportedGenerationMethods: normalizeStringList(model.supportedGenerationMethods),
+        capabilities: normalizeProviderModelCapabilities(model.capabilities),
+      };
+    })
+    .filter(Boolean);
+  return {
+    providerId: String(source.providerId || '').trim(),
+    providerType: String(source.providerType || '').trim(),
+    baseUrl: String(source.baseUrl || '').trim(),
+    fetchedAt: source.fetchedAt || null,
+    models,
+  };
+}
+
+function normalizeProviderModelCatalogs(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return Object.keys(source).reduce((acc, key) => {
+    const entry = normalizeProviderModelCatalogEntry(source[key]);
+    const providerId = String(entry.providerId || key).trim();
+    if (!providerId) return acc;
+    acc[providerId] = {
+      ...entry,
+      providerId,
+    };
+    return acc;
+  }, {});
+}
+
+function capabilityModelIdsFromCatalog(catalogEntry, capabilityKey) {
+  const source = catalogEntry && typeof catalogEntry === 'object' ? catalogEntry : {};
+  const models = Array.isArray(source.models) ? source.models : [];
+  const aliases = getCapabilityAliases(capabilityKey);
+  return models
+    .filter((model) =>
+      aliases.some((alias) => !!(model.capabilities && model.capabilities[alias] === true)),
+    )
+    .map((model) => String(model.id || '').trim())
+    .filter(Boolean);
+}
+
+function applyLiveCatalogToCapabilities(capabilities, liveModelCatalog, providerModel) {
+  const nextCapabilities =
+    capabilities && typeof capabilities === 'object' ? cloneObject(capabilities) : {};
+  const catalog = liveModelCatalog && typeof liveModelCatalog === 'object' ? liveModelCatalog : null;
+  if (!catalog || !Array.isArray(catalog.models) || !catalog.models.length) {
+    return nextCapabilities;
+  }
+
+  ['image2text', 'imageGeneration', 'videoGeneration', 'audioGeneration'].forEach((key) => {
+    const config = getProviderCapabilityConfig({ capabilities: nextCapabilities }, key);
+    if (!config || typeof config !== 'object') return;
+    const supportedModels = capabilityModelIdsFromCatalog(catalog, key);
+    const requestedModel = String(
+      config.defaultModelId || config.model || providerModel || '',
+    ).trim();
+    const selectedModel =
+      (requestedModel && supportedModels.includes(requestedModel) && requestedModel) ||
+      supportedModels[0] ||
+      '';
+    const nextConfig = {
+      ...config,
+      enabled: config.enabled === true && supportedModels.length > 0,
+      models: supportedModels,
+      model: selectedModel,
+      defaultModelId: selectedModel,
+    };
+    getCapabilityAliases(key).forEach((aliasKey) => {
+      nextCapabilities[aliasKey] = cloneObject(nextConfig);
+    });
+  });
+
+  return nextCapabilities;
+}
+
+function getProviderModelsForCapability(provider, capabilityKey) {
+  const source = provider && typeof provider === 'object' ? provider : {};
+  const liveModelCatalog =
+    source.liveModelCatalog && typeof source.liveModelCatalog === 'object'
+      ? source.liveModelCatalog
+      : null;
+  const liveModelIds = capabilityModelIdsFromCatalog(liveModelCatalog, capabilityKey);
+  if (liveModelIds.length) return liveModelIds;
+  const capability = getProviderCapabilityConfig(source, capabilityKey);
+  if (capability) {
+    const models = [];
+    const capabilityDefault = String(
+      capability.defaultModelId || capability.model || '',
+    ).trim();
+    if (capabilityDefault) models.push(capabilityDefault);
+    (Array.isArray(capability.models) ? capability.models : []).forEach((item) => {
+      const modelId =
+        item && typeof item === 'object'
+          ? String(item.id || '').trim()
+          : String(item || '').trim();
+      if (modelId) models.push(modelId);
+    });
+    if (models.length || liveModelCatalog) return Array.from(new Set(models));
+  }
+  return pickProviderModelIds(source);
 }
 
 function buildInstalledProviderFields(providerRecord) {
@@ -292,33 +466,59 @@ async function listAvailableAIProviders() {
   }
 }
 
-function normalizeProvider(provider, fallback) {
+function normalizeProvider(provider, fallback, liveCatalog) {
   const source = provider && typeof provider === 'object' ? provider : {};
   const base = fallback || DEFAULT_AI_PROVIDERS[0] || {};
+  const normalizedLiveCatalog = normalizeProviderModelCatalogEntry(
+    source.liveModelCatalog || base.liveModelCatalog || liveCatalog || null,
+  );
+  const liveModelIds = Array.isArray(normalizedLiveCatalog.models)
+    ? normalizedLiveCatalog.models
+        .map((item) => String(item && item.id ? item.id : '').trim())
+        .filter(Boolean)
+    : [];
+  const mergedCapabilities = applyLiveCatalogToCapabilities(
+    normalizeCapabilities(source.capabilities, base.capabilities),
+    normalizedLiveCatalog,
+    String(source.model || base.model || '').trim(),
+  );
+  const fallbackAvailableModels = Array.isArray(base.availableModels)
+    ? Array.from(
+        new Set(
+          []
+            .concat(base.availableModels || [])
+            .concat(Array.isArray(source.availableModels) ? source.availableModels : []),
+        ),
+      )
+    : Array.isArray(source.availableModels)
+      ? source.availableModels.slice()
+      : [];
+  const availableModels = liveModelIds.length ? liveModelIds : fallbackAvailableModels;
+  const defaultModelId = String(
+    source.defaultModelId || base.defaultModelId || source.model || base.model || '',
+  ).trim();
+  const selectedModelId =
+    (defaultModelId && availableModels.includes(defaultModelId) && defaultModelId) ||
+    (String(source.model || base.model || '').trim() &&
+    availableModels.includes(String(source.model || base.model || '').trim())
+      ? String(source.model || base.model || '').trim()
+      : '') ||
+    availableModels[0] ||
+    '';
   return {
     id: String(source.id || base.id || '').trim(),
     name: String(source.name || base.name || '').trim(),
     type: String(source.type || base.type || '').trim(),
     baseUrl: String(source.baseUrl || base.baseUrl || '').trim(),
-    model: String(source.model || base.model || '').trim(),
+    model: selectedModelId,
     apiKey: String(source.apiKey || '').trim(),
     enabled: source.enabled !== false,
     packageId: String(source.packageId || base.packageId || '').trim(),
     packageTitle: String(source.packageTitle || base.packageTitle || '').trim(),
     sourceKind: String(source.sourceKind || base.sourceKind || 'built-in').trim(),
     sourceType: String(source.sourceType || base.sourceType || 'remote').trim(),
-    defaultModelId: String(source.defaultModelId || base.defaultModelId || source.model || base.model || '').trim(),
-    availableModels: Array.isArray(base.availableModels)
-      ? Array.from(
-          new Set(
-            []
-              .concat(base.availableModels || [])
-              .concat(Array.isArray(source.availableModels) ? source.availableModels : []),
-          ),
-        )
-      : Array.isArray(source.availableModels)
-        ? source.availableModels.slice()
-        : [],
+    defaultModelId: selectedModelId,
+    availableModels,
     credentialLinks: Array.isArray(source.credentialLinks)
       ? source.credentialLinks.slice()
       : Array.isArray(base.credentialLinks)
@@ -334,7 +534,13 @@ function normalizeProvider(provider, fallback) {
       : Array.isArray(base.fields)
         ? base.fields.slice()
         : [],
-    capabilities: normalizeCapabilities(source.capabilities, base.capabilities),
+    capabilities: mergedCapabilities,
+    liveModelCatalog:
+      normalizedLiveCatalog &&
+      Array.isArray(normalizedLiveCatalog.models) &&
+      normalizedLiveCatalog.models.length
+        ? normalizedLiveCatalog
+        : null,
     runtimeState:
       source.runtimeState && typeof source.runtimeState === 'object'
         ? cloneObject(source.runtimeState)
@@ -344,9 +550,10 @@ function normalizeProvider(provider, fallback) {
   };
 }
 
-function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS) {
+function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS, liveCatalogs) {
   const input = Array.isArray(providers) ? providers : [];
   const availableProviders = Array.isArray(catalog) && catalog.length ? catalog : DEFAULT_AI_PROVIDERS;
+  const normalizedLiveCatalogs = normalizeProviderModelCatalogs(liveCatalogs);
   const byId = new Map();
   const byType = new Map();
   const typeCounts = availableProviders.reduce((acc, provider) => {
@@ -367,14 +574,20 @@ function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS) {
 
   const normalized = availableProviders.map((provider) => {
     const matched = byId.get(provider.id) || byType.get(provider.type) || null;
-    return normalizeProvider(matched, provider);
+    return normalizeProvider(matched, provider, normalizedLiveCatalogs[provider.id] || null);
   });
   input.forEach((provider) => {
     const providerId = String(provider && provider.id ? provider.id : '').trim();
     if (!providerId) return;
     const exists = normalized.some((item) => item && item.id === providerId);
     if (!exists) {
-      normalized.push(normalizeProvider(provider, provider));
+      normalized.push(
+        normalizeProvider(
+          provider,
+          provider,
+          normalizedLiveCatalogs[providerId] || null,
+        ),
+      );
     }
   });
   return normalized;
@@ -383,10 +596,34 @@ function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS) {
 async function getNormalizedSettingsDoc(rawSettings) {
   const settings = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
   const availableAIProviders = await listAvailableAIProviders();
+  const aiProviderModelCatalogs = normalizeProviderModelCatalogs(
+    settings.aiProviderModelCatalogs,
+  );
+  const activeAIProviderId = String(
+    settings.activeAIProviderId ||
+      DEFAULT_ACTIVE_AI_PROVIDER?.id ||
+      DEFAULT_AI_PROVIDERS[0]?.id ||
+      '',
+  ).trim();
   return {
     ...settings,
-    aiProviders: normalizeProviders(settings.aiProviders, availableAIProviders),
-    availableAIProviders,
+    aiProviders: normalizeProviders(
+      settings.aiProviders,
+      availableAIProviders,
+      aiProviderModelCatalogs,
+    ),
+    defaultAIProviders: normalizeDefaultAIProviders(
+      settings.defaultAIProviders,
+      normalizeProviders(settings.aiProviders, availableAIProviders, aiProviderModelCatalogs),
+      activeAIProviderId,
+    ),
+    activeAIProviderId,
+    availableAIProviders: normalizeProviders(
+      availableAIProviders,
+      availableAIProviders,
+      aiProviderModelCatalogs,
+    ),
+    aiProviderModelCatalogs,
   };
 }
 
@@ -412,12 +649,18 @@ function providerSupportsCapability(provider, capabilityKey) {
     const capability = capabilities[key];
     return capability && typeof capability === 'object';
   });
+  const hasDeclaredCapabilities = Object.keys(capabilities).length > 0;
   if (
     !hasExplicitCapability &&
     aliases.some(
       (key) => key === 'text2text' || key === 'chat' || key === 'textGeneration',
     )
   ) {
+    const providerType = String((provider && provider.type) || '').trim().toLowerCase();
+    if (!hasDeclaredCapabilities) return true;
+    if (providerType === 'image_generator' || providerType === 'local_search') {
+      return false;
+    }
     return true;
   }
   return aliases.some((key) => {
@@ -426,17 +669,90 @@ function providerSupportsCapability(provider, capabilityKey) {
   });
 }
 
+function normalizeDefaultAIProviderSelection(selection, capabilityKey, catalog, activeAIProviderId) {
+  const source = selection && typeof selection === 'object' ? selection : {};
+  const availableProviders = Array.isArray(catalog) && catalog.length ? catalog : DEFAULT_AI_PROVIDERS;
+  const requestedProviderId = String(source.providerId || '').trim();
+  const requestedProvider =
+    availableProviders.find((item) => item && item.id === requestedProviderId) || null;
+  const activeProvider =
+    availableProviders.find(
+      (item) => item && item.id === String(activeAIProviderId || '').trim(),
+    ) || null;
+  const fallbackProvider =
+    (requestedProvider && providerSupportsCapability(requestedProvider, capabilityKey)
+      ? requestedProvider
+      : null) ||
+    (activeProvider && providerSupportsCapability(activeProvider, capabilityKey)
+      ? activeProvider
+      : null) ||
+    availableProviders.find(
+      (item) => item && item.enabled !== false && providerSupportsCapability(item, capabilityKey),
+    ) ||
+    null;
+  const providerId = String((fallbackProvider && fallbackProvider.id) || '').trim();
+  const requestedModelId = String(source.modelId || '').trim();
+  const supportedModels = getProviderModelsForCapability(fallbackProvider, capabilityKey);
+  const normalizedModelId =
+    (requestedModelId && supportedModels.includes(requestedModelId) && requestedModelId) ||
+    getProviderDefaultModelForCapability(fallbackProvider, capabilityKey) ||
+    supportedModels[0] ||
+    '';
+  return {
+    providerId,
+    modelId: normalizedModelId,
+  };
+}
+
+function normalizeDefaultAIProviders(defaultAIProviders, catalog, activeAIProviderId) {
+  const source =
+    defaultAIProviders && typeof defaultAIProviders === 'object' ? defaultAIProviders : {};
+  return {
+    text2text: normalizeDefaultAIProviderSelection(
+      source.text2text,
+      'text2text',
+      catalog,
+      activeAIProviderId,
+    ),
+    imageGeneration: normalizeDefaultAIProviderSelection(
+      source.imageGeneration,
+      'imageGeneration',
+      catalog,
+      activeAIProviderId,
+    ),
+    videoGeneration: normalizeDefaultAIProviderSelection(
+      source.videoGeneration,
+      'videoGeneration',
+      catalog,
+      activeAIProviderId,
+    ),
+    audioGeneration: normalizeDefaultAIProviderSelection(
+      source.audioGeneration,
+      'audioGeneration',
+      catalog,
+      activeAIProviderId,
+    ),
+  };
+}
+
 function stableStringify(value) {
   return JSON.stringify(value == null ? null : value);
 }
 
 function createDefaultSettingsDoc() {
   const now = new Date();
+  const activeAIProviderId = String(
+    DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
+  );
   return {
     _id: DEFAULT_SETTINGS_ID,
     aiProviders: normalizeProviders(DEFAULT_AI_PROVIDERS),
-    activeAIProviderId: String(
-      DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
+    aiProviderModelCatalogs: {},
+    activeAIProviderId,
+    defaultAIProviders: normalizeDefaultAIProviders(
+      DEFAULT_AI_PROVIDER_DEFAULTS,
+      DEFAULT_AI_PROVIDERS,
+      activeAIProviderId,
     ),
     communicationChannels: [],
     jobSettings: { ...DEFAULT_JOB_SETTINGS },
@@ -476,6 +792,161 @@ function normalizeChannelSettings(connector, settings) {
   return next;
 }
 
+function normalizeChannelLabelValue(label) {
+  return String(label || '').trim().toLowerCase();
+}
+
+function normalizeStringList(values) {
+  return (Array.isArray(values) ? values : [])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+}
+
+function buildUniqueChannelLabel(existingChannels, desiredLabel, fallbackLabel) {
+  const baseLabel = String(desiredLabel || fallbackLabel || 'channel').trim() || 'channel';
+  const existing = new Set(
+    (Array.isArray(existingChannels) ? existingChannels : [])
+      .map((item) => normalizeChannelLabelValue(item && item.label))
+      .filter(Boolean),
+  );
+  if (!existing.has(normalizeChannelLabelValue(baseLabel))) {
+    return baseLabel;
+  }
+  let index = 2;
+  while (existing.has(normalizeChannelLabelValue(`${baseLabel} ${index}`))) {
+    index += 1;
+  }
+  return `${baseLabel} ${index}`;
+}
+
+function normalizeChannelAuthState(channel) {
+  const source = channel && typeof channel === 'object' ? channel : {};
+  const rawAuthState = String(source.authState || source.status || '').trim().toLowerCase();
+  if (
+    rawAuthState === 'connected' ||
+    rawAuthState === 'reauth-required' ||
+    rawAuthState === 'oauth-in-progress' ||
+    rawAuthState === 'degraded' ||
+    rawAuthState === 'error' ||
+    rawAuthState === 'pending-config' ||
+    rawAuthState === 'draft'
+  ) {
+    return rawAuthState;
+  }
+  if (String(source.status || '').trim().toLowerCase() === 'connected') {
+    return 'connected';
+  }
+  if (String(source.status || '').trim().toLowerCase() === 'error') {
+    return 'error';
+  }
+  return 'pending-config';
+}
+
+function normalizeChannelStatusValue(channel) {
+  const source = channel && typeof channel === 'object' ? channel : {};
+  const rawStatus = String(source.status || '').trim().toLowerCase();
+  if (
+    rawStatus === 'draft' ||
+    rawStatus === 'pending-config' ||
+    rawStatus === 'oauth-in-progress' ||
+    rawStatus === 'connected' ||
+    rawStatus === 'degraded' ||
+    rawStatus === 'reauth-required' ||
+    rawStatus === 'disabled' ||
+    rawStatus === 'error' ||
+    rawStatus === 'saved' ||
+    rawStatus === 'pending'
+  ) {
+    return rawStatus;
+  }
+  return source.enabled === false ? 'disabled' : 'pending-config';
+}
+
+function buildChannelInstanceRecord(input, connector, existingChannels = []) {
+  const source = input && typeof input === 'object' ? input : {};
+  const current = source.current && typeof source.current === 'object' ? source.current : null;
+  const id =
+    String(source.id || (current && current.id) || '').trim() ||
+    `${connector.id}-${Date.now()}`;
+  const desiredLabel = String(
+    source.label ||
+      (current && current.label) ||
+      connector.settingsFields.find((field) => field.key === 'label')?.defaultValue ||
+      connector.name,
+  ).trim();
+  const label = current
+    ? desiredLabel
+    : buildUniqueChannelLabel(existingChannels, desiredLabel, connector.name);
+  const enabled =
+    Object.prototype.hasOwnProperty.call(source, 'enabled')
+      ? source.enabled !== false
+      : current
+        ? current.enabled !== false
+        : true;
+  const status = normalizeChannelStatusValue({
+    ...current,
+    ...source,
+    enabled,
+  });
+  const authState = normalizeChannelAuthState({
+    ...current,
+    ...source,
+    status,
+  });
+  return {
+    id,
+    connectorId: connector.id,
+    type: connector.type,
+    label,
+    packageId: String(source.packageId || (current && current.packageId) || '').trim(),
+    packageTitle: String(source.packageTitle || (current && current.packageTitle) || '').trim(),
+    enabled,
+    status,
+    settings: normalizeChannelSettings(
+      connector,
+      Object.prototype.hasOwnProperty.call(source, 'settings')
+        ? source.settings
+        : current && current.settings,
+    ),
+    accountKey: String(source.accountKey || (current && current.accountKey) || '').trim(),
+    accountLabel: String(source.accountLabel || (current && current.accountLabel) || '').trim(),
+    externalAccountId: String(
+      source.externalAccountId || (current && current.externalAccountId) || '',
+    ).trim(),
+    authType: String(source.authType || (current && current.authType) || '').trim(),
+    authState,
+    authUpdatedAt: source.authUpdatedAt || (current && current.authUpdatedAt) || null,
+    authError: String(source.authError || (current && current.authError) || '').trim(),
+    grantedScopes: normalizeStringList(
+      Object.prototype.hasOwnProperty.call(source, 'grantedScopes')
+        ? source.grantedScopes
+        : current && current.grantedScopes,
+    ),
+    requiredScopes: normalizeStringList(
+      Object.prototype.hasOwnProperty.call(source, 'requiredScopes')
+        ? source.requiredScopes
+        : current && current.requiredScopes,
+    ),
+    lastTestMessage: String(source.lastTestMessage || (current && current.lastTestMessage) || '').trim(),
+    lastTestAt: source.lastTestAt || (current && current.lastTestAt) || null,
+    lastSeenUid: Number.isFinite(Number(source.lastSeenUid || (current && current.lastSeenUid)))
+      ? Number(source.lastSeenUid || (current && current.lastSeenUid))
+      : 0,
+    lastEventId: String(source.lastEventId || (current && current.lastEventId) || '').trim(),
+    lastEventPreview:
+      (source.lastEventPreview && typeof source.lastEventPreview === 'object'
+        ? source.lastEventPreview
+        : current && current.lastEventPreview && typeof current.lastEventPreview === 'object'
+          ? current.lastEventPreview
+          : null),
+    lastEventAt: source.lastEventAt || (current && current.lastEventAt) || null,
+    lastPolledAt: source.lastPolledAt || (current && current.lastPolledAt) || null,
+    watchError: String(source.watchError || (current && current.watchError) || '').trim(),
+    createdAt: source.createdAt || (current && current.createdAt) || new Date(),
+    updatedAt: source.updatedAt || new Date(),
+  };
+}
+
 function normalizeChannels(channels) {
   const input = Array.isArray(channels) ? channels : [];
   return input
@@ -485,33 +956,14 @@ function normalizeChannels(channels) {
         channel.connectorId || channel.type,
       );
       if (!connector) return null;
-      return {
-        id: String(channel.id || '').trim(),
-        connectorId: connector.id,
-        type: connector.type,
-        label: String(channel.label || connector.name || '').trim(),
-        packageId: String(channel.packageId || '').trim(),
-        packageTitle: String(channel.packageTitle || '').trim(),
-        enabled: channel.enabled !== false,
-        status: String(channel.status || 'pending').trim(),
-        settings: normalizeChannelSettings(connector, channel.settings),
-        lastTestMessage: String(channel.lastTestMessage || '').trim(),
-        lastTestAt: channel.lastTestAt || null,
-        lastSeenUid: Number.isFinite(Number(channel.lastSeenUid))
-          ? Number(channel.lastSeenUid)
-          : 0,
-        lastEventId: String(channel.lastEventId || '').trim(),
-        lastEventPreview:
-          channel.lastEventPreview &&
-          typeof channel.lastEventPreview === 'object'
-            ? { ...channel.lastEventPreview }
-            : null,
-        lastEventAt: channel.lastEventAt || null,
-        lastPolledAt: channel.lastPolledAt || null,
-        watchError: String(channel.watchError || '').trim(),
-        createdAt: channel.createdAt || null,
-        updatedAt: channel.updatedAt || null,
-      };
+      return buildChannelInstanceRecord(
+        {
+          ...channel,
+          id: String(channel.id || '').trim(),
+          updatedAt: channel.updatedAt || null,
+        },
+        connector,
+      );
     })
     .filter(Boolean);
 }
@@ -822,8 +1274,33 @@ export async function getAIProviderForCapability(capabilityKey, override) {
     providers.find(
       (item) => item && item.id === requestedProviderId && item.enabled !== false,
     );
+  const defaultSelections = normalizeDefaultAIProviders(
+    settings.defaultAIProviders,
+    providers,
+    activeId,
+  );
+  const defaultSelection =
+    getCapabilityAliases(targetCapability)
+      .map((aliasKey) => defaultSelections[aliasKey])
+      .find((value) => value && typeof value === 'object') || null;
+  const defaultProviderId = String(
+    (defaultSelection && defaultSelection.providerId) || '',
+  ).trim();
+  const defaultProvider =
+    defaultProviderId &&
+    providers.find(
+      (item) => item && item.id === defaultProviderId && item.enabled !== false,
+    );
   if (requestedProvider && providerSupportsCapability(requestedProvider, targetCapability)) {
     return applyAIProviderOverride(requestedProvider, override);
+  }
+  if (defaultProvider && providerSupportsCapability(defaultProvider, targetCapability)) {
+    return applyAIProviderOverride(defaultProvider, {
+      ...(override && typeof override === 'object' ? override : {}),
+      modelId:
+        String((override && override.modelId) || '').trim() ||
+        String((defaultSelection && defaultSelection.modelId) || '').trim(),
+    });
   }
   if (activeProvider && providerSupportsCapability(activeProvider, targetCapability)) {
     return applyAIProviderOverride(activeProvider, override);
@@ -1058,6 +1535,93 @@ registerMethods({
     return nextWorkbookUi;
   },
 
+  async 'settings.updateDefaultAIProviders'(defaultAIProviders) {
+    check(defaultAIProviders, {
+      text2text: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
+      imageGeneration: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
+      videoGeneration: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
+      audioGeneration: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
+    });
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const availableProviders = await listAvailableAIProviders();
+    const activeAIProviderId = String(
+      (current && current.activeAIProviderId) ||
+        DEFAULT_ACTIVE_AI_PROVIDER?.id ||
+        DEFAULT_AI_PROVIDERS[0]?.id ||
+        '',
+    ).trim();
+    const nextDefaultAIProviders = normalizeDefaultAIProviders(
+      defaultAIProviders,
+      availableProviders,
+      activeAIProviderId,
+    );
+
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          defaultAIProviders: nextDefaultAIProviders,
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    return nextDefaultAIProviders;
+  },
+
+  async 'settings.refreshAIProviderModelCatalog'(providerId, providerType, baseUrl, apiKey) {
+    check(providerId, String);
+    check(providerType, String);
+    check(baseUrl, String);
+    check(apiKey, Match.Maybe(String));
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const nextCatalogs = normalizeProviderModelCatalogs(
+      current && current.aiProviderModelCatalogs,
+    );
+    const catalogEntry = await fetchProviderModelCatalog(
+      providerType,
+      baseUrl,
+      apiKey,
+    );
+    nextCatalogs[String(providerId || '').trim()] = normalizeProviderModelCatalogEntry({
+      ...catalogEntry,
+      providerId: String(providerId || '').trim(),
+      providerType: String(providerType || '').trim(),
+      baseUrl: String(baseUrl || '').trim(),
+    });
+
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          aiProviderModelCatalogs: nextCatalogs,
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    return getNormalizedSettingsDoc({
+      ...(current || {}),
+      aiProviderModelCatalogs: nextCatalogs,
+    });
+  },
+
   async 'settings.addCommunicationChannel'(connectorId) {
     check(connectorId, String);
 
@@ -1074,33 +1638,7 @@ registerMethods({
     const nextChannels = normalizeChannels(
       current && current.communicationChannels,
     );
-    const existing = nextChannels.find(
-      (item) => item && item.connectorId === connector.id,
-    );
-    if (!existing) {
-      nextChannels.push({
-        id: `${connector.id}-${Date.now()}`,
-        connectorId: connector.id,
-        type: connector.type,
-        label: String(
-          connector.settingsFields.find((field) => field.key === 'label')
-            ?.defaultValue || connector.name,
-        ),
-        enabled: true,
-        status: 'pending',
-        settings: normalizeChannelSettings(connector, {}),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        lastTestMessage: '',
-        lastTestAt: null,
-        lastSeenUid: 0,
-        lastEventId: '',
-        lastEventPreview: null,
-        lastEventAt: null,
-        lastPolledAt: null,
-        watchError: '',
-      });
-    }
+    nextChannels.push(buildChannelInstanceRecord({}, connector, nextChannels));
 
     await AppSettings.updateAsync(
       { _id: DEFAULT_SETTINGS_ID },
@@ -1150,31 +1688,18 @@ registerMethods({
     const packageTitle = String(
       (pkg && pkg.blueprint && pkg.blueprint.name) ||
         (pkg && pkg.manifest && pkg.manifest.title) ||
-        connector.name,
+      connector.name,
     ).trim();
-
-    const channelId = `${activationConnectorId}-${Date.now()}`;
-    nextChannels.push({
-      id: channelId,
-      connectorId: connector.id,
-      type: connector.type,
-      label: packageTitle || connector.name,
-      packageId: normalizedPackageId,
-      packageTitle,
-      enabled: true,
-      status: 'pending',
-      settings: normalizeChannelSettings(connector, {}),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      lastTestMessage: '',
-      lastTestAt: null,
-      lastSeenUid: 0,
-      lastEventId: '',
-      lastEventPreview: null,
-      lastEventAt: null,
-      lastPolledAt: null,
-      watchError: '',
-    });
+    const nextChannel = buildChannelInstanceRecord(
+      {
+        label: packageTitle || connector.name,
+        packageId: normalizedPackageId,
+        packageTitle,
+      },
+      connector,
+      nextChannels,
+    );
+    nextChannels.push(nextChannel);
 
     await AppSettings.updateAsync(
       { _id: DEFAULT_SETTINGS_ID },
@@ -1190,7 +1715,7 @@ registerMethods({
       ok: true,
       packageId: normalizedPackageId,
       connectorId: connector.id,
-      channelId,
+      channelId: nextChannel.id,
       packageTitle,
     };
   },

@@ -1,12 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from '../../router.jsx';
+import { providerLooksConfigured } from '../../../../api/settings/provider-status.js';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
+import { UniversalSearchBox } from '../UniversalSearchBox.jsx';
 
 const INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
   'instagramAppId',
   'instagramAppSecret',
   'publicBaseUrl',
 ]);
+
+const GOOGLE_DRIVE_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
+  'oauthClientId',
+  'oauthClientSecret',
+  'publicBaseUrl',
+  'folderId',
+  'workspaceFolderName',
+  'autoCreateWorkspaceFolder',
+  'oauthScopes',
+  'limit',
+]);
+const CAPABILITY_DEFAULT_ROWS = [
+  { key: 'text2text', label: 'Text', hint: 'Default text generation' },
+  { key: 'imageGeneration', label: 'Image', hint: '=IMAGE' },
+  { key: 'videoGeneration', label: 'Video', hint: '=VIDEO' },
+  { key: 'audioGeneration', label: 'Speak', hint: '=SPEAK' },
+];
+const CAPABILITY_ALIASES = {
+  text2text: ['text2text', 'chat', 'textGeneration'],
+  imageGeneration: ['imageGeneration', 'text2image'],
+  videoGeneration: ['videoGeneration', 'text2video'],
+  audioGeneration: ['audioGeneration', 'text2audio'],
+};
 
 function buildCapabilityChips(features) {
   const source = features && typeof features === 'object' ? features : {};
@@ -45,6 +69,46 @@ function normalizeSettingsSearchText(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+const CHANNEL_TYPE_LABELS = {
+  all: 'All types',
+  messenger: 'Messengers',
+  'social-media': 'Social media',
+  'card-provider': 'Cards',
+  channel: 'Other',
+};
+
+function resolveChannelEntryType(connector, channel) {
+  const connectorId = String(connector?.id || channel?.connectorId || '')
+    .trim()
+    .toLowerCase();
+  const providerTemplate = String(connector?.providerTemplate || '')
+    .trim()
+    .toLowerCase();
+  const connectorType = String(connector?.type || channel?.type || '')
+    .trim()
+    .toLowerCase();
+
+  if (providerTemplate === 'card-provider') return 'card-provider';
+  if (providerTemplate === 'social-provider') return 'social-media';
+  if (
+    connectorType === 'messenger' ||
+    ['telegram', 'slack', 'discord', 'whatsapp'].includes(connectorId)
+  ) {
+    return 'messenger';
+  }
+  if (
+    connectorType === 'social-media' ||
+    ['instagram', 'twitter', 'facebook', 'linkedin', 'reddit'].includes(connectorId)
+  ) {
+    return 'social-media';
+  }
+  return 'channel';
+}
+
+function getChannelTypeLabel(type) {
+  return CHANNEL_TYPE_LABELS[String(type || '').trim().toLowerCase()] || 'Other';
+}
+
 function draftSettingsToText(settings) {
   if (!settings || typeof settings !== 'object') return '';
   return Object.values(settings)
@@ -55,6 +119,109 @@ function draftSettingsToText(settings) {
     })
     .filter(Boolean)
     .join(' ');
+}
+
+function formatSettingsTimestamp(value) {
+  if (!value) return 'Never';
+  const timestamp = new Date(value);
+  return Number.isNaN(timestamp.getTime()) ? 'Never' : timestamp.toLocaleString();
+}
+
+function getCapabilityAliases(capabilityKey) {
+  const normalized = String(capabilityKey || '').trim();
+  if (!normalized) return [];
+  return Array.from(new Set(CAPABILITY_ALIASES[normalized] || [normalized]));
+}
+
+function getProviderCapabilityConfig(provider, capabilityKey) {
+  const capabilities =
+    provider && provider.capabilities && typeof provider.capabilities === 'object'
+      ? provider.capabilities
+      : {};
+  const aliases = getCapabilityAliases(capabilityKey);
+  for (let index = 0; index < aliases.length; index += 1) {
+    const candidate = capabilities[aliases[index]];
+    if (candidate && typeof candidate === 'object') return candidate;
+  }
+  return null;
+}
+
+function getLiveModelCatalog(provider) {
+  return provider && provider.liveModelCatalog && typeof provider.liveModelCatalog === 'object'
+    ? provider.liveModelCatalog
+    : null;
+}
+
+function getLiveModelsForCapability(provider, capabilityKey) {
+  const catalog = getLiveModelCatalog(provider);
+  const models = Array.isArray(catalog?.models) ? catalog.models : [];
+  const aliases = getCapabilityAliases(capabilityKey);
+  return models.filter((model) =>
+    aliases.some((alias) => !!(model?.capabilities && model.capabilities[alias] === true)),
+  );
+}
+
+function providerSupportsCapability(provider, capabilityKey) {
+  const liveModels = getLiveModelsForCapability(provider, capabilityKey);
+  if (liveModels.length) return true;
+  if (getLiveModelCatalog(provider) && capabilityKey !== 'text2text') {
+    return false;
+  }
+  const capability = getProviderCapabilityConfig(provider, capabilityKey);
+  if (capability) {
+    return capability.enabled === true;
+  }
+  if (capabilityKey === 'text2text') {
+    const providerType = String((provider && provider.type) || '').trim().toLowerCase();
+    if (providerType === 'image_generator' || providerType === 'local_search') {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function getProviderModelsForCapability(provider, capabilityKey) {
+  const liveModels = getLiveModelsForCapability(provider, capabilityKey);
+  if (liveModels.length) {
+    return Array.from(
+      new Set(
+        liveModels
+          .map((item) => String(item?.id || '').trim())
+          .filter(Boolean),
+      ),
+    );
+  }
+  const models = [];
+  const capability = getProviderCapabilityConfig(provider, capabilityKey);
+  if (capability) {
+    const capabilityDefault = String(
+      capability.defaultModelId || capability.model || '',
+    ).trim();
+    if (capabilityDefault) models.push(capabilityDefault);
+    (Array.isArray(capability.models) ? capability.models : []).forEach((item) => {
+      const modelId =
+        item && typeof item === 'object'
+          ? String(item.id || '').trim()
+          : String(item || '').trim();
+      if (modelId) models.push(modelId);
+    });
+    if (!models.length && getLiveModelCatalog(provider)) {
+      return [];
+    }
+  }
+  const providerDefault = String(
+    (provider && (provider.defaultModelId || provider.model)) || '',
+  ).trim();
+  if (providerDefault) models.push(providerDefault);
+  (Array.isArray(provider?.availableModels) ? provider.availableModels : []).forEach((item) => {
+    const modelId =
+      item && typeof item === 'object'
+        ? String(item.id || '').trim()
+        : String(item || '').trim();
+    if (modelId) models.push(modelId);
+  });
+  return Array.from(new Set(models));
 }
 
 export function SettingsTabs({ tabs, activeTab, onSelect }) {
@@ -83,7 +250,6 @@ export function SettingsAIProvidersSection(props) {
     setSelectedChipId,
     providerDrafts,
     providerDraftDirtyById,
-    fetchedModels,
     fetchingModelsForId,
     activeProviderId,
     handleProviderDraftChange,
@@ -96,7 +262,8 @@ export function SettingsAIProvidersSection(props) {
   } = props;
   const selectedProvider = registeredProviders.find((p) => p.id === selectedChipId);
   const draft = selectedProvider ? providerDrafts[selectedProvider.id] || selectedProvider : null;
-  const models = selectedProvider ? fetchedModels[selectedProvider.id] || [] : [];
+  const liveCatalog = selectedProvider ? getLiveModelCatalog(selectedProvider) : null;
+  const models = Array.isArray(liveCatalog?.models) ? liveCatalog.models : [];
   const isFetching = selectedProvider && fetchingModelsForId === selectedProvider.id;
   const isTesting = selectedProvider && testingProviderId === selectedProvider.id;
   const isActive = selectedProvider && activeProviderId === selectedProvider.id;
@@ -115,244 +282,370 @@ export function SettingsAIProvidersSection(props) {
       selectedProvider.credentialSteps.length > 0) ||
       (Array.isArray(selectedProvider.credentialLinks) &&
         selectedProvider.credentialLinks.length > 0));
+  const activeProvider =
+    registeredProviders.find((provider) => provider.id === activeProviderId) ||
+    selectedProvider ||
+    null;
+  const showSelectedConfig = !!(selectedProvider && draft);
+
+  useEffect(() => {
+    if (!activeProviderId) return;
+    setSelectedChipId(activeProviderId);
+  }, [activeProviderId, setSelectedChipId]);
 
   return (
     <>
       <div className="home-section-head">
-        <h2>AI Provider</h2>
+        <h2>AI Providers</h2>
       </div>
-      <div className="settings-section-copy">
-        <p>
-          Select your AI provider, enter credentials, load available models,
-          and activate.
-        </p>
-      </div>
-
-      <div className="settings-provider-chips">
-        {registeredProviders.map((provider) => (
-          <button
-            key={provider.id}
-            type="button"
-            className={`settings-provider-chip${selectedChipId === provider.id ? ' active' : ''}`}
-            onClick={() => setSelectedChipId(provider.id)}
-          >
-            <span className="settings-chip-name-wrap">
-              <ServiceBadge
-                kind="provider"
-                id={provider.id}
-                name={provider.name}
-                size="sm"
-              />
-              <span className="settings-chip-name">{provider.name}</span>
-            </span>
-            {activeProviderId === provider.id ? (
-              <span className="settings-chip-check" aria-label="Active">
-                ✓
-              </span>
-            ) : null}
-          </button>
-        ))}
-      </div>
-
-      {selectedProvider && draft ? (
-        <div className="settings-provider-config">
-          <div className="settings-provider-config-head">
-            <div className="settings-provider-title">
-              <ServiceBadge
-                kind="provider"
-                id={selectedProvider.id}
-                name={selectedProvider.name}
-              />
-              <strong>{selectedProvider.name}</strong>
+      {activeProvider ? (
+        <div className="settings-provider-browser">
+          <aside className="settings-provider-sidebar">
+            <div className="settings-provider-sidebar-head">
+              <div className="settings-live-feed-head">Providers</div>
             </div>
-            {isActive ? (
-              <span className="settings-chip-active-badge">Active provider</span>
-            ) : null}
-          </div>
+            <div className="settings-provider-browser-list">
+              {registeredProviders.map((provider) => {
+                const isSelected = selectedChipId === provider.id;
+                const isProviderActive = activeProviderId === provider.id;
+                const providerDraft =
+                  providerDrafts && providerDrafts[provider.id]
+                    ? providerDrafts[provider.id]
+                    : provider;
+                const isConfigured = providerLooksConfigured(providerDraft);
+                return (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    className={`settings-provider-browser-item${isSelected ? ' active' : ''}`}
+                    onClick={() => setSelectedChipId(provider.id)}
+                  >
+                    <div className="settings-provider-browser-item-head">
+                      <ServiceBadge kind="provider" id={provider.id} name={provider.name} size="sm" />
+                      <div className="settings-provider-browser-item-badges">
+                        {isProviderActive ? (
+                          <span className="settings-provider-browser-badge">Active</span>
+                        ) : null}
+                        {isConfigured && !isProviderActive ? (
+                          <span className="settings-provider-browser-badge settings-provider-browser-badge-muted">
+                            Configured
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="settings-provider-browser-item-copy">
+                      <strong>{provider.name}</strong>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
 
-          {hasCredentialHelp ? (
-            <div className="settings-help-panel">
-              {selectedProvider.credentialSteps &&
-              selectedProvider.credentialSteps.length ? (
-                <ol className="settings-help-steps">
-                  {selectedProvider.credentialSteps.map((step) => (
-                    <li key={step}>{step}</li>
-                  ))}
-                </ol>
-              ) : null}
-              {selectedProvider.credentialLinks &&
-              selectedProvider.credentialLinks.length ? (
-                <div className="settings-help-links">
-                  {selectedProvider.credentialLinks.map((link) => (
-                    <a
-                      key={`${selectedProvider.id}-${link.url}`}
-                      className="settings-help-link"
-                      href={link.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {link.label}
-                    </a>
-                  ))}
+          <div className="settings-provider-detail">
+            <div className="settings-provider-config">
+              <div className="settings-provider-config-head">
+                <div className="settings-provider-title">
+                  <ServiceBadge
+                    kind="provider"
+                    id={selectedProvider.id}
+                    name={selectedProvider.name}
+                  />
+                  <strong>{selectedProvider.name}</strong>
                 </div>
-              ) : null}
-            </div>
-          ) : null}
+              </div>
+              <p className="settings-provider-note">
+                {isActive ? 'Global active text provider' : 'Available provider'}
+              </p>
 
-          <div className="settings-field">
-            <label
-              className="settings-label"
-              htmlFor={`provider-${selectedProvider.id}-baseUrl`}
-            >
-              Base URL
-            </label>
-            <input
-              id={`provider-${selectedProvider.id}-baseUrl`}
-              className="settings-input"
-              type="text"
-              value={String(draft.baseUrl || '')}
-              onChange={(e) =>
-                handleProviderDraftChange(selectedProvider.id, 'baseUrl', e.target.value)
-              }
-              placeholder={
-                selectedProvider.fields?.find((f) => f.key === 'baseUrl')?.placeholder ||
-                'https://...'
-              }
-            />
-          </div>
-
-          {selectedProvider.fields?.some((f) => f.key === 'apiKey') ? (
-            <div className="settings-field">
-              <label
-                className="settings-label"
-                htmlFor={`provider-${selectedProvider.id}-apiKey`}
-              >
-                API Key
-              </label>
-              <input
-                id={`provider-${selectedProvider.id}-apiKey`}
-                className="settings-input"
-                type="password"
-                value={String(draft.apiKey || '')}
-                onChange={(e) =>
-                  handleProviderDraftChange(selectedProvider.id, 'apiKey', e.target.value)
-                }
-                placeholder={
-                  selectedProvider.fields?.find((f) => f.key === 'apiKey')?.placeholder ||
-                  'sk-...'
-                }
-              />
-            </div>
-          ) : null}
-
-          <div className="settings-field">
-            <label
-              className="settings-label"
-              htmlFor={`provider-${selectedProvider.id}-model`}
-            >
-              Model
-              {models.length ? (
+              {showSelectedConfig ? (
                 <>
-                  {' '}
-                  <span className="settings-models-count">{models.length} available</span>
-                </>
-              ) : null}
-            </label>
-            <div className="settings-model-row">
-              {models.length ? (
-                <select
-                  id={`provider-${selectedProvider.id}-model`}
-                  className="settings-input settings-model-select"
-                  value={String(draft.model || '')}
-                  onChange={(e) =>
-                    handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
-                  }
+              <div className="settings-field">
+                <label
+                  className="settings-label"
+                  htmlFor={`provider-${selectedProvider.id}-baseUrl`}
                 >
-                  <option value="">Select a model…</option>
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id}
-                      {m.owned_by ? ` (${m.owned_by})` : ''}
-                    </option>
-                  ))}
-                </select>
-              ) : (
+                  Base URL
+                </label>
                 <input
-                  id={`provider-${selectedProvider.id}-model`}
+                  id={`provider-${selectedProvider.id}-baseUrl`}
                   className="settings-input"
                   type="text"
-                  value={String(draft.model || '')}
+                  value={String(draft.baseUrl || '')}
                   onChange={(e) =>
-                    handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
+                    handleProviderDraftChange(selectedProvider.id, 'baseUrl', e.target.value)
                   }
-                  placeholder="Click 'Load models' or type a model ID"
+                  placeholder={
+                    selectedProvider.fields?.find((f) => f.key === 'baseUrl')?.placeholder ||
+                    'https://...'
+                  }
                 />
-              )}
-              <button
-                type="button"
-                className="settings-fetch-models-button"
-                onClick={() => handleFetchModels(selectedProvider.id)}
-                disabled={!!isFetching || !String(draft.baseUrl || '').trim()}
-              >
-                {isFetching ? 'Loading…' : 'Load models'}
-              </button>
-              <button
-                type="button"
-                className="settings-fetch-models-button"
-                onClick={() => handleTestProvider(selectedProvider.id)}
-                disabled={
-                  !!isTesting ||
-                  !!savingProviderId ||
-                  !String(draft.baseUrl || '').trim() ||
-                  !String(draft.model || '').trim()
-                }
-              >
-                {isTesting ? 'Testing…' : 'Test'}
-              </button>
-            </div>
-            {suggestedModels.length > 0 && !models.length ? (
-              <p className="settings-provider-note">
-                Suggested: {suggestedModels.join(', ')}
-              </p>
-            ) : null}
-          </div>
+              </div>
 
-          <div className="settings-actions">
-            {isActive ? (
-              <button
-                type="button"
-                className="settings-save-activate-button"
-                onClick={() => handleSaveProvider(selectedProvider.id)}
-                disabled={!!savingProviderId || !isDirty}
-              >
-                {savingProviderId === selectedProvider.id ? 'Saving…' : 'Save'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="settings-save-activate-button"
-                onClick={() => handleSaveAndActivate(selectedProvider.id)}
-                disabled={!!savingProviderId}
-              >
-                {savingProviderId === selectedProvider.id ? 'Saving…' : 'Save & activate'}
-              </button>
-            )}
-            {!isActive ? (
-              <button
-                type="button"
-                onClick={() => handleSaveProvider(selectedProvider.id)}
-                disabled={!!savingProviderId || !isDirty}
-              >
-                {savingProviderId === selectedProvider.id ? 'Saving…' : 'Save only'}
-              </button>
-            ) : null}
+              {selectedProvider.fields?.some((f) => f.key === 'apiKey') ? (
+                <div className="settings-field">
+                  <label
+                    className="settings-label"
+                    htmlFor={`provider-${selectedProvider.id}-apiKey`}
+                  >
+                    API Key
+                  </label>
+                  <input
+                    id={`provider-${selectedProvider.id}-apiKey`}
+                    className="settings-input"
+                    type="password"
+                    value={String(draft.apiKey || '')}
+                    onChange={(e) =>
+                      handleProviderDraftChange(selectedProvider.id, 'apiKey', e.target.value)
+                    }
+                    placeholder={
+                      selectedProvider.fields?.find((f) => f.key === 'apiKey')?.placeholder ||
+                      'sk-...'
+                    }
+                  />
+                </div>
+              ) : null}
+
+              <div className="settings-field">
+                <label
+                  className="settings-label"
+                  htmlFor={`provider-${selectedProvider.id}-model`}
+                >
+                  Model
+                </label>
+                <div className="settings-model-row">
+                  {models.length ? (
+                    <select
+                      id={`provider-${selectedProvider.id}-model`}
+                      className="settings-input settings-model-select"
+                      value={String(draft.model || '')}
+                      onChange={(e) =>
+                        handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
+                      }
+                    >
+                      <option value="">Select a model…</option>
+                      {models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id}
+                          {m.ownedBy || m.owned_by ? ` (${m.ownedBy || m.owned_by})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={`provider-${selectedProvider.id}-model`}
+                      className="settings-input"
+                      type="text"
+                      value={String(draft.model || '')}
+                      onChange={(e) =>
+                        handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
+                      }
+                      placeholder="Model ID"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="settings-save-activate-button"
+                  onClick={() =>
+                    isActive
+                      ? handleSaveProvider(selectedProvider.id)
+                      : handleSaveAndActivate(selectedProvider.id)
+                  }
+                  disabled={!!savingProviderId || (isActive ? !isDirty : false)}
+                >
+                  {savingProviderId === selectedProvider.id
+                    ? 'Saving…'
+                    : isActive
+                      ? 'Save'
+                      : 'Set active'}
+                </button>
+              </div>
+
+              <details className="settings-advanced-block">
+                <summary>Advanced</summary>
+                <div className="settings-advanced-content">
+                  <div className="settings-model-row">
+                    <button
+                      type="button"
+                      className="settings-fetch-models-button"
+                      onClick={() => handleFetchModels(selectedProvider.id)}
+                      disabled={!!isFetching || !String(draft.baseUrl || '').trim()}
+                    >
+                      {isFetching ? 'Loading…' : 'Load models'}
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-fetch-models-button"
+                      onClick={() => handleTestProvider(selectedProvider.id)}
+                      disabled={
+                        !!isTesting ||
+                        !!savingProviderId ||
+                        !String(draft.baseUrl || '').trim() ||
+                        !String(draft.model || '').trim()
+                      }
+                    >
+                      {isTesting ? 'Testing…' : 'Test'}
+                    </button>
+                  </div>
+
+                  {suggestedModels.length > 0 && !models.length ? (
+                    <p className="settings-provider-note">
+                      Suggested: {suggestedModels.join(', ')}
+                    </p>
+                  ) : null}
+
+                  {hasCredentialHelp ? (
+                    <div className="settings-help-panel">
+                      {selectedProvider.credentialSteps &&
+                      selectedProvider.credentialSteps.length ? (
+                        <ol className="settings-help-steps">
+                          {selectedProvider.credentialSteps.map((step) => (
+                            <li key={step}>{step}</li>
+                          ))}
+                        </ol>
+                      ) : null}
+                      {selectedProvider.credentialLinks &&
+                      selectedProvider.credentialLinks.length ? (
+                        <div className="settings-help-links">
+                          {selectedProvider.credentialLinks.map((link) => (
+                            <a
+                              key={`${selectedProvider.id}-${link.url}`}
+                              className="settings-help-link"
+                              href={link.url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {link.label}
+                            </a>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              </details>
+                </>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : (
         <div className="settings-provider-config settings-provider-config-empty">
-          <p>Select a provider above to configure it.</p>
+          <p>No provider selected.</p>
         </div>
       )}
+    </>
+  );
+}
+
+export function SettingsCapabilitiesSection(props) {
+  const {
+    registeredProviders,
+    capabilityDefaultsDraft,
+    capabilityDefaultsDirty,
+    savingCapabilityDefaults,
+    onCapabilityDefaultChange,
+    onSaveCapabilityDefaults,
+  } = props;
+
+  const capabilityDefaultRows = CAPABILITY_DEFAULT_ROWS.map((row) => {
+    const supportedProviders = registeredProviders.filter((provider) =>
+      providerSupportsCapability(provider, row.key),
+    );
+    const selection =
+      capabilityDefaultsDraft && capabilityDefaultsDraft[row.key]
+        ? capabilityDefaultsDraft[row.key]
+        : { providerId: '', modelId: '' };
+    const selectedCapabilityProvider =
+      supportedProviders.find((provider) => provider.id === selection.providerId) ||
+      supportedProviders[0] ||
+      null;
+    const modelOptions = getProviderModelsForCapability(selectedCapabilityProvider, row.key);
+    const selectedModelId =
+      String(selection.modelId || '').trim() ||
+      modelOptions[0] ||
+      '';
+    return {
+      ...row,
+      selection,
+      supportedProviders,
+      selectedCapabilityProvider,
+      modelOptions,
+      selectedModelId,
+    };
+  });
+
+  return (
+    <>
+      <div className="home-section-head">
+        <h2>Capabilities</h2>
+      </div>
+      <div className="settings-provider-config">
+        <div className="settings-provider-config-head">
+          <div className="settings-provider-title-copy settings-provider-title-compact">
+            <strong>AI provider active per capability</strong>
+            <span className="settings-provider-subtitle">
+              Pick provider and model for Text, Image, Video, and Speak.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="settings-fetch-models-button"
+            onClick={onSaveCapabilityDefaults}
+            disabled={!capabilityDefaultsDirty || savingCapabilityDefaults}
+          >
+            {savingCapabilityDefaults ? 'Saving…' : 'Save defaults'}
+          </button>
+        </div>
+        <div className="settings-capability-default-list">
+          {capabilityDefaultRows.map((row) => (
+            <div key={row.key} className="settings-capability-default-row">
+              <div className="settings-capability-default-copy">
+                <strong>{row.label}</strong>
+                <span>{row.hint}</span>
+              </div>
+              <select
+                className="settings-input"
+                value={row.selectedCapabilityProvider?.id || ''}
+                onChange={(event) =>
+                  onCapabilityDefaultChange(row.key, 'providerId', event.target.value)
+                }
+                disabled={!row.supportedProviders.length}
+              >
+                {row.supportedProviders.length ? null : (
+                  <option value="">No provider</option>
+                )}
+                {row.supportedProviders.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="settings-input"
+                value={row.selectedModelId}
+                onChange={(event) =>
+                  onCapabilityDefaultChange(row.key, 'modelId', event.target.value)
+                }
+                disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}
+              >
+                {row.modelOptions.length ? null : (
+                  <option value="">Default model</option>
+                )}
+                {row.modelOptions.map((modelId) => (
+                  <option key={modelId} value={modelId}>
+                    {modelId}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      </div>
     </>
   );
 }
@@ -361,8 +654,6 @@ export function SettingsChannelsSection(props) {
   const {
     communicationChannels,
     registeredChannelConnectors,
-    pollingNow,
-    handlePollNow,
     addingChannel,
     handleAddChannel,
     channelDrafts,
@@ -372,11 +663,12 @@ export function SettingsChannelsSection(props) {
     handleTestChannel,
     testingChannelId,
     channelActivity,
-    connectingInstagramChannelId,
-    handleConnectInstagram,
+    connectingOauthChannelId,
+    handleConnectChannel,
   } = props;
 
   const [channelSearchQuery, setChannelSearchQuery] = useState('');
+  const [channelTypeFilter, setChannelTypeFilter] = useState('all');
   const [selectedChannelEntryKey, setSelectedChannelEntryKey] = useState('');
 
   const channelBrowserEntries = useMemo(() => {
@@ -389,6 +681,7 @@ export function SettingsChannelsSection(props) {
         const label = String(draft.label || channel.label || connector?.name || channel.connectorId || '')
           .trim();
         const connectorName = String(connector?.name || channel.connectorId || '').trim();
+        const channelType = resolveChannelEntryType(connector, channel);
         return {
           key: `channel:${channel.id}`,
           kind: 'installed',
@@ -397,44 +690,74 @@ export function SettingsChannelsSection(props) {
           connector,
           label,
           connectorName,
+          channelType,
+          channelTypeLabel: getChannelTypeLabel(channelType),
           status: String(draft.status || channel.status || 'pending').trim(),
           searchText: normalizeSettingsSearchText(
-            [label, connectorName, channel.connectorId, draftSettingsToText(draft.settings)].join(' '),
+            [
+              label,
+              connectorName,
+              channel.connectorId,
+              channelType,
+              getChannelTypeLabel(channelType),
+              draftSettingsToText(draft.settings),
+            ].join(' '),
           ),
         };
       },
     );
-    const installedConnectorIds = new Set(
-      installedEntries.map((entry) => String(entry.connector?.id || entry.channel?.connectorId || '')),
-    );
     const availableEntries = registeredChannelConnectors
-      .filter((connector) => !installedConnectorIds.has(String(connector.id || '')))
-      .map((connector) => ({
-        key: `connector:${connector.id}`,
-        kind: 'available',
-        installed: false,
-        channel: null,
-        connector,
-        label: String(connector.name || connector.id || '').trim(),
-        connectorName: String(connector.name || connector.id || '').trim(),
-        status: 'available',
-        searchText: normalizeSettingsSearchText(
-          [
-            connector.name,
-            connector.id,
-            connector.description,
-            ...(Array.isArray(connector.mentioningFormulas) ? connector.mentioningFormulas : []),
-          ].join(' '),
-        ),
-      }));
+      .map((connector) => {
+        const channelType = resolveChannelEntryType(connector, null);
+        const installedCount = installedEntries.filter(
+          (entry) => String(entry.connector?.id || entry.channel?.connectorId || '') === String(connector.id || ''),
+        ).length;
+        return {
+          key: `connector:${connector.id}`,
+          kind: 'available',
+          installed: false,
+          channel: null,
+          connector,
+          label: String(connector.name || connector.id || '').trim(),
+          connectorName: String(connector.name || connector.id || '').trim(),
+          channelType,
+          channelTypeLabel: getChannelTypeLabel(channelType),
+          status: installedCount > 0 ? 'add-another' : 'available',
+          installedCount,
+          searchText: normalizeSettingsSearchText(
+            [
+              connector.name,
+              connector.id,
+              connector.description,
+              channelType,
+              getChannelTypeLabel(channelType),
+              ...(Array.isArray(connector.mentioningFormulas) ? connector.mentioningFormulas : []),
+            ].join(' '),
+          ),
+        };
+      });
     return installedEntries.concat(availableEntries);
   }, [channelDrafts, communicationChannels, registeredChannelConnectors]);
 
+  const channelTypeOptions = useMemo(() => {
+    const presentTypes = new Set(channelBrowserEntries.map((entry) => entry.channelType));
+    return ['all', 'messenger', 'social-media', 'card-provider', 'channel']
+      .filter((type) => type === 'all' || presentTypes.has(type))
+      .map((type) => ({
+        value: type,
+        label: getChannelTypeLabel(type),
+      }));
+  }, [channelBrowserEntries]);
+
   const filteredChannelEntries = useMemo(() => {
     const query = normalizeSettingsSearchText(channelSearchQuery);
-    if (!query) return channelBrowserEntries;
-    return channelBrowserEntries.filter((entry) => entry.searchText.includes(query));
-  }, [channelBrowserEntries, channelSearchQuery]);
+    return channelBrowserEntries.filter((entry) => {
+      const matchesType =
+        channelTypeFilter === 'all' || entry.channelType === channelTypeFilter;
+      const matchesQuery = !query || entry.searchText.includes(query);
+      return matchesType && matchesQuery;
+    });
+  }, [channelBrowserEntries, channelSearchQuery, channelTypeFilter]);
 
   useEffect(() => {
     if (!filteredChannelEntries.length) {
@@ -459,6 +782,13 @@ export function SettingsChannelsSection(props) {
     : null;
   const selectedDraft = selectedChannel ? channelDrafts[selectedChannel.id] || {} : {};
   const selectedDraftSettings = selectedDraft.settings || {};
+  const canInteractiveOauthConnect = !!(
+    selectedConnector &&
+    selectedConnector.capabilities &&
+    selectedConnector.capabilities.oauth &&
+    selectedConnector.providerFeatures &&
+    selectedConnector.providerFeatures.supportsInteractiveOAuth
+  );
 
   return (
     <>
@@ -471,16 +801,6 @@ export function SettingsChannelsSection(props) {
           hooks, and formula mention patterns for each channel type.
         </p>
       </div>
-      <div className="settings-channel-actions">
-        <button
-          type="button"
-          onClick={handlePollNow}
-          disabled={pollingNow || !communicationChannels.length}
-        >
-          {pollingNow ? 'Polling...' : 'Poll now'}
-        </button>
-      </div>
-
       {channelActivity && channelActivity.length ? (
         <div className="settings-live-feed">
           <div className="settings-live-feed-head">Live activity</div>
@@ -510,12 +830,30 @@ export function SettingsChannelsSection(props) {
             </span>
           </div>
           <div className="settings-field">
-            <input
+            <label className="settings-label" htmlFor="settings-channel-type-filter">
+              Type
+            </label>
+            <select
+              id="settings-channel-type-filter"
               className="settings-input"
-              type="search"
+              value={channelTypeFilter}
+              onChange={(event) => setChannelTypeFilter(event.target.value)}
+            >
+              {channelTypeOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="settings-field">
+            <UniversalSearchBox
+              className="settings-search-box"
+              label="Search"
               value={channelSearchQuery}
-              onChange={(event) => setChannelSearchQuery(event.target.value)}
+              onChange={setChannelSearchQuery}
               placeholder="Search channels"
+              countText={`${filteredChannelEntries.length} shown`}
             />
           </div>
           <div className="settings-channel-browser-list">
@@ -539,6 +877,10 @@ export function SettingsChannelsSection(props) {
                       />
                       {entry.installed ? (
                         <span className="settings-channel-browser-badge">Installed</span>
+                      ) : entry.installedCount > 0 ? (
+                        <span className="settings-channel-browser-badge">
+                          {entry.installedCount} connected
+                        </span>
                       ) : null}
                     </div>
                     <div className="settings-channel-browser-item-copy">
@@ -548,8 +890,10 @@ export function SettingsChannelsSection(props) {
                         normalizeSettingsSearchText(entry.label) ? (
                         <span className="settings-provider-subtitle">{entry.connectorName}</span>
                       ) : null}
-                      {chips.length ? (
-                        <span className="settings-channel-browser-meta">{chips.join(' · ')}</span>
+                      {entry.channelTypeLabel || chips.length ? (
+                        <span className="settings-channel-browser-meta">
+                          {[entry.channelTypeLabel, ...chips].filter(Boolean).join(' · ')}
+                        </span>
                       ) : null}
                     </div>
                   </button>
@@ -584,7 +928,9 @@ export function SettingsChannelsSection(props) {
                     </span>
                   </div>
                 </div>
-                <span className="settings-status settings-status-pending">Available</span>
+                <span className="settings-status settings-status-pending">
+                  {selectedEntry.installedCount > 0 ? 'Add another' : 'Available'}
+                </span>
               </div>
               <div className="settings-provider-chips">
                 {buildCapabilityChips(selectedConnector?.providerFeatures || {}).map((chip) => (
@@ -606,7 +952,11 @@ export function SettingsChannelsSection(props) {
                   onClick={() => handleAddChannel(selectedConnector.id)}
                   disabled={addingChannel === selectedConnector.id}
                 >
-                  {addingChannel === selectedConnector.id ? 'Adding...' : `Add ${selectedConnector.name}`}
+                  {addingChannel === selectedConnector.id
+                    ? 'Adding...'
+                    : selectedEntry.installedCount > 0
+                      ? `Add another ${selectedConnector.name}`
+                      : `Add ${selectedConnector.name}`}
                 </button>
               </div>
             </div>
@@ -635,6 +985,17 @@ export function SettingsChannelsSection(props) {
                 >
                   {selectedDraft.status || selectedChannel.status}
                 </span>
+              </div>
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  onClick={() => handleAddChannel(selectedChannel.connectorId)}
+                  disabled={addingChannel === selectedChannel.connectorId}
+                >
+                  {addingChannel === selectedChannel.connectorId
+                    ? 'Adding...'
+                    : `Add another ${selectedConnector?.name || selectedChannel.connectorId}`}
+                </button>
               </div>
               <div className="settings-checkbox-row">
                 <label
@@ -678,7 +1039,9 @@ export function SettingsChannelsSection(props) {
                 field.key === 'label' ||
                 field.hidden ||
                 (String(selectedChannel.connectorId || '') === 'instagram' &&
-                  !INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS.has(String(field.key || '')))
+                  !INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS.has(String(field.key || ''))) ||
+                (String(selectedChannel.connectorId || '') === 'google-drive' &&
+                  !GOOGLE_DRIVE_VISIBLE_CHANNEL_SETTING_KEYS.has(String(field.key || '')))
                   ? null
                   : (
                   <div key={field.key} className="settings-field">
@@ -689,6 +1052,9 @@ export function SettingsChannelsSection(props) {
                       {String(selectedChannel.connectorId || '') === 'instagram' &&
                       String(field.key || '') === 'publicBaseUrl'
                         ? 'Instagram OAuth callback base URL'
+                        : String(selectedChannel.connectorId || '') === 'google-drive' &&
+                            String(field.key || '') === 'publicBaseUrl'
+                          ? 'Google Drive OAuth callback base URL'
                         : field.label}
                     </label>
                     {field.type === 'checkbox' ? (
@@ -779,6 +1145,14 @@ export function SettingsChannelsSection(props) {
                           : '{your-public-backend-url}/channels/instagram/oauth/callback'}
                       </p>
                     ) : null}
+                    {String(selectedChannel.connectorId || '') === 'google-drive' &&
+                    String(field.key || '') === 'publicBaseUrl' ? (
+                      <p className="settings-provider-note">
+                        Callback URI: {String(selectedDraftSettings.publicBaseUrl || '').trim()
+                          ? `${String(selectedDraftSettings.publicBaseUrl || '').trim().replace(/\/+$/, '')}/channels/googledrive/oauth/callback`
+                          : '{your-public-backend-url}/channels/googledrive/oauth/callback'}
+                      </p>
+                    ) : null}
                   </div>
                 ),
               )}
@@ -807,10 +1181,68 @@ export function SettingsChannelsSection(props) {
                   </div>
                 </div>
               ) : null}
+              {String(selectedChannel.connectorId || '') === 'google-drive' ? (
+                <div className="settings-kv-list settings-kv-list-compact">
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Drive status</span>
+                    <strong>{String(selectedDraft.status || selectedChannel.status || 'pending')}</strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Connected account</span>
+                    <strong>
+                      {String(selectedDraft.accountLabel || selectedChannel.accountLabel || '').trim() ||
+                        'Not connected'}
+                    </strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Workspace folder</span>
+                    <strong>
+                      {String(selectedDraftSettings.folderId || '').trim() ||
+                        String(selectedChannel.settings?.folderId || '').trim() ||
+                        'Will be created on connect'}
+                    </strong>
+                  </div>
+                </div>
+              ) : null}
+              <div className="settings-kv-list settings-kv-list-compact">
+                <div className="settings-kv-item">
+                  <span className="settings-label">Auth state</span>
+                  <strong>
+                    {String(selectedDraft.authState || selectedChannel.authState || 'pending-config')}
+                  </strong>
+                </div>
+                <div className="settings-kv-item">
+                  <span className="settings-label">Connected account</span>
+                  <strong>
+                    {String(
+                      selectedDraft.accountLabel ||
+                        selectedDraftSettings.connectedUsername ||
+                        selectedChannel.accountLabel ||
+                        '',
+                    ).trim() || 'Unknown'}
+                  </strong>
+                </div>
+                <div className="settings-kv-item">
+                  <span className="settings-label">External account ID</span>
+                  <strong>
+                    {String(
+                      selectedDraft.externalAccountId || selectedChannel.externalAccountId || '',
+                    ).trim() || 'Unknown'}
+                  </strong>
+                </div>
+              </div>
               <div className="settings-kv-list settings-kv-list-compact">
                 <div className="settings-kv-item">
                   <span className="settings-label">Last seen UID</span>
                   <strong>{selectedDraft.lastSeenUid || 0}</strong>
+                </div>
+                <div className="settings-kv-item">
+                  <span className="settings-label">Auth updated</span>
+                  <strong>
+                    {formatSettingsTimestamp(
+                      selectedDraft.authUpdatedAt || selectedChannel.authUpdatedAt,
+                    )}
+                  </strong>
                 </div>
                 <div className="settings-kv-item">
                   <span className="settings-label">Last event at</span>
@@ -852,16 +1284,33 @@ export function SettingsChannelsSection(props) {
                   {selectedDraft.watchError}
                 </p>
               ) : null}
+              {(Array.isArray(selectedDraft.grantedScopes)
+                ? selectedDraft.grantedScopes
+                : selectedChannel.grantedScopes
+              )?.length ? (
+                <p className="settings-provider-note">
+                  Granted scopes:{' '}
+                  {(Array.isArray(selectedDraft.grantedScopes)
+                    ? selectedDraft.grantedScopes
+                    : selectedChannel.grantedScopes
+                  ).join(', ')}
+                </p>
+              ) : null}
+              {selectedDraft.authError ? (
+                <p className="settings-provider-note settings-provider-note-error">
+                  {selectedDraft.authError}
+                </p>
+              ) : null}
               <div className="settings-actions">
-                {String(selectedChannel.connectorId || '') === 'instagram' ? (
+                {canInteractiveOauthConnect ? (
                   <button
                     type="button"
-                    onClick={() => handleConnectInstagram(selectedChannel.id)}
-                    disabled={connectingInstagramChannelId === selectedChannel.id}
+                    onClick={() => handleConnectChannel(selectedChannel.id)}
+                    disabled={connectingOauthChannelId === selectedChannel.id}
                   >
-                    {connectingInstagramChannelId === selectedChannel.id
+                    {connectingOauthChannelId === selectedChannel.id
                       ? 'Redirecting...'
-                      : 'Connect Instagram'}
+                      : `Connect ${selectedConnector?.name || selectedChannel.connectorId}`}
                   </button>
                 ) : (
                   <>
@@ -1582,46 +2031,6 @@ export function SettingsJobsSection({
             {savingJobSettings ? 'Saving...' : 'Save job settings'}
           </button>
         </div>
-      </div>
-    </>
-  );
-}
-
-export function SettingsAdvancedSection({ registeredProviders, providerDrafts }) {
-  return (
-    <>
-      <div className="home-section-head">
-        <h2>Advanced</h2>
-      </div>
-      <div className="settings-section-copy">
-        <p>
-          Raw provider diagnostics and saved endpoints for debugging server-side AI
-          calls.
-        </p>
-      </div>
-      <div className="settings-actions">
-        <Link className="home-secondary-link" to="/stats">
-          Stats
-        </Link>
-      </div>
-      <div className="settings-kv-list">
-        {registeredProviders.map((provider) => {
-          const draft = providerDrafts[provider.id] || provider;
-          return (
-            <div key={provider.id} className="settings-kv-item">
-              <span className="settings-provider-title settings-provider-title-compact">
-                <ServiceBadge
-                  kind="provider"
-                  id={provider.id}
-                  name={provider.name}
-                  size="sm"
-                />
-                <span className="settings-provider-name-inline">{provider.name}</span>
-              </span>
-              <strong>{draft.baseUrl || draft.model || 'Not configured'}</strong>
-            </div>
-          );
-        })}
       </div>
     </>
   );

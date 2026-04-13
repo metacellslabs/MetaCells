@@ -1101,6 +1101,14 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
                   title={String(previewUi.previewName || 'attachment')}
                   loading="lazy"
                 />
+              ) : previewUi.previewKind === 'video' ? (
+                <video
+                  src={String(previewUi.previewUrl || '')}
+                  title={String(previewUi.previewName || 'attachment')}
+                  controls
+                  playsInline
+                  preload="metadata"
+                />
               ) : (
                 <img
                   src={String(previewUi.previewUrl || '')}
@@ -1152,6 +1160,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
 }
 
 export { WorkbookCellContentLayer } from './WorkbookCellContentLayer.jsx';
+export { WorkbookConfirmationRequestLayer } from './WorkbookConfirmationRequestLayer.jsx';
 
 export function WorkbookSelectionOverlay({ workbookUiState, appRef }) {
   const selectionUi =

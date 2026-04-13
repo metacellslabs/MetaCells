@@ -1,25 +1,44 @@
 # Channel Handler Standard
 
-This document captures the cross-channel abstraction used by MetaCells channel handlers.
+This document describes the server-side contract behind MetaCells channels.
 
-## Unified Abstract Channel
+For the full implementation workflow, file map, OAuth flow, naming rules, testing checklist, and channel boilerplates, see [channel-development-guide.md](/Users/zentelechia/projects/MetaCells/app/docs/channel-development-guide.md).
 
-Every channel can be described with the same high-level contract:
+The legacy runtime still uses handler methods such as `testConnection`, `send`, `poll`, `normalizeEvent`, and `search`, but those handlers now sit beneath the universal channel layer documented in [universal-channel-architecture.md](/Users/zentelechia/projects/MetaCells/app/docs/universal-channel-architecture.md).
+
+## Runtime Contract
+
+Current server handlers expose:
 
 - `testConnection({ channel, settings })`
-  Verifies credentials and remote access.
 - `send({ channel, settings, payload })`
-  Performs outbound actions such as post, message send, upload, push, or command execution.
 - `poll({ channel, settings })`
-  Pulls fresh remote events for receive-capable channels.
 - `normalizeEvent({ channel, eventType, payload })`
-  Converts native platform events into the common MetaCells event shape used by mentioning/runtime logic.
 - `search({ channel, settings, query, options })`
-  Returns standardized search results.
 
-## Unified Capability Model
+The universal layer maps those primitives to business-facing operations such as:
 
-Every channel is described across the same feature set:
+- `send()`
+- `reply()`
+- `comment()`
+- `get()`
+- `search()`
+- `list()`
+- `update()`
+- `delete()`
+- `attach()`
+- `download()`
+- `members()`
+- `permissions()`
+- `comments()`
+- `stats()`
+- `threads()`
+- `subscribe()`
+- `action()`
+
+## Capability Model
+
+Handlers still declare low-level runtime capabilities:
 
 - `test`
 - `send`
@@ -31,6 +50,26 @@ Every channel is described across the same feature set:
 - `oauth`
 - `actions`
 - `entities`
+
+The universal channel layer expands those into formula-style business capabilities:
+
+- `=CHANNEL_SEND(...)`
+- `=CHANNEL_REPLY(...)`
+- `=CHANNEL_COMMENT(...)`
+- `=CHANNEL_GET(...)`
+- `=CHANNEL_SEARCH(...)`
+- `=CHANNEL_LIST(...)`
+- `=CHANNEL_UPDATE(...)`
+- `=CHANNEL_DELETE(...)`
+- `=CHANNEL_ATTACH(...)`
+- `=CHANNEL_DOWNLOAD(...)`
+- `=CHANNEL_MEMBERS(...)`
+- `=CHANNEL_PERMISSIONS(...)`
+- `=CHANNEL_COMMENTS(...)`
+- `=CHANNEL_STATS(...)`
+- `=CHANNEL_THREADS(...)`
+- `=CHANNEL_SUBSCRIBE(...)`
+- `=CHANNEL_ACTION(...)`
 
 ## Standard Search Result
 
@@ -62,7 +101,9 @@ All channel search implementations should return:
 }
 ```
 
-## Popular Methods By Channel
+## Provider Mapping
+
+These are the provider-specific methods the handlers commonly wrap today.
 
 ### IMAP Email
 
@@ -73,14 +114,6 @@ Popular methods / operations:
 - IMAP `FETCH`
 - SMTP `SEND`
 - message attachment fetch / parse
-
-MetaCells mapping:
-
-- `testConnection`
-- `send`
-- `poll`
-- `normalizeEvent`
-- `search`
 
 ### Gmail
 
@@ -149,18 +182,6 @@ Popular methods:
 - `api/submit`
 - listing endpoints such as `new`
 - search/listing retrieval
-
-### WhatsApp Web (Baileys)
-
-Primary library reference:
-
-
-Popular methods:
-
-- `connect`
-- `requestPairingCode`
-- `sendMessage`
-- `loadMessages`
 
 ### GitHub
 
@@ -236,9 +257,9 @@ Popular methods:
 - `changes.list`
 - `files.get`
 
-## Capability Families Shared Across Channels
+## Shared Channel Families
 
-The common abstractions across all current channels are:
+The common families across current channels are:
 
 - identity / auth validation
 - outbound publish or send action
@@ -249,4 +270,4 @@ The common abstractions across all current channels are:
 - pagination / lookback
 - structured result summaries
 
-These are the primitives now encoded by `defineChannelHandler(...)` in the server runtime.
+These primitives are still encoded by `defineChannelHandler(...)` in the server runtime, then surfaced through the universal channel adapter layer for workbook and business-facing flows.

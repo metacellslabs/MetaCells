@@ -140,9 +140,12 @@ export async function getArtifactBinary(artifactId) {
 
 export function parseAttachmentSourceValue(rawValue) {
   const raw = String(rawValue == null ? '' : rawValue);
-  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
+  const prefix = raw.indexOf('__ATTACHMENT__:') === 0
+    ? '__ATTACHMENT__:'
+    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
+  if (!prefix) return null;
   try {
-    const parsed = JSON.parse(raw.substring('__ATTACHMENT__:'.length));
+    const parsed = JSON.parse(raw.substring(prefix.length));
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch (error) {
     return null;

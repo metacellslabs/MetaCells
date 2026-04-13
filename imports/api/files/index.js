@@ -20,17 +20,29 @@ import {
   createTextArtifact,
   getArtifactBinary,
 } from '../artifacts/index.js';
+import { describeImageWithAI } from '../ai/index.js';
 import { debugLog } from '../../lib/debug-log.js';
 
 const execFile = util.promisify(execFileCallback);
 const APP_ROOT =
   process.env.PWD || path.resolve(process.cwd(), '..', '..', '..', '..');
-const FILE_CONVERTER_BIN = path.join(
+const FILE_CONVERTER_NPM_ROOT = path.resolve(
+  APP_ROOT,
+  process.env.FILE_CONVERTER_NPM_ROOT ||
+    path.join('server', 'tools', 'file-converter-npm'),
+);
+const FILE_CONVERTER_CLI = path.join(
+  FILE_CONVERTER_NPM_ROOT,
+  'dist',
+  'cli.js',
+);
+const PDFTOTEXT_CLI = path.join(
   APP_ROOT,
   'server',
   'tools',
-  'file-converter',
-  'file-converter',
+  'converter',
+  'bin',
+  'pdftotext',
 );
 const FILE_CONVERTER_TIMEOUT_MS = 60_000;
 const FILE_CONVERTER_MAX_BYTES = 20 * 1024 * 1024;
@@ -39,6 +51,8 @@ const queueMetaMatch = Match.Maybe({
   activeSheetId: String,
   sourceCellId: String,
   attachmentRequestId: Match.Maybe(String),
+  providerId: Match.Maybe(String),
+  modelId: Match.Maybe(String),
 });
 const extractOptionsMatch = Match.Maybe({
   queueMeta: queueMetaMatch,
@@ -126,6 +140,70 @@ function normalizeQueueMeta(input) {
     activeSheetId,
     sourceCellId,
     attachmentRequestId: String(source.attachmentRequestId || '').trim(),
+    providerId: String(source.providerId || '').trim(),
+    modelId: String(source.modelId || '').trim(),
+  };
+}
+
+function isImageLikeMime(type) {
+  return String(type || '').trim().toLowerCase().indexOf('image/') === 0;
+}
+
+function buildImageAttachmentInfoResult(fileName, mimeType, binaryArtifactId, message) {
+  return {
+    name: String(fileName || 'Attached image'),
+    type: String(mimeType || '').trim(),
+    content: '',
+    contentArtifactId: '',
+    binaryArtifactId: String(binaryArtifactId || '').trim(),
+    downloadUrl: buildArtifactPath(binaryArtifactId),
+    previewUrl: buildArtifactPath(binaryArtifactId),
+    info: String(message || '').trim(),
+  };
+}
+
+async function extractAttachmentContent({
+  fileName,
+  mimeType,
+  buffer,
+  queueMeta,
+  binaryArtifactId,
+}) {
+  if (isImageLikeMime(mimeType)) {
+    const description = await describeImageWithAI(
+      {
+        fileName,
+        mimeType,
+        buffer,
+      },
+      {
+        providerId: String((queueMeta && queueMeta.providerId) || '').trim(),
+        modelId: String((queueMeta && queueMeta.modelId) || '').trim(),
+      },
+    );
+    if (!description || description.ok !== true) {
+      return buildImageAttachmentInfoResult(
+        fileName,
+        mimeType,
+        binaryArtifactId,
+        description && description.message
+          ? description.message
+          : 'Choose a visual model to describe this image.',
+      );
+    }
+    return {
+      content: String(description.content || '').trim(),
+      info: '',
+    };
+  }
+
+  return {
+    content: await extractFileContentWithConverter({
+      fileName: String(fileName || ''),
+      mimeType: String(mimeType || ''),
+      buffer,
+    }),
+    info: '',
   };
 }
 
@@ -142,33 +220,13 @@ export function registerFileQueueSheetRuntimeHooks(hooks = {}) {
 }
 
 async function runFileConverter(tempFilePath) {
-  const parsed = path.parse(tempFilePath);
-  const markdownFilePath = path.join(parsed.dir, `${parsed.name}.converted.md`);
-
   try {
-    await execFile(
-      FILE_CONVERTER_BIN,
-      ['convert', tempFilePath, '--output', markdownFilePath],
-      {
-        timeout: FILE_CONVERTER_TIMEOUT_MS,
-        maxBuffer: 20 * 1024 * 1024,
-      },
-    );
-    const markdown = String(await fs.readFile(markdownFilePath, 'utf8')).trim();
-    if (markdown) {
-      return markdown;
-    }
-  } catch (error) {
-    logFilesConverter('converter.output_error', {
-      message: error && error.message ? error.message : String(error),
-    });
-  }
-
-  try {
+    await fs.access(FILE_CONVERTER_CLI);
     const { stdout } = await execFile(
-      FILE_CONVERTER_BIN,
-      ['convert', tempFilePath, '--stdout'],
+      process.execPath,
+      [FILE_CONVERTER_CLI, tempFilePath, '--stdout'],
       {
+        cwd: FILE_CONVERTER_NPM_ROOT,
         timeout: FILE_CONVERTER_TIMEOUT_MS,
         maxBuffer: 20 * 1024 * 1024,
       },
@@ -178,7 +236,8 @@ async function runFileConverter(tempFilePath) {
       return markdown;
     }
   } catch (error) {
-    logFilesConverter('converter.stdout_error', {
+    logFilesConverter('converter.cli_error', {
+      cliPath: FILE_CONVERTER_CLI,
       message: error && error.message ? error.message : String(error),
     });
   }
@@ -305,11 +364,14 @@ registerJobHandler('files.extract_content', {
     if (!binary || !binary.buffer || !binary.buffer.length) {
       throw new AppError('files-missing', 'Attached file artifact not found');
     }
-    return extractFileContentWithConverter({
+    const extracted = await extractAttachmentContent({
       fileName: binary.fileName,
       mimeType: binary.mimeType,
       buffer: binary.buffer,
+      queueMeta: normalizeQueueMeta(payload.queueMeta),
+      binaryArtifactId: String(payload.binaryArtifactId || '').trim(),
     });
+    return extracted;
   },
 });
 
@@ -360,9 +422,9 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
   });
 
   try {
-    let content = '';
+    let extracted = null;
     if (isJobsWorkerStarted()) {
-      content = await enqueueDurableJobAndWait(
+      extracted = await enqueueDurableJobAndWait(
         {
           type: 'files.extract_content',
           payload: {
@@ -383,24 +445,34 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
         mimeType: String(mimeType || ''),
         binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
       });
-      content = await extractFileContentWithConverter({
+      extracted = await extractAttachmentContent({
         fileName: String(fileName || ''),
         mimeType: String(mimeType || ''),
         buffer: Buffer.from(base64Data || '', 'base64'),
+        queueMeta,
+        binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
       });
     }
+    const extractedPayload =
+      extracted && typeof extracted === 'object'
+        ? extracted
+        : { content: String(extracted == null ? '' : extracted), info: '' };
+    const content = String(extractedPayload.content || '');
+    const info = String(extractedPayload.info || '').trim();
     logFilesExtract('extract.job_complete', {
       fileName: String(fileName || ''),
       mimeType: String(mimeType || ''),
       contentLength: String(content || '').length,
     });
 
-    const contentArtifact = await createTextArtifact({
-      text: String(content || ''),
-      mimeType: 'text/plain; charset=utf-8',
-      fileName: `${String(fileName || 'attachment')}.txt`,
-      owner,
-    });
+    const contentArtifact = content
+      ? await createTextArtifact({
+          text: String(content || ''),
+          mimeType: 'text/plain; charset=utf-8',
+          fileName: `${String(fileName || 'attachment')}.txt`,
+          owner,
+        })
+      : null;
 
     const result = {
       name: fileName,
@@ -415,6 +487,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
           .indexOf('image/') === 0
           ? buildArtifactPath(binaryArtifact && binaryArtifact._id)
           : '',
+      info,
     };
 
     if (queueMeta && typeof applyQueuedAttachmentResultHook === 'function') {
@@ -547,6 +620,66 @@ async function readAttachmentFileFromPath(filePathOrUrl) {
 }
 
 registerMethods({
+    async 'files.describeImageAttachment'(binaryArtifactId, options) {
+      check(binaryArtifactId, String);
+      check(options, extractOptionsMatch);
+      const normalizedBinaryArtifactId = String(binaryArtifactId || '').trim();
+      if (!normalizedBinaryArtifactId) {
+        throw new AppError('files-missing', 'Attached file artifact not found');
+      }
+      const binary = await getArtifactBinary(normalizedBinaryArtifactId);
+      if (!binary || !binary.buffer || !binary.buffer.length) {
+        throw new AppError('files-missing', 'Attached file artifact not found');
+      }
+      const queueMeta = normalizeQueueMeta(options && options.queueMeta);
+      const extracted = await extractAttachmentContent({
+        fileName: String(binary.fileName || 'Attached image'),
+        mimeType: String(binary.mimeType || ''),
+        buffer: binary.buffer,
+        queueMeta,
+        binaryArtifactId: normalizedBinaryArtifactId,
+      });
+      const extractedPayload =
+        extracted && typeof extracted === 'object'
+          ? extracted
+          : { content: String(extracted == null ? '' : extracted), info: '' };
+      const content = String(extractedPayload.content || '').trim();
+      const info = String(extractedPayload.info || '').trim();
+      let contentArtifactId = '';
+      if (content) {
+        const contentArtifact = await createTextArtifact({
+          text: content,
+          mimeType: 'text/plain; charset=utf-8',
+          fileName: `${String(binary.fileName || 'attachment')}.txt`,
+          owner: queueMeta
+            ? {
+                ownerType: 'workbook-cell',
+                ownerId: [
+                  String(queueMeta.sheetDocumentId || ''),
+                  String(queueMeta.activeSheetId || ''),
+                  String(queueMeta.sourceCellId || '').toUpperCase(),
+                ].join(':'),
+              }
+            : {
+                ownerType: 'attachment-artifact',
+                ownerId: normalizedBinaryArtifactId,
+              },
+        });
+        contentArtifactId = String((contentArtifact && contentArtifact._id) || '').trim();
+      }
+      return {
+        name: String(binary.fileName || 'Attached image'),
+        type: String(binary.mimeType || '').trim(),
+        content,
+        contentArtifactId,
+        binaryArtifactId: normalizedBinaryArtifactId,
+        downloadUrl: buildArtifactPath(normalizedBinaryArtifactId),
+        previewUrl: isImageLikeMime(binary.mimeType)
+          ? buildArtifactPath(normalizedBinaryArtifactId)
+          : '',
+        info,
+      };
+    },
     async 'files.extractContent'(fileName, mimeType, base64Data, options) {
       check(fileName, String);
       check(mimeType, String);

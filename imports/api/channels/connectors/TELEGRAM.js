@@ -6,7 +6,7 @@ export default defineChannelConnector({
   name: 'Telegram',
   description:
     'Send outbound Telegram bot messages and workbook attachments, and receive inbound updates from one configured chat.',
-  packageName: 'Telegram Bot API',
+  packageName: 'Hub: Telegram channel',
   supportsReceive: true,
   supportsSend: true,
   capabilities: {

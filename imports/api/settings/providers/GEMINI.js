@@ -4,6 +4,9 @@ export default defineAIProvider({
   id: 'gemini',
   name: 'Google Gemini',
   type: 'gemini',
+  auth: {
+    apiKeyMode: 'required',
+  },
   baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
   model: 'gemini-flash-latest',
   apiKey: '',
@@ -25,12 +28,18 @@ export default defineAIProvider({
   ],
   capabilities: {
     imageGeneration: {
-      enabled: false,
+      enabled: true,
+      apiStyle: 'gemini-images',
+      model: 'gemini-2.5-flash-image',
+      models: ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'],
+      mimeType: 'image/png',
+      fileExtension: 'png',
     },
     videoGeneration: {
       enabled: true,
       apiStyle: 'gemini-veo',
       model: 'veo-3.0-fast-generate-001',
+      models: ['veo-3.0-fast-generate-001'],
       mimeType: 'video/mp4',
       fileExtension: 'mp4',
       pollIntervalMs: 10000,

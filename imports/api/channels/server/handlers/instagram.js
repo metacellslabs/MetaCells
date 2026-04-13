@@ -6,6 +6,21 @@ import { registerMethods } from '../../../../../lib/rpc.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
 import {
+  ChannelOAuthSessions,
+  buildChannelOauthStatusRedirect,
+  consumeChannelOauthSession,
+  createChannelOauthSession,
+  isAllowedChannelOauthReturnTarget,
+  normalizeChannelOauthClientType,
+  purgeExpiredChannelOauthSessions,
+  resolveChannelOauthResultRedirect,
+} from '../oauth-sessions.js';
+import {
+  markOauthChannelConnected,
+  markOauthChannelError,
+  markOauthChannelInProgress,
+} from '../oauth-channel-state.js';
+import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
   ensureDefaultSettings,
@@ -56,7 +71,6 @@ function clamp(value, min, max, fallback) {
   return Math.max(min, Math.min(max, normalizeInteger(value, fallback)));
 }
 
-const INSTAGRAM_OAUTH_SESSIONS = defineModel('instagram_oauth_sessions');
 const INSTAGRAM_FORMULA_STATE = defineModel('instagram_formula_state');
 const INSTAGRAM_MEDIA_LINKS = defineModel('instagram_media_links');
 const INSTAGRAM_AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize';
@@ -114,73 +128,6 @@ function buildOAuthRedirectBaseUrl(req, settings) {
   return normalizeInstagramPublicBaseUrl(
     firstNonEmpty(settings && settings.publicBaseUrl, buildRequestBaseUrl(req)),
   );
-}
-
-function normalizeInstagramOauthClientType(value) {
-  const normalized = normalizeText(value).toLowerCase();
-  if (normalized === 'mobile') return 'mobile';
-  if (normalized === 'desktop') return 'desktop';
-  return 'web';
-}
-
-function isSafeRelativeRedirectPath(value) {
-  const text = normalizeText(value);
-  return Boolean(text) && text.startsWith('/') && !text.startsWith('//');
-}
-
-function isAllowedInstagramReturnTarget(target, clientType) {
-  const normalizedTarget = normalizeText(target);
-  const normalizedClientType = normalizeInstagramOauthClientType(clientType);
-  if (!normalizedTarget) return false;
-  if (isSafeRelativeRedirectPath(normalizedTarget)) {
-    return normalizedClientType !== 'mobile';
-  }
-  let parsed = null;
-  try {
-    parsed = new URL(normalizedTarget);
-  } catch (_error) {
-    return false;
-  }
-  const protocol = normalizeText(parsed.protocol).toLowerCase();
-  if (normalizedClientType === 'mobile') {
-    return (
-      protocol === 'metacells-mobile-app:' ||
-      protocol === 'metacells:' ||
-      protocol === 'https:' ||
-      protocol === 'http:'
-    );
-  }
-  return protocol === 'https:' || protocol === 'http:';
-}
-
-function appendInstagramOauthParamsToReturnTarget(target, status, channelId, message) {
-  const normalizedTarget = normalizeText(target);
-  const encodedStatus = normalizeText(status);
-  const encodedChannelId = normalizeText(channelId);
-  const encodedMessage = normalizeText(message);
-  if (!normalizedTarget || !encodedStatus) return normalizedTarget;
-
-  if (isSafeRelativeRedirectPath(normalizedTarget)) {
-    const url = new URL(normalizedTarget, 'https://metacells.local');
-    url.searchParams.set('instagram_oauth', encodedStatus);
-    if (encodedChannelId) url.searchParams.set('instagram_channel_id', encodedChannelId);
-    if (encodedMessage) {
-      url.searchParams.set('instagram_oauth_message', encodedMessage);
-    } else {
-      url.searchParams.delete('instagram_oauth_message');
-    }
-    return `${url.pathname}${url.search}${url.hash}`;
-  }
-
-  const url = new URL(normalizedTarget);
-  url.searchParams.set('instagram_oauth', encodedStatus);
-  if (encodedChannelId) url.searchParams.set('instagram_channel_id', encodedChannelId);
-  if (encodedMessage) {
-    url.searchParams.set('instagram_oauth_message', encodedMessage);
-  } else {
-    url.searchParams.delete('instagram_oauth_message');
-  }
-  return url.toString();
 }
 
 function extractWebhookSignature(req) {
@@ -267,49 +214,34 @@ function validateInstagramOAuthSettings(settings, req = null) {
   };
 }
 
-async function purgeExpiredInstagramOauthSessions() {
-  await INSTAGRAM_OAUTH_SESSIONS.removeAsync({
-    expiresAt: { $lt: new Date() },
-  });
-}
-
 function buildInstagramOAuthStatusRedirect(status, channelId, message) {
-  const params = new URLSearchParams();
-  params.set('tab', 'channels');
-  params.set('instagram_oauth', status);
-  if (channelId) params.set('instagram_channel_id', channelId);
-  if (message) params.set('instagram_oauth_message', message);
-  return `/settings?${params.toString()}`;
+  return buildChannelOauthStatusRedirect(
+    {
+      tab: 'channels',
+      statusParam: 'instagram_oauth',
+      channelIdParam: 'instagram_channel_id',
+      messageParam: 'instagram_oauth_message',
+    },
+    status,
+    channelId,
+    message,
+  );
 }
 
 function buildDefaultInstagramClientReturnTarget(clientType) {
-  const normalizedClientType = normalizeInstagramOauthClientType(clientType);
-  if (normalizedClientType === 'mobile') {
-    return 'metacells-mobile-app://oauth?provider=instagram';
-  }
-  return '/settings?tab=channels';
+  return normalizeChannelOauthClientType(clientType) === 'mobile'
+    ? 'metacells-mobile-app://oauth?provider=instagram'
+    : '/settings?tab=channels';
 }
 
 function resolveInstagramOauthResultRedirect(session, status, message) {
-  const fallback = buildInstagramOAuthStatusRedirect(
-    status,
-    session && session.channelId,
-    message,
-  );
-  const clientType = normalizeInstagramOauthClientType(session && session.clientType);
-  const preferredTarget = firstNonEmpty(
-    session && session.returnTo,
-    buildDefaultInstagramClientReturnTarget(clientType),
-  );
-  if (!isAllowedInstagramReturnTarget(preferredTarget, clientType)) {
-    return fallback;
-  }
-  return appendInstagramOauthParamsToReturnTarget(
-    preferredTarget,
-    status,
-    session && session.channelId,
-    message,
-  );
+  return resolveChannelOauthResultRedirect(session, status, message, {
+    mobileTarget: 'metacells-mobile-app://oauth?provider=instagram',
+    tab: 'channels',
+    statusParam: 'instagram_oauth',
+    channelIdParam: 'instagram_channel_id',
+    messageParam: 'instagram_oauth_message',
+  });
 }
 
 function renderInstagramOauthResultPage(status, message, redirectPath) {
@@ -1097,6 +1029,12 @@ async function updateInstagramChannelAfterOauth({
     enabled: enabled !== false,
     settings: nextSettings,
     status: 'connected',
+    authType: 'oauth',
+    authState: 'connected',
+    authUpdatedAt: new Date(),
+    authError: '',
+    accountLabel: username,
+    externalAccountId: firstNonEmpty(profile && profile.id, settings && settings.instagramUserId),
     lastTestAt: new Date(),
     lastTestMessage: username
       ? `Connected Instagram account ${username}`
@@ -1114,6 +1052,24 @@ async function updateInstagramChannelAfterOauth({
       },
     },
   );
+  await markOauthChannelConnected(channelId, {
+    label: nextLabel,
+    enabled: enabled !== false,
+    accountKey: normalizeText(firstNonEmpty(profile && profile.id, username)),
+    accountLabel: username,
+    externalAccountId: firstNonEmpty(profile && profile.id, settings && settings.instagramUserId),
+    requiredScopes: normalizeText(settings && settings.oauthScopes)
+      ? String(settings.oauthScopes)
+          .split(',')
+          .map((item) => normalizeText(item))
+          .filter(Boolean)
+      : [],
+    lastTestAt: new Date(),
+    lastTestMessage: username
+      ? `Connected Instagram account ${username}`
+      : 'Connected Instagram account',
+    watchError: '',
+  });
 
   return channels[index];
 }
@@ -1452,8 +1408,10 @@ async function waitForInstagramMediaContainerReady(validated, creationId) {
   if (!normalizedCreationId) {
     throw new Error('Instagram media container id is required');
   }
+  const maxAttempts = 60;
+  const pollIntervalMs = 3000;
   let lastStatus = '';
-  for (let attempt = 0; attempt < 15; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const statusPayload = await fetchInstagramMediaContainerStatus(validated, normalizedCreationId);
     const status = normalizeText(
       statusPayload && (statusPayload.status_code || statusPayload.status),
@@ -1465,7 +1423,7 @@ async function waitForInstagramMediaContainerReady(validated, creationId) {
     if (status === 'ERROR' || status === 'EXPIRED') {
       throw new Error(`Instagram media container ${status.toLowerCase()}`);
     }
-    await sleep(2000);
+    await sleep(pollIntervalMs);
   }
   throw new Error(
     `Instagram media container is still processing${lastStatus ? ` (${lastStatus})` : ''}`,
@@ -2106,12 +2064,12 @@ async function beginInstagramOAuthConnect({
   });
   const validated = validateInstagramOAuthSettings(nextSettings, req);
   const nextLabel = normalizeText(label || existingChannel.label || connector.name) || connector.name;
-  const normalizedClientType = normalizeInstagramOauthClientType(clientType);
+  const normalizedClientType = normalizeChannelOauthClientType(clientType);
   const nextReturnTo = firstNonEmpty(
     returnTo,
     buildDefaultInstagramClientReturnTarget(normalizedClientType),
   );
-  if (!isAllowedInstagramReturnTarget(nextReturnTo, normalizedClientType)) {
+  if (!isAllowedChannelOauthReturnTarget(nextReturnTo, normalizedClientType)) {
     throw new Error('Instagram post-auth return URL is invalid for this client');
   }
   channels[index] = {
@@ -2121,7 +2079,11 @@ async function beginInstagramOAuthConnect({
     label: nextLabel,
     enabled: enabled !== false,
     settings: nextSettings,
-    status: 'pending',
+    status: 'oauth-in-progress',
+    authType: 'oauth',
+    authState: 'oauth-in-progress',
+    authUpdatedAt: new Date(),
+    authError: '',
     updatedAt: new Date(),
   };
 
@@ -2134,10 +2096,12 @@ async function beginInstagramOAuthConnect({
       },
     },
   );
+  await markOauthChannelInProgress(channelId, {
+    label: nextLabel,
+    enabled: enabled !== false,
+  });
 
-  const state = crypto.randomUUID();
-  await INSTAGRAM_OAUTH_SESSIONS.insertAsync({
-    _id: state,
+  const { state } = await createChannelOauthSession({
     connectorId: 'instagram',
     channelId: String(channelId || ''),
     label: nextLabel,
@@ -2145,7 +2109,7 @@ async function beginInstagramOAuthConnect({
     settings: nextSettings,
     clientType: normalizedClientType,
     returnTo: nextReturnTo,
-    expiresAt: new Date(Date.now() + INSTAGRAM_OAUTH_SESSION_TTL_MS),
+    ttlMs: INSTAGRAM_OAUTH_SESSION_TTL_MS,
   });
 
   const authUrl = new URL(INSTAGRAM_AUTHORIZE_URL);
@@ -2197,14 +2161,14 @@ async function consumeInstagramOauthCallback(req) {
           }, {})
         : {},
   });
-  const session = state ? await INSTAGRAM_OAUTH_SESSIONS.findOneAsync(state) : null;
+  const existingSession = state ? await ChannelOAuthSessions.findOneAsync(state) : null;
   const fallbackRedirect = buildInstagramOAuthStatusRedirect(
     'error',
-    session && session.channelId,
+    existingSession && existingSession.channelId,
     'Instagram authorization session is missing or expired.',
   );
 
-  if (!session) {
+  if (!existingSession) {
     return {
       status: 'error',
       message: 'Instagram authorization session is missing or expired.',
@@ -2212,7 +2176,14 @@ async function consumeInstagramOauthCallback(req) {
     };
   }
 
-  await INSTAGRAM_OAUTH_SESSIONS.removeAsync(state);
+  const session = await consumeChannelOauthSession(state);
+  if (!session) {
+    return {
+      status: 'error',
+      message: 'Instagram authorization session is missing or expired.',
+      redirectPath: fallbackRedirect,
+    };
+  }
 
   if (oauthError) {
     const message = firstNonEmpty(
@@ -2263,18 +2234,11 @@ async function consumeInstagramOauthCallback(req) {
   } catch (error) {
     const message = formatNestedError(error) || 'Instagram OAuth connect failed';
     try {
-      await AppSettings.updateAsync(
-        { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': session.channelId },
-        {
-          $set: {
-            'communicationChannels.$.status': 'error',
-            'communicationChannels.$.lastTestAt': new Date(),
-            'communicationChannels.$.lastTestMessage': message,
-            'communicationChannels.$.watchError': message,
-            updatedAt: new Date(),
-          },
-        },
-      );
+      await markOauthChannelError(session.channelId, message, {
+        lastTestAt: new Date(),
+        lastTestMessage: message,
+        watchError: message,
+      });
     } catch (_updateError) {}
     return {
       status: 'error',
@@ -2354,6 +2318,16 @@ const INSTAGRAM_HANDLER = defineChannelHandler({
     searchInstagramChannel({ channel, settings, query, options }),
   normalizeEvent: async ({ channel, payload }) => normalizeInstagramEvent({ channel, payload }),
   resolveFormulaInvocation: async (input) => resolveInstagramFormulaInvocation(input),
+  getConnectUrl: async (input) =>
+    beginInstagramOAuthConnect({
+      channelId: String(input && input.channelId ? input.channelId : ''),
+      label: input && input.label,
+      enabled: !input || input.enabled !== false,
+      settings: (input && input.settings) || {},
+      clientType: input && input.clientType,
+      returnTo: input && input.returnTo,
+      req: null,
+    }),
   createMiddleware() {
     return async (req, res, next) => {
       const url = normalizeText(req && req.url);

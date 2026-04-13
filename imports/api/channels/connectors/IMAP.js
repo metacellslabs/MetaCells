@@ -6,7 +6,7 @@ export default defineChannelConnector({
   name: 'IMAP + SMTP',
   description:
     'Read mailbox events over IMAP and send outbound email over SMTP from the same configured mailbox.',
-  packageName: 'imapflow + nodemailer',
+  packageName: 'Hub: Email channel',
   supportsReceive: true,
   supportsSend: true,
   capabilities: {

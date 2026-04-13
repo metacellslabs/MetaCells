@@ -21,6 +21,7 @@ export default defineAIProvider({
       enabled: true,
       apiStyle: 'local-image-generator',
       model: 'comfyui-local',
+      models: ['comfyui-local'],
       mimeType: 'image/png',
       fileExtension: 'png',
     },

@@ -1,5 +1,6 @@
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
+import { refreshImageAttachmentDescription } from './attachment-upload-runtime.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -30,9 +31,16 @@ const FORMULA_CAPABILITY_MAP = {
     capabilityKey: 'audioGeneration',
     label: 'Audio',
   },
+  ATTACHMENT_IMAGE: {
+    formulaName: 'ATTACHMENT_IMAGE',
+    formulaKind: 'attachment-image',
+    capabilityKey: 'image2text',
+    label: 'Describe image',
+  },
 };
 
 const CAPABILITY_ALIASES = {
+  image2text: ['image2text', 'vision', 'imageUnderstanding'],
   imageGeneration: ['imageGeneration', 'text2image'],
   videoGeneration: ['videoGeneration', 'text2video'],
   audioGeneration: ['audioGeneration', 'text2audio'],
@@ -63,6 +71,7 @@ function normalizeModelOptions(provider) {
     }
     pushModel(item, item);
   });
+  pushModel(source.defaultModelId || source.model, source.defaultModelId || source.model);
   var capabilities =
     source.capabilities && typeof source.capabilities === 'object'
       ? source.capabilities
@@ -85,9 +94,50 @@ function normalizeModelOptions(provider) {
   return results;
 }
 
+function modelSupportsImageInput(provider, modelId) {
+  var providerType = String((provider && provider.type) || '').trim().toLowerCase();
+  var modelName = String(modelId || '').trim().toLowerCase();
+  if (!providerType || !modelName) return false;
+  if (providerType === 'deepseek') {
+    return modelName.indexOf('vl') >= 0 || modelName.indexOf('vision') >= 0;
+  }
+  if (providerType === 'openai') {
+    return modelName.indexOf('gpt-4o') >= 0 || modelName.indexOf('gpt-4.1') >= 0;
+  }
+  if (providerType === 'vertex' || providerType === 'bedrock' || providerType === 'corporate') {
+    return (
+      modelName.indexOf('vision') >= 0 ||
+      modelName.indexOf('image') >= 0 ||
+      modelName.indexOf('gemini') >= 0 ||
+      modelName.indexOf('claude') >= 0
+    );
+  }
+  if (providerType === 'gemini') {
+    return modelName.indexOf('gemini') >= 0;
+  }
+  if (providerType === 'lm_studio') {
+    return (
+      modelName.indexOf('vision') >= 0 ||
+      modelName.indexOf('vl') >= 0 ||
+      modelName.indexOf('llava') >= 0
+    );
+  }
+  return false;
+}
+
 function detectAttachmentFormula(app, cellId, rawValue) {
   var raw = String(rawValue == null ? '' : rawValue).trim();
   if (!raw) return null;
+  var attachment =
+    app && typeof app.parseAttachmentSource === 'function'
+      ? app.parseAttachmentSource(raw)
+      : null;
+  if (
+    attachment &&
+    String(attachment.type || '').toLowerCase().indexOf('image/') === 0
+  ) {
+    return FORMULA_CAPABILITY_MAP.ATTACHMENT_IMAGE;
+  }
   var activeCellId = String(cellId || getActiveSourceCellId(app) || '').toUpperCase();
   var meta =
     activeCellId && app && typeof app.getCellMeta === 'function'
@@ -108,6 +158,20 @@ function providerSupportsCapability(provider, capabilityKey) {
     provider && provider.capabilities && typeof provider.capabilities === 'object'
       ? provider.capabilities
       : {};
+  if (String(capabilityKey || '').trim() === 'image2text') {
+    var models = normalizeModelOptions(provider);
+    if (
+      modelSupportsImageInput(
+        provider,
+        String((provider && (provider.model || provider.defaultModelId)) || '').trim(),
+      )
+    ) {
+      return true;
+    }
+    return models.some(function (model) {
+      return modelSupportsImageInput(provider, model && model.id);
+    });
+  }
   return getCapabilityAliases(capabilityKey).some(function (key) {
     var capability = capabilities[key];
     return !!(capability && typeof capability === 'object' && capability.enabled === true);
@@ -141,11 +205,25 @@ function buildProviderList(app, capabilityKey) {
       );
     })
     .map(function (provider) {
+      var allModels = normalizeModelOptions(provider);
+      var filteredModels =
+        String(capabilityKey || '').trim() === 'image2text'
+          ? allModels.filter(function (model) {
+              return modelSupportsImageInput(provider, model && model.id);
+            })
+          : allModels;
+      var defaultModel = String(provider.model || provider.defaultModelId || '').trim();
+      if (
+        String(capabilityKey || '').trim() === 'image2text' &&
+        !modelSupportsImageInput(provider, defaultModel)
+      ) {
+        defaultModel = String((filteredModels[0] && filteredModels[0].id) || '').trim();
+      }
       return {
         id: String(provider.id || ''),
         name: String(provider.name || provider.id || '').trim(),
-        model: String(provider.model || provider.defaultModelId || '').trim(),
-        models: normalizeModelOptions(provider),
+        model: defaultModel,
+        models: filteredModels,
       };
     });
 }
@@ -235,6 +313,13 @@ export function applyAttachmentProviderSelection(app, providerId) {
     },
   });
   if (typeof app.publishUiState === 'function') app.publishUiState();
+  void refreshImageAttachmentDescription(app, {
+    sheetId:
+      typeof app.getVisibleSheetId === 'function'
+        ? String(app.getVisibleSheetId() || '')
+        : String(app.activeSheetId || ''),
+    cellId: activeCellId,
+  }).catch(function () {});
 }
 
 export function applyAttachmentModelSelection(app, modelId) {
@@ -257,4 +342,11 @@ export function applyAttachmentModelSelection(app, modelId) {
     },
   });
   if (typeof app.publishUiState === 'function') app.publishUiState();
+  void refreshImageAttachmentDescription(app, {
+    sheetId:
+      typeof app.getVisibleSheetId === 'function'
+        ? String(app.getVisibleSheetId() || '')
+        : String(app.activeSheetId || ''),
+    cellId: activeCellId,
+  }).catch(function () {});
 }

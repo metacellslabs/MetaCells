@@ -4,6 +4,9 @@ export default defineAIProvider({
   id: 'openai',
   name: 'OpenAI',
   type: 'openai',
+  auth: {
+    apiKeyMode: 'required',
+  },
   baseUrl: 'https://api.openai.com/v1',
   model: 'gpt-4.1-mini',
   apiKey: '',
@@ -27,6 +30,7 @@ export default defineAIProvider({
       enabled: true,
       apiStyle: 'openai-images',
       model: 'gpt-image-1',
+      models: ['gpt-image-1'],
       mimeType: 'image/png',
       fileExtension: 'png',
     },

@@ -5,6 +5,7 @@ const SERVICE_STYLE_MAP = {
     'aws-bedrock': { glyph: 'AWS', bg: '#fff1df', fg: '#b15a00' },
     'google-vertex-ai': { glyph: 'VA', bg: '#e9f4ff', fg: '#1f65b8' },
     'corporate-ai-model': { glyph: 'AI', bg: '#eef1f7', fg: '#425372' },
+    deepseek: { glyph: 'DS', bg: '#eef2ff', fg: '#4a3ec7' },
     'lm-studio': { glyph: 'LM', bg: '#f2ebff', fg: '#6941c6' },
     ollama: { glyph: 'OL', bg: '#f1f4f5', fg: '#44525a' },
   },

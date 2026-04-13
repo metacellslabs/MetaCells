@@ -12,6 +12,7 @@ import { getJobSettingsSync } from '../../api/settings/index.js';
 import { getRuntimeRole, isWebRuntime, isWorkerRuntime } from './runtime-role.js';
 import '../../api/artifacts/index.js';
 import '../../api/ai/index.js';
+import '../../api/actions/index.js';
 import '../../api/assistant/index.js';
 import { startChannelPollingWorker } from '../../api/channels/server/index.js';
 import '../../api/files/index.js';
@@ -46,11 +47,13 @@ debugLog('startupJobsSettings', '[runtime] jobs.settings', {
   workerEnabled: getJobSettingsSync().workerEnabled,
   backend: getJobsBackendKind(),
 });
+const shouldRunLocalJobsWorker =
+  getJobSettingsSync().workerEnabled &&
+  (isWorkerRuntime() || getJobsBackendKind() === 'sqlite');
 registerJobsRuntimeHooks({
-  isWorkerEnabled: () =>
-    isWorkerRuntime() ? getJobSettingsSync().workerEnabled : false,
+  isWorkerEnabled: () => shouldRunLocalJobsWorker,
 });
-if (isWorkerRuntime() && getJobSettingsSync().workerEnabled) {
+if (shouldRunLocalJobsWorker) {
   startJobsWorker();
 }
 if (isWorkerRuntime()) {

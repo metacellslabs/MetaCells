@@ -86,6 +86,10 @@ export function defineChannelHandler(definition) {
       typeof source.resolveFormulaInvocation === 'function'
         ? source.resolveFormulaInvocation
         : null,
+    getConnectUrl:
+      typeof source.getConnectUrl === 'function'
+        ? source.getConnectUrl
+        : null,
     createMiddleware:
       typeof source.createMiddleware === 'function' ? source.createMiddleware : null,
   };

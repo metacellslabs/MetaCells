@@ -1,0 +1,206 @@
+.action-request-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--gradient-panel-soft);
+  box-shadow: var(--shadow-sm);
+  box-sizing: border-box;
+}
+
+.action-request-card__head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.action-request-card__title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.action-request-card__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-ink);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.action-request-card__status {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.action-request-card__meta {
+  font-size: 12px;
+  color: var(--text-softer);
+  overflow-wrap: anywhere;
+}
+
+.action-request-card__origin-link {
+  appearance: none;
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.action-request-card__origin-link:hover {
+  color: var(--info-accent-strong);
+}
+
+.action-request-card__progress-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.action-request-card__progress,
+.action-request-card__progress-note {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.action-request-card__progress {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-bright);
+}
+
+.action-request-card__progress-note {
+  background: var(--surface-soft);
+  border-color: var(--border);
+  color: var(--text-soft);
+}
+
+.action-request-card__status-text {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.action-request-card__body {
+  color: var(--text-ink);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.action-request-card__media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.action-request-card__media-image,
+.action-request-card__media-video {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--overlay-ink);
+  box-sizing: border-box;
+}
+
+.action-request-card__media-image {
+  background: var(--surface-softer);
+}
+
+.action-request-card__media-label,
+.action-request-card__media-link {
+  font-size: 12px;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.action-request-card__media-link {
+  color: var(--text-link);
+  text-decoration: none;
+}
+
+.action-request-card__media-link:hover {
+  text-decoration: underline;
+}
+
+.action-request-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.action-request-button {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.action-request-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.action-request-button--confirm {
+  background: var(--gradient-success);
+  border-color: var(--success-border);
+  color: var(--overlay-fg);
+}
+
+.action-request-button--confirm:hover:not(:disabled) {
+  background: var(--gradient-success-strong);
+  border-color: var(--success);
+}
+
+.action-request-button--cancel {
+  background: var(--control-bg);
+  color: var(--text-ink);
+}
+
+.action-request-button--cancel:hover:not(:disabled) {
+  background: var(--control-bg-hover);
+  border-color: var(--border-strong);
+}
+
+.action-request-button--secondary {
+  background: var(--surface-soft);
+  color: var(--text-ink);
+}
+
+.action-request-button--secondary:hover:not(:disabled) {
+  background: var(--surface-softer);
+  border-color: var(--border-strong);
+}

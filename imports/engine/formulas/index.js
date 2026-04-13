@@ -9,6 +9,7 @@ import _AVERAGE from './AVERAGE.js';
 import _COUNT from './COUNT.js';
 import _COUNTA from './COUNTA.js';
 import _COUNTIF from './COUNTIF.js';
+import _CONFIRM from './CONFIRM.js';
 import _DATEDIF from './DATEDIF.js';
 import _DOCX from './DOCX.js';
 import _FILE from './FILE.js';
@@ -48,6 +49,7 @@ const ALL_MODULES = {
   './COUNT.js': { default: _COUNT },
   './COUNTA.js': { default: _COUNTA },
   './COUNTIF.js': { default: _COUNTIF },
+  './CONFIRM.js': { default: _CONFIRM },
   './DATEDIF.js': { default: _DATEDIF },
   './DOCX.js': { default: _DOCX },
   './FILE.js': { default: _FILE },
