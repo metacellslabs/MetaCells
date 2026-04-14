@@ -164,11 +164,16 @@ export function SettingsPage() {
     password: '',
     token: '',
   });
+  const [shortenerDraft, setShortenerDraft] = useState({
+    apiBaseUrl: '',
+    token: '',
+  });
   const [workbookUiDraft, setWorkbookUiDraft] = useState({
     theme: DEFAULT_WORKBOOK_THEME,
     showDebugConsole: false,
   });
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
+  const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
   const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
   const [savingJobSettings, setSavingJobSettings] = useState(false);
   const [capabilityDefaultsDraft, setCapabilityDefaultsDraft] = useState(
@@ -607,6 +612,14 @@ export function SettingsPage() {
         (settings && settings.hubPublish && settings.hubPublish.token) || '',
       ),
     });
+    setShortenerDraft({
+      apiBaseUrl: String(
+        (settings && settings.shortener && settings.shortener.apiBaseUrl) || '',
+      ),
+      token: String(
+        (settings && settings.shortener && settings.shortener.token) || '',
+      ),
+    });
     setWorkbookUiDraft({
       theme: String(
         (settings && settings.workbookUi && settings.workbookUi.theme) ||
@@ -966,6 +979,37 @@ export function SettingsPage() {
       });
   };
 
+  const handleShortenerDraftChange = (fieldKey, value) => {
+    setShortenerDraft((current) => ({
+      ...current,
+      [fieldKey]: value,
+    }));
+  };
+
+  const handleSaveShortenerSettings = () => {
+    if (savingShortenerSettings) return;
+    setSavingShortenerSettings(true);
+    rpc('settings.updateShortenerSettings', {
+      apiBaseUrl: String(shortenerDraft.apiBaseUrl || '').trim(),
+      token: String(shortenerDraft.token || '').trim(),
+    })
+      .then((nextShortener) => {
+        invalidateSettingsCache();
+        setSavingShortenerSettings(false);
+        setSettings((current) => ({
+          ...(current || {}),
+          shortener: nextShortener,
+          updatedAt: new Date(),
+        }));
+      })
+      .catch((error) => {
+        setSavingShortenerSettings(false);
+        window.alert(
+          error.reason || error.message || 'Failed to save shortener settings',
+        );
+      });
+  };
+
   const handleWorkbookUiDraftChange = (fieldKey, value) => {
     setWorkbookUiDraft((current) => ({
       ...current,
@@ -1235,6 +1279,16 @@ export function SettingsPage() {
   };
   const hubPublishDirty =
     JSON.stringify(savedHubPublish) !== JSON.stringify(hubPublishDraft);
+  const savedShortener = {
+    apiBaseUrl: String(
+      (settings && settings.shortener && settings.shortener.apiBaseUrl) || '',
+    ),
+    token: String(
+      (settings && settings.shortener && settings.shortener.token) || '',
+    ),
+  };
+  const shortenerDirty =
+    JSON.stringify(savedShortener) !== JSON.stringify(shortenerDraft);
   const savedWorkbookUi = {
     theme: String(
       (settings && settings.workbookUi && settings.workbookUi.theme) ||
@@ -1290,6 +1344,11 @@ export function SettingsPage() {
           onSaveHubPublishSettings={handleSaveHubPublishSettings}
           savingHubPublishSettings={savingHubPublishSettings}
           hubPublishDirty={hubPublishDirty}
+          shortenerDraft={shortenerDraft}
+          onShortenerDraftChange={handleShortenerDraftChange}
+          onSaveShortenerSettings={handleSaveShortenerSettings}
+          savingShortenerSettings={savingShortenerSettings}
+          shortenerDirty={shortenerDirty}
           workbookUiDraft={workbookUiDraft}
           workbookThemeOptions={WORKBOOK_THEME_OPTIONS}
           onWorkbookUiDraftChange={handleWorkbookUiDraftChange}

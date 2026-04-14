@@ -41,7 +41,7 @@ export const DEFAULT_SHORTENER_SETTINGS = {
   token: String(process.env.SHORTENER_API_TOKEN || '').trim(),
 };
 export const DEFAULT_WORKBOOK_UI_SETTINGS = {
-  theme: 'light',
+  theme: 'minimal',
   showDebugConsole: false,
 };
 export const DEFAULT_AI_PROVIDER_DEFAULTS = {
@@ -1128,7 +1128,7 @@ function normalizeShortenerSettings(shortener) {
 
 function normalizeWorkbookUiSettings(workbookUi) {
   const source = workbookUi && typeof workbookUi === 'object' ? workbookUi : {};
-  const theme = String(source.theme || DEFAULT_WORKBOOK_UI_SETTINGS.theme || 'light')
+  const theme = String(source.theme || DEFAULT_WORKBOOK_UI_SETTINGS.theme || 'minimal')
     .trim()
     .toLowerCase();
   return {

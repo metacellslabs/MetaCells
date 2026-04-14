@@ -913,7 +913,7 @@ async function convertPngArtifactToJpegAttachment(attachment, settings) {
   };
 }
 
-async function ensureInstagramPublishableAttachment(attachment, settings) {
+export async function ensureInstagramPublishableAttachment(attachment, settings) {
   const normalizedAttachment =
     attachment && typeof attachment === 'object' ? attachment : null;
   if (!normalizedAttachment) return null;

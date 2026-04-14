@@ -1592,6 +1592,41 @@ export async function listPendingActionRequestsForActor(actorId, options = {}) {
   return rows.slice(0, limit).map((row) => normalizeRequestForClient(row));
 }
 
+export async function listHistoricalActionRequestsForActor(actorId, options = {}) {
+  const normalizedActorId = normalizeId(actorId) || 'local-user';
+  const opts = asPlainObject(options);
+  const requestedStatuses = normalizeStringArray(
+    Array.isArray(opts.statuses) && opts.statuses.length
+      ? opts.statuses
+      : [opts.status || 'confirmed'],
+  )
+    .map((value) => normalizeText(value).toLowerCase())
+    .filter((value) => value === 'confirmed' || value === 'cancelled');
+  const statuses = requestedStatuses.length ? requestedStatuses : ['confirmed'];
+  const limit = Math.max(1, Math.min(100, Number(opts.limit) || 20));
+  const offset = Math.max(0, Math.floor(Number(opts.offset) || 0));
+  const query = {
+    status: { $in: statuses },
+    'resolutionPolicy.eligibleActors': normalizedActorId,
+  };
+  if (normalizeId(opts.sheetDocumentId)) {
+    query.sheetDocumentId = normalizeId(opts.sheetDocumentId);
+  }
+  let rows = await ActionRequests.find(query, {
+    sort: { resolvedAt: -1, updatedAt: -1, createdAt: -1 },
+    skip: offset,
+    limit: limit + 1,
+  }).fetchAsync();
+  const hasMore = rows.length > limit;
+  if (hasMore) {
+    rows = rows.slice(0, limit);
+  }
+  return {
+    items: rows.map((row) => normalizeRequestForClient(row)),
+    hasMore,
+  };
+}
+
 export async function resolveActionRequest(
   requestId,
   actorId,
@@ -1801,6 +1836,12 @@ registerMethods({
     check(input, Match.Maybe(Object));
     const source = asPlainObject(input);
     return listPendingActionRequestsForActor(source.actorId, source);
+  },
+
+  async 'actions.listHistory'(input) {
+    check(input, Match.Maybe(Object));
+    const source = asPlainObject(input);
+    return listHistoricalActionRequestsForActor(source.actorId, source);
   },
 
   async 'actions.respond'(input) {

@@ -10,6 +10,7 @@ const checks = [
   ['node', ['scripts/check-no-unsafe-selection-mutations.mjs']],
   ['node', ['scripts/check-no-runtime-db-fallbacks.mjs']],
   ['node', ['scripts/check-formula-source-normalizers.mjs']],
+  ['node', ['scripts/check-channel-formula-source-overrides.mjs']],
   ['node', ['scripts/check-ai-queue-entrypoints.mjs']],
   ['node', ['scripts/check-dependency-version-entrypoints.mjs']],
   ['node', ['scripts/check-display-sync-runtime-patches.mjs']],

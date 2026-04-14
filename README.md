@@ -421,9 +421,21 @@ Representative formulas currently implemented include:
 =CONFIRM("Publish this post?", @B2, INSTAGRAM_POST(@B2, C2))
 ```
 
+For Instagram publishing, workbook image attachments must be publishable as JPEG or video. PNG workbook images are converted to JPEG automatically before the publish request. Confirmed deferred actions are not retried automatically; changing the formula source or its effective inputs creates a fresh approval request.
+
 ## AI Runtime
 
 AI behavior spans both client orchestration and server execution.
+
+Settings expose capability-specific defaults for:
+
+- `Text`
+- `Vision`
+- `Image`
+- `Video`
+- `Speak`
+
+`Vision` is the provider/model used to describe image-based file cells. When an image is attached to a workbook cell, MetaCells can route that attachment through the configured visual model and store a concise text description for downstream formulas and prompts.
 
 ### Client-side AI orchestration
 

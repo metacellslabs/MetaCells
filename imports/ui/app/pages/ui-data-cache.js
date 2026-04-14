@@ -2,7 +2,7 @@ import { rpc } from '../../../../lib/rpc-client.js';
 
 const SETTINGS_TTL_MS = 15000;
 const VIRTUAL_FORMULAS_TTL_MS = 15000;
-export const DEFAULT_WORKBOOK_THEME = 'light';
+export const DEFAULT_WORKBOOK_THEME = 'minimal';
 export const WORKBOOK_THEME_OPTIONS = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },

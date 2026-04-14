@@ -83,7 +83,7 @@ export const instagramChannelFormulaDefinitions = [
     aliases: ['INSTAGRAN_POST'],
     signature: 'INSTAGRAM_POST(@MEDIA, text)',
     summary:
-      'Publishes an Instagram image or video from a workbook file attachment and returns the published post URL.',
+      'Publishes an Instagram image or video from a workbook file attachment and returns the published post URL. PNG workbook images are converted to JPEG before publish.',
     examples: [
       '`=INSTAGRAM_POST(@MEDIA, "Launch day")`',
       '`=INSTAGRAM_POST(@A2, B2)`',

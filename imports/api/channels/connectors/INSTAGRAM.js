@@ -157,6 +157,7 @@ export default defineChannelConnector({
     extraHelp: [
       'Choose a Meta app, set the public backend callback URL, then use Connect Instagram to authorize a professional account.',
       'Send payloads with `imageUrl` or `videoUrl` to publish media. If `commentId` or `parentCommentId` is set, MetaCells posts a reply instead.',
+      'Workbook image attachments for `INSTAGRAM_POST(@media, ...)` must end up as JPEG or video at publish time. PNG workbook images are converted to JPEG automatically before the Instagram publish request.',
       'Polling fetches recent media and comment threads and stores new comments as channel events.',
       'Search can inspect recent remote media by caption/permalink and surfaces lightweight metrics such as like/comment counts when available.',
     ],

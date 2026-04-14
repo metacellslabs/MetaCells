@@ -1698,6 +1698,11 @@ export function SettingsGeneralSection({
   onSaveHubPublishSettings,
   savingHubPublishSettings,
   hubPublishDirty,
+  shortenerDraft,
+  onShortenerDraftChange,
+  onSaveShortenerSettings,
+  savingShortenerSettings,
+  shortenerDirty,
   workbookUiDraft,
   workbookThemeOptions,
   onWorkbookUiDraftChange,
@@ -1867,6 +1872,56 @@ export function SettingsGeneralSection({
             disabled={!!savingHubPublishSettings || !hubPublishDirty}
           >
             {savingHubPublishSettings ? 'Saving...' : 'Save hub settings'}
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-provider-card">
+        <div className="settings-provider-head">
+          <strong>Short Links</strong>
+          <span className="settings-status">used by SHORT() and SHORT_STATS()</span>
+        </div>
+        <div className="settings-field">
+          <label className="settings-label" htmlFor="shortener-api-base-url">
+            Shortener API URL
+          </label>
+          <input
+            id="shortener-api-base-url"
+            className="settings-input"
+            type="text"
+            value={String((shortenerDraft && shortenerDraft.apiBaseUrl) || '')}
+            onChange={(event) =>
+              onShortenerDraftChange('apiBaseUrl', event.target.value)
+            }
+            placeholder="http://127.0.0.1:3501"
+          />
+        </div>
+        <div className="settings-field">
+          <label className="settings-label" htmlFor="shortener-token">
+            Bearer token
+          </label>
+          <input
+            id="shortener-token"
+            className="settings-input"
+            type="password"
+            value={String((shortenerDraft && shortenerDraft.token) || '')}
+            onChange={(event) =>
+              onShortenerDraftChange('token', event.target.value)
+            }
+            placeholder="Required for create/stats requests"
+          />
+        </div>
+        <p className="settings-provider-note">
+          Redirects stay public on the shortener service. MetaCells uses this URL and token for
+          `SHORT()` and `SHORT_STATS()`.
+        </p>
+        <div className="settings-actions">
+          <button
+            type="button"
+            onClick={onSaveShortenerSettings}
+            disabled={!!savingShortenerSettings || !shortenerDirty}
+          >
+            {savingShortenerSettings ? 'Saving...' : 'Save shortener settings'}
           </button>
         </div>
       </div>

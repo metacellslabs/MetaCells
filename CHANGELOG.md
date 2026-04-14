@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-04-14
+
+### Changed
+
+- Settings now include a dedicated `Vision` capability default for image understanding, separate from the general text provider default.
+- Image-based file cells now use the configured `Vision` provider/model when generating attachment descriptions, so file-cell image recognition can be tuned independently from text chat.
+
+### Documentation
+
+- Updated the README AI runtime section to document the new `Vision` capability and how image file-cell descriptions are resolved.
+
 ## 2026-04-13
 
 ### Changed

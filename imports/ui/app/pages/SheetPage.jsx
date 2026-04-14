@@ -38,6 +38,7 @@ const publishPreviewGifWorkerUrl = new URL(
   import.meta.url,
 ).toString();
 const DEFAULT_ACTION_ACTOR_ID = 'local-user';
+const APPROVAL_ARCHIVE_PAGE_SIZE = 20;
 
 function normalizeActionRequests(items) {
   return Array.isArray(items) ? items : [];
@@ -288,9 +289,15 @@ export function SheetPage({
     useState(null);
   const [isPublishingVirtualFormula, setIsPublishingVirtualFormula] = useState(false);
   const [approvalRequests, setApprovalRequests] = useState([]);
+  const [approvalArchiveRequests, setApprovalArchiveRequests] = useState([]);
   const [isApprovalSidebarOpen, setIsApprovalSidebarOpen] = useState(false);
+  const [approvalSidebarMode, setApprovalSidebarMode] = useState('pending');
   const [isLoadingApprovalRequests, setIsLoadingApprovalRequests] = useState(false);
-  const [approvalErrorText, setApprovalErrorText] = useState('');
+  const [isLoadingApprovalArchive, setIsLoadingApprovalArchive] = useState(false);
+  const [isLoadingMoreApprovalArchive, setIsLoadingMoreApprovalArchive] = useState(false);
+  const [approvalArchiveHasMore, setApprovalArchiveHasMore] = useState(false);
+  const [approvalPendingErrorText, setApprovalPendingErrorText] = useState('');
+  const [approvalArchiveErrorText, setApprovalArchiveErrorText] = useState('');
   const [busyApprovalRequestId, setBusyApprovalRequestId] = useState('');
 
   if (!cellContentStoreRef.current) {
@@ -496,7 +503,7 @@ export function SheetPage({
         return Promise.resolve([]);
       }
       setIsLoadingApprovalRequests(true);
-      setApprovalErrorText('');
+      setApprovalPendingErrorText('');
       return rpc('actions.listPending', {
         actorId: DEFAULT_ACTION_ACTOR_ID,
         sheetDocumentId: sheetId,
@@ -510,7 +517,7 @@ export function SheetPage({
         .catch((error) => {
           console.error('Failed to load approval requests', error);
           setApprovalRequests([]);
-          setApprovalErrorText(
+          setApprovalPendingErrorText(
             error.reason || error.message || 'Failed to load approvals',
           );
           setIsLoadingApprovalRequests(false);
@@ -520,9 +527,87 @@ export function SheetPage({
     [sheetId],
   );
 
+  const loadApprovalArchivePage = useMemo(
+    () => ({ offset = 0, append = false } = {}) => {
+      if (!sheetId) {
+        setApprovalArchiveRequests([]);
+        setApprovalArchiveHasMore(false);
+        setIsLoadingApprovalArchive(false);
+        setIsLoadingMoreApprovalArchive(false);
+        return Promise.resolve({ items: [], hasMore: false });
+      }
+      if (append) {
+        setIsLoadingMoreApprovalArchive(true);
+      } else {
+        setIsLoadingApprovalArchive(true);
+      }
+      setApprovalArchiveErrorText('');
+      return rpc('actions.listHistory', {
+        actorId: DEFAULT_ACTION_ACTOR_ID,
+        sheetDocumentId: sheetId,
+        status: 'confirmed',
+        offset,
+        limit: APPROVAL_ARCHIVE_PAGE_SIZE,
+      })
+        .then((result) => {
+          const items = normalizeActionRequests(result && result.items);
+          setApprovalArchiveRequests((current) => {
+            if (!append) return items;
+            const seen = new Set(current.map((item) => String(item && item._id ? item._id : '')));
+            return current.concat(
+              items.filter((item) => {
+                const requestId = String(item && item._id ? item._id : '');
+                if (!requestId || seen.has(requestId)) return false;
+                seen.add(requestId);
+                return true;
+              }),
+            );
+          });
+          setApprovalArchiveHasMore(result && result.hasMore === true);
+          setIsLoadingApprovalArchive(false);
+          setIsLoadingMoreApprovalArchive(false);
+          return {
+            items,
+            hasMore: result && result.hasMore === true,
+          };
+        })
+        .catch((error) => {
+          console.error('Failed to load approval archive', error);
+          if (!append) {
+            setApprovalArchiveRequests([]);
+          }
+          setApprovalArchiveErrorText(
+            error.reason || error.message || 'Failed to load approval archive',
+          );
+          setApprovalArchiveHasMore(false);
+          setIsLoadingApprovalArchive(false);
+          setIsLoadingMoreApprovalArchive(false);
+          return { items: [], hasMore: false };
+        });
+    },
+    [sheetId],
+  );
+
   useEffect(() => {
     loadApprovalRequests();
   }, [loadApprovalRequests]);
+
+  useEffect(() => {
+    setApprovalArchiveRequests([]);
+    setApprovalArchiveHasMore(false);
+    setApprovalArchiveErrorText('');
+  }, [sheetId]);
+
+  useEffect(() => {
+    if (approvalSidebarMode !== 'archive' || !isApprovalSidebarOpen) return;
+    if (approvalArchiveRequests.length) return;
+    loadApprovalArchivePage({ offset: 0, append: false });
+  }, [
+    approvalArchiveRequests.length,
+    approvalSidebarMode,
+    isApprovalSidebarOpen,
+    loadApprovalArchivePage,
+  ]);
 
   useEffect(() => {
     const previousIds = previousApprovalRequestIdsRef.current;
@@ -553,6 +638,7 @@ export function SheetPage({
     const requestId = String(preferredRequest && preferredRequest._id ? preferredRequest._id : '');
     if (!requestId) return;
     pendingApprovalScrollRequestIdRef.current = requestId;
+    setApprovalSidebarMode('pending');
     setIsApprovalSidebarOpen(true);
   }, [approvalRequests, workbookUiState]);
 
@@ -638,6 +724,9 @@ export function SheetPage({
           String(request.sheetDocumentId || '') === String(sheetId || '')
         ) {
           loadApprovalRequests();
+          if (approvalSidebarMode === 'archive') {
+            loadApprovalArchivePage({ offset: 0, append: false });
+          }
         }
         return;
       }
@@ -667,13 +756,13 @@ export function SheetPage({
       }
     });
     return unsubscribe;
-  }, [loadApprovalRequests, navigate, sheetId]);
+  }, [approvalSidebarMode, loadApprovalArchivePage, loadApprovalRequests, navigate, sheetId]);
 
   const handleRespondToApprovalRequest = async (request, decision) => {
     const requestId = String(request && request._id ? request._id : '').trim();
     if (!requestId) return;
     setBusyApprovalRequestId(requestId);
-    setApprovalErrorText('');
+    setApprovalPendingErrorText('');
     try {
       await rpc('actions.respond', {
         requestId,
@@ -684,7 +773,7 @@ export function SheetPage({
       await loadApprovalRequests();
     } catch (error) {
       console.error('Failed to respond to approval request', error);
-      setApprovalErrorText(
+      setApprovalPendingErrorText(
         error.reason || error.message || 'Failed to send approval response',
       );
     } finally {
@@ -752,8 +841,44 @@ export function SheetPage({
     if (matchingRequest && matchingRequest._id) {
       pendingApprovalScrollRequestIdRef.current = String(matchingRequest._id || '');
     }
+    setApprovalSidebarMode('pending');
     setIsApprovalSidebarOpen(true);
   };
+
+  const handleToggleApprovalArchive = () => {
+    const nextMode = approvalSidebarMode === 'archive' ? 'pending' : 'archive';
+    setApprovalSidebarMode(nextMode);
+    setIsApprovalSidebarOpen(true);
+  };
+
+  const handleLoadMoreApprovalArchive = () => {
+    if (isLoadingApprovalArchive || isLoadingMoreApprovalArchive || !approvalArchiveHasMore) {
+      return;
+    }
+    loadApprovalArchivePage({
+      offset: approvalArchiveRequests.length,
+      append: true,
+    });
+  };
+
+  const visibleApprovalRequests =
+    approvalSidebarMode === 'archive' ? approvalArchiveRequests : approvalRequests;
+  const isLoadingVisibleApprovalRequests =
+    approvalSidebarMode === 'archive'
+      ? isLoadingApprovalArchive
+      : isLoadingApprovalRequests;
+  const visibleApprovalErrorText =
+    approvalSidebarMode === 'archive'
+      ? approvalArchiveErrorText
+      : approvalPendingErrorText;
+  const approvalSidebarSubtitle =
+    approvalSidebarMode === 'archive'
+      ? visibleApprovalRequests.length
+        ? `${visibleApprovalRequests.length} confirmed`
+        : 'No confirmed approvals'
+      : approvalRequests.length
+        ? `${approvalRequests.length} pending`
+        : 'No pending approvals';
 
   const availableChannels = useMemo(
     () =>
@@ -1755,37 +1880,44 @@ export function SheetPage({
             <div>
               <h2 className="sheet-approvals-sidebar__title">Approvals</h2>
               <p className="sheet-approvals-sidebar__subtitle">
-                {approvalRequests.length
-                  ? `${approvalRequests.length} pending`
-                  : 'No pending approvals'}
+                {approvalSidebarSubtitle}
               </p>
             </div>
-            <button
-              type="button"
-              className="sheet-approvals-sidebar__close"
-              aria-label="Close approvals"
-              onClick={() => setIsApprovalSidebarOpen(false)}
-            >
-              <LucideIcon size={16}>
-                <path d="M18 6 6 18" />
-                <path d="m6 6 12 12" />
-              </LucideIcon>
-            </button>
+            <div className="sheet-approvals-sidebar__header-actions">
+              <button
+                type="button"
+                className="sheet-approvals-sidebar__archive"
+                onClick={handleToggleApprovalArchive}
+              >
+                {approvalSidebarMode === 'archive' ? 'Pending' : 'Archive'}
+              </button>
+              <button
+                type="button"
+                className="sheet-approvals-sidebar__close"
+                aria-label="Close approvals"
+                onClick={() => setIsApprovalSidebarOpen(false)}
+              >
+                <LucideIcon size={18}>
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </LucideIcon>
+              </button>
+            </div>
           </div>
           <div className="sheet-approvals-sidebar__body">
-            {approvalErrorText ? (
+            {visibleApprovalErrorText ? (
               <div className="sheet-approvals-sidebar__error">
-                {approvalErrorText}
+                {visibleApprovalErrorText}
               </div>
             ) : null}
-            {isLoadingApprovalRequests ? (
+            {isLoadingVisibleApprovalRequests ? (
               <div className="sheet-approvals-sidebar__empty">Loading...</div>
-            ) : approvalRequests.length ? (
+            ) : visibleApprovalRequests.length ? (
               <div
                 className="sheet-approvals-sidebar__list"
                 ref={approvalListRef}
               >
-                {approvalRequests.map((request) => (
+                {visibleApprovalRequests.map((request) => (
                   <div
                     key={String(request && request._id ? request._id : '')}
                     ref={(node) => {
@@ -1803,13 +1935,26 @@ export function SheetPage({
                       busy={busyApprovalRequestId === String(request._id || '')}
                       onRespond={handleRespondToApprovalRequest}
                       onOpenOrigin={handleOpenApprovalOrigin}
+                      showRespondActions={approvalSidebarMode !== 'archive'}
                     />
                   </div>
                 ))}
+                {approvalSidebarMode === 'archive' && approvalArchiveHasMore ? (
+                  <button
+                    type="button"
+                    className="sheet-approvals-sidebar__load-more"
+                    onClick={handleLoadMoreApprovalArchive}
+                    disabled={isLoadingMoreApprovalArchive}
+                  >
+                    {isLoadingMoreApprovalArchive ? 'Loading...' : 'Load more'}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="sheet-approvals-sidebar__empty">
-                No pending approvals.
+                {approvalSidebarMode === 'archive'
+                  ? 'No confirmed approvals.'
+                  : 'No pending approvals.'}
               </div>
             )}
           </div>

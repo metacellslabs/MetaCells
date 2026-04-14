@@ -4580,6 +4580,155 @@ describe('metacells', function () {
       );
     });
 
+    it('instagram channel formulas use virtual source overrides for deferred confirm actions', async function () {
+      const { FormulaEngine } =
+        await import('../imports/engine/formula-engine.js');
+      const { instagramChannelFormulaDefinitions } =
+        await import('../imports/api/channels/extensions/instagram/formulas.js');
+
+      const cells = {
+        F6: '=CONFIRM("Publish this post?", @B20, INSTAGRAM_POST(@B20, "Launch day"))',
+      };
+      const storageService = {
+        getCellValue(sheetId, cellId) {
+          return cells[String(cellId || '').toUpperCase()] || '';
+        },
+        getGeneratedCellSource() {
+          return '';
+        },
+        getCellMeta() {
+          return null;
+        },
+        getCellFormat() {
+          return '';
+        },
+        getCellState() {
+          return 'resolved';
+        },
+        resolveNamedCell() {
+          return null;
+        },
+      };
+      const engine = new FormulaEngine(
+        storageService,
+        {
+          getMode() {
+            return 'auto';
+          },
+        },
+        () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        ['F6', 'B20'],
+      );
+      const mentionDependencies = [];
+      const channelDependencies = [];
+      const runtimeMeta = {};
+      engine.recordExplicitMentionDependenciesFromText = (sheetId, text) => {
+        mentionDependencies.push({ sheetId, text });
+      };
+      engine.recordDependencyChannel = (options, connectorId) => {
+        channelDependencies.push(connectorId);
+      };
+      engine.getRuntimeMeta = () => runtimeMeta;
+
+      const instagramPostFormula = instagramChannelFormulaDefinitions.find(
+        (definition) => String(definition && definition.name || '') === 'INSTAGRAM_POST',
+      );
+      assert.ok(instagramPostFormula);
+
+      const result = instagramPostFormula.execute({
+        args: ['', 'Launch day'],
+        helpers: {
+          firstScalar(value) {
+            return value;
+          },
+        },
+        engine,
+        options: {
+          virtualFormulaOverrides: {
+            'sheet-1:F6': '=INSTAGRAM_POST(@B20, "Launch day")',
+          },
+        },
+        sheetId: 'sheet-1',
+        cellId: 'F6',
+      });
+
+      assert.strictEqual(result, '...');
+      assert.deepStrictEqual(channelDependencies, ['instagram']);
+      assert.deepStrictEqual(mentionDependencies, [
+        { sheetId: 'sheet-1', text: '@B20' },
+      ]);
+      assert.strictEqual(
+        runtimeMeta.channelFormulaInvocation.mediaRef,
+        '@B20',
+      );
+      assert.strictEqual(
+        runtimeMeta.channelFormulaInvocation.caption,
+        'Launch day',
+      );
+    });
+
+    it('instagram publishable attachment converts PNG workbook artifacts to JPEG derivatives', async function () {
+      const { PNG } = await import('pngjs');
+      const {
+        Artifacts,
+        createBinaryArtifact,
+        getArtifactBinary,
+      } = await import('../imports/api/artifacts/index.js');
+      const {
+        ensureInstagramPublishableAttachment,
+      } = await import('../imports/api/channels/server/handlers/instagram.js');
+
+      const image = new PNG({ width: 1, height: 1 });
+      image.data[0] = 255;
+      image.data[1] = 64;
+      image.data[2] = 32;
+      image.data[3] = 255;
+      const pngBuffer = PNG.sync.write(image);
+      const sourceArtifact = await createBinaryArtifact({
+        base64Data: pngBuffer.toString('base64'),
+        mimeType: 'image/png',
+        fileName: 'poster.png',
+      });
+      let derivativeArtifactId = '';
+
+      try {
+        const publishable = await ensureInstagramPublishableAttachment(
+          {
+            name: 'poster.png',
+            type: 'image/png',
+            binaryArtifactId: String(sourceArtifact && sourceArtifact._id || ''),
+            downloadUrl: `/artifacts/${String(sourceArtifact && sourceArtifact._id || '')}`,
+            previewUrl: `/artifacts/${String(sourceArtifact && sourceArtifact._id || '')}`,
+          },
+          {
+            publicBaseUrl: 'https://files.example.test',
+          },
+        );
+
+        derivativeArtifactId = String(publishable && publishable.binaryArtifactId || '');
+        assert.strictEqual(publishable.type, 'image/jpeg');
+        assert.strictEqual(publishable.name, 'poster.jpg');
+        assert.ok(derivativeArtifactId);
+        assert.notStrictEqual(derivativeArtifactId, String(sourceArtifact && sourceArtifact._id || ''));
+        assert.strictEqual(
+          publishable.downloadUrl,
+          `https://files.example.test/artifacts/${derivativeArtifactId}`,
+        );
+
+        const derivative = await getArtifactBinary(derivativeArtifactId);
+        assert.ok(derivative);
+        assert.strictEqual(derivative.mimeType, 'image/jpeg');
+        assert.strictEqual(derivative.fileName, 'poster.jpg');
+        assert.ok(Buffer.isBuffer(derivative.buffer));
+        assert.ok(derivative.buffer.length > 0);
+      } finally {
+        if (derivativeArtifactId) {
+          await Artifacts.removeAsync({ _id: derivativeArtifactId });
+        }
+        await Artifacts.removeAsync({ _id: String(sourceArtifact && sourceArtifact._id || '') });
+      }
+    });
+
     it('rejects Twitter/X attachments before calling the API', async function () {
       const { sendTwitterMessage } =
         await import('../imports/api/channels/server/handlers/twitter.js');

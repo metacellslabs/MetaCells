@@ -507,3 +507,21 @@ Requirements:
 - Phase 4:
   - broker abstraction
   - broker implementation migration if needed
+
+## 19. Finish Vision Support For File Cells
+
+Goal:
+
+- Complete the rollout of image-recognition support for workbook file cells after the initial settings and runtime wiring.
+
+Requirements:
+
+- Add focused tests for:
+  - `image2text` default provider/model selection in settings
+  - image attachment description using the `Vision` capability instead of text defaults
+  - fallback behavior when no visual model is configured
+- Update in-product help and examples so users can discover:
+  - the `Vision` capability in Settings
+  - that image file cells are described through a visual model
+  - how the generated description is reused in downstream AI prompts and formulas
+- Add better runtime visibility for image-description failures and selected provider/model in logs or debug surfaces.

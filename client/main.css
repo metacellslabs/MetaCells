@@ -9471,6 +9471,12 @@ body.route-sheet .tabs-bar {
   border-bottom: 1px solid var(--border);
 }
 
+.sheet-approvals-sidebar__header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .sheet-approvals-sidebar__title {
   margin: 0;
   font-size: 16px;
@@ -9483,17 +9489,81 @@ body.route-sheet .tabs-bar {
   font-size: 13px;
 }
 
+.sheet-approvals-sidebar__archive,
+.sheet-approvals-sidebar__load-more {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-alpha-2);
+  color: var(--control-fg);
+  font: inherit;
+  font-size: var(--type-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sheet-approvals-sidebar__archive:hover,
+.sheet-approvals-sidebar__load-more:hover:not(:disabled) {
+  background: var(--surface-alpha-1);
+  border-color: var(--border-strong);
+  color: var(--control-fg-strong);
+}
+
+.sheet-approvals-sidebar__archive:focus-visible,
+.sheet-approvals-sidebar__load-more:focus-visible {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-alpha-1);
+}
+
+.sheet-approvals-sidebar__load-more {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.sheet-approvals-sidebar__load-more:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
 .sheet-approvals-sidebar__close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-alpha-2);
   color: var(--control-fg);
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sheet-approvals-sidebar__close:hover {
+  background: var(--surface-alpha-1);
+  border-color: var(--border-strong);
+  color: var(--control-fg-strong);
+}
+
+.sheet-approvals-sidebar__close:focus-visible {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-alpha-1);
 }
 
 .sheet-approvals-sidebar__body {

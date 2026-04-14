@@ -125,9 +125,10 @@ function buildRequestStatusLabel(request) {
 export function ActionRequestCard({
   request,
   busy,
-  onRespond,
+  onRespond = null,
   onOpenOrigin = null,
   className = '',
+  showRespondActions = true,
 }) {
   const payload =
     request && request.payload && typeof request.payload === 'object'
@@ -135,12 +136,18 @@ export function ActionRequestCard({
       : {};
   const title = buildRequestTitle(request);
   const mediaPreview = buildRequestMediaPreview(request);
-  const createdAt = formatRequestTime(request && request.createdAt);
+  const status = String(request && request.status ? request.status : '').trim().toLowerCase();
+  const createdAt = formatRequestTime(
+    status === 'confirmed' || status === 'cancelled'
+      ? request && (request.resolvedAt || request.updatedAt || request.createdAt)
+      : request && request.createdAt,
+  );
   const progress = buildRequestProgress(request);
   const statusLabel = buildRequestStatusLabel(request);
   const payloadTitle = String(payload.title || '').trim();
   const bodyText = String(payload.text || '').trim();
   const showBodyText = Boolean(bodyText) && bodyText !== title && Boolean(payloadTitle);
+  const showActionRow = Boolean(onOpenOrigin) || (showRespondActions && typeof onRespond === 'function');
 
   return (
     <article className={`action-request-card${className ? ` ${className}` : ''}`}>
@@ -220,33 +227,39 @@ export function ActionRequestCard({
           ) : null}
         </div>
       ) : null}
-      <div className="action-request-card__actions">
-        {typeof onOpenOrigin === 'function' ? (
-          <button
-            type="button"
-            className="action-request-button action-request-button--secondary"
-            onClick={() => onOpenOrigin(request)}
-          >
-            Open cell
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="action-request-button action-request-button--confirm"
-          disabled={busy}
-          onClick={() => onRespond(request, 'confirm')}
-        >
-          Confirm
-        </button>
-        <button
-          type="button"
-          className="action-request-button action-request-button--cancel"
-          disabled={busy}
-          onClick={() => onRespond(request, 'cancel')}
-        >
-          Cancel
-        </button>
-      </div>
+      {showActionRow ? (
+        <div className="action-request-card__actions">
+          {typeof onOpenOrigin === 'function' ? (
+            <button
+              type="button"
+              className="action-request-button action-request-button--secondary"
+              onClick={() => onOpenOrigin(request)}
+            >
+              Open cell
+            </button>
+          ) : null}
+          {showRespondActions && typeof onRespond === 'function' ? (
+            <>
+              <button
+                type="button"
+                className="action-request-button action-request-button--confirm"
+                disabled={busy}
+                onClick={() => onRespond(request, 'confirm')}
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                className="action-request-button action-request-button--cancel"
+                disabled={busy}
+                onClick={() => onRespond(request, 'cancel')}
+              >
+                Cancel
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   );
 }

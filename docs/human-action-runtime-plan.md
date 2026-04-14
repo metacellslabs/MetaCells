@@ -84,6 +84,11 @@ Arguments:
 2. `media`: attached file, media reference, or artifact reference
 3. `channel_action` optional raw channel formula invocation to execute only after `Confirm`
 
+Notes:
+
+- Deferred channel actions are executed once per confirmed request and are not retried automatically from the same confirmed record.
+- `INSTAGRAM_POST(@media, ...)` requires a publishable photo/video attachment. Workbook PNG images should be converted to JPEG before the Instagram publish request or normalized by the channel runtime.
+
 Current deferred-action examples:
 
 ```text
@@ -424,11 +429,12 @@ When evaluating `CONFIRM(message, media)` or `CONFIRM(message, media, channel_ac
 1. Normalize inputs.
 2. Preserve attachment/media references in the request payload when `media` comes from a cell mention such as `@C10`, so approval inboxes can render image/video/file previews instead of only extracted text.
 3. If `channel_action` is provided, preserve its raw formula source without evaluating it during the initial `CONFIRM()` pass.
-4. Resolve actor scope for the current session.
-5. Compute `requestKey`.
-6. Compute `inputFingerprint`.
-7. Find current request by `requestKey`.
-8. If a matching request exists with the same fingerprint:
+4. Channel runtimes may normalize deferred media inputs before execution. For example, `INSTAGRAM_POST(@media, ...)` can convert a workbook PNG artifact into a derived JPEG artifact before calling the Instagram publish API.
+5. Resolve actor scope for the current session.
+6. Compute `requestKey`.
+7. Compute `inputFingerprint`.
+8. Find current request by `requestKey`.
+9. If a matching request exists with the same fingerprint:
    - `confirmed` and no deferred action -> return `true`
    - `confirmed` with deferred action -> execute the deferred channel formula once and return its final result
    - `cancelled` -> return `false`
