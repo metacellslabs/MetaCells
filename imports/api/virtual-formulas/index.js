@@ -18,14 +18,22 @@ export const VirtualFormulaDefinitions = defineModel(
 export const VirtualFormulaInstallations = defineModel(
   'virtual_formula_installations',
 );
-export const VirtualFormulaRuns = defineModel('virtual_formula_runs');
-export const VirtualFormulaWatchers = defineModel('virtual_formula_watchers');
+export const VirtualFormulaRuns = defineModel('virtual_formula_runs', {
+  store: 'runtime',
+});
+export const VirtualFormulaWatchers = defineModel('virtual_formula_watchers', {
+  store: 'runtime',
+});
 export const VirtualFormulaRunCommits = defineModel(
   'virtual_formula_run_commits',
+  { store: 'runtime' },
 );
-export const VirtualFormulaRunSteps = defineModel('virtual_formula_run_steps');
+export const VirtualFormulaRunSteps = defineModel('virtual_formula_run_steps', {
+  store: 'runtime',
+});
 export const VirtualFormulaRunCheckpoints = defineModel(
   'virtual_formula_run_checkpoints',
+  { store: 'runtime' },
 );
 
 let refreshRuntimeInvocationHook = null;
@@ -1631,6 +1639,28 @@ async function findWaitingExternalStep(run) {
   );
 }
 
+async function readRunInteractionState(run) {
+  if (!run || !run._id) return null;
+  const waitStep = await VirtualFormulaRunSteps.findOneAsync(
+    { runId: run._id, stepId: 'await-external' },
+    { sort: { updatedAt: -1, createdAt: -1 } },
+  );
+  if (!waitStep) return null;
+  const output = asPlainObject(waitStep.output);
+  const pendingInvocation = asPlainObject(output.pendingInvocation);
+  const interactionResolution = asPlainObject(output.interactionResolution);
+  if (pendingInvocation.interaction && typeof pendingInvocation.interaction === 'object') {
+    return pendingInvocation.interaction;
+  }
+  if (
+    interactionResolution.interaction &&
+    typeof interactionResolution.interaction === 'object'
+  ) {
+    return interactionResolution.interaction;
+  }
+  return null;
+}
+
 async function resumeRunFromExternalSuccess(run, input = {}) {
   const source = asPlainObject(input);
   let latestRun = await advanceRunByProcessingReadySteps(run);
@@ -1648,7 +1678,7 @@ async function resumeRunFromExternalSuccess(run, input = {}) {
     if (!['eval-output-source', 'await-external', 'materialize-output', 'finalize'].includes(stepId)) {
       continue;
     }
-    if (stepId === 'await-external') {
+    if (stepId === 'await-external' && source.reopenWaitStep !== true) {
       continue;
     }
     await VirtualFormulaRunSteps.updateAsync(step._id, {
@@ -1688,6 +1718,22 @@ async function failRunFromExternalError(run, input = {}) {
     output: asPlainObject(source.output),
   });
   return failed.run;
+}
+
+export async function resumeVirtualFormulaRunById(runId, payload = {}) {
+  const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+  if (!run) {
+    throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+  }
+  return resumeRunFromExternalSuccess(run, payload);
+}
+
+export async function failVirtualFormulaRunById(runId, payload = {}) {
+  const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+  if (!run) {
+    throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+  }
+  return failRunFromExternalError(run, payload);
 }
 
 async function findRunByExternalMeta(queueMeta) {
@@ -2742,6 +2788,7 @@ async function processRunStepRecordInternal(run, step) {
       }
       const definitionRecord = await getDefinitionRecordForRun(run);
       const installationRecord = await getInstallationRecordForRun(run);
+      const interactionState = await readRunInteractionState(run);
       const evaluation = await evaluateRuntimeCellHook({
         runId: String(run._id || '').trim(),
         sheetDocumentId: String(run.sheetDocumentId || '').trim(),
@@ -2752,6 +2799,10 @@ async function processRunStepRecordInternal(run, step) {
         definition: definitionRecord ? asPlainObject(definitionRecord.definition) : {},
         metadata: definitionRecord ? asPlainObject(definitionRecord.metadata) : {},
         installation: installationRecord ? asPlainObject(installationRecord) : {},
+        interactionState:
+          interactionState && typeof interactionState === 'object'
+            ? compactLargeValue(interactionState)
+            : null,
         step: {
           stepId: String(step.stepId || '').trim(),
           kind: String(step.kind || '').trim(),
@@ -3296,21 +3347,13 @@ registerMethods({
   async 'virtualFormulas.resumeRunExternalSuccess'(runId, payload) {
     check(runId, String);
     check(payload, Match.Maybe(Object));
-    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
-    if (!run) {
-      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
-    }
-    return resumeRunFromExternalSuccess(run, payload);
+    return resumeVirtualFormulaRunById(runId, payload);
   },
 
   async 'virtualFormulas.failRunExternal'(runId, payload) {
     check(runId, String);
     check(payload, Match.Maybe(Object));
-    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
-    if (!run) {
-      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
-    }
-    return failRunFromExternalError(run, payload);
+    return failVirtualFormulaRunById(runId, payload);
   },
 
   async 'virtualFormulas.listRunSteps'(runId) {

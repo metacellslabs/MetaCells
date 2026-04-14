@@ -158,6 +158,9 @@ export function SettingsPage() {
   const [jobSettingsDraft, setJobSettingsDraft] = useState(() =>
     buildJobSettingsDraft(DEFAULT_JOB_SETTINGS, DEFAULT_JOB_SETTINGS),
   );
+  const [generalDraft, setGeneralDraft] = useState({
+    publicBaseUrl: '',
+  });
   const [hubPublishDraft, setHubPublishDraft] = useState({
     apiBaseUrl: 'https://hub.metacells.dev',
     username: '',
@@ -175,6 +178,7 @@ export function SettingsPage() {
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
   const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
   const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
+  const [savingGeneralSettings, setSavingGeneralSettings] = useState(false);
   const [savingJobSettings, setSavingJobSettings] = useState(false);
   const [capabilityDefaultsDraft, setCapabilityDefaultsDraft] = useState(
     DEFAULT_CAPABILITY_DEFAULTS,
@@ -593,6 +597,11 @@ export function SettingsPage() {
     setJobSettingsDraft(
       buildJobSettingsDraft(settings && settings.jobSettings, DEFAULT_JOB_SETTINGS),
     );
+    setGeneralDraft({
+      publicBaseUrl: String(
+        (settings && settings.general && settings.general.publicBaseUrl) || '',
+      ),
+    });
     setHubPublishDraft({
       apiBaseUrl: String(
         (settings && settings.hubPublish && settings.hubPublish.apiBaseUrl) ||
@@ -953,6 +962,36 @@ export function SettingsPage() {
     }));
   };
 
+  const handleGeneralDraftChange = (fieldKey, value) => {
+    setGeneralDraft((current) => ({
+      ...current,
+      [fieldKey]: value,
+    }));
+  };
+
+  const handleSaveGeneralSettings = () => {
+    if (savingGeneralSettings) return;
+    setSavingGeneralSettings(true);
+    rpc('settings.updateGeneralSettings', {
+      publicBaseUrl: String(generalDraft.publicBaseUrl || '').trim(),
+    })
+      .then((nextGeneral) => {
+        invalidateSettingsCache();
+        setSavingGeneralSettings(false);
+        setSettings((current) => ({
+          ...(current || {}),
+          general: nextGeneral,
+          updatedAt: new Date(),
+        }));
+      })
+      .catch((error) => {
+        setSavingGeneralSettings(false);
+        window.alert(
+          error.reason || error.message || 'Failed to save public base URL',
+        );
+      });
+  };
+
   const handleSaveHubPublishSettings = () => {
     if (savingHubPublishSettings) return;
     setSavingHubPublishSettings(true);
@@ -1258,6 +1297,13 @@ export function SettingsPage() {
   const configuredSecretsCount = Object.values(providerDrafts).filter((provider) =>
     String((provider && provider.apiKey) || '').trim(),
   ).length;
+  const savedGeneral = {
+    publicBaseUrl: String(
+      (settings && settings.general && settings.general.publicBaseUrl) || '',
+    ),
+  };
+  const generalDirty =
+    JSON.stringify(savedGeneral) !== JSON.stringify(generalDraft);
   const savedHubPublish = {
     apiBaseUrl: String(
       (settings && settings.hubPublish && settings.hubPublish.apiBaseUrl) ||
@@ -1339,6 +1385,11 @@ export function SettingsPage() {
           registeredProviders={registeredProviders}
           configuredChannelsCount={configuredChannelsCount}
           configuredSecretsCount={configuredSecretsCount}
+          generalDraft={generalDraft}
+          onGeneralDraftChange={handleGeneralDraftChange}
+          onSaveGeneralSettings={handleSaveGeneralSettings}
+          savingGeneralSettings={savingGeneralSettings}
+          generalDirty={generalDirty}
           hubPublishDraft={hubPublishDraft}
           onHubPublishDraftChange={handleHubPublishDraftChange}
           onSaveHubPublishSettings={handleSaveHubPublishSettings}

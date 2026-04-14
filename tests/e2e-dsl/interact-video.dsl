@@ -9,7 +9,7 @@ expect_request_eventually E8 payload.interaction.slots.0.effectiveValue contains
 
 interact_message E8 "Prompt: slow cinematic tracking shot through a neon city in rain"
 expect_request_eventually E8 payload.interaction.slots.0.effectiveValue contains "slow cinematic tracking shot through a neon city in rain" within 15000
-expect_request_eventually E8 payload.interaction.chat.0.text contains "Prompt: slow cinematic tracking shot through a neon city in rain" within 15000
+expect_request_eventually E8 payload.interaction.chat.1.text contains "Prompt: slow cinematic tracking shot through a neon city in rain" within 15000
 
 interact_confirm E8
 expect_eventually E8 cellState equals "resolved" within 45000

@@ -9,6 +9,11 @@ import { applyWorkbookThemeFromSettings } from './ui-data-cache.js';
 import { Link, useNavigate, useParams } from '../router.jsx';
 import { LucideIcon } from '../components/icons/LucideIcon.jsx';
 import { ActionRequestCard } from '../components/actions/ActionRequestCard.jsx';
+import {
+  InteractRequestThread,
+  buildInteractRequestCardSummary,
+  buildInteractRequestOriginLabel,
+} from '../components/actions/InteractRequestThread.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
   import('../components/workbook/SheetFormulaBarMainRow.jsx').then((module) => ({
@@ -299,6 +304,9 @@ export function SheetPage({
   const [approvalPendingErrorText, setApprovalPendingErrorText] = useState('');
   const [approvalArchiveErrorText, setApprovalArchiveErrorText] = useState('');
   const [busyApprovalRequestId, setBusyApprovalRequestId] = useState('');
+  const [activeInteractionRequestId, setActiveInteractionRequestId] = useState('');
+  const [interactionDraft, setInteractionDraft] = useState('');
+  const [interactionErrorText, setInteractionErrorText] = useState('');
 
   if (!cellContentStoreRef.current) {
     cellContentStoreRef.current = createCellContentStore();
@@ -610,6 +618,14 @@ export function SheetPage({
   ]);
 
   useEffect(() => {
+    if (!isApprovalSidebarOpen || approvalSidebarMode === 'archive') {
+      setActiveInteractionRequestId('');
+      setInteractionDraft('');
+      setInteractionErrorText('');
+    }
+  }, [approvalSidebarMode, isApprovalSidebarOpen]);
+
+  useEffect(() => {
     const previousIds = previousApprovalRequestIdsRef.current;
     const nextIds = approvalRequests.map((item) => String(item && item._id ? item._id : ''));
     previousApprovalRequestIdsRef.current = nextIds;
@@ -640,7 +656,25 @@ export function SheetPage({
     pendingApprovalScrollRequestIdRef.current = requestId;
     setApprovalSidebarMode('pending');
     setIsApprovalSidebarOpen(true);
+    if (
+      preferredRequest &&
+      preferredRequest.payload &&
+      preferredRequest.payload.interaction
+    ) {
+      setActiveInteractionRequestId(requestId);
+    }
   }, [approvalRequests, workbookUiState]);
+
+  useEffect(() => {
+    if (!activeInteractionRequestId) return;
+    const exists = approvalRequests.some(
+      (item) => String(item && item._id ? item._id : '') === activeInteractionRequestId,
+    );
+    if (!exists) {
+      setActiveInteractionRequestId('');
+      setInteractionDraft('');
+    }
+  }, [activeInteractionRequestId, approvalRequests]);
 
   useEffect(() => {
     if (!isApprovalSidebarOpen) return;
@@ -781,6 +815,32 @@ export function SheetPage({
     }
   };
 
+  const handleSendInteractionMessage = async (request) => {
+    const requestId = String(request && request._id ? request._id : '').trim();
+    const message = String(interactionDraft || '').trim();
+    if (!requestId || !message) return;
+    setBusyApprovalRequestId(requestId);
+    setInteractionErrorText('');
+    try {
+      await rpc('actions.respond', {
+        requestId,
+        actorId: DEFAULT_ACTION_ACTOR_ID,
+        decision: 'message',
+        message,
+        channel: 'desktop',
+      });
+      setInteractionDraft('');
+      await loadApprovalRequests();
+    } catch (error) {
+      console.error('Failed to send interact message', error);
+      setInteractionErrorText(
+        error.reason || error.message || 'Failed to send message',
+      );
+    } finally {
+      setBusyApprovalRequestId('');
+    }
+  };
+
   const handleOpenApprovalOrigin = (request) => {
     const targetSheetId = String(request && request.sheetId ? request.sheetId : '').trim();
     const targetCellId = String(request && request.cellId ? request.cellId : '')
@@ -840,6 +900,9 @@ export function SheetPage({
     );
     if (matchingRequest && matchingRequest._id) {
       pendingApprovalScrollRequestIdRef.current = String(matchingRequest._id || '');
+      if (matchingRequest.payload && matchingRequest.payload.interaction) {
+        setActiveInteractionRequestId(String(matchingRequest._id || ''));
+      }
     }
     setApprovalSidebarMode('pending');
     setIsApprovalSidebarOpen(true);
@@ -849,6 +912,9 @@ export function SheetPage({
     const nextMode = approvalSidebarMode === 'archive' ? 'pending' : 'archive';
     setApprovalSidebarMode(nextMode);
     setIsApprovalSidebarOpen(true);
+    setActiveInteractionRequestId('');
+    setInteractionDraft('');
+    setInteractionErrorText('');
   };
 
   const handleLoadMoreApprovalArchive = () => {
@@ -863,6 +929,13 @@ export function SheetPage({
 
   const visibleApprovalRequests =
     approvalSidebarMode === 'archive' ? approvalArchiveRequests : approvalRequests;
+  const activeInteractionRequest =
+    approvalSidebarMode === 'pending' && activeInteractionRequestId
+      ? approvalRequests.find(
+          (item) =>
+            String(item && item._id ? item._id : '') === activeInteractionRequestId,
+        ) || null
+      : null;
   const isLoadingVisibleApprovalRequests =
     approvalSidebarMode === 'archive'
       ? isLoadingApprovalArchive
@@ -872,7 +945,9 @@ export function SheetPage({
       ? approvalArchiveErrorText
       : approvalPendingErrorText;
   const approvalSidebarSubtitle =
-    approvalSidebarMode === 'archive'
+    activeInteractionRequest
+      ? buildInteractRequestOriginLabel(activeInteractionRequest)
+      : approvalSidebarMode === 'archive'
       ? visibleApprovalRequests.length
         ? `${visibleApprovalRequests.length} confirmed`
         : 'No confirmed approvals'
@@ -1878,19 +1953,35 @@ export function SheetPage({
         >
           <div className="sheet-approvals-sidebar__header">
             <div>
-              <h2 className="sheet-approvals-sidebar__title">Approvals</h2>
+              <h2 className="sheet-approvals-sidebar__title">
+                {activeInteractionRequest ? 'Review' : 'Approvals'}
+              </h2>
               <p className="sheet-approvals-sidebar__subtitle">
                 {approvalSidebarSubtitle}
               </p>
             </div>
             <div className="sheet-approvals-sidebar__header-actions">
-              <button
-                type="button"
-                className="sheet-approvals-sidebar__archive"
-                onClick={handleToggleApprovalArchive}
-              >
-                {approvalSidebarMode === 'archive' ? 'Pending' : 'Archive'}
-              </button>
+              {activeInteractionRequest ? (
+                <button
+                  type="button"
+                  className="sheet-approvals-sidebar__archive"
+                  onClick={() => {
+                    setActiveInteractionRequestId('');
+                    setInteractionDraft('');
+                    setInteractionErrorText('');
+                  }}
+                >
+                  Back
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sheet-approvals-sidebar__archive"
+                  onClick={handleToggleApprovalArchive}
+                >
+                  {approvalSidebarMode === 'archive' ? 'Pending' : 'Archive'}
+                </button>
+              )}
               <button
                 type="button"
                 className="sheet-approvals-sidebar__close"
@@ -1904,7 +1995,11 @@ export function SheetPage({
               </button>
             </div>
           </div>
-          <div className="sheet-approvals-sidebar__body">
+          <div
+            className={`sheet-approvals-sidebar__body${
+              activeInteractionRequest ? ' sheet-approvals-sidebar__body--interact' : ''
+            }`}
+          >
             {visibleApprovalErrorText ? (
               <div className="sheet-approvals-sidebar__error">
                 {visibleApprovalErrorText}
@@ -1912,6 +2007,19 @@ export function SheetPage({
             ) : null}
             {isLoadingVisibleApprovalRequests ? (
               <div className="sheet-approvals-sidebar__empty">Loading...</div>
+            ) : activeInteractionRequest ? (
+              <InteractRequestThread
+                request={activeInteractionRequest}
+                draft={interactionDraft}
+                onDraftChange={setInteractionDraft}
+                onSend={() => handleSendInteractionMessage(activeInteractionRequest)}
+                onResolve={(decision) =>
+                  handleRespondToApprovalRequest(activeInteractionRequest, decision)
+                }
+                onOpenOrigin={handleOpenApprovalOrigin}
+                busy={busyApprovalRequestId === String(activeInteractionRequest._id || '')}
+                errorText={interactionErrorText}
+              />
             ) : visibleApprovalRequests.length ? (
               <div
                 className="sheet-approvals-sidebar__list"
@@ -1930,13 +2038,59 @@ export function SheetPage({
                       delete approvalCardRefs.current[requestId];
                     }}
                   >
-                    <ActionRequestCard
-                      request={request}
-                      busy={busyApprovalRequestId === String(request._id || '')}
-                      onRespond={handleRespondToApprovalRequest}
-                      onOpenOrigin={handleOpenApprovalOrigin}
-                      showRespondActions={approvalSidebarMode !== 'archive'}
-                    />
+                    {approvalSidebarMode !== 'archive' &&
+                    request &&
+                    request.payload &&
+                    request.payload.interaction ? (
+                      (() => {
+                        const summary = buildInteractRequestCardSummary(request);
+                        return (
+                          <button
+                            type="button"
+                            className="interact-panel__request-item"
+                            onClick={() =>
+                              setActiveInteractionRequestId(
+                                String(request && request._id ? request._id : ''),
+                              )
+                            }
+                          >
+                            <div className="interact-panel__request-main">
+                              <div className="interact-panel__request-top">
+                                <div className="interact-panel__request-title">
+                                  {buildInteractRequestOriginLabel(request)}
+                                </div>
+                                {summary.kindLabel ? (
+                                  <span className="interact-panel__request-kind">
+                                    {summary.kindLabel}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="interact-panel__request-headline">
+                                {summary.headline || 'Waiting for review'}
+                              </div>
+                              {summary.detail ? (
+                                <div className="interact-panel__request-detail">
+                                  {summary.detail}
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="interact-panel__request-meta">
+                              <span className="interact-panel__status">
+                                {String(request && request.statusText ? request.statusText : 'Waiting for review')}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })()
+                    ) : (
+                      <ActionRequestCard
+                        request={request}
+                        busy={busyApprovalRequestId === String(request._id || '')}
+                        onRespond={handleRespondToApprovalRequest}
+                        onOpenOrigin={handleOpenApprovalOrigin}
+                        showRespondActions={approvalSidebarMode !== 'archive'}
+                      />
+                    )}
                   </div>
                 ))}
                 {approvalSidebarMode === 'archive' && approvalArchiveHasMore ? (

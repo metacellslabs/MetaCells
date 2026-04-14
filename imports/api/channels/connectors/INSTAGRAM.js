@@ -76,10 +76,6 @@ export default defineChannelConnector({
         label: 'Meta app secret',
         helpText: 'Used server-side during the Connect Instagram flow.',
       },
-      publicBaseUrl: {
-        helpText:
-          'Meta redirects to {publicBaseUrl}/channels/instagram/oauth/callback. This must be your public backend URL.',
-      },
       connectedUsername: {
         readOnly: true,
       },
@@ -98,13 +94,6 @@ export default defineChannelConnector({
         key: 'instagramAppSecret',
         type: 'password',
         placeholder: 'Meta app client secret',
-        defaultValue: '',
-      },
-      {
-        key: 'publicBaseUrl',
-        label: 'Public backend base URL',
-        type: 'text',
-        placeholder: 'https://api.your-app.example.com',
         defaultValue: '',
       },
       {

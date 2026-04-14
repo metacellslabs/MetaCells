@@ -8,6 +8,53 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function splitArgs(source, splitFormulaArgumentList) {
+  const text = String(source == null ? '' : source);
+  if (typeof splitFormulaArgumentList === 'function') {
+    return splitFormulaArgumentList(text);
+  }
+  const parts = [];
+  let current = '';
+  let depth = 0;
+  let quote = '';
+
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text.charAt(index);
+    const prev = index > 0 ? text.charAt(index - 1) : '';
+    if (quote) {
+      current += ch;
+      if (ch === quote && prev !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  if (current.trim() || text.endsWith(',')) {
+    parts.push(current.trim());
+  }
+  return parts;
+}
+
 function readCurrentCellRaw(engine, sheetId, cellId, options) {
   if (!engine) return '';
   if (typeof engine.getCellSourceValue === 'function') {
@@ -22,13 +69,20 @@ function readCurrentCellRaw(engine, sheetId, cellId, options) {
   return '';
 }
 
-export function parseInteractFormulaSource(rawValue) {
+export function parseInteractFormulaSource(rawValue, engine = null) {
   const raw = String(rawValue == null ? '' : rawValue).trim();
   const match = /^=\s*INTERACT\s*\(([\s\S]*)\)\s*$/i.exec(raw);
   if (!match) return null;
+  const interactArgs = splitArgs(
+    String(match[1] || ''),
+    engine && typeof engine.splitFormulaArgumentList === 'function'
+      ? engine.splitFormulaArgumentList.bind(engine)
+      : null,
+  );
   return {
     raw,
-    wrappedFormulaSource: String(match[1] || '').trim(),
+    wrappedFormulaSource: String(interactArgs[0] || '').trim(),
+    systemPromptSource: String(interactArgs[1] || '').trim(),
   };
 }
 
@@ -71,8 +125,10 @@ function evaluateExpression(engine, sheetId, cellId, expression, options) {
     existingOverrides[sheetKey] && typeof existingOverrides[sheetKey] === 'object'
       ? existingOverrides[sheetKey]
       : {};
+  const isolatedRuntimeMeta = {};
   const evaluationOptions = {
     ...(options && typeof options === 'object' ? options : {}),
+    runtimeMeta: isolatedRuntimeMeta,
     virtualFormulaOverrides: {
       ...existingOverrides,
       [sheetKey]: {
@@ -154,6 +210,86 @@ function buildSlotLabel(rawArg, index) {
   return `Arg ${index + 1}`;
 }
 
+function parseMentionToken(rawArg) {
+  const raw = String(rawArg || '').trim();
+  if (!raw) return '';
+  if (raw.indexOf('_@') === 0) return raw.slice(2).trim();
+  if (raw.indexOf('@') === 0) return raw.slice(1).trim();
+  return '';
+}
+
+function resolveAttachmentMention(engine, sheetId, token, options) {
+  if (
+    !engine ||
+    typeof engine.getAttachmentForCell !== 'function' ||
+    !sheetId ||
+    !token
+  ) {
+    return null;
+  }
+
+  const sheetCellMatch =
+    /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/i.exec(token);
+  if (sheetCellMatch) {
+    const sheetName = sheetCellMatch[1] || sheetCellMatch[2] || '';
+    const refSheetId =
+      typeof engine.findSheetIdByName === 'function'
+        ? engine.findSheetIdByName(sheetName)
+        : '';
+    if (!refSheetId) return null;
+    return engine.getAttachmentForCell(refSheetId, sheetCellMatch[3], options);
+  }
+
+  const localCellMatch = /^([A-Za-z]+[0-9]+)$/i.exec(token);
+  if (localCellMatch) {
+    return engine.getAttachmentForCell(sheetId, localCellMatch[1], options);
+  }
+
+  const named =
+    engine.storageService &&
+    typeof engine.storageService.resolveNamedCell === 'function'
+      ? engine.storageService.resolveNamedCell(token)
+      : null;
+  if (named && named.sheetId && named.cellId) {
+    return engine.getAttachmentForCell(named.sheetId, named.cellId, options);
+  }
+  return null;
+}
+
+function buildPreviewFromAttachment(attachment, fallbackDisplayValue = '') {
+  if (!attachment || typeof attachment !== 'object') return null;
+  const type = String(attachment.type || '').toLowerCase();
+  const previewKind =
+    type.indexOf('video/') === 0
+      ? 'video'
+      : type.indexOf('image/') === 0
+        ? 'image'
+        : 'attachment';
+  return {
+    kind: previewKind,
+    value: String(
+      attachment.url ||
+        attachment.downloadUrl ||
+        attachment.previewUrl ||
+        attachment.content ||
+        '',
+    ),
+    rawValue: String(
+      attachment.url ||
+        attachment.downloadUrl ||
+        attachment.previewUrl ||
+        attachment.content ||
+        '',
+    ),
+    displayValue:
+      normalizeText(attachment.name) ||
+      normalizeText(fallbackDisplayValue) ||
+      'Attachment preview',
+    attachment: normalizePreviewAttachment(attachment),
+    pending: false,
+  };
+}
+
 function normalizePreviewAttachment(attachment) {
   const source = asPlainObject(attachment);
   if (!Object.keys(source).length) return null;
@@ -211,6 +347,7 @@ export function buildInteractPreviewFromValue(engine, value) {
 export function buildInteractSpec(engine, sheetId, cellId, options) {
   const parsed = parseInteractFormulaSource(
     readCurrentCellRaw(engine, sheetId, cellId, options),
+    engine,
   );
   if (!parsed || !parsed.wrappedFormulaSource) return null;
   const interactionState = readInteractionState(options, sheetId, cellId);
@@ -218,8 +355,24 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
   const revisions = normalizeRevisions(interactionState.revisions);
   const chat = normalizeChatMessages(interactionState.chat);
   const slotOverrides = asPlainObject(interactionState.slotOverrides);
+  let resolvedSystemPrompt = '';
+  if (parsed.systemPromptSource) {
+    try {
+      const evaluated = evaluateExpression(
+        engine,
+        sheetId,
+        cellId,
+        parsed.systemPromptSource,
+        options,
+      );
+      resolvedSystemPrompt = String(evaluated == null ? '' : evaluated).trim();
+    } catch (_error) {
+      resolvedSystemPrompt = parsed.systemPromptSource;
+    }
+  }
   const slots = [];
   let effectiveFormulaSource = parsed.wrappedFormulaSource;
+  let primaryAttachmentPreview = null;
 
   if (topLevel && Array.isArray(topLevel.args) && topLevel.args.length) {
     const nextArgs = topLevel.args.slice();
@@ -247,6 +400,10 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
           ...revisions.map((item) => `- ${item.text}`),
         ].join('\n');
       }
+      const mentionToken = parseMentionToken(rawArg);
+      const mentionAttachment = mentionToken
+        ? resolveAttachmentMention(engine, sheetId, mentionToken, options)
+        : null;
       slots.push({
         id: slotId,
         kind: index === promptSlotIndex ? 'prompt_text' : 'parameter',
@@ -254,8 +411,15 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
         rawValue: rawArg,
         baseValue: resolvedValue,
         effectiveValue,
+        attachment: normalizePreviewAttachment(mentionAttachment),
         editable: true,
       });
+      if (index === 0 && mentionAttachment && !primaryAttachmentPreview) {
+        primaryAttachmentPreview = buildPreviewFromAttachment(
+          mentionAttachment,
+          effectiveValue,
+        );
+      }
       if (Object.prototype.hasOwnProperty.call(slotOverrides, slotId)) {
         nextArgs[index] = stringifyLiteral(slotOverrides[slotId]);
       } else if (index === promptSlotIndex && revisions.length) {
@@ -282,6 +446,19 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
     status: 'ready',
     ...buildInteractPreviewFromValue(engine, previewValue),
   };
+  if (
+    primaryAttachmentPreview &&
+    preview.kind === 'text' &&
+    (preview.pending === true || preview.rawValue === '...' || !preview.rawValue)
+  ) {
+    preview.kind = primaryAttachmentPreview.kind;
+    preview.value = primaryAttachmentPreview.value;
+    preview.rawValue = primaryAttachmentPreview.rawValue;
+    preview.displayValue =
+      primaryAttachmentPreview.displayValue || preview.displayValue;
+    preview.attachment = primaryAttachmentPreview.attachment;
+    preview.pending = preview.pending === true;
+  }
 
   return {
     sourceKind:
@@ -292,6 +469,8 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
           : 'ai-value',
     wrappedFormulaSource: parsed.wrappedFormulaSource,
     effectiveFormulaSource,
+    systemPromptSource: parsed.systemPromptSource,
+    systemPrompt: resolvedSystemPrompt,
     slots,
     revisions,
     chat,
@@ -302,10 +481,14 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
 
 export default defineFormula({
   name: 'INTERACT',
-  signature: 'INTERACT(formula)',
+  signature: 'INTERACT(formula, [system_prompt])',
   summary:
-    'Runs a formula through an interactive preview-confirm loop before returning the final result.',
-  examples: ['`=INTERACT(IMAGE(@A1))`', '`=INTERACT(VIDEO(@A1, @B1, 6))`'],
+    'Runs a formula through an interactive review chat before returning the final confirmed result.',
+  examples: [
+    '`=INTERACT(IMAGE(@A1))`',
+    '`=INTERACT(VIDEO(@A1, @B1, 6))`',
+    '`=INTERACT(INSTAGRAM_POST(@B1, @C1), @D1)`',
+  ],
   execute: ({ engine, options, sheetId, cellId }) => {
     const runtimeMeta =
       engine && typeof engine.getRuntimeMeta === 'function'

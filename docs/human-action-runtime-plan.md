@@ -1,5 +1,10 @@
 # Human Action Runtime Plan
 
+Follow-on design for unifying cell interaction and runtime-step interaction lives in:
+
+- `app/docs/runtime-conversation-contract.md`
+- `app/docs/runtime-interaction-unification-plan.md`
+
 ## Goal
 
 Introduce a universal human-in-the-loop runtime for formulas and workflow steps.

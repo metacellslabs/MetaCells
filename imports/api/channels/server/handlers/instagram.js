@@ -146,6 +146,18 @@ function buildOAuthRedirectBaseUrl(req, settings) {
   );
 }
 
+async function resolveInstagramPublicBaseUrl(settings, req = null) {
+  await ensureDefaultSettings();
+  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  return normalizeInstagramPublicBaseUrl(
+    firstNonEmpty(
+      settingsDoc && settingsDoc.general && settingsDoc.general.publicBaseUrl,
+      settings && settings.publicBaseUrl,
+      buildRequestBaseUrl(req),
+    ),
+  );
+}
+
 function extractWebhookSignature(req) {
   const headers = (req && req.headers) || {};
   return firstNonEmpty(headers['x-hub-signature-256'], headers['x-hub-signature']);
@@ -185,8 +197,8 @@ function verifyWebhookSignature(req, secret) {
   }
 }
 
-function buildInstagramCallbackUrl(req, settings) {
-  const baseUrl = buildOAuthRedirectBaseUrl(req, settings);
+async function buildInstagramCallbackUrl(req, settings) {
+  const baseUrl = await resolveInstagramPublicBaseUrl(settings, req);
   if (!baseUrl) throw new Error('Public backend base URL is required for Instagram OAuth');
   if (
     new RegExp(`${INSTAGRAM_OAUTH_CALLBACK_PATH.replace(/\//g, '\\/')}(?:\\?.*)?$`).test(
@@ -205,7 +217,7 @@ function normalizeOAuthScopes(value) {
     .join(',');
 }
 
-function validateInstagramOAuthSettings(settings, req = null) {
+async function validateInstagramOAuthSettings(settings, req = null) {
   const validated = normalizeInstagramSettings(settings);
   const instagramAppId = normalizeText(settings && settings.instagramAppId);
   const instagramAppSecret = normalizeText(settings && settings.instagramAppSecret);
@@ -214,7 +226,7 @@ function validateInstagramOAuthSettings(settings, req = null) {
       ? settings.oauthScopes
       : 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments,instagram_business_manage_messages',
   );
-  const redirectUri = buildInstagramCallbackUrl(req, settings);
+  const redirectUri = await buildInstagramCallbackUrl(req, settings);
 
   if (!instagramAppId) throw new Error('Instagram app ID is required for OAuth connect');
   if (!instagramAppSecret) throw new Error('Instagram app secret is required for OAuth connect');
@@ -646,6 +658,52 @@ function normalizeInstagramPublicBaseUrl(value) {
   return text;
 }
 
+function isLocalOrPrivateHostname(hostname) {
+  const normalized = normalizeText(hostname).toLowerCase();
+  if (!normalized) return true;
+  if (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '0.0.0.0' ||
+    normalized === '::1' ||
+    normalized === '[::1]' ||
+    normalized.endsWith('.localhost') ||
+    normalized.endsWith('.local')
+  ) {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  return false;
+}
+
+function validateInstagramPublishableMediaUrl(rawUrl) {
+  const value = normalizeText(rawUrl);
+  if (!value) {
+    throw new Error('Instagram publish requires a media URL');
+  }
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch (_error) {
+    throw new Error(`Instagram publish media URL is invalid: ${value}`);
+  }
+  const protocol = normalizeText(parsed.protocol).toLowerCase();
+  if (protocol !== 'https:') {
+    throw new Error(
+      `Instagram publish media URL must use public HTTPS. Current URL: ${value}`,
+    );
+  }
+  if (isLocalOrPrivateHostname(parsed.hostname)) {
+    throw new Error(
+      `Instagram publish media URL must be publicly reachable from Meta servers. Current URL: ${value}`,
+    );
+  }
+  return parsed.toString();
+}
+
 async function resolveInstagramChannelContext(preferredLabel = '') {
   await ensureDefaultSettings();
   const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
@@ -890,7 +948,7 @@ async function convertPngArtifactToJpegAttachment(attachment, settings) {
     },
   });
   const absoluteUrl = absolutizePublicUrl(
-    settings && settings.publicBaseUrl,
+    normalizeInstagramPublicBaseUrl(settings && settings.publicBaseUrl),
     buildArtifactPath(derivedArtifact && derivedArtifact._id),
   );
 
@@ -1532,7 +1590,10 @@ async function waitForInstagramMediaContainerReady(validated, creationId) {
       return statusPayload;
     }
     if (status === 'ERROR' || status === 'EXPIRED') {
-      throw new Error(`Instagram media container ${status.toLowerCase()}`);
+      const details = formatNestedError(statusPayload && statusPayload.error) || JSON.stringify(statusPayload);
+      throw new Error(
+        `Instagram media container ${status.toLowerCase()}${details ? `: ${details}` : ''}`,
+      );
     }
     await sleep(pollIntervalMs);
   }
@@ -1876,6 +1937,7 @@ async function resolveInstagramFormulaInvocation(source) {
 
     if (kind === 'post') {
       const { storageService } = await loadWorkbookStorage(sheetDocumentId);
+      const instagramPublicBaseUrl = await resolveInstagramPublicBaseUrl(settings);
       const mediaTarget = resolveInstagramFormulaReferenceTarget(
         storageService,
         activeSheetId,
@@ -1888,25 +1950,31 @@ async function resolveInstagramFormulaInvocation(source) {
         storageService,
         mediaTarget.sheetId,
         mediaTarget.cellId,
-        { publicBaseUrl: settings && settings.publicBaseUrl },
+        { publicBaseUrl: instagramPublicBaseUrl },
       );
       if (!attachment || !attachment.downloadUrl) {
         throw new Error('INSTAGRAM_POST attachment must expose a download URL');
       }
       const publishableAttachment = await ensureInstagramPublishableAttachment(
         attachment,
-        settings,
+        {
+          ...(settings || {}),
+          publicBaseUrl: instagramPublicBaseUrl,
+        },
       );
       const isVideo =
         publishableAttachment.type.startsWith('video/') ||
         /\.(mp4|mov|m4v|webm)(?:$|\?)/i.test(publishableAttachment.downloadUrl);
+      const publishableMediaUrl = validateInstagramPublishableMediaUrl(
+        publishableAttachment.downloadUrl,
+      );
       const mediaCellKey = `${mediaTarget.sheetId}:${mediaTarget.cellId}`;
       const requestSignature = buildInstagramPostRequestSignature({
         channelId: normalizeText(channel && channel.id),
         mediaRef: normalizeText(input.mediaRef),
         mediaCell: mediaCellKey,
         mediaType: publishableAttachment.type,
-        mediaUrl: publishableAttachment.downloadUrl,
+        mediaUrl: publishableMediaUrl,
         binaryArtifactId: normalizeText(publishableAttachment.binaryArtifactId),
         previewUrl: publishableAttachment.previewUrl,
         caption: normalizeText(input.caption),
@@ -1955,15 +2023,15 @@ async function resolveInstagramFormulaInvocation(source) {
         mediaRef: normalizeText(input.mediaRef),
         mediaCell: mediaCellKey,
         mediaType: publishableAttachment.type,
-        mediaUrl: publishableAttachment.downloadUrl,
+        mediaUrl: publishableMediaUrl,
         previewUrl: publishableAttachment.previewUrl,
         publishKind: isVideo ? 'video' : 'image',
         requestSignature,
       });
       const publishResult = await publishInstagramMedia(validated, {
         caption: normalizeText(input.caption),
-        imageUrl: isVideo ? '' : publishableAttachment.downloadUrl,
-        videoUrl: isVideo ? publishableAttachment.downloadUrl : '',
+        imageUrl: isVideo ? '' : publishableMediaUrl,
+        videoUrl: isVideo ? publishableMediaUrl : '',
         publishKind: isVideo ? 'video' : 'image',
       });
       const postId = normalizeText(publishResult && publishResult.postId);
@@ -1980,7 +2048,7 @@ async function resolveInstagramFormulaInvocation(source) {
         mediaRef: normalizeText(input.mediaRef),
         mediaCell: mediaCellKey,
         mediaType: publishableAttachment.type,
-        mediaUrl: publishableAttachment.downloadUrl,
+        mediaUrl: publishableMediaUrl,
         previewUrl: publishableAttachment.previewUrl,
         binaryArtifactId: normalizeText(publishableAttachment.binaryArtifactId),
         caption: normalizeText(input.caption),
@@ -2177,7 +2245,7 @@ async function beginInstagramOAuthConnect({
     ...(existingChannel && existingChannel.settings),
     ...(settings || {}),
   });
-  const validated = validateInstagramOAuthSettings(nextSettings, req);
+  const validated = await validateInstagramOAuthSettings(nextSettings, req);
   const nextLabel = normalizeText(label || existingChannel.label || connector.name) || connector.name;
   const normalizedClientType = normalizeChannelOauthClientType(clientType);
   const nextReturnTo = firstNonEmpty(
@@ -2323,7 +2391,7 @@ async function consumeInstagramOauthCallback(req) {
   }
 
   try {
-    const validated = validateInstagramOAuthSettings(session.settings, req);
+    const validated = await validateInstagramOAuthSettings(session.settings, req);
     const shortLived = await exchangeInstagramCodeForShortLivedToken(validated, code);
     const shortToken = normalizeText(shortLived && shortLived.access_token);
     if (!shortToken) throw new Error('Instagram OAuth token exchange did not return an access token');

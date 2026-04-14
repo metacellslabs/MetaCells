@@ -1591,14 +1591,19 @@ const DEFAULT_PORT = '3400';
 const PORT = parseInt(process.env.PORT || DEFAULT_PORT, 10);
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
-function getDatabasePath() {
-  if (process.env.SQLITE_PATH) {
-    return process.env.SQLITE_PATH;
-  }
-
+function getDatabasePaths() {
   const dataDir = path.join(__dirname, '.data', 'sqlite');
   fs.mkdirSync(dataDir, { recursive: true });
-  return path.join(dataDir, 'metacells.db');
+  const legacyPath = String(process.env.SQLITE_PATH || '').trim();
+  return {
+    statePath:
+      String(process.env.SQLITE_STATE_PATH || '').trim() ||
+      path.join(dataDir, 'metacells-state.db'),
+    runtimePath:
+      String(process.env.SQLITE_RUNTIME_PATH || '').trim() ||
+      path.join(dataDir, 'metacells-runtime.db'),
+    legacyPath: legacyPath || path.join(dataDir, 'metacells.db'),
+  };
 }
 
 async function main() {
@@ -1609,8 +1614,8 @@ async function main() {
     port: PORT,
     searchApiUrl: String(process.env.METACELLS_SEARCH_API_URL || ''),
   });
-  const databasePath = getDatabasePath();
-  await withTimeout(connectToDatabase(databasePath), 'connectToDatabase');
+  const databasePaths = getDatabasePaths();
+  await withTimeout(connectToDatabase(databasePaths), 'connectToDatabase');
 
   // 2. Run startup validation
   validateDiscoveredFormulasOnServer();

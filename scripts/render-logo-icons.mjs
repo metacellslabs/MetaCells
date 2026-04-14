@@ -25,6 +25,17 @@ const targets = [
 ];
 const desktopIconSetDir = path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon.iconset');
 const desktopIcnsPath = path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon.icns');
+const opaqueAppleIconSetDir = path.join(
+  repoRoot,
+  'mobile',
+  'metacells-mobile-app',
+  'src-tauri',
+  'gen',
+  'apple',
+  'Assets.xcassets',
+  'AppIcon.appiconset',
+);
+const opaqueAppleIconBackground = '#ffffff';
 const explicitSizeOverrides = new Map([
   [path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon.png'), { width: 1024, height: 1024 }],
   [
@@ -54,6 +65,27 @@ function listPngFiles(dirPath) {
     .map((entry) => path.join(dirPath, entry));
 }
 
+function readAppleIconSetFilenames(dirPath) {
+  const contentsPath = path.join(dirPath, 'Contents.json');
+  if (!fs.existsSync(contentsPath)) return null;
+  const contents = JSON.parse(fs.readFileSync(contentsPath, 'utf8'));
+  return new Set(
+    (contents.images || [])
+      .map((image) => image.filename)
+      .filter((filename) => typeof filename === 'string' && filename.length > 0),
+  );
+}
+
+function pruneUnexpectedAppleIconSetPngs(dirPath) {
+  const expectedFilenames = readAppleIconSetFilenames(dirPath);
+  if (!expectedFilenames) return;
+  listPngFiles(dirPath).forEach((filePath) => {
+    if (!expectedFilenames.has(path.basename(filePath))) {
+      fs.rmSync(filePath, { force: true });
+    }
+  });
+}
+
 function readImageSize(filePath) {
   const output = execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', filePath], {
     encoding: 'utf8',
@@ -67,25 +99,29 @@ function readImageSize(filePath) {
   };
 }
 
+function shouldFlattenAlpha(targetPath) {
+  return path.dirname(targetPath) === opaqueAppleIconSetDir;
+}
+
 function renderSizedIcon(sourcePath, targetPath) {
   const override = explicitSizeOverrides.get(targetPath);
   const { width, height } = override || readImageSize(targetPath);
   if (!(width > 0) || !(height > 0)) return;
+  const flattenAlpha = shouldFlattenAlpha(targetPath);
   execFileSync(
     'magick',
     [
       sourcePath,
-      '-background',
-      'none',
-      '-alpha',
-      'on',
       '-resize',
       `${width}x${height}`,
+      '-background',
+      flattenAlpha ? opaqueAppleIconBackground : 'none',
       '-gravity',
       'center',
       '-extent',
       `${width}x${height}`,
-      'PNG32:' + targetPath,
+      ...(flattenAlpha ? ['-alpha', 'remove', '-alpha', 'off'] : ['-alpha', 'on']),
+      (flattenAlpha ? 'PNG24:' : 'PNG32:') + targetPath,
     ],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -124,6 +160,7 @@ async function renderMasterIcon() {
 async function main() {
   ensureDir(path.dirname(masterIconPath));
   await renderMasterIcon();
+  pruneUnexpectedAppleIconSetPngs(opaqueAppleIconSetDir);
   targets.forEach((dirPath) => {
     listPngFiles(dirPath).forEach((targetPath) => {
       renderSizedIcon(masterIconPath, targetPath);

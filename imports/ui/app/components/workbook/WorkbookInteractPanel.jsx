@@ -10,7 +10,11 @@ function asObject(value) {
 
 function normalizeRequests(items) {
   return Array.isArray(items)
-    ? items.filter((item) => String(item && item.kind ? item.kind : '').toLowerCase() === 'interact')
+    ? items.filter((item) => {
+        const source = asObject(item);
+        const payload = asObject(source.payload);
+        return !!(payload.interaction && typeof payload.interaction === 'object');
+      })
     : [];
 }
 
@@ -46,8 +50,113 @@ function formatChatMessage(item) {
   const text = String(source.text || '').trim();
   if (text) return text;
   if (source.kind === 'progress') return 'Updating preview';
-  if (source.kind === 'applied_changes') return 'Applied changes';
   return '';
+}
+
+function buildRequestPreviewText(request) {
+  const source = asObject(request);
+  const payload = asObject(source.payload);
+  const interaction = asObject(payload.interaction);
+  const chat = Array.isArray(interaction.chat) ? interaction.chat : [];
+
+  for (let index = chat.length - 1; index >= 0; index -= 1) {
+    const text = formatChatMessage(chat[index]);
+    if (text) return text;
+  }
+
+  const preview = asObject(interaction.preview);
+  return String(
+    preview.displayValue || preview.value || source.statusText || 'Waiting for review',
+  ).trim();
+}
+
+function buildSlotSummary(slots) {
+  const items = normalizeSlotItems(slots)
+    .filter((slot) => slot && slot.label)
+    .slice(0, 2)
+    .map((slot) => `${slot.label}: ${slot.value || '...'}`);
+  return items.join('  •  ').trim();
+}
+
+function formatKindLabel(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return '';
+  if (normalized === 'runtime-step') return 'Runtime review';
+  if (normalized === 'ai-value') return 'AI value';
+  return normalized
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function buildRequestCardSummary(request) {
+  const source = asObject(request);
+  const payload = asObject(source.payload);
+  const interaction = asObject(payload.interaction);
+  const preview = asObject(interaction.preview);
+  const wrappedFormula = String(
+    interaction.wrappedFormulaSource || interaction.effectiveFormulaSource || '',
+  ).trim();
+  const previewText = String(preview.displayValue || preview.value || '').trim();
+  const slotSummary = buildSlotSummary(interaction.slots);
+  const kindLabel =
+    formatKindLabel(preview.kind) ||
+    formatKindLabel(interaction.sourceKind) ||
+    'Review';
+
+  if (wrappedFormula) {
+    return {
+      kindLabel,
+      headline: wrappedFormula,
+      detail: previewText || slotSummary || String(source.statusText || 'Waiting for review').trim(),
+    };
+  }
+
+  return {
+    kindLabel,
+    headline: previewText || 'Review this runtime step',
+    detail: slotSummary || String(source.statusText || 'Waiting for review').trim(),
+  };
+}
+
+function normalizeSlotItems(slots) {
+  return (Array.isArray(slots) ? slots : []).map((slot, index) => {
+    const item = asObject(slot);
+    const slotId = String(item.id || `slot-${index}`);
+    const label = String(item.label || slotId || `Arg ${index + 1}`).trim();
+    const value = String(
+      item.effectiveValue == null
+        ? item.baseValue == null
+          ? ''
+          : item.baseValue
+        : item.effectiveValue,
+    ).trim();
+    const changed = String(item.effectiveValue || '') !== String(item.baseValue || '');
+    return {
+      id: slotId,
+      label,
+      value,
+      changed,
+      attachment: asObject(item.attachment),
+    };
+  });
+}
+
+function buildAttachmentMedia(attachment) {
+  const source = asObject(attachment);
+  const type = String(source.type || '').trim().toLowerCase();
+  const url = String(
+    source.previewUrl || source.url || source.downloadUrl || '',
+  ).trim();
+  if (!url) return null;
+  if (type.startsWith('image/')) {
+    return { kind: 'image', url };
+  }
+  if (type.startsWith('video/')) {
+    return { kind: 'video', url };
+  }
+  return null;
 }
 
 export function WorkbookInteractPanel({ workbookUiState, appRef }) {
@@ -80,7 +189,7 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
           if (current && nextRequests.some((item) => String(item && item._id ? item._id : '') === current)) {
             return current;
           }
-          return String(nextRequests[0] && nextRequests[0]._id ? nextRequests[0]._id : '');
+          return '';
         });
         return nextRequests;
       })
@@ -120,12 +229,8 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
   }, [loadRequests, sheetDocumentId]);
 
   const activeRequest = useMemo(() => {
-    if (!requests.length) return null;
-    return (
-      requests.find((item) => String(item && item._id ? item._id : '') === activeRequestId) ||
-      requests[0] ||
-      null
-    );
+    if (!requests.length || !activeRequestId) return null;
+    return requests.find((item) => String(item && item._id ? item._id : '') === activeRequestId) || null;
   }, [activeRequestId, requests]);
 
   const interaction = asObject(activeRequest && activeRequest.payload && activeRequest.payload.interaction);
@@ -139,18 +244,37 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
       .includes('updating');
   const previewKind = String(preview.kind || '').trim().toLowerCase();
   const previewMediaUrl = buildPreviewMedia(preview);
+  const normalizedSlots = useMemo(() => normalizeSlotItems(slots), [slots]);
+  const wrappedFormula = String(
+    interaction.wrappedFormulaSource || interaction.effectiveFormulaSource || '',
+  ).trim();
+  const previewText = String(
+    preview.displayValue || preview.value || 'Preview is being prepared',
+  ).trim();
 
   useEffect(() => {
+    if (!activeRequestId) return;
     const node = messagesRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [activeRequestId, chat.length]);
+  }, [activeRequestId, chat.length, previewKind, previewMediaUrl, previewText]);
 
   useEffect(() => {
     if (!activeRequest) {
       setDraft('');
     }
   }, [activeRequest]);
+
+  const handleOpenRequest = useCallback((requestId) => {
+    setActiveRequestId(String(requestId || '').trim());
+    setErrorText('');
+  }, []);
+
+  const handleBack = useCallback(() => {
+    setActiveRequestId('');
+    setDraft('');
+    setErrorText('');
+  }, []);
 
   const handleSend = useCallback(async () => {
     const requestId = String(activeRequest && activeRequest._id ? activeRequest._id : '').trim();
@@ -239,159 +363,231 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
     });
   }, [activeRequest, appRef]);
 
-  if (!activeRequest) return null;
+  if (!requests.length) return null;
 
   return (
-    <aside className="interact-panel" aria-label="Formula review chat">
-      <div className="interact-panel__head">
-        <div className="interact-panel__title-wrap">
-          <h2 className="interact-panel__title">Review Result</h2>
-          <div className="interact-panel__meta">
+    <aside
+      className="interact-panel"
+      aria-label={activeRequest ? 'Formula review chat' : 'Formula review list'}
+    >
+      {activeRequest ? (
+        <>
+          <div className="interact-panel__head interact-panel__head--chat">
             <button
               type="button"
-              className="interact-panel__link"
-              onClick={handleOpenOrigin}
+              className="interact-panel__button interact-panel__button--back"
+              onClick={handleBack}
             >
-              {buildOriginLabel(activeRequest)}
+              Back
             </button>
-            {visibleSheetId ? <span>{visibleSheetId}</span> : null}
+            <div className="interact-panel__title-wrap">
+              <h2 className="interact-panel__title">Review</h2>
+              <div className="interact-panel__meta">
+                <button
+                  type="button"
+                  className="interact-panel__link"
+                  onClick={handleOpenOrigin}
+                >
+                  {buildOriginLabel(activeRequest)}
+                </button>
+                {visibleSheetId ? <span>{visibleSheetId}</span> : null}
+              </div>
+            </div>
           </div>
-        </div>
-        {requests.length > 1 ? (
-          <div className="interact-panel__tabs" role="tablist" aria-label="Pending review requests">
+          <div className="interact-panel__status-row">
+            <span className="interact-panel__status">
+              {String(activeRequest.statusText || 'Waiting for review')}
+            </span>
+            {errorText ? <span className="interact-panel__error">{errorText}</span> : null}
+          </div>
+
+          <div ref={messagesRef} className="interact-panel__messages">
+            <div className="interact-panel__message-row interact-panel__message-row--assistant">
+              <div className="interact-panel__bubble interact-panel__bubble--preview">
+                <div className="interact-panel__bubble-meta">Inputs review</div>
+                {wrappedFormula ? (
+                  <div className="interact-panel__quote">
+                    <div className="interact-panel__quote-label">Wrapped formula</div>
+                    <div className="interact-panel__quote-text">{wrappedFormula}</div>
+                  </div>
+                ) : null}
+                {normalizedSlots.length ? (
+                  <div className="interact-panel__quote-fields">
+                    {normalizedSlots.map((slot) => (
+                      <div
+                        key={slot.id}
+                        className={`interact-panel__quote-field${slot.changed ? ' is-changed' : ''}`}
+                      >
+                        <div className="interact-panel__quote-label">{slot.label}</div>
+                        {(() => {
+                          const media = buildAttachmentMedia(slot.attachment);
+                          if (!media) return null;
+                          if (media.kind === 'image') {
+                            return (
+                              <img
+                                className="interact-panel__quote-media"
+                                src={media.url}
+                                alt=""
+                              />
+                            );
+                          }
+                          if (media.kind === 'video') {
+                            return (
+                              <video
+                                className="interact-panel__quote-media"
+                                src={media.url}
+                                controls
+                                playsInline
+                              />
+                            );
+                          }
+                          return null;
+                        })()}
+                        <div className="interact-panel__quote-value">{slot.value || ' '}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {(previewKind === 'image' || previewKind === 'video' || previewText) ? (
+                  <div className="interact-panel__quote">
+                    <div className="interact-panel__quote-label">Current run preview</div>
+                    {previewKind === 'image' && previewMediaUrl ? (
+                      <img className="interact-panel__bubble-media" src={previewMediaUrl} alt="" />
+                    ) : null}
+                    {previewKind === 'video' && previewMediaUrl ? (
+                      <video
+                        className="interact-panel__bubble-media"
+                        src={previewMediaUrl}
+                        controls
+                        playsInline
+                      />
+                    ) : null}
+                    {previewText ? (
+                      <div className="interact-panel__quote-text">{previewText}</div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            {chat.length ? (
+              chat.map((item, index) => {
+                const messageText = formatChatMessage(item);
+                if (!messageText) return null;
+                const role = String(item && item.role ? item.role : 'assistant').toLowerCase();
+                return (
+                  <div
+                    key={`${role}:${index}`}
+                    className={`interact-panel__message-row interact-panel__message-row--${role}`}
+                  >
+                    <div className={`interact-panel__bubble interact-panel__bubble--${role}`}>
+                      <div className="interact-panel__message-text">{messageText}</div>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="interact-panel__message-row interact-panel__message-row--assistant">
+                <div className="interact-panel__bubble interact-panel__bubble--assistant interact-panel__bubble--empty">
+                  The assistant will tell you what to clarify. Reply with changes or confirm when ready.
+                </div>
+              </div>
+            )}
+          </div>
+
+          <form
+            className="interact-panel__composer"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (busyRequestId) return;
+              handleSend();
+            }}
+          >
+            <div className="interact-panel__composer-main">
+              <textarea
+                className="interact-panel__input"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Write a message"
+                rows={2}
+                disabled={busyRequestId === String(activeRequest._id || '')}
+              />
+              <button
+                type="submit"
+                className="interact-panel__button interact-panel__button--send"
+                disabled={!String(draft || '').trim() || busyRequestId === String(activeRequest._id || '')}
+              >
+                Send
+              </button>
+            </div>
+            <div className="interact-panel__actions">
+              <button
+                type="button"
+                className="interact-panel__button interact-panel__button--primary"
+                onClick={() => handleResolve('confirm')}
+                disabled={busyRequestId === String(activeRequest._id || '') || isBusy}
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                className="interact-panel__button"
+                onClick={() => handleResolve('cancel')}
+                disabled={busyRequestId === String(activeRequest._id || '')}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </>
+      ) : (
+        <>
+          <div className="interact-panel__head">
+            <div className="interact-panel__title-wrap">
+              <h2 className="interact-panel__title">Reviews</h2>
+              <div className="interact-panel__meta">
+                <span>{requests.length} pending</span>
+                {errorText ? <span className="interact-panel__error">{errorText}</span> : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="interact-panel__request-list" role="list" aria-label="Pending review chats">
             {requests.map((item, index) => {
               const requestId = String(item && item._id ? item._id : '');
-              const isActive = requestId === String(activeRequestId || '');
+              const summary = buildRequestCardSummary(item);
               return (
                 <button
                   key={requestId || `request-${index}`}
                   type="button"
-                  className={`interact-panel__tab${isActive ? ' is-active' : ''}`}
-                  onClick={() => setActiveRequestId(requestId)}
+                  className="interact-panel__request-item"
+                  onClick={() => handleOpenRequest(requestId)}
                 >
-                  {String(item && item.cellId ? item.cellId : index + 1).toUpperCase()}
+                  <div className="interact-panel__request-main">
+                    <div className="interact-panel__request-top">
+                      <div className="interact-panel__request-title">{buildOriginLabel(item)}</div>
+                      {summary.kindLabel ? (
+                        <span className="interact-panel__request-kind">{summary.kindLabel}</span>
+                      ) : null}
+                    </div>
+                    <div className="interact-panel__request-headline">
+                      {summary.headline || 'Waiting for review'}
+                    </div>
+                    {summary.detail ? (
+                      <div className="interact-panel__request-detail">{summary.detail}</div>
+                    ) : null}
+                  </div>
+                  <div className="interact-panel__request-meta">
+                    <span className="interact-panel__status">
+                      {String(item && item.statusText ? item.statusText : 'Waiting for review')}
+                    </span>
+                  </div>
                 </button>
               );
             })}
           </div>
-        ) : null}
-      </div>
-
-      <div className="interact-panel__status-row">
-        <span className="interact-panel__status">
-          {String(activeRequest.statusText || 'Waiting for review')}
-        </span>
-        {errorText ? <span className="interact-panel__error">{errorText}</span> : null}
-      </div>
-
-      <div className="interact-panel__preview">
-        {previewKind === 'image' && previewMediaUrl ? (
-          <img className="interact-panel__preview-media" src={previewMediaUrl} alt="" />
-        ) : null}
-        {previewKind === 'video' && previewMediaUrl ? (
-          <video className="interact-panel__preview-media" src={previewMediaUrl} controls playsInline />
-        ) : null}
-        {(previewKind !== 'image' && previewKind !== 'video') || !previewMediaUrl ? (
-          <div className="interact-panel__preview-text">
-            {String(preview.displayValue || preview.value || 'Preview is being prepared')}
-          </div>
-        ) : null}
-      </div>
-
-      {slots.length ? (
-        <div className="interact-panel__slots">
-          {slots.map((slot, index) => {
-            const item = asObject(slot);
-            const slotId = String(item.id || `slot-${index}`);
-            const label = String(item.label || slotId || `Arg ${index + 1}`);
-            const value = String(
-              item.effectiveValue == null
-                ? item.baseValue == null
-                  ? ''
-                  : item.baseValue
-                : item.effectiveValue,
-            );
-            const changed = String(item.effectiveValue || '') !== String(item.baseValue || '');
-            return (
-              <div
-                key={slotId}
-                className={`interact-panel__slot${changed ? ' is-changed' : ''}`}
-              >
-                <div className="interact-panel__slot-label">{label}</div>
-                <div className="interact-panel__slot-value">{value || ' '}</div>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-
-      <div ref={messagesRef} className="interact-panel__messages">
-        {chat.length ? (
-          chat.map((item, index) => {
-            const messageText = formatChatMessage(item);
-            if (!messageText) return null;
-            const role = String(item && item.role ? item.role : 'assistant').toLowerCase();
-            return (
-              <div
-                key={`${role}:${index}`}
-                className={`interact-panel__message interact-panel__message--${role}`}
-              >
-                <div className="interact-panel__message-role">
-                  {role === 'user' ? 'You' : 'Runtime'}
-                </div>
-                <div className="interact-panel__message-text">{messageText}</div>
-              </div>
-            );
-          })
-        ) : (
-          <div className="interact-panel__empty">
-            Add a clarification in chat. You can write free text or use `Prompt: ...`.
-          </div>
-        )}
-      </div>
-
-      <form
-        className="interact-panel__composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (busyRequestId) return;
-          handleSend();
-        }}
-      >
-        <textarea
-          className="interact-panel__input"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="Refine the prompt or set a slot, for example: Prompt: make it cinematic"
-          rows={3}
-          disabled={busyRequestId === String(activeRequest._id || '')}
-        />
-        <div className="interact-panel__actions">
-          <button
-            type="submit"
-            className="interact-panel__button"
-            disabled={!String(draft || '').trim() || busyRequestId === String(activeRequest._id || '')}
-          >
-            Send
-          </button>
-          <button
-            type="button"
-            className="interact-panel__button interact-panel__button--primary"
-            onClick={() => handleResolve('confirm')}
-            disabled={busyRequestId === String(activeRequest._id || '') || isBusy}
-          >
-            Confirm
-          </button>
-          <button
-            type="button"
-            className="interact-panel__button"
-            onClick={() => handleResolve('cancel')}
-            disabled={busyRequestId === String(activeRequest._id || '')}
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
+        </>
+      )}
     </aside>
   );
 }

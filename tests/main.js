@@ -179,6 +179,224 @@ describe('metacells', function () {
     );
   });
 
+  it('INTERACT formula resolves an optional system prompt argument into interaction metadata', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=INTERACT(IMAGE("storm over the harbor"), "Ask for lighting changes before confirmation.")',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellState() {
+        return 'pending';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const aiService = {
+      generateImageAttachment() {
+        return '__ATTACHMENT__:{"name":"a1.png","type":"image/png","previewUrl":"https://example.test/a1-preview.png"}';
+      },
+      getMode() {
+        return 'auto';
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      aiService,
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      ['A1'],
+    );
+
+    const runtimeMeta = {};
+    formulaEngine.evaluateCell('sheet-1', 'A1', {}, { runtimeMeta });
+
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.wrappedFormulaSource,
+      'IMAGE("storm over the harbor")',
+    );
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.systemPrompt,
+      'Ask for lighting changes before confirmation.',
+    );
+  });
+
+  it('INTERACT formula uses the first attachment mention as preview media for channel actions', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      C2: '=INTERACT(INSTAGRAM_POST(@C10, "hello my friend?"))',
+      C10: '=VIDEO("a pig jumping at the field with sunflowers!")',
+    };
+    const computed = {
+      C10: '__ATTACHMENT__:{"name":"c10.mp4","type":"video/mp4","url":"https://example.test/c10.mp4","previewUrl":"https://example.test/c10-preview.mp4","binaryArtifactId":"bin-1"}',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue(sheetId, cellId) {
+        return computed[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellState(sheetId, cellId) {
+        const normalized = String(cellId || '').toUpperCase();
+        if (normalized === 'C10') return 'resolved';
+        return 'pending';
+      },
+      getCellDisplayValue(sheetId, cellId) {
+        return computed[String(cellId || '').toUpperCase()] || '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const aiService = {
+      getMode() {
+        return 'auto';
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      aiService,
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      ['C2', 'C10'],
+    );
+
+    const runtimeMeta = {};
+    formulaEngine.evaluateCell('sheet-1', 'C2', {}, { runtimeMeta });
+
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.preview.kind,
+      'video',
+    );
+    assert.strictEqual(
+      runtimeMeta.actionFormulaInvocation.interactionSpec.preview.attachment.previewUrl,
+      'https://example.test/c10-preview.mp4',
+    );
+    assert.strictEqual(runtimeMeta.channelFormulaInvocation, undefined);
+  });
+
+  it('INTERACT requests seed a deterministic opener and can proceed from interpreted chat replies', async function () {
+    const { Sheets } = await import('../imports/api/sheets/index.js');
+    const { getMethodHandler, registerMethods } = await import('../lib/rpc.js');
+
+    const originalRequestChat = getMethodHandler('ai.requestChat');
+    const originalGenerateImageAttachment = getMethodHandler('ai.generateImageAttachment');
+    const chatCalls = [];
+    registerMethods({
+      async 'ai.requestChat'(messages, queueMeta) {
+        chatCalls.push({
+          messages: Array.isArray(messages) ? messages : [],
+          queueMeta,
+        });
+        return JSON.stringify({
+          assistant_reply: 'Understood. Proceeding with these inputs.',
+          clarification_needed: false,
+          apply_changes: false,
+          proceed: true,
+          cancel: false,
+          slot_updates: [],
+          revisions: [],
+        });
+      },
+      async 'ai.generateImageAttachment'() {
+        return '__ATTACHMENT__:{"name":"a1.png","type":"image/png","url":"https://example.test/a1.png","previewUrl":"https://example.test/a1-preview.png"}';
+      },
+    });
+
+    const sheetId = await invokeRpc('sheets.create', 'Interact Provider Chat');
+
+    try {
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        version: 1,
+        tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        activeTabId: 'sheet-1',
+        aiMode: 'auto',
+        namedCells: {},
+        sheets: {
+          'sheet-1': {
+            cells: {
+              A1: {
+                source:
+                  '=INTERACT(IMAGE("storm over the harbor"), "Ask for lighting changes before confirmation.")',
+                sourceType: 'formula',
+                value: '',
+                state: 'stale',
+                generatedBy: '',
+                version: 1,
+              },
+            },
+            columnWidths: {},
+            rowHeights: {},
+            reportContent: '',
+          },
+        },
+        caches: {},
+        globals: {},
+      });
+
+      await invokeRpc('sheets.computeGrid', sheetId, 'sheet-1', {});
+
+      let request = null;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const items = await invokeRpc('actions.listPending', {
+          actorId: 'local-user',
+          sheetDocumentId: sheetId,
+        });
+        request = items[0] || null;
+        const chat =
+          request &&
+          request.payload &&
+          request.payload.interaction &&
+          Array.isArray(request.payload.interaction.chat)
+            ? request.payload.interaction.chat
+            : [];
+        if (chat.length) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      assert.ok(request);
+      assert.strictEqual(request.kind, 'interact');
+      assert.strictEqual(
+        request.payload.interaction.systemPrompt,
+        'Ask for lighting changes before confirmation.',
+      );
+      assert.strictEqual(request.payload.interaction.chat[0].role, 'assistant');
+      assert.ok(
+        request.payload.interaction.chat[0].text.includes('If they are fine, say "proceed"'),
+      );
+      assert.strictEqual(chatCalls.length, 0);
+
+      const resolved = await invokeRpc('actions.respond', {
+        requestId: request._id,
+        actorId: 'local-user',
+        decision: 'message',
+        message: 'proceed',
+        channel: 'desktop',
+      });
+
+      assert.strictEqual(resolved.status, 'confirmed');
+      assert.ok(chatCalls.length >= 1);
+      const systemMessages = chatCalls[0].messages
+        .filter((item) => String(item && item.role ? item.role : '') === 'system')
+        .map((item) => String(item && item.content ? item.content : ''));
+      assert.ok(
+        systemMessages.some((text) =>
+          text.includes('Return JSON only'),
+        ),
+      );
+    } finally {
+      registerMethods({
+        'ai.requestChat': originalRequestChat,
+        'ai.generateImageAttachment': originalGenerateImageAttachment,
+      });
+      await Sheets.removeAsync({ _id: sheetId });
+    }
+  });
+
   it('interact action runtime returns final resolved values after confirmation', async function () {
     const {
       resolveActionFormulaInvocation,
@@ -217,6 +435,104 @@ describe('metacells', function () {
     const runtimeMeta = {};
     applyActionFormulaRuntimeMeta(resolved, runtimeMeta);
     assert.strictEqual(runtimeMeta.actionFormulaInvocation, undefined);
+  });
+
+  it('uses execution-aware identity for runtime-controlled interaction requests', async function () {
+    const {
+      ensureActionRequest,
+      ActionRequests,
+      ActionResponses,
+      ActionDeliveries,
+    } = await import('../imports/api/actions/index.js');
+
+    await ActionRequests.removeAsync({});
+    await ActionResponses.removeAsync({});
+    await ActionDeliveries.removeAsync({});
+
+    const first = await ensureActionRequest({
+      actorId: 'local-user',
+      kind: 'runtime-interaction',
+      formulaName: 'RUNTIME_REVIEW',
+      scope: 'runtime-step',
+      sheetDocumentId: 'sheet-doc-identity',
+      sheetId: 'sheet-1',
+      cellId: 'F11',
+      interactionSpec: {
+        sourceKind: 'runtime-step',
+        control: {
+          kind: 'virtual-formula-run',
+          runId: 'run-1',
+          stepId: 'await-external',
+        },
+        slots: [
+          {
+            id: 'arg:0',
+            label: 'Prompt',
+            baseValue: 'hello',
+            effectiveValue: 'hello',
+          },
+        ],
+        preview: {
+          kind: 'text',
+          value: 'hello',
+          rawValue: 'hello',
+          displayValue: 'hello',
+          pending: false,
+        },
+      },
+    });
+
+    const second = await ensureActionRequest({
+      actorId: 'local-user',
+      kind: 'runtime-interaction',
+      formulaName: 'RUNTIME_REVIEW',
+      scope: 'runtime-step',
+      sheetDocumentId: 'sheet-doc-identity',
+      sheetId: 'sheet-1',
+      cellId: 'F11',
+      interactionSpec: {
+        sourceKind: 'runtime-step',
+        control: {
+          kind: 'virtual-formula-run',
+          runId: 'run-2',
+          stepId: 'await-external',
+        },
+        slots: [
+          {
+            id: 'arg:0',
+            label: 'Prompt',
+            baseValue: 'world',
+            effectiveValue: 'world',
+          },
+        ],
+        preview: {
+          kind: 'text',
+          value: 'world',
+          rawValue: 'world',
+          displayValue: 'world',
+          pending: false,
+        },
+      },
+    });
+
+    assert.notStrictEqual(first._id, second._id);
+    assert.notStrictEqual(first.requestKey, second.requestKey);
+    assert.strictEqual(first.scope, 'runtime-step');
+    assert.strictEqual(first.runId, 'run-1');
+    assert.strictEqual(first.stepId, 'await-external');
+    assert.strictEqual(second.scope, 'runtime-step');
+    assert.strictEqual(second.runId, 'run-2');
+    assert.strictEqual(second.stepId, 'await-external');
+
+    const rows = await ActionRequests.find(
+      { sheetDocumentId: 'sheet-doc-identity' },
+      { sort: { createdAt: 1 } },
+    ).fetchAsync();
+    assert.strictEqual(rows.length, 2);
+    assert.deepStrictEqual(
+      rows.map((row) => row.status),
+      ['pending', 'pending'],
+    );
   });
 
   it('AUDIO formula delegates audio generation to aiService and returns attachment source', async function () {
@@ -3486,6 +3802,437 @@ describe('metacells', function () {
 
       registerVirtualFormulaRuntimeHooks({
         refreshRuntimeInvocation: async () => null,
+      });
+    });
+
+    it('materializes waiting virtual runs with interaction payload into runtime chat requests', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const {
+        ActionRequests,
+        ActionResponses,
+        ActionDeliveries,
+      } = await import('../imports/api/actions/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await ActionRequests.removeAsync({});
+      await ActionResponses.removeAsync({});
+      await ActionDeliveries.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Review Formula' },
+          definition: {
+            name: 'Runtime Review Formula',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  config: { sheetId: 'sheet-1', cellId: 'C8' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await review',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async (input) => {
+          const prompt =
+            Array.isArray(input && input.invocationArgs) &&
+            String(input.invocationArgs[0] || '').trim()
+              ? String(input.invocationArgs[0] || '').trim()
+              : 'hello world';
+          return {
+            pending: true,
+            statusText: 'Waiting for review',
+            computedValue: '...',
+            displayValue: 'Waiting for review',
+            pendingInvocation: {
+              kind: 'runtime-interaction',
+              definitionName: 'Runtime Review Formula',
+              statusText: 'Waiting for review',
+              interaction: {
+                sourceKind: 'runtime-step',
+                slots: [
+                  {
+                    id: 'arg:0',
+                    label: 'Prompt',
+                    baseValue: prompt,
+                    effectiveValue: prompt,
+                  },
+                ],
+                preview: {
+                  kind: 'text',
+                  value: 'Draft preview',
+                  rawValue: 'Draft preview',
+                  displayValue: 'Draft preview',
+                  pending: false,
+                },
+              },
+            },
+          };
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-chat',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source');
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'await-external');
+
+      const requests = await invokeRpc('actions.listPending', {
+        actorId: 'local-user',
+        sheetDocumentId: 'sheet-doc-runtime-chat',
+      });
+      assert.strictEqual(requests.length, 1);
+      assert.strictEqual(requests[0].kind, 'runtime-interaction');
+      assert.strictEqual(requests[0].payload.interaction.control.runId, run._id);
+      assert.ok(
+        requests[0].payload.interaction.chat[0].text.includes('Review this runtime step first.'),
+      );
+
+      const afterMessage = await invokeRpc('actions.respond', {
+        requestId: requests[0]._id,
+        actorId: 'local-user',
+        decision: 'message',
+        message: 'Prompt: hello from runtime review',
+        channel: 'desktop',
+      });
+
+      assert.strictEqual(
+        afterMessage.payload.interaction.slots[0].effectiveValue,
+        'hello from runtime review',
+      );
+
+      const updatedWaitStep = await VirtualFormulaRunSteps.findOneAsync({
+        runId: run._id,
+        stepId: 'await-external',
+      });
+      assert.strictEqual(
+        updatedWaitStep.output.pendingInvocation.interaction.slots[0].effectiveValue,
+        'hello from runtime review',
+      );
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('lists a unified interaction thread across runtime reruns', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const {
+        ActionRequests,
+        ActionResponses,
+        ActionDeliveries,
+        ActionRequestMessages,
+      } = await import('../imports/api/actions/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await ActionRequests.removeAsync({});
+      await ActionResponses.removeAsync({});
+      await ActionDeliveries.removeAsync({});
+      await ActionRequestMessages.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Review Thread' },
+          definition: {
+            name: 'Runtime Review Thread',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  config: { sheetId: 'sheet-1', cellId: 'C8' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await review',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async (input) => {
+          const prompt =
+            Array.isArray(input && input.invocationArgs) &&
+            String(input.invocationArgs[0] || '').trim()
+              ? String(input.invocationArgs[0] || '').trim()
+              : 'first draft';
+          return {
+            pending: true,
+            statusText: 'Waiting for review',
+            computedValue: '...',
+            displayValue: 'Waiting for review',
+            pendingInvocation: {
+              kind: 'runtime-interaction',
+              definitionName: 'Runtime Review Thread',
+              statusText: 'Waiting for review',
+              interaction: {
+                sourceKind: 'runtime-step',
+                slots: [
+                  {
+                    id: 'arg:0',
+                    label: 'Prompt',
+                    baseValue: prompt,
+                    effectiveValue: prompt,
+                  },
+                ],
+                preview: {
+                  kind: 'text',
+                  value: `Need review: ${prompt}`,
+                  rawValue: `Need review: ${prompt}`,
+                  displayValue: `Need review: ${prompt}`,
+                  pending: false,
+                },
+              },
+            },
+          };
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-thread',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source');
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'await-external');
+
+      const requests = await invokeRpc('actions.listPending', {
+        actorId: 'local-user',
+        sheetDocumentId: 'sheet-doc-runtime-thread',
+      });
+      assert.strictEqual(requests.length, 1);
+
+      const initialMessages = await invokeRpc('actions.listMessages', {
+        requestId: requests[0]._id,
+        actorId: 'local-user',
+      });
+      assert.strictEqual(initialMessages.length, 1);
+      assert.strictEqual(initialMessages[0].role, 'assistant');
+      assert.ok(initialMessages[0].text.includes('Review this runtime step first.'));
+
+      const rerunRequest = await invokeRpc('actions.respond', {
+        requestId: requests[0]._id,
+        actorId: 'local-user',
+        decision: 'message',
+        message: 'Prompt: hello from runtime review',
+        channel: 'desktop',
+      });
+
+      assert.notStrictEqual(rerunRequest._id, requests[0]._id);
+      assert.strictEqual(rerunRequest.requestKey, requests[0].requestKey);
+
+      const rerunMessages = await invokeRpc('actions.listMessages', {
+        requestId: rerunRequest._id,
+        actorId: 'local-user',
+      });
+      assert.deepStrictEqual(
+        rerunMessages.map((item) => item.role),
+        ['assistant', 'user', 'assistant'],
+      );
+      assert.ok(rerunMessages[1].text.includes('hello from runtime review'));
+      assert.ok(rerunMessages[2].text.includes('Say proceed when ready.'));
+
+      const sameThreadByKey = await invokeRpc('actions.listMessages', {
+        requestKey: rerunRequest.requestKey,
+        actorId: 'local-user',
+      });
+      assert.strictEqual(sameThreadByKey.length, rerunMessages.length);
+      assert.deepStrictEqual(
+        sameThreadByKey.map((item) => item.externalId),
+        rerunMessages.map((item) => item.externalId),
+      );
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('confirms runtime interaction requests by resuming the waiting virtual run', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const {
+        ActionRequests,
+        ActionResponses,
+        ActionDeliveries,
+      } = await import('../imports/api/actions/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await ActionRequests.removeAsync({});
+      await ActionResponses.removeAsync({});
+      await ActionDeliveries.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Review Confirm' },
+          definition: {
+            name: 'Runtime Review Confirm',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  config: { sheetId: 'sheet-1', cellId: 'C8' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await review',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      let evaluationCount = 0;
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => {
+          evaluationCount += 1;
+          if (evaluationCount === 1) {
+            return {
+              pending: true,
+              statusText: 'Waiting for review',
+              computedValue: '...',
+              displayValue: 'Waiting for review',
+              pendingInvocation: {
+                kind: 'runtime-interaction',
+                definitionName: 'Runtime Review Confirm',
+                statusText: 'Waiting for review',
+                interaction: {
+                  sourceKind: 'runtime-step',
+                  slots: [
+                    {
+                      id: 'arg:0',
+                      label: 'Prompt',
+                      baseValue: 'first draft',
+                      effectiveValue: 'first draft',
+                    },
+                  ],
+                  preview: {
+                    kind: 'text',
+                    value: 'Need approval',
+                    rawValue: 'Need approval',
+                    displayValue: 'Need approval',
+                    pending: false,
+                  },
+                },
+              },
+            };
+          }
+          return {
+            pending: false,
+            statusText: 'Completed',
+            computedValue: 'done',
+            displayValue: 'done',
+            pendingInvocation: null,
+          };
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-confirm',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'F11',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source');
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'await-external');
+
+      const requests = await invokeRpc('actions.listPending', {
+        actorId: 'local-user',
+        sheetDocumentId: 'sheet-doc-runtime-confirm',
+      });
+      assert.strictEqual(requests.length, 1);
+
+      const resolved = await invokeRpc('actions.respond', {
+        requestId: requests[0]._id,
+        actorId: 'local-user',
+        decision: 'confirm',
+        channel: 'desktop',
+      });
+
+      assert.strictEqual(resolved.status, 'confirmed');
+      const completedRun = await VirtualFormulaRuns.findByIdAsync(run._id);
+      assert.strictEqual(completedRun.status, 'completed');
+
+      const waitStep = await VirtualFormulaRunSteps.findOneAsync({
+        runId: run._id,
+        stepId: 'await-external',
+      });
+      assert.strictEqual(
+        waitStep.output.interactionResolution.decision,
+        'confirm',
+      );
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
       });
     });
 

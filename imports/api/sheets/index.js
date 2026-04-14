@@ -4993,7 +4993,7 @@ export async function initSheets() {
 
 registerMethods({
   async 'sheets.list'() {
-    const rows = getDb()
+    const rows = getDb('state')
       .prepare(`
         SELECT
           id,

@@ -56,14 +56,19 @@ async function withTimeout(promise, label, timeoutMs = WORKER_STARTUP_TIMEOUT_MS
   }
 }
 
-function getDatabasePath() {
-  if (process.env.SQLITE_PATH) {
-    return process.env.SQLITE_PATH;
-  }
-
+function getDatabasePaths() {
   const dataDir = path.join(__dirname, '.data', 'sqlite');
   fs.mkdirSync(dataDir, { recursive: true });
-  return path.join(dataDir, 'metacells.db');
+  const legacyPath = String(process.env.SQLITE_PATH || '').trim();
+  return {
+    statePath:
+      String(process.env.SQLITE_STATE_PATH || '').trim() ||
+      path.join(dataDir, 'metacells-state.db'),
+    runtimePath:
+      String(process.env.SQLITE_RUNTIME_PATH || '').trim() ||
+      path.join(dataDir, 'metacells-runtime.db'),
+    legacyPath: legacyPath || path.join(dataDir, 'metacells.db'),
+  };
 }
 
 function shutdownWorker(signal) {
@@ -107,7 +112,7 @@ async function main() {
     backend: getJobsBackendKind(),
   });
 
-  await withTimeout(connectToDatabase(getDatabasePath()), 'connectToDatabase');
+  await withTimeout(connectToDatabase(getDatabasePaths()), 'connectToDatabase');
   validateDiscoveredFormulasOnServer();
   validateDiscoveredAIProvidersOnServer();
   validateDiscoveredChannelConnectorsOnServer();

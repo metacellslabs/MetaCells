@@ -1,6 +1,8 @@
 import { defineModel } from '../../../lib/orm.js';
 
-export const RecomputeTraces = defineModel('recompute_traces');
+export const RecomputeTraces = defineModel('recompute_traces', {
+  store: 'runtime',
+});
 
 const MAX_TEXT_PREVIEW = 200;
 const MAX_CELL_IDS = 24;

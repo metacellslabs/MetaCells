@@ -6,7 +6,6 @@ import { UniversalSearchBox } from '../UniversalSearchBox.jsx';
 const INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
   'instagramAppId',
   'instagramAppSecret',
-  'publicBaseUrl',
 ]);
 
 const GOOGLE_DRIVE_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
@@ -127,6 +126,16 @@ function formatSettingsTimestamp(value) {
   if (!value) return 'Never';
   const timestamp = new Date(value);
   return Number.isNaN(timestamp.getTime()) ? 'Never' : timestamp.toLocaleString();
+}
+
+function buildCurrentSettingsReturnUrl() {
+  if (typeof window === 'undefined') return '/settings?tab=channels';
+  const url = new URL(window.location.href);
+  url.searchParams.set('tab', 'channels');
+  url.searchParams.delete('instagram_oauth');
+  url.searchParams.delete('instagram_channel_id');
+  url.searchParams.delete('instagram_oauth_message');
+  return url.toString();
 }
 
 function getCapabilityAliases(capabilityKey) {
@@ -1166,6 +1175,11 @@ export function SettingsChannelsSection(props) {
                 </p>
               ) : null}
               {String(selectedChannel.connectorId || '') === 'instagram' ? (
+                <p className="settings-provider-note">
+                  After Instagram connect, the browser returns to: {buildCurrentSettingsReturnUrl()}
+                </p>
+              ) : null}
+              {String(selectedChannel.connectorId || '') === 'instagram' ? (
                 <div className="settings-kv-list settings-kv-list-compact">
                   <div className="settings-kv-item">
                     <span className="settings-label">Instagram status</span>
@@ -1693,6 +1707,11 @@ export function SettingsGeneralSection({
   registeredProviders,
   configuredChannelsCount,
   configuredSecretsCount,
+  generalDraft,
+  onGeneralDraftChange,
+  onSaveGeneralSettings,
+  savingGeneralSettings,
+  generalDirty,
   hubPublishDraft,
   onHubPublishDraftChange,
   onSaveHubPublishSettings,
@@ -1734,6 +1753,47 @@ export function SettingsGeneralSection({
         <div className="settings-kv-item">
           <span className="settings-label">Providers with API keys</span>
           <strong>{configuredSecretsCount}</strong>
+        </div>
+      </div>
+
+      <div className="settings-provider-card">
+        <div className="settings-provider-head">
+          <strong>Public Base URL</strong>
+          <span className="settings-status">shared by OAuth callbacks and public artifacts</span>
+        </div>
+        <div className="settings-field">
+          <label className="settings-label" htmlFor="general-public-base-url">
+            Public backend base URL
+          </label>
+          <input
+            id="general-public-base-url"
+            className="settings-input"
+            type="text"
+            value={String((generalDraft && generalDraft.publicBaseUrl) || '')}
+            onChange={(event) =>
+              onGeneralDraftChange('publicBaseUrl', event.target.value)
+            }
+            placeholder="https://media.metacells.dev"
+          />
+        </div>
+        <p className="settings-provider-note">
+          Instagram uses this base URL to build public artifact media links and OAuth callback
+          URIs.
+        </p>
+        <p className="settings-provider-note">
+          Instagram callback URI:{' '}
+          {String(generalDraft?.publicBaseUrl || '').trim()
+            ? `${String(generalDraft.publicBaseUrl || '').trim().replace(/\/+$/, '')}/channels/instagram/oauth/callback`
+            : '{public-base-url}/channels/instagram/oauth/callback'}
+        </p>
+        <div className="settings-actions">
+          <button
+            type="button"
+            onClick={onSaveGeneralSettings}
+            disabled={!!savingGeneralSettings || !generalDirty}
+          >
+            {savingGeneralSettings ? 'Saving...' : 'Save public URL'}
+          </button>
         </div>
       </div>
 

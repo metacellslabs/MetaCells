@@ -6,6 +6,16 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function isInteractionRequestKind(value) {
+  const kind = normalizeText(value).toLowerCase();
+  return (
+    kind === 'interact' ||
+    kind === 'runtime-interaction' ||
+    kind === 'review' ||
+    kind === 'conversation'
+  );
+}
+
 export function isConfirmFormulaRaw(rawValue) {
   return /^\s*=\s*CONFIRM\s*\(/i.test(String(rawValue || ''));
 }
@@ -75,7 +85,7 @@ export async function resolveActionFormulaInvocation(input) {
     displayValue:
       normalizeText(normalizedRequest.statusText) ||
       normalizeText(source.statusText) ||
-      (kind === 'interact' ? 'Waiting for review' : 'Waiting for confirmation'),
+      (isInteractionRequestKind(kind) ? 'Waiting for review' : 'Waiting for confirmation'),
     request: normalizedRequest,
   };
 }

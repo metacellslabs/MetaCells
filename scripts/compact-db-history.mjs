@@ -159,7 +159,7 @@ async function main() {
   const runsSummary = await compactTerminalVirtualRuns();
 
   if (process.argv.includes('--vacuum')) {
-    const db = getDb();
+    const db = getDb('runtime');
     db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     db.exec('VACUUM;');
   }

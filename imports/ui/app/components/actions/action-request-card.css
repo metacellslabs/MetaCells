@@ -25,6 +25,7 @@
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .action-request-card__title-group {
@@ -47,7 +48,8 @@
 .action-request-card__time {
   font-size: 12px;
   color: var(--text-softer);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .action-request-card__status {
@@ -58,6 +60,9 @@
   background: var(--surface-soft);
   color: var(--text-soft);
   font-size: 11px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .action-request-card__progress-row {
@@ -76,6 +81,10 @@
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-size: 12px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .action-request-card__progress {
@@ -140,6 +149,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+  min-width: 0;
 }
 
 .action-request-button {
@@ -155,9 +165,26 @@
   font: inherit;
   line-height: 1;
   text-align: center;
+  min-width: 0;
+  max-width: 100%;
   color: var(--control-fg);
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+@media (max-width: 420px) {
+  .action-request-card {
+    padding: 14px;
+  }
+
+  .action-request-card__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .action-request-button {
+    width: 100%;
+  }
 }
 
 .action-request-button:disabled {

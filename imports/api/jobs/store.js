@@ -3,9 +3,9 @@ import { defineModel } from '../../../lib/orm.js';
 import { publishServerEvent } from '../../../server/ws-events.js';
 import { debugLog } from '../../lib/debug-log.js';
 
-export const Jobs = defineModel('jobs');
-export const JobLogs = defineModel('job_logs');
-export const DeadLetterJobs = defineModel('dead_letter_jobs');
+export const Jobs = defineModel('jobs', { store: 'runtime' });
+export const JobLogs = defineModel('job_logs', { store: 'runtime' });
+export const DeadLetterJobs = defineModel('dead_letter_jobs', { store: 'runtime' });
 
 const jobChangeWaitersByJobId = new Map();
 

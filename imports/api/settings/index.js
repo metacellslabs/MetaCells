@@ -673,6 +673,7 @@ async function getNormalizedSettingsDoc(rawSettings) {
       aiProviderModelCatalogs,
     ),
     aiProviderModelCatalogs,
+    general: normalizeGeneralSettings(settings.general, settings.communicationChannels),
     shortener: normalizeShortenerSettings(settings.shortener),
   };
 }
@@ -813,6 +814,7 @@ function createDefaultSettingsDoc() {
       DEFAULT_AI_PROVIDERS,
       activeAIProviderId,
     ),
+    general: normalizeGeneralSettings(null, []),
     communicationChannels: [],
     jobSettings: { ...DEFAULT_JOB_SETTINGS },
     hubPublish: normalizeHubPublishSettings(DEFAULT_HUB_PUBLISH_SETTINGS),
@@ -1106,6 +1108,34 @@ function normalizeHubPublishSettings(hubPublish) {
     username: String(source.username || source.email || '').trim(),
     password: String(source.password || ''),
     token: String(source.token || '').trim(),
+  };
+}
+
+function normalizePublicBaseUrl(value) {
+  const text = String(value || '').trim().replace(/\/+$/, '');
+  if (!text) return '';
+  const callbackMatch = text.match(/^(.*)\/channels\/[^/]+\/oauth\/callback$/i);
+  if (callbackMatch && callbackMatch[1]) {
+    return String(callbackMatch[1]).trim().replace(/\/+$/, '');
+  }
+  return text;
+}
+
+function getLegacyPublicBaseUrlFromChannels(channels) {
+  const list = Array.isArray(channels) ? channels : [];
+  for (let index = 0; index < list.length; index += 1) {
+    const candidate = normalizePublicBaseUrl(list[index]?.settings?.publicBaseUrl);
+    if (candidate) return candidate;
+  }
+  return '';
+}
+
+function normalizeGeneralSettings(general, communicationChannels) {
+  const source = general && typeof general === 'object' ? general : {};
+  return {
+    publicBaseUrl: normalizePublicBaseUrl(
+      source.publicBaseUrl || getLegacyPublicBaseUrlFromChannels(communicationChannels),
+    ),
   };
 }
 
@@ -1635,6 +1665,29 @@ registerMethods({
       },
     );
     return nextWorkbookUi;
+  },
+
+  async 'settings.updateGeneralSettings'(general) {
+    check(general, {
+      publicBaseUrl: Match.Maybe(String),
+    });
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const nextGeneral = normalizeGeneralSettings(
+      general,
+      current && current.communicationChannels,
+    );
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          general: nextGeneral,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    return nextGeneral;
   },
 
   async 'settings.updateDefaultAIProviders'(defaultAIProviders) {

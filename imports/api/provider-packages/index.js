@@ -4,7 +4,9 @@ import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 
 export const ProviderPackageDefinitions = defineModel('provider_package_definitions');
-export const ProviderRuntimeStates = defineModel('provider_runtime_states');
+export const ProviderRuntimeStates = defineModel('provider_runtime_states', {
+  store: 'runtime',
+});
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};

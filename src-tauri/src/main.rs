@@ -140,13 +140,15 @@ fn start_dev_backend(
   let logs_dir = data_root.join("logs");
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
-  let sqlite_path = data_root.join("metacells.db");
+  let sqlite_legacy_path = data_root.join("metacells.db");
+  let sqlite_state_path = data_root.join("metacells-state.db");
+  let sqlite_runtime_path = data_root.join("metacells-runtime.db");
   let log_path = logs_dir.join("tauri-backend-dev.log");
   let node_binary = resolve_dev_node_binary();
   write_bootstrap_log(
     app,
     &format!(
-      "start_dev_backend node={} server={} cwd={} url={} sqlite={} log={}",
+      "start_dev_backend node={} server={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} log={}",
       node_binary.display(),
       server_entry.display(),
       server_entry
@@ -154,7 +156,9 @@ fn start_dev_backend(
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
-      sqlite_path.display(),
+      sqlite_state_path.display(),
+      sqlite_runtime_path.display(),
+      sqlite_legacy_path.display(),
       log_path.display()
     ),
   );
@@ -167,7 +171,9 @@ fn start_dev_backend(
       .parent()
       .ok_or_else(|| String::from("Failed to resolve dev server directory"))?,
     &app_url,
-    &sqlite_path,
+    &sqlite_state_path,
+    &sqlite_runtime_path,
+    &sqlite_legacy_path,
     &log_path,
     &[],
   )?;
@@ -234,7 +240,9 @@ fn start_bundled_backend(
   let logs_dir = data_root.join("logs");
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
-  let sqlite_path = data_root.join("metacells.db");
+  let sqlite_legacy_path = data_root.join("metacells.db");
+  let sqlite_state_path = data_root.join("metacells-state.db");
+  let sqlite_runtime_path = data_root.join("metacells-runtime.db");
   let nats_store_dir = data_root.join("nats").join("jetstream");
   fs::create_dir_all(&nats_store_dir)
     .map_err(|error| format!("Failed to create NATS store dir: {error}"))?;
@@ -244,7 +252,7 @@ fn start_bundled_backend(
   write_bootstrap_log(
     app,
     &format!(
-      "start_bundled_backend node={} server={} worker={} nats={} cwd={} url={} sqlite={} nats_url={} nats_store={} log={} worker_log={} nats_log={}",
+      "start_bundled_backend node={} server={} worker={} nats={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} nats_url={} nats_store={} log={} worker_log={} nats_log={}",
       node_binary.display(),
       server_entry.display(),
       worker_entry.display(),
@@ -254,7 +262,9 @@ fn start_bundled_backend(
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
-      sqlite_path.display(),
+      sqlite_state_path.display(),
+      sqlite_runtime_path.display(),
+      sqlite_legacy_path.display(),
       nats_url,
       nats_store_dir.display(),
       log_path.display(),
@@ -282,7 +292,9 @@ fn start_bundled_backend(
       .parent()
       .ok_or_else(|| String::from("Failed to resolve bundled server directory"))?,
     &app_url,
-    &sqlite_path,
+    &sqlite_state_path,
+    &sqlite_runtime_path,
+    &sqlite_legacy_path,
     &log_path,
     &[
       ("METACELLS_ROLE", "web".to_string()),
@@ -302,7 +314,9 @@ fn start_bundled_backend(
         .parent()
         .ok_or_else(|| String::from("Failed to resolve bundled worker directory"))?,
       &app_url,
-      &sqlite_path,
+      &sqlite_state_path,
+      &sqlite_runtime_path,
+      &sqlite_legacy_path,
       &worker_log_path,
       &[
         ("METACELLS_ROLE", "worker".to_string()),
@@ -457,7 +471,9 @@ fn spawn_backend_process(
   server_entry: &Path,
   cwd: &Path,
   app_url: &str,
-  sqlite_path: &Path,
+  sqlite_state_path: &Path,
+  sqlite_runtime_path: &Path,
+  sqlite_legacy_path: &Path,
   log_path: &Path,
   extra_env: &[(&str, String)],
 ) -> Result<Child, String> {
@@ -465,7 +481,9 @@ fn spawn_backend_process(
   command.arg(server_entry);
   command.current_dir(cwd);
   command.env("PORT", app_url_port(app_url)?.to_string());
-  command.env("SQLITE_PATH", sqlite_path);
+  command.env("SQLITE_STATE_PATH", sqlite_state_path);
+  command.env("SQLITE_RUNTIME_PATH", sqlite_runtime_path);
+  command.env("SQLITE_PATH", sqlite_legacy_path);
   command.env("BIND_IP", "127.0.0.1");
   command.stdin(Stdio::null());
   for (name, value) in extra_env.iter() {
