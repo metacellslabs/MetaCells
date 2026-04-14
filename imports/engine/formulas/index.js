@@ -30,7 +30,9 @@ import _OR from './OR.js';
 import _PDF from './PDF.js';
 import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
+import _SHORT from './SHORT.js';
 import _SPEAK from './SPEAK.js';
+import _STATS from './STATS.js';
 import _SUM from './SUM.js';
 import _SUMIF from './SUMIF.js';
 import _TODAY from './TODAY.js';
@@ -71,7 +73,9 @@ const ALL_MODULES = {
   './PDF.js': { default: _PDF },
   './RIGHT.js': { default: _RIGHT },
   './ROUND.js': { default: _ROUND },
+  './SHORT.js': { default: _SHORT },
   './SPEAK.js': { default: _SPEAK },
+  './STATS.js': { default: _STATS },
   './SUM.js': { default: _SUM },
   './SUMIF.js': { default: _SUMIF },
   './TODAY.js': { default: _TODAY },

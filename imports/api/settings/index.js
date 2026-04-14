@@ -34,6 +34,12 @@ export const DEFAULT_HUB_PUBLISH_SETTINGS = {
   password: '',
   token: '',
 };
+export const DEFAULT_SHORTENER_SETTINGS = {
+  apiBaseUrl: rewriteLoopbackBaseUrl(
+    String(process.env.SHORTENER_API_URL || '').trim(),
+  ),
+  token: String(process.env.SHORTENER_API_TOKEN || '').trim(),
+};
 export const DEFAULT_WORKBOOK_UI_SETTINGS = {
   theme: 'light',
   showDebugConsole: false,
@@ -667,6 +673,7 @@ async function getNormalizedSettingsDoc(rawSettings) {
       aiProviderModelCatalogs,
     ),
     aiProviderModelCatalogs,
+    shortener: normalizeShortenerSettings(settings.shortener),
   };
 }
 
@@ -809,6 +816,7 @@ function createDefaultSettingsDoc() {
     communicationChannels: [],
     jobSettings: { ...DEFAULT_JOB_SETTINGS },
     hubPublish: normalizeHubPublishSettings(DEFAULT_HUB_PUBLISH_SETTINGS),
+    shortener: normalizeShortenerSettings(DEFAULT_SHORTENER_SETTINGS),
     workbookUi: normalizeWorkbookUiSettings(DEFAULT_WORKBOOK_UI_SETTINGS),
     createdAt: now,
     updatedAt: now,
@@ -1098,6 +1106,23 @@ function normalizeHubPublishSettings(hubPublish) {
     username: String(source.username || source.email || '').trim(),
     password: String(source.password || ''),
     token: String(source.token || '').trim(),
+  };
+}
+
+function normalizeShortenerSettings(shortener) {
+  const source =
+    shortener && typeof shortener === 'object' ? shortener : {};
+  return {
+    apiBaseUrl: rewriteLoopbackBaseUrl(
+      String(
+        source.apiBaseUrl ||
+          DEFAULT_SHORTENER_SETTINGS.apiBaseUrl ||
+          '',
+      ).trim(),
+    ),
+    token: String(
+      source.token || DEFAULT_SHORTENER_SETTINGS.token || '',
+    ).trim(),
   };
 }
 
@@ -1391,6 +1416,11 @@ export async function getHubPublishSettings() {
   return normalizeHubPublishSettings(settings && settings.hubPublish);
 }
 
+export async function getShortenerSettings() {
+  const settings = await ensureDefaultSettings();
+  return normalizeShortenerSettings(settings && settings.shortener);
+}
+
 export async function getWorkbookUiSettings() {
   const settings = await ensureDefaultSettings();
   return normalizeWorkbookUiSettings(settings && settings.workbookUi);
@@ -1565,6 +1595,26 @@ registerMethods({
       },
     );
     return nextHubPublish;
+  },
+
+  async 'settings.updateShortenerSettings'(shortener) {
+    check(shortener, {
+      apiBaseUrl: Match.Maybe(String),
+      token: Match.Maybe(String),
+    });
+
+    await ensureDefaultSettings();
+    const nextShortener = normalizeShortenerSettings(shortener);
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          shortener: nextShortener,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    return nextShortener;
   },
 
   async 'settings.updateWorkbookUiSettings'(workbookUi) {

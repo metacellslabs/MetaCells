@@ -7,6 +7,10 @@ import {
   resolveChannelFormulaInvocation,
 } from '../../channels/formula-runtime.js';
 import {
+  applyShortlinkFormulaRuntimeMeta,
+  resolveShortlinkFormulaInvocation,
+} from '../../shortlinks/formula-runtime.js';
+import {
   applyActionFormulaRuntimeMeta,
   resolveActionFormulaInvocation,
 } from '../../actions/formula-runtime.js';
@@ -359,6 +363,17 @@ function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
 function resolvePendingChannelFormulaResult(result, runtimeMeta, connectorId) {
   const output = result && typeof result === 'object' ? result : {};
   applyChannelFormulaRuntimeMeta(output, runtimeMeta, connectorId);
+  return {
+    hasComputedValue: Object.prototype.hasOwnProperty.call(output, 'computedValue'),
+    computedValue: output.computedValue,
+    state: String(output.state || '').trim().toLowerCase(),
+    error: String(output.error || '').trim(),
+  };
+}
+
+function resolvePendingShortlinkFormulaResult(result, runtimeMeta) {
+  const output = result && typeof result === 'object' ? result : {};
+  applyShortlinkFormulaRuntimeMeta(output, runtimeMeta);
   return {
     hasComputedValue: Object.prototype.hasOwnProperty.call(output, 'computedValue'),
     computedValue: output.computedValue,
@@ -1611,6 +1626,7 @@ export async function computeSheetSnapshot({
         const sourceDependencyCollector = createDependencyCollector();
         const sourceRuntimeMeta = {};
         let sourceCardsResult = null;
+        let sourceShortlinkResult = null;
         try {
           const sourceRawValue = storageService.getCellValue(
             sourceSheetId,
@@ -1705,6 +1721,23 @@ export async function computeSheetSnapshot({
               computedValue = sourceCardsResult.computedValue;
             }
           }
+          if (
+            sourceRuntimeMeta.shortlinkFormulaInvocation &&
+            sourceRuntimeMeta.shortlinkFormulaInvocation.pending
+          ) {
+            sourceShortlinkResult = resolvePendingShortlinkFormulaResult(
+              await resolveShortlinkFormulaInvocation({
+                ...sourceRuntimeMeta.shortlinkFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sourceSheetId,
+                rootCellId: sourceCellId,
+              }),
+              sourceRuntimeMeta,
+            );
+            if (sourceShortlinkResult.hasComputedValue) {
+              computedValue = sourceShortlinkResult.computedValue;
+            }
+          }
           const sourceDependencies = sourceDependencyCollector.snapshot();
           const dependencySignature = buildDependencySignatureCached(
             storageService,
@@ -1726,16 +1759,17 @@ export async function computeSheetSnapshot({
           storageService.setComputedCellValue(
             sourceSheetId,
             sourceCellId,
-              computedValue,
-              sourceCardsResult && sourceCardsResult.state
-                ? sourceCardsResult.state
-                : inferFormulaRuntimeState(
-                    storageService.getCellValue(sourceSheetId, sourceCellId),
-                    computedValue,
-                    storageService.getCellMeta(sourceSheetId, sourceCellId),
-                    sourceRuntimeMeta,
-                  ),
-            sourceCardsResult ? String(sourceCardsResult.error || '') : '',
+            computedValue,
+            (sourceShortlinkResult && sourceShortlinkResult.state) ||
+              (sourceCardsResult && sourceCardsResult.state) ||
+              inferFormulaRuntimeState(
+                storageService.getCellValue(sourceSheetId, sourceCellId),
+                computedValue,
+                storageService.getCellMeta(sourceSheetId, sourceCellId),
+                sourceRuntimeMeta,
+              ),
+            (sourceShortlinkResult && String(sourceShortlinkResult.error || '')) ||
+              (sourceCardsResult ? String(sourceCardsResult.error || '') : ''),
             {
               dependencySignature,
               ...(Object.prototype.hasOwnProperty.call(
@@ -1873,6 +1907,7 @@ export async function computeSheetSnapshot({
           const dependencyCollector = createDependencyCollector();
           const runtimeMeta = {};
           let cardsResult = null;
+          let shortlinkResult = null;
           try {
             const rawValue = storageService.getCellValue(sheetId, cellId);
             if (
@@ -1964,6 +1999,23 @@ export async function computeSheetSnapshot({
                 computedValue = cardsResult.computedValue;
               }
             }
+            if (
+              runtimeMeta.shortlinkFormulaInvocation &&
+              runtimeMeta.shortlinkFormulaInvocation.pending
+            ) {
+              shortlinkResult = resolvePendingShortlinkFormulaResult(
+                await resolveShortlinkFormulaInvocation({
+                  ...runtimeMeta.shortlinkFormulaInvocation,
+                  sheetDocumentId,
+                  activeSheetId: sheetId,
+                  rootCellId: cellId,
+                }),
+                runtimeMeta,
+              );
+              if (shortlinkResult.hasComputedValue) {
+                computedValue = shortlinkResult.computedValue;
+              }
+            }
             asyncDependenciesBySheet[sheetId][cellId] =
               dependencyCollector.snapshot();
             asyncComputedValues[sheetId][cellId] = computedValue;
@@ -1985,15 +2037,16 @@ export async function computeSheetSnapshot({
               sheetId,
               cellId,
               computedValue,
-              cardsResult && cardsResult.state
-                ? cardsResult.state
-                : inferFormulaRuntimeState(
-                    storageService.getCellValue(sheetId, cellId),
-                    computedValue,
-                    storageService.getCellMeta(sheetId, cellId),
-                    runtimeMeta,
-                  ),
-              cardsResult ? String(cardsResult.error || '') : '',
+              (shortlinkResult && shortlinkResult.state) ||
+                (cardsResult && cardsResult.state) ||
+                inferFormulaRuntimeState(
+                  storageService.getCellValue(sheetId, cellId),
+                  computedValue,
+                  storageService.getCellMeta(sheetId, cellId),
+                  runtimeMeta,
+                ),
+              (shortlinkResult && String(shortlinkResult.error || '')) ||
+                (cardsResult ? String(cardsResult.error || '') : ''),
               {
                 dependencySignature,
                 ...(Object.prototype.hasOwnProperty.call(
@@ -2232,10 +2285,11 @@ export async function computeSheetSnapshot({
           );
           continue;
         }
-          const dependencyCollector = createDependencyCollector();
-          const runtimeMeta = {};
-          let cardsResult = null;
-          try {
+        const dependencyCollector = createDependencyCollector();
+        const runtimeMeta = {};
+        let cardsResult = null;
+        let shortlinkResult = null;
+        try {
           let computedValue = await evaluateCellWithSearchEmbeddings(
             formulaEngine,
             storageService,
@@ -2308,6 +2362,23 @@ export async function computeSheetSnapshot({
               computedValue = cardsResult.computedValue;
             }
           }
+          if (
+            runtimeMeta.shortlinkFormulaInvocation &&
+            runtimeMeta.shortlinkFormulaInvocation.pending
+          ) {
+            shortlinkResult = resolvePendingShortlinkFormulaResult(
+              await resolveShortlinkFormulaInvocation({
+                ...runtimeMeta.shortlinkFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sheetId,
+                rootCellId: cellId,
+              }),
+              runtimeMeta,
+            );
+            if (shortlinkResult.hasComputedValue) {
+              computedValue = shortlinkResult.computedValue;
+            }
+          }
           sheetValues[cellId] = computedValue;
           sheetDependencies[cellId] = dependencyCollector.snapshot();
           sheetProcessedEventIds[cellId] = buildProcessedChannelEventIdsCached(
@@ -2334,15 +2405,16 @@ export async function computeSheetSnapshot({
             sheetId,
             cellId,
             computedValue,
-            cardsResult && cardsResult.state
-              ? cardsResult.state
-              : inferFormulaRuntimeState(
-                  storageService.getCellValue(sheetId, cellId),
-                  computedValue,
-                  storageService.getCellMeta(sheetId, cellId),
-                  runtimeMeta,
-                ),
-            cardsResult ? String(cardsResult.error || '') : '',
+            (shortlinkResult && shortlinkResult.state) ||
+              (cardsResult && cardsResult.state) ||
+              inferFormulaRuntimeState(
+                storageService.getCellValue(sheetId, cellId),
+                computedValue,
+                storageService.getCellMeta(sheetId, cellId),
+                runtimeMeta,
+              ),
+            (shortlinkResult && String(shortlinkResult.error || '')) ||
+              (cardsResult ? String(cardsResult.error || '') : ''),
             {
               dependencySignature,
               ...(Object.prototype.hasOwnProperty.call(
