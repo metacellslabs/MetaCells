@@ -2,10 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import puppeteer from 'puppeteer';
+import { buildLocalServiceBaseUrl, getConfiguredPort } from '../lib/service-defaults.js';
 
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
 const appRoot = path.join(repoRoot, 'app');
-const previewUrl = process.env.METACELLS_LOGO_PREVIEW_URL || 'http://127.0.0.1:3401/__logo-icon';
+const previewUrl =
+  process.env.METACELLS_LOGO_PREVIEW_URL ||
+  buildLocalServiceBaseUrl(getConfiguredPort('METACELLS_LOGO_PREVIEW_PORT', 3401), {
+    path: '/__logo-icon',
+  });
 const masterIconPath = path.join(repoRoot, 'tmp', 'metacells-logo-app-icon-master.png');
 
 const targets = [

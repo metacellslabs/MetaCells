@@ -665,8 +665,8 @@ export class SpreadsheetApp {
       this.pasteFromClipboard();
       return;
     }
-    if (action === 'schedule') {
-      this.showScheduleDialogForContextCell();
+    if (action === 'view-schedule-runs') {
+      this.showScheduleRunsForContextCell();
       return;
     }
     if (action === 'toggle-lock') {

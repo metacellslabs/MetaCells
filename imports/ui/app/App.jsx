@@ -3,13 +3,17 @@ import { HelpOverlay } from '../help/HelpOverlay.jsx';
 import { buildAppRoutes } from './routes.jsx';
 import { Routes } from './router.jsx';
 import { fetchSettingsCached } from './pages/ui-data-cache.js';
+import { AuthGate, useAuth } from './auth.jsx';
 
 export const App = () => {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const auth = useAuth();
 
   useEffect(() => {
+    if (auth.ready !== true) return;
+    if (auth.enabled === true && auth.authenticated !== true) return;
     fetchSettingsCached().catch(() => {});
-  }, []);
+  }, [auth.authenticated, auth.enabled, auth.ready]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.body) return undefined;
@@ -40,7 +44,9 @@ export const App = () => {
           </main>
         }
       >
-        <Routes>{buildAppRoutes(() => setIsHelpOpen(true))}</Routes>
+        <AuthGate>
+          <Routes>{buildAppRoutes(() => setIsHelpOpen(true))}</Routes>
+        </AuthGate>
       </Suspense>
     </>
   );

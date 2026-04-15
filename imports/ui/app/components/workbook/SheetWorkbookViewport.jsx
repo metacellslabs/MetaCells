@@ -15,7 +15,7 @@ import {
   WorkbookAssistantPanel,
   WorkbookContextMenu,
   WorkbookFormulaTrackerPanel,
-  WorkbookScheduleDialog,
+  WorkbookScheduleRunsDialog,
 } from './WorkbookPanels.jsx';
 import { WorkbookReportShell } from './WorkbookReportShell.jsx';
 
@@ -70,7 +70,7 @@ export function SheetWorkbookViewport({
       <WorkbookFormulaTrackerPanel workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookAddTabMenu workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookContextMenu workbookUiState={workbookUiState} appRef={appRef} />
-      <WorkbookScheduleDialog workbookUiState={workbookUiState} appRef={appRef} />
+      <WorkbookScheduleRunsDialog workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookReportShell
         workbookUiState={workbookUiState}
         appRef={appRef}

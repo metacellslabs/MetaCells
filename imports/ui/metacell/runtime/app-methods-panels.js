@@ -4,11 +4,11 @@ let panelRuntimeLoaded = null;
 function loadPanelRuntime() {
   if (!panelRuntimePromise) {
     panelRuntimePromise = Promise.all([
-      import('./schedule-runtime.js'),
+      import('./schedule-runs-runtime.js'),
       import('./assistant-runtime.js'),
       import('./formula-tracker-runtime.js'),
-    ]).then(([scheduleModule, assistantModule, trackerModule]) => ({
-      schedule: scheduleModule,
+    ]).then(([scheduleRunsModule, assistantModule, trackerModule]) => ({
+      scheduleRuns: scheduleRunsModule,
       assistant: assistantModule,
       tracker: trackerModule,
     }));
@@ -26,11 +26,11 @@ function publishIfReady(app) {
 }
 
 export function installPanelMethods(SpreadsheetApp) {
-  SpreadsheetApp.prototype.setupScheduleDialog = function () {
-    if (this._scheduleDialogSetupRequested) return;
-    this._scheduleDialogSetupRequested = true;
-    loadPanelRuntime().then(({ schedule }) => {
-      schedule.setupScheduleDialog(this);
+  SpreadsheetApp.prototype.setupScheduleRunsDialog = function () {
+    if (this._scheduleRunsDialogSetupRequested) return;
+    this._scheduleRunsDialogSetupRequested = true;
+    loadPanelRuntime().then(({ scheduleRuns }) => {
+      scheduleRuns.setupScheduleRunsDialog(this);
       publishIfReady(this);
     });
   };
@@ -97,32 +97,32 @@ export function installPanelMethods(SpreadsheetApp) {
     });
   };
 
-  SpreadsheetApp.prototype.showScheduleDialogForCell = function (cellId) {
-    return loadPanelRuntime().then(({ schedule }) => {
-      schedule.showScheduleDialogForCell(this, cellId);
+  SpreadsheetApp.prototype.showScheduleRunsForCell = function (cellId) {
+    return loadPanelRuntime().then(({ scheduleRuns }) => {
+      scheduleRuns.showScheduleRunsForCell(this, cellId);
       publishIfReady(this);
     });
   };
 
-  SpreadsheetApp.prototype.showScheduleDialogForContextCell = function () {
-    return loadPanelRuntime().then(({ schedule }) => {
-      schedule.showScheduleDialogForContextCell(this);
+  SpreadsheetApp.prototype.showScheduleRunsForContextCell = function () {
+    return loadPanelRuntime().then(({ scheduleRuns }) => {
+      scheduleRuns.showScheduleRunsForContextCell(this);
       publishIfReady(this);
     });
   };
 
-  SpreadsheetApp.prototype.hideScheduleDialog = function () {
-    return loadPanelRuntime().then(({ schedule }) => {
-      schedule.hideScheduleDialog(this);
+  SpreadsheetApp.prototype.hideScheduleRunsDialog = function () {
+    return loadPanelRuntime().then(({ scheduleRuns }) => {
+      scheduleRuns.hideScheduleRunsDialog(this);
       publishIfReady(this);
     });
   };
 
-  SpreadsheetApp.prototype.getScheduleDialogUiState = function () {
-    if (!this._scheduleDialogSetupRequested || !panelRuntimeLoaded) {
-      return { open: false, cellId: '', cron: '', timezone: '', isSaving: false };
+  SpreadsheetApp.prototype.getScheduleRunsUiState = function () {
+    if (!this._scheduleRunsDialogSetupRequested || !panelRuntimeLoaded) {
+      return { open: false, sheetId: '', cellId: '' };
     }
-    return panelRuntimeLoaded.schedule.getScheduleDialogUiState(this);
+    return panelRuntimeLoaded.scheduleRuns.getScheduleRunsUiState(this);
   };
 
   SpreadsheetApp.prototype.getAssistantUiState = function () {

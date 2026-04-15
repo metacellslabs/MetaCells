@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { Route } from './router.jsx';
+import { AuthCallbackPage } from './auth.jsx';
 
 const HomePage = lazy(() =>
   import('./pages/HomePage.jsx').then((module) => ({
@@ -81,15 +82,16 @@ export function buildAppRoutes(onOpenHelp) {
       />
       <Route path="/sheet/:sheetId" element={<SheetPage onOpenHelp={onOpenHelp} />} />
       <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/actions" element={<ActionRequestsPage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
       <Route path="/__logo-icon" element={<LogoIconPreviewPage />} />
       <Route path="/test" element={<TestPage />} />
-      <Route path="/run" element={<HomePage mode="run" />} />
-      <Route path="/sandbox" element={<HomePage mode="sandbox" />} />
-      <Route path="/" element={<HomePage mode="run" />} />
-      <Route path="/home" element={<HomePage mode="run" />} />
+      <Route path="/run" element={<HomePage key="home-run" mode="run" />} />
+      <Route path="/sandbox" element={<HomePage key="home-sandbox" mode="sandbox" />} />
+      <Route path="/" element={<HomePage key="home-root" mode="run" />} />
+      <Route path="/home" element={<HomePage key="home-home" mode="run" />} />
       <Route path="*" element={<NotFoundPage />} />
     </>
   );

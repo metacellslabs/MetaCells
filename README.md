@@ -12,6 +12,136 @@ This directory contains the standalone MetaCells runtime:
 - virtual formulas
 - desktop packaging support
 
+## Main Config
+
+Main runtime settings now live in `app/.env`.
+
+Current primary keys:
+
+- `PORT`
+- `ROOT_URL`
+- `METACELLS_PUBLIC_APP_URL`
+- `METACELLS_LOOPBACK_HOST`
+- `METACELLS_VITE_API_TARGET`
+- `METACELLS_VITE_WS_TARGET`
+
+Optional service URL defaults:
+
+- `METACELLS_SEARCH_API_URL`
+- `METACELLS_TTS_API_URL`
+- `METACELLS_OLLAMA_BASE_URL`
+- `METACELLS_LM_STUDIO_BASE_URL`
+- `METACELLS_IMAGE_GENERATOR_BASE_URL`
+- `METACELLS_COMFY_BASE_URL`
+- `SHORTENER_API_URL`
+- `METACELLS_NATS_URL`
+- `METACELLS_HUB_API_URL`
+
+Copy `app/.env.example` when bringing up a new environment and then fill the auth secrets as needed.
+
+## App Auth
+
+`app/` now supports optional Google sign-in for browser and mobile clients.
+
+The model is intentionally `JWT only`:
+
+- no server-side auth session store
+- no Redis requirement
+- no in-memory affinity to one runtime instance
+- short-lived signed access token
+- signed refresh token
+- signed Google OAuth `state`
+
+This means any runtime instance can validate protected requests locally as long as the instances share the same auth configuration:
+
+- `METACELLS_AUTH_SECRET`
+- `METACELLS_GOOGLE_CLIENT_ID`
+- `METACELLS_GOOGLE_CLIENT_SECRET`
+
+Optional auth env:
+
+- `METACELLS_AUTH_REQUIRED=true`
+  - force auth on protected app routes
+- `METACELLS_AUTH_ACCESS_TTL_SECONDS`
+- `METACELLS_AUTH_REFRESH_TTL_SECONDS`
+- `METACELLS_AUTH_ALLOWED_RETURN_ORIGINS`
+  - comma-separated extra origins allowed as OAuth return targets
+
+Protected surfaces:
+
+- `POST /api/rpc`
+- mobile automation endpoints
+- installed automation run endpoints
+- assistant workbook creation
+- `/ws`
+
+Public surfaces remain public:
+
+- static assets
+- `/api/auth/config`
+- Google sign-in start and callback routes
+
+Client behavior:
+
+- browser stores the app auth session locally
+- each protected request sends `Authorization: Bearer <access-token>`
+- websocket connects with the same access token
+- refresh uses the signed refresh token and does not require a shared session database
+
+Important limitation:
+
+- this keeps auth stateless and horizontally scalable
+- revoke/logout is weak compared with a Redis-backed or DB-backed refresh-token store
+- if stronger revoke semantics are needed later, keep access tokens stateless and move refresh-token rotation/revoke into Redis or Postgres
+
+## Mobile Push
+
+Recommended production push setup for the mobile app is documented in:
+
+- `app/docs/mobile-push-notifications.md`
+
+The short version:
+
+- use Firebase Cloud Messaging for Android and iOS
+- keep token storage and send logic inside `app/`
+- use APNs through Firebase for iOS
+
+## Artifact Binary Storage
+
+Binary artifacts are now written through a storage interface instead of calling the local filesystem directly from artifact code.
+
+Current default implementation:
+
+- local filesystem under `.data/artifacts/binary`
+
+Current seam:
+
+- `imports/api/artifacts/storage.js`
+  - `writeBinary(...)`
+  - `readBinary(...)`
+
+This keeps the current local-disk behavior but makes later migration to S3-compatible object storage straightforward without changing artifact callers.
+
+## Desktop Packaging
+
+Desktop packaging still follows the same standalone model:
+
+- Tauri shell
+- bundled Node runtime
+- bundled web server
+- bundled worker
+- bundled NATS/JetStream
+- local writable app-data directories for SQLite and broker state
+
+The new app auth layer does not change that packaging model.
+
+Default standalone behavior stays the same:
+
+- if Google auth env is not configured, app auth is effectively off
+- the desktop app still boots as a self-contained local runtime
+
+If you later want desktop sign-in against Google as well, use the same auth env in the bundled runtime and register the desktop callback/return target appropriately.
+
 Important: this runtime is SQLite-backed, not Meteor/Mongo-backed. When tracing workbook state, RPC behavior, jobs, or recompute paths, use the code under `app/`.
 
 ## Top-Level Orientation

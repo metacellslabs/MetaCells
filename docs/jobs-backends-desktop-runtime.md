@@ -79,6 +79,23 @@ For Tauri packaging:
 - use app-owned writable directories for stream storage
 - ensure clean shutdown so the broker flushes state before process exit
 
+## Auth Notes
+
+Desktop packaging still uses the standalone local-runtime model.
+
+The app-level Google sign-in layer does not require a shared session store:
+
+- access tokens are locally verifiable JWTs
+- refresh tokens are signed tokens
+- OAuth `state` is signed and self-contained
+
+So the desktop bundle does not need Redis or another auth-session service just to keep the auth layer scalable.
+
+Default desktop expectation:
+
+- if auth env is not configured, the bundled app behaves as before
+- if auth env is configured, any bundled web runtime instance can validate tokens locally with the shared secret
+
 ## Verification Matrix
 
 Before release, verify:

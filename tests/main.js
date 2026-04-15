@@ -224,6 +224,126 @@ describe('metacells', function () {
     );
   });
 
+  it('reports a formula syntax error for malformed CONFIRM formulas', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=COnfirm("hello"',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      ['A1'],
+    );
+
+    assert.throws(
+      () => formulaEngine.evaluateCell('sheet-1', 'A1', {}),
+      /Formula syntax error:/,
+    );
+  });
+
+  it('reports a formula syntax error for a bare function reference without parentheses', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=ABS',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      ['A1'],
+    );
+
+    assert.throws(
+      () => formulaEngine.evaluateCell('sheet-1', 'A1', {}),
+      /Missing \(\) after function name "ABS"/,
+    );
+  });
+
+  it('treats built-in formula names as case-insensitive during evaluation', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=COnfirm("hello")',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      ['A1'],
+    );
+
+    const runtimeMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'A1', {}, { runtimeMeta });
+
+    assert.strictEqual(result, false);
+    assert.ok(runtimeMeta.actionFormulaInvocation);
+    assert.strictEqual(runtimeMeta.actionFormulaInvocation.kind, 'confirm');
+    assert.strictEqual(runtimeMeta.actionFormulaInvocation.message, 'hello');
+  });
+
   it('INTERACT formula uses the first attachment mention as preview media for channel actions', async function () {
     const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
 
@@ -5194,6 +5314,143 @@ describe('metacells', function () {
       );
     });
 
+    it('queues local image generator jobs through create, job, and file endpoints', async function () {
+      const originalFetch = global.fetch;
+      const settingsBefore = await invokeRpc('settings.get');
+      const imageProviderBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'image-generator',
+      );
+      const calls = [];
+
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        const method = String(options.method || 'GET').toUpperCase();
+        const call = {
+          url: target,
+          method,
+          body: typeof options.body === 'string' ? JSON.parse(options.body) : null,
+        };
+        calls.push(call);
+
+        if (target === 'http://127.0.0.1:5500/create' && method === 'POST') {
+          const webhookUrl = String(call.body?.webhook || '').trim();
+          const webhookMatch = webhookUrl.match(/\/api\/providers\/image-generator\/webhook\/([^/?#]+)/i);
+          const webhookToken = webhookMatch ? decodeURIComponent(webhookMatch[1]) : '';
+          if (webhookToken) {
+            const { acceptLocalImageGeneratorWebhook } = await import('../imports/api/ai/index.js');
+            const boundary = '----MetaCellsTestBoundary';
+            const pngBytes = Buffer.from([137, 80, 78, 71, 1, 2, 3, 4]);
+            const multipartBody = Buffer.concat([
+              Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="jobId"\r\n\r\njob-123\r\n`,
+                'utf8',
+              ),
+              Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="job-123.png"\r\nContent-Type: image/png\r\n\r\n`,
+                'utf8',
+              ),
+              pngBytes,
+              Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
+            ]);
+            setTimeout(() => {
+              acceptLocalImageGeneratorWebhook(webhookToken, {
+                contentType: `multipart/form-data; boundary=${boundary}`,
+                rawBody: multipartBody,
+              }).catch(() => {});
+            }, 0);
+          }
+          return {
+            ok: true,
+            async json() {
+              return { jobId: 'job-123' };
+            },
+          };
+        }
+
+        if (target === 'http://127.0.0.1:5500/job/job-123' && method === 'GET') {
+          const pollCount = calls.filter((entry) => entry.url === target).length;
+          return {
+            ok: true,
+            async json() {
+              return {
+                jobId: 'job-123',
+                status: pollCount >= 2 ? 'done' : 'processing',
+                file: pollCount >= 2 ? 'data/job-123.png' : null,
+                error: null,
+              };
+            },
+          };
+        }
+
+        if (target === 'http://127.0.0.1:5500/file/job-123' && method === 'GET') {
+          return {
+            ok: true,
+            async arrayBuffer() {
+              return Uint8Array.from([137, 80, 78, 71, 1, 2, 3, 4]).buffer;
+            },
+          };
+        }
+
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'image-generator',
+          name: 'Local Image Generator',
+          type: 'image_generator',
+          baseUrl: 'http://127.0.0.1:5500',
+          model: 'comfyui-local',
+          apiKey: '',
+          enabled: true,
+        });
+        await invokeRpc('settings.updateDefaultAIProviders', {
+          text2text: settingsBefore.defaultAIProviders.text2text,
+          image2text: settingsBefore.defaultAIProviders.image2text,
+          imageGeneration: {
+            providerId: 'image-generator',
+            modelId: 'comfyui-local',
+          },
+          videoGeneration: settingsBefore.defaultAIProviders.videoGeneration,
+          audioGeneration: settingsBefore.defaultAIProviders.audioGeneration,
+        });
+
+        const result = await invokeRpc('ai.generateImageAttachment', 'storm over the harbor', {
+          cacheKey: '',
+          fileName: 'storm.png',
+          queueMeta: null,
+        });
+
+        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        const createCall = calls.find((entry) => entry.url === 'http://127.0.0.1:5500/create');
+        assert.ok(createCall);
+        assert.strictEqual(createCall.body.text, 'storm over the harbor');
+        assert.strictEqual(createCall.body.width, 1024);
+        assert.strictEqual(createCall.body.height, 1024);
+        assert.ok(
+          String(createCall.body.webhook || '').includes('/api/providers/image-generator/webhook/'),
+        );
+        assert.ok(
+          !calls.some((entry) => entry.url === 'http://127.0.0.1:5500/job/job-123'),
+        );
+        assert.ok(
+          !calls.some((entry) => entry.url === 'http://127.0.0.1:5500/file/job-123'),
+        );
+      } finally {
+        global.fetch = originalFetch;
+        await invokeRpc('settings.updateDefaultAIProviders', settingsBefore.defaultAIProviders);
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'image-generator',
+          name: imageProviderBefore?.name || 'Local Image Generator',
+          type: imageProviderBefore?.type || 'image_generator',
+          baseUrl: imageProviderBefore?.baseUrl || 'http://127.0.0.1:5500',
+          model: imageProviderBefore?.model || 'comfyui-local',
+          apiKey: imageProviderBefore?.apiKey || '',
+          enabled: imageProviderBefore?.enabled !== false,
+        });
+      }
+    });
+
     it('persists simple cell formats in workbook storage', async function () {
       const { WorkbookStorageAdapter } =
         await import('../imports/engine/workbook-storage-adapter.js');
@@ -8262,3 +8519,216 @@ describe('metacells', function () {
 });
 
 registerWorkbookSpecTests();
+
+describe('app auth and artifact storage seams', function () {
+  const originalAuthSecret = process.env.METACELLS_AUTH_SECRET;
+  const originalGoogleClientId = process.env.METACELLS_GOOGLE_CLIENT_ID;
+  const originalGoogleClientSecret = process.env.METACELLS_GOOGLE_CLIENT_SECRET;
+
+  beforeEach(function () {
+    process.env.METACELLS_AUTH_SECRET = 'test-auth-secret-for-metacells';
+    process.env.METACELLS_GOOGLE_CLIENT_ID = 'google-client-id';
+    process.env.METACELLS_GOOGLE_CLIENT_SECRET = 'google-client-secret';
+  });
+
+  afterEach(function () {
+    if (typeof originalAuthSecret === 'undefined') {
+      delete process.env.METACELLS_AUTH_SECRET;
+    } else {
+      process.env.METACELLS_AUTH_SECRET = originalAuthSecret;
+    }
+    if (typeof originalGoogleClientId === 'undefined') {
+      delete process.env.METACELLS_GOOGLE_CLIENT_ID;
+    } else {
+      process.env.METACELLS_GOOGLE_CLIENT_ID = originalGoogleClientId;
+    }
+    if (typeof originalGoogleClientSecret === 'undefined') {
+      delete process.env.METACELLS_GOOGLE_CLIENT_SECRET;
+    } else {
+      process.env.METACELLS_GOOGLE_CLIENT_SECRET = originalGoogleClientSecret;
+    }
+  });
+
+  it('issues signed app access tokens without server-side session state', async function () {
+    const { issueAccessToken, verifyAccessToken } = await import(
+      '../imports/api/auth/index.js'
+    );
+
+    const token = issueAccessToken({
+      id: 'google:123',
+      email: 'person@example.com',
+      name: 'Example Person',
+      role: 'user',
+    });
+    const payload = verifyAccessToken(token);
+
+    assert.strictEqual(payload.type, 'access');
+    assert.strictEqual(payload.sub, 'google:123');
+    assert.strictEqual(payload.email, 'person@example.com');
+    assert.strictEqual(payload.role, 'user');
+    assert.ok(Number(payload.exp) > Number(payload.iat));
+  });
+
+  it('scopes workbooks to the authenticated app user', async function () {
+    const {
+      invokeMethod,
+      invokeMethodWithContext,
+      SYSTEM_METHOD_CONTEXT,
+    } = await import('../lib/rpc.js');
+    const { upsertGoogleUser } = await import('../imports/api/auth/index.js');
+
+    const owner = await upsertGoogleUser({
+      sub: 'owner-user',
+      email: 'owner@example.com',
+      email_verified: true,
+      name: 'Owner User',
+    });
+    const stranger = await upsertGoogleUser({
+      sub: 'stranger-user',
+      email: 'stranger@example.com',
+      email_verified: true,
+      name: 'Stranger User',
+    });
+    const ownerContext = { userId: owner._id, user: { id: owner._id } };
+    const strangerContext = {
+      userId: stranger._id,
+      user: { id: stranger._id },
+    };
+
+    const sheetId = await invokeMethodWithContext(
+      ownerContext,
+      'sheets.create',
+      'Owned Workbook',
+    );
+    const ownerSheets = await invokeMethodWithContext(ownerContext, 'sheets.list');
+    const strangerSheets = await invokeMethodWithContext(
+      strangerContext,
+      'sheets.list',
+    );
+    const ownerSheet = await invokeMethodWithContext(
+      ownerContext,
+      'sheets.one',
+      sheetId,
+    );
+    const strangerSheet = await invokeMethodWithContext(
+      strangerContext,
+      'sheets.one',
+      sheetId,
+    );
+    const systemSheet = await invokeMethodWithContext(
+      SYSTEM_METHOD_CONTEXT,
+      'sheets.one',
+      sheetId,
+    );
+    const unscopedSheet = await invokeMethod('sheets.one', sheetId);
+
+    assert.ok(
+      ownerSheets.some((sheet) => String((sheet && sheet._id) || '') === sheetId),
+    );
+    assert.ok(
+      !strangerSheets.some((sheet) => String((sheet && sheet._id) || '') === sheetId),
+    );
+    assert.ok(ownerSheet);
+    const ownerWorkbook = structuredClone(ownerSheet.workbook);
+    ownerWorkbook.sheets = ownerWorkbook.sheets || {};
+    ownerWorkbook.sheets['sheet-1'] = ownerWorkbook.sheets['sheet-1'] || {};
+    ownerWorkbook.sheets['sheet-1'].cells =
+      ownerWorkbook.sheets['sheet-1'].cells || {};
+    ownerWorkbook.sheets['sheet-1'].cells.E4 = {
+      ...(ownerWorkbook.sheets['sheet-1'].cells.E4 || {}),
+      source: '123',
+    };
+    await invokeMethodWithContext(
+      ownerContext,
+      'sheets.saveWorkbook',
+      sheetId,
+      ownerWorkbook,
+    );
+    const savedOwnerSheet = await invokeMethodWithContext(
+      ownerContext,
+      'sheets.one',
+      sheetId,
+    );
+    assert.strictEqual(strangerSheet, null);
+    assert.ok(systemSheet);
+    assert.strictEqual(unscopedSheet, null);
+    assert.strictEqual(
+      String(
+        savedOwnerSheet &&
+          savedOwnerSheet.workbook &&
+          savedOwnerSheet.workbook.sheets &&
+          savedOwnerSheet.workbook.sheets['sheet-1'] &&
+          savedOwnerSheet.workbook.sheets['sheet-1'].cells &&
+          savedOwnerSheet.workbook.sheets['sheet-1'].cells.E4 &&
+          savedOwnerSheet.workbook.sheets['sheet-1'].cells.E4.source,
+      ),
+      '123',
+    );
+
+    await assert.rejects(
+      invokeMethodWithContext(
+        strangerContext,
+        'sheets.saveWorkbook',
+        sheetId,
+        { tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }] },
+      ),
+      (error) => error && error.error === 'not-found',
+    );
+    await assert.rejects(
+      invokeMethod('sheets.saveWorkbook', sheetId, {
+        tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      }),
+      (error) => error && error.error === 'not-found',
+    );
+    await assert.rejects(
+      invokeMethod('sheets.list'),
+      (error) => error && error.error === 'forbidden',
+    );
+    await assert.rejects(
+      invokeMethod('sheets.create', 'Unscoped Workbook'),
+      (error) => error && error.error === 'forbidden',
+    );
+  });
+
+  it('encodes auth callback results in the return target fragment', async function () {
+    const { appendAppAuthResultToReturnTarget } = await import(
+      '../imports/api/auth/index.js'
+    );
+
+    const redirect = appendAppAuthResultToReturnTarget('/auth/callback?return_to=%2Fsheet%2F1', {
+      auth: 'success',
+      access_token: 'access-token',
+      refresh_token: 'refresh-token',
+    });
+
+    assert.strictEqual(
+      redirect,
+      '/auth/callback?return_to=%2Fsheet%2F1#auth=success&access_token=access-token&refresh_token=refresh-token',
+    );
+  });
+
+  it('local artifact binary storage implements write and read through one interface', async function () {
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const fs = await import('node:fs/promises');
+    const { createLocalArtifactBinaryStorage } = await import(
+      '../imports/api/artifacts/storage.js'
+    );
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-artifact-storage-'));
+    try {
+      const storage = createLocalArtifactBinaryStorage({ baseDir: tempDir });
+      const writeResult = await storage.writeBinary({
+        key: 'artifact-key',
+        buffer: Buffer.from('hello storage'),
+      });
+      const buffer = await storage.readBinary(writeResult);
+
+      assert.strictEqual(writeResult.storageKind, 'local-file');
+      assert.strictEqual(writeResult.storageKey, 'artifact-key');
+      assert.strictEqual(buffer.toString('utf8'), 'hello storage');
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+});

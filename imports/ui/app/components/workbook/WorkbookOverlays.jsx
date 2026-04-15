@@ -128,7 +128,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [baselineValue, setBaselineValue] = useState('');
   const [draftValue, setDraftValue] = useState('');
-  const [saveReady, setSaveReady] = useState(false);
   const frameStyle =
     overlayUi && overlayUi.visible ? undefined : { display: 'none' };
   const showEmbeddedMention =
@@ -146,6 +145,9 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const overlayCellId = overlayUi ? String(overlayUi.cellId || '') : '';
   const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
   const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
+  const saveReady =
+    !!(overlayUi && overlayUi.visible) &&
+    String(draftValue || '') !== String(baselineValue || '');
 
   useEffect(() => {
     const input = inputRef.current;
@@ -160,31 +162,12 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     if (!isVisible) {
       setBaselineValue('');
       setDraftValue('');
-      setSaveReady(false);
       return;
     }
     const normalized = String(overlayValue || '');
     setBaselineValue(normalized);
     setDraftValue(normalized);
-    setSaveReady(false);
   }, [overlayUi && overlayUi.visible, overlayCellId]);
-
-  useEffect(() => {
-    if (!(overlayUi && overlayUi.visible)) {
-      setSaveReady(false);
-      return undefined;
-    }
-    if (String(draftValue || '') === String(baselineValue || '')) {
-      setSaveReady(false);
-      return undefined;
-    }
-    const timerId = window.setTimeout(() => {
-      setSaveReady(true);
-    }, 500);
-    return () => {
-      window.clearTimeout(timerId);
-    };
-  }, [draftValue, baselineValue, overlayUi && overlayUi.visible]);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -339,13 +322,13 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 }
               }}
             >
-              Save
+              Save and close
             </button>
             <button
               type="button"
               className="cell-editor-overlay-close"
-              title="Close editor"
-              aria-label="Close editor"
+              title="Discard and close"
+              aria-label="Discard and close"
               onMouseDown={(event) => {
                 event.preventDefault();
               }}
@@ -355,7 +338,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 }
               }}
             >
-              Close
+              Discard and close
             </button>
           </div>
         </div>
@@ -411,7 +394,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
             onInput={(event) => {
               const nextDisplayValue = String(event.currentTarget.value || '');
               setDraftValue(nextDisplayValue);
-              setSaveReady(false);
               const app = appRef?.current;
               if (!app) return;
               const sourceInput =
@@ -705,7 +687,6 @@ function buildRuntimeSnapshotSummary(state) {
       : '',
     editorOverlayVisible: !!(snapshot.editorOverlayUi && snapshot.editorOverlayUi.visible),
     contextMenuOpen: !!(snapshot.contextMenuUi && snapshot.contextMenuUi.open),
-    scheduleDialogOpen: !!(snapshot.scheduleDialogUi && snapshot.scheduleDialogUi.open),
     fullscreenActive: !!(snapshot.fullscreenUi && snapshot.fullscreenUi.active),
     assistantBusy: !!(snapshot.assistantUi && snapshot.assistantUi.busy),
     assistantOpen: !!(snapshot.assistantUi && snapshot.assistantUi.open),

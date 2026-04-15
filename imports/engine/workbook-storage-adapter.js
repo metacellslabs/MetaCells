@@ -1,5 +1,4 @@
 import { AI_MODE } from './constants.js';
-import { normalizeCellSchedule } from '../lib/cell-schedule.js';
 import {
   getAIResultMode,
   getAISpillPromptControlsFromMeta,
@@ -502,7 +501,6 @@ function normalizeCellRecord(source, previousCell, metaValue) {
       sourceType === 'formula' && !sourceChanged
         ? String(prev.dependencySignature || '')
         : '',
-    schedule: normalizeCellSchedule(prev.schedule) || null,
     meta: meta,
     version: sourceVersion,
   };
@@ -837,8 +835,9 @@ export class WorkbookStorageAdapter {
   }
 
   getCellSchedule(sheetId, cellId) {
-    var cell = this.getCellRecord(sheetId, cellId);
-    return cell ? normalizeCellSchedule(cell.schedule) : null;
+    void sheetId;
+    void cellId;
+    return null;
   }
 
   getCellChannelBinding(sheetId, cellId) {
@@ -884,18 +883,6 @@ export class WorkbookStorageAdapter {
         previousGeneratedBy && previousSource === nextSource ? previousGeneratedBy : '';
       next.runtime.generatedBy = next.generatedBy;
     }
-    if (
-      (!meta || meta.preserveSchedule !== true) &&
-      previous &&
-      previous.schedule &&
-      String(previous.source || '') !== String(next.source || '')
-    ) {
-      var previousSchedule = normalizeCellSchedule(previous.schedule);
-      if (previousSchedule && previousSchedule.origin === 'detected') {
-        next.schedule = null;
-      }
-    }
-
     if (
       !next.source &&
       !next.generatedBy &&
@@ -964,7 +951,6 @@ export class WorkbookStorageAdapter {
     if (
       !cell.source &&
       !cell.generatedBy &&
-      !cell.schedule &&
       !cell.channelBinding &&
       !cell.meta &&
       String(cell.format || 'text') === 'text' &&
@@ -1041,7 +1027,6 @@ export class WorkbookStorageAdapter {
     var cell = this.getCellRecord(sheetId, id);
     if (!cell) {
       var hasMeaningfulPresentation =
-        !!normalizeCellSchedule(nextPresentation.schedule) ||
         !!normalizeChannelBinding(nextPresentation.channelBinding) ||
         String(nextPresentation.align || 'left') !== 'left' ||
         nextPresentation.wrapText === true ||
@@ -1132,16 +1117,12 @@ export class WorkbookStorageAdapter {
       };
       cell.presentation.borders = deepClone(cell.borders);
     }
-    if (Object.prototype.hasOwnProperty.call(nextPresentation, 'schedule')) {
-      cell.schedule = normalizeCellSchedule(nextPresentation.schedule) || null;
-    }
     if (Object.prototype.hasOwnProperty.call(nextPresentation, 'channelBinding')) {
       cell.channelBinding = normalizeChannelBinding(nextPresentation.channelBinding);
     }
     if (
       !cell.source &&
       !cell.generatedBy &&
-      !cell.schedule &&
       !cell.channelBinding &&
       String(cell.format || 'text') === 'text' &&
       String(cell.align || 'left') === 'left' &&
@@ -1166,40 +1147,9 @@ export class WorkbookStorageAdapter {
   }
 
   setCellSchedule(sheetId, cellId, scheduleValue) {
-    var sheet = this.ensureSheet(sheetId);
-    if (!sheet) return;
-    var id = String(cellId || '').toUpperCase();
-    var schedule = normalizeCellSchedule(scheduleValue) || null;
-    var cell = this.getCellRecord(sheetId, id);
-    if (!cell) {
-      if (!schedule) return;
-      cell = normalizeCellRecord('', null);
-    }
-    cell.schedule = schedule;
-    if (
-      !cell.source &&
-      !cell.generatedBy &&
-      !cell.schedule &&
-      !cell.channelBinding &&
-      String(cell.format || 'text') === 'text' &&
-      String(cell.align || 'left') === 'left' &&
-      cell.wrapText !== true &&
-      cell.bold !== true &&
-      cell.italic !== true &&
-      cell.decimalPlaces == null &&
-      String(cell.backgroundColor || '') === '' &&
-      String(cell.fontFamily || 'default') === 'default' &&
-      Number(cell.fontSize || 14) === 14 &&
-      (!cell.borders ||
-        (cell.borders.top !== true &&
-          cell.borders.right !== true &&
-          cell.borders.bottom !== true &&
-          cell.borders.left !== true))
-    ) {
-      delete sheet.cells[id];
-      return;
-    }
-    sheet.cells[id] = cell;
+    void sheetId;
+    void cellId;
+    void scheduleValue;
   }
 
   setCellChannelBinding(sheetId, cellId, bindingValue) {
@@ -1216,7 +1166,6 @@ export class WorkbookStorageAdapter {
     if (
       !cell.source &&
       !cell.generatedBy &&
-      !cell.schedule &&
       !cell.channelBinding &&
       String(cell.format || 'text') === 'text' &&
       String(cell.align || 'left') === 'left' &&

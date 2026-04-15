@@ -1,6 +1,7 @@
 import { defineChannelConnector } from './definition.js';
 import { buildGenericCardProviderHelp } from '../extensions/card-provider/template.js';
 import { revolutCardsProviderMetadata } from '../extensions/revolut-cards/metadata.js';
+import { getPublicAppBaseUrl } from '../../../../lib/service-defaults.js';
 
 export default defineChannelConnector({
   id: 'revolut-cards',
@@ -68,8 +69,8 @@ export default defineChannelConnector({
       key: 'publicBaseUrl',
       label: 'Public app base URL',
       type: 'text',
-      placeholder: 'http://localhost:3400',
-      defaultValue: 'http://localhost:3400',
+      placeholder: getPublicAppBaseUrl(),
+      defaultValue: getPublicAppBaseUrl(),
     },
   ],
   searchParams: ['query', 'limit'],

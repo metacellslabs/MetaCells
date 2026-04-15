@@ -1,10 +1,11 @@
 import { defineAIProvider } from './definition.js';
+import { getDefaultOllamaBaseUrl } from '../../../../lib/service-defaults.js';
 
 export default defineAIProvider({
   id: 'ollama',
   name: 'Ollama',
   type: 'openai',
-  baseUrl: 'http://localhost:11434/v1',
+  baseUrl: getDefaultOllamaBaseUrl(),
   model: 'llama3.2',
   apiKey: '',
   enabled: true,
@@ -16,7 +17,7 @@ export default defineAIProvider({
   credentialSteps: [
     'Install Ollama and start the local server.',
     'Pull at least one model, for example with ollama pull llama3.2.',
-    'Use http://localhost:11434/v1 as the base URL, or replace localhost with a host reachable from Docker if needed.',
+    `Use ${getDefaultOllamaBaseUrl()} as the base URL, or replace it with a host reachable from Docker if needed.`,
     'Leave API key empty because local Ollama does not require one by default.',
   ],
   capabilities: {
@@ -29,7 +30,7 @@ export default defineAIProvider({
       key: 'baseUrl',
       label: 'Base URL',
       type: 'text',
-      placeholder: 'http://localhost:11434/v1',
+      placeholder: getDefaultOllamaBaseUrl(),
     },
     {
       key: 'model',

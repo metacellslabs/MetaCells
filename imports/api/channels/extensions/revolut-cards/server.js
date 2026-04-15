@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { getPublicAppBaseUrl } from '../../../../../lib/service-defaults.js';
 import {
   buildGenericCardOpsPageUrl,
   createGenericCardProviderPagesMiddleware,
@@ -11,7 +12,7 @@ import {
 import { normalizeChannelLabel } from '../../mentioning.js';
 
 const REVOLUT_CONNECTOR_ID = 'revolut-cards';
-const DEFAULT_PUBLIC_BASE_URL = 'http://localhost:3400';
+const DEFAULT_PUBLIC_BASE_URL = getPublicAppBaseUrl();
 const DEFAULT_SANDBOX_API_BASE_URL = 'https://sandbox-b2b.revolut.com/api/1.0';
 const DEFAULT_PROD_API_BASE_URL = 'https://b2b.revolut.com/api/1.0';
 

@@ -30,6 +30,8 @@ import _OR from './OR.js';
 import _PDF from './PDF.js';
 import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
+import _RUN_AT from './RUN_AT.js';
+import _RUN_ON from './RUN_ON.js';
 import _SHORT from './SHORT.js';
 import _SPEAK from './SPEAK.js';
 import _STATS from './STATS.js';
@@ -73,6 +75,8 @@ const ALL_MODULES = {
   './PDF.js': { default: _PDF },
   './RIGHT.js': { default: _RIGHT },
   './ROUND.js': { default: _ROUND },
+  './RUN_AT.js': { default: _RUN_AT },
+  './RUN_ON.js': { default: _RUN_ON },
   './SHORT.js': { default: _SHORT },
   './SPEAK.js': { default: _SPEAK },
   './STATS.js': { default: _STATS },

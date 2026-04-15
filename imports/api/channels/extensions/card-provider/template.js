@@ -1,4 +1,5 @@
 import { defineFormula } from '../../../../engine/formulas/definition.js';
+import { getPublicAppBaseUrl } from '../../../../../lib/service-defaults.js';
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -150,7 +151,7 @@ export function buildGenericCardProviderSettingsFields(options = {}) {
   const source = asPlainObject(options);
   const providerName = normalizeText(source.providerName || 'Card provider');
   const sandboxApiBaseUrl = normalizeText(source.sandboxApiBaseUrl);
-  const publicBaseUrl = normalizeText(source.publicBaseUrl || 'http://localhost:3400');
+  const publicBaseUrl = normalizeText(source.publicBaseUrl || getPublicAppBaseUrl());
   const extraFields = Array.isArray(source.extraFields) ? source.extraFields : [];
   return [
     {

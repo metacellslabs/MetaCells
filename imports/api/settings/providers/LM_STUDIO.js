@@ -1,10 +1,11 @@
 import { defineAIProvider } from './definition.js';
+import { getDefaultLmStudioBaseUrl } from '../../../../lib/service-defaults.js';
 
 export default defineAIProvider({
   id: 'lm-studio',
   name: 'LM Studio',
   type: 'lm_studio',
-  baseUrl: 'http://localhost:1234/v1',
+  baseUrl: getDefaultLmStudioBaseUrl(),
   model: '',
   apiKey: '',
   enabled: true,
@@ -19,7 +20,7 @@ export default defineAIProvider({
   credentialSteps: [
     'Install LM Studio and load a local model.',
     'Start the local server and enable the OpenAI-compatible API endpoint.',
-    'Use http://localhost:1234/v1 as the base URL, or replace localhost with a host reachable from Docker if needed.',
+    `Use ${getDefaultLmStudioBaseUrl()} as the base URL, or replace it with a host reachable from Docker if needed.`,
     'Leave API key empty unless your LM Studio setup explicitly requires one.',
   ],
   capabilities: {
@@ -32,7 +33,7 @@ export default defineAIProvider({
       key: 'baseUrl',
       label: 'Base URL',
       type: 'text',
-      placeholder: 'http://localhost:1234/v1',
+      placeholder: getDefaultLmStudioBaseUrl(),
     },
     {
       key: 'model',

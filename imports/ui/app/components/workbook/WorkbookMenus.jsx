@@ -61,7 +61,7 @@ export function WorkbookContextMenu({ workbookUiState, appRef }) {
     { action: 'delete-col', label: 'Delete column' },
     { sep: true },
     { action: 'recalc', label: 'Re-calc', cellOnly: true },
-    { action: 'schedule', label: 'Schedule', cellOnly: true },
+    { action: 'view-schedule-runs', label: 'View logs', cellOnly: true },
     {
       action: 'toggle-lock',
       label: lockActionLabel,

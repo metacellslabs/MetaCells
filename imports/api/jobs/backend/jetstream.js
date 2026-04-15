@@ -12,8 +12,8 @@ import {
   createDeliveryHandle,
   createJobsBackendCapabilities,
 } from './contract.js';
+import { getDefaultNatsUrl } from '../../../../lib/service-defaults.js';
 
-const DEFAULT_NATS_URL = 'nats://127.0.0.1:4222';
 const DEFAULT_STREAM = 'METACELLS_JOBS';
 const DEFAULT_SUBJECT_PREFIX = 'metacells.jobs.execute';
 const DEFAULT_DURABLE_PREFIX = 'metacells_jobs_worker';
@@ -71,9 +71,7 @@ function sanitizeToken(value) {
 }
 
 function getNatsServers() {
-  const raw = String(
-    process.env.METACELLS_NATS_URL || process.env.NATS_URL || DEFAULT_NATS_URL,
-  ).trim();
+  const raw = String(getDefaultNatsUrl()).trim();
   return raw
     .split(',')
     .map((entry) => String(entry || '').trim())

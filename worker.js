@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import './lib/load-env.js';
 import { connectToDatabase } from './lib/db.js';
 import { runStartupHooks } from './lib/startup-hooks.js';
 import { validateDiscoveredFormulasOnServer } from './imports/startup/server/validate-formulas.js';

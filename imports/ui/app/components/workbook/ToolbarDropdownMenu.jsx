@@ -6,6 +6,7 @@ export function ToolbarDropdown({
   popoverClassName = '',
   open = false,
   disabled = false,
+  closeOnMouseLeave = false,
   ariaLabel,
   title,
   onOpenChange,
@@ -32,14 +33,18 @@ export function ToolbarDropdown({
       className={`overlay-dropdown${className ? ` ${className}` : ''}${open ? ' is-open' : ''}${
         disabled ? ' is-disabled' : ''
       }`}
-      onMouseLeave={(event) => {
-        if (!open) return;
-        const nextTarget = event.relatedTarget;
-        if (nextTarget && rootRef.current && rootRef.current.contains(nextTarget)) {
-          return;
-        }
-        if (typeof onOpenChange === 'function') onOpenChange(false);
-      }}
+      onMouseLeave={
+        closeOnMouseLeave
+          ? (event) => {
+              if (!open) return;
+              const nextTarget = event.relatedTarget;
+              if (nextTarget && rootRef.current && rootRef.current.contains(nextTarget)) {
+                return;
+              }
+              if (typeof onOpenChange === 'function') onOpenChange(false);
+            }
+          : undefined
+      }
     >
       <button
         type="button"
@@ -79,7 +84,9 @@ export function ToolbarDropdownPopover({
   return (
     <div
       id={id}
-      className={`toolbar-dropdown-popover${className ? ` ${className}` : ''}`}
+      className={`overlay-dropdown-popover toolbar-dropdown-popover${
+        className ? ` ${className}` : ''
+      }`}
       role={role}
       hidden={hidden}
     >

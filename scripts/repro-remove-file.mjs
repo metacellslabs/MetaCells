@@ -1,9 +1,10 @@
 import puppeteer from 'puppeteer';
 import { debugLog } from '../imports/lib/debug-log.js';
+import { getDefaultDebugBaseUrl } from '../lib/service-defaults.js';
 
 const TARGET_URL =
   process.argv[2] ||
-  'http://127.0.0.1:3400/metacell/fd0a6d09d362522b5e33e57a/sheet-1';
+  `${getDefaultDebugBaseUrl()}/metacell/fd0a6d09d362522b5e33e57a/sheet-1`;
 
 async function main() {
   const browser = await puppeteer.launch({

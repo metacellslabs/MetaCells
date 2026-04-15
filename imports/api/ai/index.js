@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
@@ -20,6 +21,7 @@ import {
   getEffectiveAIChatConcurrencySync,
   getJobSettingsSync,
   getLMStudioBaseUrl,
+  getPublicWebhookBaseUrl,
 } from '../settings/index.js';
 import { fetchProviderModelCatalog } from '../settings/provider-model-catalog.js';
 import {
@@ -43,6 +45,7 @@ import {
 } from '../sheets/cell-record-helpers.js';
 import { loadInstalledVirtualFormulaDefinitions } from '../virtual-formulas/index.js';
 import { debugLog } from '../../lib/debug-log.js';
+import { getDefaultTtsServiceBaseUrl } from '../../../lib/service-defaults.js';
 import {
   buildAttachmentSourceValue,
   buildArtifactPath,
@@ -58,6 +61,7 @@ const AI_PROVIDER_FETCH_TIMEOUT_MS = 120_000;
 const AI_QUEUE_CONCURRENCY = 5;
 const AI_QUEUE_MAX_RETRIES = 3;
 const AI_QUEUE_RETRY_DELAY_MS = 750;
+const LOCAL_IMAGE_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/image-generator/webhook';
 const queueMetaMatch = Match.Maybe(
   Match.Where(
     (value) =>
@@ -91,6 +95,9 @@ const aiPendingTaskByKey = new Map();
 const aiLockedSources = new Set();
 const aiLockStateByKey = new Map();
 const Sheets = defineModel('sheets');
+const AIProviderWebhookDeliveries = defineModel('ai_provider_webhook_deliveries', {
+  store: 'runtime',
+});
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -448,6 +455,7 @@ function getProviderImageGenerationConfig(provider) {
     mimeType: String(imageGeneration.mimeType || 'image/png').trim(),
     fileExtension: String(imageGeneration.fileExtension || 'png').trim(),
     size: String(imageGeneration.size || '1024x1024').trim(),
+    pollIntervalMs: Math.max(250, Number(imageGeneration.pollIntervalMs) || 1000),
   };
 }
 
@@ -510,9 +518,7 @@ function getAIProviderOverrideFromQueueMeta(queueMeta) {
 }
 
 function getTTSBaseUrl() {
-  return String(process.env.METACELLS_TTS_API_URL || 'http://127.0.0.1:8000')
-    .trim()
-    .replace(/\/+$/, '');
+  return getDefaultTtsServiceBaseUrl();
 }
 
 function sanitizeGeneratedImageFileName(fileName, extension) {
@@ -529,6 +535,364 @@ function sanitizeGeneratedImageFileName(fileName, extension) {
   const withBase = normalizedBase || 'image';
   if (new RegExp(`\\.${safeExtension}$`, 'i').test(withBase)) return withBase;
   return withBase.replace(/\.[^./\\]+$/, '') + '.' + safeExtension;
+}
+
+function parseLocalImageGeneratorDimensions(size) {
+  const match = String(size || '')
+    .trim()
+    .match(/^(\d+)\s*x\s*(\d+)$/i);
+  const width = Number(match && match[1]);
+  const height = Number(match && match[2]);
+  if (
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    width > 0 &&
+    height > 0 &&
+    width % 64 === 0 &&
+    height % 64 === 0
+  ) {
+    return { width, height };
+  }
+  return { width: 1024, height: 1024 };
+}
+
+async function readProviderError(response, fallbackLabel) {
+  const body = await response.text();
+  if (!body) return `${fallbackLabel} ${response.status}`;
+  try {
+    const parsed = JSON.parse(body);
+    const detail =
+      String(
+        parsed?.error ||
+          parsed?.detail ||
+          parsed?.message ||
+          parsed?.status ||
+          '',
+      ).trim() || body;
+    return `${fallbackLabel} ${response.status}: ${detail.slice(0, 200)}`;
+  } catch (_error) {
+    return `${fallbackLabel} ${response.status}: ${body.slice(0, 200)}`;
+  }
+}
+
+function buildLocalImageProviderWebhookPath(token) {
+  const normalizedToken = String(token || '').trim();
+  return `${LOCAL_IMAGE_PROVIDER_WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(normalizedToken)}`;
+}
+
+async function createLocalImageProviderWebhookRegistration(timeoutMs) {
+  const baseUrl = String((await getPublicWebhookBaseUrl()) || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(baseUrl)) return null;
+  const token = randomUUID();
+  const record = await AIProviderWebhookDeliveries.createAsync({
+    token,
+    providerId: 'image-generator',
+    status: 'pending',
+    expectedProviderJobId: '',
+    providerJobId: '',
+    fileBase64: '',
+    mimeType: '',
+    fileName: '',
+    error: '',
+    expiresAt: new Date(Date.now() + timeoutMs),
+  });
+  return {
+    token,
+    recordId: String(record?._id || '').trim(),
+    webhookUrl: `${baseUrl}${buildLocalImageProviderWebhookPath(token)}`,
+  };
+}
+
+async function updateLocalImageProviderWebhookExpectedJobId(token, providerJobId) {
+  const normalizedToken = String(token || '').trim();
+  const normalizedJobId = String(providerJobId || '').trim();
+  if (!normalizedToken || !normalizedJobId) return;
+  const current = await AIProviderWebhookDeliveries.findOneAsync({ token: normalizedToken });
+  if (!current?._id) return;
+  await AIProviderWebhookDeliveries.updateAsync(current._id, {
+    $set: {
+      expectedProviderJobId: normalizedJobId,
+    },
+  });
+}
+
+async function waitForLocalImageProviderWebhookDelivery(token, timeoutMs) {
+  const normalizedToken = String(token || '').trim();
+  const deadlineAt = Date.now() + timeoutMs;
+  while (Date.now() <= deadlineAt) {
+    const current = await AIProviderWebhookDeliveries.findOneAsync({ token: normalizedToken });
+    if (current && String(current.status || '').trim() === 'delivered') {
+      return current;
+    }
+    if (current && String(current.status || '').trim() === 'failed') {
+      throw new Error(String(current.error || 'Image webhook delivery failed').trim());
+    }
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 500);
+      unrefTimer(timer);
+    });
+  }
+  throw new Error(`Local image generator webhook timed out after ${timeoutMs}ms`);
+}
+
+async function removeLocalImageProviderWebhookRegistration(token) {
+  const normalizedToken = String(token || '').trim();
+  if (!normalizedToken) return;
+  await AIProviderWebhookDeliveries.removeAsync({ token: normalizedToken });
+}
+
+function parseMultipartContentDisposition(value) {
+  const text = String(value || '').trim();
+  const matchType = text.match(/^([^\s;]+)/);
+  const result = {
+    type: matchType ? String(matchType[1] || '').trim().toLowerCase() : '',
+    name: '',
+    filename: '',
+  };
+  const paramPattern = /;\s*([a-zA-Z0-9_-]+)="([^"]*)"/g;
+  let match = null;
+  while ((match = paramPattern.exec(text))) {
+    const key = String(match[1] || '').trim().toLowerCase();
+    const nextValue = String(match[2] || '');
+    if (key === 'name') result.name = nextValue;
+    if (key === 'filename') result.filename = nextValue;
+  }
+  return result;
+}
+
+function parseMultipartFormData(rawBody, contentType) {
+  const bodyBuffer = Buffer.isBuffer(rawBody)
+    ? rawBody
+    : Buffer.from(rawBody || '');
+  const contentTypeText = String(contentType || '').trim();
+  const boundaryMatch = contentTypeText.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+  const boundary = String(
+    (boundaryMatch && (boundaryMatch[1] || boundaryMatch[2])) || '',
+  ).trim();
+  if (!boundary) {
+    throw new Error('Missing multipart boundary');
+  }
+
+  const text = bodyBuffer.toString('latin1');
+  const delimiter = `--${boundary}`;
+  const parts = text.split(delimiter);
+  const fields = {};
+  const files = [];
+
+  for (let index = 0; index < parts.length; index += 1) {
+    let part = String(parts[index] || '');
+    if (!part || part === '--' || part === '--\r\n') continue;
+    if (part.startsWith('\r\n')) part = part.slice(2);
+    if (part.endsWith('\r\n')) part = part.slice(0, -2);
+    if (part.endsWith('--')) part = part.slice(0, -2);
+    if (!part) continue;
+
+    const separatorIndex = part.indexOf('\r\n\r\n');
+    if (separatorIndex === -1) continue;
+    const headerText = part.slice(0, separatorIndex);
+    const bodyText = part.slice(separatorIndex + 4);
+    const headers = {};
+    headerText.split('\r\n').forEach((line) => {
+      const colonIndex = line.indexOf(':');
+      if (colonIndex === -1) return;
+      const key = String(line.slice(0, colonIndex) || '').trim().toLowerCase();
+      const value = String(line.slice(colonIndex + 1) || '').trim();
+      if (key) headers[key] = value;
+    });
+
+    const disposition = parseMultipartContentDisposition(headers['content-disposition']);
+    if (disposition.type !== 'form-data' || !disposition.name) continue;
+    const partBuffer = Buffer.from(bodyText, 'latin1');
+    if (disposition.filename) {
+      files.push({
+        fieldName: disposition.name,
+        fileName: disposition.filename,
+        contentType: String(headers['content-type'] || 'application/octet-stream').trim(),
+        buffer: partBuffer,
+      });
+    } else {
+      fields[disposition.name] = partBuffer.toString('utf8').trim();
+    }
+  }
+
+  return { fields, files };
+}
+
+export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
+  const normalizedToken = String(token || '').trim();
+  if (!normalizedToken) {
+    return {
+      statusCode: 400,
+      body: { error: 'Missing webhook token' },
+    };
+  }
+
+  const delivery = await AIProviderWebhookDeliveries.findOneAsync({ token: normalizedToken });
+  if (!delivery?._id) {
+    return {
+      statusCode: 404,
+      body: { error: 'Unknown webhook token' },
+    };
+  }
+
+  let parsed = null;
+  try {
+    parsed = parseMultipartFormData(request.rawBody, request.contentType);
+  } catch (error) {
+    await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
+      $set: {
+        status: 'failed',
+        error: String(error?.message || error || 'Invalid multipart payload').trim(),
+      },
+    });
+    return {
+      statusCode: 400,
+      body: { error: String(error?.message || error || 'Invalid multipart payload').trim() },
+    };
+  }
+
+  const providerJobId = String(parsed?.fields?.jobId || '').trim();
+  const expectedProviderJobId = String(delivery.expectedProviderJobId || '').trim();
+  if (expectedProviderJobId && providerJobId && expectedProviderJobId !== providerJobId) {
+    return {
+      statusCode: 409,
+      body: { error: 'Webhook jobId does not match the pending request' },
+    };
+  }
+
+  const file = Array.isArray(parsed?.files)
+    ? parsed.files.find((item) => String(item?.fieldName || '').trim() === 'file')
+    : null;
+  if (!file?.buffer?.length) {
+    await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
+      $set: {
+        status: 'failed',
+        error: 'Webhook payload is missing file',
+      },
+    });
+    return {
+      statusCode: 400,
+      body: { error: 'Webhook payload is missing file' },
+    };
+  }
+
+  await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
+    $set: {
+      status: 'delivered',
+      providerJobId: providerJobId || expectedProviderJobId,
+      mimeType: String(file.contentType || 'image/png').trim(),
+      fileName: String(file.fileName || '').trim(),
+      fileBase64: file.buffer.toString('base64'),
+      error: '',
+      deliveredAt: new Date(),
+    },
+  });
+
+  return {
+    statusCode: 200,
+    body: {
+      ok: true,
+      token: normalizedToken,
+      jobId: providerJobId || expectedProviderJobId,
+    },
+  };
+}
+
+async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfig) {
+  const timeoutMs = Math.max(
+    AI_PROVIDER_FETCH_TIMEOUT_MS,
+    Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+  );
+  const { width, height } = parseLocalImageGeneratorDimensions(imageConfig.size);
+  const webhookRegistration = await createLocalImageProviderWebhookRegistration(timeoutMs);
+  try {
+    const createResponse = await fetchAIProviderJson(`${requestBaseUrl}/create`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: prompt,
+        webhook: webhookRegistration?.webhookUrl || undefined,
+        width,
+        height,
+      }),
+      timeoutMs,
+    });
+    if (!createResponse.ok) {
+      throw new Error(await readProviderError(createResponse, 'Local image generator error'));
+    }
+
+    const createPayload = await createResponse.json();
+    const jobId = String(createPayload?.jobId || '').trim();
+    if (!jobId) {
+      throw new Error('Local image generator returned no job id');
+    }
+
+    if (webhookRegistration?.token) {
+      await updateLocalImageProviderWebhookExpectedJobId(webhookRegistration.token, jobId);
+      const delivered = await waitForLocalImageProviderWebhookDelivery(
+        webhookRegistration.token,
+        timeoutMs,
+      );
+      const base64Data = String(delivered?.fileBase64 || '').trim();
+      if (!base64Data) {
+        throw new Error('Local image generator webhook returned no image data');
+      }
+      return base64Data;
+    }
+
+    const deadlineAt = Date.now() + timeoutMs;
+    while (Date.now() <= deadlineAt) {
+      const pollResponse = await fetchAIProviderJson(
+        `${requestBaseUrl}/job/${encodeURIComponent(jobId)}`,
+        {
+          method: 'GET',
+          timeoutMs,
+        },
+      );
+      if (!pollResponse.ok) {
+        throw new Error(await readProviderError(pollResponse, 'Local image generator polling error'));
+      }
+
+      const statusPayload = await pollResponse.json();
+      const status = String(statusPayload?.status || '').trim().toLowerCase();
+      if (status === 'done') {
+        const fileResponse = await fetchAIProviderJson(
+          `${requestBaseUrl}/file/${encodeURIComponent(jobId)}`,
+          {
+            method: 'GET',
+            timeoutMs,
+          },
+        );
+        if (!fileResponse.ok) {
+          throw new Error(await readProviderError(fileResponse, 'Local image generator file error'));
+        }
+        const arrayBuffer = await fileResponse.arrayBuffer();
+        return Buffer.from(arrayBuffer).toString('base64');
+      }
+      if (status === 'failed') {
+        throw new Error(String(statusPayload?.error || 'Image generation failed').trim());
+      }
+      if (status !== 'queued' && status !== 'processing') {
+        throw new Error(
+          `Local image generator returned unsupported job status: ${String(status || 'unknown')}`,
+        );
+      }
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, imageConfig.pollIntervalMs);
+        unrefTimer(timer);
+      });
+    }
+
+    throw new Error(`Local image generator timed out after ${timeoutMs}ms`);
+  } finally {
+    if (webhookRegistration?.token) {
+      await removeLocalImageProviderWebhookRegistration(webhookRegistration.token);
+    }
+  }
 }
 
 async function fetchRemoteAssetAsBase64(url, options = {}) {
@@ -2499,23 +2863,11 @@ async function runAIImageJob(job) {
 
   let base64Data = '';
   if (imageConfig.apiStyle === 'local-image-generator') {
-    const url = new URL(`${requestBaseUrl}/generate`);
-    url.searchParams.set('text', prompt);
-    const response = await fetchAIProviderJson(url.toString(), {
-      method: 'GET',
-      timeoutMs: Math.max(
-        AI_PROVIDER_FETCH_TIMEOUT_MS,
-        Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
-      ),
-    });
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(
-        `Local image generator error ${response.status}: ${String(body || '').slice(0, 200)}`,
-      );
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    base64Data = Buffer.from(arrayBuffer).toString('base64');
+    base64Data = await fetchLocalImageGeneratorBase64(
+      requestBaseUrl,
+      prompt,
+      imageConfig,
+    );
   } else if (imageConfig.apiStyle === 'gemini-images') {
     if (!model) {
       throw new Error('Active AI provider image generation model is not configured');

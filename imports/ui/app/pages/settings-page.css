@@ -1405,6 +1405,14 @@ select.settings-input {
 
 .home-dashboard-header .app-page-header__aside {
   justify-content: flex-start;
+  align-items: flex-start;
+  align-self: flex-start;
+}
+
+.home-dashboard-header .home-dashboard-controls,
+.home-dashboard-header .home-dashboard-nav,
+.home-dashboard-header .home-dashboard-actions {
+  align-self: flex-start;
 }
 
 .home-workspace-sidebar,

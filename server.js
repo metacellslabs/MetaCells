@@ -3,8 +3,15 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import http from 'http';
+import './lib/load-env.js';
 import { connectToDatabase } from './lib/db.js';
-import { getMethodHandler, invokeMethod } from './lib/rpc.js';
+import { getPublicAppBaseUrl } from './lib/service-defaults.js';
+import {
+  getMethodHandler,
+  invokeMethod,
+  invokeMethodWithContext,
+  SYSTEM_METHOD_CONTEXT,
+} from './lib/rpc.js';
 import { runStartupHooks } from './lib/startup-hooks.js';
 import { setupWorkbookWebSocketServer } from './server/ws.js';
 import {
@@ -15,7 +22,10 @@ import {
   VirtualFormulaRunSteps,
 } from './imports/api/virtual-formulas/index.js';
 import { Sheets } from './imports/api/sheets/index.js';
-import { enqueueAIChatRequest } from './imports/api/ai/index.js';
+import {
+  acceptLocalImageGeneratorWebhook,
+  enqueueAIChatRequest,
+} from './imports/api/ai/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,6 +55,10 @@ import { validateDiscoveredChannelConnectorsOnServer } from './imports/startup/s
 import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
 import { createChannelExtensionMiddleware } from './imports/api/channels/server/web-middleware.js';
+import {
+  createAppAuthMiddleware,
+  registerAppAuthRoutes,
+} from './imports/api/auth/server.js';
 
 // --- Import init functions ---
 import { initSettings, getJobSettingsSync } from './imports/api/settings/index.js';
@@ -75,10 +89,12 @@ import { debugLog } from './imports/lib/debug-log.js';
 // --- Build Express app ---
 const app = express();
 const server = http.createServer(app);
+const requireAppAuth = createAppAuthMiddleware();
 let workbookWss = null;
 let shuttingDown = false;
 const activeSockets = new Set();
 const SERVER_STARTUP_TIMEOUT_MS = 30_000;
+const REQUEST_BODY_LIMIT = '500mb';
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -114,8 +130,28 @@ server.on('connection', (socket) => {
   });
 });
 
-app.use(express.json({ limit: '50mb', verify: captureRawBody }));
-app.use(express.urlencoded({ extended: true, limit: '50mb', verify: captureRawBody }));
+app.use(express.json({ limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
+app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
+registerAppAuthRoutes(app);
+app.post(
+  '/api/providers/image-generator/webhook/:token',
+  express.raw({ type: () => true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }),
+  async (req, res) => {
+    try {
+      const result = await acceptLocalImageGeneratorWebhook(req.params.token, {
+        contentType: req.headers['content-type'],
+        rawBody: Buffer.isBuffer(req.body) ? req.body : req.rawBody,
+      });
+      res.status(Number(result?.statusCode) || 200).json(
+        result && typeof result.body === 'object' ? result.body : { ok: true },
+      );
+    } catch (error) {
+      res.status(500).json({
+        error: error && error.message ? error.message : 'Image generator webhook failed',
+      });
+    }
+  },
+);
 
 function normalizeMobileText(value) {
   return String(value || '').trim();
@@ -131,7 +167,7 @@ const MOBILE_RESOURCE_BINDING_CELL_IDS = [
   'Z7',
   'Z8',
 ];
-const MOBILE_BACKEND_BASE_URL = 'http://192.168.3.26:3400';
+const MOBILE_BACKEND_BASE_URL = normalizeMobileText(getPublicAppBaseUrl());
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -141,6 +177,23 @@ function buildAppAbsoluteUrl(routePath) {
   const normalizedPath = String(routePath || '').trim();
   if (!normalizedPath) return MOBILE_BACKEND_BASE_URL;
   return `${MOBILE_BACKEND_BASE_URL}${normalizedPath.startsWith('/') ? '' : '/'}${normalizedPath}`;
+}
+
+function buildRpcContextFromRequest(req) {
+  const auth =
+    req && req.auth && typeof req.auth === 'object' ? req.auth : null;
+  const user =
+    auth && auth.user && typeof auth.user === 'object'
+      ? auth.user
+      : req && req.user && typeof req.user === 'object'
+        ? req.user
+        : null;
+  return {
+    auth,
+    user,
+    userId: String((user && (user.id || user._id)) || '').trim(),
+    request: req || null,
+  };
 }
 
 function isReportTab(tab) {
@@ -629,7 +682,10 @@ function buildPortableRefFromRuntimeCell(defaults, index, cell) {
   };
 }
 
-async function derivePortableExecutionFromSourceWorkbook(definitionRecord) {
+async function derivePortableExecutionFromSourceWorkbook(
+  definitionRecord,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
       ? definitionRecord.definition
@@ -638,7 +694,11 @@ async function derivePortableExecutionFromSourceWorkbook(definitionRecord) {
   const defaults = asPlainObject(definition.defaults);
   const sourceWorkbookId = normalizeMobileText(metadata.sourceWorkbookId);
   if (!sourceWorkbookId) return null;
-  const sourceWorkbookDoc = await invokeMethod('sheets.one', sourceWorkbookId);
+  const sourceWorkbookDoc = await invokeMethodWithContext(
+    rpcContext,
+    'sheets.one',
+    sourceWorkbookId,
+  );
   const workbook = asPlainObject(sourceWorkbookDoc && sourceWorkbookDoc.workbook);
   const runtimeInputCells = Array.isArray(defaults.runtimeInputCells) ? defaults.runtimeInputCells : [];
 
@@ -765,7 +825,12 @@ function normalizeMobileRuntimeDefinitionRecord(definitionRecord) {
   };
 }
 
-async function seedInvocationResourceBindings(sheetDocumentId, extractedFiles, definitionRecord) {
+async function seedInvocationResourceBindings(
+  sheetDocumentId,
+  extractedFiles,
+  definitionRecord,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
       ? definitionRecord.definition
@@ -807,7 +872,7 @@ async function seedInvocationResourceBindings(sheetDocumentId, extractedFiles, d
   });
 
   if (Object.keys(cells).length) {
-    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, {
+    await invokeMethodWithContext(rpcContext, 'sheets.saveWorkbook', sheetDocumentId, {
       sheets: {
         [activeSheetId]: {
           cells,
@@ -829,14 +894,22 @@ async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
     throw new Error('Mobile automation payload is missing automation.id');
   }
 
-  const imported = await invokeMethod('hub.importMarketplaceVirtualFormula', {
-    solution: {
-      id: solutionId,
-      slug: normalizeMobileText(automation.slug),
-      title: normalizeMobileText(automation.title),
+  const rpcContext =
+    options && options.rpcContext && typeof options.rpcContext === 'object'
+      ? options.rpcContext
+      : SYSTEM_METHOD_CONTEXT;
+  const imported = await invokeMethodWithContext(
+    rpcContext,
+    'hub.importMarketplaceVirtualFormula',
+    {
+      solution: {
+        id: solutionId,
+        slug: normalizeMobileText(automation.slug),
+        title: normalizeMobileText(automation.title),
+      },
+      publishState: 'published',
     },
-    publishState: 'published',
-  });
+  );
   const definition = imported && imported.definition
     ? normalizeMobileRuntimeDefinitionRecord(imported.definition)
     : null;
@@ -844,6 +917,7 @@ async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
     normalizeMobileText(options.sheetDocumentId),
     asPlainObject(options.extractedFiles),
     definition,
+    rpcContext,
   );
   if (
     imported &&
@@ -857,15 +931,19 @@ async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
     );
   }
 
-  const installation = await invokeMethod('virtualFormulas.saveInstallation', {
-    definitionId:
-      definition && definition.definition && definition.definition.id
-        ? normalizeMobileText(definition.definition.id)
-        : normalizeMobileText(definition && definition._id),
-    ownerId: 'local-runtime',
-    bindingEntries: bindingContext.bindingEntries,
-    configurableCellOverrides: [],
-  });
+  const installation = await invokeMethodWithContext(
+    rpcContext,
+    'virtualFormulas.saveInstallation',
+    {
+      definitionId:
+        definition && definition.definition && definition.definition.id
+          ? normalizeMobileText(definition.definition.id)
+          : normalizeMobileText(definition && definition._id),
+      ownerId: 'local-runtime',
+      bindingEntries: bindingContext.bindingEntries,
+      configurableCellOverrides: [],
+    },
+  );
 
   return {
     definition,
@@ -898,7 +976,10 @@ function getWorkbookCellRecord(workbook, sheetId, cellId) {
   return cell && typeof cell === 'object' ? cell : null;
 }
 
-async function resolveRuntimeWorkbookAvailability(definitionRecord) {
+async function resolveRuntimeWorkbookAvailability(
+  definitionRecord,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
       ? definitionRecord.definition
@@ -915,7 +996,11 @@ async function resolveRuntimeWorkbookAvailability(definitionRecord) {
     };
   }
 
-  const sourceWorkbook = await invokeMethod('sheets.one', sourceWorkbookId);
+  const sourceWorkbook = await invokeMethodWithContext(
+    rpcContext,
+    'sheets.one',
+    sourceWorkbookId,
+  );
   if (!sourceWorkbook || !sourceWorkbook.workbook) {
     return {
       sourceWorkbookId,
@@ -956,9 +1041,12 @@ async function resolveRuntimeWorkbookAvailability(definitionRecord) {
   };
 }
 
-async function createMobileInvocationSheet(title) {
+async function createMobileInvocationSheet(
+  title,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const name = normalizeMobileText(title) || 'Mobile Automation Run';
-  return invokeMethod('sheets.create', `Mobile Run: ${name}`);
+  return invokeMethodWithContext(rpcContext, 'sheets.create', `Mobile Run: ${name}`);
 }
 
 async function runVirtualFormulaForMobile(payload, installResult) {
@@ -1110,7 +1198,11 @@ async function buildMobileRunStatusResult(runId) {
   };
 }
 
-async function runPortableExecutionForMobile(payload, installResult) {
+async function runPortableExecutionForMobile(
+  payload,
+  installResult,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const definitionRecord = installResult && installResult.definition ? installResult.definition : null;
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
@@ -1120,7 +1212,7 @@ async function runPortableExecutionForMobile(payload, installResult) {
   const portableExecution =
     defaults.portableExecution && typeof defaults.portableExecution === 'object'
       ? defaults.portableExecution
-      : await derivePortableExecutionFromSourceWorkbook(definitionRecord);
+      : await derivePortableExecutionFromSourceWorkbook(definitionRecord, rpcContext);
   if (!portableExecution || !normalizeMobileText(portableExecution.promptTemplate)) {
     return null;
   }
@@ -1278,21 +1370,26 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
   };
 }
 
-async function buildMobileAutomationResult(payload) {
+async function buildMobileAutomationResult(
+  payload,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const request = asPlainObject(payload);
   const { extractedFiles } = await extractMobileFiles(request);
   const tempSheetDocumentId = await createMobileInvocationSheet(
     normalizeMobileText(asPlainObject(request.automation).title || asPlainObject(request.automation).slug) ||
       'Mobile Automation Run',
+    rpcContext,
   );
   const installResult = await ensureMobileVirtualFormulaInstallation(request, {
     sheetDocumentId: tempSheetDocumentId,
     extractedFiles,
+    rpcContext,
   });
   const definitionRecord = installResult.definition;
   const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
   const runtimeAvailability = needsRuntimeWorkbook
-    ? await resolveRuntimeWorkbookAvailability(definitionRecord)
+    ? await resolveRuntimeWorkbookAvailability(definitionRecord, rpcContext)
     : {
         sourceWorkbookPresent: true,
         hasRunnableOutputTarget: true,
@@ -1306,7 +1403,11 @@ async function buildMobileAutomationResult(payload) {
     });
   }
 
-  const portableResult = await runPortableExecutionForMobile(request, installResult);
+  const portableResult = await runPortableExecutionForMobile(
+    request,
+    installResult,
+    rpcContext,
+  );
   if (portableResult) {
     await cleanupMobileRunSheetById(tempSheetDocumentId);
     return portableResult;
@@ -1320,7 +1421,10 @@ async function buildMobileAutomationResult(payload) {
   return promptResult;
 }
 
-async function buildInstalledAutomationRunResult(payload) {
+async function buildInstalledAutomationRunResult(
+  payload,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
   const request = asPlainObject(payload);
   const installationId = normalizeMobileText(request.installationId);
   if (!installationId) {
@@ -1350,11 +1454,13 @@ async function buildInstalledAutomationRunResult(payload) {
           normalizedDefinition.definition.name,
       ) ||
       'Automation Run',
+    rpcContext,
   );
   const bindingContext = await seedInvocationResourceBindings(
     tempSheetDocumentId,
     asPlainObject(extractedFiles),
     normalizedDefinition,
+    rpcContext,
   );
   const requirements = buildInstallRequirements(normalizedDefinition);
   if (
@@ -1404,7 +1510,7 @@ async function buildInstalledAutomationRunResult(payload) {
 }
 
 // --- RPC endpoint ---
-app.post('/api/rpc', async (req, res) => {
+app.post('/api/rpc', requireAppAuth, async (req, res) => {
   const { method, params } = req.body;
 
   if (!method || typeof method !== 'string') {
@@ -1418,7 +1524,10 @@ app.post('/api/rpc', async (req, res) => {
   }
 
   try {
-    const result = await handler(...(Array.isArray(params) ? params : []));
+    const result = await handler.apply(
+      buildRpcContextFromRequest(req),
+      Array.isArray(params) ? params : [],
+    );
     res.json({ result: result !== undefined ? result : null });
   } catch (err) {
     const statusCode = err.statusCode || (err.error ? 400 : 500);
@@ -1434,10 +1543,13 @@ app.post('/api/rpc', async (req, res) => {
   }
 });
 
-app.post('/api/mobile/automations/run', async (req, res) => {
+app.post('/api/mobile/automations/run', requireAppAuth, async (req, res) => {
   try {
     const payload = req.body && typeof req.body === 'object' ? req.body : {};
-    const result = await buildMobileAutomationResult(payload);
+    const result = await buildMobileAutomationResult(
+      payload,
+      buildRpcContextFromRequest(req),
+    );
     res.json(result);
   } catch (err) {
     console.error('[mobile] automation.run.failed', {
@@ -1469,10 +1581,13 @@ app.post('/api/mobile/automations/run', async (req, res) => {
   }
 });
 
-app.post('/api/automations/installed/run', async (req, res) => {
+app.post('/api/automations/installed/run', requireAppAuth, async (req, res) => {
   try {
     const payload = req.body && typeof req.body === 'object' ? req.body : {};
-    const result = await buildInstalledAutomationRunResult(payload);
+    const result = await buildInstalledAutomationRunResult(
+      payload,
+      buildRpcContextFromRequest(req),
+    );
     res.json(result);
   } catch (err) {
     console.error('[web] automation.run.failed', {
@@ -1492,8 +1607,9 @@ app.post('/api/automations/installed/run', async (req, res) => {
   }
 });
 
-app.post('/api/assistant/create-workbook', async (req, res) => {
+app.post('/api/assistant/create-workbook', requireAppAuth, async (req, res) => {
   try {
+    const rpcContext = buildRpcContextFromRequest(req);
     const payload = req.body && typeof req.body === 'object' ? req.body : {};
     const prompt = normalizeMobileText(
       payload.prompt || payload.text || payload.message,
@@ -1507,12 +1623,17 @@ app.post('/api/assistant/create-workbook', async (req, res) => {
 
     const workbookName =
       normalizeMobileText(payload.name) || buildAssistantWorkbookName(prompt);
-    const sheetDocumentId = await invokeMethod('sheets.create', workbookName);
+    const sheetDocumentId = await invokeMethodWithContext(
+      rpcContext,
+      'sheets.create',
+      workbookName,
+    );
     const assistantResult = await invokeMethod('assistant.chat', {
       sheetDocumentId: String(sheetDocumentId || ''),
       message: prompt,
     });
-    const sheetDocument = await invokeMethod(
+    const sheetDocument = await invokeMethodWithContext(
+      rpcContext,
       'sheets.one',
       String(sheetDocumentId || ''),
     );
@@ -1556,7 +1677,7 @@ app.post('/api/assistant/create-workbook', async (req, res) => {
   }
 });
 
-app.get('/api/mobile/automations/runs/:runId', async (req, res) => {
+app.get('/api/mobile/automations/runs/:runId', requireAppAuth, async (req, res) => {
   try {
     const result = await buildMobileRunStatusResult(req.params.runId);
     res.json(result);

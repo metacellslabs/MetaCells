@@ -17,6 +17,22 @@ export const parserMethods = {
     return '"__CONFIRM_DEFERRED__:' + encoded + '"';
   },
 
+  buildRunAtTargetRawArgument(argumentText) {
+    var source = String(argumentText == null ? '' : argumentText).trim();
+    if (!source) return '""';
+    if (source.indexOf('_@') === 0) return source;
+    if (source.charAt(0) === '@') return '_' + source;
+    var encoded = '';
+    for (var i = 0; i < source.length; i += 1) {
+      encoded += source.charCodeAt(i).toString(16).padStart(4, '0');
+    }
+    return '"__RUN_AT_TARGET__:' + encoded + '"';
+  },
+
+  buildRunOnTargetRawArgument(argumentText) {
+    return this.buildRunAtTargetRawArgument(argumentText);
+  },
+
   preprocessConfirmCalls(formula) {
     var source = String(formula == null ? '' : formula);
     if (!source) return source;
@@ -179,6 +195,158 @@ export const parserMethods = {
     return out;
   },
 
+  preprocessRunAtCalls(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!source) return source;
+    var out = '';
+    var i = 0;
+    var quote = '';
+
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        out += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var upperRest = source.substring(i).toUpperCase();
+      if (
+        upperRest.indexOf('RUN_AT(') === 0 &&
+        (i === 0 || !/[A-Za-z0-9_]/.test(source.charAt(i - 1)))
+      ) {
+        var openIndex = i + 'RUN_AT'.length;
+        var depth = 0;
+        var innerQuote = '';
+        var endIndex = openIndex;
+        for (; endIndex < source.length; endIndex += 1) {
+          var innerCh = source.charAt(endIndex);
+          var innerPrev = endIndex > openIndex ? source.charAt(endIndex - 1) : '';
+          if (innerQuote) {
+            if (innerCh === innerQuote && innerPrev !== '\\') innerQuote = '';
+            continue;
+          }
+          if (innerCh === '"' || innerCh === "'") {
+            innerQuote = innerCh;
+            continue;
+          }
+          if (innerCh === '(') {
+            depth += 1;
+            continue;
+          }
+          if (innerCh === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        if (endIndex < source.length && source.charAt(openIndex) === '(') {
+          var body = source.substring(openIndex + 1, endIndex);
+          var args = this.splitFormulaArgumentList(body);
+          if (args.length >= 2) {
+            out +=
+              'RUN_AT(' +
+              args[0] +
+              ', ' +
+              this.buildRunAtTargetRawArgument(args[1]) +
+              (args.length >= 3 ? ', ' + args[2] : '') +
+              ')';
+            i = endIndex + 1;
+            continue;
+          }
+        }
+      }
+
+      out += ch;
+      i += 1;
+    }
+
+    return out;
+  },
+
+  preprocessRunOnCalls(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!source) return source;
+    var out = '';
+    var i = 0;
+    var quote = '';
+
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        out += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var upperRest = source.substring(i).toUpperCase();
+      if (
+        upperRest.indexOf('RUN_ON(') === 0 &&
+        (i === 0 || !/[A-Za-z0-9_]/.test(source.charAt(i - 1)))
+      ) {
+        var openIndex = i + 'RUN_ON'.length;
+        var depth = 0;
+        var innerQuote = '';
+        var endIndex = openIndex;
+        for (; endIndex < source.length; endIndex += 1) {
+          var innerCh = source.charAt(endIndex);
+          var innerPrev = endIndex > openIndex ? source.charAt(endIndex - 1) : '';
+          if (innerQuote) {
+            if (innerCh === innerQuote && innerPrev !== '\\') innerQuote = '';
+            continue;
+          }
+          if (innerCh === '"' || innerCh === "'") {
+            innerQuote = innerCh;
+            continue;
+          }
+          if (innerCh === '(') {
+            depth += 1;
+            continue;
+          }
+          if (innerCh === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        if (endIndex < source.length && source.charAt(openIndex) === '(') {
+          var body = source.substring(openIndex + 1, endIndex);
+          var args = this.splitFormulaArgumentList(body);
+          if (args.length >= 2) {
+            out +=
+              'RUN_ON(' +
+              args[0] +
+              ', ' +
+              this.buildRunOnTargetRawArgument(args[1]) +
+              (args.length >= 3 ? ', ' + args[2] : '') +
+              ')';
+            i = endIndex + 1;
+            continue;
+          }
+        }
+      }
+
+      out += ch;
+      i += 1;
+    }
+
+    return out;
+  },
+
   stripOptionalFormulaQuestionMarker(text) {
     var source = String(text == null ? '' : text);
     if (source.charAt(0) !== '?') return source;
@@ -222,7 +390,9 @@ export const parserMethods = {
   preprocessFormula(formula, sourceCellId) {
     var withConfirmCalls = this.preprocessConfirmCalls(formula);
     var withInteractCalls = this.preprocessInteractCalls(withConfirmCalls);
-    var withNewFormulaCalls = this.preprocessNewFormulaCalls(withInteractCalls);
+    var withRunAtCalls = this.preprocessRunAtCalls(withInteractCalls);
+    var withRunOnCalls = this.preprocessRunOnCalls(withRunAtCalls);
+    var withNewFormulaCalls = this.preprocessNewFormulaCalls(withRunOnCalls);
     var withInlineAsk = this.preprocessInlineAskCalls(withNewFormulaCalls);
     var withStrippedDollars = this.stripAbsoluteReferenceMarkers(withInlineAsk);
     var withUpdateTargets = this.preprocessUpdateTargets(

@@ -1,10 +1,7 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import svgr from 'vite-plugin-svgr';
 import path from 'path';
-
-const BACKEND_TARGET = 'http://127.0.0.1:3400';
-const WS_BACKEND_TARGET = 'ws://127.0.0.1:3400';
 
 function isExpectedProxyDisconnect(error) {
   const code = String(error && error.code ? error.code : '').trim().toUpperCase();
@@ -41,60 +38,80 @@ function configureProxy(proxy, isWs = false) {
   });
 }
 
-export default defineConfig({
-  plugins: [
-    react(),
-    svgr(),
-  ],
-  root: '.',
-  publicDir: 'public',
-  build: {
-    outDir: 'dist/client',
-    emptyOutDir: true,
-  },
-  server: {
-    port: 5173,
-    proxy: {
-      '/api': {
-        target: BACKEND_TARGET,
-        changeOrigin: true,
-        timeout: 300000,
-        configure(proxy) {
-          configureProxy(proxy, false);
-        },
-      },
-      '/artifacts': {
-        target: BACKEND_TARGET,
-        changeOrigin: true,
-        configure(proxy) {
-          configureProxy(proxy, false);
-        },
-      },
-      '/channel-events': {
-        target: BACKEND_TARGET,
-        changeOrigin: true,
-        configure(proxy) {
-          configureProxy(proxy, false);
-        },
-      },
-      '/ws': {
-        target: WS_BACKEND_TARGET,
-        changeOrigin: true,
-        ws: true,
-        configure(proxy) {
-          configureProxy(proxy, true);
-        },
-      },
-    },
-  },
-  resolve: {
-    alias: {
-      'simple-yenc': path.resolve(__dirname, 'node_modules/simple-yenc/dist/esm.js'),
-    },
-  },
-  optimizeDeps: {
-    exclude: [
-      'imapflow',
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, __dirname, '');
+  const loopbackHost = String(env.METACELLS_LOOPBACK_HOST || '127.0.0.1').trim() || '127.0.0.1';
+  const appPort = Number.parseInt(String(env.PORT || '').trim(), 10);
+  const defaultBackendTarget = Number.isFinite(appPort) && appPort > 0
+    ? `http://${loopbackHost}:${appPort}`
+    : `http://${loopbackHost}:3400`;
+  const backendTarget =
+    String(
+      env.METACELLS_VITE_API_TARGET ||
+        env.METACELLS_PUBLIC_APP_URL ||
+        env.ROOT_URL ||
+        defaultBackendTarget,
+    ).trim();
+  const wsBackendTarget =
+    String(env.METACELLS_VITE_WS_TARGET || '')
+      .trim() ||
+    backendTarget.replace(/^http/i, (prefix) => (prefix.toLowerCase() === 'https' ? 'wss' : 'ws'));
+
+  return {
+    plugins: [
+      react(),
+      svgr(),
     ],
-  },
+    root: '.',
+    publicDir: 'public',
+    build: {
+      outDir: 'dist/client',
+      emptyOutDir: true,
+    },
+    server: {
+      port: 5173,
+      proxy: {
+        '/api': {
+          target: backendTarget,
+          changeOrigin: true,
+          timeout: 300000,
+          configure(proxy) {
+            configureProxy(proxy, false);
+          },
+        },
+        '/artifacts': {
+          target: backendTarget,
+          changeOrigin: true,
+          configure(proxy) {
+            configureProxy(proxy, false);
+          },
+        },
+        '/channel-events': {
+          target: backendTarget,
+          changeOrigin: true,
+          configure(proxy) {
+            configureProxy(proxy, false);
+          },
+        },
+        '/ws': {
+          target: wsBackendTarget,
+          changeOrigin: true,
+          ws: true,
+          configure(proxy) {
+            configureProxy(proxy, true);
+          },
+        },
+      },
+    },
+    resolve: {
+      alias: {
+        'simple-yenc': path.resolve(__dirname, 'node_modules/simple-yenc/dist/esm.js'),
+      },
+    },
+    optimizeDeps: {
+      exclude: [
+        'imapflow',
+      ],
+    },
+  };
 });

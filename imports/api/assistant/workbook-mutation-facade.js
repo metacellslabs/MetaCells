@@ -19,7 +19,6 @@ export function buildAttachmentSourceFromUpload(upload) {
 }
 
 export function clearWorkbookCell(context, sheetId, cellId) {
-  context.storage.setCellSchedule(sheetId, cellId, null);
   context.storage.setCellValue(sheetId, cellId, '');
 }
 
@@ -38,8 +37,4 @@ export function setWorkbookCellFromUpload(context, sheetId, cellId, upload) {
 export function setWorkbookCellPresentation(context, sheetId, cellId, presentation) {
   if (!isPlainObject(presentation)) return;
   context.storage.setCellPresentation(sheetId, cellId, presentation);
-}
-
-export function setWorkbookCellSchedule(context, sheetId, cellId, schedule) {
-  context.storage.setCellSchedule(sheetId, cellId, schedule == null ? null : schedule);
 }

@@ -259,15 +259,9 @@ export function bindOverlayEditingInputEvents(app) {
         return;
       }
       if (!app.isEditingCell(sourceInput)) return;
-      app.handleCellEditingBlur(sourceInput, {
-        wasEditing: true,
-        origin: 'cell',
-        rawValue: buildFormulaBarRawValue(
-          app,
-          String(overlayInput.value || ''),
-          { cellId: sourceInput.id },
-        ),
-      });
+      if (typeof app.dismissEditorOverlay === 'function') {
+        app.dismissEditorOverlay();
+      }
       app.syncAIDraftLock();
       app.hideMentionAutocompleteSoon();
       if (typeof app.hideFormulaAutocompleteSoon === 'function') {

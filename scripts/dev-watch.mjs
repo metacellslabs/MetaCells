@@ -3,15 +3,23 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { debugLog } from '../imports/lib/debug-log.js';
+import { getDefaultNatsUrl } from '../lib/service-defaults.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const appRoot = path.resolve(__dirname, '..');
 const SERVER_PORTS = [3401];
-const NATS_PORT = 4222;
 const DOCKER_COMPOSE_FILE = path.join(appRoot, 'docker-compose.dev.yml');
 const DOCKER_COMPOSE_PROJECT = 'metacells_app_dev';
-const NATS_URL = `nats://127.0.0.1:${NATS_PORT}`;
+const NATS_URL = getDefaultNatsUrl();
+const NATS_PORT = (() => {
+  try {
+    const parsed = new URL(NATS_URL);
+    return Number.parseInt(parsed.port || '', 10) || 4222;
+  } catch (_error) {
+    return 4222;
+  }
+})();
 
 const managedProcesses = new Map();
 let shuttingDown = false;

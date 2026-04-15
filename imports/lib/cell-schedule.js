@@ -107,17 +107,15 @@ function normalizeCronExpression(value) {
 export function normalizeCellSchedule(scheduleValue) {
   const value = isPlainObject(scheduleValue) ? scheduleValue : {};
   const kind = String(value.kind || '').trim().toLowerCase();
+  const origin = String(value.origin || '').trim().toLowerCase();
+  // Fail closed for legacy implicit schedules. Explicit scheduling is now the
+  // only supported product path, so detected schedules should disappear from
+  // runtime and UI surfaces instead of continuing silently.
+  if (origin === 'detected') return null;
   const enabled = value.enabled !== false;
   const schedule = {
     enabled,
-    origin:
-      String(value.origin || '').trim().toLowerCase() === 'manual'
-        ? 'manual'
-        : 'detected',
-    triggerSource:
-      String(value.triggerSource || '').trim().toLowerCase() === 'value'
-        ? 'value'
-        : 'source',
+    origin: 'manual',
     kind: '',
     label: String(value.label || '').trim(),
     timezone: String(value.timezone || '').trim(),
@@ -127,8 +125,6 @@ export function normalizeCellSchedule(scheduleValue) {
     dayOfMonth: null,
     intervalMinutes: null,
     cron: '',
-    sourcePreview: String(value.sourcePreview || '').trim(),
-    sourceHash: String(value.sourceHash || '').trim(),
     updatedAt: String(value.updatedAt || '').trim(),
   };
 

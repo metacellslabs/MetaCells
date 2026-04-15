@@ -116,6 +116,7 @@ import { getRegisteredChannelConnectorById } from '../channels/connectors/index.
 import { getCardProviderBlueprintById } from '../channels/extensions/card-provider/registry.js';
 import { getSocialProviderBlueprintById } from '../channels/extensions/social-provider/registry.js';
 import { registerActionRequestResolutionHandler } from '../actions/index.js';
+import { AppUsers, isAppAuthEnabled } from '../auth/index.js';
 
 function logSheetsStartupSelfHeal(event, payload) {
   debugLog('sheetsStartupSelfHeal', `[sheets] ${event}`, payload);
@@ -313,6 +314,113 @@ function normalizeDebugCellIdList(cellIds) {
   return (Array.isArray(cellIds) ? cellIds : [])
     .map((cellId) => String(cellId || '').trim().toUpperCase())
     .filter(Boolean);
+}
+
+function normalizeSheetOwnerUserId(value) {
+  return String(value || '').trim();
+}
+
+function getMethodUserId(context) {
+  const source = context && typeof context === 'object' ? context : {};
+  return normalizeSheetOwnerUserId(
+    source.userId ||
+      (source.user && (source.user.id || source.user._id)) ||
+      '',
+  );
+}
+
+function isSystemSheetAccessContext(context) {
+  const source = context && typeof context === 'object' ? context : {};
+  return source.system === true;
+}
+
+function isSheetOwnershipEnforced(context) {
+  return isAppAuthEnabled() && !isSystemSheetAccessContext(context);
+}
+
+function assertSheetMethodContext(
+  context,
+  message = 'Workbook access requires an authenticated user',
+) {
+  if (isSheetOwnershipEnforced(context) && !getMethodUserId(context)) {
+    throw new AppError('forbidden', message);
+  }
+}
+
+function getSheetDocumentOwnerUserId(sheetDocument) {
+  return normalizeSheetOwnerUserId(
+    sheetDocument &&
+      typeof sheetDocument === 'object' &&
+      Object.prototype.hasOwnProperty.call(sheetDocument, 'ownerUserId')
+      ? sheetDocument.ownerUserId
+      : '',
+  );
+}
+
+function canAccessSheetDocument(sheetDocument, context) {
+  if (!sheetDocument) return false;
+  if (!isSheetOwnershipEnforced(context)) return true;
+  return getSheetDocumentOwnerUserId(sheetDocument) === getMethodUserId(context);
+}
+
+async function maybeClaimLegacySheetsForContext(context) {
+  const userId = getMethodUserId(context);
+  if (!isSheetOwnershipEnforced(context) || !userId) return;
+
+  const appUsers = await AppUsers.find(
+    {},
+    {
+      fields: { _id: 1, createdAt: 1 },
+      sort: { createdAt: 1, _id: 1 },
+    },
+  ).fetchAsync();
+  const primaryUserId = normalizeSheetOwnerUserId(
+    appUsers && appUsers[0] ? appUsers[0]._id : '',
+  );
+  if (!primaryUserId || primaryUserId !== userId) return;
+
+  const legacySheets = await Sheets.find(
+    {},
+    {
+      fields: { _id: 1, ownerUserId: 1 },
+    },
+  ).fetchAsync();
+  for (let index = 0; index < legacySheets.length; index += 1) {
+    const sheet = legacySheets[index];
+    if (getSheetDocumentOwnerUserId(sheet)) continue;
+    await updateSheetDocumentFields(String(sheet && sheet._id ? sheet._id : ''), {
+      set: { ownerUserId: userId },
+    });
+  }
+}
+
+async function findAccessibleSheetDocument(sheetId, context) {
+  await maybeClaimLegacySheetsForContext(context);
+  const sheetDocument = await normalizeSheetDocument(sheetId);
+  if (!sheetDocument) return null;
+  return canAccessSheetDocument(sheetDocument, context) ? sheetDocument : null;
+}
+
+async function requireAccessibleSheetDocument(sheetId, context) {
+  const sheetDocument = await findAccessibleSheetDocument(sheetId, context);
+  if (!sheetDocument) {
+    throw new AppError('not-found', 'Workbook not found');
+  }
+  return sheetDocument;
+}
+
+export async function canUserAccessSheetDocument(sheetId, userId) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedUserId = normalizeSheetOwnerUserId(userId);
+  if (!normalizedSheetId) return false;
+  if (!isAppAuthEnabled()) return true;
+  if (!normalizedUserId) return false;
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: normalizedSheetId },
+    { fields: { ownerUserId: 1 } },
+  );
+  if (!sheetDocument) return false;
+  return getSheetDocumentOwnerUserId(sheetDocument) === normalizedUserId;
 }
 
 function buildServerCellDebugState(workbook, sheetId, cellId) {
@@ -1248,6 +1356,7 @@ function publishSheetsEvent(type, payload = {}) {
     payload: {
       sheetId: String(source.sheetId || source._id || ''),
       name: String(source.name || ''),
+      ownerUserId: getSheetDocumentOwnerUserId(source),
       createdAt: source.createdAt || null,
       updatedAt: source.updatedAt || null,
       runtimeUpdatedAt: source.runtimeUpdatedAt || null,
@@ -1560,6 +1669,7 @@ async function normalizeSheetDocument(sheetId) {
     {
       fields: {
         name: 1,
+        ownerUserId: 1,
         workbook: 1,
         runtimeWorkbook: 1,
         runtimeUpdatedAt: 1,
@@ -4993,21 +5103,34 @@ export async function initSheets() {
 
 registerMethods({
   async 'sheets.list'() {
+    assertSheetMethodContext(this);
+    await maybeClaimLegacySheetsForContext(this);
+    const ownerUserId = getMethodUserId(this);
+    const ownershipWhere =
+      isSheetOwnershipEnforced(this)
+        ? " AND json_extract(doc, '$.ownerUserId') = ?"
+        : '';
     const rows = getDb('state')
       .prepare(`
         SELECT
           id,
           json_extract(doc, '$.name') AS name,
+          json_extract(doc, '$.ownerUserId') AS ownerUserId,
           json_extract(doc, '$.createdAt.__metacellsDate') AS createdAtIso,
           json_extract(doc, '$.updatedAt.__metacellsDate') AS updatedAtIso
         FROM documents
         WHERE collection_name = ?
+        ${ownershipWhere}
         ORDER BY updatedAtIso DESC, createdAtIso DESC
       `)
-      .all('sheets');
+      .all(
+        'sheets',
+        ...(ownershipWhere ? [ownerUserId] : []),
+      );
     return rows.map((row) => ({
       _id: String((row && row.id) || ''),
       name: String((row && row.name) || 'Untitled'),
+      ownerUserId: normalizeSheetOwnerUserId(row && row.ownerUserId),
       createdAt: row && row.createdAtIso ? new Date(row.createdAtIso) : null,
       updatedAt: row && row.updatedAtIso ? new Date(row.updatedAtIso) : null,
     }));
@@ -5016,7 +5139,7 @@ registerMethods({
   async 'sheets.one'(sheetId) {
     check(sheetId, String);
 
-    let sheetDocument = await normalizeSheetDocument(sheetId);
+    let sheetDocument = await findAccessibleSheetDocument(sheetId, this);
     if (!sheetDocument) return null;
     let mergedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
     return {
@@ -5035,10 +5158,10 @@ registerMethods({
     const normalizedSheetDocumentId = String(sheetId || '').trim();
     const normalizedActiveSheetId = String(activeSheetId || '').trim();
     const normalizedCellIds = normalizeDebugCellIdList(cellIds);
-    const sheetDocument = await normalizeSheetDocument(normalizedSheetDocumentId);
-    if (!sheetDocument) {
-      throw new AppError('not-found', 'Sheet document not found');
-    }
+    const sheetDocument = await requireAccessibleSheetDocument(
+      normalizedSheetDocumentId,
+      this,
+    );
     const workbook = getMergedWorkbookFromSheetDocument(sheetDocument);
     return {
       sheetDocumentId: normalizedSheetDocumentId,
@@ -5059,10 +5182,10 @@ registerMethods({
     const normalizedSheetDocumentId = String(sheetId || '').trim();
     const normalizedActiveSheetId = String(activeSheetId || '').trim();
     const normalizedCellId = String(cellId || '').trim().toUpperCase();
-    const sheetDocument = await normalizeSheetDocument(normalizedSheetDocumentId);
-    if (!sheetDocument) {
-      throw new AppError('not-found', 'Sheet document not found');
-    }
+    const sheetDocument = await requireAccessibleSheetDocument(
+      normalizedSheetDocumentId,
+      this,
+    );
     const workbook = getMergedWorkbookFromSheetDocument(sheetDocument);
     return {
       sheetDocumentId: normalizedSheetDocumentId,
@@ -5084,6 +5207,7 @@ registerMethods({
     check(activeSheetId, String);
     check(cellId, String);
     check(options, Match.Maybe(Object));
+    await requireAccessibleSheetDocument(sheetId, this);
 
     const result = await exportRuntimeVirtualFormulaPackage(
       sheetId,
@@ -5105,6 +5229,7 @@ registerMethods({
     check(sheetId, String);
     check(activeSheetId, String);
     check(cellId, String);
+    await requireAccessibleSheetDocument(sheetId, this);
     return exportRuntimeVirtualFormulaPackage(sheetId, activeSheetId, cellId);
   },
 
@@ -5112,6 +5237,7 @@ registerMethods({
     check(sheetId, String);
     check(activeSheetId, String);
     check(cellId, String);
+    await requireAccessibleSheetDocument(sheetId, this);
     const result = await exportRuntimeVirtualFormulaPackage(
       sheetId,
       activeSheetId,
@@ -5134,13 +5260,16 @@ registerMethods({
   async 'sheets.create'(name) {
     check(name, Match.Maybe(String));
 
+    assertSheetMethodContext(this, 'Workbook creation requires an authenticated user');
     const now = new Date();
     const count = (await Sheets.find().countAsync()) + 1;
     const sheetName = String(name || '').trim() || `Metacell ${count}`;
     const workbook = buildWorkbookFromFlatStorage({});
+    const ownerUserId = getMethodUserId(this);
 
     const sheetId = await Sheets.insertAsync({
       name: sheetName,
+      ...(ownerUserId ? { ownerUserId } : {}),
       workbook: encodeWorkbookForDocument(workbook),
       runtimeWorkbook: encodeWorkbookForDocument({}),
       createdAt: now,
@@ -5150,6 +5279,7 @@ registerMethods({
     publishSheetsEvent('sheets.created', {
       sheetId,
       name: sheetName,
+      ownerUserId,
       createdAt: now,
       updatedAt: now,
     });
@@ -5159,12 +5289,15 @@ registerMethods({
   async 'sheets.createFormulaTestWorkbook'(name) {
     check(name, Match.Maybe(String));
 
+    assertSheetMethodContext(this, 'Workbook creation requires an authenticated user');
     const now = new Date();
     const workbook = await buildComputedFormulaTestWorkbook();
     const sheetName = String(name || '').trim() || 'Formula Test Bench';
+    const ownerUserId = getMethodUserId(this);
 
     const sheetId = await Sheets.insertAsync({
       name: sheetName,
+      ...(ownerUserId ? { ownerUserId } : {}),
       workbook: encodeWorkbookForDocument(workbook),
       runtimeWorkbook: encodeWorkbookForDocument({}),
       createdAt: now,
@@ -5174,6 +5307,7 @@ registerMethods({
     publishSheetsEvent('sheets.created', {
       sheetId,
       name: sheetName,
+      ownerUserId,
       createdAt: now,
       updatedAt: now,
     });
@@ -5183,13 +5317,16 @@ registerMethods({
   async 'sheets.createFinancialModelWorkbook'(name) {
     check(name, Match.Maybe(String));
 
+    assertSheetMethodContext(this, 'Workbook creation requires an authenticated user');
     const now = new Date();
     const workbook = await buildComputedFinancialModelWorkbook();
     const sheetName =
       String(name || '').trim() || 'AI Startup Financial Model';
+    const ownerUserId = getMethodUserId(this);
 
     const sheetId = await Sheets.insertAsync({
       name: sheetName,
+      ...(ownerUserId ? { ownerUserId } : {}),
       workbook: encodeWorkbookForDocument(workbook),
       runtimeWorkbook: encodeWorkbookForDocument({}),
       createdAt: now,
@@ -5199,6 +5336,7 @@ registerMethods({
     publishSheetsEvent('sheets.created', {
       sheetId,
       name: sheetName,
+      ownerUserId,
       createdAt: now,
       updatedAt: now,
     });
@@ -5213,6 +5351,7 @@ registerMethods({
     if (!nextName) {
       throw new AppError('invalid-name', 'Workbook name is required');
     }
+    const existing = await requireAccessibleSheetDocument(sheetId, this);
 
     await updateSheetDocumentFields(sheetId, {
       set: {
@@ -5223,21 +5362,20 @@ registerMethods({
     publishSheetsEvent('sheets.renamed', {
       sheetId,
       name: nextName,
+      ownerUserId: getSheetDocumentOwnerUserId(existing),
       updatedAt: new Date(),
     });
   },
 
   async 'sheets.remove'(sheetId) {
     check(sheetId, String);
-    const existing = await Sheets.findOneAsync(
-      { _id: sheetId },
-      { fields: { name: 1, createdAt: 1, updatedAt: 1 } },
-    );
+    const existing = await requireAccessibleSheetDocument(sheetId, this);
     await removeWorkbookSchedulesAfterDelete(sheetId);
     await Sheets.removeAsync({ _id: sheetId });
     publishSheetsEvent('sheets.removed', {
       sheetId,
       name: String((existing && existing.name) || ''),
+      ownerUserId: getSheetDocumentOwnerUserId(existing),
       createdAt: existing && existing.createdAt ? existing.createdAt : null,
       updatedAt: new Date(),
     });
@@ -5249,6 +5387,7 @@ registerMethods({
 
   async 'sheets.rebuildDependencyGraph'(sheetId) {
     check(sheetId, String);
+    await requireAccessibleSheetDocument(sheetId, this);
     const workbook = await rebuildSheetDependencyGraph(sheetId);
     if (!workbook) {
       throw new AppError('not-found', 'Workbook not found');
@@ -5265,11 +5404,8 @@ registerMethods({
     check(workbook, isPlainObject);
     check(options, Match.Maybe(isPlainObject));
 
+    const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
     const clientWorkbook = buildClientWorkbookSnapshot(workbook);
-    const sheetDocument = await normalizeSheetDocument(sheetId);
-    if (!sheetDocument) {
-      throw new AppError('not-found', 'Workbook not found');
-    }
     const currentRevision = getDocumentRevisionFromSheetDocument(sheetDocument);
     const currentRuntimeRevision =
       getRuntimeRevisionFromSheetDocument(sheetDocument);
@@ -5468,13 +5604,9 @@ registerMethods({
       options.includeWorkbookSnapshot
     );
 
-    const sheetDocument = await normalizeSheetDocument(sheetId);
+    const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
     if (profiler) profiler.step('normalize.done');
     logComputePhase('sheets.computeGrid.normalize.done');
-
-    if (!sheetDocument) {
-      throw new AppError('not-found', 'Workbook not found');
-    }
 
     const persistedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
     const documentRevision = getDocumentRevisionFromSheetDocument(sheetDocument);
@@ -5850,13 +5982,7 @@ registerMethods({
 
   async 'sheets.getSyncState'(sheetId) {
     check(sheetId, String);
-    const sheetDocument = await Sheets.findOneAsync(
-      { _id: sheetId },
-      { fields: { updatedAt: 1, runtimeUpdatedAt: 1 } },
-    );
-    if (!sheetDocument) {
-      throw new AppError('not-found', 'Workbook not found');
-    }
+    const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
     return {
       documentRevision: getDocumentRevisionFromSheetDocument(sheetDocument),
       runtimeRevision: getRuntimeRevisionFromSheetDocument(sheetDocument),

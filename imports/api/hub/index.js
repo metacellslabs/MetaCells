@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
-import { registerMethods, invokeMethod } from '../../../lib/rpc.js';
+import { registerMethods, invokeMethod, invokeMethodWithContext } from '../../../lib/rpc.js';
 import {
   getHubPublishSettings,
   AppSettings,
@@ -860,8 +860,8 @@ registerMethods({
 
     const workbook = decodeWorkbookDocument(workbookDocument);
     const nextName = String(solution && solution.title ? solution.title : '').trim() || 'Imported workbook';
-    const sheetId = await invokeMethod('sheets.create', nextName);
-    await invokeMethod('sheets.saveWorkbook', sheetId, workbook);
+    const sheetId = await invokeMethodWithContext(this, 'sheets.create', nextName);
+    await invokeMethodWithContext(this, 'sheets.saveWorkbook', sheetId, workbook);
     return {
       sheetId: String(sheetId || ''),
       name: nextName,
@@ -1179,7 +1179,11 @@ registerMethods({
     }
 
     const token = await loginToHub(apiBaseUrl, settings);
-    const sheetData = await invokeMethod('sheets.one', String(input.sheetId || ''));
+    const sheetData = await invokeMethodWithContext(
+      this,
+      'sheets.one',
+      String(input.sheetId || ''),
+    );
     if (!sheetData) {
       throw new AppError('not-found', 'Workbook not found');
     }

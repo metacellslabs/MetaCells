@@ -1,6 +1,7 @@
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { defineModel } from '../../../lib/orm.js';
+import { getPublicAppBaseUrl } from '../../../lib/service-defaults.js';
 import { registerMethods, getMethodHandler } from '../../../lib/rpc.js';
 import { Sheets } from '../sheets/index.js';
 import {
@@ -34,7 +35,6 @@ import {
   clearWorkbookCell,
   setWorkbookCellFromUpload,
   setWorkbookCellPresentation,
-  setWorkbookCellSchedule,
   setWorkbookCellSource,
 } from './workbook-mutation-facade.js';
 
@@ -101,7 +101,11 @@ function buildAssistantReportUrl(sheetDocumentId, workbook) {
     (activeReportTab && activeReportTab.id) || (fallbackReportTab && fallbackReportTab.id) || '',
   ).trim();
   if (!workbookId || !reportTabId) return '';
-  return `http://localhost:3400/report/${encodeURIComponent(workbookId)}/${encodeURIComponent(reportTabId)}`;
+  return `${getPublicAppBaseUrl()}/report/${encodeURIComponent(workbookId)}/${encodeURIComponent(reportTabId)}`;
+}
+
+function getAssistantReportUrlPattern() {
+  return `${getPublicAppBaseUrl()}/report/{sheetDocumentId}/{reportTabId}`;
 }
 
 function finalizeAssistantMessage(message, sheetDocumentId, workbook, userMessage) {
@@ -604,24 +608,11 @@ function summarizeWorkbook(workbook) {
     const sheet = sheets[tab.id] || {};
     const cells = isPlainObject(sheet.cells) ? sheet.cells : {};
     const reportContent = String(sheet.reportContent || '');
-    const scheduledCells = [];
-    Object.keys(cells).forEach((cellId) => {
-      const cell = cells[cellId];
-      if (!isPlainObject(cell) || !cell.schedule || cell.schedule.enabled === false)
-        return;
-      scheduledCells.push({
-        cellId,
-        kind: String(cell.schedule.kind || ''),
-        origin: String(cell.schedule.origin || ''),
-        label: String(cell.schedule.label || ''),
-      });
-    });
     return {
       id: String(tab.id || ''),
       name: String(tab.name || ''),
       type: tab.type === 'report' ? 'report' : 'sheet',
       cellCount: Object.keys(cells).length,
-      scheduledCells,
       reportLength: reportContent.length,
     };
   });
@@ -790,7 +781,7 @@ async function buildAssistantManifest(sheetDocumentId, workbook) {
         'Use File:@\'Sheet 1\'!C6 when you want a file picker or linked file control in a report.',
         'When a sheet name contains spaces, always quote it in report references, for example @\'Sheet 1\'!B2.',
         'Do not use plain @Sheet 1!B2 for editable report fields. That displays a value, not an input.',
-        'If the user asks for a public report link, provide the full published report URL in the format http://localhost:3400/report/{sheetDocumentId}/{reportTabId}.',
+        `If the user asks for a public report link, provide the full published report URL in the format ${getAssistantReportUrlPattern()}.`,
         'Use the workbook id as sheetDocumentId and the target report tab id as reportTabId when constructing a report link.',
       ],
       examples: [
@@ -812,7 +803,7 @@ function buildAssistantSystemPrompt(manifest) {
     'Pay close attention to reports.syntaxGuidance in the manifest when editing report content.',
     'For editable report fields, use Input:@\'Sheet Name\'!B2 syntax. Plain @\'Sheet Name\'!B2 only displays a value.',
     'When a sheet name contains spaces, quote it in report references, for example @\'Sheet 1\'!B2.',
-    'If the user asks to share, publish, or send a public report link, provide the full URL as http://localhost:3400/report/{sheetDocumentId}/{reportTabId} using the workbook id and the chosen report tab id.',
+    `If the user asks to share, publish, or send a public report link, provide the full URL as ${getAssistantReportUrlPattern()} using the workbook id and the chosen report tab id.`,
     'If the user asks for link only, URL only, no other text, or equivalent, the final message must contain only the absolute URL and nothing else.',
     'After tool execution, preserve the requested output format exactly. Do not add summaries, intros, confirmations, or follow-up questions when the user asked for only a link.',
     'Pay close attention to channelLanguage and channels in the manifest. They describe configured live channels, their labels, and examples.',
@@ -1241,10 +1232,6 @@ function registerBuiltInAssistantTools() {
           setWorkbookCellPresentation(context, sheetId, cellId, update.presentation);
           changed.push({ kind: 'set_cell_presentation', sheetId, cellId });
         }
-        if (Object.prototype.hasOwnProperty.call(update, 'schedule')) {
-          setWorkbookCellSchedule(context, sheetId, cellId, update.schedule);
-          changed.push({ kind: 'set_cell_schedule', sheetId, cellId });
-        }
       }
 
       for (let i = 0; i < reportUpdates.length; i += 1) {
@@ -1381,12 +1368,12 @@ function registerBuiltInAssistantTools() {
 
   registerAssistantTool({
     name: 'clear_cell',
-    description: 'Clear cell source and schedule.',
+    description: 'Clear cell source.',
     args: {
       sheetId: 'string',
       cellId: 'string',
     },
-    capabilityTags: ['cells', 'write', 'schedules'],
+    capabilityTags: ['cells', 'write'],
     run: async (args, context) => {
       check(args.sheetId, String);
       check(args.cellId, String);
@@ -1414,27 +1401,6 @@ function registerBuiltInAssistantTools() {
       check(args.presentation, Match.Where(isPlainObject));
       setWorkbookCellPresentation(context, args.sheetId, args.cellId, args.presentation);
       context.markMutated('set_cell_presentation', {
-        sheetId: args.sheetId,
-        cellId: String(args.cellId || '').toUpperCase(),
-      });
-      return { ok: true };
-    },
-  });
-
-  registerAssistantTool({
-    name: 'set_cell_schedule',
-    description: 'Create, update, or clear a server schedule for a cell.',
-    args: {
-      sheetId: 'string',
-      cellId: 'string',
-      schedule: 'object|null',
-    },
-    capabilityTags: ['schedules', 'write'],
-    run: async (args, context) => {
-      check(args.sheetId, String);
-      check(args.cellId, String);
-      setWorkbookCellSchedule(context, args.sheetId, args.cellId, args.schedule);
-      context.markMutated('set_cell_schedule', {
         sheetId: args.sheetId,
         cellId: String(args.cellId || '').toUpperCase(),
       });

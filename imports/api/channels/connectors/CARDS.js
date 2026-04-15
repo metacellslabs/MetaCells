@@ -4,6 +4,7 @@ import {
   buildGenericCardProviderSettingsFields,
 } from '../extensions/card-provider/template.js';
 import { cardsProviderMetadata } from '../extensions/cards/metadata.js';
+import { getPublicAppBaseUrl } from '../../../../lib/service-defaults.js';
 
 export default defineChannelConnector({
   id: 'cards',
@@ -33,7 +34,7 @@ export default defineChannelConnector({
     providerName: 'Leadtone',
     defaultLabel: 'cards',
     sandboxApiBaseUrl: 'https://partner-api.staging.portal.leadtonegroup.com/v1',
-    publicBaseUrl: 'http://localhost:3400',
+    publicBaseUrl: getPublicAppBaseUrl(),
     extraFields: [
       {
         key: 'sandboxDefaultUserId',

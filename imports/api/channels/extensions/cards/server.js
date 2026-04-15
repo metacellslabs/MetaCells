@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { defineModel } from '../../../../../lib/orm.js';
-import { invokeMethod } from '../../../../../lib/rpc.js';
+import { getPublicAppBaseUrl } from '../../../../../lib/service-defaults.js';
+import {
+  invokeMethod,
+  invokeMethodWithContext,
+  SYSTEM_METHOD_CONTEXT,
+} from '../../../../../lib/rpc.js';
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
@@ -24,7 +29,7 @@ export const CardIssuances = defineModel('card_issuances');
 const CARDS_CONNECTOR_ID = 'cards';
 const DEFAULT_CARDS_API_BASE_URL =
   'https://partner-api.staging.portal.leadtonegroup.com/v1';
-const DEFAULT_PUBLIC_BASE_URL = 'http://localhost:3400';
+const DEFAULT_PUBLIC_BASE_URL = getPublicAppBaseUrl();
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -1120,10 +1125,16 @@ async function requestIssuanceCellRecompute(record, reason = '') {
   if (!sheetDocumentId || !activeSheetId || !rootCellId) return;
 
   try {
-    await invokeMethod('sheets.computeGrid', sheetDocumentId, activeSheetId, {
-      targetCellIds: [rootCellId],
-      computeReason: reason || 'cards-issuance-status-update',
-    });
+    await invokeMethodWithContext(
+      SYSTEM_METHOD_CONTEXT,
+      'sheets.computeGrid',
+      sheetDocumentId,
+      activeSheetId,
+      {
+        targetCellIds: [rootCellId],
+        computeReason: reason || 'cards-issuance-status-update',
+      },
+    );
   } catch (error) {
     console.error(
       '[cards] failed to recompute issuance cell',

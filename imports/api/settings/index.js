@@ -17,6 +17,10 @@ import {
 import { fetchProviderModelCatalog } from './provider-model-catalog.js';
 import { providerLooksConfigured } from './provider-status.js';
 import { debugLog } from '../../lib/debug-log.js';
+import {
+  INTERNAL_URL_PARSE_BASE,
+  getPublicAppBaseUrl,
+} from '../../../lib/service-defaults.js';
 
 export { DEFAULT_AI_PROVIDERS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
 
@@ -398,24 +402,27 @@ function getProviderModelsForCapability(provider, capabilityKey) {
 }
 
 function buildInstalledProviderFields(providerRecord) {
+  const availableModels = pickProviderModelIds(providerRecord);
   const fields = [
     {
       key: 'baseUrl',
       label: 'Base URL',
       type: 'text',
       placeholder: String(
-        (providerRecord && providerRecord.baseUrl) || 'http://127.0.0.1:0000',
+        (providerRecord && providerRecord.baseUrl) || INTERNAL_URL_PARSE_BASE,
       ).trim(),
     },
-    {
+  ];
+  if (availableModels.length > 1) {
+    fields.push({
       key: 'model',
       label: 'Model',
       type: 'text',
       placeholder: String(
         (providerRecord && providerRecord.defaultModelId) || '',
       ).trim() || 'model-id',
-    },
-  ];
+    });
+  }
   if (providerRecord && providerRecord.auth && providerRecord.auth.apiKey === true) {
     fields.push({
       key: 'apiKey',
@@ -1454,6 +1461,12 @@ export async function getShortenerSettings() {
 export async function getWorkbookUiSettings() {
   const settings = await ensureDefaultSettings();
   return normalizeWorkbookUiSettings(settings && settings.workbookUi);
+}
+
+export async function getPublicWebhookBaseUrl() {
+  const rawSettings = await ensureDefaultSettings();
+  const settings = await getNormalizedSettingsDoc(rawSettings);
+  return String(settings?.general?.publicBaseUrl || getPublicAppBaseUrl() || '').trim();
 }
 
 export function getJobSettingsSync() {

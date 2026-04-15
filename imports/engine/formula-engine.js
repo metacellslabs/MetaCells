@@ -63,6 +63,69 @@ function getCellContextPrototype(cellIds) {
   return prototype;
 }
 
+function buildCompiledFormula(expression) {
+  try {
+    return Function(
+      'context',
+      'with (context) { return (' + expression + '); }',
+    );
+  } catch (error) {
+    if (
+      error &&
+      (error.name === 'SyntaxError' || error instanceof SyntaxError)
+    ) {
+      var detail = String(error.message || 'Invalid formula');
+      throw new Error('Formula syntax error: ' + detail);
+    }
+    throw error;
+  }
+}
+
+function describeBareCallableExpression(expression) {
+  var source = String(expression == null ? '' : expression).trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(source)) return '';
+  return source;
+}
+
+function resolveContextLookupKey(target, prop) {
+  if (
+    !target ||
+    prop == null ||
+    typeof prop !== 'string' ||
+    Object.prototype.hasOwnProperty.call(target, prop) ||
+    prop in target
+  ) {
+    return prop;
+  }
+  var upper = prop.toUpperCase();
+  if (upper !== prop && (Object.prototype.hasOwnProperty.call(target, upper) || upper in target)) {
+    return upper;
+  }
+  var lower = prop.toLowerCase();
+  if (lower !== prop && (Object.prototype.hasOwnProperty.call(target, lower) || lower in target)) {
+    return lower;
+  }
+  return prop;
+}
+
+function buildFormulaEvaluationContext(context) {
+  if (typeof Proxy !== 'function' || !context || typeof context !== 'object') {
+    return context;
+  }
+  return new Proxy(context, {
+    has(target, prop) {
+      if (typeof prop === 'symbol') return prop in target;
+      return resolveContextLookupKey(target, prop) in target;
+    },
+    get(target, prop, receiver) {
+      if (typeof prop === 'symbol') {
+        return Reflect.get(target, prop, receiver);
+      }
+      return Reflect.get(target, resolveContextLookupKey(target, prop), receiver);
+    },
+  });
+}
+
 export class FormulaEngine {
   constructor(storageService, aiService, getTabs, cellIds) {
     this.storageService = storageService;
@@ -309,12 +372,24 @@ export class FormulaEngine {
       });
       var expression = this.preprocessFormula(formulaSource, cellId);
 
-      var fn = Function(
-        'context',
-        'with (context) { return (' + expression + '); }',
-      );
+      var fn = buildCompiledFormula(expression);
       try {
         var result = fn(context);
+        if (typeof result === 'function') {
+          var callableName =
+            describeBareCallableExpression(formulaSource) ||
+            describeBareCallableExpression(expression);
+          if (callableName) {
+            throw new Error(
+              'Formula syntax error: Missing () after function name "' +
+                callableName +
+                '"',
+            );
+          }
+          throw new Error(
+            'Formula syntax error: Formula result cannot be a function',
+          );
+        }
         var attachmentMeta = this.parseAttachmentSource(result);
         if (attachmentMeta) {
           var displayValue = '';
@@ -694,7 +769,7 @@ export class FormulaEngine {
       this.buildRuntimeFormulaContext(sheetId, cellId, stack, options),
     );
 
-    return context;
+    return buildFormulaEvaluationContext(context);
   }
 }
 

@@ -16,6 +16,7 @@
     "start:server": "npm run check && node server.js",
     "start:client": "node node_modules/vite/bin/vite.js",
     "debug:workbook:client": "node scripts/debug-workbook-client.mjs",
+    "mcp:cell-state": "node scripts/mcp-cell-state-server.mjs",
     "db:compact-history": "node scripts/compact-db-history.mjs",
     "test:client:dsl": "node scripts/run-workbook-client-e2e.mjs",
     "test:client:profile:ai": "node scripts/run-workbook-client-e2e.mjs --script tests/e2e-profile/ai-request-profile.dsl --keep-auto-created-workbook",

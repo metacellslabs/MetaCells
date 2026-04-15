@@ -1,6 +1,5 @@
 import { AI_MODE, STORAGE_KEYS } from '../../engine/constants.js';
 import { decodeStorageMap } from './storage-codec.js';
-import { normalizeCellSchedule } from '../../lib/cell-schedule.js';
 import { cloneCellRecordWithComputedValue } from './cell-record-helpers.js';
 import {
   getAIResultMode,
@@ -535,7 +534,6 @@ function buildCellRecord(source, previousCell) {
       nextSourceType === 'formula' && !sourceChanged
         ? String(previous.dependencySignature || '')
         : '',
-    schedule: normalizeCellSchedule(previous.schedule) || null,
     version: nextVersion,
   };
 }
@@ -698,9 +696,8 @@ export function buildWorkbookFromFlatStorage(
       const sourceValue = String(cell.source || '');
       const meta = normalizeCellMeta(cell.meta);
       const generatedBy = String(cell.generatedBy || '');
-      const schedule = normalizeCellSchedule(cell.schedule) || null;
       const channelBinding = normalizeChannelBinding(cell.channelBinding);
-      if (!sourceValue && !generatedBy && !schedule && !channelBinding) return;
+      if (!sourceValue && !generatedBy && !channelBinding) return;
       const sourceType = isFormulaSource(sourceValue, meta) ? 'formula' : 'raw';
       const fallbackValue = sourceValue
         ? String(
@@ -738,7 +735,6 @@ export function buildWorkbookFromFlatStorage(
         computedVersion: Number(cell.computedVersion) || 0,
         dependencyVersion: Number(cell.dependencyVersion) || 0,
         dependencySignature: String(cell.dependencySignature || ''),
-        schedule,
         version: Number(cell.version) || 1,
       };
     });
@@ -880,11 +876,11 @@ export function buildClientWorkbookSnapshot(workbookValue) {
       if (!cell) return;
       if (String(cell.generatedBy || '').trim()) return;
       const source = String(cell.source || '');
+      const schedule = isPlainObject(cell.schedule) ? { ...cell.schedule } : null;
       const meta = normalizeCellMeta(cell.meta);
-      const schedule = normalizeCellSchedule(cell.schedule) || null;
       const channelBinding = normalizeChannelBinding(cell.channelBinding);
       const hasPresentation = hasMeaningfulPresentation(cell);
-      if (!source && !schedule && !channelBinding && !hasPresentation && !meta) return;
+      if (!source && !channelBinding && !hasPresentation && !meta) return;
 
       const nextCell = {
         source,

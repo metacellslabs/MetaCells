@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { providerLooksConfigured } from '../../../../api/settings/provider-status.js';
+import {
+  getDefaultHubPublishApiBaseUrl,
+  getDefaultShortenerApiBaseUrl,
+} from '../../../../../lib/service-defaults.js';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
 import { UniversalSearchBox } from '../UniversalSearchBox.jsx';
 
@@ -32,6 +36,8 @@ const CAPABILITY_ALIASES = {
   videoGeneration: ['videoGeneration', 'text2video'],
   audioGeneration: ['audioGeneration', 'text2audio'],
 };
+const HUB_PUBLISH_URL_PLACEHOLDER = getDefaultHubPublishApiBaseUrl();
+const SHORTENER_API_URL_PLACEHOLDER = getDefaultShortenerApiBaseUrl();
 
 function buildCapabilityChips(features) {
   const source = features && typeof features === 'object' ? features : {};
@@ -327,6 +333,14 @@ export function SettingsAIProvidersSection(props) {
     selectedProvider && Array.isArray(selectedProvider.availableModels)
       ? selectedProvider.availableModels
       : [];
+  const hasExplicitModelField = !!(
+    selectedProvider &&
+    Array.isArray(selectedProvider.fields) &&
+    selectedProvider.fields.some((field) => String(field?.key || '').trim() === 'model')
+  );
+  const showModelField =
+    !!selectedProvider &&
+    (hasExplicitModelField || models.length > 1 || (!models.length && suggestedModels.length > 1));
   const hasCredentialHelp =
     selectedProvider &&
     ((Array.isArray(selectedProvider.credentialSteps) &&
@@ -448,45 +462,47 @@ export function SettingsAIProvidersSection(props) {
                 </div>
               ) : null}
 
-              <div className="settings-field">
-                <label
-                  className="settings-label"
-                  htmlFor={`provider-${selectedProvider.id}-model`}
-                >
-                  Model
-                </label>
-                <div className="settings-model-row">
-                  {models.length ? (
-                    <select
-                      id={`provider-${selectedProvider.id}-model`}
-                      className="settings-input settings-model-select"
-                      value={String(draft.model || '')}
-                      onChange={(e) =>
-                        handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
-                      }
-                    >
-                      <option value="">Select a model…</option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id}
-                          {m.ownedBy || m.owned_by ? ` (${m.ownedBy || m.owned_by})` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      id={`provider-${selectedProvider.id}-model`}
-                      className="settings-input"
-                      type="text"
-                      value={String(draft.model || '')}
-                      onChange={(e) =>
-                        handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
-                      }
-                      placeholder="Model ID"
-                    />
-                  )}
+              {showModelField ? (
+                <div className="settings-field">
+                  <label
+                    className="settings-label"
+                    htmlFor={`provider-${selectedProvider.id}-model`}
+                  >
+                    Model
+                  </label>
+                  <div className="settings-model-row">
+                    {models.length ? (
+                      <select
+                        id={`provider-${selectedProvider.id}-model`}
+                        className="settings-input settings-model-select"
+                        value={String(draft.model || '')}
+                        onChange={(e) =>
+                          handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
+                        }
+                      >
+                        <option value="">Select a model…</option>
+                        {models.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.id}
+                            {m.ownedBy || m.owned_by ? ` (${m.ownedBy || m.owned_by})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={`provider-${selectedProvider.id}-model`}
+                        className="settings-input"
+                        type="text"
+                        value={String(draft.model || '')}
+                        onChange={(e) =>
+                          handleProviderDraftChange(selectedProvider.id, 'model', e.target.value)
+                        }
+                        placeholder="Model ID"
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               <div className="settings-actions">
                 <button
@@ -527,7 +543,7 @@ export function SettingsAIProvidersSection(props) {
                         !!isTesting ||
                         !!savingProviderId ||
                         !String(draft.baseUrl || '').trim() ||
-                        !String(draft.model || '').trim()
+                        (showModelField && !String(draft.model || '').trim())
                       }
                     >
                       {isTesting ? 'Testing…' : 'Test'}
@@ -1872,7 +1888,7 @@ export function SettingsGeneralSection({
             onChange={(event) =>
               onHubPublishDraftChange('apiBaseUrl', event.target.value)
             }
-            placeholder="https://hub.metacells.dev or http://localhost:4001"
+            placeholder={HUB_PUBLISH_URL_PLACEHOLDER}
           />
         </div>
         <div className="settings-field-grid">
@@ -1953,7 +1969,7 @@ export function SettingsGeneralSection({
             onChange={(event) =>
               onShortenerDraftChange('apiBaseUrl', event.target.value)
             }
-            placeholder="http://127.0.0.1:3501"
+            placeholder={SHORTENER_API_URL_PLACEHOLDER}
           />
         </div>
         <div className="settings-field">

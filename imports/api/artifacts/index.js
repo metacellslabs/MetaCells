@@ -3,6 +3,11 @@ import { defineModel } from '../../../lib/orm.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import crypto from 'node:crypto';
 import {
+  getArtifactBinaryStorage as getConfiguredArtifactBinaryStorage,
+  resetArtifactBinaryStorage,
+  setArtifactBinaryStorage,
+} from './storage.js';
+import {
   cloneCellRecordWithSource,
   listWorkbookCellEntries,
 } from '../sheets/cell-record-helpers.js';
@@ -34,11 +39,7 @@ function buildArtifactHash(prefix, payload) {
 }
 
 async function getArtifactBinaryStorage() {
-  const { promises: fs } = await import('node:fs');
-  const appRootRaw = String(process.env.PWD || process.cwd() || '');
-  const appRoot = appRootRaw.replace(/\/+$/g, '');
-  const binaryDir = `${appRoot}/.data/artifacts/binary`;
-  return { fs, binaryDir };
+  return getConfiguredArtifactBinaryStorage();
 }
 
 export async function createTextArtifact({
@@ -82,11 +83,13 @@ export async function createBinaryArtifact({
   if (existing) return existing;
 
   const buffer = Buffer.from(normalizedBase64, 'base64');
-  const { fs, binaryDir } = await getArtifactBinaryStorage();
-  const storagePath = `${binaryDir}/${hash}`;
-  await fs.mkdir(binaryDir, { recursive: true });
-  await fs.writeFile(storagePath, buffer);
-  const size = Buffer.from(normalizedBase64, 'base64').length;
+  const storage = await getArtifactBinaryStorage();
+  const location = await storage.writeBinary({
+    key: hash,
+    buffer,
+    mimeType: String(mimeType || 'application/octet-stream'),
+    fileName: String(fileName || ''),
+  });
   const doc = {
     _id: crypto.randomUUID(),
     kind: 'binary',
@@ -94,8 +97,9 @@ export async function createBinaryArtifact({
     fileName: String(fileName || ''),
     size: buffer.length,
     hash,
-    storageKind: 'file',
-    storagePath,
+    storageKind: String((location && location.storageKind) || 'local-file'),
+    storageKey: String((location && location.storageKey) || hash),
+    storagePath: String((location && location.storagePath) || ''),
     ...normalizeOwner(owner),
     createdAt: nowDate(),
   };
@@ -117,15 +121,18 @@ export async function getArtifactText(artifactId) {
 export async function getArtifactBinary(artifactId) {
   const artifact = await getArtifactById(artifactId);
   if (!artifact || artifact.kind !== 'binary') return null;
-  if (String(artifact.storageKind || '') === 'file') {
-    const storagePath = String(artifact.storagePath || '');
-    if (!storagePath) return null;
+  if (
+    ['file', 'local-file'].includes(String(artifact.storageKind || '').trim())
+  ) {
     try {
-      const { fs } = await getArtifactBinaryStorage();
+      const storage = await getArtifactBinaryStorage();
       return {
         mimeType: String(artifact.mimeType || 'application/octet-stream'),
         fileName: String(artifact.fileName || 'artifact'),
-        buffer: await fs.readFile(storagePath),
+        buffer: await storage.readBinary({
+          storageKey: String(artifact.storageKey || artifact.hash || ''),
+          storagePath: String(artifact.storagePath || ''),
+        }),
       };
     } catch (error) {
       return null;
@@ -207,3 +214,8 @@ registerMethods({
     return getArtifactById(String(artifactId || ''));
   },
 });
+
+export {
+  resetArtifactBinaryStorage,
+  setArtifactBinaryStorage,
+};

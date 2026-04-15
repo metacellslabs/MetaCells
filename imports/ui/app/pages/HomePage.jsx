@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
+import { fetchWithAppAuth } from '../../../../lib/auth-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link, useNavigate } from '../router.jsx';
 import {
@@ -591,7 +592,7 @@ export function HomePage({ mode = 'run' }) {
     }
     automationPollTimerRef.current = window.setTimeout(async () => {
       try {
-        const response = await fetch(`/api/mobile/automations/runs/${encodeURIComponent(runId)}`);
+        const response = await fetchWithAppAuth(`/api/mobile/automations/runs/${encodeURIComponent(runId)}`);
         const payload = await response.json();
         if (!response.ok) {
           throw new Error(String(payload && payload.error ? payload.error : 'Failed to fetch run status'));
@@ -636,7 +637,7 @@ export function HomePage({ mode = 'run' }) {
         },
       });
       setAutomationSubmitPhase('Starting automation...');
-      const response = await fetch('/api/automations/installed/run', {
+      const response = await fetchWithAppAuth('/api/automations/installed/run', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -768,9 +769,6 @@ export function HomePage({ mode = 'run' }) {
                     title="Browse workbooks from the hub marketplace"
                   >
                     Marketplace
-                  </Link>
-                  <Link className="home-secondary-link" to="/settings">
-                    Settings
                   </Link>
                 </div>
               </div>

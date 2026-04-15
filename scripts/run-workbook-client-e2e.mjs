@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { debugLog } from '../imports/lib/debug-log.js';
+import { getDefaultDebugBaseUrl } from '../lib/service-defaults.js';
 
 function logProgress(message, payload) {
   if (payload && typeof payload === 'object') {
@@ -12,7 +13,7 @@ function logProgress(message, payload) {
 
 function parseArgs(argv) {
   const args = {
-    baseUrl: process.env.METACELLS_DEBUG_BASE_URL || 'http://127.0.0.1:3400',
+    baseUrl: getDefaultDebugBaseUrl(),
     url: '',
     sheetId: '',
     tabId: '',
@@ -108,7 +109,7 @@ function printUsage() {
       '  node scripts/run-workbook-client-e2e.mjs --script <path>  # auto-creates a workbook',
       '',
       'Options:',
-      '  --base-url <url>       Default: http://127.0.0.1:3400',
+      `  --base-url <url>       Default: ${getDefaultDebugBaseUrl()}`,
       '  --wait <ms>            Initial settle delay after debug globals are ready',
       '  --timeout <ms>         Default: 30000',
       '  --output <path>        Write JSON result to file',

@@ -258,8 +258,6 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   const isFormula =
     !!source && (getAIResultMode(source, cell.meta) || /^=/.test(source));
   const channelBinding = normalizeChannelBinding(cell.channelBinding);
-  const schedule =
-    cell.schedule && typeof cell.schedule === 'object' ? cell.schedule : null;
 
   if (!source && generatedBy) {
     return null;
@@ -268,7 +266,6 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   if (
     !source &&
     !generatedBy &&
-    !schedule &&
     !channelBinding &&
     !hasMeaningfulCellPresentation(cell)
   ) {

@@ -16,6 +16,7 @@ export function setupSpreadsheetAppBehavior(app) {
   app.setupAttachmentControls();
   app.setupAssistantPanel();
   app.setupFormulaTrackerPanel();
+  app.setupScheduleRunsDialog();
   app.setupEditorOverlay();
   app.bindGridInputEvents();
   app.bindHeaderSelectionEvents();

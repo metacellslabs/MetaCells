@@ -4,6 +4,10 @@ import {
 } from '../card-provider/pages.js';
 import crypto from 'node:crypto';
 import {
+  getPublicAppBaseUrl,
+  INTERNAL_URL_PARSE_BASE,
+} from '../../../../../lib/service-defaults.js';
+import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
   ensureDefaultSettings,
@@ -11,7 +15,7 @@ import {
 import { normalizeChannelLabel } from '../../mentioning.js';
 
 const WISE_CONNECTOR_ID = 'wise-cards';
-const DEFAULT_PUBLIC_BASE_URL = 'http://localhost:3400';
+const DEFAULT_PUBLIC_BASE_URL = getPublicAppBaseUrl();
 const DEFAULT_SANDBOX_API_BASE_URL = 'https://api.sandbox.transferwise.tech';
 const DEFAULT_PROD_API_BASE_URL = 'https://api.wise.com';
 const DEFAULT_SANDBOX_TWCARD_API_BASE_URL = 'https://twcard.wise-sandbox.com';
@@ -1202,7 +1206,7 @@ export function createWiseCardsMiddleware() {
     const url = normalizeText(req.url);
     const orderEditorGetMatch = url.match(/^\/wise-cards\/orders\/new(?:\?.*)?$/);
     if (orderEditorGetMatch && String(req.method || 'GET').toUpperCase() === 'GET') {
-      const profileId = Number(new URL(`http://localhost${url}`).searchParams.get('profileId')) || 0;
+      const profileId = Number(new URL(url, INTERNAL_URL_PARSE_BASE).searchParams.get('profileId')) || 0;
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(renderOrderEditorPage(profileId));

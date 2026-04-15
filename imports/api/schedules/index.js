@@ -1,37 +1,44 @@
-import crypto from 'crypto';
-import { AppError } from '../../../lib/app-error.js';
 import { defineModel } from '../../../lib/orm.js';
 import { Match, check } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import {
   computeCellScheduleNextRun,
-  hasEnabledCellSchedule,
   normalizeCellSchedule,
 } from '../../lib/cell-schedule.js';
-import { enqueueAIChatRequest } from '../ai/index.js';
 import {
   JOB_STATUS,
   Jobs,
   registerJobHandler,
   enqueueDurableJob,
 } from '../jobs/index.js';
+import {
+  ensureActionRequest,
+  registerActionRequestResolutionHandler,
+} from '../actions/index.js';
+import { enqueueAIChatRequest } from '../ai/index.js';
+import { publishServerEvent } from '../../../server/ws-events.js';
 import { Sheets, applyRuntimeWorkbookMutation } from '../sheets/index.js';
+import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import {
-  decodeWorkbookDocument,
-  encodeWorkbookForDocument,
-} from '../sheets/workbook-codec.js';
-import { updateSheetRuntimeFields } from '../sheets/sheet-update-helpers.js';
-import {
-  cloneCellRecordWithSchedule,
   getCellRuntimeValueText,
   getCellSourceText,
-  getWorkbookCellRecord,
 } from '../sheets/cell-record-helpers.js';
 import { getActiveChannelPayloadMap } from '../channels/runtime-state.js';
 import { hydrateWorkbookAttachmentArtifacts, stripWorkbookAttachmentInlineData } from '../artifacts/index.js';
 import { computeSheetSnapshot } from '../sheets/server/compute.js';
+import { FormulaEngine } from '../../engine/formula-engine.js';
+import { StorageService } from '../../engine/storage-service.js';
+import { WorkbookStorageAdapter } from '../../engine/workbook-storage-adapter.js';
+import {
+  ensureRuntimeVirtualFormulaRun,
+  loadInstalledVirtualFormulaDefinitions,
+} from '../virtual-formulas/index.js';
+import { resolveChannelFormulaInvocation } from '../channels/formula-runtime.js';
+import { resolveShortlinkFormulaInvocation } from '../shortlinks/formula-runtime.js';
 
 export const CellSchedules = defineModel('cell_schedules');
+export const ScheduledInvocations = defineModel('scheduled_invocations');
+export const ScheduledRuns = defineModel('scheduled_runs');
 const SERVER_SIDE_SCHEDULES_ENABLED = /^(1|true|yes|on)$/i.test(
   String(process.env.METACELLS_ENABLE_SERVER_SCHEDULES || '').trim(),
 );
@@ -44,29 +51,126 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function normalizeText(value) {
+  return String(value == null ? '' : value).trim();
+}
+
+function normalizeScheduleStatus(value) {
+  const status = normalizeText(value).toLowerCase();
+  if (status === 'paused' || status === 'disabled') return status;
+  return 'active';
+}
+
 function scheduleDocId(sheetDocumentId, sheetId, cellId) {
   return `${String(sheetDocumentId || '')}:${String(sheetId || '')}:${String(cellId || '').toUpperCase()}`;
 }
 
-function hashText(value) {
-  return crypto
-    .createHash('sha256')
-    .update(String(value || ''), 'utf8')
-    .digest('hex');
+function scheduledInvocationIdForCell(sheetDocumentId, sheetId, cellId) {
+  return `cell:${scheduleDocId(sheetDocumentId, sheetId, cellId)}`;
 }
 
-function getWorkbookCell(workbook, sheetId, cellId) {
-  const normalizedWorkbook = decodeWorkbookDocument(workbook || {});
-  const sheet =
-    normalizedWorkbook.sheets &&
-    normalizedWorkbook.sheets[String(sheetId || '')] &&
-    typeof normalizedWorkbook.sheets[String(sheetId || '')] === 'object'
-      ? normalizedWorkbook.sheets[String(sheetId || '')]
-      : null;
-  const cells = sheet && sheet.cells && typeof sheet.cells === 'object' ? sheet.cells : {};
-  return isPlainObject(cells[String(cellId || '').toUpperCase()])
-    ? cells[String(cellId || '').toUpperCase()]
-    : null;
+function scheduledRunDocId(scheduleId, dueAtValue) {
+  const dueAt =
+    dueAtValue instanceof Date ? dueAtValue : new Date(dueAtValue || Date.now());
+  return `${String(scheduleId || '')}:${dueAt.toISOString()}`;
+}
+
+function buildCellOwnerSelector(sheetDocumentId, sheetId, cellId) {
+  return {
+    scope: 'cell-evaluation',
+    sheetDocumentId: String(sheetDocumentId || ''),
+    sheetId: String(sheetId || ''),
+    cellId: String(cellId || '').toUpperCase(),
+  };
+}
+
+function publishSchedulesEvent(type, payload = {}) {
+  const source = isPlainObject(payload) ? payload : {};
+  return publishServerEvent({
+    type,
+    scope: 'schedules',
+    sheetId: normalizeText(source.sheetId),
+    payload: {
+      scheduleId: normalizeText(source.scheduleId),
+      runId: normalizeText(source.runId),
+      sheetDocumentId: normalizeText(source.sheetDocumentId),
+      sheetId: normalizeText(source.sheetId),
+      cellId: normalizeText(source.cellId).toUpperCase(),
+      status: normalizeText(source.status),
+      nextRunAt: source.nextRunAt || null,
+      action: normalizeText(source.action),
+      reason: normalizeText(source.reason),
+    },
+  });
+}
+
+function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
+  const documentWorkbook = decodeWorkbookDocument(documentWorkbookValue || {});
+  const runtimeWorkbook = decodeWorkbookDocument(runtimeWorkbookValue || {});
+  const mergedWorkbook = decodeWorkbookDocument(documentWorkbook);
+
+  Object.keys(runtimeWorkbook.sheets || {}).forEach((sheetId) => {
+    const runtimeSheet =
+      runtimeWorkbook.sheets &&
+      runtimeWorkbook.sheets[sheetId] &&
+      typeof runtimeWorkbook.sheets[sheetId] === 'object'
+        ? runtimeWorkbook.sheets[sheetId]
+        : null;
+    if (!runtimeSheet) return;
+    if (!mergedWorkbook.sheets[sheetId] || typeof mergedWorkbook.sheets[sheetId] !== 'object') {
+      mergedWorkbook.sheets[sheetId] = {
+        cells: {},
+        columnWidths: {},
+        rowHeights: {},
+        reportContent: '',
+      };
+    }
+    Object.keys(runtimeSheet.cells || {}).forEach((cellId) => {
+      const runtimeCell =
+        runtimeSheet.cells &&
+        runtimeSheet.cells[cellId] &&
+        typeof runtimeSheet.cells[cellId] === 'object'
+          ? runtimeSheet.cells[cellId]
+          : null;
+      if (!runtimeCell) return;
+      mergedWorkbook.sheets[sheetId].cells[cellId] = {
+        ...(mergedWorkbook.sheets[sheetId].cells[cellId] || {}),
+        ...runtimeCell,
+      };
+    });
+  });
+
+  if (
+    runtimeWorkbook.dependencyGraph &&
+    typeof runtimeWorkbook.dependencyGraph === 'object'
+  ) {
+    mergedWorkbook.dependencyGraph = runtimeWorkbook.dependencyGraph;
+  }
+  mergedWorkbook.caches = {
+    ...(documentWorkbook.caches || {}),
+    ...(runtimeWorkbook.caches || {}),
+  };
+  mergedWorkbook.globals = {
+    ...(documentWorkbook.globals || {}),
+    ...(runtimeWorkbook.globals || {}),
+  };
+  return mergedWorkbook;
+}
+
+function findSheetTab(workbook, sheetId) {
+  const target = normalizeText(sheetId);
+  if (!target) return null;
+  const tabs = Array.isArray(workbook && workbook.tabs) ? workbook.tabs : [];
+  for (let index = 0; index < tabs.length; index += 1) {
+    const tab = tabs[index];
+    if (normalizeText(tab && tab.id) === target) return tab;
+  }
+  return null;
+}
+
+function findSheetNameById(workbook, sheetId) {
+  const tab = findSheetTab(workbook, sheetId);
+  return normalizeText(tab && tab.name);
 }
 
 function listWorkbookCells(workbook) {
@@ -92,67 +196,789 @@ function listWorkbookCells(workbook) {
   return items;
 }
 
-function extractChangedCells(previousWorkbook, nextWorkbook) {
-  const beforeMap = new Map();
-  listWorkbookCells(previousWorkbook).forEach((entry) => {
-    beforeMap.set(`${entry.sheetId}:${entry.cellId}`, entry.cell);
-  });
-  const changes = [];
-  listWorkbookCells(nextWorkbook).forEach((entry) => {
-    const key = `${entry.sheetId}:${entry.cellId}`;
-    const previous = beforeMap.get(key) || null;
-    const next = entry.cell;
-    const previousSource = String((previous && previous.source) || '');
-    const nextSource = String((next && next.source) || '');
-    const previousValue = String((previous && previous.value) || '');
-    const nextValue = String((next && next.value) || '');
-    const previousSchedule = normalizeCellSchedule(previous && previous.schedule);
-    const nextSchedule = normalizeCellSchedule(next && next.schedule);
-    const sourceChanged = previousSource !== nextSource;
-    const valueChanged = previousValue !== nextValue;
-    const scheduleChanged =
-      JSON.stringify(previousSchedule || null) !== JSON.stringify(nextSchedule || null);
-    if (
-      sourceChanged ||
-      valueChanged ||
-      scheduleChanged
-    ) {
-      changes.push({
-        sheetId: entry.sheetId,
-        cellId: entry.cellId,
-        previous,
-        next,
-        sourceChanged,
-        valueChanged,
-        scheduleChanged,
-      });
+function splitFormulaArgumentList(text) {
+  const source = String(text == null ? '' : text);
+  const parts = [];
+  let current = '';
+  let depth = 0;
+  let quote = '';
+
+  for (let index = 0; index < source.length; index += 1) {
+    const ch = source.charAt(index);
+    const prev = index > 0 ? source.charAt(index - 1) : '';
+    if (quote) {
+      current += ch;
+      if (ch === quote && prev !== '\\') quote = '';
+      continue;
     }
-  });
-  return changes;
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ')') {
+      if (depth > 0) depth -= 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  parts.push(current);
+  return parts;
 }
 
-function buildScheduleDoc(sheetDocumentId, sheetId, cellId, schedule, cell) {
-  const normalizedSchedule = normalizeCellSchedule(schedule);
-  if (!normalizedSchedule || normalizedSchedule.enabled === false) return null;
-  const nextRunAt = computeCellScheduleNextRun(normalizedSchedule, new Date());
+function parseQuotedStringLiteral(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return '';
+  if (
+    (raw.charAt(0) === '"' && raw.charAt(raw.length - 1) === '"') ||
+    (raw.charAt(0) === "'" && raw.charAt(raw.length - 1) === "'")
+  ) {
+    try {
+      if (raw.charAt(0) === '"') return JSON.parse(raw);
+    } catch (_error) {}
+    return raw.slice(1, -1);
+  }
+  return raw;
+}
+
+function parseBooleanFlag(rawValue, defaultValue = true) {
+  const normalized = parseQuotedStringLiteral(rawValue).trim().toLowerCase();
+  if (!normalized) return defaultValue;
+  return !['false', '0', 'no', 'off'].includes(normalized);
+}
+
+function formatNextRunText(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    return 'No future runs scheduled';
+  }
+  return `Next run on ${date.toLocaleString()}`;
+}
+
+function stripMarkdownCodeFence(text) {
+  const source = String(text == null ? '' : text).trim();
+  if (!source) return '';
+  const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(source);
+  return fencedMatch ? String(fencedMatch[1] || '').trim() : source;
+}
+
+function parseScheduleSpecFromAIResponse(text) {
+  const source = stripMarkdownCodeFence(text);
+  if (!source) return null;
+  try {
+    const parsed = JSON.parse(source);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function normalizeRunAtWhenSpec(rawArg) {
+  const text = parseQuotedStringLiteral(rawArg);
+  if (!text) return null;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return null;
   return {
-    _id: scheduleDocId(sheetDocumentId, sheetId, cellId),
-    sheetDocumentId: String(sheetDocumentId || ''),
-    sheetId: String(sheetId || ''),
-    cellId: String(cellId || '').toUpperCase(),
-    schedule: normalizedSchedule,
-    enabled: normalizedSchedule.enabled !== false,
-    nextRunAt,
-    updatedAt: new Date(),
-    sourceHash: String((normalizedSchedule && normalizedSchedule.sourceHash) || ''),
-    sourcePreview: String((normalizedSchedule && normalizedSchedule.sourcePreview) || ''),
-    lastKnownSource: getCellSourceText(cell),
-    lastKnownValue: getCellRuntimeValueText(cell),
+    kind: 'once',
+    datetime: parsed.toISOString(),
   };
 }
 
-function sameSchedule(a, b) {
-  return JSON.stringify(normalizeCellSchedule(a) || null) === JSON.stringify(normalizeCellSchedule(b) || null);
+function resolveRunAtTargetArg(sheetId, rawArg) {
+  const text = String(rawArg == null ? '' : rawArg).trim();
+  if (!text) return null;
+  const sheetCellMatch = /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/i.exec(
+    text,
+  );
+  if (sheetCellMatch) {
+    return {
+      kind: 'source_cell_ref',
+      sheetName: String(sheetCellMatch[1] || sheetCellMatch[2] || '').trim(),
+      sheetId: '',
+      cellId: String(sheetCellMatch[3] || '').toUpperCase(),
+      source: '',
+    };
+  }
+  const localCellMatch = /^@([A-Za-z]+[0-9]+)$/i.exec(text);
+  if (localCellMatch) {
+    return {
+      kind: 'source_cell_ref',
+      sheetName: '',
+      sheetId: String(sheetId || ''),
+      cellId: String(localCellMatch[1] || '').toUpperCase(),
+      source: '',
+    };
+  }
+  return {
+    kind: 'inline_source',
+    sheetName: '',
+    sheetId: String(sheetId || ''),
+    cellId: '',
+    source: text.replace(/^=\s*/, ''),
+  };
+}
+
+function resolveRunAtTargetForWorkbook(workbook, ownerSheetId, rawArg) {
+  const target = resolveRunAtTargetArg(ownerSheetId, rawArg);
+  if (!target) return null;
+  if (target.kind !== 'source_cell_ref') return target;
+  const sheetName = String(target.sheetName || '').trim();
+  const resolvedSheetId = sheetName
+    ? (Array.isArray(workbook && workbook.tabs) ? workbook.tabs : []).find((tab) => {
+        return (
+          tab &&
+          String(tab.type || 'sheet') === 'sheet' &&
+          String(tab.name || '').trim().toLowerCase() === sheetName.toLowerCase()
+        );
+      })?.id || ''
+    : String(target.sheetId || ownerSheetId || '');
+  if (!resolvedSheetId || !target.cellId) return null;
+  const sheet =
+    workbook &&
+    workbook.sheets &&
+    workbook.sheets[resolvedSheetId] &&
+    typeof workbook.sheets[resolvedSheetId] === 'object'
+      ? workbook.sheets[resolvedSheetId]
+      : null;
+  const cell =
+    sheet &&
+    sheet.cells &&
+    typeof sheet.cells === 'object' &&
+    sheet.cells[target.cellId] &&
+    typeof sheet.cells[target.cellId] === 'object'
+      ? sheet.cells[target.cellId]
+      : null;
+  return {
+    kind: 'source_cell_ref',
+    sheetName: sheetName || findSheetNameById(workbook, resolvedSheetId),
+    sheetId: resolvedSheetId,
+    cellId: target.cellId,
+    source: String((cell && cell.source) || ''),
+  };
+}
+
+function buildRunAtInvocationDoc(sheetDocumentId, workbook, sheetId, cellId, cell) {
+  const source = String((cell && cell.source) || '').trim();
+  const match = /^=\s*RUN_AT\s*\(([\s\S]*)\)\s*$/i.exec(source);
+  if (!match) return null;
+  const args = splitFormulaArgumentList(String(match[1] || ''));
+  if (args.length < 2) return null;
+  const scheduleSpec = normalizeRunAtWhenSpec(args[0]);
+  const target = resolveRunAtTargetForWorkbook(workbook, sheetId, args[1]);
+  if (!scheduleSpec || !target) return null;
+  const normalizedSchedule = normalizeCellSchedule(scheduleSpec);
+  if (!normalizedSchedule) return null;
+  const withConfirmationRaw =
+    args.length >= 3 ? parseQuotedStringLiteral(args[2]).trim().toLowerCase() : '';
+  const withConfirmation = withConfirmationRaw
+    ? !['false', '0', 'no', 'off'].includes(withConfirmationRaw)
+    : true;
+  const now = new Date();
+  return {
+    _id: scheduledInvocationIdForCell(sheetDocumentId, sheetId, cellId),
+    ...buildCellOwnerSelector(sheetDocumentId, sheetId, cellId),
+    sheetName: findSheetNameById(workbook, sheetId),
+    registrationKind: 'formula-run-at',
+    formulaName: 'RUN_AT',
+    scheduleInput: {
+      kind: 'datetime',
+      raw: parseQuotedStringLiteral(args[0]),
+    },
+    scheduleSpec: normalizedSchedule,
+    target,
+    withConfirmation,
+    timezone: String(normalizedSchedule.timezone || '').trim(),
+    status: 'active',
+    nextRunAt: computeCellScheduleNextRun(normalizedSchedule, now),
+    lastRunAt: null,
+    lastRunId: '',
+    lastKnownSource: getCellSourceText(cell),
+    lastKnownValue: getCellRuntimeValueText(cell),
+    updatedAt: now,
+  };
+}
+
+function parseRunOnRegistration(workbook, sheetId, cell) {
+  const source = String((cell && cell.source) || '').trim();
+  const match = /^=\s*RUN_ON\s*\(([\s\S]*)\)\s*$/i.exec(source);
+  if (!match) return null;
+  const args = splitFormulaArgumentList(String(match[1] || ''));
+  if (args.length < 2) return null;
+  const description = parseQuotedStringLiteral(args[0]);
+  const target = resolveRunAtTargetForWorkbook(workbook, sheetId, args[1]);
+  if (!description || !target) return null;
+  return {
+    description,
+    target,
+    withConfirmation: args.length >= 3 ? parseBooleanFlag(args[2], true) : true,
+  };
+}
+
+function buildRunOnSystemPrompt(context = {}) {
+  const nowIso = String(context.nowIso || '').trim();
+  const timezone = String(context.timezone || '').trim() || 'UTC';
+  return [
+    'Convert a natural-language schedule description into one JSON object.',
+    'Return JSON only. No markdown. No explanation.',
+    'Allowed output kinds:',
+    '- {"kind":"once","datetime":"ISO-8601 datetime"}',
+    '- {"kind":"daily","time":"HH:MM","timezone":"IANA timezone optional"}',
+    '- {"kind":"weekly","time":"HH:MM","daysOfWeek":[0-6],"timezone":"IANA timezone optional"}',
+    '- {"kind":"monthly","time":"HH:MM","dayOfMonth":1-31,"timezone":"IANA timezone optional"}',
+    '- {"kind":"interval","intervalMinutes":integer}',
+    '- {"kind":"cron","cron":"five-field cron expression","timezone":"IANA timezone optional"}',
+    '- {"error":"reason"} if the description is ambiguous or cannot be normalized safely.',
+    'Interpret weekdays with Sunday=0, Monday=1, ..., Saturday=6.',
+    'Prefer structured kinds over cron when possible.',
+    'Use timezone-aware interpretation.',
+    `Reference timezone: ${timezone}.`,
+    nowIso ? `Reference current time: ${nowIso}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function normalizeRunOnDescriptionToScheduleSpec(description, queueMeta = {}) {
+  const now = new Date();
+  const timezone =
+    String(Intl.DateTimeFormat().resolvedOptions().timeZone || '').trim() || 'UTC';
+  const responseText = await enqueueAIChatRequest(
+    [
+      {
+        role: 'system',
+        content: buildRunOnSystemPrompt({
+          timezone,
+          nowIso: now.toISOString(),
+        }),
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          description: String(description || ''),
+        }),
+      },
+    ],
+    {
+      ...queueMeta,
+      formulaKind: 'schedule-normalize',
+    },
+    { timeoutMs: 180_000 },
+  );
+  const parsed = parseScheduleSpecFromAIResponse(responseText);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Schedule description normalization did not return valid JSON');
+  }
+  if (String(parsed.error || '').trim()) {
+    throw new Error(String(parsed.error || '').trim());
+  }
+  const normalizedSchedule = normalizeCellSchedule(parsed);
+  if (!normalizedSchedule) {
+    throw new Error('Schedule description normalization returned an unsupported schedule');
+  }
+  return normalizedSchedule;
+}
+
+function buildRunOnInvocationDoc(
+  sheetDocumentId,
+  workbook,
+  sheetId,
+  cellId,
+  registration,
+  normalizedSchedule,
+  cell,
+) {
+  if (!registration || !normalizedSchedule) return null;
+  const now = new Date();
+  return {
+    _id: scheduledInvocationIdForCell(sheetDocumentId, sheetId, cellId),
+    ...buildCellOwnerSelector(sheetDocumentId, sheetId, cellId),
+    sheetName: findSheetNameById(workbook, sheetId),
+    registrationKind: 'formula-run-on',
+    formulaName: 'RUN_ON',
+    scheduleInput: {
+      kind: 'description',
+      raw: String(registration.description || ''),
+    },
+    scheduleSpec: normalizedSchedule,
+    target: registration.target || null,
+    withConfirmation: registration.withConfirmation !== false,
+    timezone: String(normalizedSchedule.timezone || '').trim(),
+    status: 'active',
+    nextRunAt: computeCellScheduleNextRun(normalizedSchedule, now),
+    lastRunAt: null,
+    lastRunId: '',
+    lastKnownSource: getCellSourceText(cell),
+    lastKnownValue: getCellRuntimeValueText(cell),
+    updatedAt: now,
+  };
+}
+
+function buildScheduledInvocationOriginLabel(invocationDoc) {
+  return `${normalizeText(
+    (invocationDoc && invocationDoc.sheetName) || (invocationDoc && invocationDoc.sheetId),
+  )}!${normalizeText(
+    invocationDoc && invocationDoc.cellId,
+  ).toUpperCase()}`;
+}
+
+function buildScheduledInvocationTargetLabel(target) {
+  const source = isPlainObject(target) ? target : {};
+  if (String(source.kind || '') === 'source_cell_ref') {
+    return `${normalizeText(source.sheetName || source.sheetId)}!${normalizeText(
+      source.cellId,
+    ).toUpperCase()}`;
+  }
+  const inlineSource = normalizeText(source.source);
+  return inlineSource ? `=${inlineSource}` : 'target';
+}
+
+function buildScheduledInvocationConfirmationMessage(invocationDoc, dueAt) {
+  const formulaName = normalizeText(invocationDoc && invocationDoc.formulaName) || 'scheduled run';
+  const targetLabel = buildScheduledInvocationTargetLabel(invocationDoc && invocationDoc.target);
+  const dueText =
+    dueAt instanceof Date && !Number.isNaN(dueAt.getTime())
+      ? dueAt.toLocaleString()
+      : '';
+  return dueText
+    ? `Run ${formulaName} for ${targetLabel} scheduled on ${dueText}?`
+    : `Run ${formulaName} for ${targetLabel}?`;
+}
+
+function formatScheduledInvocationDisplayValue(status, nextRunAt) {
+  const normalizedStatus = normalizeScheduleStatus(status);
+  if (normalizedStatus === 'paused') return 'Paused. No runs scheduled.';
+  if (normalizedStatus === 'disabled') {
+    return 'Removed. Edit the formula to create a new schedule.';
+  }
+  return formatNextRunText(nextRunAt);
+}
+
+async function patchScheduledInvocationOwnerDisplay(invocationDoc, override = {}) {
+  const source = isPlainObject(invocationDoc) ? invocationDoc : null;
+  if (!source) return;
+  const sheetDocumentId = normalizeText(source.sheetDocumentId);
+  const sheetId = normalizeText(source.sheetId);
+  const cellId = normalizeText(source.cellId).toUpperCase();
+  if (!sheetDocumentId || !sheetId || !cellId) return;
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: sheetDocumentId },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
+  );
+  const workbook = mergeRuntimeWorkbook(
+    sheetDocument && sheetDocument.workbook ? sheetDocument.workbook : {},
+    sheetDocument && sheetDocument.runtimeWorkbook ? sheetDocument.runtimeWorkbook : {},
+  );
+  await applyScheduleRuntimeDisplayPatches(
+    sheetDocumentId,
+    workbook,
+    [
+      {
+        sheetId,
+        cellId,
+        value: formatScheduledInvocationDisplayValue(
+          override.status || source.status,
+          Object.prototype.hasOwnProperty.call(override, 'nextRunAt')
+            ? override.nextRunAt
+            : source.nextRunAt,
+        ),
+        displayValue: formatScheduledInvocationDisplayValue(
+          override.status || source.status,
+          Object.prototype.hasOwnProperty.call(override, 'nextRunAt')
+            ? override.nextRunAt
+            : source.nextRunAt,
+        ),
+        state: 'resolved',
+        error: '',
+      },
+    ],
+  );
+}
+
+function ensureMutableExplicitInvocation(invocationDoc) {
+  const source = isPlainObject(invocationDoc) ? invocationDoc : null;
+  if (!source) {
+    throw new Error('Scheduled invocation not found');
+  }
+  return source;
+}
+
+async function advanceScheduledInvocationAfterCompletion(scheduleId, dueAt, patch = {}) {
+  const invocationDoc = await ScheduledInvocations.findOneAsync(scheduleId);
+  if (!invocationDoc) return { invocationDoc: null, nextRunAt: null };
+  const status = normalizeScheduleStatus(invocationDoc.status);
+  const nextRunAt =
+    status === 'active'
+      ? computeCellScheduleNextRun(invocationDoc.scheduleSpec, dueAt || new Date())
+      : null;
+  await ScheduledInvocations.updateAsync(
+    { _id: scheduleId },
+    {
+      $set: {
+        lastRunId: normalizeText(patch.lastRunId) || normalizeText(invocationDoc.lastRunId),
+        lastRunAt:
+          patch.markExecuted === true ? patch.completedAt || new Date() : invocationDoc.lastRunAt || null,
+        nextRunAt,
+        updatedAt: new Date(),
+      },
+    },
+  );
+  if (nextRunAt) {
+    await enqueueNextScheduledInvocationRun({ ...invocationDoc, nextRunAt });
+  }
+  publishSchedulesEvent('schedules.invocation.updated', {
+    scheduleId,
+    sheetDocumentId: invocationDoc.sheetDocumentId,
+    sheetId: invocationDoc.sheetId,
+    cellId: invocationDoc.cellId,
+    status,
+    nextRunAt,
+    action: 'advance',
+  });
+  await patchScheduledInvocationOwnerDisplay(invocationDoc, { status, nextRunAt });
+  return { invocationDoc, nextRunAt };
+}
+
+async function ensureScheduledInvocationConfirmationRequest(
+  invocationDoc,
+  scheduledRunId,
+  dueAt,
+) {
+  return ensureActionRequest({
+    actorId: 'local-user',
+    kind: 'confirm',
+    scope: 'scheduled-invocation',
+    formulaName: normalizeText(invocationDoc && invocationDoc.formulaName) || 'RUN_AT',
+    runId: normalizeText(scheduledRunId),
+    sheetDocumentId: normalizeText(invocationDoc && invocationDoc.sheetDocumentId),
+    sheetId: normalizeText(invocationDoc && invocationDoc.sheetId),
+    cellId: normalizeText(invocationDoc && invocationDoc.cellId).toUpperCase(),
+    originLabel: buildScheduledInvocationOriginLabel(invocationDoc),
+    message: buildScheduledInvocationConfirmationMessage(invocationDoc, dueAt),
+    statusText: 'Waiting for confirmation',
+  });
+}
+
+function evaluateScheduledInvocationExpression(engine, sheetId, cellId, expression, options) {
+  if (
+    !engine ||
+    typeof engine.createContext !== 'function' ||
+    typeof engine.preprocessFormula !== 'function'
+  ) {
+    return '';
+  }
+  const source = String(expression || '').trim();
+  if (!source) return '';
+  const sheetKey = normalizeText(sheetId);
+  const cellKey = normalizeText(cellId).toUpperCase();
+  const existingOverrides =
+    options &&
+    options.virtualFormulaOverrides &&
+    typeof options.virtualFormulaOverrides === 'object'
+      ? options.virtualFormulaOverrides
+      : {};
+  const sheetOverrides =
+    existingOverrides[sheetKey] && typeof existingOverrides[sheetKey] === 'object'
+      ? existingOverrides[sheetKey]
+      : {};
+  const evaluationOptions = {
+    ...(options && typeof options === 'object' ? options : {}),
+    virtualFormulaOverrides: {
+      ...existingOverrides,
+      [sheetKey]: {
+        ...sheetOverrides,
+        [cellKey]: '=' + source,
+      },
+    },
+  };
+  const context = engine.createContext(sheetKey, cellKey, {}, evaluationOptions, {
+    emptyMentionAsZero:
+      typeof engine.shouldTreatEmptyMentionsAsZero === 'function'
+        ? engine.shouldTreatEmptyMentionsAsZero(source)
+        : false,
+  });
+  const processed = engine.preprocessFormula(source, cellKey);
+  const fn = Function('context', 'with (context) { return (' + processed + '); }');
+  return fn(context);
+}
+
+function extractVirtualFormulaPatchedCellValue(resultPatch, sheetId, cellId) {
+  const patch =
+    resultPatch && typeof resultPatch === 'object' && !Array.isArray(resultPatch)
+      ? resultPatch
+      : null;
+  const cells =
+    patch && patch.cells && typeof patch.cells === 'object' && !Array.isArray(patch.cells)
+      ? patch.cells
+      : null;
+  if (!cells) return { found: false, value: '' };
+  const normalizedSheetId = normalizeText(sheetId);
+  const normalizedCellId = normalizeText(cellId).toUpperCase();
+  const sheetKey = normalizedSheetId && normalizedCellId
+    ? `${normalizedSheetId}:${normalizedCellId}`
+    : '';
+  if (sheetKey && Object.prototype.hasOwnProperty.call(cells, sheetKey)) {
+    return { found: true, value: cells[sheetKey] };
+  }
+  if (normalizedCellId && Object.prototype.hasOwnProperty.call(cells, normalizedCellId)) {
+    return { found: true, value: cells[normalizedCellId] };
+  }
+  return { found: false, value: '' };
+}
+
+function normalizeInlineInvocationErrorMessage(prefix, output) {
+  const source = isPlainObject(output) ? output : {};
+  return (
+    normalizeText(source.error) ||
+    normalizeText(source.statusText) ||
+    normalizeText(prefix) ||
+    'Scheduled inline invocation failed'
+  );
+}
+
+async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: normalizeText(invocationDoc && invocationDoc.sheetDocumentId) },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
+  );
+  if (!sheetDocument) {
+    throw new Error('Workbook not found for scheduled invocation');
+  }
+
+  const mergedWorkbook = mergeRuntimeWorkbook(
+    sheetDocument.workbook || {},
+    sheetDocument.runtimeWorkbook || {},
+  );
+  const hydratedWorkbook = await hydrateWorkbookAttachmentArtifacts(mergedWorkbook);
+  const storageService = new StorageService(new WorkbookStorageAdapter(hydratedWorkbook));
+  const aiService = {
+    getMode() {
+      return 'auto';
+    },
+    ask() {
+      return '...';
+    },
+    list() {
+      return ['...'];
+    },
+    askTable() {
+      return [['...']];
+    },
+  };
+  const cellIds = listWorkbookCells(hydratedWorkbook).map(({ cellId }) =>
+    String(cellId || '').toUpperCase(),
+  );
+  const formulaEngine = new FormulaEngine(
+    storageService,
+    aiService,
+    () => storageService.readTabs(),
+    cellIds,
+  );
+  formulaEngine.installedVirtualFormulaDefinitions =
+    await loadInstalledVirtualFormulaDefinitions('local-runtime');
+
+  const runtimeMeta = {};
+  evaluateScheduledInvocationExpression(
+    formulaEngine,
+    invocationDoc.sheetId,
+    invocationDoc.cellId,
+    target.source,
+    {
+      runtimeMeta,
+      actionActorId: 'local-user',
+    },
+  );
+
+  const virtualFormulaInvocation =
+    runtimeMeta &&
+    runtimeMeta.virtualFormulaInvocation &&
+    typeof runtimeMeta.virtualFormulaInvocation === 'object'
+      ? runtimeMeta.virtualFormulaInvocation
+      : null;
+  if (virtualFormulaInvocation && virtualFormulaInvocation.pending === true) {
+    const run = await ensureRuntimeVirtualFormulaRun({
+      ...virtualFormulaInvocation,
+      sheetDocumentId: normalizeText(invocationDoc.sheetDocumentId),
+      activeSheetId: normalizeText(invocationDoc.sheetId),
+      rootCellId: normalizeText(invocationDoc.cellId).toUpperCase(),
+      triggerKind: 'scheduled-invocation',
+    });
+    const status = normalizeText(run && run.status).toLowerCase();
+    if (status === 'failed' || status === 'cancelled') {
+      throw new Error(
+        normalizeInlineInvocationErrorMessage(
+          'Scheduled inline virtual formula failed',
+          run,
+        ),
+      );
+    }
+    const patchedValue = extractVirtualFormulaPatchedCellValue(
+      run && run.resultPatch,
+      invocationDoc.sheetId,
+      invocationDoc.cellId,
+    );
+    return {
+      state: status || 'queued',
+      displayValue:
+        normalizeText(run && run.statusText) ||
+        normalizeText(runtimeMeta.displayValue),
+      computedValue: patchedValue.found ? patchedValue.value : undefined,
+      pending: status !== 'completed',
+      runId: normalizeText(run && run._id),
+    };
+  }
+
+  const actionInvocation =
+    runtimeMeta &&
+    runtimeMeta.actionFormulaInvocation &&
+    typeof runtimeMeta.actionFormulaInvocation === 'object'
+      ? runtimeMeta.actionFormulaInvocation
+      : null;
+  if (actionInvocation && actionInvocation.pending === true) {
+    const actionFormulaName =
+      normalizeText(actionInvocation.formulaName).toUpperCase() || 'CONFIRM';
+    throw new Error(
+      `Inline scheduled invocation does not support ${actionFormulaName}; schedule a cell reference with @mention instead`,
+    );
+  }
+
+  const channelInvocation =
+    runtimeMeta && runtimeMeta.channelFormulaInvocation && typeof runtimeMeta.channelFormulaInvocation === 'object'
+      ? runtimeMeta.channelFormulaInvocation
+      : null;
+  if (channelInvocation && channelInvocation.pending === true && normalizeText(channelInvocation.connectorId)) {
+    const channelResult = await resolveChannelFormulaInvocation({
+      ...channelInvocation,
+      sheetDocumentId: normalizeText(invocationDoc.sheetDocumentId),
+      activeSheetId: normalizeText(invocationDoc.sheetId),
+      rootCellId: normalizeText(invocationDoc.cellId).toUpperCase(),
+    });
+    const output = channelResult && typeof channelResult === 'object' ? channelResult : {};
+    if (
+      normalizeText(output.state).toLowerCase() === 'error' ||
+      normalizeText(output.error)
+    ) {
+      throw new Error(normalizeText(output.error) || 'Scheduled inline invocation failed');
+    }
+    return output;
+  }
+
+  const shortlinkInvocation =
+    runtimeMeta &&
+    runtimeMeta.shortlinkFormulaInvocation &&
+    typeof runtimeMeta.shortlinkFormulaInvocation === 'object'
+      ? runtimeMeta.shortlinkFormulaInvocation
+      : null;
+  if (shortlinkInvocation && shortlinkInvocation.pending === true) {
+    return resolveShortlinkFormulaInvocation({
+      ...shortlinkInvocation,
+      sheetDocumentId: normalizeText(invocationDoc.sheetDocumentId),
+      activeSheetId: normalizeText(invocationDoc.sheetId),
+      rootCellId: normalizeText(invocationDoc.cellId).toUpperCase(),
+    });
+  }
+
+  throw new Error(
+    'Inline scheduled invocation target must resolve to a supported runtime formula',
+  );
+}
+
+async function executeScheduledInvocationTarget(invocationDoc) {
+  const target =
+    invocationDoc && typeof invocationDoc.target === 'object'
+      ? invocationDoc.target
+      : null;
+  if (!target) {
+    throw new Error('Scheduled invocation target is missing');
+  }
+  if (String(target.kind || '') === 'source_cell_ref') {
+    if (!target.sheetId || !target.cellId) {
+      throw new Error('Scheduled invocation target cell reference is incomplete');
+    }
+    await recomputeWorkbookCell(
+      invocationDoc.sheetDocumentId,
+      target.sheetId,
+      target.cellId,
+    );
+    return;
+  }
+  if (String(target.kind || '') === 'inline_source') {
+    await executeInlineScheduledInvocationTarget(invocationDoc, target);
+    return;
+  }
+  throw new Error('Scheduled invocation target kind is not supported');
+}
+
+function applyCellRuntimeDisplayPatchToWorkbook(workbook, patch) {
+  const source = patch && typeof patch === 'object' ? patch : null;
+  if (!source) return false;
+  const sheetId = normalizeText(source.sheetId);
+  const cellId = normalizeText(source.cellId).toUpperCase();
+  if (!sheetId || !cellId) return false;
+  const sheet =
+    workbook &&
+    workbook.sheets &&
+    workbook.sheets[sheetId] &&
+    typeof workbook.sheets[sheetId] === 'object'
+      ? workbook.sheets[sheetId]
+      : null;
+  const cell =
+    sheet &&
+    sheet.cells &&
+    typeof sheet.cells === 'object' &&
+    sheet.cells[cellId] &&
+    typeof sheet.cells[cellId] === 'object'
+      ? sheet.cells[cellId]
+      : null;
+  if (!cell) return false;
+  cell.value = String(source.value == null ? '' : source.value);
+  cell.displayValue = String(
+    Object.prototype.hasOwnProperty.call(source, 'displayValue')
+      ? source.displayValue == null
+        ? ''
+        : source.displayValue
+      : cell.value,
+  );
+  cell.state = String(source.state || 'resolved');
+  cell.error = String(source.error || '');
+  return true;
+}
+
+async function applyScheduleRuntimeDisplayPatches(sheetDocumentId, workbook, patches) {
+  const items = Array.isArray(patches) ? patches.filter(Boolean) : [];
+  if (!items.length) return workbook;
+  let nextWorkbook = decodeWorkbookDocument(workbook || {});
+  let changed = false;
+  items.forEach((patch) => {
+    changed = applyCellRuntimeDisplayPatchToWorkbook(nextWorkbook, patch) || changed;
+  });
+  if (!changed) return nextWorkbook;
+  const sheetIds = Array.from(
+    new Set(items.map((item) => normalizeText(item && item.sheetId)).filter(Boolean)),
+  );
+  let previousWorkbook = decodeWorkbookDocument(workbook || {});
+  for (let index = 0; index < sheetIds.length; index += 1) {
+    const result = await applyRuntimeWorkbookMutation({
+      sheetDocumentId,
+      activeSheetId: sheetIds[index],
+      previousWorkbook,
+      nextWorkbook,
+    });
+    previousWorkbook =
+      result && result.workbook ? decodeWorkbookDocument(result.workbook) : nextWorkbook;
+    nextWorkbook = previousWorkbook;
+  }
+  return nextWorkbook;
 }
 
 async function removePendingScheduledRunJobs(scheduleIds) {
@@ -163,16 +989,6 @@ async function removePendingScheduledRunJobs(scheduleIds) {
   return Jobs.removeAsync({
     type: 'schedules.run_cell',
     'payload.scheduleId': { $in: ids },
-    status: { $in: [JOB_STATUS.QUEUED, JOB_STATUS.RETRYING] },
-  });
-}
-
-async function removePendingScheduleDetectionJobsForWorkbook(sheetDocumentId) {
-  const workbookId = String(sheetDocumentId || '');
-  if (!workbookId) return 0;
-  return Jobs.removeAsync({
-    type: 'schedules.detect_cell',
-    'payload.sheetDocumentId': workbookId,
     status: { $in: [JOB_STATUS.QUEUED, JOB_STATUS.RETRYING] },
   });
 }
@@ -191,217 +1007,354 @@ async function enqueueNextScheduledRun(scheduleDoc) {
   });
 }
 
-function shouldConsiderScheduleText(text) {
-  const value = String(text || '').trim();
-  if (!value) return false;
-  if (value.length < 12) return false;
-  return /(?:\bcron\b|\bevery\b|\bdaily\b|\bweekly\b|\bmonthly\b|\bonce\b|\beach\b|\bweekday\b|\bremind\b|\bschedule\b|(?:^|\s)\d{1,2}:\d{2}(?:\s|$)|(?:^|\s)[*0-9/,.-]+\s+[*0-9/,.-]+\s+[*0-9/,.-]+\s+[*0-9/,.-]+\s+[*0-9/,.-]+(?:\s|$))/i.test(
-    value,
-  );
-}
-
-async function detectScheduleFromText(text) {
-  const content = String(text || '').trim();
-  if (!shouldConsiderScheduleText(content)) return null;
-  // Intentional sync wait: schedule detection needs the final parsed JSON
-  // in this request path and does not persist an intermediate workbook state
-  // that could be completed later over websocket events.
-  const response = await enqueueAIChatRequest(
-    [
-      {
-        role: 'system',
-        content:
-          'Extract recurring schedule instructions from the user text. Return JSON only. Schema: {"hasSchedule":boolean,"schedule":{"kind":"once|daily|weekly|monthly|interval|cron","datetime":"ISO optional","time":"HH:MM optional","daysOfWeek":[0-6 optional Sunday=0],"dayOfMonth":number optional,"intervalMinutes":number optional,"cron":"5-field cron optional","label":"short label optional"}}. If no schedule instruction exists, return {"hasSchedule":false}.',
-      },
-      {
-        role: 'user',
-        content,
-      },
-    ],
-    {
-      formulaKind: 'schedule-detect',
-    },
-  );
-  const raw = String(response || '').trim();
-  const match = raw.match(/\{[\s\S]*\}/);
-  if (!match) return null;
-  try {
-    const parsed = JSON.parse(match[0]);
-    if (!parsed || parsed.hasSchedule !== true) return null;
-    return normalizeCellSchedule({
-      ...(parsed.schedule || {}),
-      origin: 'detected',
-    });
-  } catch (error) {
-    return null;
-  }
-}
-
-async function updateWorkbookCellSchedule(
-  sheetDocumentId,
-  sheetId,
-  cellId,
-  schedule,
-  sourceText,
-  sourceKind,
-) {
-  const sheetDoc = await Sheets.findOneAsync(
-    { _id: sheetDocumentId },
-    { fields: { workbook: 1 } },
-  );
-  if (!sheetDoc) return null;
-  const workbook = decodeWorkbookDocument(sheetDoc.workbook || {});
-  const normalizedSheetId = String(sheetId || '');
-  const normalizedCellId = String(cellId || '').toUpperCase();
-  const cell = getWorkbookCellRecord(
-    workbook,
-    normalizedSheetId,
-    normalizedCellId,
-  );
-  if (!cell) return null;
-  const currentSchedule = normalizeCellSchedule(cell.schedule);
-  if (currentSchedule && currentSchedule.origin === 'manual') return currentSchedule;
-
-  const nextSchedule = schedule
-    ? {
-        ...schedule,
-        origin: 'detected',
-        triggerSource: sourceKind === 'value' ? 'value' : 'source',
-        sourcePreview: String(sourceText || '').slice(0, 500),
-        sourceHash: hashText(sourceText),
-        updatedAt: new Date().toISOString(),
-      }
-    : null;
-  workbook.sheets[normalizedSheetId].cells[normalizedCellId] =
-    cloneCellRecordWithSchedule(cell, normalizeCellSchedule(nextSchedule));
-  await updateSheetRuntimeFields(sheetDocumentId, {
-    set: {
-      workbook: encodeWorkbookForDocument(
-        stripWorkbookAttachmentInlineData(workbook),
-      ),
-      runtimeUpdatedAt: new Date(),
-    },
-    unset: { storage: '' },
+async function removePendingScheduledInvocationJobs(scheduleIds) {
+  const ids = Array.isArray(scheduleIds)
+    ? scheduleIds.map((value) => String(value || '')).filter(Boolean)
+    : [];
+  if (!ids.length) return 0;
+  return Jobs.removeAsync({
+    type: 'schedules.run_invocation',
+    'payload.scheduleId': { $in: ids },
+    status: { $in: [JOB_STATUS.QUEUED, JOB_STATUS.RETRYING] },
   });
-  return workbook.sheets[normalizedSheetId].cells[normalizedCellId].schedule || null;
+}
+
+async function enqueueNextScheduledInvocationRun(invocationDoc) {
+  if (!invocationDoc || !(invocationDoc.nextRunAt instanceof Date)) return null;
+  return enqueueDurableJob({
+    type: 'schedules.run_invocation',
+    payload: {
+      scheduleId: String(invocationDoc._id || ''),
+    },
+    dedupeKey: `${String(invocationDoc._id || '')}:${invocationDoc.nextRunAt.toISOString()}`,
+    runAt: invocationDoc.nextRunAt,
+    maxAttempts: 3,
+    retryDelayMs: 2_000,
+  });
+}
+
+async function enqueueImmediateScheduledInvocationRun(invocationDoc, runAt = new Date()) {
+  if (!invocationDoc) return null;
+  const scheduledAt = runAt instanceof Date ? runAt : new Date(runAt || Date.now());
+  return enqueueDurableJob({
+    type: 'schedules.run_invocation',
+    payload: {
+      scheduleId: String(invocationDoc._id || ''),
+      forceRunNow: true,
+    },
+    dedupeKey: `manual:${String(invocationDoc._id || '')}:${scheduledAt.toISOString()}`,
+    runAt: scheduledAt,
+    maxAttempts: 3,
+    retryDelayMs: 2_000,
+  });
 }
 
 async function syncManualSchedules(sheetDocumentId, workbook) {
-  const docsToKeep = {};
   const existing = await CellSchedules.find({ sheetDocumentId }).fetchAsync();
+  const removedIds = existing
+    .map((entry) => String((entry && entry._id) || ''))
+    .filter(Boolean);
+  if (removedIds.length) {
+    await removePendingScheduledRunJobs(removedIds);
+    await CellSchedules.removeAsync({
+      sheetDocumentId,
+    });
+  }
+  const existingInvocations = await ScheduledInvocations.find({
+    scope: 'cell-evaluation',
+    sheetDocumentId,
+    registrationKind: 'legacy-manual-cell-schedule',
+  }).fetchAsync();
+  const removedInvocationIds = existingInvocations
+    .map((entry) => String((entry && entry._id) || ''))
+    .filter(Boolean);
+  if (removedInvocationIds.length) {
+    await removePendingScheduledInvocationJobs(removedInvocationIds);
+    await ScheduledInvocations.removeAsync({
+      scope: 'cell-evaluation',
+      sheetDocumentId,
+      registrationKind: 'legacy-manual-cell-schedule',
+    });
+    await ScheduledRuns.removeAsync({
+      scheduleId: { $in: removedInvocationIds },
+    });
+  }
+}
+
+async function syncRunAtSchedules(sheetDocumentId, workbook) {
+  const docsToKeep = {};
+  const existingInvocations = await ScheduledInvocations.find({
+    scope: 'cell-evaluation',
+    sheetDocumentId,
+    registrationKind: 'formula-run-at',
+  }).fetchAsync();
   const existingById = new Map();
-  for (let i = 0; i < existing.length; i += 1) {
-    existingById.set(String(existing[i]._id || ''), existing[i]);
+  for (let i = 0; i < existingInvocations.length; i += 1) {
+    existingById.set(String(existingInvocations[i]._id || ''), existingInvocations[i]);
   }
   const cells = listWorkbookCells(workbook);
   for (let i = 0; i < cells.length; i += 1) {
     const entry = cells[i];
-    const schedule = normalizeCellSchedule(entry.cell.schedule);
-    if (!schedule || schedule.enabled === false) continue;
-    const docId = scheduleDocId(sheetDocumentId, entry.sheetId, entry.cellId);
-    docsToKeep[docId] = true;
-    const doc = buildScheduleDoc(
+    const invocationDoc = buildRunAtInvocationDoc(
       sheetDocumentId,
+      workbook,
       entry.sheetId,
       entry.cellId,
-      schedule,
       entry.cell,
     );
-    if (!doc) continue;
-    const existingDoc = existingById.get(docId) || null;
+    if (!invocationDoc) continue;
+    docsToKeep[String(invocationDoc._id || '')] = true;
+    const existingDoc = existingById.get(String(invocationDoc._id || '')) || null;
     const existingNextRunAt =
       existingDoc && existingDoc.nextRunAt instanceof Date
         ? existingDoc.nextRunAt
         : null;
-    const scheduleChanged = !sameSchedule(
-      existingDoc && existingDoc.schedule,
-      schedule,
-    );
-    let shouldEnqueue = !existingDoc || scheduleChanged || !existingNextRunAt;
-    if (
-      !scheduleChanged &&
+    const existingStatus = normalizeScheduleStatus(existingDoc && existingDoc.status);
+    const invocationChanged =
+      JSON.stringify(
+        existingDoc
+          ? {
+              scheduleSpec: existingDoc.scheduleSpec || null,
+              target: existingDoc.target || null,
+              withConfirmation: existingDoc.withConfirmation !== false,
+            }
+          : null,
+      ) !==
+      JSON.stringify({
+        scheduleSpec: invocationDoc.scheduleSpec || null,
+        target: invocationDoc.target || null,
+        withConfirmation: invocationDoc.withConfirmation !== false,
+      });
+    let shouldEnqueue = !existingDoc || invocationChanged || !existingNextRunAt;
+    if (existingStatus === 'disabled' && invocationChanged) {
+      invocationDoc.status = 'active';
+    } else if (existingStatus !== 'active') {
+      invocationDoc.status = existingStatus;
+      invocationDoc.nextRunAt = null;
+      shouldEnqueue = false;
+    } else if (
+      !invocationChanged &&
       existingNextRunAt &&
       existingNextRunAt.getTime() > Date.now()
     ) {
-      doc.nextRunAt = existingNextRunAt;
+      invocationDoc.nextRunAt = existingNextRunAt;
       shouldEnqueue = false;
     }
-    if (scheduleChanged && existingDoc) {
-      await removePendingScheduledRunJobs([docId]);
+    if (invocationChanged && existingDoc) {
+      await removePendingScheduledInvocationJobs([existingDoc._id]);
     }
-    await CellSchedules.upsertAsync(
-      { _id: doc._id },
+    await ScheduledInvocations.upsertAsync(
+      { _id: invocationDoc._id },
       {
-        $set: doc,
+        $set: {
+          ...invocationDoc,
+          lastRunAt:
+            existingDoc && existingDoc.lastRunAt instanceof Date
+              ? existingDoc.lastRunAt
+              : null,
+          lastRunId: String((existingDoc && existingDoc.lastRunId) || ''),
+        },
+        $setOnInsert: {
+          createdAt: new Date(),
+        },
       },
     );
-    if (shouldEnqueue) {
-      await enqueueNextScheduledRun(doc);
+    if (shouldEnqueue && invocationDoc.nextRunAt instanceof Date) {
+      await enqueueNextScheduledInvocationRun(invocationDoc);
+    }
+    if (normalizeScheduleStatus(invocationDoc.status) !== 'active') {
+      await patchScheduledInvocationOwnerDisplay(invocationDoc, {
+        status: invocationDoc.status,
+        nextRunAt: invocationDoc.nextRunAt,
+      });
     }
   }
 
   const removedIds = [];
-  for (let i = 0; i < existing.length; i += 1) {
-    if (docsToKeep[String(existing[i]._id || '')]) continue;
-    removedIds.push(String(existing[i]._id || ''));
-    await CellSchedules.removeAsync(existing[i]._id);
+  for (let i = 0; i < existingInvocations.length; i += 1) {
+    const currentId = String(existingInvocations[i]._id || '');
+    if (docsToKeep[currentId]) continue;
+    removedIds.push(currentId);
+    await ScheduledInvocations.removeAsync(existingInvocations[i]._id);
   }
   if (removedIds.length) {
-    await removePendingScheduledRunJobs(removedIds);
+    await removePendingScheduledInvocationJobs(removedIds);
+    await ScheduledRuns.removeAsync({
+      scheduleId: { $in: removedIds },
+    });
   }
 }
 
-async function enqueueDetectionForChangedCells(sheetDocumentId, changes) {
-  for (let i = 0; i < changes.length; i += 1) {
-    const change = changes[i];
-    const nextCell = isPlainObject(change.next) ? change.next : {};
-    const currentSchedule = normalizeCellSchedule(nextCell.schedule);
-    if (currentSchedule && currentSchedule.origin === 'manual') continue;
-
-    const sourceText = String(nextCell.source || '');
-    const valueText = String(nextCell.value || '');
-    const candidates = [];
-    if (change.sourceChanged && shouldConsiderScheduleText(sourceText)) {
-      candidates.push({ kind: 'source', text: sourceText });
-    }
-    if (
-      change.valueChanged &&
-      valueText &&
-      valueText !== sourceText &&
-      shouldConsiderScheduleText(valueText)
-    ) {
-      candidates.push({ kind: 'value', text: valueText });
-    }
-
-    for (let c = 0; c < candidates.length; c += 1) {
-      const candidate = candidates[c];
-      await enqueueDurableJob({
-        type: 'schedules.detect_cell',
-        payload: {
-          sheetDocumentId,
-          sheetId: change.sheetId,
-          cellId: change.cellId,
-          sourceKind: candidate.kind,
-          text: candidate.text,
-          textHash: hashText(candidate.text),
-        },
-        dedupeKey: [
-          sheetDocumentId,
-          change.sheetId,
-          change.cellId,
-          candidate.kind,
-          hashText(candidate.text),
-        ].join(':'),
-        maxAttempts: 2,
-        retryDelayMs: 2_000,
-      });
-    }
+async function syncRunOnSchedules(sheetDocumentId, workbook) {
+  const docsToKeep = {};
+  const runtimePatches = [];
+  const existingInvocations = await ScheduledInvocations.find({
+    scope: 'cell-evaluation',
+    sheetDocumentId,
+    registrationKind: 'formula-run-on',
+  }).fetchAsync();
+  const existingById = new Map();
+  for (let i = 0; i < existingInvocations.length; i += 1) {
+    existingById.set(String(existingInvocations[i]._id || ''), existingInvocations[i]);
   }
+  const cells = listWorkbookCells(workbook);
+  for (let i = 0; i < cells.length; i += 1) {
+    const entry = cells[i];
+    const registration = parseRunOnRegistration(workbook, entry.sheetId, entry.cell);
+    if (!registration) continue;
+    const invocationId = scheduledInvocationIdForCell(
+      sheetDocumentId,
+      entry.sheetId,
+      entry.cellId,
+    );
+    docsToKeep[invocationId] = true;
+    const existingDoc = existingById.get(invocationId) || null;
+    const inputUnchanged =
+      !!existingDoc &&
+      String((existingDoc.scheduleInput && existingDoc.scheduleInput.raw) || '') ===
+        String(registration.description || '') &&
+      JSON.stringify(existingDoc.target || null) === JSON.stringify(registration.target || null) &&
+      (existingDoc.withConfirmation !== false) === (registration.withConfirmation !== false);
+
+    let normalizedSchedule =
+      inputUnchanged && existingDoc && existingDoc.scheduleSpec
+        ? normalizeCellSchedule(existingDoc.scheduleSpec)
+        : null;
+
+    if (!normalizedSchedule) {
+      try {
+        normalizedSchedule = await normalizeRunOnDescriptionToScheduleSpec(
+          registration.description,
+          {
+            sheetDocumentId,
+            activeSheetId: entry.sheetId,
+            sourceCellId: entry.cellId,
+            queueIdentity: `${sheetDocumentId}:${entry.sheetId}:${entry.cellId}:run-on`,
+          },
+        );
+      } catch (error) {
+        runtimePatches.push({
+          sheetId: entry.sheetId,
+          cellId: entry.cellId,
+          value: '#ERROR',
+          displayValue: 'Schedule parse failed',
+          state: 'error',
+          error:
+            error && error.message ? String(error.message || '') : String(error || ''),
+        });
+        if (existingDoc) {
+          await removePendingScheduledInvocationJobs([existingDoc._id]);
+          await ScheduledInvocations.removeAsync(existingDoc._id);
+          await ScheduledRuns.removeAsync({ scheduleId: existingDoc._id });
+        }
+        continue;
+      }
+    }
+
+    const invocationDoc = buildRunOnInvocationDoc(
+      sheetDocumentId,
+      workbook,
+      entry.sheetId,
+      entry.cellId,
+      registration,
+      normalizedSchedule,
+      entry.cell,
+    );
+    if (!invocationDoc) continue;
+    const existingNextRunAt =
+      existingDoc && existingDoc.nextRunAt instanceof Date
+        ? existingDoc.nextRunAt
+        : null;
+    const existingStatus = normalizeScheduleStatus(existingDoc && existingDoc.status);
+    const invocationChanged =
+      JSON.stringify(
+        existingDoc
+          ? {
+              scheduleInput: existingDoc.scheduleInput || null,
+              scheduleSpec: existingDoc.scheduleSpec || null,
+              target: existingDoc.target || null,
+              withConfirmation: existingDoc.withConfirmation !== false,
+            }
+          : null,
+      ) !==
+      JSON.stringify({
+        scheduleInput: invocationDoc.scheduleInput || null,
+        scheduleSpec: invocationDoc.scheduleSpec || null,
+        target: invocationDoc.target || null,
+        withConfirmation: invocationDoc.withConfirmation !== false,
+      });
+    let shouldEnqueue = !existingDoc || invocationChanged || !existingNextRunAt;
+    if (existingStatus === 'disabled' && invocationChanged) {
+      invocationDoc.status = 'active';
+    } else if (existingStatus !== 'active') {
+      invocationDoc.status = existingStatus;
+      invocationDoc.nextRunAt = null;
+      shouldEnqueue = false;
+    } else if (
+      !invocationChanged &&
+      existingNextRunAt &&
+      existingNextRunAt.getTime() > Date.now()
+    ) {
+      invocationDoc.nextRunAt = existingNextRunAt;
+      shouldEnqueue = false;
+    }
+    if (invocationChanged && existingDoc) {
+      await removePendingScheduledInvocationJobs([existingDoc._id]);
+    }
+    await ScheduledInvocations.upsertAsync(
+      { _id: invocationDoc._id },
+      {
+        $set: {
+          ...invocationDoc,
+          lastRunAt:
+            existingDoc && existingDoc.lastRunAt instanceof Date
+              ? existingDoc.lastRunAt
+              : null,
+          lastRunId: String((existingDoc && existingDoc.lastRunId) || ''),
+        },
+        $setOnInsert: {
+          createdAt: new Date(),
+        },
+      },
+    );
+    if (shouldEnqueue && invocationDoc.nextRunAt instanceof Date) {
+      await enqueueNextScheduledInvocationRun(invocationDoc);
+    }
+    runtimePatches.push({
+      sheetId: entry.sheetId,
+      cellId: entry.cellId,
+      value: formatScheduledInvocationDisplayValue(
+        invocationDoc.status,
+        invocationDoc.nextRunAt,
+      ),
+      displayValue: formatScheduledInvocationDisplayValue(
+        invocationDoc.status,
+        invocationDoc.nextRunAt,
+      ),
+      state: 'resolved',
+      error: '',
+    });
+  }
+
+  const removedIds = [];
+  for (let i = 0; i < existingInvocations.length; i += 1) {
+    const currentId = String(existingInvocations[i]._id || '');
+    if (docsToKeep[currentId]) continue;
+    removedIds.push(currentId);
+    await ScheduledInvocations.removeAsync(existingInvocations[i]._id);
+  }
+  if (removedIds.length) {
+    await removePendingScheduledInvocationJobs(removedIds);
+    await ScheduledRuns.removeAsync({
+      scheduleId: { $in: removedIds },
+    });
+  }
+
+  await applyScheduleRuntimeDisplayPatches(sheetDocumentId, workbook, runtimePatches);
 }
 
 export async function syncWorkbookSchedulesOnSave({
   sheetDocumentId,
-  previousWorkbook,
   nextWorkbook,
 }) {
   if (!SERVER_SIDE_SCHEDULES_ENABLED) {
@@ -410,10 +1363,8 @@ export async function syncWorkbookSchedulesOnSave({
   }
   const workbook = decodeWorkbookDocument(nextWorkbook || {});
   await syncManualSchedules(sheetDocumentId, workbook);
-  const changes = extractChangedCells(previousWorkbook, workbook);
-  if (changes.length) {
-    await enqueueDetectionForChangedCells(sheetDocumentId, changes);
-  }
+  await syncRunAtSchedules(sheetDocumentId, workbook);
+  await syncRunOnSchedules(sheetDocumentId, workbook);
 }
 
 export async function removeWorkbookSchedulesAndJobs(sheetDocumentId) {
@@ -428,105 +1379,100 @@ export async function removeWorkbookSchedulesAndJobs(sheetDocumentId) {
   const removedRunJobs = scheduleIds.length
     ? await removePendingScheduledRunJobs(scheduleIds)
     : 0;
-  const removedDetectJobs =
-    await removePendingScheduleDetectionJobsForWorkbook(workbookId);
   const removedSchedules = await CellSchedules.removeAsync({
     sheetDocumentId: workbookId,
   });
+  const existingInvocationIds = (
+    await ScheduledInvocations.find({
+      scope: 'cell-evaluation',
+      sheetDocumentId: workbookId,
+    }).fetchAsync()
+  )
+    .map((entry) => String((entry && entry._id) || ''))
+    .filter(Boolean);
+  await ScheduledInvocations.removeAsync({
+    scope: 'cell-evaluation',
+    sheetDocumentId: workbookId,
+  });
+  await ScheduledRuns.removeAsync({
+    scope: 'cell-evaluation',
+    sheetDocumentId: workbookId,
+  });
+  if (existingInvocationIds.length) {
+    await removePendingScheduledInvocationJobs(existingInvocationIds);
+  }
   return {
     removedSchedules,
-    removedJobs: Number(removedRunJobs || 0) + Number(removedDetectJobs || 0),
+    removedJobs: Number(removedRunJobs || 0),
   };
 }
 
-async function runScheduleDetectionJob(job) {
-  if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
-  const payload = job && job.payload ? job.payload : {};
-  const sheetDocumentId = String(payload.sheetDocumentId || '');
-  const sheetId = String(payload.sheetId || '');
-  const cellId = String(payload.cellId || '').toUpperCase();
-  const text = String(payload.text || '');
-  const textHash = String(payload.textHash || '');
-  const sourceKind = String(payload.sourceKind || 'source');
-  if (!sheetDocumentId || !sheetId || !cellId || !text) return null;
-
-  const currentCell = getWorkbookCell(
-    (await Sheets.findOneAsync({ _id: sheetDocumentId }, { fields: { workbook: 1 } }))?.workbook || {},
-    sheetId,
-    cellId,
+async function markScheduledRunState(runId, patch) {
+  const normalizedRunId = String(runId || '').trim();
+  if (!normalizedRunId) return null;
+  const nextPatch =
+    patch && typeof patch === 'object'
+      ? { ...patch }
+      : {};
+  delete nextPatch._id;
+  await ScheduledRuns.upsertAsync(
+    { _id: normalizedRunId },
+    {
+      $set: {
+        ...nextPatch,
+        updatedAt: new Date(),
+      },
+      $setOnInsert: {
+        createdAt: new Date(),
+      },
+    },
   );
-  if (!currentCell) return null;
-  const currentText =
-    sourceKind === 'value'
-      ? String(currentCell.value || '')
-      : String(currentCell.source || '');
-  if (hashText(currentText) !== textHash) return null;
-
-  const detected = await detectScheduleFromText(text);
-  const docId = scheduleDocId(sheetDocumentId, sheetId, cellId);
-  const existingDoc = await CellSchedules.findOneAsync(docId);
-  const nextSchedule = await updateWorkbookCellSchedule(
-    sheetDocumentId,
-    sheetId,
-    cellId,
-    detected,
-    text,
-    sourceKind,
-  );
-
-  if (nextSchedule) {
-    if (existingDoc && !sameSchedule(existingDoc.schedule, nextSchedule)) {
-      await removePendingScheduledRunJobs([docId]);
-    }
-    const currentDoc = buildScheduleDoc(
-      sheetDocumentId,
-      sheetId,
-      cellId,
-      nextSchedule,
-      currentCell,
-    );
-    if (currentDoc) {
-      await CellSchedules.upsertAsync({ _id: currentDoc._id }, { $set: currentDoc });
-      await enqueueNextScheduledRun(currentDoc);
-    }
-  } else {
-    await CellSchedules.removeAsync(docId);
-    await removePendingScheduledRunJobs([docId]);
-  }
-  return { detected: !!nextSchedule };
+  const updatedRun = await ScheduledRuns.findOneAsync(normalizedRunId);
+  publishSchedulesEvent('schedules.run.updated', {
+    scheduleId: normalizeText(updatedRun && updatedRun.scheduleId),
+    runId: normalizedRunId,
+    sheetDocumentId: normalizeText(updatedRun && updatedRun.sheetDocumentId),
+    sheetId: normalizeText(updatedRun && updatedRun.sheetId),
+    cellId: normalizeText(updatedRun && updatedRun.cellId),
+    status: normalizeText(updatedRun && updatedRun.status),
+    action: 'run-state',
+  });
+  return updatedRun;
 }
 
-async function recomputeScheduledCell(scheduleDoc) {
-  const sheetDocumentId = String(scheduleDoc.sheetDocumentId || '');
-  const sheetId = String(scheduleDoc.sheetId || '');
-  const cellId = String(scheduleDoc.cellId || '').toUpperCase();
-  const sheetDocument = await Sheets.findOneAsync({ _id: sheetDocumentId }, { fields: { workbook: 1 } });
+async function recomputeWorkbookCell(sheetDocumentId, sheetId, cellId) {
+  const targetSheetDocumentId = String(sheetDocumentId || '');
+  const targetSheetId = String(sheetId || '');
+  const targetCellId = String(cellId || '').toUpperCase();
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: targetSheetDocumentId },
+    { fields: { workbook: 1 } },
+  );
   if (!sheetDocument) return null;
   const persistedWorkbook = decodeWorkbookDocument(sheetDocument.workbook || {});
   const hydratedWorkbook = await hydrateWorkbookAttachmentArtifacts(persistedWorkbook);
   const channelPayloads = await getActiveChannelPayloadMap();
   return computeSheetSnapshot({
-    sheetDocumentId,
+    sheetDocumentId: targetSheetDocumentId,
     workbookData: hydratedWorkbook,
-    activeSheetId: sheetId,
+    activeSheetId: targetSheetId,
     channelPayloads,
     forceRefreshAI: true,
     manualTriggerAI: true,
     waitForPendingAI: false,
-    changedSignals: [{ kind: 'cell', sheetId, cellId }],
+    changedSignals: [{ kind: 'cell', sheetId: targetSheetId, cellId: targetCellId }],
     persistWorkbook: async (nextWorkbook) => {
       const persistedNextWorkbook = stripWorkbookAttachmentInlineData(
         decodeWorkbookDocument(nextWorkbook),
       );
       await applyRuntimeWorkbookMutation({
-        sheetDocumentId,
-        activeSheetId: sheetId,
+        sheetDocumentId: targetSheetDocumentId,
+        activeSheetId: targetSheetId,
         previousWorkbook: hydratedWorkbook,
         nextWorkbook: persistedNextWorkbook,
       });
       await syncWorkbookSchedulesOnSave({
-        sheetDocumentId,
-        previousWorkbook: persistedWorkbook,
+        sheetDocumentId: targetSheetDocumentId,
         nextWorkbook: persistedNextWorkbook,
       });
     },
@@ -534,12 +1480,20 @@ async function recomputeScheduledCell(scheduleDoc) {
 }
 
 async function runScheduledCellJob(job) {
+  void job;
+  return null;
+}
+
+async function runScheduledInvocationJob(job) {
   if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
   const payload = job && job.payload ? job.payload : {};
   const scheduleId = String(payload.scheduleId || '');
+  const forceRunNow = payload.forceRunNow === true;
   if (!scheduleId) return null;
-  const scheduleDoc = await CellSchedules.findOneAsync(scheduleId);
-  if (!scheduleDoc || scheduleDoc.enabled === false) return null;
+  const invocationDoc = await ScheduledInvocations.findOneAsync(scheduleId);
+  if (!invocationDoc || String(invocationDoc.status || '').toLowerCase() !== 'active') {
+    return null;
+  }
   const jobRunAt =
     job && job.notBeforeAt instanceof Date
       ? job.notBeforeAt
@@ -547,52 +1501,284 @@ async function runScheduledCellJob(job) {
         ? job.runAt
         : null;
   const currentNextRunAt =
-    scheduleDoc.nextRunAt instanceof Date ? scheduleDoc.nextRunAt : null;
+    invocationDoc.nextRunAt instanceof Date ? invocationDoc.nextRunAt : null;
+  const dueAt = forceRunNow ? jobRunAt || new Date() : currentNextRunAt || jobRunAt || new Date();
+  const scheduledRunId = scheduledRunDocId(scheduleId, dueAt);
   if (
+    !forceRunNow &&
     jobRunAt &&
     currentNextRunAt &&
     Math.abs(jobRunAt.getTime() - currentNextRunAt.getTime()) > 1_000
   ) {
+    await markScheduledRunState(scheduledRunId, {
+      _id: scheduledRunId,
+      scheduleId,
+      ...buildCellOwnerSelector(
+        invocationDoc.sheetDocumentId,
+        invocationDoc.sheetId,
+        invocationDoc.cellId,
+      ),
+      dueAt,
+      targetSnapshot: invocationDoc.target || null,
+      status: 'skipped',
+      statusText: 'Skipped stale scheduled invocation run',
+      jobId: String((job && job._id) || ''),
+      startedAt: null,
+      completedAt: new Date(),
+      result: null,
+      error: '',
+    });
     return {
       skipped: true,
-      reason: 'stale-scheduled-run',
+      reason: 'stale-scheduled-invocation-run',
       jobRunAt,
       currentNextRunAt,
     };
   }
-  await recomputeScheduledCell(scheduleDoc);
-  const now = new Date();
-  const nextRunAt = computeCellScheduleNextRun(scheduleDoc.schedule, now);
-  await CellSchedules.updateAsync(
-    { _id: scheduleId },
-    {
-      $set: {
-        lastRunAt: now,
-        nextRunAt,
-        updatedAt: now,
-      },
-    },
-  );
-  if (nextRunAt) {
-    await enqueueNextScheduledRun({ ...scheduleDoc, nextRunAt });
+  const existingRun = await ScheduledRuns.findOneAsync(scheduledRunId);
+  const existingStatus = normalizeText(existingRun && existingRun.status).toLowerCase();
+  if (
+    existingStatus === 'running' ||
+    existingStatus === 'completed' ||
+    existingStatus === 'cancelled'
+  ) {
+    return {
+      skipped: true,
+      reason: `scheduled-run-already-${existingStatus || 'processed'}`,
+      scheduledRunId,
+      scheduleId,
+    };
   }
-  return { ran: true, nextRunAt };
+  if (invocationDoc.withConfirmation !== false) {
+    const request = await ensureScheduledInvocationConfirmationRequest(
+      invocationDoc,
+      scheduledRunId,
+      dueAt,
+    );
+    const requestStatus = normalizeText(request && request.status).toLowerCase();
+    if (requestStatus === 'cancelled') {
+      const cancelledAt = new Date();
+      const { nextRunAt } = await advanceScheduledInvocationAfterCompletion(
+        scheduleId,
+        dueAt,
+        {
+          lastRunId: scheduledRunId,
+          completedAt: cancelledAt,
+          markExecuted: false,
+        },
+      );
+      await markScheduledRunState(scheduledRunId, {
+        _id: scheduledRunId,
+        scheduleId,
+        ...buildCellOwnerSelector(
+          invocationDoc.sheetDocumentId,
+          invocationDoc.sheetId,
+          invocationDoc.cellId,
+        ),
+        dueAt,
+        targetSnapshot: invocationDoc.target || null,
+        status: 'cancelled',
+        statusText: 'Cancelled by confirmation flow',
+        jobId: String((job && job._id) || ''),
+        actionRequestId: normalizeText(request && request._id),
+        actionRequestStatus: requestStatus,
+        startedAt: null,
+        completedAt: cancelledAt,
+        result: {
+          nextRunAt,
+        },
+        error: '',
+      });
+      return { cancelled: true, nextRunAt, scheduledRunId, scheduleId };
+    }
+    if (requestStatus !== 'confirmed') {
+      await markScheduledRunState(scheduledRunId, {
+        _id: scheduledRunId,
+        scheduleId,
+        ...buildCellOwnerSelector(
+          invocationDoc.sheetDocumentId,
+          invocationDoc.sheetId,
+          invocationDoc.cellId,
+        ),
+        dueAt,
+        targetSnapshot: invocationDoc.target || null,
+        status: 'awaiting_confirmation',
+        statusText:
+          normalizeText(request && request.statusText) || 'Waiting for confirmation',
+        jobId: String((job && job._id) || ''),
+        actionRequestId: normalizeText(request && request._id),
+        actionRequestStatus: requestStatus || 'pending',
+        startedAt: null,
+        completedAt: null,
+        result: null,
+        error: '',
+      });
+      return {
+        pending: true,
+        reason: 'awaiting-confirmation',
+        scheduledRunId,
+        scheduleId,
+        actionRequestId: normalizeText(request && request._id),
+      };
+    }
+  }
+  const startedAt = new Date();
+  await markScheduledRunState(scheduledRunId, {
+    _id: scheduledRunId,
+    scheduleId,
+    ...buildCellOwnerSelector(
+      invocationDoc.sheetDocumentId,
+      invocationDoc.sheetId,
+      invocationDoc.cellId,
+    ),
+    dueAt,
+    targetSnapshot: invocationDoc.target || null,
+    status: 'running',
+    statusText: 'Running scheduled invocation',
+    jobId: String((job && job._id) || ''),
+    startedAt,
+    completedAt: null,
+    result: null,
+    error: '',
+  });
+  try {
+    await executeScheduledInvocationTarget(invocationDoc);
+    const now = new Date();
+    const { nextRunAt } = await advanceScheduledInvocationAfterCompletion(
+      scheduleId,
+      dueAt,
+      {
+        lastRunId: scheduledRunId,
+        completedAt: now,
+        markExecuted: true,
+      },
+    );
+    await markScheduledRunState(scheduledRunId, {
+      status: 'completed',
+      statusText: 'Completed scheduled invocation',
+      completedAt: now,
+      result: {
+        nextRunAt,
+      },
+      error: '',
+    });
+    return { ran: true, nextRunAt, scheduledRunId, scheduleId };
+  } catch (error) {
+    const failedAt = new Date();
+    await markScheduledRunState(scheduledRunId, {
+      status: 'failed',
+      statusText: 'Scheduled invocation failed',
+      completedAt: failedAt,
+      error:
+        error && error.message ? String(error.message || '') : String(error || ''),
+    });
+    throw error;
+  }
 }
 
-registerJobHandler('schedules.detect_cell', {
-  description: 'AI schedule detection for changed workbook cells',
-  timeoutMs: 180_000,
-  payloadSchema: {
-    sheetDocumentId: String,
-    sheetId: String,
-    cellId: String,
-    sourceKind: String,
-    text: String,
-    textHash: String,
-  },
-  idempotencyStrategy:
-    'dedupeKey is derived from workbook cell id, trigger source, and source text hash',
-  run: runScheduleDetectionJob,
+async function handleResolvedScheduledInvocationRequest(request) {
+  const source = request && typeof request === 'object' ? request : {};
+  if (normalizeText(source.scope).toLowerCase() !== 'scheduled-invocation') return;
+  const requestStatus = normalizeText(source.status).toLowerCase();
+  if (requestStatus !== 'confirmed' && requestStatus !== 'cancelled') return;
+  const scheduledRunId = normalizeText(source.runId);
+  if (!scheduledRunId) return;
+  const scheduledRun = await ScheduledRuns.findOneAsync(scheduledRunId);
+  if (!scheduledRun) return;
+  const currentStatus = normalizeText(scheduledRun.status).toLowerCase();
+  if (
+    currentStatus === 'completed' ||
+    currentStatus === 'running' ||
+    currentStatus === 'failed' ||
+    currentStatus === 'cancelled'
+  ) {
+    return;
+  }
+  const scheduleId = normalizeText(scheduledRun.scheduleId);
+  const invocationDoc = await ScheduledInvocations.findOneAsync(scheduleId);
+  if (!invocationDoc) return;
+  const dueAt =
+    scheduledRun.dueAt instanceof Date ? scheduledRun.dueAt : new Date();
+
+  if (requestStatus === 'cancelled') {
+    const cancelledAt = new Date();
+    const { nextRunAt } = await advanceScheduledInvocationAfterCompletion(
+      scheduleId,
+      dueAt,
+      {
+        lastRunId: scheduledRunId,
+        completedAt: cancelledAt,
+        markExecuted: false,
+      },
+    );
+    await markScheduledRunState(scheduledRunId, {
+      status: 'cancelled',
+      statusText: 'Cancelled by user',
+      actionRequestId: normalizeText(source._id),
+      actionRequestStatus: requestStatus,
+      completedAt: cancelledAt,
+      result: {
+        nextRunAt,
+      },
+      error: '',
+    });
+    return;
+  }
+
+  const startedAt = new Date();
+  await markScheduledRunState(scheduledRunId, {
+    status: 'running',
+    statusText: 'Running scheduled invocation',
+    actionRequestId: normalizeText(source._id),
+    actionRequestStatus: requestStatus,
+    startedAt,
+    completedAt: null,
+    error: '',
+  });
+  try {
+    await executeScheduledInvocationTarget(invocationDoc);
+    const completedAt = new Date();
+    const { nextRunAt } = await advanceScheduledInvocationAfterCompletion(
+      scheduleId,
+      dueAt,
+      {
+        lastRunId: scheduledRunId,
+        completedAt,
+        markExecuted: true,
+      },
+    );
+    await markScheduledRunState(scheduledRunId, {
+      status: 'completed',
+      statusText: 'Completed scheduled invocation',
+      actionRequestId: normalizeText(source._id),
+      actionRequestStatus: requestStatus,
+      completedAt,
+      result: {
+        nextRunAt,
+      },
+      error: '',
+    });
+  } catch (error) {
+    const failedAt = new Date();
+    await markScheduledRunState(scheduledRunId, {
+      status: 'failed',
+      statusText: 'Scheduled invocation failed',
+      actionRequestId: normalizeText(source._id),
+      actionRequestStatus: requestStatus,
+      completedAt: failedAt,
+      error:
+        error && error.message ? String(error.message || '') : String(error || ''),
+    });
+    throw error;
+  }
+}
+
+registerActionRequestResolutionHandler(async (request) => {
+  try {
+    await handleResolvedScheduledInvocationRequest(request);
+  } catch (error) {
+    console.error('[schedules] failed to resolve scheduled invocation request', error);
+  }
 });
 
 registerJobHandler('schedules.run_cell', {
@@ -606,12 +1792,183 @@ registerJobHandler('schedules.run_cell', {
   run: runScheduledCellJob,
 });
 
+registerJobHandler('schedules.run_invocation', {
+  description: 'Execute an explicit scheduled invocation and enqueue its next run',
+  timeoutMs: 180_000,
+  payloadSchema: {
+    scheduleId: String,
+    forceRunNow: Match.Optional(Boolean),
+  },
+  idempotencyStrategy:
+    'dedupeKey is derived from scheduled invocation id and the scheduled nextRunAt timestamp',
+  run: runScheduledInvocationJob,
+});
+
 registerMethods({
-    async 'schedules.getCell'(sheetDocumentId, sheetId, cellId) {
-      check(sheetDocumentId, String);
-      check(sheetId, String);
-      check(cellId, String);
-      if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
-      return CellSchedules.findOneAsync(scheduleDocId(sheetDocumentId, sheetId, cellId));
-    },
-  });
+  async 'schedules.getCell'(sheetDocumentId, sheetId, cellId) {
+    check(sheetDocumentId, String);
+    check(sheetId, String);
+    check(cellId, String);
+    return null;
+  },
+  async 'schedules.getByOwner'(sheetDocumentId, sheetId, cellId) {
+    check(sheetDocumentId, String);
+    check(sheetId, String);
+    check(cellId, String);
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
+    return ScheduledInvocations.findOneAsync(
+      scheduledInvocationIdForCell(sheetDocumentId, sheetId, cellId),
+    );
+  },
+  async 'schedules.listRunsForCell'(sheetDocumentId, sheetId, cellId, limit = 100) {
+    check(sheetDocumentId, String);
+    check(sheetId, String);
+    check(cellId, String);
+    check(limit, Match.Optional(Number));
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return [];
+    return ScheduledRuns.find(
+      buildCellOwnerSelector(sheetDocumentId, sheetId, cellId),
+      {
+        sort: { createdAt: -1, dueAt: -1 },
+        limit: Math.max(1, Math.min(500, parseInt(limit, 10) || 100)),
+      },
+    ).fetchAsync();
+  },
+  async 'schedules.getRun'(runId) {
+    check(runId, String);
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
+    return ScheduledRuns.findOneAsync(String(runId || '').trim());
+  },
+  async 'schedules.pause'(scheduleId) {
+    check(scheduleId, String);
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
+    const invocationDoc = ensureMutableExplicitInvocation(
+      await ScheduledInvocations.findOneAsync(normalizeText(scheduleId)),
+    );
+    await removePendingScheduledInvocationJobs([invocationDoc._id]);
+    await ScheduledInvocations.updateAsync(
+      { _id: invocationDoc._id },
+      {
+        $set: {
+          status: 'paused',
+          nextRunAt: null,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    const updated = await ScheduledInvocations.findOneAsync(invocationDoc._id);
+    publishSchedulesEvent('schedules.invocation.updated', {
+      scheduleId: invocationDoc._id,
+      sheetDocumentId: invocationDoc.sheetDocumentId,
+      sheetId: invocationDoc.sheetId,
+      cellId: invocationDoc.cellId,
+      status: 'paused',
+      nextRunAt: null,
+      action: 'pause',
+    });
+    await patchScheduledInvocationOwnerDisplay(updated, {
+      status: 'paused',
+      nextRunAt: null,
+    });
+    return updated;
+  },
+  async 'schedules.resume'(scheduleId) {
+    check(scheduleId, String);
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
+    const invocationDoc = ensureMutableExplicitInvocation(
+      await ScheduledInvocations.findOneAsync(normalizeText(scheduleId)),
+    );
+    if (normalizeScheduleStatus(invocationDoc.status) === 'disabled') {
+      throw new Error('Removed schedules are recreated by editing the formula, not by resuming');
+    }
+    const nextRunAt = computeCellScheduleNextRun(invocationDoc.scheduleSpec, new Date());
+    await removePendingScheduledInvocationJobs([invocationDoc._id]);
+    await ScheduledInvocations.updateAsync(
+      { _id: invocationDoc._id },
+      {
+        $set: {
+          status: 'active',
+          nextRunAt,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    const updated = await ScheduledInvocations.findOneAsync(invocationDoc._id);
+    if (updated && updated.nextRunAt instanceof Date) {
+      await enqueueNextScheduledInvocationRun(updated);
+    }
+    publishSchedulesEvent('schedules.invocation.updated', {
+      scheduleId: invocationDoc._id,
+      sheetDocumentId: invocationDoc.sheetDocumentId,
+      sheetId: invocationDoc.sheetId,
+      cellId: invocationDoc.cellId,
+      status: 'active',
+      nextRunAt,
+      action: 'resume',
+    });
+    await patchScheduledInvocationOwnerDisplay(updated, {
+      status: 'active',
+      nextRunAt,
+    });
+    return updated;
+  },
+  async 'schedules.delete'(scheduleId) {
+    check(scheduleId, String);
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
+    const invocationDoc = ensureMutableExplicitInvocation(
+      await ScheduledInvocations.findOneAsync(normalizeText(scheduleId)),
+    );
+    await removePendingScheduledInvocationJobs([invocationDoc._id]);
+    await ScheduledInvocations.updateAsync(
+      { _id: invocationDoc._id },
+      {
+        $set: {
+          status: 'disabled',
+          nextRunAt: null,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    const updated = await ScheduledInvocations.findOneAsync(invocationDoc._id);
+    publishSchedulesEvent('schedules.invocation.updated', {
+      scheduleId: invocationDoc._id,
+      sheetDocumentId: invocationDoc.sheetDocumentId,
+      sheetId: invocationDoc.sheetId,
+      cellId: invocationDoc.cellId,
+      status: 'disabled',
+      nextRunAt: null,
+      action: 'delete',
+    });
+    await patchScheduledInvocationOwnerDisplay(updated, {
+      status: 'disabled',
+      nextRunAt: null,
+    });
+    return updated;
+  },
+  async 'schedules.runNow'(scheduleId) {
+    check(scheduleId, String);
+    if (!SERVER_SIDE_SCHEDULES_ENABLED) return null;
+    const invocationDoc = ensureMutableExplicitInvocation(
+      await ScheduledInvocations.findOneAsync(normalizeText(scheduleId)),
+    );
+    if (normalizeScheduleStatus(invocationDoc.status) !== 'active') {
+      throw new Error('Schedule must be active before running now');
+    }
+    const job = await enqueueImmediateScheduledInvocationRun(invocationDoc, new Date());
+    publishSchedulesEvent('schedules.invocation.updated', {
+      scheduleId: invocationDoc._id,
+      sheetDocumentId: invocationDoc.sheetDocumentId,
+      sheetId: invocationDoc.sheetId,
+      cellId: invocationDoc.cellId,
+      status: normalizeText(invocationDoc.status),
+      nextRunAt: invocationDoc.nextRunAt || null,
+      action: 'run-now',
+      reason: normalizeText(job && job._id),
+    });
+    return {
+      ok: true,
+      jobId: normalizeText(job && job._id),
+      scheduleId: invocationDoc._id,
+    };
+  },
+});

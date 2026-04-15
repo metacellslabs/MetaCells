@@ -135,7 +135,7 @@ export function openContextMenu(app, clientX, clientY) {
     app.contextMenuState && app.contextMenuState.type === 'cell'
   );
   var menuWidth = 180;
-  var menuHeight = isCellContext ? 220 : 180;
+  var menuHeight = isCellContext ? 224 : 180;
   var viewportWidth =
     window.innerWidth || document.documentElement.clientWidth || 0;
   var viewportHeight =

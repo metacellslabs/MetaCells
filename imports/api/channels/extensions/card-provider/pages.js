@@ -1,3 +1,5 @@
+import { INTERNAL_URL_PARSE_BASE } from '../../../../../lib/service-defaults.js';
+
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
@@ -597,7 +599,7 @@ export function createGenericCardProviderPagesMiddleware(config = {}) {
       try {
         const days = Math.max(
           1,
-          Math.min(90, Number(new URL(`http://localhost${url}`).searchParams.get('days')) || 30),
+          Math.min(90, Number(new URL(url, INTERNAL_URL_PARSE_BASE).searchParams.get('days')) || 30),
         );
         const items = await listReviewItems({ days, req });
         res.statusCode = 200;

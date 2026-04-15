@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { normalizeVectorSearchText, getCachedTextEmbedding, setCachedTextEmbedding } from '../../engine/vector-search.js';
 import { enqueueDurableJobAndWait, registerJobHandler } from '../jobs/index.js';
 import { debugLog } from '../../lib/debug-log.js';
+import { getDefaultSearchServiceBaseUrl } from '../../../lib/service-defaults.js';
 
 const inFlightEmbeddingRequests = new Map();
 const SEARCH_EMBED_TIMEOUT_MS = 60_000;
@@ -58,9 +59,7 @@ function rewriteLoopbackBaseUrl(rawUrl) {
 }
 
 export function getSearchServiceBaseUrl() {
-  return rewriteLoopbackBaseUrl(
-    String(process.env.METACELLS_SEARCH_API_URL || 'http://127.0.0.1:8000').trim(),
-  );
+  return rewriteLoopbackBaseUrl(getDefaultSearchServiceBaseUrl());
 }
 
 export function isVectorEmbeddingMissingError(error) {

@@ -1,6 +1,9 @@
 import { WebSocketServer } from 'ws';
 import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
 import { subscribeServerEvents } from './ws-events.js';
+import { authenticateAccessToken, isAppAuthEnabled } from '../imports/api/auth/index.js';
+import { getPublicAppBaseUrl } from '../lib/service-defaults.js';
+import { canUserAccessSheetDocument } from '../imports/api/sheets/index.js';
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -29,6 +32,10 @@ function buildServerEventEnvelope(event) {
     type: 'server.event',
     event,
   });
+}
+
+function normalizeUserId(value) {
+  return String(value || '').trim();
 }
 
 export function setupWorkbookWebSocketServer(server) {
@@ -69,13 +76,50 @@ export function setupWorkbookWebSocketServer(server) {
     const payload = buildServerEventEnvelope(event);
     wss.clients.forEach((client) => {
       if (!client || client.readyState !== 1) return;
+      if (isAppAuthEnabled() && String(event.scope || '') === 'sheets') {
+        const eventOwnerUserId = normalizeUserId(
+          event &&
+            event.payload &&
+            typeof event.payload === 'object'
+            ? event.payload.ownerUserId
+            : '',
+        );
+        if (!eventOwnerUserId) return;
+        if (normalizeUserId(client.__metacellsAuthUserId) !== eventOwnerUserId) {
+          return;
+        }
+      }
       try {
         client.send(payload);
       } catch (_error) {}
     });
   });
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', async (socket, request) => {
+    if (isAppAuthEnabled()) {
+      try {
+        const requestUrl = new URL(
+          String(request && request.url ? request.url : '/ws'),
+          getPublicAppBaseUrl(),
+        );
+        const accessToken = String(
+          requestUrl.searchParams.get('access_token') || '',
+        ).trim();
+        if (!accessToken) {
+          socket.close(4401, 'Unauthorized');
+          return;
+        }
+        const authenticated = await authenticateAccessToken(accessToken);
+        socket.__metacellsAuthUser = authenticated.user;
+        socket.__metacellsAuthUserId = normalizeUserId(
+          authenticated && authenticated.user ? authenticated.user.id : '',
+        );
+      } catch (_error) {
+        socket.close(4401, 'Unauthorized');
+        return;
+      }
+    }
+
     socket.__metacellsSubscriptions = new Set();
     socket.__metacellsAckByDocument = new Map();
     try {
@@ -105,6 +149,20 @@ export function setupWorkbookWebSocketServer(server) {
       }
       if (!sheetDocumentId) return;
       if (action === 'workbook.subscribe') {
+        if (isAppAuthEnabled()) {
+          void (async () => {
+            const allowed = await canUserAccessSheetDocument(
+              sheetDocumentId,
+              socket.__metacellsAuthUserId,
+            );
+            if (allowed) {
+              socket.__metacellsSubscriptions.add(sheetDocumentId);
+              return;
+            }
+            socket.__metacellsSubscriptions.delete(sheetDocumentId);
+          })();
+          return;
+        }
         socket.__metacellsSubscriptions.add(sheetDocumentId);
         return;
       }

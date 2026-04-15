@@ -151,9 +151,9 @@ export function collectAppUiStateSnapshot(app) {
             open: app.assistantPanelOpen === true,
             busy: app.assistantBusy === true,
           },
-    scheduleDialogUi:
-      typeof app.getScheduleDialogUiState === 'function'
-        ? app.getScheduleDialogUiState()
+    scheduleRunsUi:
+      typeof app.getScheduleRunsUiState === 'function'
+        ? app.getScheduleRunsUiState()
         : null,
     addTabMenuUi:
       typeof app.getAddTabMenuUiState === 'function'

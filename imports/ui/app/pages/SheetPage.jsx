@@ -283,6 +283,7 @@ export function SheetPage({
   const [isLoading, setIsLoading] = useState(true);
   const [sheet, setSheet] = useState(null);
   const [settings, setSettings] = useState(null);
+  const [loadErrorText, setLoadErrorText] = useState('');
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
   const [isPublishingWorkbook, setIsPublishingWorkbook] = useState(false);
   const [isPreparingPublishDialog, setIsPreparingPublishDialog] = useState(false);
@@ -490,15 +491,39 @@ export function SheetPage({
 
   useEffect(() => {
     setIsLoading(true);
-    Promise.all([rpc('sheets.one', sheetId), rpc('settings.get')])
-      .then(([sheetData, settingsData]) => {
-        setSheet(sheetData);
-        setSettings(settingsData);
-        applyWorkbookThemeFromSettings(settingsData);
+    setLoadErrorText('');
+    Promise.allSettled([rpc('sheets.one', sheetId), rpc('settings.get')])
+      .then(([sheetResult, settingsResult]) => {
+        if (sheetResult.status === 'fulfilled') {
+          setSheet(sheetResult.value);
+        } else {
+          console.error('Failed to load sheet data', sheetResult.reason);
+          setSheet(null);
+          setLoadErrorText(
+            sheetResult.reason &&
+              (sheetResult.reason.reason || sheetResult.reason.message)
+              ? String(sheetResult.reason.reason || sheetResult.reason.message)
+              : 'Failed to load metacell',
+          );
+        }
+
+        if (settingsResult.status === 'fulfilled') {
+          setSettings(settingsResult.value);
+          applyWorkbookThemeFromSettings(settingsResult.value);
+        } else {
+          console.error('Failed to load settings for sheet page', settingsResult.reason);
+        }
+
         setIsLoading(false);
       })
       .catch((err) => {
-        console.error('Failed to load sheet data', err);
+        console.error('Failed to resolve sheet page bootstrap', err);
+        setSheet(null);
+        setLoadErrorText(
+          err && (err.reason || err.message)
+            ? String(err.reason || err.message)
+            : 'Failed to load metacell',
+        );
         setIsLoading(false);
       });
   }, [sheetId]);
@@ -1326,7 +1351,7 @@ export function SheetPage({
   if (!sheet) {
     return (
       <main className="sheet-loading">
-        <p>Metacell not found.</p>
+        <p>{loadErrorText || 'Metacell not found.'}</p>
         <Link to="/">← Back</Link>
       </main>
     );
