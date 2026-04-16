@@ -302,6 +302,11 @@ Local role-specific commands:
   - starts both the web runtime and the worker runtime against the local broker
   - shuts the local compose stack down when the dev process exits
 
+Database implementation notes:
+
+- SQLite guidance for feature work, transaction scope, store placement, and lock-retry rules:
+  - [docs/sqlite-database-guidelines.md](docs/sqlite-database-guidelines.md)
+
 ## Jobs Backends
 
 The durable jobs layer is split into:
@@ -654,6 +659,10 @@ Important collections/models include:
 - `VirtualFormulaRuns`
 - `VirtualFormulaRunSteps`
 - `VirtualFormulaWatchers`
+
+When changing persistence or execution-state writes, read:
+
+- [docs/sqlite-database-guidelines.md](docs/sqlite-database-guidelines.md)
 
 ## Jobs, Background Work, And Async Continuations
 

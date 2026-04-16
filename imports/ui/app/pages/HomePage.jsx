@@ -322,6 +322,7 @@ export function HomePage({ mode = 'run' }) {
   const [automationRunResult, setAutomationRunResult] = useState(null);
   const removedSheetIdsRef = useRef(new Set());
   const automationPollTimerRef = useRef(null);
+  const automationComposerRef = useRef(null);
   const loadSheets = useCallback(() => {
     rpc('sheets.list')
       .then((data) => {
@@ -581,9 +582,22 @@ export function HomePage({ mode = 'run' }) {
     setAutomationRunResult(null);
   }, []);
 
-  const openAutomationComposer = useCallback((automation) => {
-    resetAutomationComposer(automation);
-  }, [resetAutomationComposer]);
+  const focusAutomationComposer = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      const composer = automationComposerRef.current;
+      if (!composer) return;
+      if (typeof composer.scrollIntoView === 'function') {
+        composer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      const focusTarget = composer.querySelector(
+        'textarea, input:not([type="file"]), button[type="submit"]',
+      );
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        focusTarget.focus();
+      }
+    });
+  }, []);
 
   const pollAutomationRun = useCallback((runId) => {
     if (!runId) return;
@@ -621,15 +635,18 @@ export function HomePage({ mode = 'run' }) {
     }, 1200);
   }, []);
 
-  const submitAutomationRun = useCallback(async (event) => {
-    event.preventDefault();
-    if (!selectedAutomation || isSubmittingAutomation) return;
+  const startAutomationRun = useCallback(async ({
+    automation,
+    formValues,
+    files,
+  }) => {
+    if (!automation || isSubmittingAutomation) return;
     setIsSubmittingAutomation(true);
     setAutomationSubmitPhase('');
     setAutomationRunError('');
     setAutomationRunResult(null);
     try {
-      const uploadedFiles = await encodeAutomationFilesForUpload(selectedAutomationFiles, {
+      const uploadedFiles = await encodeAutomationFilesForUpload(files, {
         onProgress: ({ current, total, name }) => {
           setAutomationSubmitPhase(
             `Preparing file ${current}/${total}: ${name}`,
@@ -643,9 +660,9 @@ export function HomePage({ mode = 'run' }) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          installationId: selectedAutomation.installationId,
-          automationTitle: selectedAutomation.title,
-          inputs: automationFormValues,
+          installationId: automation.installationId,
+          automationTitle: automation.title,
+          inputs: formValues,
           files: uploadedFiles,
           source: 'web-home-page',
         }),
@@ -674,17 +691,50 @@ export function HomePage({ mode = 'run' }) {
       setIsSubmittingAutomation(false);
     }
   }, [
-    automationFormValues,
     isSubmittingAutomation,
     pollAutomationRun,
+  ]);
+
+  const submitAutomationRun = useCallback(async (event) => {
+    event.preventDefault();
+    if (!selectedAutomation || isSubmittingAutomation) return;
+    await startAutomationRun({
+      automation: selectedAutomation,
+      formValues: automationFormValues,
+      files: selectedAutomationFiles,
+    });
+  }, [
+    automationFormValues,
+    isSubmittingAutomation,
     selectedAutomation,
     selectedAutomationFiles,
+    startAutomationRun,
+  ]);
+
+  const handleRunAutomationClick = useCallback((automation) => {
+    if (!automation || isSubmittingAutomation) return;
+    const fields = visibleAutomationInputSchema(automation);
+    resetAutomationComposer(automation);
+    if (!fields.length) {
+      startAutomationRun({
+        automation,
+        formValues: emptyAutomationValues(automation),
+        files: {},
+      });
+      return;
+    }
+    focusAutomationComposer();
+  }, [
+    focusAutomationComposer,
+    isSubmittingAutomation,
+    resetAutomationComposer,
+    startAutomationRun,
   ]);
 
   const pickAutomationFile = useCallback(async (automation) => {
     const fileField = firstAutomationFileField(automation);
     if (!fileField) {
-      openAutomationComposer(automation);
+      handleRunAutomationClick(automation);
       return;
     }
     const file = await pickLocalFile();
@@ -694,7 +744,8 @@ export function HomePage({ mode = 'run' }) {
     setSelectedAutomationFiles({ [fileField.key]: file });
     setAutomationRunError('');
     setAutomationRunResult(null);
-  }, [openAutomationComposer]);
+    focusAutomationComposer();
+  }, [focusAutomationComposer, handleRunAutomationClick]);
 
   const handleInstallHubAutomation = useCallback((item) => {
     const solutionId = String((item && item.id) || '').trim();
@@ -897,7 +948,7 @@ export function HomePage({ mode = 'run' }) {
                               onClick={() =>
                                 firstAutomationFileField(automation)
                                   ? pickAutomationFile(automation)
-                                  : openAutomationComposer(automation)
+                                  : handleRunAutomationClick(automation)
                               }
                             >
                               Run
@@ -960,7 +1011,11 @@ export function HomePage({ mode = 'run' }) {
               </div>
 
               {selectedAutomation ? (
-                <form className="automation-composer-card" onSubmit={submitAutomationRun}>
+                <form
+                  ref={automationComposerRef}
+                  className="automation-composer-card"
+                  onSubmit={submitAutomationRun}
+                >
                     <div className="automation-composer-head">
                       <div>
                         <h3>{selectedAutomation.title}</h3>

@@ -1,5 +1,6 @@
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
+import { getDb } from '../../../lib/db.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { debugLog } from '../../lib/debug-log.js';
 import {
@@ -55,6 +56,7 @@ const jobPayloadMatch = Match.Where(
 
 let jobsWorkerStarted = false;
 let isWorkerEnabledHook = null;
+const jobQueryCache = new Map();
 
 function log(event, payload) {
   debugLog('jobs', `[jobs] ${event}`, payload);
@@ -80,6 +82,171 @@ function buildAIJobTraceId(job) {
 
 function nowDate() {
   return new Date();
+}
+
+function withShortCache(key, ttlMs, load) {
+  const normalizedKey = String(key || '').trim();
+  const current = jobQueryCache.get(normalizedKey);
+  const now = Date.now();
+  if (current && current.expiresAt > now && current.data !== undefined) {
+    return Promise.resolve(current.data);
+  }
+  if (current && current.promise) {
+    return current.promise;
+  }
+  const promise = Promise.resolve()
+    .then(load)
+    .then((data) => {
+      jobQueryCache.set(normalizedKey, {
+        data,
+        promise: null,
+        expiresAt: Date.now() + Math.max(50, Number(ttlMs) || 250),
+      });
+      return data;
+    })
+    .catch((error) => {
+      jobQueryCache.delete(normalizedKey);
+      throw error;
+    });
+  jobQueryCache.set(normalizedKey, {
+    data: undefined,
+    promise,
+    expiresAt: now + Math.max(50, Number(ttlMs) || 250),
+  });
+  return promise;
+}
+
+function buildJsonDateSql(pathSpec) {
+  const normalizedPath = String(pathSpec || '').trim();
+  if (!normalizedPath) return 'NULL';
+  const escapedPath = normalizedPath.replace(/'/g, "''");
+  return `COALESCE(json_extract(doc, '$.${escapedPath}.__metacellsDate'), json_extract(doc, '$.${escapedPath}'))`;
+}
+
+function buildJobSummaryRecord(row) {
+  if (!row) return null;
+  const queueMeta = {
+    sheetDocumentId: String(row.sheetDocumentId || '').trim(),
+    activeSheetId: String(row.activeSheetId || '').trim(),
+    sourceCellId: String(row.sourceCellId || '').trim(),
+  };
+  const hasQueueMeta =
+    queueMeta.sheetDocumentId && queueMeta.activeSheetId && queueMeta.sourceCellId;
+  return {
+    _id: String(row.id || '').trim(),
+    type: String(row.type || '').trim(),
+    status: String(row.status || '').trim(),
+    attempts: Number(row.attempts) || 0,
+    maxAttempts: Number(row.maxAttempts) || 0,
+    dedupeKey: String(row.dedupeKey || '').trim(),
+    lastError: String(row.lastError || '').trim(),
+    payload: {
+      ...(hasQueueMeta ? { queueMeta } : {}),
+      ...(row.binaryArtifactId
+        ? { binaryArtifactId: String(row.binaryArtifactId || '').trim() }
+        : {}),
+    },
+    createdAt: row.createdAt || null,
+    updatedAt: row.updatedAt || null,
+    startedAt: row.startedAt || null,
+    completedAt: row.completedAt || null,
+    runAt: row.runAt || null,
+    notBeforeAt: row.notBeforeAt || null,
+    nextRetryAt: row.nextRetryAt || null,
+  };
+}
+
+function loadActiveJobViews(limit, now = new Date()) {
+  const createdAtSql = buildJsonDateSql('createdAt');
+  const updatedAtSql = buildJsonDateSql('updatedAt');
+  const startedAtSql = buildJsonDateSql('startedAt');
+  const completedAtSql = buildJsonDateSql('completedAt');
+  const runAtSql = buildJsonDateSql('runAt');
+  const notBeforeAtSql = buildJsonDateSql('notBeforeAt');
+  const nextRetryAtSql = buildJsonDateSql('nextRetryAt');
+  const lockUntilSql = buildJsonDateSql('lockUntil');
+  const rows = getDb('runtime')
+    .prepare(
+      `
+        SELECT
+          id,
+          json_extract(doc, '$.type') AS type,
+          json_extract(doc, '$.status') AS status,
+          json_extract(doc, '$.attempts') AS attempts,
+          json_extract(doc, '$.maxAttempts') AS maxAttempts,
+          json_extract(doc, '$.dedupeKey') AS dedupeKey,
+          json_extract(doc, '$.lastError') AS lastError,
+          json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
+          json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
+          json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
+          json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
+          ${createdAtSql} AS createdAt,
+          ${updatedAtSql} AS updatedAt,
+          ${startedAtSql} AS startedAt,
+          ${completedAtSql} AS completedAt,
+          ${runAtSql} AS runAt,
+          ${notBeforeAtSql} AS notBeforeAt,
+          ${nextRetryAtSql} AS nextRetryAt
+        FROM documents
+        WHERE collection_name = 'jobs'
+          AND (
+            json_extract(doc, '$.status') IN ('queued', 'retrying')
+            OR (
+              json_extract(doc, '$.status') IN ('leased', 'running')
+              AND ${lockUntilSql} > ?
+            )
+          )
+        ORDER BY ${updatedAtSql} DESC, ${createdAtSql} DESC
+        LIMIT ?
+      `,
+    )
+    .all(now.toISOString(), Math.max(1, Number(limit) || 200));
+  return rows
+    .map((row) => buildJobSummaryRecord(row))
+    .filter(Boolean)
+    .map((job) => toLiveJobView(job));
+}
+
+function loadJobViewById(jobId) {
+  const normalizedJobId = String(jobId || '').trim();
+  if (!normalizedJobId) return null;
+  const createdAtSql = buildJsonDateSql('createdAt');
+  const updatedAtSql = buildJsonDateSql('updatedAt');
+  const startedAtSql = buildJsonDateSql('startedAt');
+  const completedAtSql = buildJsonDateSql('completedAt');
+  const runAtSql = buildJsonDateSql('runAt');
+  const notBeforeAtSql = buildJsonDateSql('notBeforeAt');
+  const nextRetryAtSql = buildJsonDateSql('nextRetryAt');
+  const row = getDb('runtime')
+    .prepare(
+      `
+        SELECT
+          id,
+          json_extract(doc, '$.type') AS type,
+          json_extract(doc, '$.status') AS status,
+          json_extract(doc, '$.attempts') AS attempts,
+          json_extract(doc, '$.maxAttempts') AS maxAttempts,
+          json_extract(doc, '$.dedupeKey') AS dedupeKey,
+          json_extract(doc, '$.lastError') AS lastError,
+          json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
+          json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
+          json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
+          json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
+          ${createdAtSql} AS createdAt,
+          ${updatedAtSql} AS updatedAt,
+          ${startedAtSql} AS startedAt,
+          ${completedAtSql} AS completedAt,
+          ${runAtSql} AS runAt,
+          ${notBeforeAtSql} AS notBeforeAt,
+          ${nextRetryAtSql} AS nextRetryAt
+        FROM documents
+        WHERE collection_name = 'jobs' AND id = ?
+        LIMIT 1
+      `,
+    )
+    .get(normalizedJobId);
+  const summary = buildJobSummaryRecord(row);
+  return summary ? toLiveJobView(summary) : null;
 }
 
 function toErrorMessage(error) {
@@ -508,19 +675,17 @@ export function registerJobsRuntimeHooks(hooks) {
 registerMethods({
   async 'jobs.listActive'(limit = 200) {
     check(limit, Match.Optional(Number));
-    const records = await Jobs.find(
-      getActiveJobsSelector(new Date()),
-      {
-        sort: { updatedAt: -1, createdAt: -1 },
-        limit: Math.max(1, Math.min(1000, parseInt(limit, 10) || 200)),
-      },
-    ).fetchAsync();
-    return (Array.isArray(records) ? records : []).map((item) => toLiveJobView(item));
+    const normalizedLimit = Math.max(1, Math.min(1000, parseInt(limit, 10) || 200));
+    return withShortCache(`jobs.listActive:${normalizedLimit}`, 500, () =>
+      loadActiveJobViews(normalizedLimit, new Date()),
+    );
   },
   async 'jobs.view'(jobId) {
     check(jobId, String);
-    const job = await Jobs.findOneAsync(jobId);
-    return job ? toLiveJobView(job) : null;
+    const normalizedJobId = String(jobId || '').trim();
+    return withShortCache(`jobs.view:${normalizedJobId}`, 250, () =>
+      loadJobViewById(normalizedJobId),
+    );
   },
   async 'jobs.get'(jobId) {
     check(jobId, String);

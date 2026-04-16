@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import {
+  canPublishToHub,
+  getHubPublishBlockedReason,
+  useAuth,
+} from '../auth.jsx';
+import {
   DEFAULT_AI_PROVIDERS,
   DEFAULT_CHANNEL_CONNECTORS,
   DEFAULT_JOB_SETTINGS,
@@ -20,7 +25,7 @@ import {
   buildJobSettingsDraft,
   buildProviderDrafts,
 } from './settings-page-utils.js';
-import { Link, useSearchParam } from '../router.jsx';
+import { Link, useNavigate, useSearchParam } from '../router.jsx';
 import {
   DEFAULT_WORKBOOK_THEME,
   WORKBOOK_THEME_OPTIONS,
@@ -127,6 +132,8 @@ function buildInstagramOauthClientContext() {
 }
 
 export function SettingsPage() {
+  const auth = useAuth();
+  const navigate = useNavigate();
   const handledInstagramOauthResultRef = useRef('');
   const [tabParam, setTabParam] = useSearchParam('tab');
   const [instagramOauthParam, setInstagramOauthParam] = useSearchParam('instagram_oauth');
@@ -196,6 +203,8 @@ export function SettingsPage() {
   const [removingChannelPackageId, setRemovingChannelPackageId] = useState('');
   const [installingBlueprintId, setInstallingBlueprintId] = useState('');
   const [publishingBlueprintId, setPublishingBlueprintId] = useState('');
+  const canPublishCurrentSessionToHub = canPublishToHub(auth);
+  const hubPublishBlockedReason = getHubPublishBlockedReason(auth);
   const [jobStats, setJobStats] = useState({
     queued: 0,
     running: 0,
@@ -1240,6 +1249,11 @@ export function SettingsPage() {
   const handlePublishChannelBlueprint = (blueprintId, blueprint) => {
     const normalizedBlueprintId = String(blueprintId || '').trim();
     if (!normalizedBlueprintId || publishingBlueprintId) return;
+    if (!canPublishCurrentSessionToHub) {
+      window.alert(hubPublishBlockedReason);
+      navigate('/hub');
+      return;
+    }
     const defaultTitle =
       String((blueprint && blueprint.name) || normalizedBlueprintId).trim() ||
       normalizedBlueprintId;

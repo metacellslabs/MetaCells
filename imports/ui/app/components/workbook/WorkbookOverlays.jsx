@@ -48,14 +48,6 @@ function OverlayDropdown({
       className={`overlay-dropdown${className ? ` ${className}` : ''}${open ? ' is-open' : ''}${
         disabled ? ' is-disabled' : ''
       }`}
-      onMouseLeave={(event) => {
-        if (!open) return;
-        const nextTarget = event.relatedTarget;
-        if (nextTarget && rootRef.current && rootRef.current.contains(nextTarget)) {
-          return;
-        }
-        closeDropdown();
-      }}
     >
       <button
         type="button"

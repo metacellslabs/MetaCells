@@ -34,6 +34,7 @@ import {
   buildInteractPreviewFromValue,
   buildInteractSpec,
 } from '../../engine/formulas/INTERACT.js';
+import { buildAttachmentSourceValue } from '../artifacts/index.js';
 
 export const ActionRequests = defineModel('action_requests');
 export const ActionResponses = defineModel('action_responses');
@@ -43,6 +44,8 @@ const Sheets = defineModel('sheets');
 
 var resolutionHandlers = new Set();
 const pendingDeferredActionExecutions = new Map();
+const actionRequestQueryCache = new Map();
+const actionRequestMaterializeCache = new Map();
 const CHANNEL_DEFERRED_FORMULA_NAMES = new Set(
   getRegisteredChannelFormulaDefinitions().map((definition) =>
     normalizeText(definition && definition.name).toUpperCase(),
@@ -88,6 +91,75 @@ function normalizeStringArray(value) {
     result.push(text);
   }
   return result;
+}
+
+function withActionQueryCache(key, ttlMs, load) {
+  const normalizedKey = normalizeText(key);
+  const current = actionRequestQueryCache.get(normalizedKey);
+  const now = Date.now();
+  if (current && current.expiresAt > now && current.data !== undefined) {
+    return Promise.resolve(current.data);
+  }
+  if (current && current.promise) {
+    return current.promise;
+  }
+  const promise = Promise.resolve()
+    .then(load)
+    .then((data) => {
+      actionRequestQueryCache.set(normalizedKey, {
+        data,
+        promise: null,
+        expiresAt: Date.now() + Math.max(50, Number(ttlMs) || 250),
+      });
+      return data;
+    })
+    .catch((error) => {
+      actionRequestQueryCache.delete(normalizedKey);
+      throw error;
+    });
+  actionRequestQueryCache.set(normalizedKey, {
+    data: undefined,
+    promise,
+    expiresAt: now + Math.max(50, Number(ttlMs) || 250),
+  });
+  return promise;
+}
+
+function buildPendingActionScopeKey(actorId, options = {}) {
+  const opts = asPlainObject(options);
+  return [
+    normalizeId(actorId) || 'local-user',
+    normalizeId(opts.sheetDocumentId),
+    normalizeId(opts.sheetId),
+    normalizeText(opts.cellId).toUpperCase(),
+    Math.max(1, Math.min(200, Number(opts.limit) || 50)),
+  ].join(':');
+}
+
+async function maybeMaterializePendingActionRequestsForActor(actorId, options = {}) {
+  const key = buildPendingActionScopeKey(actorId, options);
+  const current = actionRequestMaterializeCache.get(key);
+  const now = Date.now();
+  if (current && current.expiresAt > now) {
+    if (current.promise) return current.promise;
+    return;
+  }
+  const promise = materializePendingActionRequestsForActor(actorId, options)
+    .catch((error) => {
+      actionRequestMaterializeCache.delete(key);
+      throw error;
+    })
+    .finally(() => {
+      actionRequestMaterializeCache.set(key, {
+        promise: null,
+        expiresAt: Date.now() + 1_000,
+      });
+    });
+  actionRequestMaterializeCache.set(key, {
+    promise,
+    expiresAt: now + 1_000,
+  });
+  await promise;
 }
 
 function sha1(value) {
@@ -970,6 +1042,50 @@ function parseDeferredFormulaCall(source) {
   };
 }
 
+function extractDeferredActionLocalMentionCellIds(deferredAction) {
+  const action = normalizeDeferredActionPayload(deferredAction);
+  if (!action || !action.source) return [];
+  return Array.from(
+    new Set(
+      Array.from(
+        String(action.source || '').matchAll(/(^|[^A-Za-z0-9_])@([A-Za-z]+[0-9]+)/g),
+      )
+        .map((match) => normalizeText(match[2]).toUpperCase())
+        .filter(Boolean),
+    ),
+  );
+}
+
+function buildDeferredActionMediaOverrideMap(request, deferredAction, mediaAttachment) {
+  const current = normalizeRequestForClient(request);
+  const action = normalizeDeferredActionPayload(deferredAction);
+  const media =
+    mediaAttachment && typeof mediaAttachment === 'object'
+      ? mediaAttachment
+      : null;
+  if (!action || !action.source || !media) return {};
+  const localMentionCellIds = extractDeferredActionLocalMentionCellIds(action);
+  if (localMentionCellIds.length !== 1) return {};
+  const sheetId = normalizeId(current.sheetId);
+  const cellId = localMentionCellIds[0];
+  if (!sheetId || !cellId) return {};
+  return {
+    [sheetId]: {
+      [cellId]: buildAttachmentSourceValue({
+        name: normalizeText(media.name),
+        type: normalizeText(media.type),
+        content: String(media.content == null ? '' : media.content),
+        contentArtifactId: normalizeId(media.contentArtifactId),
+        binaryArtifactId: normalizeId(media.binaryArtifactId),
+        downloadUrl: normalizeText(media.downloadUrl || media.url),
+        previewUrl: normalizeText(media.previewUrl || media.url),
+        generated: media.generated === true,
+        generatedAs: normalizeText(media.generatedAs),
+      }),
+    },
+  };
+}
+
 async function resolveDeferredActionFromWorkbookFormula(input) {
   const source = asPlainObject(input);
   const sheetDocumentId = normalizeId(source.sheetDocumentId);
@@ -1060,6 +1176,11 @@ async function executeDeferredAction(request) {
   const cellIds = listWorkbookCellEntries(workbook).map(({ cellId }) =>
     String(cellId || '').toUpperCase(),
   );
+  extractDeferredActionLocalMentionCellIds(deferredAction).forEach((cellId) => {
+    const normalizedCellId = normalizeText(cellId).toUpperCase();
+    if (!normalizedCellId || cellIds.includes(normalizedCellId)) return;
+    cellIds.push(normalizedCellId);
+  });
   const formulaEngine = new FormulaEngine(
     storageService,
     aiService,
@@ -1068,6 +1189,22 @@ async function executeDeferredAction(request) {
   );
   formulaEngine.installedVirtualFormulaDefinitions =
     await loadInstalledVirtualFormulaDefinitions('local-runtime');
+  const virtualFormulaOverrides = await loadConfirmedActionOverridesForRun(current.runId);
+  const payload = normalizeStoredPayload(current.payload);
+  const mediaAttachment =
+    payload.media &&
+    payload.media.kind === 'attachment' &&
+    (payload.media.downloadUrl ||
+      payload.media.previewUrl ||
+      payload.media.url ||
+      payload.media.binaryArtifactId)
+      ? cloneJsonValue(payload.media)
+      : null;
+  const deferredActionMediaOverrides = buildDeferredActionMediaOverrideMap(
+    current,
+    deferredAction,
+    mediaAttachment,
+  );
 
   const runtimeMeta = {};
   evaluateExpression(
@@ -1078,6 +1215,14 @@ async function executeDeferredAction(request) {
     {
       runtimeMeta,
       actionActorId: normalizeId(current.actorId) || 'local-user',
+      virtualFormulaOverrides: {
+        ...virtualFormulaOverrides,
+        ...deferredActionMediaOverrides,
+        [normalizeId(current.sheetId)]: {
+          ...(virtualFormulaOverrides[normalizeId(current.sheetId)] || {}),
+          ...(deferredActionMediaOverrides[normalizeId(current.sheetId)] || {}),
+        },
+      },
     },
   );
   const invocation = asPlainObject(runtimeMeta.channelFormulaInvocation);
@@ -1087,6 +1232,7 @@ async function executeDeferredAction(request) {
 
   const channelResult = await resolveChannelFormulaInvocation({
     ...invocation,
+    mediaAttachment,
     sheetDocumentId: normalizeId(current.sheetDocumentId),
     activeSheetId: normalizeId(current.sheetId),
     rootCellId: normalizeText(current.cellId).toUpperCase(),
@@ -1610,6 +1756,79 @@ async function finalizeRuntimeInteractionControl(request, decision) {
   return null;
 }
 
+async function finalizeLinkedVirtualFormulaRunRequest(request, decision) {
+  const normalizedRequest = normalizeRequestForClient(request);
+  const payload = normalizeStoredPayload(normalizedRequest.payload);
+  const interaction = normalizeInteractPayload(payload.interaction);
+  if (isRuntimeControlledInteraction(interaction)) return null;
+
+  const runId = normalizeId(normalizedRequest.runId);
+  if (!runId) return null;
+
+  const normalizedDecision = normalizeText(decision).toLowerCase();
+  if (normalizedDecision === 'confirm') {
+    return resumeVirtualFormulaRunById(runId, {
+      statusText: 'Confirmation received',
+      reopenWaitStep: true,
+      output: {
+        waiting: false,
+        ready: true,
+        interactionResolution: {
+          decision: 'confirm',
+          requestId: normalizeId(normalizedRequest._id),
+        },
+      },
+    });
+  }
+  if (normalizedDecision === 'cancel') {
+    return failVirtualFormulaRunById(runId, {
+      statusText: 'Confirmation cancelled',
+      error: 'Cancelled by user',
+      output: {
+        cancelled: true,
+        interactionResolution: {
+          decision: 'cancel',
+          requestId: normalizeId(normalizedRequest._id),
+        },
+      },
+    });
+  }
+  return null;
+}
+
+export async function loadConfirmedActionOverridesForRun(runId) {
+  const normalizedRunId = normalizeId(runId);
+  if (!normalizedRunId) return {};
+  const requests = await ActionRequests.find(
+    {
+      runId: normalizedRunId,
+      status: 'confirmed',
+    },
+    { sort: { updatedAt: -1, createdAt: -1 } },
+  ).fetchAsync();
+  const overrides = {};
+  requests.forEach((request) => {
+    const source = asPlainObject(request);
+    const sheetId = normalizeId(source.sheetId);
+    const cellId = normalizeText(source.cellId).toUpperCase();
+    if (!sheetId || !cellId) return;
+    const result = asPlainObject(source.result);
+    const value = String(
+      Object.prototype.hasOwnProperty.call(result, 'finalRawValue')
+        ? result.finalRawValue
+        : Object.prototype.hasOwnProperty.call(result, 'finalValue')
+          ? result.finalValue
+          : '',
+    );
+    if (!value || value === '#ERROR') return;
+    if (!overrides[sheetId]) overrides[sheetId] = {};
+    if (!Object.prototype.hasOwnProperty.call(overrides[sheetId], cellId)) {
+      overrides[sheetId][cellId] = value;
+    }
+  });
+  return overrides;
+}
+
 function deriveInvocationArgsFromInteraction(existingArgs, interaction) {
   const nextArgs = Array.isArray(existingArgs) ? existingArgs.slice() : [];
   const current = normalizeInteractPayload(interaction);
@@ -2049,31 +2268,55 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
     options.onInvalidate,
   );
   const runtimeMeta = {};
-  live.formulaEngine.evaluateCell(
-    normalizeId(source.sheetId),
-    normalizeText(source.cellId).toUpperCase(),
-    {},
-    {
-      runtimeMeta,
-      actionActorId: normalizeId(source.actorId) || 'local-user',
-      forceRefreshAI: options.forceRefreshAI === true,
-      manualTriggerAI: true,
-      interactionStateByCell: buildInteractionStateByCell({
-        ...source,
-        payload: {
-          ...payload,
-          interaction,
+  try {
+    live.formulaEngine.evaluateCell(
+      normalizeId(source.sheetId),
+      normalizeText(source.cellId).toUpperCase(),
+      {},
+      {
+        runtimeMeta,
+        actionActorId: normalizeId(source.actorId) || 'local-user',
+        forceRefreshAI: options.forceRefreshAI === true,
+        manualTriggerAI: true,
+        interactionStateByCell: buildInteractionStateByCell({
+          ...source,
+          payload: {
+            ...payload,
+            interaction,
+          },
+        }),
+        interactionQueueMeta: {
+          requestId,
+          sheetDocumentId: normalizeId(source.sheetDocumentId),
+          activeSheetId: normalizeId(source.sheetId),
+          sourceCellId: normalizeText(source.cellId).toUpperCase(),
+          progressText: 'Preview updated',
         },
-      }),
-      interactionQueueMeta: {
-        requestId,
-        sheetDocumentId: normalizeId(source.sheetDocumentId),
-        activeSheetId: normalizeId(source.sheetId),
-        sourceCellId: normalizeText(source.cellId).toUpperCase(),
-        progressText: 'Preview updated',
       },
-    },
-  );
+    );
+  } catch (error) {
+    const message =
+      normalizeText(error && error.message ? error.message : error) ||
+      'Preview failed';
+    return {
+      aiService: live.aiService,
+      interaction: {
+        ...interaction,
+        preview: normalizeInteractionPreview({
+          ...(interaction.preview && typeof interaction.preview === 'object'
+            ? interaction.preview
+            : {}),
+          status: 'error',
+          kind: 'text',
+          displayValue: message,
+          value: '',
+          rawValue: '',
+          pending: false,
+        }),
+      },
+      statusText: message,
+    };
+  }
   const invocation = asPlainObject(runtimeMeta.actionFormulaInvocation);
   const nextInteraction = normalizeInteractPayload(
     invocation.interactionSpec || interaction,
@@ -2664,8 +2907,8 @@ export async function listPendingActionRequestsForActor(actorId, options = {}) {
     sort,
     limit: Math.max(limit * 4, 50),
   }).fetchAsync()).filter(matchesActor);
-  if (!rows.length || normalizeId(opts.sheetDocumentId)) {
-    await materializePendingActionRequestsForActor(normalizedActorId, opts);
+  if (!rows.length && opts.materialize === true) {
+    await maybeMaterializePendingActionRequestsForActor(normalizedActorId, opts);
     rows = (await ActionRequests.find(query, {
       sort,
       limit: Math.max(limit * 4, 50),
@@ -3003,6 +3246,17 @@ export async function resolveActionRequest(
         message: error && error.message ? error.message : String(error),
       });
     }
+    try {
+      await finalizeLinkedVirtualFormulaRunRequest(
+        updated,
+        aggregate.status === 'confirmed' ? 'confirm' : 'cancel',
+      );
+    } catch (error) {
+      console.error('[actions] failed to finalize linked virtual-formula run', {
+        requestId: normalizedRequestId,
+        message: error && error.message ? error.message : String(error),
+      });
+    }
   }
   publishActionsEvent(
     aggregate.status === 'confirmed' || aggregate.status === 'cancelled'
@@ -3025,7 +3279,11 @@ registerMethods({
   async 'actions.listPending'(input) {
     check(input, Match.Maybe(Object));
     const source = asPlainObject(input);
-    return listPendingActionRequestsForActor(source.actorId, source);
+    return withActionQueryCache(
+      `actions.listPending:${buildPendingActionScopeKey(source.actorId, source)}`,
+      250,
+      () => listPendingActionRequestsForActor(source.actorId, source),
+    );
   },
 
   async 'actions.listHistory'(input) {

@@ -150,11 +150,8 @@ export const mentionMethods = {
   resolveExplicitMentionTokenValue(sheetId, mention, stack, options) {
     var token = mention && typeof mention === 'object' ? mention : null;
     if (!token) return null;
-    var resolutionOptions = null;
-    if (options && typeof options === 'object') {
-      resolutionOptions = { ...options };
-      delete resolutionOptions.dependencyCollector;
-    }
+    var resolutionOptions =
+      options && typeof options === 'object' ? { ...options } : null;
 
     if (token.kind === 'sheet-region') {
       var rangeSheetId = this.findSheetIdByName(token.sheetName);
@@ -334,11 +331,8 @@ export const mentionMethods = {
     }
     var raw = this.getCellSourceValue(sheetId, targetCellId, options);
     if (!raw) return '';
-    var resolutionOptions = null;
-    if (options && typeof options === 'object') {
-      resolutionOptions = { ...options };
-      delete resolutionOptions.dependencyCollector;
-    }
+    var resolutionOptions =
+      options && typeof options === 'object' ? { ...options } : null;
     if (typeof this.recordDependencyCell === 'function') {
       this.recordDependencyCell(options, sheetId, targetCellId);
     }

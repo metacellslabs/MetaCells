@@ -5,6 +5,11 @@ import { createCellContentStore } from '../../metacell/runtime/cell-content-stor
 import { requestRecompute } from '../../metacell/runtime/command-recompute-facade.js';
 import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDialog.jsx';
 import { VirtualFormulaPublishDialog } from '../components/workbook/VirtualFormulaPublishDialog.jsx';
+import {
+  canPublishToHub,
+  getHubPublishBlockedReason,
+  useAuth,
+} from '../auth.jsx';
 import { applyWorkbookThemeFromSettings } from './ui-data-cache.js';
 import { Link, useNavigate, useParams } from '../router.jsx';
 import { LucideIcon } from '../components/icons/LucideIcon.jsx';
@@ -262,6 +267,7 @@ export function SheetPage({
   onWorkbookUiStateChange,
   syncRouteWithActiveSheet = true,
 }) {
+  const auth = useAuth();
   const navigate = useNavigate();
   const params = useParams();
   const sheetId = String(sheetIdProp || params.sheetId || '');
@@ -308,10 +314,17 @@ export function SheetPage({
   const [activeInteractionRequestId, setActiveInteractionRequestId] = useState('');
   const [interactionDraft, setInteractionDraft] = useState('');
   const [interactionErrorText, setInteractionErrorText] = useState('');
+  const canPublishCurrentSessionToHub = canPublishToHub(auth);
+  const hubPublishBlockedReason = getHubPublishBlockedReason(auth);
 
   if (!cellContentStoreRef.current) {
     cellContentStoreRef.current = createCellContentStore();
   }
+
+  const redirectToHubSignIn = () => {
+    window.alert(hubPublishBlockedReason);
+    navigate('/hub');
+  };
 
   const canApplyRemoteWorkbook = () => {
     if (!appRef.current || !storageRef.current) return false;
@@ -1697,6 +1710,10 @@ export function SheetPage({
 
   const handlePublishActiveVirtualFormula = async () => {
     if (!activeVirtualFormulaUi.available || isPreparingVirtualFormulaPublishDialog) return;
+    if (!canPublishCurrentSessionToHub) {
+      redirectToHubSignIn();
+      return;
+    }
     setIsPreparingVirtualFormulaPublishDialog(true);
     try {
       const preview = await rpc(
@@ -1738,6 +1755,10 @@ export function SheetPage({
 
   const handleSubmitVirtualFormulaPublishDialog = async (values) => {
     if (!virtualFormulaPublishDialogState) return;
+    if (!canPublishCurrentSessionToHub) {
+      redirectToHubSignIn();
+      return;
+    }
     setIsPublishingVirtualFormula(true);
     try {
       const title = String((values && values.title) || '').trim();
@@ -1849,6 +1870,10 @@ export function SheetPage({
 
   const handleSubmitPublishDialog = async (payload) => {
     if (isPublishingWorkbook) return;
+    if (!canPublishCurrentSessionToHub) {
+      redirectToHubSignIn();
+      return;
+    }
     setIsPublishingWorkbook(true);
     try {
       const result = await rpc('hub.publishWorkbook', {
@@ -1877,6 +1902,10 @@ export function SheetPage({
 
   const handleOpenPublishDialog = async () => {
     if (isPreparingPublishDialog || isPublishingWorkbook) return;
+    if (!canPublishCurrentSessionToHub) {
+      redirectToHubSignIn();
+      return;
+    }
     setIsPreparingPublishDialog(true);
     try {
       const previewImage = await createWorkbookPublishPreviewImage(appRef.current);

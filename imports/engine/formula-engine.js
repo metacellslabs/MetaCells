@@ -87,6 +87,42 @@ function describeBareCallableExpression(expression) {
   return source;
 }
 
+function describeCalledExpressionTarget(expression) {
+  var source = String(expression == null ? '' : expression).trim();
+  var match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(source);
+  return match ? String(match[1] || '').trim() : '';
+}
+
+function extractUndefinedIdentifier(error) {
+  if (!error) return '';
+  var message = String(error.message || '').trim();
+  var match = /^([A-Za-z_][A-Za-z0-9_]*) is not defined$/.exec(message);
+  return match ? String(match[1] || '').trim() : '';
+}
+
+function namesMatch(left, right) {
+  return String(left || '').trim().toUpperCase() === String(right || '').trim().toUpperCase();
+}
+
+function normalizeFormulaEvaluationError(error, formulaSource, expression) {
+  if (!error) return null;
+  var missingIdentifier = extractUndefinedIdentifier(error);
+  if (!missingIdentifier) return null;
+  var callableName =
+    describeCalledExpressionTarget(formulaSource) ||
+    describeCalledExpressionTarget(expression) ||
+    describeBareCallableExpression(formulaSource) ||
+    describeBareCallableExpression(expression);
+  if (callableName && namesMatch(callableName, missingIdentifier)) {
+    return new Error(
+      'Formula syntax error: Unknown function "' + missingIdentifier + '"',
+    );
+  }
+  return new Error(
+    'Formula syntax error: Unknown name "' + missingIdentifier + '"',
+  );
+}
+
 function resolveContextLookupKey(target, prop) {
   if (
     !target ||
@@ -371,10 +407,12 @@ export class FormulaEngine {
         emptyMentionAsZero: this.shouldTreatEmptyMentionsAsZero(formulaSource),
       });
       var expression = this.preprocessFormula(formulaSource, cellId);
-
-      var fn = buildCompiledFormula(expression);
       try {
-        var result = fn(context);
+        var result = this.executeCompiledFormula(
+          formulaSource,
+          expression,
+          context,
+        );
         if (typeof result === 'function') {
           var callableName =
             describeBareCallableExpression(formulaSource) ||
@@ -410,6 +448,19 @@ export class FormulaEngine {
       }
     } finally {
       delete stack[token];
+    }
+  }
+
+  executeCompiledFormula(formulaSource, expression, context) {
+    var fn = buildCompiledFormula(expression);
+    try {
+      return fn(context);
+    } catch (error) {
+      throw normalizeFormulaEvaluationError(
+        error,
+        formulaSource,
+        expression,
+      ) || error;
     }
   }
 

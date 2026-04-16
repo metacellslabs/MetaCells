@@ -8,6 +8,8 @@
 
 .actions-page__header .app-page-header__aside {
   justify-content: flex-start;
+  align-items: flex-start;
+  align-self: flex-start;
 }
 
 .actions-page__body {
@@ -30,6 +32,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-sm-md);
+  align-self: flex-start;
 }
 
 .actions-page__count {

@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { Link, useNavigate } from '../router.jsx';
+import {
+  canPublishToHub,
+  getHubPublishBlockedReason,
+  useAuth,
+} from '../auth.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
@@ -267,6 +272,7 @@ function sortMarketplaceItems(items, sortMode) {
 }
 
 export function MarketplacePage() {
+  const auth = useAuth();
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [installedFormulaNames, setInstalledFormulaNames] = useState([]);
@@ -454,6 +460,17 @@ export function MarketplacePage() {
       ),
   ).length;
 
+  const hubPublishReady = canPublishToHub(auth);
+  const hubPublishBlockedReason = getHubPublishBlockedReason(auth);
+
+  const handleHubSignIn = () => {
+    if (auth.enabled === true && auth.configured === true) {
+      auth.login('/hub');
+      return;
+    }
+    window.alert(hubPublishBlockedReason);
+  };
+
   const handleImport = (item) => {
     const slug = String((item && item.slug) || '');
     if (!slug || importingSlug) return;
@@ -590,15 +607,45 @@ export function MarketplacePage() {
             title="Marketplace"
             subtitle="Browse and install."
             aside={
-              <Link className="home-secondary-link app-page-back-link" to="/run">
-                ← Back
-              </Link>
+              <div className="marketplace-header-actions">
+                <Link className="home-secondary-link app-page-back-link" to="/run">
+                  ← Back
+                </Link>
+                {!hubPublishReady && auth.ready === true ? (
+                  <button
+                    type="button"
+                    className="settings-primary-button marketplace-signin-button"
+                    onClick={handleHubSignIn}
+                  >
+                    Continue with Google
+                  </button>
+                ) : null}
+              </div>
             }
           />
         }
         sidebar={null}
         content={
           <>
+            {!hubPublishReady && auth.ready === true ? (
+              <div className="home-empty-card marketplace-auth-callout">
+                <p className="home-empty marketplace-empty-title">
+                  Hub publishing requires Google sign-in.
+                </p>
+                <p className="home-empty-note marketplace-empty-note">
+                  {hubPublishBlockedReason}
+                </p>
+                {auth.enabled === true && auth.configured === true ? (
+                  <button
+                    type="button"
+                    className="settings-primary-button marketplace-auth-callout-button"
+                    onClick={handleHubSignIn}
+                  >
+                    Continue with Google
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <div className="marketplace-search-row">
               <UniversalSearchBox
                 className="marketplace-search-box"

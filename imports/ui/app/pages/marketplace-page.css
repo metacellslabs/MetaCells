@@ -13,6 +13,30 @@
   min-height: 100%;
 }
 
+.marketplace-shell-header .app-page-header__aside {
+  justify-content: flex-start;
+  align-items: flex-start;
+  align-self: flex-start;
+}
+
+.marketplace-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-self: flex-start;
+}
+
+.marketplace-signin-button,
+.marketplace-auth-callout-button {
+  min-height: var(--control-height-sm);
+}
+
+.marketplace-auth-callout {
+  display: grid;
+  gap: 12px;
+}
+
 .marketplace-search-row {
   display: flex;
   align-items: center;

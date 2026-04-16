@@ -144,6 +144,9 @@ function evaluateExpression(engine, sheetId, cellId, expression, options) {
         : false,
   });
   const processed = engine.preprocessFormula(source, cellId);
+  if (typeof engine.executeCompiledFormula === 'function') {
+    return engine.executeCompiledFormula(source, processed, context);
+  }
   const fn = Function('context', 'with (context) { return (' + processed + '); }');
   return fn(context);
 }

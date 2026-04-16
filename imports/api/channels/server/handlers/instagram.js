@@ -41,7 +41,10 @@ import {
 } from '../../events.js';
 import { StorageService } from '../../../../engine/storage-service.js';
 import { WorkbookStorageAdapter } from '../../../../engine/workbook-storage-adapter.js';
-import { resolveAttachmentFromWorkbookStorage } from '../../attachment-cell.js';
+import {
+  normalizeChannelAttachment,
+  resolveAttachmentFromWorkbookStorage,
+} from '../../attachment-cell.js';
 import {
   getWorkbookCellRecord,
   listWorkbookCellEntries,
@@ -1936,22 +1939,28 @@ async function resolveInstagramFormulaInvocation(source) {
     const validated = validateInstagramSettings(settings);
 
     if (kind === 'post') {
-      const { storageService } = await loadWorkbookStorage(sheetDocumentId);
       const instagramPublicBaseUrl = await resolveInstagramPublicBaseUrl(settings);
-      const mediaTarget = resolveInstagramFormulaReferenceTarget(
-        storageService,
-        activeSheetId,
-        input.mediaRef,
-      );
-      if (!mediaTarget) {
+      const directAttachment = normalizeChannelAttachment(input.mediaAttachment, {
+        publicBaseUrl: instagramPublicBaseUrl,
+      });
+      const { storageService } = directAttachment ? { storageService: null } : await loadWorkbookStorage(sheetDocumentId);
+      const mediaTarget = directAttachment
+        ? null
+        : resolveInstagramFormulaReferenceTarget(
+            storageService,
+            activeSheetId,
+            input.mediaRef,
+          );
+      if (!directAttachment && !mediaTarget) {
         throw new Error('INSTAGRAM_POST requires a valid @MEDIA attachment reference');
       }
-      const attachment = resolveAttachmentFromWorkbookStorage(
-        storageService,
-        mediaTarget.sheetId,
-        mediaTarget.cellId,
-        { publicBaseUrl: instagramPublicBaseUrl },
-      );
+      const attachment = directAttachment ||
+        resolveAttachmentFromWorkbookStorage(
+          storageService,
+          mediaTarget.sheetId,
+          mediaTarget.cellId,
+          { publicBaseUrl: instagramPublicBaseUrl },
+        );
       if (!attachment || !attachment.downloadUrl) {
         throw new Error('INSTAGRAM_POST attachment must expose a download URL');
       }
@@ -1968,7 +1977,9 @@ async function resolveInstagramFormulaInvocation(source) {
       const publishableMediaUrl = validateInstagramPublishableMediaUrl(
         publishableAttachment.downloadUrl,
       );
-      const mediaCellKey = `${mediaTarget.sheetId}:${mediaTarget.cellId}`;
+      const mediaCellKey = mediaTarget
+        ? `${mediaTarget.sheetId}:${mediaTarget.cellId}`
+        : 'inline-attachment';
       const requestSignature = buildInstagramPostRequestSignature({
         channelId: normalizeText(channel && channel.id),
         mediaRef: normalizeText(input.mediaRef),

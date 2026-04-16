@@ -1852,6 +1852,124 @@ describe('metacells', function () {
       }
     });
 
+    it('retries transient fetch failures when importing marketplace virtual formulas from hub', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaInstallations,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const JSZip = (await import('jszip')).default;
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaInstallations.removeAsync({});
+      await invokeRpc('settings.updateHubPublishSettings', {
+        apiBaseUrl: 'https://hub.example.test',
+        username: '',
+        email: '',
+        password: '',
+        token: HUB_TEST_AUTH_TOKEN,
+      });
+
+      const pkg = {
+        manifest: {
+          format: 'metacells-virtual-formula-package',
+          version: 1,
+          id: 'hub-import-formula-retry',
+          packageVersion: 1,
+          title: 'Hub Import Formula Retry',
+          exportedAt: new Date().toISOString(),
+          description: 'Import package with transient fetch failure',
+          tags: ['hub', 'formula'],
+        },
+        definition: {
+          id: 'hub-import-formula-retry',
+          name: 'Hub Import Formula Retry',
+          version: 1,
+          description: 'Import package with transient fetch failure',
+          inputs: [{ id: 'text', name: 'text', type: 'string', required: true }],
+          outputs: [{ id: 'result', name: 'result', type: 'string', required: true }],
+          sourceRoles: [],
+          resourceRoles: [],
+          bundledResources: [],
+          configurableCells: [],
+          capabilities: [],
+          defaults: {},
+          executionGraph: {
+            version: 1,
+            nodes: [{ id: 'finalize', kind: 'finalize', dependsOn: [] }],
+          },
+        },
+        metadata: {},
+      };
+
+      const zip = new JSZip();
+      zip.file(
+        'manifest.json',
+        JSON.stringify(
+          {
+            format: 'metacells-hub-package',
+            kind: 'virtual-formula',
+            version: 1,
+            title: 'Hub Import Formula Retry',
+          },
+          null,
+          2,
+        ),
+      );
+      zip.file('virtual-formula.package.json', JSON.stringify(pkg, null, 2));
+      const zipBuffer = await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+      });
+
+      let downloadAttemptCount = 0;
+      const originalFetch = global.fetch;
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        if (
+          target === 'https://hub.example.test/api/solutions/solution-import-retry/download' &&
+          String(options.method || 'GET').toUpperCase() === 'POST'
+        ) {
+          downloadAttemptCount += 1;
+          if (downloadAttemptCount === 1) {
+            throw new TypeError('fetch failed', {
+              cause: new Error('socket hang up'),
+            });
+          }
+          return {
+            ok: true,
+            async json() {
+              return {
+                url: '/uploads/hub-import-formula-retry.zip',
+              };
+            },
+          };
+        }
+        if (target === 'https://hub.example.test/api/uploads/hub-import-formula-retry.zip') {
+          return {
+            ok: true,
+            async arrayBuffer() {
+              return zipBuffer;
+            },
+          };
+        }
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        const previewOnly = await invokeRpc('hub.importMarketplaceVirtualFormula', {
+          solution: {
+            id: 'solution-import-retry',
+            slug: 'hub-import-formula-retry',
+            title: 'Hub Import Formula Retry',
+          },
+        });
+        assert.strictEqual(previewOnly.package.definition.id, 'hub-import-formula-retry');
+        assert.strictEqual(downloadAttemptCount, 2);
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
     it('exports runtime NEWFORMULA definitions as portable packages', async function () {
       const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Export');
       await invokeRpc('sheets.saveWorkbook', sheetId, {
@@ -5671,6 +5789,44 @@ describe('metacells', function () {
       );
     });
 
+    it('confirm formula keeps media in the second argument and defers the third action', async function () {
+      const confirmFormula = (await import('../imports/engine/formulas/CONFIRM.js')).default;
+      const runtimeMeta = {};
+
+      const result = confirmFormula.execute({
+        args: [
+          'Publish this post?',
+          '__ATTACHMENT__:{"name":"poster.png","type":"image/png","pending":true}',
+          '=INSTAGRAM_POST(@B20, "Launch day")',
+        ],
+        helpers: {
+          firstScalar(value) {
+            return value;
+          },
+        },
+        engine: {
+          getRuntimeMeta() {
+            return runtimeMeta;
+          },
+        },
+        options: {},
+        sheetId: 'sheet-1',
+        cellId: 'F6',
+      });
+
+      assert.strictEqual(result, false);
+      assert.strictEqual(
+        runtimeMeta.actionFormulaInvocation.media,
+        '__ATTACHMENT__:{"name":"poster.png","type":"image/png","pending":true}',
+      );
+      assert.deepStrictEqual(runtimeMeta.actionFormulaInvocation.deferredAction, {
+        source: 'INSTAGRAM_POST(@B20, "Launch day")',
+        kind: 'channel',
+        formulaName: 'INSTAGRAM_POST',
+        preview: 'instagram post',
+      });
+    });
+
     it('instagram publishable attachment converts PNG workbook artifacts to JPEG derivatives', async function () {
       const { PNG } = await import('pngjs');
       const {
@@ -8686,6 +8842,21 @@ describe('app auth and artifact storage seams', function () {
     );
     await assert.rejects(
       invokeMethod('sheets.create', 'Unscoped Workbook'),
+      (error) => error && error.error === 'forbidden',
+    );
+  });
+
+  it('requires an authenticated app user to publish to hub', async function () {
+    const { invokeMethod } = await import('../lib/rpc.js');
+
+    await assert.rejects(
+      invokeMethod('hub.publishVirtualFormulaPackage', {
+        package: { manifest: { id: 'demo-formula' } },
+        title: 'Demo Formula',
+        description: 'A demo formula package used to verify hub publish auth.',
+        tags: ['demo'],
+        images: [],
+      }),
       (error) => error && error.error === 'forbidden',
     );
   });

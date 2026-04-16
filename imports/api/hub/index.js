@@ -12,6 +12,21 @@ import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import '../channel-packages/index.js';
 import '../provider-packages/index.js';
 
+function getAppMethodUserId(context) {
+  const source = context && typeof context === 'object' ? context : {};
+  return String(
+    source.userId || (source.user && (source.user.id || source.user._id)) || '',
+  ).trim();
+}
+
+function assertHubPublishAuthenticated(context) {
+  if (getAppMethodUserId(context)) return;
+  throw new AppError(
+    'forbidden',
+    'Sign in with Google on /hub before publishing to Hub',
+  );
+}
+
 function normalizeApiBaseUrl(rawUrl) {
   const value = String(rawUrl || '').trim();
   if (!value) return '';
@@ -122,6 +137,70 @@ function buildVirtualFormulaHubTags(tags, pkg) {
   ]);
 }
 
+function describeFetchError(error) {
+  if (!error) return '';
+  const message = String(error && error.message ? error.message : error).trim();
+  const causeMessage =
+    error && error.cause && error.cause.message
+      ? String(error.cause.message).trim()
+      : '';
+  if (message && causeMessage && causeMessage !== message) {
+    return `${message}: ${causeMessage}`;
+  }
+  return message || causeMessage;
+}
+
+function shouldRetryHubFetch(error) {
+  const text = describeFetchError(error).toLowerCase();
+  return (
+    text.includes('fetch failed') ||
+    text.includes('timeout') ||
+    text.includes('timed out') ||
+    text.includes('econnreset') ||
+    text.includes('econnrefused') ||
+    text.includes('enotfound') ||
+    text.includes('socket') ||
+    text.includes('network')
+  );
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithHubRetry(url, options = {}, fetchOptions = {}) {
+  const retries = Math.max(1, Number(fetchOptions.retries) || 3);
+  const retryDelayMs = Math.max(0, Number(fetchOptions.retryDelayMs) || 400);
+  const timeoutMs = Math.max(1_000, Number(fetchOptions.timeoutMs) || 10_000);
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      return response;
+    } catch (error) {
+      clearTimeout(timer);
+      const wrappedError =
+        error && error.name === 'AbortError'
+          ? new Error(`Hub request timed out after ${timeoutMs}ms`)
+          : error;
+      lastError = wrappedError;
+      if (attempt >= retries || !shouldRetryHubFetch(wrappedError)) {
+        throw wrappedError;
+      }
+      await delay(retryDelayMs * attempt);
+    }
+  }
+
+  throw lastError || new Error('Hub request failed');
+}
+
 function parseDataUrlFile(image, fallbackName) {
   const source = image && typeof image === 'object' ? image : {};
   const dataUrl = String(source.dataUrl || '').trim();
@@ -193,8 +272,21 @@ async function uploadFileToHub(apiBaseUrl, token, file) {
   return payload;
 }
 
-async function fetchJson(url, options = {}, errorType = 'hub-request-failed') {
-  const response = await fetch(url, options);
+async function fetchJson(
+  url,
+  options = {},
+  errorType = 'hub-request-failed',
+  fetchOptions = {},
+) {
+  let response = null;
+  try {
+    response = await fetchWithHubRetry(url, options, fetchOptions);
+  } catch (error) {
+    throw new AppError(
+      errorType,
+      describeFetchError(error) || 'Hub request failed',
+    );
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new AppError(
@@ -822,6 +914,10 @@ registerMethods({
         method: 'POST',
       },
       'hub-import-download-failed',
+      {
+        timeoutMs: 30_000,
+        retries: 4,
+      },
     );
     const fileUrl = buildAbsoluteHubUrl(apiBaseUrl, downloadPayload && downloadPayload.url);
     if (!fileUrl) {
@@ -831,7 +927,19 @@ registerMethods({
       );
     }
 
-    const response = await fetch(fileUrl);
+    let response = null;
+    try {
+      response = await fetchWithHubRetry(fileUrl, {}, {
+        retries: 3,
+        retryDelayMs: 500,
+        timeoutMs: 15_000,
+      });
+    } catch (error) {
+      throw new AppError(
+        'hub-import-download-failed',
+        describeFetchError(error) || 'Failed to download virtual formula package',
+      );
+    }
     if (!response.ok) {
       throw new AppError(
         'hub-import-download-failed',
@@ -1151,6 +1259,7 @@ registerMethods({
         },
       ]),
     });
+    assertHubPublishAuthenticated(this);
 
     const title = String(input && input.title ? input.title : '').trim();
     const description = String(
@@ -1290,6 +1399,7 @@ registerMethods({
         },
       ]),
     });
+    assertHubPublishAuthenticated(this);
 
     const definitionId = String(input && input.definitionId ? input.definitionId : '').trim();
     const title = String(input && input.title ? input.title : '').trim();
@@ -1351,6 +1461,7 @@ registerMethods({
         },
       ]),
     });
+    assertHubPublishAuthenticated(this);
 
     const title = String(input && input.title ? input.title : '').trim();
     const description = String(
@@ -1399,6 +1510,7 @@ registerMethods({
         },
       ]),
     });
+    assertHubPublishAuthenticated(this);
     const title = String(input && input.title ? input.title : '').trim();
     const description = String(input && input.description ? input.description : '').trim();
     const tags = normalizeTagList(input && input.tags);
@@ -1443,6 +1555,7 @@ registerMethods({
         },
       ]),
     });
+    assertHubPublishAuthenticated(this);
     const title = String(input && input.title ? input.title : '').trim();
     const description = String(input && input.description ? input.description : '').trim();
     const tags = normalizeTagList(input && input.tags);

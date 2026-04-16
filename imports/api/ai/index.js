@@ -537,6 +537,68 @@ function sanitizeGeneratedImageFileName(fileName, extension) {
   return withBase.replace(/\.[^./\\]+$/, '') + '.' + safeExtension;
 }
 
+function parseUrlHostname(value) {
+  try {
+    return String(new URL(String(value || '')).hostname || '')
+      .trim()
+      .toLowerCase();
+  } catch (_error) {
+    return '';
+  }
+}
+
+function isLoopbackHostname(hostname) {
+  const host = String(hostname || '').trim().toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]'
+  );
+}
+
+function isPrivateIpv4Hostname(hostname) {
+  const host = String(hostname || '').trim().toLowerCase();
+  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return false;
+  const octets = match.slice(1).map((value) => Number(value));
+  if (octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) {
+    return false;
+  }
+  if (octets[0] === 10) return true;
+  if (octets[0] === 127) return true;
+  if (octets[0] === 169 && octets[1] === 254) return true;
+  if (octets[0] === 192 && octets[1] === 168) return true;
+  return octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31;
+}
+
+function isPrivateHostname(hostname) {
+  const host = String(hostname || '').trim().toLowerCase();
+  if (!host) return false;
+  if (isLoopbackHostname(host) || isPrivateIpv4Hostname(host)) return true;
+  if (host.endsWith('.local')) return true;
+  return host.startsWith('fc') || host.startsWith('fd');
+}
+
+function shouldUseLocalImageProviderWebhook(requestBaseUrl, webhookUrl) {
+  const providerHost = parseUrlHostname(requestBaseUrl);
+  const webhookHost = parseUrlHostname(webhookUrl);
+  if (!providerHost || !webhookHost) return false;
+  if (!isPrivateHostname(providerHost)) return true;
+  return providerHost === webhookHost || isPrivateHostname(webhookHost);
+}
+
+function buildFailedGeneratedImageAttachmentSource(fileName, message) {
+  return buildAttachmentSourceValue({
+    name: sanitizeGeneratedImageFileName(fileName || 'image', 'png'),
+    type: 'image/png',
+    content: '',
+    generated: true,
+    pending: false,
+    error: String(message || 'Image generation failed').trim() || 'Image generation failed',
+  });
+}
+
 function parseLocalImageGeneratorDimensions(size) {
   const match = String(size || '')
     .trim()
@@ -806,7 +868,16 @@ async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfi
     Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
   );
   const { width, height } = parseLocalImageGeneratorDimensions(imageConfig.size);
-  const webhookRegistration = await createLocalImageProviderWebhookRegistration(timeoutMs);
+  const initialWebhookRegistration =
+    await createLocalImageProviderWebhookRegistration(timeoutMs);
+  const webhookRegistration =
+    initialWebhookRegistration &&
+    shouldUseLocalImageProviderWebhook(
+      requestBaseUrl,
+      initialWebhookRegistration.webhookUrl,
+    )
+      ? initialWebhookRegistration
+      : null;
   try {
     const createResponse = await fetchAIProviderJson(`${requestBaseUrl}/create`, {
       method: 'POST',
@@ -889,8 +960,8 @@ async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfi
 
     throw new Error(`Local image generator timed out after ${timeoutMs}ms`);
   } finally {
-    if (webhookRegistration?.token) {
-      await removeLocalImageProviderWebhookRegistration(webhookRegistration.token);
+    if (initialWebhookRegistration?.token) {
+      await removeLocalImageProviderWebhookRegistration(initialWebhookRegistration.token);
     }
   }
 }
@@ -3807,7 +3878,7 @@ export async function enqueueAIImageRequest(
   options = {},
 ) {
   if (getJobsBackendKind() === 'sqlite') {
-    return runAIImageJob({
+    const inlineTask = {
       _id: `inline-image:${Date.now()}`,
       createdAt: new Date(),
       dedupeKey: cacheKey || '',
@@ -3817,7 +3888,44 @@ export async function enqueueAIImageRequest(
         fileName,
         queueMeta,
       },
-    });
+    };
+    try {
+      return await runAIImageJob(inlineTask);
+    } catch (error) {
+      const failureSource = buildFailedGeneratedImageAttachmentSource(
+        fileName,
+        error && error.message ? error.message : String(error),
+      );
+      const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+      if (
+        normalizedMeta &&
+        normalizedMeta.sheetDocumentId &&
+        typeof applyQueuedSheetResultHook === 'function'
+      ) {
+        try {
+          await applyQueuedSheetResultHook(
+            {
+              ...normalizedMeta,
+              dedupeKey: String(cacheKey || '').trim(),
+            },
+            {
+              content: failureSource,
+              cacheKey: String(cacheKey || '').trim(),
+              cacheKind: 'ask',
+            },
+          );
+        } catch (hookError) {
+          log('method.ai.generateImage.inline_failure_apply.error', {
+            message:
+              hookError && hookError.message
+                ? hookError.message
+                : String(hookError),
+            sourceCellId: String(normalizedMeta.sourceCellId || '').trim().toUpperCase(),
+          });
+        }
+      }
+      return failureSource;
+    }
   }
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',

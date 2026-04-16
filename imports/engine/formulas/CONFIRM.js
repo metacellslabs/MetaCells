@@ -13,6 +13,13 @@ function firstArgText(args, helpers, index) {
   );
 }
 
+function argValue(args, helpers, index) {
+  if (typeof args[index] === 'string') return args[index];
+  return helpers && typeof helpers.firstScalar === 'function'
+    ? helpers.firstScalar(args[index])
+    : args[index];
+}
+
 const CHANNEL_FORMULA_NAMES = new Set(
   getRegisteredChannelFormulaDefinitions().map((definition) =>
     normalizeText(definition && definition.name).toUpperCase(),
@@ -65,20 +72,29 @@ export default defineFormula({
     '`=CONFIRM("Publish this post?", @B1, INSTAGRAM_POST(@B1, C1))`',
   ],
   execute: ({ args, helpers, engine, options, sheetId, cellId }) => {
+    const normalizedArgs = Array.isArray(args) ? args : [];
     const message = firstArgText(args, helpers, 0);
+    const evaluatedMedia =
+      typeof normalizedArgs[1] === 'undefined'
+        ? ''
+        : normalizedArgs[1];
+    const rawMedia =
+      typeof normalizedArgs[3] === 'undefined'
+        ? undefined
+        : argValue(normalizedArgs, helpers, 2);
     const media =
-      typeof args[2] !== 'undefined'
-        ? args[2]
-        : typeof args[1] === 'undefined'
-          ? ''
-          : args[1];
+      typeof rawMedia === 'undefined' || String(rawMedia == null ? '' : rawMedia) === ''
+        ? evaluatedMedia
+        : rawMedia;
+    const deferredActionArg =
+      typeof normalizedArgs[3] === 'undefined'
+        ? normalizedArgs[2]
+        : normalizedArgs[3];
     const deferredAction =
-      typeof args[3] === 'undefined'
+      typeof deferredActionArg === 'undefined'
         ? null
         : parseDeferredActionSource(
-            helpers && typeof helpers.firstScalar === 'function'
-              ? helpers.firstScalar(args[3])
-              : args[3],
+            argValue(normalizedArgs, helpers, normalizedArgs[3] === undefined ? 2 : 3),
           );
     if (!message && (media == null || String(media) === '')) {
       return false;

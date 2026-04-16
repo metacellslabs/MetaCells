@@ -1,0 +1,101 @@
+.run-monitor-page {
+  gap: var(--settings-stack-xl);
+}
+
+.run-monitor-page .settings-status-running,
+.run-monitor-page .settings-status-planned,
+.run-monitor-page .settings-status-pending {
+  color: var(--info-strong);
+}
+
+.run-monitor-page .settings-status-queued,
+.run-monitor-page .settings-status-waiting {
+  color: var(--text-muted);
+}
+
+.run-monitor-page .settings-status-completed {
+  color: var(--success-strong);
+}
+
+.run-monitor-page .settings-status-failed,
+.run-monitor-page .settings-status-cancelled,
+.run-monitor-page .settings-status-superseded {
+  color: var(--danger-strong);
+}
+
+.run-monitor-row-active td {
+  background: var(--surface-alpha-2);
+}
+
+.run-monitor-table-link {
+  color: var(--text);
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.run-monitor-table-link:hover {
+  color: var(--control-fg-strong);
+  text-decoration: underline;
+}
+
+.run-monitor-subline,
+.run-monitor-argument,
+.run-monitor-cell-copy {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  line-height: var(--line-sm);
+}
+
+.run-monitor-argument {
+  word-break: break-word;
+}
+
+.run-monitor-detail-stack,
+.run-monitor-section,
+.run-monitor-timeline-copy {
+  display: grid;
+  gap: var(--settings-stack-md);
+}
+
+.run-monitor-detail-grid {
+  display: grid;
+  gap: var(--settings-stack-md);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.run-monitor-timeline-item {
+  grid-template-columns: minmax(120px, 170px) minmax(0, 1fr);
+  align-items: start;
+}
+
+.run-monitor-code {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--accent-alpha-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alpha-2);
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 980px) {
+  .run-monitor-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .run-monitor-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .run-monitor-timeline-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

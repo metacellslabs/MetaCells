@@ -212,6 +212,24 @@ export function useAuth() {
   return value;
 }
 
+export function canPublishToHub(auth) {
+  return !!(auth && auth.ready === true && auth.authenticated === true);
+}
+
+export function getHubPublishBlockedReason(auth) {
+  if (canPublishToHub(auth)) return '';
+  if (!auth || auth.ready !== true) {
+    return 'Checking your Google sign-in status before publishing to Hub.';
+  }
+  if (auth.enabled === true && auth.configured === true) {
+    return 'Sign in with Google on /hub before publishing to Hub.';
+  }
+  if (auth.enabled === true) {
+    return 'Google sign-in is enabled but not fully configured on the server.';
+  }
+  return 'Google sign-in on /hub is required before publishing to Hub.';
+}
+
 export function AuthGate({ children }) {
   const auth = useAuth();
   const location = useLocation();

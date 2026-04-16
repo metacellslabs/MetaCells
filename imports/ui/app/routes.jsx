@@ -37,6 +37,11 @@ const StatsPage = lazy(() =>
     default: module.StatsPage,
   })),
 );
+const RunMonitorPage = lazy(() =>
+  import('./pages/RunMonitorPage.jsx').then((module) => ({
+    default: module.RunMonitorPage,
+  })),
+);
 const LogoIconPreviewPage = lazy(() =>
   import('./pages/LogoIconPreviewPage.jsx').then((module) => ({
     default: module.LogoIconPreviewPage,
@@ -84,8 +89,11 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/actions" element={<ActionRequestsPage />} />
+      <Route path="/hub" element={<MarketplacePage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
+      <Route path="/runs/:runId" element={<RunMonitorPage />} />
+      <Route path="/runs" element={<RunMonitorPage />} />
       <Route path="/__logo-icon" element={<LogoIconPreviewPage />} />
       <Route path="/test" element={<TestPage />} />
       <Route path="/run" element={<HomePage key="home-run" mode="run" />} />

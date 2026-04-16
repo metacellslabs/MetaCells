@@ -1,8 +1,18 @@
 import { getArtifactBinary, getArtifactById } from './index.js';
 
 function contentDisposition(fileName) {
-  const raw = String(fileName || 'artifact').replace(/[\r\n"]/g, '_');
-  return `inline; filename="${raw}"`;
+  const raw = String(fileName || 'artifact')
+    .replace(/[\r\n"]/g, '_')
+    .trim() || 'artifact';
+  const asciiFallback =
+    raw.replace(/[^\x20-\x7E]/g, '_').replace(/\\/g, '_').trim() || 'artifact';
+  const encoded = encodeURIComponent(raw)
+    .replace(/['()]/g, (match) => `%${match.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/\*/g, '%2A');
+  if (asciiFallback === raw) {
+    return `inline; filename="${asciiFallback}"`;
+  }
+  return `inline; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 export function createArtifactMiddleware() {

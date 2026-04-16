@@ -1,4 +1,6 @@
 import { defineModel } from '../../../lib/orm.js';
+import { isSqliteBusyError, withSqliteBusyRetry } from '../../../lib/db.js';
+import { debugLog } from '../../lib/debug-log.js';
 
 export const RecomputeTraces = defineModel('recompute_traces', {
   store: 'runtime',
@@ -57,35 +59,50 @@ export async function recordRecomputeTrace(entry) {
   const source = entry && typeof entry === 'object' ? entry : {};
   const kind = String(source.kind || '').trim().toLowerCase();
   if (!kind) return false;
+  const traceDoc = {
+    kind,
+    reason: normalizeReason(source.reason),
+    strategy: normalizeStrategy(source.strategy),
+    sheetDocumentId: String(source.sheetDocumentId || '').trim(),
+    activeSheetId: String(source.activeSheetId || '').trim(),
+    sourceCellId: normalizeCellId(source.sourceCellId),
+    forceRefreshAI: source.forceRefreshAI === true,
+    manualTriggerAI: source.manualTriggerAI === true,
+    localMutation: source.localMutation === true,
+    preferServerRefresh: source.preferServerRefresh === true,
+    targetCellIds: normalizeCellIds(source.targetCellIds),
+    targetCellCount: Math.max(0, Number(source.targetCellCount) || 0),
+    changedSignalCount: Math.max(0, Number(source.changedSignalCount) || 0),
+    changedSignalKinds:
+      source.changedSignalKinds && typeof source.changedSignalKinds === 'object'
+        ? { ...source.changedSignalKinds }
+        : {},
+    traceId: truncateText(source.traceId, 80),
+    triggeredBy: truncateText(source.triggeredBy, 80),
+    queueIdentity: truncateText(source.queueIdentity, 160),
+    cacheKey: truncateText(source.cacheKey, 160),
+    promptPreview: truncateText(source.promptPreview, 200),
+    messagePreview: truncateText(source.messagePreview, 200),
+    createdAt: source.createdAt instanceof Date ? source.createdAt : new Date(),
+  };
   try {
-    await RecomputeTraces.insertAsync({
-      kind,
-      reason: normalizeReason(source.reason),
-      strategy: normalizeStrategy(source.strategy),
-      sheetDocumentId: String(source.sheetDocumentId || '').trim(),
-      activeSheetId: String(source.activeSheetId || '').trim(),
-      sourceCellId: normalizeCellId(source.sourceCellId),
-      forceRefreshAI: source.forceRefreshAI === true,
-      manualTriggerAI: source.manualTriggerAI === true,
-      localMutation: source.localMutation === true,
-      preferServerRefresh: source.preferServerRefresh === true,
-      targetCellIds: normalizeCellIds(source.targetCellIds),
-      targetCellCount: Math.max(0, Number(source.targetCellCount) || 0),
-      changedSignalCount: Math.max(0, Number(source.changedSignalCount) || 0),
-      changedSignalKinds:
-        source.changedSignalKinds && typeof source.changedSignalKinds === 'object'
-          ? { ...source.changedSignalKinds }
-          : {},
-      traceId: truncateText(source.traceId, 80),
-      triggeredBy: truncateText(source.triggeredBy, 80),
-      queueIdentity: truncateText(source.queueIdentity, 160),
-      cacheKey: truncateText(source.cacheKey, 160),
-      promptPreview: truncateText(source.promptPreview, 200),
-      messagePreview: truncateText(source.messagePreview, 200),
-      createdAt: source.createdAt instanceof Date ? source.createdAt : new Date(),
+    await withSqliteBusyRetry(() => RecomputeTraces.insertAsync(traceDoc), {
+      maxAttempts: 8,
+      baseDelayMs: 50,
     });
     return true;
   } catch (error) {
+    if (isSqliteBusyError(error)) {
+      debugLog('recomputeTraces', '[recompute-traces] record skipped: sqlite busy', {
+        kind,
+        reason: traceDoc.reason,
+        strategy: traceDoc.strategy,
+        sheetDocumentId: traceDoc.sheetDocumentId,
+        activeSheetId: traceDoc.activeSheetId,
+        sourceCellId: traceDoc.sourceCellId,
+      });
+      return false;
+    }
     console.error('[recompute-traces] record failed', error);
     return false;
   }

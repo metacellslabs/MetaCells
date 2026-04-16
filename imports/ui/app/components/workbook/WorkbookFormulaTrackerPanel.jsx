@@ -1,5 +1,10 @@
 import { useState } from 'react';
 import { rpc } from '../../../../../lib/rpc-client.js';
+import {
+  canPublishToHub,
+  getHubPublishBlockedReason,
+  useAuth,
+} from '../../auth.jsx';
 import { VirtualFormulaPublishDialog } from './VirtualFormulaPublishDialog.jsx';
 
 function getAppInstance(appRef) {
@@ -226,6 +231,7 @@ async function importVirtualFormulaFromHub(app) {
 }
 
 export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
+  const auth = useAuth();
   const [publishDialogState, setPublishDialogState] = useState(null);
   const [isDialogSubmitting, setIsDialogSubmitting] = useState(false);
   const trackerUi =
@@ -243,6 +249,15 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
     trackerUi && trackerUi.notice && typeof trackerUi.notice === 'object'
       ? trackerUi.notice
       : null;
+  const canPublishCurrentSessionToHub = canPublishToHub(auth);
+  const hubPublishBlockedReason = getHubPublishBlockedReason(auth);
+
+  const redirectToHubSignIn = () => {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(hubPublishBlockedReason);
+      window.location.assign('/hub');
+    }
+  };
 
   const handleClose = () => {
     const app = getAppInstance(appRef);
@@ -318,6 +333,10 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
     event.stopPropagation();
     const app = getAppInstance(appRef);
     if (!app) return;
+    if (!canPublishCurrentSessionToHub) {
+      redirectToHubSignIn();
+      return;
+    }
     try {
       const preview = await publishRuntimeVirtualFormulaEntry(app, sheetId, cellId);
       const pkg = preview && preview.package ? preview.package : null;
@@ -348,6 +367,10 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
   const handlePublishDialogSubmit = async (values) => {
     const app = getAppInstance(appRef);
     if (!app || !publishDialogState) return;
+    if (publishDialogState.mode === 'publish' && !canPublishCurrentSessionToHub) {
+      redirectToHubSignIn();
+      return;
+    }
     setIsDialogSubmitting(true);
     try {
       if (publishDialogState.mode === 'export') {
