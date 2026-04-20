@@ -5,6 +5,9 @@ import {
 } from '../lib/ai-formula.js';
 import { normalizeCellState } from '../lib/cell-state.js';
 import { warmTextEmbeddingCache } from './vector-search.js';
+import {
+  parseWorkbookCacheRef,
+} from '../api/workbook-cache/ref.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -489,6 +492,15 @@ function normalizeCellRecord(source, previousCell, metaValue) {
     fontSize: presentation.fontSize,
     borders: deepClone(presentation.borders),
     value: runtime.value,
+    ...(isPlainObject(prev.valuePayloadRef)
+      ? { valuePayloadRef: deepClone(prev.valuePayloadRef) }
+      : {}),
+    displayValue: runtime.displayValue,
+    displayShort: String(prev.displayShort || runtime.displayValue || ''),
+    displayTruncated: prev.displayTruncated === true,
+    ...(isPlainObject(prev.displayValuePayloadRef)
+      ? { displayValuePayloadRef: deepClone(prev.displayValuePayloadRef) }
+      : {}),
     state: runtime.state,
     generatedBy: runtime.generatedBy,
     lastProcessedChannelEventIds: deepClone(runtime.lastProcessedChannelEventIds),
@@ -507,8 +519,9 @@ function normalizeCellRecord(source, previousCell, metaValue) {
 }
 
 export class WorkbookStorageAdapter {
-  constructor(workbook) {
+  constructor(workbook, options = {}) {
     this.workbook = normalizeWorkbook(workbook);
+    this.options = isPlainObject(options) ? { ...options } : {};
   }
 
   snapshot() {
@@ -795,18 +808,27 @@ export class WorkbookStorageAdapter {
         dependencySignature: '',
       };
     }
+    var computedVersion = Number(
+      cell.runtime && cell.runtime.computedVersion != null
+        ? cell.runtime.computedVersion
+        : cell.computedVersion,
+    ) || 0;
+    var dependencyVersion = Number(
+      cell.runtime && cell.runtime.dependencyVersion != null
+        ? cell.runtime.dependencyVersion
+        : cell.dependencyVersion,
+    ) || 0;
+    var sourceVersion = Number(cell.sourceVersion) || Number(cell.version) || 0;
+    var generatedBy = String(
+      (cell.runtime && cell.runtime.generatedBy) || cell.generatedBy || '',
+    ).trim();
+    if (!sourceVersion && generatedBy) {
+      sourceVersion = computedVersion || dependencyVersion || 1;
+    }
     return {
-      sourceVersion: Number(cell.sourceVersion) || Number(cell.version) || 0,
-      computedVersion: Number(
-        cell.runtime && cell.runtime.computedVersion != null
-          ? cell.runtime.computedVersion
-          : cell.computedVersion,
-      ) || 0,
-      dependencyVersion: Number(
-        cell.runtime && cell.runtime.dependencyVersion != null
-          ? cell.runtime.dependencyVersion
-          : cell.dependencyVersion,
-      ) || 0,
+      sourceVersion: sourceVersion,
+      computedVersion: computedVersion,
+      dependencyVersion: dependencyVersion,
       dependencySignature: String(
         cell.runtime && cell.runtime.dependencySignature != null
           ? cell.runtime.dependencySignature
@@ -1328,10 +1350,31 @@ export class WorkbookStorageAdapter {
       cell.value = String(next.value == null ? '' : next.value);
       cell.runtime.value = cell.value;
     }
+    if (Object.prototype.hasOwnProperty.call(next, 'valuePayloadRef')) {
+      cell.valuePayloadRef = isPlainObject(next.valuePayloadRef)
+        ? deepClone(next.valuePayloadRef)
+        : null;
+    } else if (Object.prototype.hasOwnProperty.call(next, 'value')) {
+      delete cell.valuePayloadRef;
+    }
     if (Object.prototype.hasOwnProperty.call(next, 'displayValue')) {
       cell.runtime.displayValue = String(
         next.displayValue == null ? '' : next.displayValue,
       );
+      cell.displayValue = cell.runtime.displayValue;
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'displayShort')) {
+      cell.displayShort = String(next.displayShort || '');
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'displayTruncated')) {
+      cell.displayTruncated = next.displayTruncated === true;
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'displayValuePayloadRef')) {
+      cell.displayValuePayloadRef = isPlainObject(next.displayValuePayloadRef)
+        ? deepClone(next.displayValuePayloadRef)
+        : null;
+    } else if (Object.prototype.hasOwnProperty.call(next, 'displayValue')) {
+      delete cell.displayValuePayloadRef;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'state')) {
       cell.state = String(next.state || '');
@@ -1405,6 +1448,13 @@ export class WorkbookStorageAdapter {
       cell.generatedBy = generatedBy;
     }
     cell.value = String(sourcePatch.value == null ? '' : sourcePatch.value);
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'valuePayloadRef')) {
+      cell.valuePayloadRef = isPlainObject(sourcePatch.valuePayloadRef)
+        ? deepClone(sourcePatch.valuePayloadRef)
+        : null;
+    } else {
+      delete cell.valuePayloadRef;
+    }
     if (!isPlainObject(cell.runtime)) {
       cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
     }
@@ -1412,6 +1462,20 @@ export class WorkbookStorageAdapter {
     cell.runtime.displayValue = String(
       sourcePatch.displayValue == null ? sourcePatch.value || '' : sourcePatch.displayValue,
     );
+    cell.displayValue = cell.runtime.displayValue;
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'displayShort')) {
+      cell.displayShort = String(sourcePatch.displayShort || '');
+    }
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'displayTruncated')) {
+      cell.displayTruncated = sourcePatch.displayTruncated === true;
+    }
+    if (Object.prototype.hasOwnProperty.call(sourcePatch, 'displayValuePayloadRef')) {
+      cell.displayValuePayloadRef = isPlainObject(sourcePatch.displayValuePayloadRef)
+        ? deepClone(sourcePatch.displayValuePayloadRef)
+        : null;
+    } else {
+      delete cell.displayValuePayloadRef;
+    }
     cell.state = String(sourcePatch.state || '');
     cell.runtime.state = cell.state;
     cell.runtime.error = String(sourcePatch.error || '');
@@ -1618,16 +1682,36 @@ export class WorkbookStorageAdapter {
   }
 
   getCacheValue(key) {
-    return Object.prototype.hasOwnProperty.call(this.workbook.caches, key)
-      ? this.workbook.caches[key]
-      : undefined;
+    if (!Object.prototype.hasOwnProperty.call(this.workbook.caches, key)) {
+      return undefined;
+    }
+    var storedValue = this.workbook.caches[key];
+    if (!parseWorkbookCacheRef(storedValue)) {
+      return storedValue;
+    }
+    if (typeof this.options.resolveCacheRefSync === 'function') {
+      return this.options.resolveCacheRefSync(storedValue, key, this.options);
+    }
+    return undefined;
   }
 
   setCacheValue(key, value) {
-    this.workbook.caches[String(key)] = String(value == null ? '' : value);
+    var normalizedKey = String(key || '');
+    var ref =
+      typeof this.options.externalizeCacheValueSync === 'function'
+        ? this.options.externalizeCacheValueSync(
+            normalizedKey,
+            value,
+            this.options,
+          )
+        : '';
+    this.workbook.caches[normalizedKey] = ref || String(value == null ? '' : value);
   }
 
   removeCacheValue(key) {
+    if (typeof this.options.removeExternalCacheValueSync === 'function') {
+      this.options.removeExternalCacheValueSync(key, this.options);
+    }
     delete this.workbook.caches[String(key)];
   }
 

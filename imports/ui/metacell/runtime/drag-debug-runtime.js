@@ -955,7 +955,9 @@ async function getSelectedRangeDebugBundleText(app) {
     } catch (_error) {
       serverCellStateMap = null;
       try {
-        var serverResult = await rpc('sheets.one', app.sheetDocumentId);
+        var serverResult = await rpc('sheets.one', app.sheetDocumentId, {
+          hydrateCaches: true,
+        });
         serverWorkbook =
           serverResult && serverResult.workbook && typeof serverResult.workbook === 'object'
             ? serverResult.workbook

@@ -82,10 +82,33 @@ async function buildChannelPayloadMapFromChannelsAndEvents(
 }
 
 export async function getActiveChannelPayloadMap(contextOrOptions = null) {
+  const options =
+    contextOrOptions && typeof contextOrOptions === 'object'
+      ? contextOrOptions
+      : {};
+  const hasLabelFilter =
+    Object.prototype.hasOwnProperty.call(options, 'labels') ||
+    Object.prototype.hasOwnProperty.call(options, 'channelLabels');
+  const requestedLabels = new Set(
+    (Array.isArray(options.labels)
+      ? options.labels
+      : Array.isArray(options.channelLabels)
+        ? options.channelLabels
+        : [])
+      .map((label) => normalizeChannelLabel(label))
+      .filter(Boolean),
+  );
+  if (hasLabelFilter && requestedLabels.size === 0) {
+    return {};
+  }
   const current = await getSettingsDoc(contextOrOptions);
-  const channels = Array.isArray(current && current.communicationChannels)
+  const channels = (Array.isArray(current && current.communicationChannels)
     ? current.communicationChannels
-    : [];
+    : []
+  ).filter((channel) => {
+    if (!hasLabelFilter) return true;
+    return requestedLabels.has(normalizeChannelLabel(channel && channel.label));
+  });
   const eventIds = channels
     .map((channel) => String((channel && channel.lastEventId) || ''))
     .filter(Boolean);

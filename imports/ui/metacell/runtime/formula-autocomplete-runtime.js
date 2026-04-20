@@ -552,21 +552,22 @@ export function applyFormulaAutocompleteSelection(app, index) {
         baseRawValue: currentRaw,
       });
       if (!crossSheetPickContext) {
-        if (!app.isEditingCell(activeInput)) {
-          app.enterFormulaBarEditing(activeInput, {
-            draftRaw: raw,
+        if (typeof app.syncFormulaBarDraft === 'function') {
+          app.syncFormulaBarDraft(activeInput, raw, {
             origin: 'formula-bar',
           });
+        } else {
+          app.updateEditingSessionDraft(raw, {
+            origin: 'formula-bar',
+            publish: false,
+          });
         }
-        app.syncCellDraft(activeInput, raw, {
+      } else {
+        app.updateEditingSessionDraft(raw, {
           origin: 'formula-bar',
-          syncFormula: false,
+          publish: false,
         });
       }
-      app.updateEditingSessionDraft(raw, {
-        origin: 'formula-bar',
-        publish: false,
-      });
       app.syncCrossTabMentionSourceValue(raw);
       app.syncAIDraftLock();
       app.syncAIModeUI({ publish: false });

@@ -473,8 +473,6 @@ export function handleMentionAutocompleteKeydown(app, e, input) {
   return false;
 }
 
-import { applyActiveSourceCellEdit } from './source-edit-facade.js';
-
 export function applyMentionAutocompleteSelection(app, index) {
   if (!app.mentionAutocompleteState) return;
   var state = app.mentionAutocompleteState;
@@ -499,11 +497,23 @@ export function applyMentionAutocompleteSelection(app, index) {
 
   if (input === app.formulaInput) {
     if (app.activeInput) {
-      app.syncActiveEditorValue(next, { syncOverlay: false });
-      applyActiveSourceCellEdit(app, {
-        cellId: app.activeInput.id,
-        rawValue: next,
-      });
+      if (typeof app.syncFormulaBarDraft === 'function') {
+        app.syncFormulaBarDraft(app.activeInput, next, {
+          origin: 'formula-bar',
+        });
+      } else if (typeof app.updateEditingSessionDraft === 'function') {
+        app.updateEditingSessionDraft(next, {
+          origin: 'formula-bar',
+          publish: false,
+        });
+      }
+      if (typeof app.syncAIDraftLock === 'function') app.syncAIDraftLock();
+      if (typeof app.syncAIModeUI === 'function') {
+        app.syncAIModeUI({ publish: false });
+      }
+      if (typeof app.publishUiState === 'function') {
+        app.publishUiState();
+      }
     }
   } else if (input === app.editorOverlayInput) {
     if (app.activeInput) {

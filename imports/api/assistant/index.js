@@ -17,7 +17,7 @@ import {
   getCellRuntimeValueText,
   listWorkbookCellEntries,
 } from '../sheets/cell-record-helpers.js';
-import { WorkbookStorageAdapter } from '../../engine/workbook-storage-adapter.js';
+import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { getRegisteredFormulas } from '../../engine/formulas/index.js';
 import {
@@ -1605,7 +1605,9 @@ async function handleAssistantChat({
       break;
     }
 
-    const adapter = new WorkbookStorageAdapter(workbook);
+    const adapter = new WorkbookStorageAdapter(workbook, {
+      sheetDocumentId: sheetId,
+    });
     const storage = new StorageService(adapter);
     const mutationLog = [];
     const context = {

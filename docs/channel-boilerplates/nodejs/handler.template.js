@@ -15,6 +15,12 @@ const __PROVIDER_CONSTANT__TOKEN_URL = 'https://provider.example.com/oauth/token
 const __PROVIDER_CONSTANT__CALLBACK_PATH = '/channels/__PROVIDER_SLUG__/oauth/callback';
 const __PROVIDER_CONSTANT__OAUTH_TTL_MS = 15 * 60 * 1000;
 
+// Runtime workbook contract:
+// Keep attachment bodies, generated content, and fetched channel payloads outside
+// workbook/runtimeWorkbook. Persist lightweight metadata plus artifact/cache refs in
+// cells, then hydrate content lazily for preview/report UI or server-side compute that
+// explicitly needs the body.
+
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }

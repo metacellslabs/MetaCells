@@ -49,7 +49,7 @@ import {
   buildChannelEventPreview,
 } from '../../events.js';
 import { StorageService } from '../../../../engine/storage-service.js';
-import { WorkbookStorageAdapter } from '../../../../engine/workbook-storage-adapter.js';
+import { WorkbookStorageAdapter } from '../../../../engine/server-workbook-storage-adapter.js';
 import {
   normalizeChannelAttachment,
   resolveAttachmentFromWorkbookStorage,
@@ -60,8 +60,8 @@ import {
 } from '../../../sheets/cell-record-helpers.js';
 import {
   listWorkbookSheetIds,
-  setWorkbookCellRecord,
 } from '../../../sheets/cell-snapshot-facade.js';
+import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../../../sheets/runtime-workbook-merge.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -938,38 +938,10 @@ async function loadWorkbookStorage(sheetDocumentId) {
     { fields: { workbook: 1, runtimeWorkbook: 1 } },
   );
   if (!sheetDocument) throw new Error('Workbook not found for Instagram formula');
-  const workbook = decodeWorkbookDocument(sheetDocument.workbook || {});
-  const runtimeWorkbook = decodeWorkbookDocument(sheetDocument.runtimeWorkbook || {});
-  const mergedWorkbook = decodeWorkbookDocument(workbook);
-
-  listWorkbookSheetIds(runtimeWorkbook).forEach((sheetId) => {
-    listWorkbookCellEntries(runtimeWorkbook)
-      .filter((entry) => entry.sheetId === sheetId)
-      .forEach(
-      ({ cellId, cell: runtimeCell }) => {
-        const runtimeCellWithoutSource = { ...runtimeCell };
-        if (!normalizeText(runtimeCell && runtimeCell.generatedBy).toUpperCase()) {
-          delete runtimeCellWithoutSource.source;
-        }
-        const previousCell = getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
-        const previousCellWithoutRuntimeFields = { ...previousCell };
-        delete previousCellWithoutRuntimeFields.value;
-        delete previousCellWithoutRuntimeFields.displayValue;
-        delete previousCellWithoutRuntimeFields.state;
-        delete previousCellWithoutRuntimeFields.error;
-        delete previousCellWithoutRuntimeFields.generatedBy;
-        delete previousCellWithoutRuntimeFields.computedVersion;
-        delete previousCellWithoutRuntimeFields.dependencyVersion;
-        delete previousCellWithoutRuntimeFields.dependencySignature;
-        const mergedCell = {
-          ...previousCellWithoutRuntimeFields,
-          ...runtimeCellWithoutSource,
-          runtime: { ...runtimeCellWithoutSource },
-        };
-        setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, mergedCell);
-      },
-    );
-  });
+  const mergedWorkbook = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    sheetDocument.workbook || {},
+    sheetDocument.runtimeWorkbook || {},
+  );
 
   const adapter = new WorkbookStorageAdapter(mergedWorkbook);
   const storageService = new StorageService(adapter);

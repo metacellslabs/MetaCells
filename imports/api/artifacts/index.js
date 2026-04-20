@@ -162,6 +162,303 @@ export function buildAttachmentSourceValue(payload) {
   return `__ATTACHMENT__:${JSON.stringify(payload || {})}`;
 }
 
+function normalizeAttachmentArtifactOwner(owner) {
+  const source = owner && typeof owner === 'object' ? owner : {};
+  return {
+    ownerType: String(source.ownerType || 'workbook-cell').trim(),
+    ownerId: String(source.ownerId || '').trim(),
+    scope: String(source.scope || '').trim(),
+  };
+}
+
+function buildWorkbookAttachmentOwner(options, sheetId, cellId, fieldName) {
+  const source = options && typeof options === 'object' ? options : {};
+  const sheetDocumentId = String(source.sheetDocumentId || '').trim();
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  const normalizedFieldName = String(fieldName || '').trim().toLowerCase();
+  return normalizeAttachmentArtifactOwner({
+    ownerType: String(source.ownerType || 'workbook-cell').trim(),
+    ownerId: [
+      sheetDocumentId,
+      normalizedSheetId,
+      normalizedCellId,
+      normalizedFieldName,
+    ]
+      .filter(Boolean)
+      .join(':'),
+    scope: String(source.scope || '').trim(),
+  });
+}
+
+export async function externalizeAttachmentPayloadContent(
+  payload,
+  options = {},
+) {
+  const source = payload && typeof payload === 'object' ? payload : null;
+  if (!source) return null;
+  const content = String(
+    Object.prototype.hasOwnProperty.call(source, 'content')
+      ? source.content
+      : '',
+  );
+  const existingArtifactId = String(source.contentArtifactId || '').trim();
+  if (!content) {
+    return {
+      ...source,
+      content: '',
+      contentArtifactId: existingArtifactId,
+    };
+  }
+  let contentArtifactId = existingArtifactId;
+  if (!contentArtifactId) {
+    const owner = normalizeAttachmentArtifactOwner(options.owner);
+    const textArtifact = await createTextArtifact({
+      text: content,
+      mimeType:
+        String(options.mimeType || source.mimeType || '').trim() ||
+        'text/plain; charset=utf-8',
+      fileName:
+        String(options.fileName || source.name || source.fileName || '').trim(),
+      owner:
+        owner.ownerType || owner.ownerId || owner.scope
+          ? owner
+          : null,
+    });
+    contentArtifactId = String((textArtifact && textArtifact._id) || '').trim();
+  }
+  return {
+    ...source,
+    content: '',
+    contentArtifactId,
+  };
+}
+
+export async function externalizeAttachmentValueContent(
+  rawValue,
+  options = {},
+) {
+  const attachment = parseAttachmentSourceValue(rawValue);
+  if (!attachment) return String(rawValue == null ? '' : rawValue);
+  const normalizedAttachment = await externalizeAttachmentPayloadContent(
+    attachment,
+    options,
+  );
+  return buildAttachmentSourceValue(normalizedAttachment || attachment);
+}
+
+async function hydrateAttachmentFieldValue(value) {
+  const attachment = parseAttachmentSourceValue(value);
+  if (!attachment || attachment.content || !attachment.contentArtifactId) {
+    return value;
+  }
+  const content = await getArtifactText(String(attachment.contentArtifactId || ''));
+  return buildAttachmentSourceValue({
+    ...attachment,
+    content: String(content || ''),
+  });
+}
+
+export async function resolveAttachmentValueContent(rawValue) {
+  return hydrateAttachmentFieldValue(rawValue);
+}
+
+export async function resolveCellRecordAttachmentArtifacts(cellValue) {
+  const cell =
+    cellValue && typeof cellValue === 'object' && !Array.isArray(cellValue)
+      ? cellValue
+      : null;
+  if (!cell) return cellValue;
+  const nextCell = { ...cell };
+  if (Object.prototype.hasOwnProperty.call(nextCell, 'source')) {
+    nextCell.source = await hydrateAttachmentFieldValue(nextCell.source);
+  }
+  if (Object.prototype.hasOwnProperty.call(nextCell, 'value')) {
+    nextCell.value = await hydrateAttachmentFieldValue(nextCell.value);
+  }
+  if (Object.prototype.hasOwnProperty.call(nextCell, 'displayValue')) {
+    nextCell.displayValue = await hydrateAttachmentFieldValue(
+      nextCell.displayValue,
+    );
+  }
+  if (nextCell.runtime && typeof nextCell.runtime === 'object') {
+    nextCell.runtime = { ...nextCell.runtime };
+    if (Object.prototype.hasOwnProperty.call(nextCell.runtime, 'source')) {
+      nextCell.runtime.source = await hydrateAttachmentFieldValue(
+        nextCell.runtime.source,
+      );
+    }
+    if (Object.prototype.hasOwnProperty.call(nextCell.runtime, 'value')) {
+      nextCell.runtime.value = await hydrateAttachmentFieldValue(
+        nextCell.runtime.value,
+      );
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(nextCell.runtime, 'displayValue')
+    ) {
+      nextCell.runtime.displayValue = await hydrateAttachmentFieldValue(
+        nextCell.runtime.displayValue,
+      );
+    }
+  }
+  return nextCell;
+}
+
+export async function externalizeCellRecordAttachmentArtifacts(
+  cellValue,
+  options = {},
+) {
+  const cell =
+    cellValue && typeof cellValue === 'object' && !Array.isArray(cellValue)
+      ? cellValue
+      : null;
+  if (!cell) return cellValue;
+  const normalizedSheetId = String(options.sheetId || '').trim();
+  const normalizedCellId = String(options.cellId || '').trim().toUpperCase();
+  const nextCell = { ...cell };
+  const externalizeField = async (fieldName, value) =>
+    externalizeAttachmentValueContent(value, {
+      owner: buildWorkbookAttachmentOwner(
+        options,
+        normalizedSheetId,
+        normalizedCellId,
+        fieldName,
+      ),
+      fileName: `${normalizedSheetId}-${normalizedCellId}-${String(fieldName || '')
+        .trim()
+        .toLowerCase()}.txt`,
+      scope: String(options.scope || '').trim(),
+    });
+  if (Object.prototype.hasOwnProperty.call(nextCell, 'source')) {
+    nextCell.source = await externalizeField('source', nextCell.source);
+  }
+  if (Object.prototype.hasOwnProperty.call(nextCell, 'value')) {
+    nextCell.value = await externalizeField('value', nextCell.value);
+  }
+  if (Object.prototype.hasOwnProperty.call(nextCell, 'displayValue')) {
+    nextCell.displayValue = await externalizeField(
+      'displayValue',
+      nextCell.displayValue,
+    );
+  }
+  if (nextCell.runtime && typeof nextCell.runtime === 'object') {
+    nextCell.runtime = { ...nextCell.runtime };
+    if (Object.prototype.hasOwnProperty.call(nextCell.runtime, 'source')) {
+      nextCell.runtime.source = await externalizeField(
+        'runtime-source',
+        nextCell.runtime.source,
+      );
+    }
+    if (Object.prototype.hasOwnProperty.call(nextCell.runtime, 'value')) {
+      nextCell.runtime.value = await externalizeField(
+        'runtime-value',
+        nextCell.runtime.value,
+      );
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(nextCell.runtime, 'displayValue')
+    ) {
+      nextCell.runtime.displayValue = await externalizeField(
+        'runtime-displayValue',
+        nextCell.runtime.displayValue,
+      );
+    }
+  }
+  return nextCell;
+}
+
+function getInlineAttachmentContentSize(rawValue) {
+  const attachment = parseAttachmentSourceValue(rawValue);
+  if (!attachment) return 0;
+  const content = String(
+    Object.prototype.hasOwnProperty.call(attachment, 'content')
+      ? attachment.content
+      : '',
+  );
+  return content ? Buffer.byteLength(content, 'utf8') : 0;
+}
+
+export function collectWorkbookInlineAttachmentContentEntries(
+  workbookValue,
+  options = {},
+) {
+  const workbook =
+    workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
+  const sheets =
+    workbook.sheets && typeof workbook.sheets === 'object'
+      ? workbook.sheets
+      : {};
+  const limit = Math.max(1, parseInt(options.limit, 10) || 100);
+  const entries = [];
+
+  const pushEntry = (sheetId, cellId, fieldPath, rawValue) => {
+    const size = getInlineAttachmentContentSize(rawValue);
+    if (!size || entries.length >= limit) return;
+    entries.push({
+      sheetId: String(sheetId || '').trim(),
+      cellId: String(cellId || '').trim().toUpperCase(),
+      fieldPath: String(fieldPath || '').trim(),
+      inlineContentSize: size,
+    });
+  };
+
+  Object.keys(sheets).forEach((sheetId) => {
+    const sheet =
+      sheets[sheetId] && typeof sheets[sheetId] === 'object'
+        ? sheets[sheetId]
+        : {};
+    const cells =
+      sheet.cells && typeof sheet.cells === 'object' ? sheet.cells : {};
+    Object.keys(cells).forEach((cellId) => {
+      if (entries.length >= limit) return;
+      const cell =
+        cells[cellId] && typeof cells[cellId] === 'object' ? cells[cellId] : null;
+      if (!cell) return;
+      pushEntry(sheetId, cellId, 'source', cell.source);
+      pushEntry(sheetId, cellId, 'value', cell.value);
+      pushEntry(sheetId, cellId, 'displayValue', cell.displayValue);
+      if (cell.runtime && typeof cell.runtime === 'object') {
+        pushEntry(sheetId, cellId, 'runtime.source', cell.runtime.source);
+        pushEntry(sheetId, cellId, 'runtime.value', cell.runtime.value);
+        pushEntry(
+          sheetId,
+          cellId,
+          'runtime.displayValue',
+          cell.runtime.displayValue,
+        );
+      }
+    });
+  });
+
+  return entries;
+}
+
+export function hasWorkbookInlineAttachmentContent(workbookValue) {
+  return collectWorkbookInlineAttachmentContentEntries(workbookValue, {
+    limit: 1,
+  }).length > 0;
+}
+
+export function assertWorkbookHasNoInlineAttachmentContent(
+  workbookValue,
+  options = {},
+) {
+  const entries = collectWorkbookInlineAttachmentContentEntries(workbookValue, {
+    limit: Math.max(1, parseInt(options.limit, 10) || 10),
+  });
+  if (!entries.length) return;
+  const label = String(options.label || 'workbook').trim() || 'workbook';
+  const summary = entries
+    .map(
+      (entry) =>
+        `${entry.sheetId || '?'}!${entry.cellId || '?'}:${entry.fieldPath}(${entry.inlineContentSize}b)`,
+    )
+    .join(', ');
+  throw new Error(
+    `[attachments] inline attachment content detected in ${label}: ${summary}`,
+  );
+}
+
 export async function hydrateWorkbookAttachmentArtifacts(workbookValue) {
   const workbook =
     workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
@@ -190,21 +487,62 @@ export async function hydrateWorkbookAttachmentArtifacts(workbookValue) {
         sourceCells[cellId] && typeof sourceCells[cellId] === 'object'
           ? sourceCells[cellId]
           : sourceCells[cellId];
-      const attachment = parseAttachmentSourceValue(cell && cell.source);
-      if (!attachment || attachment.content || !attachment.contentArtifactId) {
+      if (!cell || typeof cell !== 'object') {
         nextCells[cellId] = cell;
         continue;
       }
-      const content = await getArtifactText(
-        String(attachment.contentArtifactId || ''),
-      );
-      nextCells[cellId] = cloneCellRecordWithSource(
-        cell,
-        buildAttachmentSourceValue({
-          ...attachment,
-          content: String(content || ''),
-        }),
-      );
+      nextCells[cellId] = await resolveCellRecordAttachmentArtifacts(cell);
+    }
+
+    nextWorkbook.sheets[sheetId] = {
+      ...sourceSheet,
+      cells: nextCells,
+    };
+  }
+
+  return nextWorkbook;
+}
+
+export async function externalizeWorkbookAttachmentArtifacts(
+  workbookValue,
+  options = {},
+) {
+  const workbook =
+    workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
+  const nextWorkbook = {
+    ...workbook,
+    sheets: {},
+  };
+  const sheets =
+    workbook.sheets && typeof workbook.sheets === 'object'
+      ? workbook.sheets
+      : {};
+
+  for (const sheetId of Object.keys(sheets)) {
+    const sourceSheet =
+      sheets[sheetId] && typeof sheets[sheetId] === 'object'
+        ? sheets[sheetId]
+        : {};
+    const sourceCells =
+      sourceSheet.cells && typeof sourceSheet.cells === 'object'
+        ? sourceSheet.cells
+        : {};
+    const nextCells = {};
+
+    for (const cellId of Object.keys(sourceCells)) {
+      const cell =
+        sourceCells[cellId] && typeof sourceCells[cellId] === 'object'
+          ? sourceCells[cellId]
+          : sourceCells[cellId];
+      if (!cell || typeof cell !== 'object') {
+        nextCells[cellId] = cell;
+        continue;
+      }
+      nextCells[cellId] = await externalizeCellRecordAttachmentArtifacts(cell, {
+        ...options,
+        sheetId,
+        cellId,
+      });
     }
 
     nextWorkbook.sheets[sheetId] = {

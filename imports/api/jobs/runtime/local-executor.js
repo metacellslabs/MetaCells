@@ -13,6 +13,8 @@ import {
   appendDeadLetter,
   appendJobLog,
   compactStoredJobPayload,
+  externalizeJobResultValue,
+  hydrateJobRecordPayload,
   Jobs,
   publishJobEvent,
 } from '../store.js';
@@ -291,6 +293,11 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
 
   async function markJobCompleted(job, resultValue) {
     const completedAt = nowDate();
+    const storedResultValue = await externalizeJobResultValue(resultValue, {
+      ownerType: 'job',
+      ownerId: String(job && job._id ? job._id : '').trim(),
+      fieldKey: 'result',
+    });
     const result = await Jobs.rawCollection().findOneAndUpdate(
       {
         _id: job._id,
@@ -300,7 +307,7 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
       {
         $set: {
           status: JOB_STATUS.COMPLETED,
-          result: resultValue,
+          result: storedResultValue,
           updatedAt: completedAt,
           completedAt,
           heartbeatAt: completedAt,
@@ -519,20 +526,23 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
 
   async function executeClaimedJob(type, job, handler) {
     const stopHeartbeat = startJobHeartbeat(job);
+    let runningJob = null;
     let timeoutTimer = null;
     let runPromise = null;
     try {
-      const runningJob = await markJobRunning(job);
+      runningJob = await markJobRunning(job);
       if (!runningJob) return;
+      runningJob = await hydrateJobRecordPayload(runningJob);
       const newerCellJob = await findNewerCellJob(runningJob);
       if (newerCellJob) {
         await appendJobLog(runningJob, 'skipped_stale', {
           newerJobId: String(newerCellJob._id || ''),
           newerStatus: String(newerCellJob.status || ''),
+          staleReason: String(newerCellJob.reason || ''),
         });
         await markJobCompleted(runningJob, {
           skipped: true,
-          reason: 'stale-cell-job',
+          reason: String(newerCellJob.reason || '') || 'stale-cell-job',
           newerJobId: String(newerCellJob._id || ''),
         });
         log('skipped.stale', {
@@ -540,6 +550,7 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
           type,
           newerJobId: String(newerCellJob._id || ''),
           newerStatus: String(newerCellJob.status || ''),
+          staleReason: String(newerCellJob.reason || ''),
         });
         return;
       }
@@ -591,7 +602,7 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
         log('completed', { jobId: runningJob._id, type });
       }
     } catch (error) {
-      await requeueFailedJob(job, error);
+      await requeueFailedJob(runningJob || job, error);
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       stopHeartbeat();

@@ -1203,24 +1203,21 @@ export const aiMethods = {
         forceRefresh: !!forceRefresh,
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
-        queueMeta: {
+        queueMeta: this.buildAsyncCellQueueMeta(sheetId, sourceCellId, {
           ...(options && options.virtualFormulaQueueMeta
             ? { virtualFormula: options.virtualFormulaQueueMeta }
             : {}),
           formulaKind: 'list',
-          sourceCellId: sourceCellId,
           triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
           triggeredBy:
             options && options.manualTriggerAI
               ? 'user'
-              : options && options.forceRefreshAI
-                ? 'refresh'
-                : 'auto',
+              : 'auto',
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           count: total,
           dependencies: dependencies,
           attachmentLinks: prepared.attachmentLinks,
-        },
+        }),
       },
     );
     if (runtimeMeta) {
@@ -1334,25 +1331,22 @@ export const aiMethods = {
         },
         systemPrompt: prepared.systemPrompt,
         userContent: prepared.userContent,
-        queueMeta: {
+        queueMeta: this.buildAsyncCellQueueMeta(sheetId, sourceCellId, {
           ...(options && options.virtualFormulaQueueMeta
             ? { virtualFormula: options.virtualFormulaQueueMeta }
             : {}),
           formulaKind: 'table',
-          sourceCellId: sourceCellId,
           triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
           triggeredBy:
             options && options.manualTriggerAI
               ? 'user'
-              : options && options.forceRefreshAI
-                ? 'refresh'
-                : 'auto',
+              : 'auto',
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           colsLimit: cols,
           rowsLimit: rows,
           dependencies: dependencies,
           attachmentLinks: prepared.attachmentLinks,
-        },
+        }),
       });
     if (tablePromiseOrValue && typeof tablePromiseOrValue.catch === 'function') {
       tablePromiseOrValue.catch(() => {});

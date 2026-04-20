@@ -82,6 +82,82 @@ test('CONFIRM accepts the preprocessed four-argument call shape', () => {
   });
 });
 
+test('CONFIRM accepts the preprocessed media-only call shape', () => {
+  const runtimeMeta = {};
+  const attachmentSource =
+    '__ATTACHMENT__:{"name":"poster.png","type":"image/png","binaryArtifactId":"bin-1"}';
+
+  const result = CONFIRM.execute({
+    args: [
+      'Publish this post?',
+      '',
+      attachmentSource,
+    ],
+    helpers: {
+      firstScalar(value) {
+        return value;
+      },
+    },
+    engine: {
+      getRuntimeMeta() {
+        return runtimeMeta;
+      },
+    },
+    options: {},
+    sheetId: 'sheet-1',
+    cellId: 'F6',
+  });
+
+  assert.equal(result, false);
+  assert.equal(runtimeMeta.actionFormulaInvocation.media, attachmentSource);
+  assert.equal(runtimeMeta.actionFormulaInvocation.deferredAction, null);
+});
+
+test('CONFIRM evaluates two-argument media calls without treating media as action', () => {
+  const runtimeMeta = {};
+  const attachmentSource =
+    '__ATTACHMENT__:{"name":"poster.png","type":"image/png","binaryArtifactId":"bin-1"}';
+  const engine = buildFormulaEngine({
+    B1: attachmentSource,
+    C1: '=CONFIRM("Publish this post?", @B1)',
+  });
+  engine.getRuntimeMeta = () => runtimeMeta;
+
+  const result = engine.evaluateCell('sheet-1', 'C1', {}, {});
+
+  assert.equal(result, false);
+  assert.equal(runtimeMeta.actionFormulaInvocation.media, attachmentSource);
+  assert.equal(runtimeMeta.actionFormulaInvocation.deferredAction, null);
+});
+
+test('CONFIRM rejects unsupported deferred action formulas', () => {
+  assert.throws(
+    () =>
+      CONFIRM.execute({
+        args: [
+          'Publish this post?',
+          '',
+          '__ATTACHMENT__:{"name":"poster.png","type":"image/png","binaryArtifactId":"bin-1"}',
+          '__CONFIRM_DEFERRED__:0046004f004f0028002900',
+        ],
+        helpers: {
+          firstScalar(value) {
+            return value;
+          },
+        },
+        engine: {
+          getRuntimeMeta() {
+            return {};
+          },
+        },
+        options: {},
+        sheetId: 'sheet-1',
+        cellId: 'F6',
+      }),
+    /CONFIRM deferred action does not support FOO yet/,
+  );
+});
+
 test('pending IMAGE dependency in CONFIRM records attachment dependency for waiting runs', () => {
   const engine = buildFormulaEngine(
     {

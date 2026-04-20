@@ -7,12 +7,10 @@ import {
   syncFloatingCellActionsPosition,
   toggleCellActionMenu,
 } from './cell-actions-runtime.js';
-
-function resolveCellInputFromEventTarget(target) {
-  var cell = target && target.closest ? target.closest('td') : null;
-  if (!cell) return null;
-  return cell.querySelector('.cell-anchor-input');
-}
+import {
+  resolveGridCellInputFromEvent,
+  resolveGridCellInputFromTarget,
+} from './grid-pointer-hit-test-runtime.js';
 
 function isCellOutputLinkTarget(target) {
   return !!(
@@ -124,30 +122,34 @@ export function bindDelegatedCellShellEvents(app) {
 
   app.table.addEventListener('click', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
-    var input = resolveCellInputFromEventTarget(e.target);
     if (
       e.target.closest &&
       e.target.closest('.cell-action-menu-item') &&
       e.target.closest('.cell-action-menu-item').dataset &&
       e.target.closest('.cell-action-menu-item').dataset.menuAction
     ) {
+      var menuInput = resolveGridCellInputFromTarget(app, e.target);
+      var input = menuInput;
       if (!input) return;
       handleCellActionMenuItemClick(app, input, e);
       return;
     }
     if (e.target.closest && e.target.closest('.cell-action-trigger')) {
+      var triggerInput = resolveGridCellInputFromTarget(app, e.target);
+      var input = triggerInput;
       if (!input) return;
       handleCellActionClick(app, input, e);
       return;
     }
     closeAllCellActionMenus(app.table);
+    var input = resolveGridCellInputFromEvent(app, e);
     if (!input) return;
     handleCellShellClick(app, input, e);
   });
 
   app.table.addEventListener('dblclick', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
-    var input = resolveCellInputFromEventTarget(e.target);
+    var input = resolveGridCellInputFromEvent(app, e);
     if (!input) return;
     handleCellShellDoubleClick(app, input, e);
   });
@@ -157,26 +159,29 @@ export function bindDelegatedCellShellEvents(app) {
     if (!(e.target.closest && e.target.closest('.cell-actions'))) {
       closeAllCellActionMenus(app.table);
     }
-    var input = resolveCellInputFromEventTarget(e.target);
-    if (!input) return;
     if (e.target.closest && e.target.closest('.fill-handle')) {
+      var fillInput = resolveGridCellInputFromTarget(app, e.target);
+      var input = fillInput;
+      if (!input) return;
       handleCellFillHandleMouseDown(app, input, e);
       return;
     }
+    var input = resolveGridCellInputFromEvent(app, e);
+    if (!input) return;
     handleCellShellMouseDown(app, input, e);
   });
 
   app.table.addEventListener('mouseover', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
     if (e.target.closest && e.target.closest('.cell-actions')) return;
-    var input = resolveCellInputFromEventTarget(e.target);
+    var input = resolveGridCellInputFromEvent(app, e);
     if (!input) return;
     showFloatingCellActions(app, input);
   });
 
   app.table.addEventListener('focusin', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
-    var input = resolveCellInputFromEventTarget(e.target);
+    var input = resolveGridCellInputFromEvent(app, e);
     if (!input) return;
     showFloatingCellActions(app, input);
   });

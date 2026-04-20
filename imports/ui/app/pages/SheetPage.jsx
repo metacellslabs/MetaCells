@@ -54,6 +54,36 @@ function normalizeActionRequests(items) {
   return Array.isArray(items) ? items : [];
 }
 
+function getActionRequestId(request) {
+  return String(request && request._id ? request._id : '').trim();
+}
+
+function isPendingActionRequest(request) {
+  const status = String(request && request.status ? request.status : '')
+    .trim()
+    .toLowerCase();
+  return status === 'pending' || status === 'partially-approved';
+}
+
+function mergePendingActionRequest(currentRequests, request) {
+  const requestId = getActionRequestId(request);
+  if (!requestId) return currentRequests;
+  const nextRequests = Array.isArray(currentRequests) ? currentRequests.slice() : [];
+  const existingIndex = nextRequests.findIndex((item) => getActionRequestId(item) === requestId);
+
+  if (!isPendingActionRequest(request)) {
+    if (existingIndex === -1) return currentRequests;
+    nextRequests.splice(existingIndex, 1);
+    return nextRequests;
+  }
+
+  if (existingIndex === -1) {
+    return [request].concat(nextRequests);
+  }
+  nextRequests[existingIndex] = request;
+  return nextRequests;
+}
+
 function isNewFormulaDefinitionRaw(rawValue) {
   return /^=\s*NEWFORMULA\s*\(/i.test(String(rawValue || '').trim());
 }
@@ -413,6 +443,7 @@ export function SheetPage({
   const [approvalArchiveRequests, setApprovalArchiveRequests] = useState([]);
   const [isApprovalSidebarOpen, setIsApprovalSidebarOpen] = useState(false);
   const [approvalSidebarMode, setApprovalSidebarMode] = useState('pending');
+  const [approvalBadgePulseKey, setApprovalBadgePulseKey] = useState(0);
   const [isLoadingApprovalRequests, setIsLoadingApprovalRequests] = useState(false);
   const [isLoadingApprovalArchive, setIsLoadingApprovalArchive] = useState(false);
   const [isLoadingMoreApprovalArchive, setIsLoadingMoreApprovalArchive] = useState(false);
@@ -613,7 +644,10 @@ export function SheetPage({
   useEffect(() => {
     setIsLoading(true);
     setLoadErrorText('');
-    Promise.allSettled([rpc('sheets.one', sheetId), rpc('settings.get')])
+    Promise.allSettled([
+      rpc('sheets.one', sheetId),
+      rpc('settings.get'),
+    ])
       .then(([sheetResult, settingsResult]) => {
         if (sheetResult.status === 'fulfilled') {
           setSheet(normalizeSheetPayload(sheetResult.value));
@@ -799,17 +833,15 @@ export function SheetPage({
       ) || addedRequests[0];
     const requestId = String(preferredRequest && preferredRequest._id ? preferredRequest._id : '');
     if (!requestId) return;
+    setApprovalBadgePulseKey((current) => current + 1);
     pendingApprovalScrollRequestIdRef.current = requestId;
-    setApprovalSidebarMode('pending');
-    setIsApprovalSidebarOpen(true);
-    if (
-      preferredRequest &&
-      preferredRequest.payload &&
-      preferredRequest.payload.interaction
-    ) {
+
+    if (!isApprovalSidebarOpen || approvalSidebarMode === 'archive') return;
+
+    if (preferredRequest && preferredRequest.payload && preferredRequest.payload.interaction) {
       setActiveInteractionRequestId(requestId);
     }
-  }, [approvalRequests, workbookUiState]);
+  }, [approvalRequests, approvalSidebarMode, isApprovalSidebarOpen, workbookUiState]);
 
   useEffect(() => {
     if (!activeInteractionRequestId) return;
@@ -903,7 +935,7 @@ export function SheetPage({
           request &&
           String(request.sheetDocumentId || '') === String(sheetId || '')
         ) {
-          loadApprovalRequests();
+          setApprovalRequests((current) => mergePendingActionRequest(current, request));
           if (approvalSidebarMode === 'archive') {
             loadApprovalArchivePage({ offset: 0, append: false });
           }
@@ -936,7 +968,7 @@ export function SheetPage({
       }
     });
     return unsubscribe;
-  }, [approvalSidebarMode, loadApprovalArchivePage, loadApprovalRequests, navigate, sheetId]);
+  }, [approvalSidebarMode, loadApprovalArchivePage, navigate, sheetId]);
 
   const handleRespondToApprovalRequest = async (request, decision) => {
     const requestId = String(request && request._id ? request._id : '').trim();
@@ -944,13 +976,13 @@ export function SheetPage({
     setBusyApprovalRequestId(requestId);
     setApprovalPendingErrorText('');
     try {
-      await rpc('actions.respond', {
+      const updatedRequest = await rpc('actions.respond', {
         requestId,
         actorId: DEFAULT_ACTION_ACTOR_ID,
         decision,
         channel: 'desktop',
       });
-      await loadApprovalRequests();
+      setApprovalRequests((current) => mergePendingActionRequest(current, updatedRequest));
     } catch (error) {
       console.error('Failed to respond to approval request', error);
       setApprovalPendingErrorText(
@@ -1301,7 +1333,8 @@ export function SheetPage({
               canApplyRemoteWorkbook: () => canApplyRemoteWorkbook(),
               applyRemoteSheetData: (sheetData) =>
                 applyRemoteSheetDataToRuntime(sheetData),
-              fetchRemoteSheetData: () => rpc('sheets.one', sheetId),
+              fetchRemoteSheetData: () =>
+                rpc('sheets.one', sheetId),
               onStateChange: () => {
                 if (!appRef.current) return;
                 if (typeof appRef.current.syncEditorOverlay === 'function') {
@@ -2098,6 +2131,7 @@ export function SheetPage({
             activeVirtualFormulaUi={activeVirtualFormulaUi}
             onOpenApprovals={() => setIsApprovalSidebarOpen((current) => !current)}
             approvalsCount={approvalRequests.length}
+            approvalsPulseKey={approvalBadgePulseKey}
           />
           <SheetFormulaBarFormatRow
             workbookUiState={workbookUiState}

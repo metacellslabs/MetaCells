@@ -1,7 +1,7 @@
 import {
   createEmptyWorkbook,
   WorkbookStorageAdapter,
-} from '../../engine/workbook-storage-adapter.js';
+} from '../../engine/server-workbook-storage-adapter.js';
 import { computeSheetSnapshot } from './server/compute.js';
 import { buildAttachmentSourceValue } from '../artifacts/index.js';
 

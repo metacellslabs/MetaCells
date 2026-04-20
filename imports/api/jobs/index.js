@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { getDb } from '../../../lib/db.js';
@@ -28,6 +30,7 @@ import {
 } from './registry.js';
 import { executeJetStreamDeliveredJob as runJetStreamDeliveredJob } from './runtime/jetstream-executor.js';
 import { createLocalJobsExecutor } from './runtime/local-executor.js';
+import { registerLatestCellJobToken } from './runtime/stale-check.js';
 import {
   startJetStreamWorkerRuntime,
   startLocalWorkerRuntime,
@@ -41,6 +44,8 @@ import {
 import {
   appendJobLog,
   DeadLetterJobs,
+  externalizeJobPayloadValue,
+  hydrateJobRecordPayload,
   JobLogs,
   Jobs,
   publishJobEvent,
@@ -168,39 +173,111 @@ function loadActiveJobViews(limit, now = new Date()) {
   const rows = getDb('runtime')
     .prepare(
       `
-        SELECT
-          id,
-          json_extract(doc, '$.type') AS type,
-          json_extract(doc, '$.status') AS status,
-          json_extract(doc, '$.attempts') AS attempts,
-          json_extract(doc, '$.maxAttempts') AS maxAttempts,
-          json_extract(doc, '$.dedupeKey') AS dedupeKey,
-          json_extract(doc, '$.lastError') AS lastError,
-          json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
-          json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
-          json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
-          json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
-          ${createdAtSql} AS createdAt,
-          ${updatedAtSql} AS updatedAt,
-          ${startedAtSql} AS startedAt,
-          ${completedAtSql} AS completedAt,
-          ${runAtSql} AS runAt,
-          ${notBeforeAtSql} AS notBeforeAt,
-          ${nextRetryAtSql} AS nextRetryAt
-        FROM documents
-        WHERE collection_name = 'jobs'
-          AND (
-            json_extract(doc, '$.status') IN ('queued', 'retrying')
-            OR (
-              json_extract(doc, '$.status') IN ('leased', 'running')
-              AND ${lockUntilSql} > ?
-            )
-          )
-        ORDER BY ${updatedAtSql} DESC, ${createdAtSql} DESC
+        SELECT *
+        FROM (
+          SELECT
+            id,
+            json_extract(doc, '$.type') AS type,
+            json_extract(doc, '$.status') AS status,
+            json_extract(doc, '$.attempts') AS attempts,
+            json_extract(doc, '$.maxAttempts') AS maxAttempts,
+            json_extract(doc, '$.dedupeKey') AS dedupeKey,
+            json_extract(doc, '$.lastError') AS lastError,
+            json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
+            json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
+            json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
+            json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
+            ${createdAtSql} AS createdAt,
+            ${updatedAtSql} AS updatedAt,
+            ${startedAtSql} AS startedAt,
+            ${completedAtSql} AS completedAt,
+            ${runAtSql} AS runAt,
+            ${notBeforeAtSql} AS notBeforeAt,
+            ${nextRetryAtSql} AS nextRetryAt
+          FROM documents
+          WHERE collection_name = 'jobs'
+            AND json_extract(doc, '$.status') = 'queued'
+          UNION ALL
+          SELECT
+            id,
+            json_extract(doc, '$.type') AS type,
+            json_extract(doc, '$.status') AS status,
+            json_extract(doc, '$.attempts') AS attempts,
+            json_extract(doc, '$.maxAttempts') AS maxAttempts,
+            json_extract(doc, '$.dedupeKey') AS dedupeKey,
+            json_extract(doc, '$.lastError') AS lastError,
+            json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
+            json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
+            json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
+            json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
+            ${createdAtSql} AS createdAt,
+            ${updatedAtSql} AS updatedAt,
+            ${startedAtSql} AS startedAt,
+            ${completedAtSql} AS completedAt,
+            ${runAtSql} AS runAt,
+            ${notBeforeAtSql} AS notBeforeAt,
+            ${nextRetryAtSql} AS nextRetryAt
+          FROM documents
+          WHERE collection_name = 'jobs'
+            AND json_extract(doc, '$.status') = 'retrying'
+          UNION ALL
+          SELECT
+            id,
+            json_extract(doc, '$.type') AS type,
+            json_extract(doc, '$.status') AS status,
+            json_extract(doc, '$.attempts') AS attempts,
+            json_extract(doc, '$.maxAttempts') AS maxAttempts,
+            json_extract(doc, '$.dedupeKey') AS dedupeKey,
+            json_extract(doc, '$.lastError') AS lastError,
+            json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
+            json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
+            json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
+            json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
+            ${createdAtSql} AS createdAt,
+            ${updatedAtSql} AS updatedAt,
+            ${startedAtSql} AS startedAt,
+            ${completedAtSql} AS completedAt,
+            ${runAtSql} AS runAt,
+            ${notBeforeAtSql} AS notBeforeAt,
+            ${nextRetryAtSql} AS nextRetryAt
+          FROM documents
+          WHERE collection_name = 'jobs'
+            AND json_extract(doc, '$.status') = 'leased'
+            AND ${lockUntilSql} > ?
+          UNION ALL
+          SELECT
+            id,
+            json_extract(doc, '$.type') AS type,
+            json_extract(doc, '$.status') AS status,
+            json_extract(doc, '$.attempts') AS attempts,
+            json_extract(doc, '$.maxAttempts') AS maxAttempts,
+            json_extract(doc, '$.dedupeKey') AS dedupeKey,
+            json_extract(doc, '$.lastError') AS lastError,
+            json_extract(doc, '$.payload.queueMeta.sheetDocumentId') AS sheetDocumentId,
+            json_extract(doc, '$.payload.queueMeta.activeSheetId') AS activeSheetId,
+            json_extract(doc, '$.payload.queueMeta.sourceCellId') AS sourceCellId,
+            json_extract(doc, '$.payload.binaryArtifactId') AS binaryArtifactId,
+            ${createdAtSql} AS createdAt,
+            ${updatedAtSql} AS updatedAt,
+            ${startedAtSql} AS startedAt,
+            ${completedAtSql} AS completedAt,
+            ${runAtSql} AS runAt,
+            ${notBeforeAtSql} AS notBeforeAt,
+            ${nextRetryAtSql} AS nextRetryAt
+          FROM documents
+          WHERE collection_name = 'jobs'
+            AND json_extract(doc, '$.status') = 'running'
+            AND ${lockUntilSql} > ?
+        )
+        ORDER BY updatedAt DESC, createdAt DESC
         LIMIT ?
       `,
     )
-    .all(now.toISOString(), Math.max(1, Number(limit) || 200));
+    .all(
+      now.toISOString(),
+      now.toISOString(),
+      Math.max(1, Number(limit) || 200),
+    );
   return rows
     .map((row) => buildJobSummaryRecord(row))
     .filter(Boolean)
@@ -457,6 +534,7 @@ export async function enqueueDurableJob({
       await appendJobLog(existing, 'dedupe_hit', {
         dedupeKey: normalizedDedupeKey,
       });
+      registerLatestCellJobToken(existing);
       return existing;
     }
 
@@ -479,6 +557,7 @@ export async function enqueueDurableJob({
   }
 
   const createdAt = nowDate();
+  const jobId = crypto.randomUUID();
   const normalizedStalePolicy = String(stalePolicy || '').trim();
   const backendCapabilities = getJobsBackendCapabilities();
   const scheduledRunAt = runAt instanceof Date ? runAt : createdAt;
@@ -488,8 +567,13 @@ export async function enqueueDurableJob({
       ? scheduledRunAt
       : null;
   const jobDoc = {
+    _id: jobId,
     type: normalizedType,
-    payload: normalizedPayload,
+    payload: await externalizeJobPayloadValue(normalizedPayload, {
+      ownerType: 'job',
+      ownerId: jobId,
+      fieldKey: 'payload',
+    }),
     dedupeKey: normalizedDedupeKey,
     stalePolicy: normalizedStalePolicy,
     status: JOB_STATUS.QUEUED,
@@ -537,8 +621,12 @@ export async function enqueueDurableJob({
         }),
   };
 
-  const jobId = await Jobs.insertAsync(jobDoc);
+  await Jobs.insertAsync(jobDoc);
   const job = await Jobs.findOneAsync(jobId);
+  registerLatestCellJobToken({
+    ...jobDoc,
+    payload: normalizedPayload,
+  });
   await appendJobLog(job, 'queued', {
     dedupeKey: normalizedDedupeKey,
     runAt: job && job.runAt ? job.runAt : null,
@@ -569,7 +657,7 @@ export async function enqueueDurableJob({
     });
     await failJobBackendEnqueue(job, error);
   }
-  return job;
+  return hydrateJobRecordPayload(job);
 }
 
 export async function waitForJobResult(jobId, options = {}) {
@@ -595,7 +683,13 @@ export async function waitForJobResult(jobId, options = {}) {
       throw new Error(`Job ${jobId} not found`);
     }
     if (job.status === JOB_STATUS.COMPLETED) {
-      return job.result;
+      const hydratedJob = await hydrateJobRecordPayload({
+        _id: String(jobId || ''),
+        result: job.result,
+      });
+      return hydratedJob && Object.prototype.hasOwnProperty.call(hydratedJob, 'result')
+        ? hydratedJob.result
+        : job.result;
     }
     if (job.status === JOB_STATUS.FAILED) {
       throw new Error(String(job.lastError || 'Job failed'));
@@ -689,7 +783,7 @@ registerMethods({
   },
   async 'jobs.get'(jobId) {
     check(jobId, String);
-    return Jobs.findOneAsync(jobId);
+    return hydrateJobRecordPayload(await Jobs.findOneAsync(jobId));
   },
   async 'jobs.logs'(jobId, limit = 100) {
     check(jobId, String);

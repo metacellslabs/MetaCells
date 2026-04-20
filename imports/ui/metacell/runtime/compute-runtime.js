@@ -82,6 +82,71 @@ function getResultSheetPatch(result, sheetId, changedCellIds) {
   return null;
 }
 
+function pushUniqueCellId(target, cellId) {
+  var normalized = String(cellId || '').trim().toUpperCase();
+  if (!normalized) return;
+  if (target.indexOf(normalized) === -1) target.push(normalized);
+}
+
+function collectSheetPatchCellIds(sheetPatch) {
+  return sheetPatch && typeof sheetPatch === 'object'
+    ? Object.keys(sheetPatch)
+        .map(function (cellId) {
+          return String(cellId || '').trim().toUpperCase();
+        })
+        .filter(Boolean)
+    : [];
+}
+
+function mergeComputeResultRenderCellIds(changedCellIds, sheetPatch, hintedCellIds) {
+  var merged = [];
+  normalizeChangedCellIds(changedCellIds).forEach(function (cellId) {
+    pushUniqueCellId(merged, cellId);
+  });
+  collectSheetPatchCellIds(sheetPatch).forEach(function (cellId) {
+    pushUniqueCellId(merged, cellId);
+  });
+  normalizeChangedCellIds(hintedCellIds).forEach(function (cellId) {
+    pushUniqueCellId(merged, cellId);
+  });
+  return merged;
+}
+
+function parseRevisionTime(value) {
+  var text = String(value || '').trim();
+  if (!text) return 0;
+  var parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function isRevisionOlderThan(nextRevision, currentRevision) {
+  var next = String(nextRevision || '').trim();
+  var current = String(currentRevision || '').trim();
+  if (!next || !current || next === current) return false;
+  var nextTime = parseRevisionTime(next);
+  var currentTime = parseRevisionTime(current);
+  if (nextTime && currentTime) return nextTime < currentTime;
+  return next < current;
+}
+
+function getStoredCellSourceVersion(app, sheetId, cellId) {
+  try {
+    if (
+      app &&
+      app.storage &&
+      typeof app.storage.getCellVersionInfo === 'function'
+    ) {
+      var info = app.storage.getCellVersionInfo(sheetId, cellId);
+      return (
+        Number(info && info.sourceVersion) ||
+        Number(info && info.version) ||
+        0
+      );
+    }
+  } catch (_error) {}
+  return 0;
+}
+
 function applyServerRuntimePatch(app, sheetId, sheetPatch) {
   if (
     !app ||
@@ -107,8 +172,18 @@ function applyServerRuntimePatch(app, sheetId, sheetPatch) {
       continue;
     }
     var localSource = String(app.getRawCellValue(cellId) || '');
-    var nextSource = String(patch.source || '');
-    if (localSource && localSource !== nextSource) return false;
+    var patchSourceProvided = Object.prototype.hasOwnProperty.call(patch, 'source');
+    var nextSource = patchSourceProvided ? String(patch.source || '') : '';
+    if (patchSourceProvided && localSource && localSource !== nextSource) return false;
+    var patchSourceVersion = Number(patch.sourceVersion || 0);
+    var currentSourceVersion = getStoredCellSourceVersion(app, sheetId, cellId);
+    if (
+      patchSourceVersion > 0 &&
+      currentSourceVersion > 0 &&
+      patchSourceVersion < currentSourceVersion
+    ) {
+      return false;
+    }
     if (!app.storage.applyServerCellPatch(sheetId, cellId, patch)) return false;
   }
   return true;
@@ -430,7 +505,7 @@ export function computeAll(app) {
 
   var didResort = app.applyAutoResort();
   var requestCache = getRequestRuntimeCache(app);
-  var requestToken = ++requestCache.refreshToken;
+  var requestToken = ++requestCache.computeToken;
   var activeSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
@@ -497,6 +572,14 @@ export function computeAll(app) {
         hasRuntimePatch: !!selectivePatch,
       });
       if (requestToken !== requestCache.computeToken) {
+        finishManualUpdate();
+        return;
+      }
+      if (
+        result &&
+        result.runtimeRevision &&
+        isRevisionOlderThan(result.runtimeRevision, app.serverWorkbookRevision)
+      ) {
         finishManualUpdate();
         return;
       }
@@ -638,7 +721,7 @@ export function refreshVisibleSheetFromServer(app) {
   }
 
   var requestCache = getRequestRuntimeCache(app);
-  var requestToken = ++requestCache.computeToken;
+  var requestToken = ++requestCache.refreshToken;
   var activeSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
@@ -686,6 +769,13 @@ export function refreshVisibleSheetFromServer(app) {
     .then(function (result) {
       if (requestToken !== requestCache.refreshToken) return null;
       if (activeSheetId !== app.activeSheetId) return null;
+      if (
+        result &&
+        result.runtimeRevision &&
+        isRevisionOlderThan(result.runtimeRevision, app.serverWorkbookRevision)
+      ) {
+        return null;
+      }
       var refreshPatch = getResultSheetPatch(
         result,
         activeSheetId,
@@ -727,9 +817,14 @@ export function refreshVisibleSheetFromServer(app) {
         result && Array.isArray(result.changedCellIds) && result.changedCellIds.length
           ? result.changedCellIds
           : hintedChangedCellIds;
+      var renderCellIds = mergeComputeResultRenderCellIds(
+        changedCellIds,
+        refreshPatch,
+        hintedChangedCellIds,
+      );
 
       if (appliedRefreshPatch) {
-        renderChangedCellIds(app, changedCellIds);
+        renderChangedCellIds(app, renderCellIds);
         return result;
       }
       if (refreshChangedCellIds.length || refreshPatch) {
@@ -740,7 +835,7 @@ export function refreshVisibleSheetFromServer(app) {
 
       var renderTargets = getRenderTargetsForComputeResult(
         app,
-        changedCellIds,
+        renderCellIds,
         false,
       );
       renderTargets.forEach(function (input) {
@@ -806,7 +901,7 @@ export function refreshVisibleSheetFromServer(app) {
 }
 
 export { applyRightOverflowText, measureOutputRequiredWidth };
-export { getRenderTargetsForComputeResult };
+export { getRenderTargetsForComputeResult, mergeComputeResultRenderCellIds };
 
 function needsFormulaRecompute(app, sheetId, input, options) {
   var opts = options && typeof options === 'object' ? options : {};
@@ -876,12 +971,16 @@ function hasVisibleExplicitAsyncSkeletonCells(app) {
       typeof app.getRawCellValue === 'function'
         ? String(app.getRawCellValue(input.id) || '')
         : '';
-    if (
-      !raw ||
-      !app ||
-      typeof app.isExplicitAsyncFormulaRaw !== 'function' ||
-      !app.isExplicitAsyncFormulaRaw(raw)
-    ) {
+    var meta =
+      app && typeof app.getCellMeta === 'function'
+        ? app.getCellMeta(input.id)
+        : null;
+    var isExplicitAsync =
+      app &&
+      typeof app.isExplicitAsyncFormulaRaw === 'function' &&
+      app.isExplicitAsyncFormulaRaw(raw);
+    var isAIFormulaCell = isAIFormula(raw, meta);
+    if (!raw || (!isExplicitAsync && !isAIFormulaCell)) {
       continue;
     }
     var state = String(app.storage.getCellState(sheetId, input.id) || '');
@@ -901,12 +1000,18 @@ function scheduleUncomputedCheck(app) {
   var delayMs = Math.max(250, Number(app.uncomputedMonitorMs) || 2000);
   app.uncomputedMonitorId = window.setTimeout(function () {
     app.uncomputedMonitorId = null;
-    if (!app.backgroundComputeEnabled) return;
+    if (!app.backgroundComputeEnabled) {
+      scheduleUncomputedCheck(app);
+      return;
+    }
     if (app.bulkRecomputeActive) {
       scheduleUncomputedCheck(app);
       return;
     }
-    if (app.hasActiveEditSession && app.hasActiveEditSession()) return;
+    if (app.hasActiveEditSession && app.hasActiveEditSession()) {
+      scheduleUncomputedCheck(app);
+      return;
+    }
     if (!app.serverPushEventsEnabled && app.aiService.hasInFlightWork()) {
       scheduleUncomputedCheck(app);
       return;

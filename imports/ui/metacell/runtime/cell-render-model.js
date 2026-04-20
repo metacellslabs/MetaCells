@@ -301,6 +301,16 @@ export function isAIFormulaRaw(rawValue, metaValue) {
   return isAIFormula(rawValue, metaValue);
 }
 
+function isProgressDisplayText(value) {
+  var normalizedValue = value == null ? '' : String(value).trim();
+  return (
+    normalizedValue === '...' ||
+    normalizedValue === '...asking' ||
+    normalizedValue === '...asking ai' ||
+    normalizedValue === '...waiting'
+  );
+}
+
 function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
   var normalizedSheetId = String(sheetId || '');
   var raw = String(rawValue || '');
@@ -540,6 +550,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     targetSheetId,
     raw,
   );
+  var shouldUseResolvedAIFallback = false;
   if (!showFormulas && !attachment && !errorHint && isAIFormulaRaw(raw, cellMeta)) {
     var normalizedDisplayValue = String(displayValue == null ? '' : displayValue).trim();
     var normalizedRawValue = String(raw || '').trim();
@@ -574,6 +585,23 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     } else if (normalizedDisplayValue === normalizedRawValue && visiblePrompt) {
       displayValue = visiblePrompt;
     }
+    var fallbackValue = normalizedComputedValue
+      ? storedComputed
+      : normalizedDisplayValue
+        ? displayValue
+        : '';
+    var normalizedFallbackValue = String(fallbackValue || '').trim();
+    shouldUseResolvedAIFallback = !!(
+      (cellState === 'pending' || cellState === 'stale') &&
+      normalizedFallbackValue &&
+      !isProgressDisplayText(normalizedFallbackValue) &&
+      normalizedFallbackValue !== normalizedRawValue &&
+      (!normalizedVisiblePrompt ||
+        normalizedFallbackValue !== normalizedVisiblePrompt)
+    );
+    if (shouldUseResolvedAIFallback) {
+      displayValue = fallbackValue;
+    }
   }
   var showAISkeleton =
     !showFormulas &&
@@ -587,6 +615,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
       String(app.aiService.getMode() || '') === 'manual'
     ) &&
     (cellState === 'pending' || cellState === 'stale') &&
+    !shouldUseResolvedAIFallback &&
     (String(displayValue == null ? '' : displayValue).trim() === '...' ||
       isAIFormulaRaw(raw, cellMeta));
   if (waitingDependencyRefs.length > 0) {
@@ -598,7 +627,8 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     !errorHint &&
     isAIFormulaRaw(raw, cellMeta) &&
     (cellState === 'pending' || cellState === 'stale') &&
-    waitingDependencyRefs.length === 0
+    waitingDependencyRefs.length === 0 &&
+    !shouldUseResolvedAIFallback
   ) {
     displayValue =
       aiResultMode === 'list' || aiResultMode === 'table'

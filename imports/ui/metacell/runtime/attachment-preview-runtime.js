@@ -14,6 +14,31 @@ function publishAttachmentUiState(app) {
   }
 }
 
+function bumpAttachmentContentBodyVersion(app) {
+  if (!app) return 0;
+  var current = Number(app.attachmentContentBodyVersion || 0);
+  var next = current + 1;
+  app.attachmentContentBodyVersion = next;
+  return next;
+}
+
+function setAttachmentContentOverlayBody(app, body) {
+  if (!app) return 0;
+  app.attachmentContentBody = String(body == null ? '' : body);
+  return bumpAttachmentContentBodyVersion(app);
+}
+
+function setAttachmentContentOverlayUiState(app, payload) {
+  if (!app) return;
+  var source = payload && typeof payload === 'object' ? payload : {};
+  app.attachmentContentUiState = {
+    open: source.open === true,
+    title: String(source.title || ''),
+    status: String(source.status || 'ready'),
+    bodyVersion: Number(source.bodyVersion || 0),
+  };
+}
+
 function getAttachmentPreviewKind(attachment) {
   var source = attachment && typeof attachment === 'object' ? attachment : {};
   var type = String(source.type || '').toLowerCase();
@@ -40,8 +65,13 @@ export function canPreviewAttachmentFile(attachment) {
 
 export function hideAttachmentContentOverlay(app) {
   if (!app) return;
+  setAttachmentContentOverlayBody(app, '');
   app.attachmentContentUiState = null;
   publishAttachmentUiState(app);
+}
+
+export function getAttachmentContentOverlayBody(app) {
+  return app ? String(app.attachmentContentBody || '') : '';
 }
 
 async function loadAttachmentContentText(attachment) {
@@ -61,29 +91,38 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
   var attachment = resolveCellAttachment(app, sheetId, cellId);
   if (!attachment) return;
   var name = String(attachment.name || 'Attached file');
-  app.attachmentContentUiState = {
+  setAttachmentContentOverlayUiState(app, {
     open: true,
     title: name,
-    body: 'Loading...',
-  };
+    status: 'loading',
+    bodyVersion: setAttachmentContentOverlayBody(app, 'Loading...'),
+  });
   publishAttachmentUiState(app);
   try {
     var text = await loadAttachmentContentText(attachment);
-    app.attachmentContentUiState = {
+    setAttachmentContentOverlayUiState(app, {
       open: true,
       title: name,
-      body: text || 'No extracted text content is available for this attachment.',
-    };
+      status: 'ready',
+      bodyVersion: setAttachmentContentOverlayBody(
+        app,
+        text || 'No extracted text content is available for this attachment.',
+      ),
+    });
     publishAttachmentUiState(app);
   } catch (error) {
-    app.attachmentContentUiState = {
+    setAttachmentContentOverlayUiState(app, {
       open: true,
       title: name,
-      body: String(
-        (error && (error.reason || error.message)) ||
-          'Failed to load extracted content',
-      ).trim(),
-    };
+      status: 'error',
+      bodyVersion: setAttachmentContentOverlayBody(
+        app,
+        String(
+          (error && (error.reason || error.message)) ||
+            'Failed to load extracted content',
+        ).trim(),
+      ),
+    });
     publishAttachmentUiState(app);
   }
 }

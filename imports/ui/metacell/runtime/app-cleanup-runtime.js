@@ -53,4 +53,6 @@ export function destroySpreadsheetAppRuntime(app) {
   app.floatingAttachmentPreview = null;
   app.floatingAttachmentPreviewUiState = null;
   app.attachmentContentUiState = null;
+  app.attachmentContentBody = '';
+  app.attachmentContentBodyVersion = 0;
 }

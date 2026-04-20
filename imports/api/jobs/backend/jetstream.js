@@ -102,6 +102,207 @@ function buildConsumerName(type) {
   return `${DEFAULT_DURABLE_PREFIX}_${token}`;
 }
 
+function getWorkerInstanceId() {
+  return (
+    String(process.env.METACELLS_WORKER_INSTANCE_ID || '').trim() ||
+    String(process.env.METACELLS_WORKER_NAME || '').trim() ||
+    `worker-pid-${process.pid || '0'}`
+  );
+}
+
+function normalizePositiveInteger(value, fallback, minimum = 1) {
+  const parsed = parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed < minimum) return fallback;
+  return parsed;
+}
+
+function buildConsumerConfig(type, options = {}) {
+  const ackWaitMs = Math.max(
+    5_000,
+    normalizePositiveInteger(options.ackWaitMs, DEFAULT_PULL_EXPIRES_MS),
+  );
+  const maxDeliver = Math.max(
+    1,
+    normalizePositiveInteger(options.maxDeliver, 1),
+  );
+  const concurrency = Math.max(
+    1,
+    normalizePositiveInteger(options.concurrency, 1),
+  );
+  const maxWaiting = Math.max(
+    8,
+    normalizePositiveInteger(options.maxWaiting, concurrency * 4),
+  );
+  return {
+    durable_name: buildConsumerName(type),
+    ack_policy: AckPolicy.Explicit,
+    deliver_policy: DeliverPolicy.All,
+    replay_policy: ReplayPolicy.Instant,
+    ack_wait: nanos(ackWaitMs),
+    max_deliver: maxDeliver,
+    max_waiting: maxWaiting,
+    max_ack_pending: concurrency,
+    filter_subject: buildTypeSubject(type),
+    inactive_threshold: nanos(10 * 60_000),
+  };
+}
+
+function normalizeNanos(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function getConsumerConfigMismatches(currentConfig, expectedConfig) {
+  const current =
+    currentConfig && typeof currentConfig === 'object' ? currentConfig : {};
+  const expected =
+    expectedConfig && typeof expectedConfig === 'object' ? expectedConfig : {};
+  const checks = [
+    ['ack_policy', String],
+    ['deliver_policy', String],
+    ['replay_policy', String],
+    ['ack_wait', normalizeNanos],
+    ['max_deliver', Number],
+    ['max_waiting', Number],
+    ['max_ack_pending', Number],
+    ['filter_subject', String],
+    ['inactive_threshold', normalizeNanos],
+  ];
+  return checks
+    .map(([key, normalizer]) => {
+      const currentValue = normalizer(current[key] ?? '');
+      const expectedValue = normalizer(expected[key] ?? '');
+      if (currentValue === expectedValue) return null;
+      return {
+        field: key,
+        current: currentValue,
+        expected: expectedValue,
+      };
+    })
+    .filter(Boolean);
+}
+
+function hasRecreateOnlyConsumerMismatch(mismatches) {
+  const recreateOnlyFields = new Set([
+    'ack_policy',
+    'deliver_policy',
+    'replay_policy',
+    'filter_subject',
+  ]);
+  return mismatches.some((mismatch) =>
+    recreateOnlyFields.has(String(mismatch.field || '')),
+  );
+}
+
+async function recreateConsumerIfIdle(jsm, stream, durable, config, info, reason) {
+  const ackPending = Number(info && info.num_ack_pending) || 0;
+  if (ackPending > 0) {
+    log('consumer.config_recreate_deferred', {
+      stream,
+      durable,
+      workerInstanceId: getWorkerInstanceId(),
+      ackPending,
+      reason,
+    });
+    return info;
+  }
+  await withTimeout(
+    jsm.consumers.delete(stream, durable),
+    'jetstream consumer.delete',
+  );
+  const recreated = await withTimeout(
+    jsm.consumers.add(stream, config),
+    'jetstream consumer.recreate',
+  );
+  log('consumer.config_recreated', {
+    stream,
+    durable,
+    workerInstanceId: getWorkerInstanceId(),
+    maxAckPending: config.max_ack_pending,
+    reason,
+  });
+  return recreated;
+}
+
+async function updateOrRecreateConsumer(jsm, stream, durable, config, info) {
+  const mismatches = getConsumerConfigMismatches(info && info.config, config);
+  if (!mismatches.length) return info;
+  log('consumer.config_mismatch', {
+    stream,
+    durable,
+    workerInstanceId: getWorkerInstanceId(),
+    mismatches,
+  });
+  if (hasRecreateOnlyConsumerMismatch(mismatches)) {
+    try {
+      return await recreateConsumerIfIdle(
+        jsm,
+        stream,
+        durable,
+        config,
+        info,
+        'recreate-only-field-mismatch',
+      );
+    } catch (error) {
+      log('consumer.config_recreate_error', {
+        stream,
+        durable,
+        workerInstanceId: getWorkerInstanceId(),
+        message: error && error.message ? error.message : String(error),
+      });
+      return info;
+    }
+  }
+  try {
+    const updated = await withTimeout(
+      jsm.consumers.update(stream, durable, {
+        ack_wait: config.ack_wait,
+        max_deliver: config.max_deliver,
+        max_waiting: config.max_waiting,
+        max_ack_pending: config.max_ack_pending,
+        inactive_threshold: config.inactive_threshold,
+      }),
+      'jetstream consumer.update',
+    );
+    log('consumer.config_updated', {
+      stream,
+      durable,
+      workerInstanceId: getWorkerInstanceId(),
+      maxAckPending: config.max_ack_pending,
+    });
+    return updated;
+  } catch (error) {
+    log('consumer.config_update_error', {
+      stream,
+      durable,
+      workerInstanceId: getWorkerInstanceId(),
+      ackPending: Number(info && info.num_ack_pending) || 0,
+      message: error && error.message ? error.message : String(error),
+    });
+    try {
+      return await recreateConsumerIfIdle(
+        jsm,
+        stream,
+        durable,
+        config,
+        info,
+        'update-failed',
+      );
+    } catch (recreateError) {
+      log('consumer.config_recreate_error', {
+        stream,
+        durable,
+        workerInstanceId: getWorkerInstanceId(),
+        message:
+          recreateError && recreateError.message
+            ? recreateError.message
+            : String(recreateError),
+      });
+      return info;
+    }
+  }
+}
+
 function resetJetStreamRuntime(reason, payload = {}) {
   natsConnectionPromise = null;
   jetStreamManagerPromise = null;
@@ -211,28 +412,13 @@ async function ensureTypeConsumer(type, options = {}) {
   if (!jsm) return null;
   const stream = await ensureJobsStream();
   const durable = buildConsumerName(type);
-  const ackWaitMs = Math.max(
-    5_000,
-    parseInt(options.ackWaitMs, 10) || DEFAULT_PULL_EXPIRES_MS,
-  );
-  const maxDeliver = Math.max(1, parseInt(options.maxDeliver, 10) || 1);
-  const maxWaiting = Math.max(1, parseInt(options.maxWaiting, 10) || 8);
-  const config = {
-    durable_name: durable,
-    ack_policy: AckPolicy.Explicit,
-    deliver_policy: DeliverPolicy.All,
-    replay_policy: ReplayPolicy.Instant,
-    ack_wait: nanos(ackWaitMs),
-    max_deliver: maxDeliver,
-    max_waiting: maxWaiting,
-    filter_subject: buildTypeSubject(type),
-    inactive_threshold: nanos(10 * 60_000),
-  };
+  const config = buildConsumerConfig(type, options);
   try {
-    await withTimeout(
+    const info = await withTimeout(
       jsm.consumers.info(stream, durable),
       'jetstream consumer.info',
     );
+    await updateOrRecreateConsumer(jsm, stream, durable, config, info);
     return { stream, durable };
   } catch (_error) {
     await withTimeout(
@@ -250,6 +436,7 @@ async function getBoundConsumer(type, options = {}) {
     ackWaitMs: options.ackWaitMs,
     maxDeliver: options.maxDeliver,
     maxWaiting: options.maxWaiting,
+    concurrency: options.concurrency,
   });
   const js = await getJetStreamClient();
   if (!consumerInfo || !js) return null;
@@ -325,6 +512,7 @@ async function startTypeWorkers(type, options = {}) {
     await getBoundConsumer(normalizedType, {
       ackWaitMs: options.ackWaitMs,
       maxDeliver: options.maxDeliver,
+      concurrency,
       maxWaiting: concurrency * 4,
     });
   } catch (error) {
@@ -344,6 +532,7 @@ async function startTypeWorkers(type, options = {}) {
             const bound = await getBoundConsumer(normalizedType, {
               ackWaitMs: options.ackWaitMs,
               maxDeliver: options.maxDeliver,
+              concurrency,
               maxWaiting: concurrency * 4,
             });
             consumerInfo = bound ? bound.consumerInfo : null;
@@ -364,12 +553,14 @@ async function startTypeWorkers(type, options = {}) {
           log('consumer.next_error', {
             type: normalizedType,
             workerIndex: index,
+            workerInstanceId: getWorkerInstanceId(),
             message: error && error.message ? error.message : String(error),
           });
           consumer = null;
           resetJetStreamRuntime('consumer.next_error', {
             type: normalizedType,
             workerIndex: index,
+            workerInstanceId: getWorkerInstanceId(),
             message: error && error.message ? error.message : String(error),
           });
           await new Promise((resolve) => {
@@ -419,6 +610,7 @@ async function startTypeWorkers(type, options = {}) {
           log('consumer.delivery_error', {
             type: normalizedType,
             workerIndex: index,
+            workerInstanceId: getWorkerInstanceId(),
             jobId: delivery.jobId,
             message: error && error.message ? error.message : String(error),
           });
@@ -436,6 +628,8 @@ async function startTypeWorkers(type, options = {}) {
     stream: getJobsStreamName(),
     durable: buildConsumerName(normalizedType),
     concurrency,
+    maxAckPending: concurrency,
+    workerInstanceId: getWorkerInstanceId(),
   });
   return true;
 }
@@ -501,3 +695,10 @@ export function buildJobCancellationUpdate(
     },
   };
 }
+
+export const __testing = {
+  buildConsumerConfig,
+  buildConsumerName,
+  getConsumerConfigMismatches,
+  hasRecreateOnlyConsumerMismatch,
+};

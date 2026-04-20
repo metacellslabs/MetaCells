@@ -99,6 +99,8 @@ function normalizeProviderDraft(value) {
     baseUrl: String((value && value.baseUrl) || '').trim(),
     model: String((value && value.model) || '').trim(),
     apiKey: String((value && value.apiKey) || '').trim(),
+    inferVideoParamsFromPrompt:
+      value && value.inferVideoParamsFromPrompt === true,
     enabled: value && value.enabled !== false,
   };
 }

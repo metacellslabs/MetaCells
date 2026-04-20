@@ -19,6 +19,7 @@ const checks = [
   ['node', ['scripts/check-no-transient-attachment-drop.mjs']],
   ['node', ['scripts/check-no-attachment-source-entrypoints.mjs']],
   ['node', ['scripts/check-channel-attachment-resolution-entrypoints.mjs']],
+  ['node', ['scripts/check-channel-runtime-workbook-entrypoints.mjs']],
   [
     'node',
     ['scripts/check-no-attachment-formula-handling-outside-approved-files.mjs'],

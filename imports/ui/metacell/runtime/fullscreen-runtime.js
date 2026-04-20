@@ -1,5 +1,6 @@
 import { AI_MODE } from './constants.js';
 import { isAIFormula } from '../../../lib/ai-formula.js';
+import { rpc } from '../../../../lib/rpc-client.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import {
   getWindowOrigin,
@@ -384,6 +385,36 @@ export function openFullscreenCell(app, input) {
   syncFullscreenEditorFromMode(app);
   syncFullscreenEditingUi(app);
   publishFullscreenUi(app);
+
+  var cellRecord =
+    app && app.storage && typeof app.storage.getCellRecord === 'function'
+      ? app.storage.getCellRecord(app.activeSheetId, cellId)
+      : null;
+  if (
+    cellRecord &&
+    (cellRecord.displayTruncated === true ||
+      cellRecord.displayValuePayloadRef ||
+      cellRecord.valuePayloadRef)
+  ) {
+    var requestCellId = cellId;
+    rpc('sheets.cellContent', app.sheetDocumentId, app.activeSheetId, requestCellId)
+      .then(function (cellContent) {
+        if (!cellContent || String(app.fullscreenCellId || '') !== requestCellId) {
+          return;
+        }
+        if (app.fullscreenIsEditing) return;
+        var fullValue = String(
+          cellContent.displayValue || cellContent.value || storedDisplay || raw || '',
+        );
+        app.fullscreenValueDraft = fullValue;
+        if (app.fullscreenEditMode === 'value' && app.fullscreenEditor) {
+          app.fullscreenEditor.value = fullValue;
+          updateFullscreenPreview(app);
+        }
+        publishFullscreenUi(app);
+      })
+      .catch(function () {});
+  }
 }
 
 export function closeFullscreenCell(app) {

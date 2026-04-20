@@ -26,6 +26,12 @@ let shuttingDown = false;
 let shutdownReason = '';
 let dockerComposeStarted = false;
 
+function getWorkerCount() {
+  const parsed = parseInt(process.env.METACELLS_WORKER_COUNT, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 1;
+  return Math.min(parsed, 16);
+}
+
 function pipeOutput(stream, prefix, target) {
   if (!stream) return;
   let buffered = '';
@@ -212,7 +218,7 @@ function spawnManagedProcess(name, command, args, extraEnv = {}) {
       console.error(`[dev] ${name} exited with code ${code}`);
       shutdownReason = `${name}:code:${code}`;
       void shutdown(code || 1);
-    } else if (name === 'web' || name === 'worker') {
+    } else if (name === 'web' || name.startsWith('worker')) {
       console.error(`[dev] ${name} exited unexpectedly`);
       shutdownReason = `${name}:unexpected-exit`;
       void shutdown(1);
@@ -273,14 +279,23 @@ spawnManagedProcess('web', process.execPath, ['server.js'], {
   PORT: '3401',
   METACELLS_ROLE: 'web',
   METACELLS_JOBS_BACKEND: 'jetstream',
+  METACELLS_EVENTS_BACKEND: 'jetstream',
   METACELLS_NATS_URL: NATS_URL,
   NATS_URL,
 });
 
-debugLog('devWatch', '[dev] starting worker');
-spawnManagedProcess('worker', process.execPath, ['worker.js'], {
-  METACELLS_ROLE: 'worker',
-  METACELLS_JOBS_BACKEND: 'jetstream',
-  METACELLS_NATS_URL: NATS_URL,
-  NATS_URL,
-});
+const workerCount = getWorkerCount();
+debugLog('devWatch', '[dev] starting workers', { workerCount });
+for (let index = 0; index < workerCount; index += 1) {
+  const workerInstanceId = `worker-${index + 1}`;
+  spawnManagedProcess(workerInstanceId, process.execPath, ['worker.js'], {
+    METACELLS_ROLE: 'worker',
+    METACELLS_WORKER_COUNT: String(workerCount),
+    METACELLS_WORKER_INDEX: String(index),
+    METACELLS_WORKER_INSTANCE_ID: workerInstanceId,
+    METACELLS_JOBS_BACKEND: 'jetstream',
+    METACELLS_EVENTS_BACKEND: 'jetstream',
+    METACELLS_NATS_URL: NATS_URL,
+    NATS_URL,
+  });
+}

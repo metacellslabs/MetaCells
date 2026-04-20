@@ -36,7 +36,7 @@ export default defineFormula({
     }
     return engine.aiService.generateImageAttachment(prompt, {
       forceRefresh: !!(options && options.forceRefreshAI),
-      queueMeta: {
+      queueMeta: engine.buildAsyncCellQueueMeta(sheetId, cellId, {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
@@ -44,14 +44,11 @@ export default defineFormula({
           ? { interaction: options.interactionQueueMeta }
           : {}),
         formulaKind: 'image',
-        sourceCellId: String(cellId || '').toUpperCase(),
         triggeredBy:
           options && options.manualTriggerAI
             ? 'user'
-            : options && options.forceRefreshAI
-              ? 'refresh'
-              : 'auto',
-      },
+            : 'auto',
+      }),
       fileName: `${String(cellId || 'image').toLowerCase()}.png`,
       pendingAttachmentSource: buildPendingAttachment(
         `${String(cellId || 'image').toLowerCase()}.png`,

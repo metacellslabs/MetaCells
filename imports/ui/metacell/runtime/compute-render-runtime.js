@@ -10,6 +10,7 @@ import {
   getDirectGridCellChild,
   removeDirectGridCellChild,
 } from './grid-cell-runtime.js';
+import { shouldReplaceEditingProgressInput } from './grid-manager.js';
 import { speakText } from './browser-runtime.js';
 
 function isSpeakFormulaRaw(rawValue) {
@@ -166,6 +167,19 @@ function buildRenderSignature(app, model) {
   });
 }
 
+export function repairSkippedEditingProgressInput(input, model) {
+  if (
+    input &&
+    model &&
+    model.isEditing &&
+    shouldReplaceEditingProgressInput(input.value, model.displayValue)
+  ) {
+    input.value = model.displayValue;
+    return true;
+  }
+  return false;
+}
+
 function syncCellPrefixStrip(cell, model) {
   void model;
   if (!cell) return;
@@ -247,6 +261,7 @@ export function applyComputedCellRender(app, input, options) {
     focusProxy.dataset.sheetId = normalizedSheetId;
   }
   if (cell && cell.dataset.renderSignature === renderSignature) {
+    repairSkippedEditingProgressInput(input, model);
     model.renderSkipped = true;
     return model;
   }

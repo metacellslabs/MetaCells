@@ -31,6 +31,36 @@ function shouldHandleFormulaMentionArrow(app, input, raw, event) {
   return hasFormulaMentionPreview(app, input);
 }
 
+function shouldKeepFormulaBarDraftOnBlur(app, event) {
+  if (app.getCrossSheetPickContext && app.getCrossSheetPickContext()) {
+    return true;
+  }
+  var related =
+    event && event.relatedTarget ? event.relatedTarget : document.activeElement;
+  if (!related) return false;
+  if (related === app.editorOverlayInput || related === app.formulaInput) {
+    return true;
+  }
+  if (
+    app.editorOverlay &&
+    app.editorOverlay.contains &&
+    app.editorOverlay.contains(related)
+  ) {
+    return true;
+  }
+  if (
+    app.mentionAutocomplete &&
+    app.mentionAutocomplete.contains &&
+    app.mentionAutocomplete.contains(related)
+  ) {
+    return true;
+  }
+  if (related.closest) {
+    return !!related.closest('.mention-autocomplete, .formula-autocomplete');
+  }
+  return false;
+}
+
 export function commitFormulaBarValue(app, options) {
   var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
   var crossSheetPickContext = app.getCrossSheetPickContext();
@@ -91,21 +121,22 @@ export function bindFormulaBarEvents(app) {
       baseRawValue: currentRaw,
     });
     if (!crossSheetPickContext) {
-      if (!app.isEditingCell(activeInput)) {
-        app.enterFormulaBarEditing(activeInput, {
-          draftRaw: raw,
+      if (typeof app.syncFormulaBarDraft === 'function') {
+        app.syncFormulaBarDraft(activeInput, raw, {
           origin: 'formula-bar',
         });
+      } else {
+        app.updateEditingSessionDraft(raw, {
+          origin: 'formula-bar',
+          publish: false,
+        });
       }
-      app.syncCellDraft(activeInput, raw, {
+    } else {
+      app.updateEditingSessionDraft(raw, {
         origin: 'formula-bar',
-        syncFormula: false,
+        publish: false,
       });
     }
-    app.updateEditingSessionDraft(raw, {
-      origin: 'formula-bar',
-      publish: false,
-    });
     app.syncCrossTabMentionSourceValue(raw);
     app.syncAIDraftLock();
     app.syncAIModeUI({ publish: false });
@@ -201,11 +232,17 @@ export function bindFormulaBarEvents(app) {
     }
   });
 
-  app.formulaInput.addEventListener('blur', function () {
+  app.formulaInput.addEventListener('blur', function (event) {
     var suppressCommit = app.suppressFormulaBarBlurCommitOnce;
     app.suppressFormulaBarBlurCommitOnce = false;
-    if (!suppressCommit) {
-      app.commitFormulaBarValue({ restoreFocus: false });
+    var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
+    if (
+      !suppressCommit &&
+      !shouldKeepFormulaBarDraftOnBlur(app, event) &&
+      activeInput &&
+      app.isEditingCell(activeInput)
+    ) {
+      app.cancelCellEditing(activeInput, { syncFormula: true });
     }
     app.syncAIDraftLock();
     app.syncAIModeUI({ publish: false });

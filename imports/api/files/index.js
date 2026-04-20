@@ -139,6 +139,7 @@ function normalizeQueueMeta(input) {
     sheetDocumentId,
     activeSheetId,
     sourceCellId,
+    sourceVersion: Number(source.sourceVersion) || 0,
     attachmentRequestId: String(source.attachmentRequestId || '').trim(),
     providerId: String(source.providerId || '').trim(),
     modelId: String(source.modelId || '').trim(),

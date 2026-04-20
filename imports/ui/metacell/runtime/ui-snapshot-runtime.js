@@ -117,7 +117,12 @@ export function collectAppUiStateSnapshot(app) {
     attachmentContentUi:
       app.attachmentContentUiState &&
       typeof app.attachmentContentUiState === 'object'
-        ? app.attachmentContentUiState
+        ? {
+            open: app.attachmentContentUiState.open === true,
+            title: String(app.attachmentContentUiState.title || ''),
+            status: String(app.attachmentContentUiState.status || 'ready'),
+            bodyVersion: Number(app.attachmentContentUiState.bodyVersion || 0),
+          }
         : null,
     floatingAttachmentPreviewUi:
       app.floatingAttachmentPreviewUiState &&

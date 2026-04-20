@@ -1,4 +1,8 @@
-const wsEventListeners = new Set();
+import {
+  publishRuntimeEvent,
+  subscribeRuntimeEvents,
+} from '../imports/api/runtime-events/index.js';
+
 let wsEventSequence = 0;
 
 function nextWsEventSequence() {
@@ -30,20 +34,15 @@ function normalizeWsEvent(event) {
 }
 
 export function subscribeServerEvents(listener) {
-  if (typeof listener !== 'function') return function () {};
-  wsEventListeners.add(listener);
-  return function () {
-    wsEventListeners.delete(listener);
-  };
+  return subscribeRuntimeEvents('server', listener);
 }
 
 export function publishServerEvent(event) {
   const normalized = normalizeWsEvent(event);
   if (!normalized.type) return normalized;
-  wsEventListeners.forEach((listener) => {
-    try {
-      listener(normalized);
-    } catch (_error) {}
+  publishRuntimeEvent('server', normalized, {
+    partitionKey:
+      normalized.scope || normalized.sheetId || normalized.channelLabel || 'global',
   });
   return normalized;
 }

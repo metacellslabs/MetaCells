@@ -463,6 +463,7 @@ export function ensureFloatingCellActions(app) {
   }
   var actions = buildFloatingCellActionsRoot();
   actions.addEventListener('mousemove', function (e) {
+    if (actions.classList.contains('is-open')) return;
     var input = resolveCellInputFromPoint(app, e.clientX, e.clientY);
     if (!input || input === app.floatingCellActionsInput) return;
     showFloatingCellActions(app, input);

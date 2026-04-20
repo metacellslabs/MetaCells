@@ -6,6 +6,7 @@ import _DEEPSEEK from './DEEPSEEK.js';
 import _GEMINI from './GEMINI.js';
 import _GOOGLE_VERTEX_AI from './GOOGLE_VERTEX_AI.js';
 import _IMAGE_GENERATOR from './IMAGE_GENERATOR.js';
+import _LTX_VIDEO_GENERATOR from './LTX_VIDEO_GENERATOR.js';
 import _LM_STUDIO from './LM_STUDIO.js';
 import _OLLAMA from './OLLAMA.js';
 import _OPENAI from './OPENAI.js';
@@ -17,6 +18,7 @@ const ALL_MODULES = {
   './GEMINI.js': { default: _GEMINI },
   './GOOGLE_VERTEX_AI.js': { default: _GOOGLE_VERTEX_AI },
   './IMAGE_GENERATOR.js': { default: _IMAGE_GENERATOR },
+  './LTX_VIDEO_GENERATOR.js': { default: _LTX_VIDEO_GENERATOR },
   './LM_STUDIO.js': { default: _LM_STUDIO },
   './OLLAMA.js': { default: _OLLAMA },
   './OPENAI.js': { default: _OPENAI },

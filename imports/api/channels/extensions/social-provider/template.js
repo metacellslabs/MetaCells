@@ -26,6 +26,16 @@ function normalizeBoolean(value, fallback = false) {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+function appendBlueprintNotes(notes, note) {
+  const normalizedNote = normalizeText(note);
+  if (!normalizedNote) return normalizeList(notes);
+  const output = normalizeList(notes);
+  if (!output.includes(normalizedNote)) {
+    output.push(normalizedNote);
+  }
+  return output;
+}
+
 function normalizeFeatures(input) {
   const source = asPlainObject(input);
   return {
@@ -60,7 +70,10 @@ export function defineSocialProviderBlueprint(definition) {
     popularMethods: normalizeList(source.popularMethods),
     entities: normalizeList(source.entities),
     features: normalizeFeatures(source.features),
-    notes: normalizeList(source.notes),
+    notes: appendBlueprintNotes(
+      source.notes,
+      'Large media, generated content, and fetched channel payloads must stay outside workbook/runtimeWorkbook; keep only metadata plus artifact/cache refs in cells.',
+    ),
   };
 }
 
@@ -171,5 +184,6 @@ export function buildGenericSocialProviderHelp(options = {}) {
       : `Configure the ${providerName} OAuth token plus the remote account/page/user ID for the channel.`,
     'The social-provider template is meant for outbound publishing plus inbound comment/feed polling and post analytics.',
     'Use channel blueprints/packages for reusable metadata, then keep connector-specific OAuth and media upload behavior in the runtime handler.',
+    'Do not persist large media bodies, generated captions, or fetched channel payloads inline in workbook/runtimeWorkbook; persist refs and hydrate the content only when preview or server compute needs it.',
   ].concat(extraHelp);
 }

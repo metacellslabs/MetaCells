@@ -52,10 +52,29 @@ function buildAttachmentQueueMeta(app, ctx) {
   var aiMeta = cellMeta && cellMeta.ai && typeof cellMeta.ai === 'object'
     ? cellMeta.ai
     : null;
+  var sourceVersion = 0;
+  try {
+    if (
+      sourceApp.storage &&
+      typeof sourceApp.storage.getCellVersionInfo === 'function'
+    ) {
+      var versionInfo = sourceApp.storage.getCellVersionInfo(
+        activeSheetId,
+        sourceCellId,
+      );
+      sourceVersion =
+        Number(versionInfo && versionInfo.sourceVersion) ||
+        Number(versionInfo && versionInfo.version) ||
+        0;
+    }
+  } catch (e) {
+    sourceVersion = 0;
+  }
   return {
     sheetDocumentId: sheetDocumentId,
     activeSheetId: activeSheetId,
     sourceCellId: sourceCellId,
+    sourceVersion: sourceVersion,
     attachmentRequestId: String(sourceCtx.attachmentRequestId || '').trim(),
     providerId: String((aiMeta && aiMeta.providerId) || '').trim(),
     modelId: String((aiMeta && aiMeta.modelId) || '').trim(),
@@ -825,7 +844,10 @@ export function setupAttachmentUploadControls(app) {
           );
           return;
         }
-        if (String(existingAttachment.content || '').trim()) {
+        if (
+          String(existingAttachment.content || '').trim() ||
+          String(existingAttachment.contentArtifactId || '').trim()
+        ) {
           openAttachmentContentPreview(
             app,
             visibleSheetId,

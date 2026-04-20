@@ -20,7 +20,7 @@ export default defineFormula({
   summary:
     'Generates an audio attachment from text using the local TTS service.',
   examples: ['`=AUDIO(@text)`', '`=AUDIO("Welcome to the weekly update.")`'],
-  execute: ({ args, engine, cellId, helpers, options }) => {
+  execute: ({ args, engine, sheetId, cellId, helpers, options }) => {
     const text = String(
       helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
     ).trim();
@@ -40,19 +40,16 @@ export default defineFormula({
     }
     return engine.aiService.generateAudioAttachment(text, {
       forceRefresh: !!(options && options.forceRefreshAI),
-      queueMeta: {
+      queueMeta: engine.buildAsyncCellQueueMeta(sheetId, cellId, {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
         formulaKind: 'audio',
-        sourceCellId: String(cellId || '').toUpperCase(),
         triggeredBy:
           options && options.manualTriggerAI
             ? 'user'
-            : options && options.forceRefreshAI
-              ? 'refresh'
-              : 'auto',
-      },
+            : 'auto',
+      }),
       fileName: `${String(cellId || 'audio').toLowerCase()}.mp3`,
       pendingAttachmentSource: buildPendingAttachment(
         `${String(cellId || 'audio').toLowerCase()}.mp3`,

@@ -1,5 +1,6 @@
 import {
   ensureFloatingAttachmentPreview as ensureFloatingAttachmentPreviewRuntime,
+  getAttachmentContentOverlayBody as getAttachmentContentOverlayBodyRuntime,
   hideAttachmentContentOverlay as hideAttachmentContentOverlayRuntime,
   hideFloatingAttachmentPreview as hideFloatingAttachmentPreviewRuntime,
   openAttachmentContentPreview as openAttachmentContentPreviewRuntime,
@@ -49,6 +50,10 @@ export function installRuntimeCoreMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.hideAttachmentContentOverlay = function () {
     hideAttachmentContentOverlayRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.getAttachmentContentOverlayBody = function () {
+    return getAttachmentContentOverlayBodyRuntime(this);
   };
 
   SpreadsheetApp.prototype.setupAttachmentLinkPreview = function () {

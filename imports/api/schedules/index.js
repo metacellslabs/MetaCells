@@ -20,15 +20,23 @@ import { publishServerEvent } from '../../../server/ws-events.js';
 import { Sheets, applyRuntimeWorkbookMutation } from '../sheets/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import {
+  cloneCellRecordWithRuntimeDisplayPatch,
   getCellRuntimeValueText,
   getCellSourceText,
+  getWorkbookCellRecord,
 } from '../sheets/cell-record-helpers.js';
+import { setWorkbookCellRecord } from '../sheets/cell-snapshot-facade.js';
+import {
+  buildCellRunToken,
+  checkCellRunTokenForWorkbook,
+} from '../sheets/cell-run-token.js';
+import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../sheets/runtime-workbook-merge.js';
 import { getActiveChannelPayloadMap } from '../channels/runtime-state.js';
 import { hydrateWorkbookAttachmentArtifacts, stripWorkbookAttachmentInlineData } from '../artifacts/index.js';
 import { computeSheetSnapshot } from '../sheets/server/compute.js';
 import { FormulaEngine } from '../../engine/formula-engine.js';
 import { StorageService } from '../../engine/storage-service.js';
-import { WorkbookStorageAdapter } from '../../engine/workbook-storage-adapter.js';
+import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import {
   ensureRuntimeVirtualFormulaRun,
   loadInstalledVirtualFormulaDefinitions,
@@ -105,56 +113,10 @@ function publishSchedulesEvent(type, payload = {}) {
 }
 
 function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
-  const documentWorkbook = decodeWorkbookDocument(documentWorkbookValue || {});
-  const runtimeWorkbook = decodeWorkbookDocument(runtimeWorkbookValue || {});
-  const mergedWorkbook = decodeWorkbookDocument(documentWorkbook);
-
-  Object.keys(runtimeWorkbook.sheets || {}).forEach((sheetId) => {
-    const runtimeSheet =
-      runtimeWorkbook.sheets &&
-      runtimeWorkbook.sheets[sheetId] &&
-      typeof runtimeWorkbook.sheets[sheetId] === 'object'
-        ? runtimeWorkbook.sheets[sheetId]
-        : null;
-    if (!runtimeSheet) return;
-    if (!mergedWorkbook.sheets[sheetId] || typeof mergedWorkbook.sheets[sheetId] !== 'object') {
-      mergedWorkbook.sheets[sheetId] = {
-        cells: {},
-        columnWidths: {},
-        rowHeights: {},
-        reportContent: '',
-      };
-    }
-    Object.keys(runtimeSheet.cells || {}).forEach((cellId) => {
-      const runtimeCell =
-        runtimeSheet.cells &&
-        runtimeSheet.cells[cellId] &&
-        typeof runtimeSheet.cells[cellId] === 'object'
-          ? runtimeSheet.cells[cellId]
-          : null;
-      if (!runtimeCell) return;
-      mergedWorkbook.sheets[sheetId].cells[cellId] = {
-        ...(mergedWorkbook.sheets[sheetId].cells[cellId] || {}),
-        ...runtimeCell,
-      };
-    });
-  });
-
-  if (
-    runtimeWorkbook.dependencyGraph &&
-    typeof runtimeWorkbook.dependencyGraph === 'object'
-  ) {
-    mergedWorkbook.dependencyGraph = runtimeWorkbook.dependencyGraph;
-  }
-  mergedWorkbook.caches = {
-    ...(documentWorkbook.caches || {}),
-    ...(runtimeWorkbook.caches || {}),
-  };
-  mergedWorkbook.globals = {
-    ...(documentWorkbook.globals || {}),
-    ...(runtimeWorkbook.globals || {}),
-  };
-  return mergedWorkbook;
+  return mergeRuntimeWorkbookIntoDocumentWorkbook(
+    documentWorkbookValue,
+    runtimeWorkbookValue,
+  );
 }
 
 function findSheetTab(workbook, sheetId) {
@@ -344,32 +306,18 @@ function resolveRunAtTargetForWorkbook(workbook, ownerSheetId, rawArg) {
       })?.id || ''
     : String(target.sheetId || ownerSheetId || '');
   if (!resolvedSheetId || !target.cellId) return null;
-  const sheet =
-    workbook &&
-    workbook.sheets &&
-    workbook.sheets[resolvedSheetId] &&
-    typeof workbook.sheets[resolvedSheetId] === 'object'
-      ? workbook.sheets[resolvedSheetId]
-      : null;
-  const cell =
-    sheet &&
-    sheet.cells &&
-    typeof sheet.cells === 'object' &&
-    sheet.cells[target.cellId] &&
-    typeof sheet.cells[target.cellId] === 'object'
-      ? sheet.cells[target.cellId]
-      : null;
+  const cell = getWorkbookCellRecord(workbook, resolvedSheetId, target.cellId);
   return {
     kind: 'source_cell_ref',
     sheetName: sheetName || findSheetNameById(workbook, resolvedSheetId),
     sheetId: resolvedSheetId,
     cellId: target.cellId,
-    source: String((cell && cell.source) || ''),
+    source: getCellSourceText(cell),
   };
 }
 
 function buildRunAtInvocationDoc(sheetDocumentId, workbook, sheetId, cellId, cell) {
-  const source = String((cell && cell.source) || '').trim();
+  const source = getCellSourceText(cell).trim();
   const match = /^=\s*RUN_AT\s*\(([\s\S]*)\)\s*$/i.exec(source);
   if (!match) return null;
   const args = splitFormulaArgumentList(String(match[1] || ''));
@@ -410,7 +358,7 @@ function buildRunAtInvocationDoc(sheetDocumentId, workbook, sheetId, cellId, cel
 }
 
 function parseRunOnRegistration(workbook, sheetId, cell) {
-  const source = String((cell && cell.source) || '').trim();
+  const source = getCellSourceText(cell).trim();
   const match = /^=\s*RUN_ON\s*\(([\s\S]*)\)\s*$/i.exec(source);
   if (!match) return null;
   const args = splitFormulaArgumentList(String(match[1] || ''));
@@ -512,6 +460,12 @@ function buildRunOnInvocationDoc(
     },
     scheduleSpec: normalizedSchedule,
     target: registration.target || null,
+    cellRunToken: buildCellRunToken({
+      sheetDocumentId,
+      workbook,
+      activeSheetId: sheetId,
+      sourceCellId: cellId,
+    }),
     withConfirmation: registration.withConfirmation !== false,
     timezone: String(normalizedSchedule.timezone || '').trim(),
     status: 'active',
@@ -760,7 +714,11 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
     sheetDocument.runtimeWorkbook || {},
   );
   const hydratedWorkbook = await hydrateWorkbookAttachmentArtifacts(mergedWorkbook);
-  const storageService = new StorageService(new WorkbookStorageAdapter(hydratedWorkbook));
+  const storageService = new StorageService(
+    new WorkbookStorageAdapter(hydratedWorkbook, {
+      sheetDocumentId: String(sheetDocumentId || ''),
+    }),
+  );
   const aiService = {
     getMode() {
       return 'auto';
@@ -919,38 +877,42 @@ async function executeScheduledInvocationTarget(invocationDoc) {
   throw new Error('Scheduled invocation target kind is not supported');
 }
 
+async function checkScheduledInvocationCellRunCurrent(invocationDoc) {
+  const source = isPlainObject(invocationDoc) ? invocationDoc : null;
+  if (!source) return { current: true, reason: 'missing-invocation' };
+  const token = isPlainObject(source.cellRunToken) ? source.cellRunToken : null;
+  if (!token || (!Number(token.sourceVersion) && !normalizeText(token.sourceHash))) {
+    return { current: true, reason: 'missing-cell-run-token' };
+  }
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: normalizeText(source.sheetDocumentId) },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
+  );
+  if (!sheetDocument) return { current: false, reason: 'missing-workbook' };
+  const workbook = mergeRuntimeWorkbook(
+    sheetDocument.workbook || {},
+    sheetDocument.runtimeWorkbook || {},
+  );
+  return checkCellRunTokenForWorkbook(workbook, token, {
+    activeSheetId: normalizeText(source.sheetId),
+    sourceCellId: normalizeText(source.cellId).toUpperCase(),
+  });
+}
+
 function applyCellRuntimeDisplayPatchToWorkbook(workbook, patch) {
   const source = patch && typeof patch === 'object' ? patch : null;
   if (!source) return false;
   const sheetId = normalizeText(source.sheetId);
   const cellId = normalizeText(source.cellId).toUpperCase();
   if (!sheetId || !cellId) return false;
-  const sheet =
-    workbook &&
-    workbook.sheets &&
-    workbook.sheets[sheetId] &&
-    typeof workbook.sheets[sheetId] === 'object'
-      ? workbook.sheets[sheetId]
-      : null;
-  const cell =
-    sheet &&
-    sheet.cells &&
-    typeof sheet.cells === 'object' &&
-    sheet.cells[cellId] &&
-    typeof sheet.cells[cellId] === 'object'
-      ? sheet.cells[cellId]
-      : null;
+  const cell = getWorkbookCellRecord(workbook, sheetId, cellId);
   if (!cell) return false;
-  cell.value = String(source.value == null ? '' : source.value);
-  cell.displayValue = String(
-    Object.prototype.hasOwnProperty.call(source, 'displayValue')
-      ? source.displayValue == null
-        ? ''
-        : source.displayValue
-      : cell.value,
+  setWorkbookCellRecord(
+    workbook,
+    sheetId,
+    cellId,
+    cloneCellRecordWithRuntimeDisplayPatch(cell, source),
   );
-  cell.state = String(source.state || 'resolved');
-  cell.error = String(source.error || '');
   return true;
 }
 
@@ -1229,6 +1191,10 @@ async function syncRunOnSchedules(sheetDocumentId, workbook) {
             sheetDocumentId,
             activeSheetId: entry.sheetId,
             sourceCellId: entry.cellId,
+            sourceVersion:
+              Number(entry && entry.cell && entry.cell.sourceVersion) ||
+              Number(entry && entry.cell && entry.cell.version) ||
+              0,
             queueIdentity: `${sheetDocumentId}:${entry.sheetId}:${entry.cellId}:run-on`,
           },
         );
@@ -1545,6 +1511,38 @@ async function runScheduledInvocationJob(job) {
     return {
       skipped: true,
       reason: `scheduled-run-already-${existingStatus || 'processed'}`,
+      scheduledRunId,
+      scheduleId,
+    };
+  }
+  const currentRunCheck = await checkScheduledInvocationCellRunCurrent(invocationDoc);
+  if (!currentRunCheck.current) {
+    await markScheduledRunState(scheduledRunId, {
+      _id: scheduledRunId,
+      scheduleId,
+      ...buildCellOwnerSelector(
+        invocationDoc.sheetDocumentId,
+        invocationDoc.sheetId,
+        invocationDoc.cellId,
+      ),
+      dueAt,
+      targetSnapshot: invocationDoc.target || null,
+      status: 'skipped',
+      statusText: 'Skipped stale scheduled invocation source',
+      jobId: String((job && job._id) || ''),
+      startedAt: null,
+      completedAt: new Date(),
+      result: {
+        reason: currentRunCheck.reason,
+        expectedSourceVersion: currentRunCheck.expectedSourceVersion,
+        currentSourceVersion: currentRunCheck.currentSourceVersion,
+      },
+      error: '',
+    });
+    return {
+      skipped: true,
+      reason: 'stale-cell-run',
+      currentRunCheck,
       scheduledRunId,
       scheduleId,
     };

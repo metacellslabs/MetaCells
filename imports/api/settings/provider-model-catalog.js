@@ -210,6 +210,31 @@ export async function fetchProviderModelCatalog(providerType, baseUrl, apiKey) {
     };
   }
 
+  if (normalizedType === 'ltx_video_generator') {
+    return {
+      providerType: normalizedType,
+      baseUrl: effectiveUrl,
+      fetchedAt: new Date().toISOString(),
+      models: [
+        {
+          id: 'ltx2_unified',
+          name: 'LTX-2 Unified',
+          ownedBy: 'local',
+          inputModalities: ['text', 'image'],
+          outputModalities: ['video'],
+          supportedGenerationMethods: [],
+          capabilities: {
+            text2text: false,
+            image2text: false,
+            imageGeneration: false,
+            videoGeneration: true,
+            audioGeneration: false,
+          },
+        },
+      ],
+    };
+  }
+
   const modelsUrl =
     normalizedType === 'gemini' && apiKey
       ? appendApiKeyQuery(`${effectiveUrl}/models`, apiKey)

@@ -79,7 +79,7 @@ export default defineFormula({
         ? ''
         : normalizedArgs[1];
     const rawMedia =
-      typeof normalizedArgs[3] === 'undefined'
+      typeof normalizedArgs[2] === 'undefined'
         ? undefined
         : argValue(normalizedArgs, helpers, 2);
     const media =
@@ -88,14 +88,12 @@ export default defineFormula({
         : rawMedia;
     const deferredActionArg =
       typeof normalizedArgs[3] === 'undefined'
-        ? normalizedArgs[2]
+        ? undefined
         : normalizedArgs[3];
     const deferredAction =
       typeof deferredActionArg === 'undefined'
         ? null
-        : parseDeferredActionSource(
-            argValue(normalizedArgs, helpers, normalizedArgs[3] === undefined ? 2 : 3),
-          );
+        : parseDeferredActionSource(argValue(normalizedArgs, helpers, 3));
     if (!message && (media == null || String(media) === '')) {
       return false;
     }

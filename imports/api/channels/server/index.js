@@ -12,6 +12,7 @@ import {
 } from '../../settings/index.js';
 import { registerAIQueueSheetRuntimeHooks } from '../../ai/index.js';
 import {
+  extractChannelMentionLabels,
   normalizeChannelLabel,
   CHANNEL_POLL_INTERVAL_MS,
 } from '../mentioning.js';
@@ -860,8 +861,28 @@ export function isChannelPollingWorkerStarted() {
 }
 
 registerAIQueueSheetRuntimeHooks({
-    loadChannelPayloads: async (_queueMeta, settingsContext) =>
-      getActiveChannelPayloadMap(settingsContext),
+    loadChannelPayloads: async (queueMeta, settingsContext) => {
+      const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+      const dependencies =
+        meta.dependencies && typeof meta.dependencies === 'object'
+          ? meta.dependencies
+          : {};
+      const labels = []
+        .concat(extractChannelMentionLabels(meta.promptTemplate || ''))
+        .concat(
+          Array.isArray(dependencies.channelLabels)
+            ? dependencies.channelLabels.map((entry) =>
+                entry && typeof entry === 'object' ? entry.label : entry,
+              )
+            : [],
+        );
+      return getActiveChannelPayloadMap({
+        ...(settingsContext && typeof settingsContext === 'object'
+          ? settingsContext
+          : {}),
+        labels,
+      });
+    },
   });
 
   registerStartupHook(async () => {

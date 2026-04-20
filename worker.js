@@ -19,6 +19,7 @@ import { startChannelPollingWorker } from './imports/api/channels/server/index.j
 import { debugLog } from './imports/lib/debug-log.js';
 import './imports/api/artifacts/index.js';
 import './imports/api/ai/index.js';
+import './imports/api/automations/index.js';
 import './imports/api/files/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/provider-packages/index.js';
@@ -30,6 +31,11 @@ import './imports/api/virtual-formulas/index.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WORKER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
+const WORKER_INSTANCE_ID =
+  String(process.env.METACELLS_WORKER_INSTANCE_ID || '').trim() ||
+  `worker-pid-${process.pid}`;
+const WORKER_INDEX = String(process.env.METACELLS_WORKER_INDEX || '').trim();
+const WORKER_COUNT = String(process.env.METACELLS_WORKER_COUNT || '').trim();
 const WORKER_STARTUP_TIMEOUT_MS = 30_000;
 let shuttingDown = false;
 let keepWorkerAliveResolve = null;
@@ -78,6 +84,9 @@ function shutdownWorker(signal) {
   debugLog('workerStartup', '[worker] shutdown.begin', {
     signal: String(signal || 'unknown'),
     pid: process.pid,
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
     marker: WORKER_STARTUP_MARKER,
   });
   const timer = setTimeout(() => {
@@ -109,6 +118,9 @@ async function main() {
   debugLog('workerStartup', '[worker] startup.begin', {
     pid: process.pid,
     marker: WORKER_STARTUP_MARKER,
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
     role: getRuntimeRole(),
     backend: getJobsBackendKind(),
   });
@@ -125,6 +137,9 @@ async function main() {
   debugLog('startupJobsSettings', '[runtime] jobs.settings', {
     workerEnabled: getJobSettingsSync().workerEnabled,
     backend: getJobsBackendKind(),
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
   });
 
   registerJobsRuntimeHooks({
@@ -138,6 +153,9 @@ async function main() {
   debugLog('workerStartup', '[worker] ready', {
     pid: process.pid,
     marker: WORKER_STARTUP_MARKER,
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
     backend: getJobsBackendKind(),
   });
 

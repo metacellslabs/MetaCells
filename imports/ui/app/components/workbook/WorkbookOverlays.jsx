@@ -1052,6 +1052,13 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
     workbookUiState && workbookUiState.attachmentContentUi
       ? workbookUiState.attachmentContentUi
       : null;
+  const contentBody =
+    appRef?.current?.getAttachmentContentOverlayBody &&
+    typeof appRef.current.getAttachmentContentOverlayBody === 'function'
+      ? appRef.current.getAttachmentContentOverlayBody()
+      : contentUi && typeof contentUi.body === 'string'
+        ? contentUi.body
+        : '';
   const previewUi =
     workbookUiState && workbookUiState.floatingAttachmentPreviewUi
       ? workbookUiState.floatingAttachmentPreviewUi
@@ -1088,7 +1095,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
             </button>
           </div>
           <pre className="attachment-content-body">
-            {contentUi ? contentUi.body : ''}
+            {contentUi ? contentBody : ''}
           </pre>
         </div>
       </div>
@@ -1498,12 +1505,6 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
     }
   };
 
-  const handleDraftChange = (event) => {
-    if (appRef?.current?.setFullscreenDraft) {
-      appRef.current.setFullscreenDraft(event.target.value);
-    }
-  };
-
   const handleAIResultModeSelect = (nextMode) => {
     const app = appRef?.current;
     if (!app || typeof app.applyAIResultMode !== 'function') return;
@@ -1593,8 +1594,24 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
             <button type="button" className="fullscreen-md-button" data-cmd="code" title="Code" onClick={() => handleMarkdownCommand('code')}>Code</button>
           </div>
           <div className="fullscreen-toolbar-group">
-            <button type="button" className="fullscreen-save" title="Save" onClick={handleSave}>Save</button>
-            <button type="button" className="fullscreen-close" title="Close" onClick={handleClose}>✕</button>
+            <button
+              type="button"
+              className="app-dialog-button app-dialog-button-primary fullscreen-save"
+              title="Save and close"
+              aria-label="Save and close"
+              onClick={handleSave}
+            >
+              Save and close
+            </button>
+            <button
+              type="button"
+              className="app-dialog-button fullscreen-close"
+              title="Discard and close"
+              aria-label="Discard and close"
+              onClick={handleClose}
+            >
+              Discard and close
+            </button>
           </div>
         </div>
         <div className="fullscreen-content">
@@ -1603,8 +1620,7 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
             <textarea
               className="fullscreen-editor"
               spellCheck={false}
-              value={draftValue}
-              onChange={handleDraftChange}
+              defaultValue={draftValue}
             />
           </div>
           <div className="fullscreen-pane fullscreen-pane-preview">

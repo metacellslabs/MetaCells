@@ -26,7 +26,7 @@ import {
 import {
   WorkbookStorageAdapter,
   createEmptyWorkbook,
-} from '../../../engine/workbook-storage-adapter.js';
+} from '../../../engine/server-workbook-storage-adapter.js';
 import {
   getAIResultMode,
   isExplicitAsyncAIFormula,
@@ -1482,6 +1482,7 @@ function canReuseComputedCell(
     storageService.getCellComputedValue(sheetId, cellId) || '',
   );
   if (!value) return false;
+  if (value.indexOf('#AI_ERROR:') === 0) return false;
   if (
     raw.charAt(0) === '=' &&
     shouldRecomputeDriveSearchForMissingSpill(
@@ -1517,7 +1518,7 @@ function parseExpectedDriveSearchGeneratedCellCount(displayValue) {
   const normalizedDisplayValue = String(displayValue || '').trim();
   if (!normalizedDisplayValue) return null;
   if (normalizedDisplayValue === 'No Google Drive files found') {
-    return 3;
+    return 4;
   }
   const match = /^Found\s+(\d+)\s+Google Drive file(?:s)?$/u.exec(
     normalizedDisplayValue,
@@ -1526,7 +1527,7 @@ function parseExpectedDriveSearchGeneratedCellCount(displayValue) {
   const fileCount = Math.max(0, parseInt(match[1], 10) || 0);
   const matrixRows = 1 + fileCount;
   const matrixCols = 4;
-  return Math.max(0, matrixRows * matrixCols - 1);
+  return Math.max(0, matrixRows * matrixCols);
 }
 
 function shouldRecomputeDriveSearchForMissingSpill(
@@ -1621,6 +1622,30 @@ export async function computeSheetSnapshot({
       metrics.counts = {};
     }
     metrics.counts[name] = Number(metrics.counts[name] || 0) + normalizedDelta;
+  };
+  const appendMetricDetail = (name, value, limit = 25) => {
+    if (!metrics || !name || !value || typeof value !== 'object') return;
+    if (!metrics.details || typeof metrics.details !== 'object') {
+      metrics.details = {};
+    }
+    if (!Array.isArray(metrics.details[name])) {
+      metrics.details[name] = [];
+    }
+    if (metrics.details[name].length >= limit) return;
+    metrics.details[name].push(value);
+  };
+  const recordChannelFormulaInvocationMetric = (sheetId, cellId, invocation) => {
+    const source = String(storageService.getCellValue(sheetId, cellId) || '');
+    const payload =
+      invocation && typeof invocation === 'object' ? invocation : {};
+    appendMetricDetail('channelFormulaInvocations', {
+      sheetId: String(sheetId || ''),
+      cellId: String(cellId || '').toUpperCase(),
+      source: source.length > 240 ? `${source.slice(0, 237)}...` : source,
+      connectorId: String(payload.connectorId || ''),
+      kind: String(payload.kind || ''),
+      channelLabel: String(payload.channelLabel || ''),
+    });
   };
   const measureAsync = async (name, callback) => {
     const startedAt = Date.now();
@@ -2351,6 +2376,18 @@ export async function computeSheetSnapshot({
         if (!shouldPrehydrateDriveSearchSpillSource(storageService, sheetId, cellId)) {
           continue;
         }
+        appendMetricDetail('prehydratedDriveSearchSpills', {
+          sheetId: String(sheetId || ''),
+          cellId: String(cellId || '').toUpperCase(),
+          source: String(storageService.getCellValue(sheetId, cellId) || ''),
+          displayValue: String(
+            storageService.getCellDisplayValue(sheetId, cellId) || '',
+          ),
+          generatedCellCount: storageService.listGeneratedCellsBySource(
+            sheetId,
+            cellId,
+          ).length,
+        });
         const dependencyCollector = createDependencyCollector();
         const runtimeMeta = {};
         try {
@@ -2603,6 +2640,11 @@ export async function computeSheetSnapshot({
             runtimeMeta.channelFormulaInvocation.pending
           ) {
             incrementMetric('channelFormulaCount');
+            recordChannelFormulaInvocationMetric(
+              sheetId,
+              cellId,
+              runtimeMeta.channelFormulaInvocation,
+            );
             cardsResult = resolvePendingChannelFormulaResult(
               await measureAsync('channelFormulaMs', async () =>
                 resolveChannelFormulaInvocation({

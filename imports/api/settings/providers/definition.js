@@ -19,6 +19,7 @@ export function defineAIProvider(definition) {
     baseUrl: String(source.baseUrl || '').trim(),
     model: String(source.model || '').trim(),
     apiKey: String(source.apiKey || '').trim(),
+    inferVideoParamsFromPrompt: source.inferVideoParamsFromPrompt === true,
     enabled: source.enabled !== false,
     availableModels: Array.isArray(source.availableModels)
       ? source.availableModels
@@ -46,6 +47,24 @@ export function defineAIProvider(definition) {
             label: String(field.label || field.key || '').trim(),
             type: String(field.type || 'text').trim(),
             placeholder: String(field.placeholder || '').trim(),
+            description: String(
+              field.description || field.helperText || field.hint || '',
+            ).trim(),
+            helperText: String(
+              field.helperText || field.description || field.hint || '',
+            ).trim(),
+            hidden: field.hidden === true,
+            readOnly: field.readOnly === true,
+            multiline: field.multiline === true,
+            options: Array.isArray(field.options)
+              ? field.options
+                  .filter((option) => option && typeof option === 'object')
+                  .map((option) => ({
+                    value: String(option.value || '').trim(),
+                    label: String(option.label || option.value || '').trim(),
+                  }))
+                  .filter((option) => option.value || option.label)
+              : [],
           }))
       : [],
     capabilities:

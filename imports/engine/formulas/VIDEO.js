@@ -136,7 +136,7 @@ export default defineFormula({
     }
     return engine.aiService.generateVideoAttachment(prompt, {
       forceRefresh: !!(options && options.forceRefreshAI),
-      queueMeta: {
+      queueMeta: engine.buildAsyncCellQueueMeta(sheetId, cellId, {
         ...(options && options.virtualFormulaQueueMeta
           ? { virtualFormula: options.virtualFormulaQueueMeta }
           : {}),
@@ -144,14 +144,11 @@ export default defineFormula({
           ? { interaction: options.interactionQueueMeta }
           : {}),
         formulaKind: 'video',
-        sourceCellId: String(cellId || '').toUpperCase(),
         triggeredBy:
           options && options.manualTriggerAI
             ? 'user'
-            : options && options.forceRefreshAI
-              ? 'refresh'
-              : 'auto',
-      },
+            : 'auto',
+      }),
       referenceImage,
       durationSeconds,
       fileName: `${String(cellId || 'video').toLowerCase()}.mp4`,

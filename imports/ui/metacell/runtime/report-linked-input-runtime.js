@@ -174,7 +174,10 @@ export function handleReportFileShellAction(app, shell, removeOnly) {
       openAttachmentFilePreview(app, sheetId, cellId, shell);
       return;
     }
-    if (String(attachment.content || '').trim()) {
+    if (
+      String(attachment.content || '').trim() ||
+      String(attachment.contentArtifactId || '').trim()
+    ) {
       openAttachmentContentPreview(app, sheetId, cellId);
       return;
     }

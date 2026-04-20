@@ -13,6 +13,36 @@ function normalizeRequests(items) {
   return Array.isArray(items) ? items : [];
 }
 
+function getActionRequestId(request) {
+  return String(request && request._id ? request._id : '').trim();
+}
+
+function isPendingActionRequest(request) {
+  const status = String(request && request.status ? request.status : '')
+    .trim()
+    .toLowerCase();
+  return status === 'pending' || status === 'partially-approved';
+}
+
+function mergePendingActionRequest(currentRequests, request) {
+  const requestId = getActionRequestId(request);
+  if (!requestId) return currentRequests;
+  const nextRequests = Array.isArray(currentRequests) ? currentRequests.slice() : [];
+  const existingIndex = nextRequests.findIndex((item) => getActionRequestId(item) === requestId);
+
+  if (!isPendingActionRequest(request)) {
+    if (existingIndex === -1) return currentRequests;
+    nextRequests.splice(existingIndex, 1);
+    return nextRequests;
+  }
+
+  if (existingIndex === -1) {
+    return [request].concat(nextRequests);
+  }
+  nextRequests[existingIndex] = request;
+  return nextRequests;
+}
+
 export function ActionRequestsPage() {
   const navigate = useNavigate();
   const [requests, setRequests] = useState([]);
@@ -66,11 +96,20 @@ export function ActionRequestsPage() {
         eventType === 'actions.request.updated' ||
         eventType === 'actions.request.resolved'
       ) {
-        loadRequests();
+        const request =
+          event.payload &&
+          typeof event.payload === 'object' &&
+          event.payload.request &&
+          typeof event.payload.request === 'object'
+            ? event.payload.request
+            : null;
+        if (request) {
+          setRequests((current) => mergePendingActionRequest(current, request));
+        }
       }
     });
     return unsubscribe;
-  }, [loadRequests]);
+  }, []);
 
   const handleRespond = useCallback((request, decision) => {
     const requestId = String(request && request._id ? request._id : '').trim();
@@ -83,7 +122,9 @@ export function ActionRequestsPage() {
       decision,
       channel: 'desktop',
     })
-      .then(() => loadRequests())
+      .then((updatedRequest) => {
+        setRequests((current) => mergePendingActionRequest(current, updatedRequest));
+      })
       .catch((error) => {
         console.error('Failed to respond to action request', error);
         setErrorText(error.reason || error.message || 'Failed to send response');

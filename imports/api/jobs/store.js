@@ -2,10 +2,29 @@ import crypto from 'crypto';
 import { defineModel } from '../../../lib/orm.js';
 import { publishServerEvent } from '../../../server/ws-events.js';
 import { debugLog } from '../../lib/debug-log.js';
+import {
+  buildJobPayloadSummary,
+  externalizeJobPayloadValue,
+  externalizeJobResultValue,
+  hydrateDeadLetterJobRecordPayload,
+  hydrateJobPayloadValue,
+  hydrateJobRecordPayload,
+  parseJobPayloadRef,
+} from './payload-store.js';
 
 export const Jobs = defineModel('jobs', { store: 'runtime' });
 export const JobLogs = defineModel('job_logs', { store: 'runtime' });
 export const DeadLetterJobs = defineModel('dead_letter_jobs', { store: 'runtime' });
+
+export {
+  buildJobPayloadSummary,
+  externalizeJobPayloadValue,
+  externalizeJobResultValue,
+  hydrateDeadLetterJobRecordPayload,
+  hydrateJobPayloadValue,
+  hydrateJobRecordPayload,
+  parseJobPayloadRef,
+};
 
 const jobChangeWaitersByJobId = new Map();
 
@@ -197,11 +216,18 @@ export async function compactStoredJobPayload(jobOrId) {
       ? String(jobOrId || '').trim()
       : String(jobOrId && jobOrId._id ? jobOrId._id : '').trim();
   if (!jobId) return;
-  const job = await Jobs.findByIdAsync(jobId);
+  const job =
+    jobOrId && typeof jobOrId === 'object' && jobOrId._id
+      ? jobOrId
+      : await Jobs.findByIdAsync(jobId);
   if (!job) return;
   const status = String(job.status || '').trim().toLowerCase();
   if (!['completed', 'failed', 'cancelled'].includes(status)) return;
-  const compactedPayload = compactLargeValue(job.payload || {});
+  const compactedPayload = await externalizeJobPayloadValue(job.payload || {}, {
+    ownerType: 'job',
+    ownerId: jobId,
+    fieldKey: 'payload',
+  });
   const before = JSON.stringify(job.payload || null);
   const after = JSON.stringify(compactedPayload || null);
   if (before === after) return;
@@ -240,11 +266,19 @@ export async function appendJobLog(jobOrFields, event, details = {}) {
 
 export async function appendDeadLetter(job, error, reason) {
   if (!job) return;
+  const deadLetterId = crypto.randomUUID();
+  const hydratedPayload = await hydrateJobPayloadValue(job.payload || {});
+  const compactPayload = await externalizeJobPayloadValue(hydratedPayload || {}, {
+    ownerType: 'dead-letter-job',
+    ownerId: deadLetterId,
+    fieldKey: 'payload',
+  });
   const deadLetter = {
+    _id: deadLetterId,
     jobId: String(job._id || ''),
     type: String(job.type || ''),
     dedupeKey: String(job.dedupeKey || ''),
-    payload: job.payload || {},
+    payload: compactPayload || {},
     attempts: Number(job.attempts) || 0,
     maxAttempts: Number(job.maxAttempts) || 0,
     failedAt: nowDate(),
@@ -256,7 +290,7 @@ export async function appendDeadLetter(job, error, reason) {
     heartbeatIntervalMs: Number(job.heartbeatIntervalMs) || 0,
     snapshot: compactLargeValue({
       ...job,
-      payload: job.payload || {},
+      payload: compactPayload || {},
     }),
   };
   try {

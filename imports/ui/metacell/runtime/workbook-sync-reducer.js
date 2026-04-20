@@ -17,6 +17,24 @@ function deriveSyncKey(event) {
   return '';
 }
 
+function parseRevisionTime(value) {
+  const text = String(value || '').trim();
+  if (!text) return 0;
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function pickNewerRevision(currentRevision, nextRevision) {
+  const current = String(currentRevision || '');
+  const next = String(nextRevision || '');
+  if (!next) return current;
+  if (!current || next === current) return next || current;
+  const currentTime = parseRevisionTime(current);
+  const nextTime = parseRevisionTime(next);
+  if (currentTime && nextTime) return nextTime >= currentTime ? next : current;
+  return next >= current ? next : current;
+}
+
 export function reduceWorkbookSyncEvent(prevState, event) {
   const state = prevState || createInitialWorkbookSyncState();
   const type = String((event && event.type) || '');
@@ -143,8 +161,14 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           flushScheduled: dirty,
           flushTimerActive: dirty,
           lifecycle: 'ready',
-          documentRevision: String(event.documentRevision || state.documentRevision || ''),
-          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
+          documentRevision: pickNewerRevision(
+            state.documentRevision,
+            event.documentRevision,
+          ),
+          runtimeRevision: pickNewerRevision(
+            state.runtimeRevision,
+            event.runtimeRevision,
+          ),
           lastAckMutationId: Math.max(
             Number(state.lastAckMutationId || 0),
             Number(event.acknowledgedClientMutationId || 0),
@@ -215,9 +239,13 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           ...state,
           lastEventSequence:
             nextSequence > 0 ? nextSequence : Number(state.lastEventSequence || 0),
-          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
-          documentRevision: String(
-            event.documentRevision || state.documentRevision || '',
+          runtimeRevision: pickNewerRevision(
+            state.runtimeRevision,
+            event.runtimeRevision,
+          ),
+          documentRevision: pickNewerRevision(
+            state.documentRevision,
+            event.documentRevision,
           ),
         },
         [],
@@ -267,8 +295,14 @@ export function reduceWorkbookSyncEvent(prevState, event) {
         {
           ...state,
           lifecycle: 'ready',
-          documentRevision: String(event.documentRevision || state.documentRevision || ''),
-          runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
+          documentRevision: pickNewerRevision(
+            state.documentRevision,
+            event.documentRevision,
+          ),
+          runtimeRevision: pickNewerRevision(
+            state.runtimeRevision,
+            event.runtimeRevision,
+          ),
           appliedSyncKey: String(syncKey || state.appliedSyncKey || ''),
           dirty: false,
           localRevision: 0,

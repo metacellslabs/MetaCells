@@ -1,4 +1,8 @@
-const workbookEventListeners = new Set();
+import {
+  publishRuntimeEvent,
+  subscribeRuntimeEvents,
+} from '../../runtime-events/index.js';
+
 const workbookEventSequenceByDocument = new Map();
 
 function nextWorkbookEventSequence(sheetDocumentId) {
@@ -32,14 +36,22 @@ function normalizeWorkbookEvent(event) {
           ? sheetPatch[cellId]
           : null;
       if (!patch) return;
-      normalizedSheetPatch[String(cellId || '').toUpperCase()] = {
+      const generatedBy = String(patch.generatedBy || '').toUpperCase();
+      const source = String(patch.source || '');
+      const normalizedPatch = {
         clear: patch.clear === true,
-        source: String(patch.source || ''),
-        generatedBy: String(patch.generatedBy || '').toUpperCase(),
+        generatedBy,
         value: String(patch.value == null ? '' : patch.value),
+        ...(patch.valuePayloadRef && typeof patch.valuePayloadRef === 'object'
+          ? { valuePayloadRef: { ...patch.valuePayloadRef } }
+          : {}),
         displayValue: String(
           patch.displayValue == null ? '' : patch.displayValue,
         ),
+        ...(patch.displayValuePayloadRef &&
+        typeof patch.displayValuePayloadRef === 'object'
+          ? { displayValuePayloadRef: { ...patch.displayValuePayloadRef } }
+          : {}),
         state: String(patch.state || ''),
         error: String(patch.error || ''),
         sourceVersion: Number(patch.sourceVersion || 0),
@@ -47,6 +59,16 @@ function normalizeWorkbookEvent(event) {
         dependencyVersion: Number(patch.dependencyVersion || 0),
         dependencySignature: String(patch.dependencySignature || ''),
       };
+      if (source || generatedBy) {
+        normalizedPatch.source = source;
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'displayShort')) {
+        normalizedPatch.displayShort = String(patch.displayShort || '');
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'displayTruncated')) {
+        normalizedPatch.displayTruncated = patch.displayTruncated === true;
+      }
+      normalizedSheetPatch[String(cellId || '').toUpperCase()] = normalizedPatch;
     });
     if (Object.keys(normalizedSheetPatch).length) {
       cellPatchBySheet[String(sheetId || '')] = normalizedSheetPatch;
@@ -85,20 +107,14 @@ function normalizeWorkbookEvent(event) {
 }
 
 export function subscribeWorkbookEvents(listener) {
-  if (typeof listener !== 'function') return function () {};
-  workbookEventListeners.add(listener);
-  return function () {
-    workbookEventListeners.delete(listener);
-  };
+  return subscribeRuntimeEvents('workbook', listener);
 }
 
 export function publishWorkbookEvent(event) {
   const normalized = normalizeWorkbookEvent(event);
   if (!normalized.type || !normalized.sheetDocumentId) return normalized;
-  workbookEventListeners.forEach((listener) => {
-    try {
-      listener(normalized);
-    } catch (error) {}
+  publishRuntimeEvent('workbook', normalized, {
+    partitionKey: normalized.sheetDocumentId,
   });
   return normalized;
 }

@@ -25,6 +25,16 @@ function normalizeFeatures(features) {
   return output;
 }
 
+function appendBlueprintNotes(notes, note) {
+  const normalizedNote = normalizeText(note);
+  if (!normalizedNote) return normalizeList(notes);
+  const output = normalizeList(notes);
+  if (!output.includes(normalizedNote)) {
+    output.push(normalizedNote);
+  }
+  return output;
+}
+
 export function defineCardProviderBlueprint(definition) {
   const source = asPlainObject(definition);
   return {
@@ -41,7 +51,10 @@ export function defineCardProviderBlueprint(definition) {
     popularMethods: normalizeList(source.popularMethods),
     entities: normalizeList(source.entities),
     features: normalizeFeatures(source.features),
-    notes: normalizeList(source.notes),
+    notes: appendBlueprintNotes(
+      source.notes,
+      'Large statement exports, sensitive reveal payloads, generated content, and fetched provider payloads must stay outside workbook/runtimeWorkbook; keep only metadata plus artifact/cache refs in cells.',
+    ),
   };
 }
 

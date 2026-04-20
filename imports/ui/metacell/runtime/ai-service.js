@@ -11,6 +11,22 @@ import { buildAttachmentLinksMarkdown } from '../../../api/channels/mentioning.j
 var SHARED_AI_PENDING = {}; // cacheKey → Promise shared between concurrent AI requests
 var SHARED_AI_RESULT_CACHE = {}; // cacheKey → answer, shared between concurrent server-side requests
 
+function shouldForceRefreshDurableJob(forceRefresh, queueMeta) {
+  if (!forceRefresh) return false;
+  var meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  var triggeredBy = String(meta.triggeredBy || '').trim().toLowerCase();
+  return (
+    meta.manualTriggerAI === true ||
+    triggeredBy === 'user' ||
+    triggeredBy === 'manual' ||
+    triggeredBy === 'refresh'
+  );
+}
+
+function buildRefreshNonce(enabled) {
+  return enabled ? String(Date.now()) + '-' + Math.random().toString(36).slice(2) : '';
+}
+
 export class AIService {
   constructor(storageService, onInvalidate, queueContext) {
     this.storageService = storageService;
@@ -72,18 +88,23 @@ export class AIService {
     var workbookSnapshot = null;
     var inferredTriggeredBy = '';
     var sourceCellId = String(source.sourceCellId || '').trim().toUpperCase();
+    var sourceVersion = Number(source.sourceVersion) || 0;
     try {
       activeSheetId = String(this.getQueueActiveSheetId() || '');
     } catch (e) {}
-    try {
-      workbookSnapshot =
-        this.storageService &&
-        this.storageService.storage &&
-        typeof this.storageService.storage.snapshot === 'function'
-          ? this.storageService.storage.snapshot()
-          : null;
-    } catch (e) {
-      workbookSnapshot = null;
+    if (!this.sheetDocumentId && source.workbookSnapshot) {
+      workbookSnapshot = source.workbookSnapshot;
+    } else if (!this.sheetDocumentId) {
+      try {
+        workbookSnapshot =
+          this.storageService &&
+          this.storageService.storage &&
+          typeof this.storageService.storage.snapshot === 'function'
+            ? this.storageService.storage.snapshot()
+            : null;
+      } catch (e) {
+        workbookSnapshot = null;
+      }
     }
     if (String(source.triggeredBy || '').trim()) {
       inferredTriggeredBy = String(source.triggeredBy || '').trim();
@@ -94,12 +115,33 @@ export class AIService {
     } else {
       inferredTriggeredBy = 'auto';
     }
+    if (
+      !sourceVersion &&
+      activeSheetId &&
+      sourceCellId &&
+      this.storageService &&
+      typeof this.storageService.getCellVersionInfo === 'function'
+    ) {
+      try {
+        var versionInfo = this.storageService.getCellVersionInfo(
+          activeSheetId,
+          sourceCellId,
+        );
+        sourceVersion =
+          Number(versionInfo && versionInfo.sourceVersion) ||
+          Number(versionInfo && versionInfo.version) ||
+          0;
+      } catch (e) {
+        sourceVersion = 0;
+      }
+    }
     var aiProviderOverride = this.getSourceCellAIProviderOverride(sourceCellId);
     return {
       ...source,
       sheetDocumentId: this.sheetDocumentId,
       activeSheetId: activeSheetId,
       sourceCellId: sourceCellId,
+      sourceVersion: sourceVersion,
       formulaKind: String(source.formulaKind || ''),
       triggerReason: String(
         source.triggerReason || source.computeReasonAI || source.reason || '',
@@ -109,7 +151,7 @@ export class AIService {
       workbookSnapshot:
         workbookSnapshot && typeof workbookSnapshot === 'object'
           ? workbookSnapshot
-          : source.workbookSnapshot || null,
+          : null,
     };
   }
 
@@ -262,6 +304,7 @@ export class AIService {
       this.loadCache(cacheKey),
     );
     var mode = this.getMode();
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
     var requestForced = !!opts.forceRefresh;
     var suppressionBlocked =
       (this.suppressRequests || this.editDraftLocked) && !requestForced;
@@ -270,29 +313,33 @@ export class AIService {
       !suppressionBlocked;
     var forceRefresh =
       requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var durableForceRefresh = shouldForceRefreshDurableJob(
+      forceRefresh,
+      queueMeta,
+    );
 
-    if (typeof cached !== 'undefined' && !forceRefresh) {
+    if (typeof cached !== 'undefined' && !durableForceRefresh) {
       return cached;
     }
 
     if (shouldRequest) {
-      if (mode === AI_MODE.auto && this.autoDebounceActive && !forceRefresh) {
+      if (mode === AI_MODE.auto && this.autoDebounceActive && !durableForceRefresh) {
         this.queuedAutoRequests[cacheKey] = {
           kind: 'ask',
           prompt: prompt,
           cacheKey: cacheKey,
           systemPrompt: systemPrompt,
           userContent: opts.userContent,
-          queueMeta: this.buildQueueMeta(opts.queueMeta),
+          queueMeta: queueMeta,
         };
       } else {
         this.requestAsk(
           prompt,
           cacheKey,
-          forceRefresh,
+          durableForceRefresh,
           systemPrompt,
           opts.userContent,
-          this.buildQueueMeta(opts.queueMeta),
+          queueMeta,
         );
       }
     }
@@ -321,6 +368,7 @@ export class AIService {
       onResult(cached);
     }
     var mode = this.getMode();
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
     var requestForced = !!opts.forceRefresh;
     var suppressionBlocked =
       (this.suppressRequests || this.editDraftLocked) && !requestForced;
@@ -329,13 +377,17 @@ export class AIService {
       !suppressionBlocked;
     var forceRefresh =
       requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var durableForceRefresh = shouldForceRefreshDurableJob(
+      forceRefresh,
+      queueMeta,
+    );
 
-    if (cached && cached.length && !forceRefresh) {
+    if (cached && cached.length && !durableForceRefresh) {
       return cached[0];
     }
 
     if (shouldRequest) {
-      if (mode === AI_MODE.auto && this.autoDebounceActive && !forceRefresh) {
+      if (mode === AI_MODE.auto && this.autoDebounceActive && !durableForceRefresh) {
         this.queuedAutoRequests[cacheKey] = {
           kind: 'list',
           prompt: prompt,
@@ -344,18 +396,18 @@ export class AIService {
           onResult: onResult,
           systemPrompt: systemPrompt,
           userContent: opts.userContent,
-          queueMeta: this.buildQueueMeta(opts.queueMeta),
+          queueMeta: queueMeta,
         };
       } else {
         this.requestList(
           prompt,
           total,
           cacheKey,
-          forceRefresh,
+          durableForceRefresh,
           onResult,
           systemPrompt,
           opts.userContent,
-          this.buildQueueMeta(opts.queueMeta),
+          queueMeta,
         );
       }
     }
@@ -414,10 +466,14 @@ export class AIService {
     var forceRefresh =
       requestForced || mode === AI_MODE.manual || this.forceRefresh;
     var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var durableForceRefresh = shouldForceRefreshDurableJob(
+      forceRefresh,
+      queueMeta,
+    );
 
     if (!shouldRequest) return Promise.resolve([]);
 
-    if (mode === AI_MODE.auto && this.autoDebounceActive && !forceRefresh) {
+    if (mode === AI_MODE.auto && this.autoDebounceActive && !durableForceRefresh) {
       this.queuedAutoRequests[cacheKey] = {
         kind: 'table',
         prompt: prompt,
@@ -437,7 +493,7 @@ export class AIService {
       cols,
       rows,
       cacheKey,
-      forceRefresh,
+      durableForceRefresh,
       opts.onResult,
       systemPrompt,
       opts.userContent,
@@ -940,11 +996,19 @@ export class AIService {
     });
     var preparedQueueMeta =
       queueMeta && typeof queueMeta === 'object'
-        ? {
-            ...queueMeta,
-            preparedCacheKey: cacheKey,
-            preparedCacheKind: 'ask',
-          }
+        ? (() => {
+            var durableForceRefresh = shouldForceRefreshDurableJob(
+              forceRefresh,
+              queueMeta,
+            );
+            return {
+              ...queueMeta,
+              preparedCacheKey: cacheKey,
+              preparedCacheKind: 'ask',
+              forceRefresh: durableForceRefresh,
+              refreshNonce: buildRefreshNonce(durableForceRefresh),
+            };
+          })()
         : queueMeta;
 
     var enqueueMethod = this.acceptedOnlyTransport
@@ -1031,11 +1095,19 @@ export class AIService {
     });
     var preparedQueueMeta =
       queueMeta && typeof queueMeta === 'object'
-        ? {
-            ...queueMeta,
-            preparedCacheKey: cacheKey,
-            preparedCacheKind: 'list',
-          }
+        ? (() => {
+            var durableForceRefresh = shouldForceRefreshDurableJob(
+              forceRefresh,
+              queueMeta,
+            );
+            return {
+              ...queueMeta,
+              preparedCacheKey: cacheKey,
+              preparedCacheKind: 'list',
+              forceRefresh: durableForceRefresh,
+              refreshNonce: buildRefreshNonce(durableForceRefresh),
+            };
+          })()
         : queueMeta;
 
     var enqueueMethod = this.acceptedOnlyTransport
@@ -1126,11 +1198,19 @@ export class AIService {
     });
     var preparedQueueMeta =
       queueMeta && typeof queueMeta === 'object'
-        ? {
-            ...queueMeta,
-            preparedCacheKey: cacheKey,
-            preparedCacheKind: 'table',
-          }
+        ? (() => {
+            var durableForceRefresh = shouldForceRefreshDurableJob(
+              forceRefresh,
+              queueMeta,
+            );
+            return {
+              ...queueMeta,
+              preparedCacheKey: cacheKey,
+              preparedCacheKind: 'table',
+              forceRefresh: durableForceRefresh,
+              refreshNonce: buildRefreshNonce(durableForceRefresh),
+            };
+          })()
         : queueMeta;
 
     var enqueueMethod = this.acceptedOnlyTransport

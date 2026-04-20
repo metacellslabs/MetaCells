@@ -49,12 +49,6 @@
   min-width: 0;
 }
 
-.marketplace-search-button {
-  flex: 0 0 auto;
-  min-height: calc(var(--control-height-md) + var(--space-2xs));
-  padding: 0 var(--control-padding-x-lg);
-}
-
 .marketplace-layout {
   gap: var(--page-section-gap);
   align-items: start;
@@ -88,7 +82,6 @@
   padding-bottom: 0;
 }
 
-.marketplace-results-meta,
 .marketplace-filter-label {
   color: var(--text-muted);
   font-size: var(--type-sm);
@@ -96,109 +89,6 @@
   line-height: 1.2;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-}
-
-.marketplace-hero-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--control-padding-x-sm);
-}
-
-.marketplace-hero-metric {
-  min-width: 0;
-  padding: var(--space-sm) 0 var(--control-padding-x-sm);
-  border: 0;
-  border-bottom: var(--border-width-thin) solid var(--divider-color);
-  background: transparent;
-}
-
-.marketplace-hero-metric strong,
-.marketplace-hero-metric span {
-  display: block;
-}
-
-.marketplace-hero-metric strong {
-  color: var(--text);
-  font-size: var(--type-lg);
-  line-height: var(--line-sm);
-}
-
-.marketplace-hero-metric span {
-  margin-top: var(--space-xs);
-  color: var(--text-soft);
-  font-size: var(--type-sm);
-  font-weight: 700;
-}
-
-.marketplace-sort-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--space-sm) - var(--space-2xs));
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  width: 100%;
-  max-width: none;
-  overflow: visible;
-}
-
-.marketplace-sort-tab {
-  min-height: calc(var(--control-height-sm) + var(--space-sm) - var(--space-2xs));
-  padding: 0 var(--control-padding-x);
-  border-radius: var(--control-radius-sm);
-  border: var(--border-width-thin) solid var(--accent-alpha-3);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--type-sm);
-  font-weight: var(--font-weight-bold);
-  white-space: nowrap;
-}
-
-.marketplace-sort-tab:hover {
-  background: var(--surface-alpha-1);
-  border-color: var(--accent-alpha-3);
-}
-
-.marketplace-sort-tab.active {
-  background: var(--surface-alpha-2);
-  border-color: var(--accent-alpha-3);
-  color: var(--text-link);
-}
-
-.marketplace-category-pills,
-.marketplace-tag-cloud {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.marketplace-category-pill,
-.marketplace-tag-cloud-item {
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--type-sm);
-  font-weight: 700;
-}
-
-.marketplace-category-pill.is-active,
-.marketplace-tag-cloud-item.is-active {
-  background: var(--surface-alpha-2);
-  color: var(--text-link);
-  box-shadow: none;
-}
-
-.marketplace-tag-cloud-item strong {
-  color: var(--text-soft);
-  font-size: var(--type-sm);
 }
 
 .marketplace-grid {
@@ -219,60 +109,6 @@
   box-shadow: none;
 }
 
-.marketplace-card-premium {
-  position: relative;
-  transition:
-    transform var(--motion-slow) ease,
-    border-color var(--motion-slow) ease;
-}
-
-.marketplace-card-premium:hover {
-  transform: translateY(-1px);
-  border-color: var(--accent-alpha-3);
-  box-shadow: none;
-}
-
-.marketplace-card-premium.is-installed {
-  border-color: var(--accent-alpha-3);
-}
-
-.marketplace-card-image {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  background: linear-gradient(135deg, var(--info-surface) 0%, var(--surface-ghost) 100%);
-}
-
-.marketplace-card-image-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 20px;
-  color: var(--overlay-ink);
-  font-size: var(--type-lg);
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-
-.marketplace-card-illustration-badge {
-  min-width: 52px;
-  height: 52px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 14px;
-  border-radius: 6px;
-  background: var(--surface-alpha-2);
-  color: var(--overlay-ink);
-}
-
-.marketplace-card-illustration-badge svg {
-  width: 24px;
-  height: 24px;
-  display: block;
-}
 
 .marketplace-card-copy {
   display: grid;
@@ -294,20 +130,6 @@
   line-height: var(--line-lg);
 }
 
-.marketplace-card-topline,
-.marketplace-card-stats {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-soft);
-  font-size: var(--type-md);
-  font-weight: 700;
-}
-
-.marketplace-card-category,
-.marketplace-card-type,
-.marketplace-card-installed,
 .marketplace-tag {
   display: inline-flex;
   align-items: center;
@@ -318,50 +140,11 @@
   font-weight: 700;
 }
 
-.marketplace-card-category.tone-ai {
-  background: var(--accent-alpha-1);
-  color: var(--text-link);
-}
-
-.marketplace-card-category.tone-compliance {
-  background: var(--accent-alpha-2);
-  color: var(--success);
-}
-
-.marketplace-card-category.tone-automation {
-  background: var(--accent-alpha-2);
-  color: var(--warning-strong);
-}
-
-.marketplace-card-category.tone-data {
-  background: var(--accent-alpha-1);
-  color: var(--info-accent-strong);
-}
-
-.marketplace-card-category.tone-integrations,
-.marketplace-card-category.tone-default {
-  background: var(--ink-alpha-1);
-  color: var(--overlay-ink);
-}
-
-.marketplace-card-type {
-  background: var(--accent-alpha-1);
-  color: var(--text-link);
-}
-
-.marketplace-card-installed {
-  background: var(--accent-alpha-1);
-  color: var(--success);
-}
 
 .marketplace-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  min-height: 28px;
-}
-
-.marketplace-tags-empty {
   min-height: 28px;
 }
 
@@ -385,10 +168,6 @@
   background: transparent;
   color: var(--text-link);
   box-shadow: none;
-}
-
-.marketplace-preview-link {
-  flex: 0 0 auto;
 }
 
 .marketplace-empty-card {
@@ -472,7 +251,6 @@
     flex-direction: column;
   }
 
-  .marketplace-preview-link,
   .marketplace-install-button {
     width: 100%;
   }
@@ -499,8 +277,7 @@
   gap: 0;
 }
 
-.marketplace-card,
-.marketplace-card-premium {
+.marketplace-card {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: none;
   align-items: center;
@@ -512,8 +289,7 @@
   overflow: visible;
 }
 
-.marketplace-card:last-child,
-.marketplace-card-premium:last-child {
+.marketplace-card:last-child {
   border-bottom: 0;
 }
 
@@ -549,8 +325,7 @@
 }
 
 @media (max-width: 900px) {
-  .marketplace-card,
-  .marketplace-card-premium {
+  .marketplace-card {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }

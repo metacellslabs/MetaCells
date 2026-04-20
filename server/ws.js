@@ -5,6 +5,8 @@ import { authenticateAccessToken, isAppAuthEnabled } from '../imports/api/auth/i
 import { getPublicAppBaseUrl } from '../lib/service-defaults.js';
 import { canUserAccessSheetDocument } from '../imports/api/sheets/index.js';
 
+const workbookDeliverySequenceByDocument = new Map();
+
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
   return timer;
@@ -18,12 +20,29 @@ function safeJsonParse(text) {
   }
 }
 
+function nextWorkbookDeliverySequence(sheetDocumentId) {
+  const key = String(sheetDocumentId || '');
+  if (!key) return 0;
+  const nextValue = Number(workbookDeliverySequenceByDocument.get(key) || 0) + 1;
+  workbookDeliverySequenceByDocument.set(key, nextValue);
+  return nextValue;
+}
+
 function buildEnvelope(event) {
+  const source = event && typeof event === 'object' ? event : {};
+  const sheetDocumentId = String(source.sheetDocumentId || '');
+  const publisherSequence = Number(source.sequence || 0);
+  const sequence = nextWorkbookDeliverySequence(sheetDocumentId);
+  const deliveryEvent = {
+    ...source,
+    ...(publisherSequence > 0 ? { publisherSequence } : {}),
+    sequence,
+  };
   return JSON.stringify({
     type: 'workbook.event',
-    sheetDocumentId: String(event.sheetDocumentId || ''),
-    sequence: Number(event.sequence || 0),
-    event,
+    sheetDocumentId,
+    sequence,
+    event: deliveryEvent,
   });
 }
 
@@ -180,3 +199,10 @@ export function setupWorkbookWebSocketServer(server) {
 
   return wss;
 }
+
+export const __testing = {
+  buildEnvelope,
+  resetWorkbookDeliverySequences() {
+    workbookDeliverySequenceByDocument.clear();
+  },
+};

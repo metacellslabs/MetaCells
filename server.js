@@ -25,9 +25,15 @@ import {
   VirtualFormulaRunCheckpoints,
   VirtualFormulaRunSteps,
 } from './imports/api/virtual-formulas/index.js';
+import {
+  hydrateVirtualFormulaRunCheckpointRecord,
+  hydrateVirtualFormulaRunRecord,
+  hydrateVirtualFormulaRunStepRecord,
+} from './imports/api/virtual-formulas/payload-store.js';
 import { Sheets } from './imports/api/sheets/index.js';
 import {
   acceptLocalImageGeneratorWebhook,
+  acceptLocalLtxVideoGeneratorWebhook,
   enqueueAIChatRequest,
 } from './imports/api/ai/index.js';
 
@@ -40,6 +46,7 @@ const PANDOC_CLI = process.env.PANDOC_PATH || 'pandoc';
 import './imports/api/settings/index.js';
 import './imports/api/sheets/index.js';
 import './imports/api/ai/index.js';
+import './imports/api/automations/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/files/index.js';
 import './imports/api/hub/index.js';
@@ -88,8 +95,10 @@ import {
 import {
   buildArtifactPath,
   createBinaryArtifact,
+  getArtifactText,
   parseAttachmentSourceValue,
 } from './imports/api/artifacts/index.js';
+import { compactWorkbookCellRecordPayload } from './imports/api/sheets/cell-payload-store.js';
 import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
 import { debugLog } from './imports/lib/debug-log.js';
 import { sendStartupPushTestToAllDevices } from './imports/api/push/index.js';
@@ -161,6 +170,21 @@ app.post(
     }
   },
 );
+app.post('/api/providers/ltx-video-generator/webhook/:token', async (req, res) => {
+  try {
+    const result = await acceptLocalLtxVideoGeneratorWebhook(req.params.token, {
+      body: req.body,
+      rawBody: req.rawBody,
+    });
+    res.status(Number(result?.statusCode) || 200).json(
+      result && typeof result.body === 'object' ? result.body : { ok: true },
+    );
+  } catch (error) {
+    res.status(500).json({
+      error: error && error.message ? error.message : 'Video generator webhook failed',
+    });
+  }
+});
 
 function normalizeMobileText(value) {
   return String(value || '').trim();
@@ -385,9 +409,10 @@ async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
     attachmentPayload && typeof attachmentPayload === 'object'
       ? attachmentPayload
       : {};
+  const resolvedContent = await resolveServerAttachmentTextContent(attachment);
   const generatedAs = normalizeMobileText(attachment.generatedAs).toUpperCase();
   const mimeType = normalizeMobileText(attachment.type) || 'application/octet-stream';
-  const content = String(attachment.content || '');
+  const content = resolvedContent;
   const rawName = normalizeMobileText(attachment.name) || 'attachment';
 
   if (generatedAs === 'DOCX_MD') {
@@ -426,6 +451,18 @@ async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
   };
 }
 
+async function resolveServerAttachmentTextContent(attachmentPayload) {
+  const attachment =
+    attachmentPayload && typeof attachmentPayload === 'object'
+      ? attachmentPayload
+      : {};
+  const inlineContent = String(attachment.content || '');
+  if (inlineContent) return inlineContent;
+  const contentArtifactId = normalizeMobileText(attachment.contentArtifactId);
+  if (!contentArtifactId) return '';
+  return String((await getArtifactText(contentArtifactId)) || '');
+}
+
 async function buildMobileAttachmentResult(rawValue, output = {}) {
   const normalizedOutput = asPlainObject(output);
   const cells = asPlainObject(normalizedOutput.cells);
@@ -439,9 +476,13 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
   const dedupedAttachments = [];
   const seenAttachmentKeys = new Set();
   for (let index = 0; index < attachments.length; index += 1) {
-    const attachment = attachments[index] && typeof attachments[index] === 'object'
-      ? attachments[index]
-      : {};
+    const attachment =
+      attachments[index] && typeof attachments[index] === 'object'
+        ? {
+            ...attachments[index],
+            content: await resolveServerAttachmentTextContent(attachments[index]),
+          }
+        : {};
     const dedupeKey = [
       normalizeMobileText(attachment.binaryArtifactId),
       normalizeMobileText(attachment.contentArtifactId),
@@ -464,9 +505,10 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
     const generatedAs = normalizeMobileText(attachment.generatedAs).toUpperCase();
     const attachmentName =
       normalizeMobileText(attachment.name) || `Generated file ${index + 1}`;
+    const attachmentContent = String(attachment.content || '');
 
     if (!binaryArtifactId && generatedAs === 'PDF') {
-      const pdfBase64 = await buildServerUnicodePdfBase64(String(attachment.content || ''));
+      const pdfBase64 = await buildServerUnicodePdfBase64(attachmentContent);
       const artifact = await createBinaryArtifact({
         base64Data: pdfBase64,
         mimeType: 'application/pdf',
@@ -481,7 +523,7 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
     }
     if (!binaryArtifactId && generatedAs === 'DOCX_MD') {
       const docxBase64 = await buildServerDocxBase64FromMarkdown(
-        String(attachment.content || ''),
+        attachmentContent,
       );
       const normalizedDocxName = /\.docx$/i.test(attachmentName)
         ? attachmentName
@@ -507,7 +549,7 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
         : '';
     const hasInlineContent =
       !!normalizeMobileText(attachment.contentArtifactId) ||
-      !!String(attachment.content || '').trim();
+      !!attachmentContent.trim();
     files.push({
       name: attachmentName,
       url: absoluteUrl,
@@ -624,27 +666,7 @@ function summarizeCompletedRunDiagnostic(statusText, evalOutput) {
   return null;
 }
 
-function loadRuntimeCollectionDocs(collectionName) {
-  const normalizedName = normalizeMobileText(collectionName);
-  if (!normalizedName) return [];
-  const runtimeDb = getDb('runtime');
-  const rows = runtimeDb
-    .prepare('SELECT doc FROM documents WHERE collection_name = ?')
-    .all(normalizedName);
-  return rows
-    .map((row) => {
-      const rawDoc = row && typeof row.doc === 'string' ? row.doc : '';
-      if (!rawDoc) return null;
-      try {
-        return JSON.parse(rawDoc);
-      } catch (_error) {
-        return null;
-      }
-    })
-    .filter(Boolean);
-}
-
-function loadLatestCompletedEvalArtifacts(runId) {
+async function loadLatestCompletedEvalArtifacts(runId) {
   const normalizedRunId = normalizeMobileText(runId);
   if (!normalizedRunId) {
     return {
@@ -653,12 +675,19 @@ function loadLatestCompletedEvalArtifacts(runId) {
     };
   }
 
-  const evalStep = loadRuntimeCollectionDocs('virtual_formula_run_steps')
-    .filter((step) => (
-      normalizeMobileText(step && step.runId) === normalizedRunId &&
-      normalizeMobileText(step && step.stepId) === 'eval-output-source' &&
-      normalizeMobileText(step && step.status) === 'completed'
-    ))
+  const steps = await VirtualFormulaRunSteps.find(
+    {
+      runId: normalizedRunId,
+      stepId: 'eval-output-source',
+      status: 'completed',
+    },
+    { sort: { sequence: -1, createdAt: -1 } },
+  ).fetchAsync();
+  const hydratedSteps = [];
+  for (let index = 0; index < steps.length; index += 1) {
+    hydratedSteps.push(await hydrateVirtualFormulaRunStepRecord(steps[index]));
+  }
+  const evalStep = hydratedSteps
     .sort((left, right) => {
       const leftSequence = Number(left && left.sequence) || 0;
       const rightSequence = Number(right && right.sequence) || 0;
@@ -669,11 +698,20 @@ function loadLatestCompletedEvalArtifacts(runId) {
       );
     })[0] || null;
 
-  const evalCheckpoint = loadRuntimeCollectionDocs('virtual_formula_run_checkpoints')
-    .filter((checkpoint) => (
-      normalizeMobileText(checkpoint && checkpoint.runId) === normalizedRunId &&
-      normalizeMobileText(checkpoint && checkpoint.stepId) === 'eval-output-source'
-    ))
+  const checkpoints = await VirtualFormulaRunCheckpoints.find(
+    {
+      runId: normalizedRunId,
+      stepId: 'eval-output-source',
+    },
+    { sort: { sequence: -1, createdAt: -1 } },
+  ).fetchAsync();
+  const hydratedCheckpoints = [];
+  for (let index = 0; index < checkpoints.length; index += 1) {
+    hydratedCheckpoints.push(
+      await hydrateVirtualFormulaRunCheckpointRecord(checkpoints[index]),
+    );
+  }
+  const evalCheckpoint = hydratedCheckpoints
     .sort((left, right) => {
       const leftSequence = Number(left && left.sequence) || 0;
       const rightSequence = Number(right && right.sequence) || 0;
@@ -694,14 +732,15 @@ function loadLatestCompletedEvalArtifacts(runId) {
 }
 
 async function summarizeCompletedRunForMobile(run, rootCellRef) {
+  const hydratedRun = await hydrateVirtualFormulaRunRecord(run);
   const patchSummary = summarizeResultPatch(
-    asPlainObject(run && run.resultPatch),
+    asPlainObject(hydratedRun && hydratedRun.resultPatch),
     rootCellRef,
   );
-  const runId = normalizeMobileText(run && run._id);
+  const runId = normalizeMobileText(hydratedRun && hydratedRun._id);
   if (!runId) return patchSummary;
 
-  const { evalOutput, evalStatusText } = loadLatestCompletedEvalArtifacts(runId);
+  const { evalOutput, evalStatusText } = await loadLatestCompletedEvalArtifacts(runId);
   const computedValue = Object.prototype.hasOwnProperty.call(evalOutput, 'computedValue')
     ? evalOutput.computedValue
     : null;
@@ -1085,7 +1124,6 @@ function buildAttachmentSourceValueForMobileFile(file) {
 
 function buildInvocationAttachmentCellRecord(file) {
   const source = asPlainObject(file);
-  const extractedText = String(source.content || '');
   const attachmentMeta = {
     name: normalizeMobileText(source.name) || 'attachment',
     type: normalizeMobileText(source.mimeType) || 'application/octet-stream',
@@ -1099,9 +1137,9 @@ function buildInvocationAttachmentCellRecord(file) {
 
   return {
     source: buildAttachmentSourceValueForMobileFile(source),
-    value: extractedText,
-    displayValue: extractedText,
-    computedValue: extractedText,
+    value: '',
+    displayValue: attachmentMeta.name,
+    computedValue: '',
     shownOutput: attachmentMeta.name,
     shownHtml: attachmentMeta.name,
     state: 'resolved',
@@ -1199,7 +1237,7 @@ async function seedInvocationResourceBindings(
   const cells = {};
   const bindingEntries = [];
 
-  requiredRoles.forEach((role, index) => {
+  for (const [index, role] of requiredRoles.entries()) {
     const roleId = normalizeMobileText(role && role.id);
     const directFile =
       extractedMap[roleId] && typeof extractedMap[roleId] === 'object'
@@ -1207,9 +1245,17 @@ async function seedInvocationResourceBindings(
         : null;
     const fileEntry = extractedEntries[index];
     const file = directFile || (fileEntry ? fileEntry[1] : null);
-    if (!file) return;
+    if (!file) continue;
     const cellId = MOBILE_RESOURCE_BINDING_CELL_IDS[index] || `Z${index + 1}`;
-    cells[cellId] = buildInvocationAttachmentCellRecord(file);
+    cells[cellId] = await compactWorkbookCellRecordPayload(
+      buildInvocationAttachmentCellRecord(file),
+      {
+        sheetDocumentId: String(sheetDocumentId || '').trim(),
+        sheetId: activeSheetId,
+        cellId,
+        scope: 'mobile-resource-binding',
+      },
+    );
     bindingEntries.push({
       roleId,
       bindingType: 'cell-attachment',
@@ -1219,7 +1265,7 @@ async function seedInvocationResourceBindings(
         mimeType: normalizeMobileText(file && file.mimeType),
       },
     });
-  });
+  }
 
   if (Object.keys(cells).length) {
     await invokeMethodWithContext(rpcContext, 'sheets.saveWorkbook', sheetDocumentId, {

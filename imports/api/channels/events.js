@@ -1,5 +1,6 @@
 import { defineModel } from '../../../lib/orm.js';
 import crypto from 'node:crypto';
+import { normalizeChannelLabel } from './mentioning.js';
 
 export const ChannelEvents = defineModel('channel_events');
 
@@ -218,6 +219,7 @@ export async function insertChannelEvent(eventPayload) {
   const doc = {
     channelId: String(payload.channelId || ''),
     label: String(payload.label || ''),
+    labelNormalized: normalizeChannelLabel(payload.label),
     connectorId: String(payload.connectorId || ''),
     event: String(payload.event || 'message.new'),
     subchannel: firstNonEmptyString(

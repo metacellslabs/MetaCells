@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
+
+function makeStorage(overrides = {}) {
+  const cache = new Map();
+  return {
+    getAIMode() {
+      return 'auto';
+    },
+    getCacheValue(key) {
+      return cache.has(key) ? cache.get(key) : undefined;
+    },
+    setCacheValue(key, value) {
+      cache.set(key, value);
+    },
+    getCellMeta() {
+      return null;
+    },
+    ...overrides,
+  };
+}
+
+test('AIService queue meta omits workbookSnapshot when sheetDocumentId is available', () => {
+  let snapshotCalls = 0;
+  const service = new AIService(
+    makeStorage({
+      getCellVersionInfo(sheetId, cellId) {
+        assert.equal(sheetId, 'sheet-1');
+        assert.equal(cellId, 'C5');
+        return { sourceVersion: 6 };
+      },
+      storage: {
+        snapshot() {
+          snapshotCalls += 1;
+          return { sheets: { 'sheet-1': { cells: { C5: { source: 'heavy' } } } } };
+        },
+      },
+    }),
+    () => {},
+    {
+      sheetDocumentId: 'doc-1',
+      getActiveSheetId: () => 'sheet-1',
+    },
+  );
+
+  const meta = service.buildQueueMeta({
+    formulaKind: 'ask',
+    sourceCellId: 'c5',
+  });
+
+  assert.equal(meta.sheetDocumentId, 'doc-1');
+  assert.equal(meta.activeSheetId, 'sheet-1');
+  assert.equal(meta.sourceCellId, 'C5');
+  assert.equal(meta.sourceVersion, 6);
+  assert.equal(meta.workbookSnapshot, null);
+  assert.equal(snapshotCalls, 0);
+});
+
+test('AIService requestAsk sends compact prepared queue meta', async () => {
+  let capturedQueueMeta = null;
+  const service = new AIService(makeStorage(), () => {}, {
+    sheetDocumentId: 'doc-1',
+    getActiveSheetId: () => 'sheet-1',
+  });
+  service.enrichPromptWithFetchedUrls = (prompt) => Promise.resolve(prompt);
+  service.requestChat = (_messages, queueMeta) => {
+    capturedQueueMeta = queueMeta;
+    return Promise.resolve('Gemini');
+  };
+
+  const value = service.ask('who are you?', {
+    queueMeta: {
+      formulaKind: 'ask',
+      sourceCellId: 'C5',
+    },
+  });
+
+  assert.equal(value, '...');
+  await service.waitForPendingRequests();
+
+  assert.equal(capturedQueueMeta.sheetDocumentId, 'doc-1');
+  assert.equal(capturedQueueMeta.activeSheetId, 'sheet-1');
+  assert.equal(capturedQueueMeta.sourceCellId, 'C5');
+  assert.equal(
+    capturedQueueMeta.preparedCacheKey,
+    'AI_CACHE:\n---\nwho are you?',
+  );
+  assert.equal(capturedQueueMeta.preparedCacheKind, 'ask');
+  assert.equal(capturedQueueMeta.workbookSnapshot, null);
+  assert.equal(capturedQueueMeta.forceRefresh, false);
+  assert.equal(capturedQueueMeta.refreshNonce, '');
+});
+
+test('AIService force refresh adds a refresh nonce for durable dedupe', async () => {
+  let capturedQueueMeta = null;
+  const service = new AIService(makeStorage(), () => {}, {
+    sheetDocumentId: 'doc-1',
+    getActiveSheetId: () => 'sheet-1',
+  });
+  service.enrichPromptWithFetchedUrls = (prompt) => Promise.resolve(prompt);
+  service.requestChat = (_messages, queueMeta) => {
+    capturedQueueMeta = queueMeta;
+    return Promise.resolve('Gemini');
+  };
+
+  service.ask('manual fresh prompt', {
+    forceRefresh: true,
+    queueMeta: {
+      formulaKind: 'ask',
+      sourceCellId: 'C5',
+      manualTriggerAI: true,
+      triggeredBy: 'user',
+    },
+  });
+  await service.waitForPendingRequests();
+
+  assert.equal(capturedQueueMeta.forceRefresh, true);
+  assert.match(capturedQueueMeta.refreshNonce, /^[0-9]+-[a-z0-9]+$/);
+});
+
+test('AIService auto force refresh does not add durable refresh nonce', async () => {
+  let capturedQueueMeta = null;
+  const service = new AIService(makeStorage(), () => {}, {
+    sheetDocumentId: 'doc-1',
+    getActiveSheetId: () => 'sheet-1',
+  });
+  service.enrichPromptWithFetchedUrls = (prompt) => Promise.resolve(prompt);
+  service.requestChat = (_messages, queueMeta) => {
+    capturedQueueMeta = queueMeta;
+    return Promise.resolve('Gemini');
+  };
+
+  service.ask('auto fresh prompt', {
+    forceRefresh: true,
+    queueMeta: {
+      formulaKind: 'ask',
+      sourceCellId: 'C5',
+      triggeredBy: 'auto',
+    },
+  });
+  await service.waitForPendingRequests();
+
+  assert.equal(capturedQueueMeta.forceRefresh, false);
+  assert.equal(capturedQueueMeta.refreshNonce, '');
+});
+
+test('AIService auto force refresh reuses resolved cache without enqueueing', () => {
+  const cache = new Map([
+    ['AI_CACHE:\n---\nwho are you?', 'Gemini'],
+  ]);
+  const service = new AIService(
+    makeStorage({
+      getCacheValue(key) {
+        return cache.has(key) ? cache.get(key) : undefined;
+      },
+    }),
+    () => {},
+    {
+      sheetDocumentId: 'doc-1',
+      getActiveSheetId: () => 'sheet-1',
+    },
+  );
+  service.requestChat = () => {
+    throw new Error('auto cache hit should not enqueue');
+  };
+
+  const value = service.ask('who are you?', {
+    forceRefresh: true,
+    queueMeta: {
+      formulaKind: 'ask',
+      sourceCellId: 'C5',
+      triggeredBy: 'auto',
+    },
+  });
+
+  assert.equal(value, 'Gemini');
+});

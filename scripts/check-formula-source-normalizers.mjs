@@ -13,6 +13,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/api/sheets/index.js'),
   path.join(rootDir, 'imports/api/sheets/workbook-codec.js'),
   path.join(rootDir, 'imports/api/sheets/cell-record-helpers.js'),
+  path.join(rootDir, 'imports/api/sheets/cell-payload-store.js'),
   path.join(rootDir, 'imports/api/artifacts/index.js'),
   path.join(rootDir, 'imports/api/schedules/index.js'),
 ]);

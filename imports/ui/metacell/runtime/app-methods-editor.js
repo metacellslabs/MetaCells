@@ -37,6 +37,7 @@ import {
   handleCellMentionNavigation as handleCellMentionNavigationRuntime,
   restoreFocusAfterEditingExit as restoreFocusAfterEditingExitRuntime,
   syncCellDraft as syncCellDraftRuntime,
+  syncFormulaBarDraft as syncFormulaBarDraftRuntime,
 } from './editor-controller-runtime.js';
 import {
   focusActiveEditor as focusActiveEditorRuntime,
@@ -154,6 +155,10 @@ export function installEditorMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.syncCellDraft = function (input, rawValue, options) {
     syncCellDraftRuntime(this, input, rawValue, options);
+  };
+
+  SpreadsheetApp.prototype.syncFormulaBarDraft = function (input, rawValue, options) {
+    return syncFormulaBarDraftRuntime(this, input, rawValue, options);
   };
 
   SpreadsheetApp.prototype.cancelCellEditing = function (input, options) {

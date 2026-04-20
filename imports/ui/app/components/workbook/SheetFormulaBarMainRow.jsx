@@ -49,12 +49,42 @@ function AssistantToolbarButton({ onClick }) {
   );
 }
 
-function ApprovalsToolbarButton({ count = 0, onClick }) {
+function ApprovalsToolbarButton({ count = 0, onClick, pulseKey = 0 }) {
   const normalizedCount = Math.max(0, Number(count) || 0);
+  const [isPulsing, setIsPulsing] = useState(false);
+
+  useEffect(() => {
+    if (!pulseKey) return undefined;
+    setIsPulsing(false);
+
+    let frameId = 0;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      frameId = window.requestAnimationFrame(() => {
+        setIsPulsing(true);
+      });
+    } else {
+      setIsPulsing(true);
+    }
+    const timeoutId = globalThis.setTimeout(() => {
+      setIsPulsing(false);
+    }, 720);
+
+    return () => {
+      if (
+        frameId &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelAnimationFrame === 'function'
+      ) {
+        window.cancelAnimationFrame(frameId);
+      }
+      globalThis.clearTimeout(timeoutId);
+    };
+  }, [pulseKey]);
+
   return (
     <button
       type="button"
-      className="approvals-toolbar-button"
+      className={`approvals-toolbar-button${isPulsing ? ' is-bumping' : ''}`}
       aria-label={
         normalizedCount > 0
           ? `Open approvals, ${normalizedCount} pending`
@@ -130,6 +160,7 @@ export function SheetFormulaBarMainRow({
   onToggleAssistantPanel,
   onOpenApprovals,
   approvalsCount = 0,
+  approvalsPulseKey = 0,
 }) {
   const navigate = useNavigate();
   const namedCellJumpRef = useRef(null);
@@ -851,6 +882,7 @@ export function SheetFormulaBarMainRow({
                 <ApprovalsToolbarButton
                   count={approvalsCount}
                   onClick={onOpenApprovals}
+                  pulseKey={approvalsPulseKey}
                 />
               ) : null}
               {isVisible('help') ? (

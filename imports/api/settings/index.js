@@ -608,6 +608,12 @@ function normalizeProvider(provider, fallback, liveCatalog) {
     baseUrl: String(source.baseUrl || base.baseUrl || '').trim(),
     model: selectedModelId,
     apiKey: String(source.apiKey || '').trim(),
+    inferVideoParamsFromPrompt: Object.prototype.hasOwnProperty.call(
+      source,
+      'inferVideoParamsFromPrompt',
+    )
+      ? source.inferVideoParamsFromPrompt === true
+      : base.inferVideoParamsFromPrompt === true,
     enabled: source.enabled !== false,
     packageId: String(source.packageId || base.packageId || '').trim(),
     packageTitle: String(source.packageTitle || base.packageTitle || '').trim(),
@@ -1692,15 +1698,16 @@ registerMethods({
   },
 
   async 'settings.upsertAIProvider'(provider) {
-    check(provider, {
+    check(provider, Match.ObjectIncluding({
       id: String,
       name: String,
       type: String,
       baseUrl: String,
       model: Match.Maybe(String),
       apiKey: Match.Maybe(String),
+      inferVideoParamsFromPrompt: Match.Maybe(Boolean),
       enabled: Boolean,
-    });
+    }));
 
     const current = await getSettingsDoc(this);
     const availableProviders = await listAvailableAIProviders();

@@ -6,6 +6,8 @@ import {
   appendDeadLetter,
   appendJobLog,
   compactStoredJobPayload,
+  externalizeJobResultValue,
+  hydrateJobRecordPayload,
   Jobs,
   publishJobEvent,
 } from '../store.js';
@@ -132,6 +134,11 @@ async function heartbeatDeliveredJob(job) {
 
 async function markJobCompletedFromDelivery(job, resultValue) {
   const completedAt = nowDate();
+  const storedResultValue = await externalizeJobResultValue(resultValue, {
+    ownerType: 'job',
+    ownerId: String(job && job._id ? job._id : '').trim(),
+    fieldKey: 'result',
+  });
   await Jobs.updateAsync(
     {
       _id: job._id,
@@ -146,7 +153,7 @@ async function markJobCompletedFromDelivery(job, resultValue) {
     {
       $set: {
         status: JOB_STATUS.COMPLETED,
-        result: resultValue,
+        result: storedResultValue,
         updatedAt: completedAt,
         completedAt,
       },
@@ -304,6 +311,7 @@ export async function executeJetStreamDeliveredJob(type, delivery, handler, opti
       delivery.ack();
       return;
     }
+    runningJob = await hydrateJobRecordPayload(runningJob);
 
     const heartbeatIntervalMs = Math.max(
       500,
@@ -322,10 +330,11 @@ export async function executeJetStreamDeliveredJob(type, delivery, handler, opti
       await appendJobLog(runningJob, 'skipped_stale', {
         newerJobId: String(newerCellJob._id || ''),
         newerStatus: String(newerCellJob.status || ''),
+        staleReason: String(newerCellJob.reason || ''),
       });
       await markJobCompletedFromDelivery(runningJob, {
         skipped: true,
-        reason: 'stale-cell-job',
+        reason: String(newerCellJob.reason || '') || 'stale-cell-job',
         newerJobId: String(newerCellJob._id || ''),
       });
       delivery.ack();

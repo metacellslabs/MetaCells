@@ -30,6 +30,12 @@ export function buildProviderDrafts(providers, savedProviders) {
       baseUrl: String(persisted.baseUrl || provider.baseUrl || ''),
       model: String(persisted.model || provider.model || ''),
       apiKey: String(persisted.apiKey || ''),
+      inferVideoParamsFromPrompt: Object.prototype.hasOwnProperty.call(
+        persisted,
+        'inferVideoParamsFromPrompt',
+      )
+        ? persisted.inferVideoParamsFromPrompt === true
+        : provider.inferVideoParamsFromPrompt === true,
       enabled: persisted.enabled !== false,
       availableModels: Array.isArray(provider.availableModels)
         ? provider.availableModels.slice()

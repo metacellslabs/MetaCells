@@ -38,6 +38,19 @@ import {
   updateGridTableSize,
 } from './grid-size-runtime.js';
 
+function isProgressDisplayText(value) {
+  var normalizedValue = value == null ? '' : String(value);
+  return (
+    normalizedValue === '...asking' ||
+    normalizedValue === '...asking ai' ||
+    normalizedValue === '...waiting'
+  );
+}
+
+export function shouldReplaceEditingProgressInput(currentValue, nextValue) {
+  return isProgressDisplayText(currentValue) && !isProgressDisplayText(nextValue);
+}
+
 export class GridManager {
   constructor(tableElement, rows, cols, defaultColWidth, defaultRowHeight) {
     this.table = tableElement;
@@ -192,7 +205,12 @@ export class GridManager {
   }
 
   renderCellValue(input, value, isEditing, hasFormula, options) {
-    if (!isEditing) input.value = value;
+    if (
+      !isEditing ||
+      shouldReplaceEditingProgressInput(input.value, value)
+    ) {
+      input.value = value;
+    }
     input.parentElement.dataset.computedValue =
       value == null ? '' : String(value);
 
@@ -201,10 +219,7 @@ export class GridManager {
     var statusNode = getDirectGridCellChild(input.parentElement, 'cell-status');
     var opts = options || {};
     var normalizedValue = value == null ? '' : String(value);
-    var isProgressDisplayValue =
-      normalizedValue === '...asking' ||
-      normalizedValue === '...asking ai' ||
-      normalizedValue === '...waiting';
+    var isProgressDisplayValue = isProgressDisplayText(normalizedValue);
     var isConfirmationDisplayValue =
       normalizedValue === 'Waiting for confirmation';
     var confirmationLinkSheetId = String(

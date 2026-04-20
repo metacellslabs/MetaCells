@@ -5,6 +5,62 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function parseAttachmentValue(rawValue) {
+  const raw = String(rawValue == null ? '' : rawValue);
+  const prefix = raw.indexOf('__ATTACHMENT__:') === 0
+    ? '__ATTACHMENT__:'
+    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
+  if (!prefix) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(prefix.length));
+    return isPlainObject(parsed) ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function buildAttachmentValue(payload) {
+  return `__ATTACHMENT__:${JSON.stringify(payload || {})}`;
+}
+
+function stripAttachmentInlineContent(rawValue) {
+  const attachment = parseAttachmentValue(rawValue);
+  if (!attachment) return String(rawValue == null ? '' : rawValue);
+  return buildAttachmentValue({
+    ...attachment,
+    content: '',
+  });
+}
+
+function normalizeAttachmentRuntimeFields(cellValue) {
+  const rawSource = getCellSourceText(cellValue);
+  const rawValue = getCellRuntimeValueText(cellValue);
+  const rawDisplayValue = getCellDisplayValueText(cellValue);
+  const sourceAttachment = parseAttachmentValue(rawSource);
+  if (!sourceAttachment) {
+    return {
+      source: rawSource,
+      value: rawValue,
+      displayValue: rawDisplayValue,
+    };
+  }
+
+  const compactAttachment = buildAttachmentValue({
+    ...sourceAttachment,
+    content: '',
+  });
+  const displayLabel =
+    String(sourceAttachment.name || '').trim() ||
+    String(sourceAttachment.fileName || '').trim() ||
+    rawDisplayValue;
+
+  return {
+    source: stripAttachmentInlineContent(rawSource),
+    value: compactAttachment,
+    displayValue: displayLabel,
+  };
+}
+
 function normalizeChannelBinding(bindingValue) {
   const binding = isPlainObject(bindingValue) ? bindingValue : null;
   if (!binding) return null;
@@ -97,6 +153,25 @@ export function cloneCellRecordWithComputedValue(cellValue, value) {
   };
 }
 
+export function cloneCellRecordWithRuntimeDisplayPatch(cellValue, patchValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : {};
+  const patch = isPlainObject(patchValue) ? patchValue : {};
+  const nextValue = String(patch.value == null ? '' : patch.value);
+  return {
+    ...cell,
+    value: nextValue,
+    displayValue: String(
+      Object.prototype.hasOwnProperty.call(patch, 'displayValue')
+        ? patch.displayValue == null
+          ? ''
+          : patch.displayValue
+        : nextValue,
+    ),
+    state: String(patch.state || 'resolved'),
+    error: String(patch.error || ''),
+  };
+}
+
 export function getCellSourceText(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   return cell ? String(cell.source || '') : '';
@@ -142,28 +217,87 @@ export function getCellErrorText(cellValue) {
   return cell ? String(cell.error || '') : '';
 }
 
+function hasConsistentTextPayloadRef(cellValue, fieldKey) {
+  const cell = isPlainObject(cellValue) ? cellValue : null;
+  if (!cell) return false;
+  if (parseAttachmentValue(getCellSourceText(cell))) return false;
+  const refKey = `${fieldKey}PayloadRef`;
+  if (!isPlainObject(cell[refKey])) return false;
+  if (!Object.prototype.hasOwnProperty.call(cell, 'displayShort')) return true;
+  const fieldValue = String(cell[fieldKey] == null ? '' : cell[fieldKey]);
+  const displayShort = String(cell.displayShort || '');
+  if (!displayShort) return true;
+  return fieldValue === displayShort;
+}
+
 export function buildWorkbookCellPatchRecordFromCell(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   if (!cell) return { clear: true };
+  const runtimeFields = normalizeAttachmentRuntimeFields(cell);
+  const includeValuePayloadRef = hasConsistentTextPayloadRef(cell, 'value');
+  const includeDisplayValuePayloadRef = hasConsistentTextPayloadRef(
+    cell,
+    'displayValue',
+  );
   return {
-    source: getCellSourceText(cell),
+    source: runtimeFields.source,
     generatedBy: getCellGeneratedByText(cell),
-    value: getCellRuntimeValueText(cell),
-    displayValue: getCellDisplayValueText(cell),
+    value: runtimeFields.value,
+    ...(includeValuePayloadRef ? { valuePayloadRef: cell.valuePayloadRef } : {}),
+    displayValue: runtimeFields.displayValue,
+    displayShort: includeDisplayValuePayloadRef
+      ? String(cell.displayShort || runtimeFields.displayValue || '')
+      : String(runtimeFields.displayValue || ''),
+    displayTruncated:
+      includeDisplayValuePayloadRef && cell.displayTruncated === true,
+    ...(includeDisplayValuePayloadRef
+      ? { displayValuePayloadRef: cell.displayValuePayloadRef }
+      : {}),
     state: getCellStateText(cell),
     error: getCellErrorText(cell),
     channelBinding: normalizeChannelBinding(cell.channelBinding),
+    sourceVersion: Number(cell.sourceVersion || cell.version || 0),
+    computedVersion: Number(
+      cell.runtime && cell.runtime.computedVersion != null
+        ? cell.runtime.computedVersion
+        : cell.computedVersion || 0,
+    ),
+    dependencyVersion: Number(
+      cell.runtime && cell.runtime.dependencyVersion != null
+        ? cell.runtime.dependencyVersion
+        : cell.dependencyVersion || 0,
+    ),
+    dependencySignature: String(
+      cell.runtime && cell.runtime.dependencySignature != null
+        ? cell.runtime.dependencySignature
+        : cell.dependencySignature || '',
+    ),
   };
 }
 
 export function normalizeRuntimeCellForDiffRecord(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   if (!cell) return null;
+  const runtimeFields = normalizeAttachmentRuntimeFields(cell);
+  const includeValuePayloadRef = hasConsistentTextPayloadRef(cell, 'value');
+  const includeDisplayValuePayloadRef = hasConsistentTextPayloadRef(
+    cell,
+    'displayValue',
+  );
   return {
-    source: getCellSourceText(cell),
+    source: runtimeFields.source,
     generatedBy: getCellGeneratedByText(cell),
-    value: getCellRuntimeValueText(cell),
-    displayValue: getCellDisplayValueText(cell),
+    value: runtimeFields.value,
+    ...(includeValuePayloadRef ? { valuePayloadRef: cell.valuePayloadRef } : {}),
+    displayValue: runtimeFields.displayValue,
+    displayShort: includeDisplayValuePayloadRef
+      ? String(cell.displayShort || runtimeFields.displayValue || '')
+      : String(runtimeFields.displayValue || ''),
+    displayTruncated:
+      includeDisplayValuePayloadRef && cell.displayTruncated === true,
+    ...(includeDisplayValuePayloadRef
+      ? { displayValuePayloadRef: cell.displayValuePayloadRef }
+      : {}),
     state: getCellStateText(cell),
     error: getCellErrorText(cell),
     channelBinding: normalizeChannelBinding(cell.channelBinding),
@@ -173,22 +307,43 @@ export function normalizeRuntimeCellForDiffRecord(cellValue) {
 export function buildRuntimeCellSnapshotFromRecord(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   if (!cell) return null;
+  const runtimeFields = normalizeAttachmentRuntimeFields(cell);
+  const includeValuePayloadRef = hasConsistentTextPayloadRef(cell, 'value');
+  const includeDisplayValuePayloadRef = hasConsistentTextPayloadRef(
+    cell,
+    'displayValue',
+  );
 
   const generatedBy = String(cell.generatedBy || '').toUpperCase();
   const snapshot = {};
 
   if (generatedBy && Object.prototype.hasOwnProperty.call(cell, 'source')) {
-    snapshot.source = String(cell.source == null ? '' : cell.source);
+    snapshot.source = runtimeFields.source;
   }
   if (generatedBy) snapshot.generatedBy = generatedBy;
   if (Object.prototype.hasOwnProperty.call(cell, 'value')) {
-    snapshot.value = String(cell.value == null ? '' : cell.value);
+    snapshot.value = runtimeFields.value;
+  }
+  if (includeValuePayloadRef) {
+    snapshot.valuePayloadRef = { ...cell.valuePayloadRef };
   }
   if (
     (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'displayValue')) ||
     Object.prototype.hasOwnProperty.call(cell, 'displayValue')
   ) {
-    snapshot.displayValue = getCellDisplayValueText(cell);
+    snapshot.displayValue = runtimeFields.displayValue;
+  }
+  if (Object.prototype.hasOwnProperty.call(cell, 'displayShort')) {
+    snapshot.displayShort = includeDisplayValuePayloadRef
+      ? String(cell.displayShort || '')
+      : String(runtimeFields.displayValue || '');
+  }
+  if (Object.prototype.hasOwnProperty.call(cell, 'displayTruncated')) {
+    snapshot.displayTruncated =
+      includeDisplayValuePayloadRef && cell.displayTruncated === true;
+  }
+  if (includeDisplayValuePayloadRef) {
+    snapshot.displayValuePayloadRef = { ...cell.displayValuePayloadRef };
   }
   if (Object.prototype.hasOwnProperty.call(cell, 'state')) {
     snapshot.state = String(cell.state || '');
@@ -218,6 +373,9 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
   if (Object.prototype.hasOwnProperty.call(cell, 'computedVersion')) {
     snapshot.computedVersion = Number(cell.computedVersion || 0);
   }
+  if (Object.prototype.hasOwnProperty.call(cell, 'sourceVersion')) {
+    snapshot.sourceVersion = Number(cell.sourceVersion || 0);
+  }
   if (Object.prototype.hasOwnProperty.call(cell, 'dependencyVersion')) {
     snapshot.dependencyVersion = Number(cell.dependencyVersion || 0);
   }
@@ -236,7 +394,10 @@ export function hasRuntimeCellFields(cellValue) {
     String(cell.state || '') ||
     String(cell.error || '') ||
     String(cell.displayValue || '') ||
+    String(cell.displayShort || '') ||
     String(cell.value || '') ||
+    cell.valuePayloadRef ||
+    cell.displayValuePayloadRef ||
     cell.channelBinding ||
     cell.channelFeedMeta ||
     (cell.lastProcessedChannelEventIds &&

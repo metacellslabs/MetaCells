@@ -5,7 +5,7 @@ import path from 'node:path';
 import { connectToDatabase } from '../lib/db.js';
 import { invokeMethod } from '../lib/rpc.js';
 import { ASYNC_CONTINUATION_KIND, continueAsyncContinuationSuccess } from '../imports/api/async-continuations/index.js';
-import { buildAttachmentSourceValue } from '../imports/api/artifacts/index.js';
+import { buildAttachmentSourceValue, parseAttachmentSourceValue } from '../imports/api/artifacts/index.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 
 await import('../imports/api/ai/index.js');
@@ -83,6 +83,9 @@ test('AI attachment continuation keeps IMAGE cell resolved after recompute', asy
   assert.match(String(d7.value || ''), /^__ATTACHMENT__:/);
   assert.equal(String(d7.value || '').includes('"pending":true'), false);
   assert.equal(d7.displayValue, 'd7.png');
+  const compactAttachment = parseAttachmentSourceValue(d7.value || '');
+  assert.ok(compactAttachment);
+  assert.equal(String(compactAttachment.content || ''), '');
 });
 
 test('virtual-formula AI attachment continuation persists final attachment without recompute drift', async () => {
@@ -149,5 +152,11 @@ test('virtual-formula AI attachment continuation persists final attachment witho
   assert.match(String(d7.value || ''), /^__ATTACHMENT__:/);
   assert.equal(String(d7.value || '').includes('"pending":true'), false);
   assert.equal(d7.displayValue, 'd7.png');
-  assert.equal(String(d7.value || '').includes('Five frogs'), true);
+  const compactAttachment = parseAttachmentSourceValue(d7.value || '');
+  assert.ok(compactAttachment);
+  assert.equal(String(compactAttachment.content || ''), '');
+  assert.match(
+    String(compactAttachment.contentArtifactId || ''),
+    /^[0-9a-f-]{36}$/i,
+  );
 });

@@ -246,5 +246,6 @@ export function buildGenericCardProviderHelp(options = {}) {
     `Choose \`sandbox\` or \`prod\` in \`Environment\`, then fill credentials for that environment only in settings.`,
     `Use dedicated operator pages for sensitive reveal, operational review, and side-effectful card actions.`,
     `${providerName} adapters should expose normalized capabilities for cards, cardholders, transactions, controls, and review flows.`,
+    'Do not persist large exports, generated documents, or fetched provider payloads inline in workbook/runtimeWorkbook; persist refs and hydrate the content only when preview or server compute needs it.',
   ].concat(extraHelp);
 }

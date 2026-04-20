@@ -180,6 +180,23 @@ export class FormulaEngine {
     this.recalcQueued = {};
   }
 
+  buildAsyncCellQueueMeta(sheetId, cellId, extra) {
+    var normalizedCellId = String(cellId || '').trim().toUpperCase();
+    var versionInfo =
+      this.storageService &&
+      typeof this.storageService.getCellVersionInfo === 'function'
+        ? this.storageService.getCellVersionInfo(sheetId, normalizedCellId)
+        : null;
+    return {
+      ...(extra && typeof extra === 'object' ? extra : {}),
+      sourceCellId: normalizedCellId,
+      sourceVersion:
+        Number(versionInfo && versionInfo.sourceVersion) ||
+        Number(versionInfo && versionInfo.version) ||
+        0,
+    };
+  }
+
   evaluateCell(sheetId, cellId, trace, options) {
     var stack = trace || {};
     var token = sheetId + ':' + cellId;
@@ -256,19 +273,26 @@ export class FormulaEngine {
             aiOutputFormatMode: 'value',
           }),
         );
-        var queueMeta = {
+        var queueMeta = this.buildAsyncCellQueueMeta(sheetId, cellId, {
           ...(options && options.virtualFormulaQueueMeta
             ? { virtualFormula: options.virtualFormulaQueueMeta }
             : {}),
           formulaKind: 'ask',
-          sourceCellId: cellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(promptRaw),
           outputFormat: String(
             this.storageService.getCellFormat(sheetId, cellId) || 'text',
           ),
+          triggerReason: String(
+            options && options.computeReasonAI ? options.computeReasonAI : '',
+          ),
+          manualTriggerAI: !!(options && options.manualTriggerAI),
+          triggeredBy:
+            options && options.manualTriggerAI
+              ? 'user'
+              : 'auto',
           dependencies: promptDependencies,
           attachmentLinks: preparedPrompt.attachmentLinks,
-        };
+        });
         if (!preparedPrompt.userPrompt) {
           if (askFormulaSpec.placeholder) {
             this.setDisplayPlaceholder(options, askFormulaSpec.placeholder);
@@ -672,16 +696,23 @@ export class FormulaEngine {
             aiOutputFormatMode: 'value',
           }),
         );
-        var queueMeta = {
+        var queueMeta = this.buildAsyncCellQueueMeta(sheetId, cellId, {
           formulaKind: 'ask',
-          sourceCellId: cellId,
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           outputFormat: String(
             this.storageService.getCellFormat(sheetId, cellId) || 'text',
           ),
+          triggerReason: String(
+            options && options.computeReasonAI ? options.computeReasonAI : '',
+          ),
+          manualTriggerAI: !!(options && options.manualTriggerAI),
+          triggeredBy:
+            options && options.manualTriggerAI
+              ? 'user'
+              : 'auto',
           dependencies: dependencies,
           attachmentLinks: prepared.attachmentLinks,
-        };
+        });
         return this.aiService.ask(prepared.userPrompt, {
           forceRefresh: forceRefreshAI,
           systemPrompt: prepared.systemPrompt,

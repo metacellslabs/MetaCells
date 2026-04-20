@@ -8,6 +8,7 @@ import {
 } from './command-recompute-facade.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
+import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.js';
 
 function getActiveCellId(app) {
   return typeof app.getSelectionActiveCellId === 'function'
@@ -49,6 +50,10 @@ function getPointTargetElements(clientX, clientY) {
 function getCellInputFromPoint(app, clientX, clientY, options) {
   var opts = options && typeof options === 'object' ? options : {};
   var resolveSpillSource = opts.resolveSpillSource !== false;
+  var pointInput = resolveGridCellInputFromPoint(app, clientX, clientY);
+  if (pointInput) {
+    return resolveSpillSource ? resolveSpillSourceInput(app, pointInput) : pointInput;
+  }
   var elements = getPointTargetElements(clientX, clientY);
   for (var index = 0; index < elements.length; index++) {
     var el = elements[index];
@@ -311,11 +316,25 @@ export function syncMentionPreviewToUi(app, mentionInput) {
   }
   if (mentionInput === app.formulaInput) {
     if (!activeCellId) return;
-    app.syncActiveEditorValue(mentionRaw, { syncOverlay: false });
-    applyActiveSourceCellEdit(app, {
-      cellId: activeCellId,
-      rawValue: mentionRaw,
-    });
+    var activeInput =
+      typeof app.getActiveCellInput === 'function'
+        ? app.getActiveCellInput()
+        : app.activeInput;
+    if (activeInput && typeof app.syncFormulaBarDraft === 'function') {
+      app.syncFormulaBarDraft(activeInput, mentionRaw, {
+        origin: 'formula-bar',
+      });
+    } else if (typeof app.updateEditingSessionDraft === 'function') {
+      app.updateEditingSessionDraft(mentionRaw, {
+        origin: 'formula-bar',
+        publish: false,
+      });
+    }
+    if (typeof app.syncAIDraftLock === 'function') app.syncAIDraftLock();
+    if (typeof app.syncAIModeUI === 'function') {
+      app.syncAIModeUI({ publish: false });
+    }
+    if (typeof app.publishUiState === 'function') app.publishUiState();
     return;
   }
   if (

@@ -6,7 +6,7 @@ import { defineModel } from '../../../lib/orm.js';
 import { publishServerEvent } from '../../../server/ws-events.js';
 import { FormulaEngine } from '../../engine/formula-engine.js';
 import { AIService } from '../../ui/metacell/runtime/ai-service.js';
-import { WorkbookStorageAdapter } from '../../engine/workbook-storage-adapter.js';
+import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import {
@@ -19,7 +19,6 @@ import {
 import {
   listWorkbookSheetIds,
   listWorkbookSheetCellEntries,
-  setWorkbookCellRecord,
 } from '../sheets/cell-snapshot-facade.js';
 import {
   getWorkbookCellRecord,
@@ -27,6 +26,11 @@ import {
   getCellStateText,
   listWorkbookCellEntries,
 } from '../sheets/cell-record-helpers.js';
+import {
+  buildCellRunToken,
+  checkCellRunTokenForWorkbook,
+} from '../sheets/cell-run-token.js';
+import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../sheets/runtime-workbook-merge.js';
 import { resolveChannelFormulaInvocation } from '../channels/formula-runtime.js';
 import { getRegisteredChannelFormulaDefinitions } from '../channels/extensions/formulas.js';
 import { resolveActionFormulaInvocation } from './formula-runtime.js';
@@ -63,6 +67,60 @@ function normalizeText(value) {
 
 function normalizeId(value) {
   return normalizeText(value);
+}
+
+async function loadMergedWorkbookForActionSource(source) {
+  const sheetDocumentId = normalizeId(source && source.sheetDocumentId);
+  if (!sheetDocumentId) return null;
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: sheetDocumentId },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
+  );
+  if (!sheetDocument) return null;
+  return mergeRuntimeWorkbookIntoDocumentWorkbook(
+    decodeWorkbookDocument(sheetDocument.workbook || {}),
+    decodeWorkbookDocument(sheetDocument.runtimeWorkbook || {}),
+  );
+}
+
+async function buildActionRequestCellRunToken(source) {
+  const sheetDocumentId = normalizeId(source && source.sheetDocumentId);
+  const sheetId = normalizeId(source && source.sheetId);
+  const cellId = normalizeText(source && source.cellId).toUpperCase();
+  if (!sheetDocumentId || !sheetId || !cellId) return null;
+  const explicitVersion = Number(source && source.sourceVersion) || 0;
+  const explicitHash = normalizeText(source && source.sourceHash);
+  if (explicitVersion || explicitHash) {
+    return buildCellRunToken({
+      sheetDocumentId,
+      activeSheetId: sheetId,
+      sourceCellId: cellId,
+      sourceVersion: explicitVersion,
+      sourceHash: explicitHash,
+    });
+  }
+  const workbook = await loadMergedWorkbookForActionSource(source);
+  if (!workbook) return null;
+  return buildCellRunToken({
+    sheetDocumentId,
+    workbook,
+    activeSheetId: sheetId,
+    sourceCellId: cellId,
+  });
+}
+
+async function checkActionRequestCellRunCurrent(request) {
+  const source = asPlainObject(request);
+  const token = asPlainObject(source.cellRunToken);
+  if (!token.sourceVersion && !token.sourceHash) {
+    return { current: true, reason: 'missing-cell-run-token' };
+  }
+  const workbook = await loadMergedWorkbookForActionSource(source);
+  if (!workbook) return { current: false, reason: 'missing-workbook' };
+  return checkCellRunTokenForWorkbook(workbook, token, {
+    activeSheetId: normalizeId(source.sheetId),
+    sourceCellId: normalizeText(source.cellId).toUpperCase(),
+  });
 }
 
 function isInteractionRequestKind(value) {
@@ -964,55 +1022,10 @@ async function interpretInteractUserMessage(
 }
 
 function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
-  const documentWorkbook = decodeWorkbookDocument(documentWorkbookValue || {});
-  const runtimeWorkbook = decodeWorkbookDocument(runtimeWorkbookValue || {});
-  const mergedWorkbook = decodeWorkbookDocument(documentWorkbook);
-
-  listWorkbookSheetIds(runtimeWorkbook).forEach((sheetId) => {
-    listWorkbookSheetCellEntries(runtimeWorkbook, sheetId).forEach(
-      ({ cellId, cell: runtimeCell }) => {
-        const runtimeCellWithoutSource = { ...runtimeCell };
-        if (!String(runtimeCell.generatedBy || '').toUpperCase()) {
-          delete runtimeCellWithoutSource.source;
-        }
-        const previousCell =
-          getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
-        const previousCellWithoutRuntimeFields = { ...previousCell };
-        delete previousCellWithoutRuntimeFields.value;
-        delete previousCellWithoutRuntimeFields.displayValue;
-        delete previousCellWithoutRuntimeFields.state;
-        delete previousCellWithoutRuntimeFields.error;
-        delete previousCellWithoutRuntimeFields.generatedBy;
-        delete previousCellWithoutRuntimeFields.computedVersion;
-        delete previousCellWithoutRuntimeFields.dependencyVersion;
-        delete previousCellWithoutRuntimeFields.dependencySignature;
-        const mergedCell = {
-          ...previousCellWithoutRuntimeFields,
-          ...runtimeCellWithoutSource,
-          runtime: {
-            ...runtimeCellWithoutSource,
-          },
-        };
-        setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, mergedCell);
-      },
-    );
-  });
-
-  if (
-    runtimeWorkbook.dependencyGraph &&
-    typeof runtimeWorkbook.dependencyGraph === 'object'
-  ) {
-    mergedWorkbook.dependencyGraph = runtimeWorkbook.dependencyGraph;
-  }
-  mergedWorkbook.caches = {
-    ...(documentWorkbook.caches || {}),
-    ...(runtimeWorkbook.caches || {}),
-  };
-  mergedWorkbook.globals = {
-    ...(documentWorkbook.globals || {}),
-    ...(runtimeWorkbook.globals || {}),
-  };
-  return mergedWorkbook;
+  return mergeRuntimeWorkbookIntoDocumentWorkbook(
+    documentWorkbookValue,
+    runtimeWorkbookValue,
+  );
 }
 
 function evaluateExpression(engine, sheetId, cellId, expression, options) {
@@ -1184,7 +1197,11 @@ async function executeDeferredAction(request) {
     sheetDocument.workbook || {},
     sheetDocument.runtimeWorkbook || {},
   );
-  const storageService = new StorageService(new WorkbookStorageAdapter(workbook));
+  const storageService = new StorageService(
+    new WorkbookStorageAdapter(workbook, {
+      sheetDocumentId: String(sheetDocumentId || ''),
+    }),
+  );
   const aiService = {
     getMode() {
       return 'auto';
@@ -1305,6 +1322,10 @@ async function ensureConfirmedDeferredActionResolved(request) {
 
   const execution = (async () => {
     try {
+      const currentRunCheck = await checkActionRequestCellRunCurrent(current);
+      if (!currentRunCheck.current) {
+        throw new Error('Action request source cell changed before execution');
+      }
       const deferredResult = await executeDeferredAction(current);
       await ActionRequests.updateAsync(requestId, {
         $set: {
@@ -1382,6 +1403,10 @@ function normalizeRequestForClient(request) {
     formulaName: normalizeText(source.formulaName).toUpperCase(),
     requestKey: normalizeText(source.requestKey),
     inputFingerprint: normalizeText(source.inputFingerprint),
+    cellRunToken:
+      source.cellRunToken && typeof source.cellRunToken === 'object'
+        ? cloneJsonValue(source.cellRunToken)
+        : null,
     status: normalizeText(source.status) || 'pending',
     statusText: normalizeText(source.statusText),
     payload: normalizeStoredPayload(source.payload),
@@ -2377,6 +2402,24 @@ function scheduleInteractRequestRefresh(requestId, reason = '') {
       if (!isInteractionRequestKind(normalizedCurrent.kind) && !hasInteractionPayload(normalizedCurrent)) {
         return normalizedCurrent;
       }
+      const currentRunCheck = await checkActionRequestCellRunCurrent(normalizedCurrent);
+      if (!currentRunCheck.current) {
+        await ActionRequests.updateAsync(normalizedRequestId, {
+          $set: {
+            status: 'superseded',
+            statusText: 'Source cell changed before preview refresh',
+            supersededAt: new Date(),
+            updatedAt: new Date(),
+          },
+        });
+        const updated = await ActionRequests.findOneAsync(normalizedRequestId);
+        const normalizedUpdated = normalizeRequestForClient(updated || current);
+        publishActionsEvent('actions.request.updated', {
+          request: normalizedUpdated,
+          reason: 'stale-cell-run',
+        });
+        return normalizedUpdated;
+      }
       const previewResult = await evaluateInteractRequestPreview(
         normalizedRequestId,
         normalizedCurrent,
@@ -2772,6 +2815,7 @@ export async function ensureActionRequest(input) {
     interaction: payload.interaction,
     deferredAction: payload.deferredAction,
   });
+  const cellRunToken = await buildActionRequestCellRunToken(source);
   const resolutionPolicy = buildResolutionPolicy({
     eligibleActors:
       source.eligibleActors && source.eligibleActors.length
@@ -2881,6 +2925,7 @@ export async function ensureActionRequest(input) {
     actorId,
     requestKey,
     inputFingerprint,
+    cellRunToken,
     status: 'pending',
     statusText:
       normalizeText(source.statusText) ||

@@ -14,7 +14,7 @@ import {
 import {
   WorkbookStorageAdapter,
   createEmptyWorkbook,
-} from '../../engine/workbook-storage-adapter.js';
+} from '../../engine/server-workbook-storage-adapter.js';
 import {
   getActiveAIProvider,
   getAIProviderForCapability,
@@ -62,6 +62,7 @@ const AI_QUEUE_CONCURRENCY = 5;
 const AI_QUEUE_MAX_RETRIES = 3;
 const AI_QUEUE_RETRY_DELAY_MS = 750;
 const LOCAL_IMAGE_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/image-generator/webhook';
+const LOCAL_LTX_VIDEO_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/ltx-video-generator/webhook';
 const queueMetaMatch = Match.Maybe(
   Match.Where(
     (value) =>
@@ -87,6 +88,7 @@ const editLockSeqMatch = Match.Maybe(Number);
 let cachedModel = null;
 let aiQueueActiveCount = 0;
 var loadSheetDocumentStorageHook = null;
+var loadSheetDocumentOwnerUserIdHook = null;
 var loadChannelPayloadsHook = null;
 var applyQueuedSheetResultHook = null;
 var applyQueuedSheetFailureHook = null;
@@ -94,7 +96,6 @@ const aiQueuedTasks = [];
 const aiPendingTaskByKey = new Map();
 const aiLockedSources = new Set();
 const aiLockStateByKey = new Map();
-const Sheets = defineModel('sheets');
 const AIProviderWebhookDeliveries = defineModel('ai_provider_webhook_deliveries', {
   store: 'runtime',
 });
@@ -478,6 +479,20 @@ function getProviderVideoGenerationConfig(provider) {
     fileExtension: String(videoGeneration.fileExtension || 'mp4').trim(),
     pollIntervalMs: Math.max(1000, Number(videoGeneration.pollIntervalMs) || 10000),
     aspectRatio: String(videoGeneration.aspectRatio || '16:9').trim(),
+    width: Math.max(64, Number(videoGeneration.width) || 768),
+    height: Math.max(64, Number(videoGeneration.height) || 512),
+    fps: Math.max(1, Number(videoGeneration.fps) || 24),
+    numFrames: Math.max(1, Number(videoGeneration.numFrames) || 121),
+    numInferenceSteps: Math.max(1, Number(videoGeneration.numInferenceSteps) || 30),
+    guidanceScale: Number.isFinite(Number(videoGeneration.guidanceScale))
+      ? Number(videoGeneration.guidanceScale)
+      : 3.0,
+    imageStrength: Number.isFinite(Number(videoGeneration.imageStrength))
+      ? Number(videoGeneration.imageStrength)
+      : 1.0,
+    inferVideoParamsFromPrompt:
+      provider?.inferVideoParamsFromPrompt === true ||
+      videoGeneration.inferVideoParamsFromPrompt === true,
   };
 }
 
@@ -527,11 +542,10 @@ async function getAISettingsContextFromQueueMeta(queueMeta) {
   }
   const sheetDocumentId = String(source.sheetDocumentId || '').trim();
   if (!sheetDocumentId) return null;
-  const sheetDoc = await Sheets.findOneAsync(
-    { _id: sheetDocumentId },
-    { fields: { ownerUserId: 1 } },
-  );
-  const ownerUserId = String((sheetDoc && sheetDoc.ownerUserId) || '').trim();
+  if (typeof loadSheetDocumentOwnerUserIdHook !== 'function') return null;
+  const ownerUserId = String(
+    await loadSheetDocumentOwnerUserIdHook(sheetDocumentId),
+  ).trim();
   return ownerUserId ? { userId: ownerUserId } : null;
 }
 
@@ -663,6 +677,333 @@ function parseLocalImageGeneratorDimensions(size) {
   return { width: 1024, height: 1024 };
 }
 
+function normalizeLocalVideoDimension(value, fallback) {
+  const numeric = Math.floor(Number(value) || 0);
+  const safeValue = Number.isFinite(numeric) && numeric > 0 ? numeric : fallback;
+  return Math.max(64, safeValue - (safeValue % 64));
+}
+
+function buildLocalVideoGenerationParameters(videoConfig, durationSeconds) {
+  const fps = Math.max(1, Math.round(Number(videoConfig?.fps) || 24));
+  const width = normalizeLocalVideoDimension(videoConfig?.width, 768);
+  const height = normalizeLocalVideoDimension(videoConfig?.height, 512);
+  const hasDuration =
+    Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0;
+  const roundedDuration = hasDuration ? Math.round(Number(durationSeconds)) : null;
+  const numFrames = hasDuration
+    ? Math.max(1, roundedDuration * fps + 1)
+    : Math.max(1, Math.round(Number(videoConfig?.numFrames) || 121));
+  return {
+    width,
+    height,
+    num_frames: numFrames,
+    fps,
+    num_inference_steps: Math.max(
+      1,
+      Math.round(Number(videoConfig?.numInferenceSteps) || 30),
+    ),
+    guidance_scale: Number.isFinite(Number(videoConfig?.guidanceScale))
+      ? Number(videoConfig.guidanceScale)
+      : 3.0,
+  };
+}
+
+function extractChatCompletionText(data) {
+  const message =
+    data && data.choices && data.choices[0] && data.choices[0].message;
+  let content = message && message.content;
+  if (Array.isArray(content)) {
+    content = content
+      .map((part) =>
+        typeof part === 'string' ? part : (part && part.text) || '',
+      )
+      .join('');
+  }
+  return String(content || '');
+}
+
+function extractJsonObjectFromText(text) {
+  const source = String(text || '').trim();
+  if (!source) return null;
+  const fencedMatch = source.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates = [];
+  if (fencedMatch && fencedMatch[1]) {
+    candidates.push(String(fencedMatch[1] || '').trim());
+  }
+  candidates.push(source);
+  const firstBrace = source.indexOf('{');
+  const lastBrace = source.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(source.slice(firstBrace, lastBrace + 1));
+  }
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = String(candidates[i] || '').trim();
+    if (!candidate) continue;
+    try {
+      return JSON.parse(candidate);
+    } catch (_error) {}
+  }
+  return null;
+}
+
+async function fetchTextProviderCompletion(messages, settingsContext, timeoutMs) {
+  const provider = await getAIProviderForCapability(
+    'text2text',
+    null,
+    settingsContext,
+  );
+  const model = await fetchModelFromServer(null, settingsContext);
+  const requestBaseUrl =
+    provider.type === 'lm_studio'
+      ? provider.baseUrl
+      : String(provider.baseUrl || '');
+  let requestUrl =
+    provider.type === 'gemini'
+      ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
+      : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+  }
+  const requestHeaders = { 'Content-Type': 'application/json' };
+  if (
+    (
+      provider.type === 'deepseek' ||
+      provider.type === 'openai' ||
+      provider.type === 'bedrock' ||
+      provider.type === 'vertex' ||
+      provider.type === 'corporate'
+    ) &&
+    provider.apiKey
+  ) {
+    requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+  }
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestHeaders['X-goog-api-key'] = provider.apiKey;
+  }
+  const requestBody = JSON.stringify(
+    provider.type === 'gemini'
+      ? buildGeminiRequestPayload(messages)
+      : {
+          model,
+          messages,
+        },
+  );
+  const response = await fetchAIProviderJson(requestUrl, {
+    method: 'POST',
+    headers: requestHeaders,
+    body: requestBody,
+    timeoutMs,
+  });
+  if (!response.ok) {
+    throw new Error(await readProviderError(response, 'Video params inference failed'));
+  }
+  const data = await response.json();
+  const text =
+    provider.type === 'gemini'
+      ? String(extractGeminiResponseText(data) || '').trim()
+      : String(extractChatCompletionText(data) || '').trim();
+  return {
+    provider,
+    model,
+    text,
+  };
+}
+
+async function fetchLocalVideoGeneratorTemplates(requestBaseUrl, requestHeaders, timeoutMs) {
+  const response = await fetchAIProviderJson(`${requestBaseUrl}/templates`, {
+    method: 'GET',
+    headers: requestHeaders,
+    timeoutMs,
+  });
+  if (!response.ok) {
+    throw new Error(await readProviderError(response, 'Local video template fetch failed'));
+  }
+  const contentType = String(response.headers?.get?.('content-type') || '')
+    .trim()
+    .toLowerCase();
+  if (contentType.includes('application/json')) {
+    return JSON.stringify(await response.json(), null, 2);
+  }
+  return String(await response.text() || '').trim();
+}
+
+function sanitizeLocalVideoGenerationParameters(
+  baseParameters,
+  inferredParameters,
+  { durationSeconds, hasReferenceFrame } = {},
+) {
+  const base =
+    baseParameters && typeof baseParameters === 'object' ? { ...baseParameters } : {};
+  const source =
+    inferredParameters && typeof inferredParameters === 'object'
+      ? inferredParameters
+      : {};
+  const next = { ...base };
+  const inferredDurationSeconds = Number(source.duration_seconds);
+  const hasInferredDuration =
+    Number.isFinite(inferredDurationSeconds) && inferredDurationSeconds > 0;
+  const normalizedInferredDurationSeconds = hasInferredDuration
+    ? Math.max(1, Math.round(inferredDurationSeconds))
+    : null;
+  const audioRequired =
+    source.audio_required === true ||
+    String(source.audio_required || '').trim().toLowerCase() === 'true';
+  if (Object.prototype.hasOwnProperty.call(source, 'width')) {
+    next.width = normalizeLocalVideoDimension(source.width, next.width || 768);
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'height')) {
+    next.height = normalizeLocalVideoDimension(source.height, next.height || 512);
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'fps')) {
+    const fps = Math.round(Number(source.fps) || 0);
+    if (Number.isFinite(fps) && fps > 0) {
+      next.fps = fps;
+    }
+  }
+  if (audioRequired) {
+    next.fps = 24;
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'num_inference_steps')) {
+    const numInferenceSteps = Math.round(Number(source.num_inference_steps) || 0);
+    if (Number.isFinite(numInferenceSteps) && numInferenceSteps > 0) {
+      next.num_inference_steps = numInferenceSteps;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'guidance_scale')) {
+    const guidanceScale = Number(source.guidance_scale);
+    if (Number.isFinite(guidanceScale)) {
+      next.guidance_scale = guidanceScale;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'seed')) {
+    const seed = Math.trunc(Number(source.seed));
+    if (Number.isFinite(seed)) {
+      next.seed = seed;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'vae_tiling_mode')) {
+    const tilingMode = String(source.vae_tiling_mode || '').trim();
+    if (tilingMode) {
+      next.vae_tiling_mode = tilingMode;
+    }
+  }
+  if (hasReferenceFrame && Object.prototype.hasOwnProperty.call(source, 'image_strength')) {
+    const imageStrength = Number(source.image_strength);
+    if (Number.isFinite(imageStrength) && imageStrength >= 0) {
+      next.image_strength = imageStrength;
+    }
+  }
+  const hasDuration =
+    Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0;
+  const roundedDuration = hasDuration ? Math.round(Number(durationSeconds)) : null;
+  if (hasDuration) {
+    next.num_frames = Math.max(1, roundedDuration * Math.max(1, next.fps || 24) + 1);
+  } else if (hasInferredDuration) {
+    next.num_frames = Math.max(
+      1,
+      normalizedInferredDurationSeconds * Math.max(1, next.fps || 24) + 1,
+    );
+  } else if (Object.prototype.hasOwnProperty.call(source, 'num_frames')) {
+    const numFrames = Math.round(Number(source.num_frames) || 0);
+    if (Number.isFinite(numFrames) && numFrames > 0) {
+      next.num_frames = numFrames;
+    }
+  }
+  if (!hasReferenceFrame && Object.prototype.hasOwnProperty.call(next, 'image_strength')) {
+    delete next.image_strength;
+  }
+  return next;
+}
+
+async function inferLocalVideoGenerationParameters({
+  prompt,
+  requestBaseUrl,
+  requestHeaders,
+  referenceFrameImage,
+  settingsContext,
+  videoConfig,
+  baseParameters,
+  durationSeconds,
+  timeoutMs,
+}) {
+  const defaultParameters =
+    baseParameters && typeof baseParameters === 'object' ? baseParameters : {};
+  let templatesText = 'Unavailable';
+  try {
+    const fetchedTemplates = await fetchLocalVideoGeneratorTemplates(
+      requestBaseUrl,
+      requestHeaders,
+      timeoutMs,
+    );
+    if (fetchedTemplates) {
+      templatesText = fetchedTemplates;
+    }
+  } catch (error) {
+    log('method.ai.video.localLtx.templates.warning', {
+      message: String(error?.message || error || '').slice(0, 500),
+    });
+  }
+
+  const schemaDescription = JSON.stringify(
+    {
+      parameters: {
+        width: 'number; multiple of 64',
+        height: 'number; multiple of 64',
+        duration_seconds: 'number; preferred way to control clip length when no explicit formula duration is given',
+        num_frames: 'number',
+        fps: 'number',
+        num_inference_steps: 'number',
+        guidance_scale: 'number',
+        seed: 'number',
+        vae_tiling_mode: 'string',
+        audio_required: 'boolean; set true when the prompt implies generated audio, voice, dialogue, music, lyrics, or soundtrack timing',
+        image_strength: referenceFrameImage ? 'number' : 'omit unless first-frame image is present',
+      },
+    },
+    null,
+    2,
+  );
+  const messages = [
+    {
+      role: 'system',
+      content:
+        'You map a video generation prompt to JSON parameters for LTX Video Generator. Return JSON only. Use this shape: {"parameters": {...}}. Only include supported fields. Prefer template-compatible values when /templates provides a useful match. When the prompt implies generated audio, dialogue, music, lyrics, singing, narration, voice-over, soundtrack sync, or lip sync, set "audio_required": true and use fps 24.',
+    },
+    {
+      role: 'user',
+      content: [
+        `Prompt:\n${String(prompt || '').trim() || '(empty)'}`,
+        `Current default parameters:\n${JSON.stringify(defaultParameters, null, 2)}`,
+        `Supported /generate parameters format:\n${schemaDescription}`,
+        `Duration handling:\n${
+          Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0
+            ? `A fixed duration of ${Math.round(Number(durationSeconds))} seconds is enforced separately. You may choose fps, but num_frames will be derived from duration and fps. Do not try to override duration_seconds.`
+            : 'No fixed duration is enforced. Prefer returning duration_seconds so the system can derive num_frames from duration and fps. Use num_frames only when duration_seconds is genuinely not appropriate.'
+        }`,
+        `Reference frame present:\n${referenceFrameImage ? 'yes' : 'no'}`,
+        `/templates list:\n${templatesText}`,
+      ].join('\n\n'),
+    },
+  ];
+  const completion = await fetchTextProviderCompletion(
+    messages,
+    settingsContext,
+    timeoutMs,
+  );
+  const parsed = extractJsonObjectFromText(completion.text);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Video params inference returned invalid JSON');
+  }
+  const parameters =
+    parsed.parameters && typeof parsed.parameters === 'object'
+      ? parsed.parameters
+      : parsed;
+  return sanitizeLocalVideoGenerationParameters(defaultParameters, parameters, {
+    durationSeconds,
+    hasReferenceFrame: !!referenceFrameImage,
+  });
+}
+
 async function readProviderError(response, fallbackLabel) {
   const body = await response.text();
   if (!body) return `${fallbackLabel} ${response.status}`;
@@ -699,7 +1040,7 @@ async function createLocalImageProviderWebhookRegistration(timeoutMs) {
     status: 'pending',
     expectedProviderJobId: '',
     providerJobId: '',
-    fileBase64: '',
+    binaryArtifactId: '',
     mimeType: '',
     fileName: '',
     error: '',
@@ -748,6 +1089,79 @@ async function removeLocalImageProviderWebhookRegistration(token) {
   const normalizedToken = String(token || '').trim();
   if (!normalizedToken) return;
   await AIProviderWebhookDeliveries.removeAsync({ token: normalizedToken });
+}
+
+async function removeLocalLtxVideoProviderWebhookRegistration(token) {
+  const normalizedToken = String(token || '').trim();
+  if (!normalizedToken) return;
+  await AIProviderWebhookDeliveries.removeAsync({ token: normalizedToken });
+}
+
+function buildLocalLtxVideoProviderWebhookPath(token) {
+  const normalizedToken = String(token || '').trim();
+  return `${LOCAL_LTX_VIDEO_PROVIDER_WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(normalizedToken)}`;
+}
+
+async function createLocalLtxVideoProviderWebhookRegistration(timeoutMs) {
+  const baseUrl = String((await getPublicWebhookBaseUrl()) || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(baseUrl)) return null;
+  const token = randomUUID();
+  const record = await AIProviderWebhookDeliveries.createAsync({
+    token,
+    providerId: 'ltx-video-generator',
+    status: 'pending',
+    expectedProviderJobId: '',
+    providerJobId: '',
+    providerStatus: '',
+    downloadUrl: '',
+    error: '',
+    expiresAt: new Date(Date.now() + timeoutMs),
+  });
+  return {
+    token,
+    recordId: String(record?._id || '').trim(),
+    webhookUrl: `${baseUrl}${buildLocalLtxVideoProviderWebhookPath(token)}`,
+  };
+}
+
+async function updateLocalLtxVideoProviderWebhookExpectedJobId(token, providerJobId) {
+  const normalizedToken = String(token || '').trim();
+  const normalizedJobId = String(providerJobId || '').trim();
+  if (!normalizedToken || !normalizedJobId) return;
+  const current = await AIProviderWebhookDeliveries.findOneAsync({
+    token: normalizedToken,
+  });
+  if (!current?._id) return;
+  await AIProviderWebhookDeliveries.updateAsync(current._id, {
+    $set: {
+      expectedProviderJobId: normalizedJobId,
+    },
+  });
+}
+
+async function waitForLocalLtxVideoProviderWebhookDelivery(token, timeoutMs) {
+  const normalizedToken = String(token || '').trim();
+  const deadlineAt = Date.now() + timeoutMs;
+  while (Date.now() <= deadlineAt) {
+    const current = await AIProviderWebhookDeliveries.findOneAsync({
+      token: normalizedToken,
+    });
+    if (current && String(current.status || '').trim() === 'delivered') {
+      return current;
+    }
+    if (current && String(current.status || '').trim() === 'failed') {
+      throw new Error(
+        String(current.error || 'Video webhook delivery failed').trim(),
+      );
+    }
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 500);
+      unrefTimer(timer);
+    });
+  }
+  throw new Error(`Local video generator webhook timed out after ${timeoutMs}ms`);
 }
 
 function parseMultipartContentDisposition(value) {
@@ -889,9 +1303,21 @@ export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
     $set: {
       status: 'delivered',
       providerJobId: providerJobId || expectedProviderJobId,
+      binaryArtifactId: String(
+        (
+          await createBinaryArtifact({
+            base64Data: file.buffer.toString('base64'),
+            mimeType: String(file.contentType || 'image/png').trim(),
+            fileName: String(file.fileName || '').trim(),
+            owner: {
+              ownerType: 'ai-provider-webhook',
+              ownerId: normalizedToken,
+            },
+          })
+        )?._id || '',
+      ).trim(),
       mimeType: String(file.contentType || 'image/png').trim(),
       fileName: String(file.fileName || '').trim(),
-      fileBase64: file.buffer.toString('base64'),
       error: '',
       deliveredAt: new Date(),
     },
@@ -903,6 +1329,92 @@ export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
       ok: true,
       token: normalizedToken,
       jobId: providerJobId || expectedProviderJobId,
+    },
+  };
+}
+
+export async function acceptLocalLtxVideoGeneratorWebhook(token, request = {}) {
+  const normalizedToken = String(token || '').trim();
+  if (!normalizedToken) {
+    return {
+      statusCode: 400,
+      body: { error: 'Missing webhook token' },
+    };
+  }
+
+  const delivery = await AIProviderWebhookDeliveries.findOneAsync({
+    token: normalizedToken,
+  });
+  if (!delivery?._id) {
+    return {
+      statusCode: 404,
+      body: { error: 'Unknown webhook token' },
+    };
+  }
+
+  let payload = {};
+  try {
+    payload =
+      request && request.body && typeof request.body === 'object'
+        ? request.body
+        : request && request.rawBody
+          ? JSON.parse(Buffer.from(request.rawBody).toString('utf8') || '{}')
+          : {};
+  } catch (_error) {
+    return {
+      statusCode: 400,
+      body: { error: 'Invalid JSON webhook payload' },
+    };
+  }
+  const providerJobId = String(payload.job_id || payload.jobId || '').trim();
+  const providerStatus = String(payload.status || '').trim().toLowerCase();
+  const expectedProviderJobId = String(delivery.expectedProviderJobId || '').trim();
+
+  if (!providerJobId) {
+    return {
+      statusCode: 400,
+      body: { error: 'Webhook payload is missing job_id' },
+    };
+  }
+  if (!providerStatus) {
+    return {
+      statusCode: 400,
+      body: { error: 'Webhook payload is missing status' },
+    };
+  }
+  if (expectedProviderJobId && expectedProviderJobId !== providerJobId) {
+    return {
+      statusCode: 409,
+      body: { error: 'Webhook job_id does not match the pending request' },
+    };
+  }
+
+  const errorMessage = String(
+    payload?.error?.message ||
+      payload?.error?.detail ||
+      payload?.message ||
+      '',
+  ).trim();
+  const downloadUrl = String(payload.download_url || '').trim();
+
+  await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
+    $set: {
+      status: 'delivered',
+      providerJobId,
+      providerStatus,
+      downloadUrl,
+      error: errorMessage,
+      deliveredAt: new Date(),
+    },
+  });
+
+  return {
+    statusCode: 200,
+    body: {
+      ok: true,
+      token: normalizedToken,
+      jobId: providerJobId,
+      status: providerStatus,
     },
   };
 }
@@ -953,7 +1465,12 @@ async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfi
         webhookRegistration.token,
         timeoutMs,
       );
-      const base64Data = String(delivered?.fileBase64 || '').trim();
+      const deliveredBinary = String(delivered?.binaryArtifactId || '').trim()
+        ? await getArtifactBinary(String(delivered?.binaryArtifactId || '').trim())
+        : null;
+      const base64Data = deliveredBinary?.buffer
+        ? Buffer.from(deliveredBinary.buffer).toString('base64')
+        : '';
       if (!base64Data) {
         throw new Error('Local image generator webhook returned no image data');
       }
@@ -1505,8 +2022,50 @@ async function fetchModelFromServer(providerOverride, settingsContext = null) {
   }
 }
 
+function buildTaskKeyPayload(payload, queueMeta) {
+  const sourcePayload = payload && typeof payload === 'object' ? payload : {};
+  if (!queueMeta || !queueMeta.queueIdentity) return sourcePayload;
+  const sourceQueueMeta =
+    sourcePayload.queueMeta && typeof sourcePayload.queueMeta === 'object'
+      ? sourcePayload.queueMeta
+      : queueMeta;
+  return {
+    messages: Array.isArray(sourcePayload.messages)
+      ? sourcePayload.messages.map((message) => ({
+          role: String((message && message.role) || 'user'),
+          content:
+            message && Object.prototype.hasOwnProperty.call(message, 'content')
+              ? message.content
+              : '',
+        }))
+      : [],
+    queueMeta: {
+      queueIdentity: String(queueMeta.queueIdentity || ''),
+      formulaKind: String(sourceQueueMeta.formulaKind || ''),
+      outputFormat: String(sourceQueueMeta.outputFormat || ''),
+      preparedCacheKey: String(sourceQueueMeta.preparedCacheKey || ''),
+      preparedCacheKind: String(sourceQueueMeta.preparedCacheKind || ''),
+      aiProviderOverride:
+        sourceQueueMeta.aiProviderOverride &&
+        typeof sourceQueueMeta.aiProviderOverride === 'object'
+          ? sourceQueueMeta.aiProviderOverride
+          : null,
+      virtualFormula:
+        sourceQueueMeta.virtualFormula &&
+        typeof sourceQueueMeta.virtualFormula === 'object'
+          ? sourceQueueMeta.virtualFormula
+          : null,
+      forceRefresh: sourceQueueMeta.forceRefresh === true,
+      refreshNonce:
+        sourceQueueMeta.forceRefresh === true
+          ? String(sourceQueueMeta.refreshNonce || '')
+          : '',
+    },
+  };
+}
+
 function createTaskKey(type, payload, queueMeta) {
-  const payloadText = JSON.stringify(payload || {});
+  const payloadText = JSON.stringify(buildTaskKeyPayload(payload, queueMeta));
   const payloadHash = createStablePayloadHash(payloadText);
   if (queueMeta && queueMeta.queueIdentity) {
     return `${type}:${queueMeta.queueIdentity}:${payloadHash}`;
@@ -1664,7 +2223,9 @@ async function buildQueuedPayload(queueMeta) {
   if (!workbookData) return null;
   const settingsContext = await getAISettingsContextFromQueueMeta(queueMeta);
 
-  const rawStorage = new WorkbookStorageAdapter(workbookData);
+  const rawStorage = new WorkbookStorageAdapter(workbookData, {
+    sheetDocumentId: String(queueMeta.sheetDocumentId || ''),
+  });
   const storageService = new StorageService(rawStorage);
   const channelPayloads =
     typeof loadChannelPayloadsHook === 'function'
@@ -1865,6 +2426,27 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
     .join(':');
   const applyStartedAt = Date.now();
   var completedEventPatchBySheet = null;
+  var sheetResultApplied = true;
+  if (task.queueMeta && task.queueMeta.sheetDocumentId) {
+    const newerJob = await findNewerJobForQueueMeta(
+      {
+        _id: String(task && task._id ? task._id : ''),
+        createdAt: task && task.createdAt ? task.createdAt : null,
+      },
+      task.queueMeta,
+    );
+    if (newerJob) {
+      log('method.ai.requestChat.skip_stale_apply', {
+        jobId: String(task && task._id ? task._id : ''),
+        dedupeKey: String(task && task.key ? task.key : ''),
+        newerJobId: String(newerJob._id || ''),
+        newerDedupeKey: String(newerJob.dedupeKey || ''),
+        newerStatus: String(newerJob.status || ''),
+        sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+      });
+      return normalizedFinalContent;
+    }
+  }
   if (debugTraceId) {
     debugLog('aiServerApply', '[ai-latency][server]', {
         traceId: debugTraceId,
@@ -1888,7 +2470,7 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
     typeof applyQueuedSheetResultHook === 'function'
   ) {
     try {
-      await applyQueuedSheetResultHook(
+      const hookResult = await applyQueuedSheetResultHook(
         {
           ...task.queueMeta,
           dedupeKey: String(task.key || '').trim(),
@@ -1901,9 +2483,12 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
             : '',
           cacheKind: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
             ? String(rebuiltPayloadMeta.cacheKind)
-            : '',
+          : '',
         },
       );
+      if (hookResult === null || hookResult === false) {
+        sheetResultApplied = false;
+      }
     } catch (hookError) {
       log('method.ai.requestChat.apply_result.error', {
         message:
@@ -1913,6 +2498,7 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
         debugTraceId,
       });
+      throw hookError;
     }
   }
   if (debugTraceId) {
@@ -1932,6 +2518,15 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
     });
   }
   if (task.queueMeta && task.queueMeta.sheetDocumentId) {
+    if (!sheetResultApplied) {
+      log('method.ai.requestChat.skip_stale_completed_event', {
+        jobId: String(task && task._id ? task._id : ''),
+        dedupeKey: String(task && task.key ? task.key : ''),
+        sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+        sourceVersion: Number(task.queueMeta.sourceVersion) || 0,
+      });
+      return normalizedFinalContent;
+    }
     var changedCellIds = await collectChangedCellIdsForQueueMeta(
       task.queueMeta,
     );
@@ -1995,7 +2590,9 @@ async function getResolvedSourceCellValue(queueMeta) {
   const workbookData = await loadWorkbookForQueueMeta(queueMeta);
   if (!workbookData) return '';
 
-  const rawStorage = new WorkbookStorageAdapter(workbookData);
+  const rawStorage = new WorkbookStorageAdapter(workbookData, {
+    sheetDocumentId: String(queueMeta.sheetDocumentId || ''),
+  });
   const storageService = new StorageService(rawStorage);
   const state = String(
     storageService.getCellState(
@@ -2059,7 +2656,9 @@ async function getQueuedTaskDependencyBlock(queueMeta) {
   const workbookData = await loadWorkbookForQueueMeta(queueMeta);
   if (!workbookData) return null;
 
-  const rawStorage = new WorkbookStorageAdapter(workbookData);
+  const rawStorage = new WorkbookStorageAdapter(workbookData, {
+    sheetDocumentId: String(queueMeta.sheetDocumentId || ''),
+  });
   const storageService = new StorageService(rawStorage);
   const aiService = new AIService(storageService, () => {}, {
     sheetDocumentId: queueMeta.sheetDocumentId,
@@ -2214,20 +2813,21 @@ function enqueueTask(type, payload, queueMeta, runner) {
 }
 
 function normalizeQueueMeta(queueMeta) {
-  return queueMeta
-    ? {
-        ...queueMeta,
-        sheetDocumentId: String(queueMeta.sheetDocumentId || '').trim(),
-        activeSheetId: String(queueMeta.activeSheetId || '').trim(),
-        sourceCellId: String(queueMeta.sourceCellId || '').trim().toUpperCase(),
-        formulaKind: String(queueMeta.formulaKind || '').trim(),
-        outputFormat: String(queueMeta.outputFormat || '').trim(),
-        preparedCacheKey: String(queueMeta.preparedCacheKey || '').trim(),
-        preparedCacheKind: String(queueMeta.preparedCacheKind || '').trim(),
-        queueIdentity: createQueueIdentity(queueMeta),
-        dependencies: normalizeTaskDependencies(queueMeta.dependencies),
-      }
-    : null;
+  if (!queueMeta) return null;
+  const normalizedSheetDocumentId = String(queueMeta.sheetDocumentId || '').trim();
+  return {
+    ...queueMeta,
+    sheetDocumentId: normalizedSheetDocumentId,
+    activeSheetId: String(queueMeta.activeSheetId || '').trim(),
+    sourceCellId: String(queueMeta.sourceCellId || '').trim().toUpperCase(),
+    formulaKind: String(queueMeta.formulaKind || '').trim(),
+    outputFormat: String(queueMeta.outputFormat || '').trim(),
+    preparedCacheKey: String(queueMeta.preparedCacheKey || '').trim(),
+    preparedCacheKind: String(queueMeta.preparedCacheKind || '').trim(),
+    queueIdentity: createQueueIdentity(queueMeta),
+    dependencies: normalizeTaskDependencies(queueMeta.dependencies),
+    workbookSnapshot: normalizedSheetDocumentId ? null : queueMeta.workbookSnapshot,
+  };
 }
 
 function buildPreparedPayloadMetaFromTask(task) {
@@ -2278,6 +2878,7 @@ async function findNewerQueuedJobForQueueIdentity(job, queueMeta) {
   const stableSelector = buildQueueMetaJobSelector(queueMeta);
   const selector = queueIdentity
     ? {
+        type: 'ai.request_chat',
         $or: [
           { 'payload.queueMeta.queueIdentity': queueIdentity },
           ...(stableSelector ? [stableSelector] : []),
@@ -2301,6 +2902,40 @@ async function findNewerQueuedJobForQueueIdentity(job, queueMeta) {
     },
     {
       sort: { createdAt: -1 },
+      limit: 1,
+      fields: {
+        _id: 1,
+        createdAt: 1,
+        dedupeKey: 1,
+        status: 1,
+      },
+    },
+  ).fetchAsync();
+  return Array.isArray(rows) && rows.length ? rows[0] : null;
+}
+
+async function findNewerJobForQueueMeta(job, queueMeta) {
+  if (!job || !job.createdAt) return null;
+  const selector = buildQueueMetaJobSelector(queueMeta);
+  if (!selector) return null;
+  const rows = await Jobs.find(
+    {
+      _id: { $ne: String(job._id || '') },
+      ...selector,
+      status: {
+        $in: [
+          JOB_STATUS.QUEUED,
+          JOB_STATUS.LEASED,
+          JOB_STATUS.RUNNING,
+          JOB_STATUS.RETRYING,
+          JOB_STATUS.COMPLETED,
+          JOB_STATUS.FAILED,
+        ],
+      },
+      createdAt: { $gt: job.createdAt },
+    },
+    {
+      sort: { createdAt: -1, updatedAt: -1 },
       limit: 1,
       fields: {
         _id: 1,
@@ -2803,21 +3438,7 @@ async function runAIChatJob(job) {
     const finalContent =
       provider.type === 'gemini'
         ? String(extractGeminiResponseText(data) || '')
-        : String(
-            (() => {
-              const message =
-                data && data.choices && data.choices[0] && data.choices[0].message;
-              let content = message && message.content;
-              if (Array.isArray(content)) {
-                content = content
-                  .map((part) =>
-                    typeof part === 'string' ? part : (part && part.text) || '',
-                  )
-                  .join('');
-              }
-              return content || '';
-            })(),
-          );
+        : extractChatCompletionText(data);
     log('method.ai.requestChat.success', {
       jobId: String(task && task._id ? task._id : ''),
       preview: finalContent.slice(0, 500),
@@ -2873,13 +3494,14 @@ async function runAIChatJob(job) {
     return applyTaskResult(task, resultPayloadMeta, finalContent);
   } catch (error) {
     if (task.queueMeta && task.queueMeta.sheetDocumentId) {
+      let sheetFailureApplied = true;
       if (
         typeof applyQueuedSheetFailureHook === 'function' &&
         task.queueMeta &&
         task.queueMeta.sheetDocumentId
       ) {
         try {
-          await applyQueuedSheetFailureHook(
+          const hookResult = await applyQueuedSheetFailureHook(
             {
               ...task.queueMeta,
               dedupeKey: String(task.key || '').trim(),
@@ -2897,6 +3519,9 @@ async function runAIChatJob(job) {
                   : '',
             },
           );
+          if (hookResult === null || hookResult === false) {
+            sheetFailureApplied = false;
+          }
         } catch (hookError) {
           log('method.ai.requestChat.apply_failure.error', {
             message:
@@ -2906,6 +3531,15 @@ async function runAIChatJob(job) {
             sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
           });
         }
+      }
+      if (!sheetFailureApplied) {
+        log('method.ai.requestChat.skip_stale_failed_event', {
+          jobId: String(task && task._id ? task._id : ''),
+          dedupeKey: String(task && task.key ? task.key : ''),
+          sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
+          sourceVersion: Number(task.queueMeta.sourceVersion) || 0,
+        });
+        throw error;
       }
       const changedCellIds = await collectChangedCellIdsForQueueMeta(
         task.queueMeta,
@@ -3269,20 +3903,8 @@ async function runAIVideoJob(job) {
   if (!videoConfig || videoConfig.enabled !== true) {
     throw new Error('Active AI provider does not support video generation');
   }
-  if (videoConfig.apiStyle !== 'gemini-veo') {
-    throw new Error(
-      `Unsupported video generation API style: ${String(videoConfig.apiStyle || 'unknown')}`,
-    );
-  }
-  if (String(provider.type || '').trim().toLowerCase() !== 'gemini') {
-    throw new Error('Gemini Veo video generation requires a Gemini provider');
-  }
 
   const model = String(videoConfig.model || '').trim();
-  if (!model) {
-    throw new Error('Active AI provider video generation model is not configured');
-  }
-
   let referenceFrameImage = null;
   if (referenceImage && String(referenceImage.binaryArtifactId || '').trim()) {
     const binary = await getArtifactBinary(
@@ -3301,113 +3923,312 @@ async function runAIVideoJob(job) {
     };
   }
 
+  const timeoutMs = Math.max(
+    600_000,
+    Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+  );
   const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
-  let requestUrl = `${requestBaseUrl}/models/${encodeURIComponent(model)}:predictLongRunning`;
-  if (provider.apiKey) {
-    requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
-  }
+  let base64Data = '';
 
-  const requestHeaders = {
-    'Content-Type': 'application/json',
-  };
-  if (provider.apiKey) {
-    requestHeaders['X-goog-api-key'] = provider.apiKey;
-  }
-
-  const requestInstance = { prompt };
-  if (referenceFrameImage) {
-    requestInstance.image = referenceFrameImage;
-  }
-  const requestBody = JSON.stringify({
-    instances: [requestInstance],
-    parameters: {
-      aspectRatio: String(videoConfig.aspectRatio || '16:9'),
-      ...(Number.isFinite(durationSeconds) && durationSeconds > 0
-        ? { durationSeconds: Math.round(durationSeconds) }
-        : {}),
-    },
-  });
-
-  const response = await fetchAIProviderJson(requestUrl, {
-    method: 'POST',
-    headers: requestHeaders,
-    body: requestBody,
-    timeoutMs: Math.max(
-      AI_PROVIDER_FETCH_TIMEOUT_MS,
-      Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
-    ),
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    let details = body;
-    try {
-      const parsed = JSON.parse(body);
-      details =
-        parsed &&
-        parsed.error &&
-        (parsed.error.message || parsed.error.code || parsed.error.status)
-          ? String(
-              parsed.error.message || parsed.error.code || parsed.error.status,
-            )
-          : body;
-    } catch (_error) {}
-    throw new Error(String(details || `HTTP ${response.status}`).trim());
-  }
-
-  const operation = await response.json();
-  const operationName = String((operation && operation.name) || '').trim();
-  if (!operationName) {
-    throw new Error('Video provider returned no operation name');
-  }
-
-  let operationUrl = `${requestBaseUrl}/${operationName.replace(/^\/+/, '')}`;
-  if (provider.apiKey) {
-    operationUrl = appendApiKeyQuery(operationUrl, provider.apiKey);
-  }
-
-  let current = operation;
-  while (!current.done) {
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, videoConfig.pollIntervalMs);
-      unrefTimer(timer);
-    });
-    const pollResponse = await fetchAIProviderJson(operationUrl, {
-      method: 'GET',
-      headers: requestHeaders,
-      timeoutMs: Math.max(
-        AI_PROVIDER_FETCH_TIMEOUT_MS,
-        Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
-      ),
-    });
-    if (!pollResponse.ok) {
-      throw new Error(`Video operation polling failed with HTTP ${pollResponse.status}`);
+  if (videoConfig.apiStyle === 'gemini-veo') {
+    if (String(provider.type || '').trim().toLowerCase() !== 'gemini') {
+      throw new Error('Gemini Veo video generation requires a Gemini provider');
     }
-    current = await pollResponse.json();
-  }
+    if (!model) {
+      throw new Error('Active AI provider video generation model is not configured');
+    }
 
-  if (current.error) {
+    let requestUrl = `${requestBaseUrl}/models/${encodeURIComponent(model)}:predictLongRunning`;
+    if (provider.apiKey) {
+      requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+    }
+
+    const requestHeaders = {
+      'Content-Type': 'application/json',
+    };
+    if (provider.apiKey) {
+      requestHeaders['X-goog-api-key'] = provider.apiKey;
+    }
+
+    const requestInstance = { prompt };
+    if (referenceFrameImage) {
+      requestInstance.image = referenceFrameImage;
+    }
+    const requestBody = JSON.stringify({
+      instances: [requestInstance],
+      parameters: {
+        aspectRatio: String(videoConfig.aspectRatio || '16:9'),
+        ...(Number.isFinite(durationSeconds) && durationSeconds > 0
+          ? { durationSeconds: Math.round(durationSeconds) }
+          : {}),
+      },
+    });
+
+    const response = await fetchAIProviderJson(requestUrl, {
+      method: 'POST',
+      headers: requestHeaders,
+      body: requestBody,
+      timeoutMs,
+    });
+
+    if (!response.ok) {
+      const body = await response.text();
+      let details = body;
+      try {
+        const parsed = JSON.parse(body);
+        details =
+          parsed &&
+          parsed.error &&
+          (parsed.error.message || parsed.error.code || parsed.error.status)
+            ? String(
+                parsed.error.message || parsed.error.code || parsed.error.status,
+              )
+            : body;
+      } catch (_error) {}
+      throw new Error(String(details || `HTTP ${response.status}`).trim());
+    }
+
+    const operation = await response.json();
+    const operationName = String((operation && operation.name) || '').trim();
+    if (!operationName) {
+      throw new Error('Video provider returned no operation name');
+    }
+
+    let operationUrl = `${requestBaseUrl}/${operationName.replace(/^\/+/, '')}`;
+    if (provider.apiKey) {
+      operationUrl = appendApiKeyQuery(operationUrl, provider.apiKey);
+    }
+
+    let current = operation;
+    while (!current.done) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, videoConfig.pollIntervalMs);
+        unrefTimer(timer);
+      });
+      const pollResponse = await fetchAIProviderJson(operationUrl, {
+        method: 'GET',
+        headers: requestHeaders,
+        timeoutMs,
+      });
+      if (!pollResponse.ok) {
+        throw new Error(`Video operation polling failed with HTTP ${pollResponse.status}`);
+      }
+      current = await pollResponse.json();
+    }
+
+    if (current.error) {
+      throw new Error(
+        String(
+          current.error.message || current.error.code || current.error.status || 'Video generation failed',
+        ).trim(),
+      );
+    }
+
+    const videoUri = String(
+      (((current || {}).response || {}).generateVideoResponse || {}).generatedSamples &&
+        (((current || {}).response || {}).generateVideoResponse.generatedSamples[0] || {}).video &&
+        ((((current || {}).response || {}).generateVideoResponse.generatedSamples[0] || {}).video.uri || '') ||
+        '',
+    ).trim();
+    if (!videoUri) {
+      throw new Error('Video provider returned no downloadable video URI');
+    }
+
+    base64Data = await fetchRemoteAssetAsBase64(videoUri, {
+      apiKey: provider.apiKey,
+      headers: requestHeaders,
+    });
+  } else if (videoConfig.apiStyle === 'local-ltx-video-generator') {
+    const requestHeaders = {
+      'Content-Type': 'application/json',
+    };
+    if (provider.apiKey) {
+      requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+    }
+
+    const webhookRegistration =
+      await createLocalLtxVideoProviderWebhookRegistration(timeoutMs);
+    const useWebhook = !!(
+      webhookRegistration &&
+      shouldUseLocalImageProviderWebhook(
+        requestBaseUrl,
+        webhookRegistration.webhookUrl,
+      )
+    );
+
+    try {
+      let parameters = buildLocalVideoGenerationParameters(
+        videoConfig,
+        durationSeconds,
+      );
+      if (videoConfig.inferVideoParamsFromPrompt) {
+        try {
+          const settingsContext = await getAISettingsContextFromQueueMeta(
+            task.queueMeta,
+          );
+          parameters = await inferLocalVideoGenerationParameters({
+            prompt,
+            requestBaseUrl,
+            requestHeaders,
+            referenceFrameImage,
+            settingsContext,
+            videoConfig,
+            baseParameters: parameters,
+            durationSeconds,
+            timeoutMs: Math.min(
+              timeoutMs,
+              Math.max(
+                15_000,
+                Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+              ),
+            ),
+          });
+        } catch (error) {
+          log('method.ai.video.localLtx.inferParams.warning', {
+            message: String(error?.message || error || '').slice(0, 500),
+          });
+        }
+      }
+      if (referenceFrameImage) {
+        const imageStrength = Number(parameters.image_strength);
+        if (!Number.isFinite(imageStrength)) {
+          parameters.image_strength = Number.isFinite(
+            Number(videoConfig.imageStrength),
+          )
+            ? Number(videoConfig.imageStrength)
+            : 1.0;
+        }
+      }
+
+      const requestPayload = {
+        prompt,
+        ...(model ? { model_id: model } : {}),
+        ...(useWebhook
+          ? { webhook_url: webhookRegistration.webhookUrl }
+          : {}),
+        ...(referenceFrameImage
+          ? {
+              first_frame_image: {
+                data: referenceFrameImage.bytesBase64Encoded,
+                mime_type: referenceFrameImage.mimeType,
+                filename:
+                  String(referenceImage?.name || '').trim() || 'first-frame.png',
+              },
+            }
+          : {}),
+        parameters,
+      };
+
+      const createResponse = await fetchAIProviderJson(
+        `${requestBaseUrl}/generate`,
+        {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify(requestPayload),
+          timeoutMs,
+        },
+      );
+      if (!createResponse.ok) {
+        throw new Error(
+          await readProviderError(createResponse, 'Local video generator error'),
+        );
+      }
+
+      const createPayload = await createResponse.json();
+      const jobId = String(createPayload?.id || createPayload?.job_id || '').trim();
+      if (!jobId) {
+        throw new Error('Local video generator returned no job id');
+      }
+
+      if (useWebhook) {
+        await updateLocalLtxVideoProviderWebhookExpectedJobId(
+          webhookRegistration.token,
+          jobId,
+        );
+        const delivered = await waitForLocalLtxVideoProviderWebhookDelivery(
+          webhookRegistration.token,
+          timeoutMs,
+        );
+        const providerStatus = String(delivered?.providerStatus || '')
+          .trim()
+          .toLowerCase();
+        if (providerStatus === 'failed' || providerStatus === 'cancelled') {
+          throw new Error(
+            String(
+              delivered?.error ||
+                (providerStatus === 'cancelled'
+                  ? 'Generation was cancelled'
+                  : 'Video generation failed'),
+            ).trim(),
+          );
+        }
+      }
+
+      const downloadUrl = useWebhook
+        ? String(
+            (
+              await AIProviderWebhookDeliveries.findOneAsync({
+                token: webhookRegistration.token,
+              })
+            )?.downloadUrl || '',
+          ).trim()
+        : '';
+      const finalDownloadUrl =
+        downloadUrl || `${requestBaseUrl}/jobs/${encodeURIComponent(jobId)}/download`;
+
+      const deadlineAt = Date.now() + timeoutMs;
+      while (Date.now() <= deadlineAt) {
+        const fileResponse = await fetchAIProviderJson(finalDownloadUrl, {
+          method: 'GET',
+          headers: requestHeaders,
+          timeoutMs,
+        });
+        if (fileResponse.status === 202) {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, videoConfig.pollIntervalMs);
+            unrefTimer(timer);
+          });
+          continue;
+        }
+        if (fileResponse.ok) {
+          const contentType = String(
+            fileResponse.headers?.get?.('content-type') || '',
+          ).trim().toLowerCase();
+          if (contentType.includes('application/json')) {
+            throw new Error(
+              await readProviderError(
+                fileResponse,
+                'Local video generator download error',
+              ),
+            );
+          }
+          const arrayBuffer = await fileResponse.arrayBuffer();
+          base64Data = Buffer.from(arrayBuffer).toString('base64');
+          break;
+        }
+        throw new Error(
+          await readProviderError(
+            fileResponse,
+            'Local video generator download error',
+          ),
+        );
+      }
+    } finally {
+      if (webhookRegistration?.token) {
+        await removeLocalLtxVideoProviderWebhookRegistration(
+          webhookRegistration.token,
+        );
+      }
+    }
+  } else {
     throw new Error(
-      String(
-        current.error.message || current.error.code || current.error.status || 'Video generation failed',
-      ).trim(),
+      `Unsupported video generation API style: ${String(videoConfig.apiStyle || 'unknown')}`,
     );
   }
-
-  const videoUri = String(
-    (((current || {}).response || {}).generateVideoResponse || {}).generatedSamples &&
-      (((current || {}).response || {}).generateVideoResponse.generatedSamples[0] || {}).video &&
-      ((((current || {}).response || {}).generateVideoResponse.generatedSamples[0] || {}).video.uri || '') ||
-      '',
-  ).trim();
-  if (!videoUri) {
-    throw new Error('Video provider returned no downloadable video URI');
+  if (!base64Data) {
+    throw new Error('Video provider returned no binary video data');
   }
 
-  const base64Data = await fetchRemoteAssetAsBase64(videoUri, {
-    apiKey: provider.apiKey,
-    headers: requestHeaders,
-  });
   const mimeType = String(videoConfig.mimeType || 'video/mp4').trim();
   const fileName = sanitizeGeneratedImageFileName(
     requestedFileName || 'video',
@@ -3586,6 +4407,9 @@ export function registerAIQueueSheetRuntimeHooks(hooks) {
   if (typeof nextHooks.loadSheetDocumentStorage === 'function') {
     loadSheetDocumentStorageHook = nextHooks.loadSheetDocumentStorage;
   }
+  if (typeof nextHooks.loadSheetDocumentOwnerUserId === 'function') {
+    loadSheetDocumentOwnerUserIdHook = nextHooks.loadSheetDocumentOwnerUserId;
+  }
   if (typeof nextHooks.loadChannelPayloads === 'function') {
     loadChannelPayloadsHook = nextHooks.loadChannelPayloads;
   }
@@ -3711,9 +4535,17 @@ registerJobHandler('ai.generate_audio', {
 
 async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
   const normalizedMeta = normalizeQueueMeta(queueMeta || null);
-  const stalePolicy = String(
+  const requestedStalePolicy = String(
     options && options.stalePolicy ? options.stalePolicy : '',
   ).trim();
+  const stalePolicy =
+    requestedStalePolicy ||
+    (normalizedMeta &&
+    normalizedMeta.sheetDocumentId &&
+    normalizedMeta.activeSheetId &&
+    normalizedMeta.sourceCellId
+      ? 'cell-latest'
+      : '');
   const payload = {
     messages: Array.isArray(messages)
       ? messages.map((message) => ({
@@ -3959,7 +4791,7 @@ export async function enqueueAIChatRequestAccepted(messages, queueMeta) {
 }
 
 export async function enqueueAIChatRequest(messages, queueMeta, options = {}) {
-  const job = await enqueueAIChatRequestJob(messages, queueMeta);
+  const job = await enqueueAIChatRequestJob(messages, queueMeta, options);
   const waitOptions = {
     timeoutMs:
       Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 180_000,
@@ -4454,6 +5286,9 @@ registerMethods({
     if (normalizedType === 'gemini' && apiKey) {
       headers['X-goog-api-key'] = apiKey;
     }
+    if (normalizedType === 'ltx_video_generator' && apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
 
     if (
       (normalizedType === 'openai' ||
@@ -4477,6 +5312,37 @@ registerMethods({
       });
       const response = await fetch(testUrl, {
         method: 'GET',
+      });
+      if (!response.ok) {
+        const body = await response.text();
+        log('method.ai.testProviderConnection.error', {
+          provider: normalizedType,
+          status: response.status,
+          body: body.slice(0, 500),
+        });
+        throw new AppError(
+          'provider-test-error',
+          `HTTP ${response.status}: ${body.slice(0, 200)}`,
+        );
+      }
+      log('method.ai.testProviderConnection.success', {
+        provider: normalizedType,
+        url: testUrl,
+        model: normalizedModel,
+      });
+      return { ok: true };
+    }
+
+    if (normalizedType === 'ltx_video_generator') {
+      const testUrl = `${effectiveUrl}/status`;
+      log('method.ai.testProviderConnection.start', {
+        provider: normalizedType,
+        url: testUrl,
+        model: normalizedModel,
+      });
+      const response = await fetch(testUrl, {
+        method: 'GET',
+        headers,
       });
       if (!response.ok) {
         const body = await response.text();

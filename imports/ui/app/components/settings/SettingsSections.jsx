@@ -358,6 +358,19 @@ export function SettingsAIProvidersSection(props) {
   const showModelField =
     !!selectedProvider &&
     (hasExplicitModelField || models.length > 1 || (!models.length && suggestedModels.length > 1));
+  const additionalProviderFields =
+    selectedProvider && Array.isArray(selectedProvider.fields)
+      ? selectedProvider.fields.filter((field) => {
+          const key = String(field?.key || '').trim();
+          return (
+            !!key &&
+            key !== 'baseUrl' &&
+            key !== 'apiKey' &&
+            key !== 'model' &&
+            field.hidden !== true
+          );
+        })
+      : [];
   const hasCredentialHelp =
     selectedProvider &&
     ((Array.isArray(selectedProvider.credentialSteps) &&
@@ -521,7 +534,114 @@ export function SettingsAIProvidersSection(props) {
                 </div>
               ) : null}
 
+              {additionalProviderFields.map((field) => {
+                const fieldKey = String(field.key || '').trim();
+                const fieldId = `provider-${selectedProvider.id}-${fieldKey}`;
+                const helperText = String(
+                  field.helperText || field.description || '',
+                ).trim();
+                if (field.type === 'checkbox') {
+                  return (
+                    <div key={fieldKey} className="settings-checkbox-row">
+                      <label
+                        className="settings-checkbox-label"
+                        htmlFor={fieldId}
+                      >
+                        <input
+                          id={fieldId}
+                          type="checkbox"
+                          checked={Boolean(draft[fieldKey])}
+                          disabled={field.readOnly}
+                          onChange={(event) =>
+                            handleProviderDraftChange(
+                              selectedProvider.id,
+                              fieldKey,
+                              event.target.checked,
+                            )
+                          }
+                        />
+                        <span>{field.label}</span>
+                      </label>
+                      {helperText ? (
+                        <p className="settings-provider-note">{helperText}</p>
+                      ) : null}
+                    </div>
+                  );
+                }
+                if (field.type === 'select') {
+                  const options = Array.isArray(field.options) ? field.options : [];
+                  return (
+                    <div key={fieldKey} className="settings-field">
+                      <label className="settings-label" htmlFor={fieldId}>
+                        {field.label}
+                      </label>
+                      <select
+                        id={fieldId}
+                        className="settings-input"
+                        value={String(draft[fieldKey] ?? '')}
+                        disabled={field.readOnly}
+                        onChange={(event) =>
+                          handleProviderDraftChange(
+                            selectedProvider.id,
+                            fieldKey,
+                            event.target.value,
+                          )
+                        }
+                      >
+                        <option value="">Select…</option>
+                        {options.map((option) => (
+                          <option key={option.value || option.label} value={option.value}>
+                            {option.label || option.value}
+                          </option>
+                        ))}
+                      </select>
+                      {helperText ? (
+                        <p className="settings-provider-note">{helperText}</p>
+                      ) : null}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={fieldKey} className="settings-field">
+                    <label className="settings-label" htmlFor={fieldId}>
+                      {field.label}
+                    </label>
+                    <input
+                      id={fieldId}
+                      className="settings-input"
+                      type={field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'}
+                      value={String(draft[fieldKey] ?? '')}
+                      disabled={field.readOnly}
+                      onChange={(event) =>
+                        handleProviderDraftChange(
+                          selectedProvider.id,
+                          fieldKey,
+                          event.target.value,
+                        )
+                      }
+                      placeholder={field.placeholder || ''}
+                    />
+                    {helperText ? (
+                      <p className="settings-provider-note">{helperText}</p>
+                    ) : null}
+                  </div>
+                );
+              })}
+
               <div className="settings-actions">
+                <button
+                  type="button"
+                  className="settings-fetch-models-button"
+                  onClick={() => handleTestProvider(selectedProvider.id)}
+                  disabled={
+                    !!isTesting ||
+                    !!savingProviderId ||
+                    !String(draft.baseUrl || '').trim() ||
+                    (showModelField && !String(draft.model || '').trim())
+                  }
+                >
+                  {isTesting ? 'Testing…' : 'Test'}
+                </button>
                 <button
                   type="button"
                   className="settings-save-activate-button"
@@ -551,19 +671,6 @@ export function SettingsAIProvidersSection(props) {
                       disabled={!!isFetching || !String(draft.baseUrl || '').trim()}
                     >
                       {isFetching ? 'Loading…' : 'Load models'}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-fetch-models-button"
-                      onClick={() => handleTestProvider(selectedProvider.id)}
-                      disabled={
-                        !!isTesting ||
-                        !!savingProviderId ||
-                        !String(draft.baseUrl || '').trim() ||
-                        (showModelField && !String(draft.model || '').trim())
-                      }
-                    >
-                      {isTesting ? 'Testing…' : 'Test'}
                     </button>
                   </div>
 

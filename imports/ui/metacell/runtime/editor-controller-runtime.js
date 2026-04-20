@@ -1,6 +1,10 @@
 import { hasSelectionRange } from './selection-range-facade.js';
 import { getDirectGridCellChild } from './grid-cell-runtime.js';
 import {
+  beginEditingSession,
+  updateEditingSessionDraft,
+} from './editing-session-runtime.js';
+import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
@@ -156,6 +160,27 @@ export function syncCellDraft(app, input, rawValue, options) {
   }
   syncDraftCellPrefixStrip(app, input, raw);
   if (typeof app.publishUiState === 'function') app.publishUiState();
+}
+
+export function syncFormulaBarDraft(app, input, rawValue, options) {
+  if (!app || !input) return { status: 'noop' };
+  var opts = options || {};
+  var raw = String(rawValue == null ? '' : rawValue);
+  var wasEditing = app.isEditingCell(input);
+  if (!wasEditing) {
+    ensureEditStartSnapshot(app, input);
+    notifyLocalEditStarted(app, input);
+    app.formulaRefCursorId = input.id;
+    beginEditingSession(app, input, {
+      draftRaw: raw,
+      origin: String(opts.origin || 'formula-bar'),
+    });
+  } else {
+    updateEditingSessionDraft(app, raw, {
+      origin: String(opts.origin || 'formula-bar'),
+    });
+  }
+  return { status: wasEditing ? 'synced' : 'started', raw: raw };
 }
 
 export function cancelCellEditing(app, input, options) {
@@ -402,12 +427,18 @@ export function handleCellMentionNavigation(app, input, key, options) {
   var nextRaw = String(
     editorInput && editorInput.value != null ? editorInput.value : input.value,
   );
-  if (editorInput && editorInput !== input) {
+  if (editorInput && editorInput !== input && editorInput !== app.formulaInput) {
     input.value = nextRaw;
   }
-  syncCellDraft(app, input, nextRaw, {
-    origin: String(opts.origin || 'cell'),
-  });
+  if (editorInput === app.formulaInput || String(opts.origin || '') === 'formula-bar') {
+    syncFormulaBarDraft(app, input, nextRaw, {
+      origin: 'formula-bar',
+    });
+  } else {
+    syncCellDraft(app, input, nextRaw, {
+      origin: String(opts.origin || 'cell'),
+    });
+  }
   return { status: 'applied', targetCellId: targetCellId };
 }
 

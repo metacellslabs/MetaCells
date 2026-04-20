@@ -213,12 +213,29 @@ export function buildAttachmentHref(grid, attachment) {
   ).trim();
   if (directUrl) return directUrl;
 
+  var mimeType = String(meta.type || 'application/octet-stream').trim();
+  var encoding = String(meta.encoding || 'utf8').trim().toLowerCase();
+  var generatedAs = String(meta.generatedAs || '').toUpperCase();
+  var contentArtifactId = String(meta.contentArtifactId || '').trim();
+  if (
+    contentArtifactId &&
+    (generatedAs === 'DOCX_MD' || generatedAs === 'PDF')
+  ) {
+    return buildGeneratedAttachmentServerHref({
+      name: String(meta.name || '').trim(),
+      type: mimeType,
+      content: '',
+      contentArtifactId: contentArtifactId,
+      encoding: encoding || 'utf8',
+      generated: meta.generated === true,
+      generatedAs: generatedAs,
+    });
+  }
+
   var content = meta.content;
   if (content == null || content === '') return '';
 
-  var mimeType = String(meta.type || 'application/octet-stream').trim();
-  var encoding = String(meta.encoding || 'utf8').trim().toLowerCase();
-  if (String(meta.generatedAs || '').toUpperCase() === 'DOCX_MD') {
+  if (generatedAs === 'DOCX_MD') {
     if (encoding === 'base64') {
       return 'data:' + mimeType + ';base64,' + String(content);
     }
@@ -226,12 +243,13 @@ export function buildAttachmentHref(grid, attachment) {
       name: String(meta.name || '').trim(),
       type: mimeType,
       content: String(content),
+      contentArtifactId: contentArtifactId,
       encoding: encoding || 'utf8',
       generated: meta.generated === true,
       generatedAs: 'DOCX_MD',
     });
   }
-  if (String(meta.generatedAs || '').toUpperCase() === 'PDF') {
+  if (generatedAs === 'PDF') {
     if (encoding === 'base64') {
       return 'data:' + mimeType + ';base64,' + String(content);
     }

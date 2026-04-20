@@ -1,6 +1,20 @@
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
-import { refreshImageAttachmentDescription } from './attachment-upload-runtime.js';
+
+let attachmentUploadRuntimePromise = null;
+
+function loadAttachmentUploadRuntime() {
+  if (!attachmentUploadRuntimePromise) {
+    attachmentUploadRuntimePromise = import('./attachment-upload-runtime.js');
+  }
+  return attachmentUploadRuntimePromise;
+}
+
+function refreshImageAttachmentDescriptionLazy(app, options) {
+  return loadAttachmentUploadRuntime().then((module) =>
+    module.refreshImageAttachmentDescription(app, options),
+  );
+}
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -356,7 +370,7 @@ export function applyAttachmentProviderSelection(app, providerId) {
     },
   });
   if (typeof app.publishUiState === 'function') app.publishUiState();
-  void refreshImageAttachmentDescription(app, {
+  void refreshImageAttachmentDescriptionLazy(app, {
     sheetId:
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')
@@ -385,7 +399,7 @@ export function applyAttachmentModelSelection(app, modelId) {
     },
   });
   if (typeof app.publishUiState === 'function') app.publishUiState();
-  void refreshImageAttachmentDescription(app, {
+  void refreshImageAttachmentDescriptionLazy(app, {
     sheetId:
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')

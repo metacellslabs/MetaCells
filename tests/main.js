@@ -10,6 +10,72 @@ describe('metacells', function () {
     assert.strictEqual(name, 'metacells');
   });
 
+  it('resolves grid cell clicks from pointer geometry before event target fallback', async function () {
+    const { resolveGridCellInputFromEvent } = await import(
+      '../imports/ui/metacell/runtime/grid-pointer-hit-test-runtime.js'
+    );
+
+    const table = { rows: [] };
+    const makeInput = (id) => ({
+      id,
+      classList: {
+        contains(name) {
+          return name === 'cell-anchor-input';
+        },
+      },
+    });
+    const makeCell = (input, rect) => ({
+      children: input ? [input] : [],
+      getBoundingClientRect() {
+        return rect;
+      },
+      closest(selector) {
+        return selector === 'table' ? table : null;
+      },
+    });
+    const makeRow = (rowIndex, top) => {
+      const height = rowIndex === 0 ? 24 : 24;
+      const row = {
+        cells: [],
+        getBoundingClientRect() {
+          return { top, bottom: top + height, left: 0, right: 240 };
+        },
+      };
+      row.cells.push(makeCell(null, { top, bottom: top + height, left: 0, right: 28 }));
+      row.cells.push(
+        makeCell(makeInput(`A${rowIndex}`), {
+          top,
+          bottom: top + height,
+          left: 28,
+          right: 108,
+        }),
+      );
+      row.cells.push(
+        makeCell(makeInput(`B${rowIndex}`), {
+          top,
+          bottom: top + height,
+          left: 108,
+          right: 188,
+        }),
+      );
+      return row;
+    };
+
+    table.rows = [makeRow(0, 0), makeRow(1, 24), makeRow(2, 48), makeRow(3, 72)];
+    const staleTarget = {
+      closest(selector) {
+        return selector === 'td' ? table.rows[1].cells[2] : null;
+      },
+    };
+
+    const input = resolveGridCellInputFromEvent(
+      { table },
+      { target: staleTarget, clientX: 140, clientY: 82 },
+    );
+
+    assert.strictEqual(input.id, 'B3');
+  });
+
   it('IMAGE formula delegates image generation to aiService and returns attachment source', async function () {
     const { default: IMAGE } = await import('../imports/engine/formulas/IMAGE.js');
 
@@ -1003,6 +1069,106 @@ describe('metacells', function () {
       }
     });
 
+    it('keeps floating cell actions anchored while the menu is open', async function () {
+      const {
+        ensureFloatingCellActions,
+        showFloatingCellActions,
+        toggleCellActionMenu,
+      } = await import('../imports/ui/metacell/runtime/cell-actions-runtime.js');
+
+      const originalElementFromPoint = document.elementFromPoint;
+      const wrap = document.createElement('div');
+      const table = document.createElement('table');
+      const tbody = document.createElement('tbody');
+      const rowA = document.createElement('tr');
+      const rowB = document.createElement('tr');
+      const cellA = document.createElement('td');
+      const cellB = document.createElement('td');
+      const inputA = document.createElement('input');
+      const inputB = document.createElement('input');
+
+      inputA.id = 'A1';
+      inputA.className = 'cell-anchor-input';
+      inputB.id = 'A2';
+      inputB.className = 'cell-anchor-input';
+      cellA.appendChild(inputA);
+      cellB.appendChild(inputB);
+      rowA.appendChild(cellA);
+      rowB.appendChild(cellB);
+      tbody.appendChild(rowA);
+      tbody.appendChild(rowB);
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      document.body.appendChild(wrap);
+
+      const makeRect = (left, top, right, bottom) => ({
+        left,
+        top,
+        right,
+        bottom,
+        width: Math.max(0, right - left),
+        height: Math.max(0, bottom - top),
+      });
+
+      wrap.getBoundingClientRect = () => makeRect(0, 0, 480, 320);
+      cellA.getBoundingClientRect = () => makeRect(24, 24, 144, 48);
+      cellB.getBoundingClientRect = () => makeRect(24, 56, 144, 80);
+
+      const app = {
+        activeSheetId: 'sheet-1',
+        tableWrap: wrap,
+        table,
+        aiService: {
+          getMode() {
+            return 'auto';
+          },
+        },
+        getRawCellValue() {
+          return 'plain text';
+        },
+        storage: {
+          getCellValue() {
+            return 'plain text';
+          },
+          getCellDisplayValue() {
+            return '';
+          },
+          getCellComputedValue() {
+            return '';
+          },
+        },
+      };
+
+      try {
+        showFloatingCellActions(app, inputA);
+        const actions = ensureFloatingCellActions(app);
+        const trigger = actions.querySelector('.cell-action-trigger');
+        toggleCellActionMenu(app, inputA, trigger);
+
+        assert.strictEqual(actions.classList.contains('is-open'), true);
+        assert.strictEqual(app.floatingCellActionsInput, inputA);
+
+        document.elementFromPoint = () => cellB;
+        actions.dispatchEvent(
+          new window.MouseEvent('mousemove', {
+            bubbles: true,
+            clientX: 48,
+            clientY: 60,
+          }),
+        );
+
+        assert.strictEqual(app.floatingCellActionsInput, inputA);
+        assert.strictEqual(actions.classList.contains('is-open'), true);
+      } finally {
+        document.elementFromPoint = originalElementFromPoint;
+        if (app.floatingCellActionsRoot && app.floatingCellActionsRoot.remove) {
+          app.floatingCellActionsRoot.remove();
+          app.floatingCellActionsRoot = null;
+        }
+        wrap.remove();
+      }
+    });
+
     it('reports editor overlay saving state in the UI snapshot', async function () {
       const { collectAppUiStateSnapshot } = await import(
         '../imports/ui/metacell/runtime/ui-snapshot-runtime.js'
@@ -1113,6 +1279,173 @@ describe('metacells', function () {
         }),
         'hello',
       );
+    });
+
+    it('keeps formula bar drafts out of the cell source until Enter', async function () {
+      const { bindFormulaBarEvents, commitFormulaBarValue } = await import(
+        '../imports/ui/metacell/runtime/formula-bar-runtime.js'
+      );
+      const {
+        beginEditingSession,
+        clearEditingSession,
+        getEditingSessionDraft,
+        isEditingCell,
+        updateEditingSessionDraft,
+      } = await import('../imports/ui/metacell/runtime/editing-session-runtime.js');
+      const {
+        cancelCellEditing,
+        commitFormulaBarEditing,
+        syncFormulaBarDraft,
+      } = await import('../imports/ui/metacell/runtime/editor-controller-runtime.js');
+
+      const cellShell = document.createElement('div');
+      const activeInput = document.createElement('input');
+      activeInput.id = 'A1';
+      activeInput.value = 'old';
+      cellShell.appendChild(activeInput);
+      document.body.appendChild(cellShell);
+
+      const formulaInput = document.createElement('input');
+      formulaInput.value = 'old';
+      document.body.appendChild(formulaInput);
+
+      const rawByCell = { A1: 'old' };
+      const commits = [];
+      const app = {
+        activeInput,
+        activeSheetId: 'sheet-1',
+        editStartRawByCell: {},
+        editingSession: {
+          sheetId: '',
+          cellId: '',
+          draftRaw: '',
+          origin: '',
+          startedAt: 0,
+        },
+        formulaInput,
+        grid: {
+          setEditing(input, editing) {
+            input.readOnly = !editing;
+            input.classList.toggle('editing', !!editing);
+            input.parentElement.classList.toggle('editing', !!editing);
+          },
+        },
+        getActiveCellInput() {
+          return this.activeInput;
+        },
+        getCrossSheetPickContext() {
+          return null;
+        },
+        getEditingOwnerSheetId() {
+          return this.activeSheetId;
+        },
+        getVisibleSheetId() {
+          return this.activeSheetId;
+        },
+        ensureEditableSourceCells() {
+          return true;
+        },
+        isCellLocked() {
+          return false;
+        },
+        showLockedCellsNotice() {},
+        getRawCellValue(cellId) {
+          return rawByCell[String(cellId || '').toUpperCase()] || '';
+        },
+        parseAttachmentSource() {
+          return null;
+        },
+        beginCellUpdateTrace() {
+          return null;
+        },
+        runTablePromptForCell() {
+          return false;
+        },
+        commitRawCellEdit(cellId, raw) {
+          const normalizedCellId = String(cellId || '').toUpperCase();
+          rawByCell[normalizedCellId] = String(raw || '');
+          commits.push({ cellId: normalizedCellId, raw: String(raw || '') });
+        },
+        isEditingCell(input) {
+          return isEditingCell(this, input);
+        },
+        beginEditingSession(input, options) {
+          beginEditingSession(this, input, options);
+        },
+        updateEditingSessionDraft(value, options) {
+          updateEditingSessionDraft(this, value, options);
+        },
+        getEditingSessionDraft(cellId) {
+          return getEditingSessionDraft(this, cellId);
+        },
+        clearEditingSession(options) {
+          clearEditingSession(this, options);
+        },
+        cancelCellEditing(input, options) {
+          return cancelCellEditing(this, input, options);
+        },
+        commitFormulaBarEditing(input, options) {
+          return commitFormulaBarEditing(this, input, options);
+        },
+        commitFormulaBarValue(options) {
+          return commitFormulaBarValue(this, options);
+        },
+        syncFormulaBarDraft(input, raw, options) {
+          return syncFormulaBarDraft(this, input, raw, options);
+        },
+        handleMentionAutocompleteKeydown() {
+          return false;
+        },
+        handleFormulaAutocompleteKeydown() {
+          return false;
+        },
+        finishCrossTabMentionAndReturnToSource() {
+          return false;
+        },
+        syncCrossTabMentionSourceValue() {
+          return false;
+        },
+        syncAIDraftLock() {},
+        syncServerEditLock() {},
+        syncAIModeUI() {},
+        updateMentionAutocomplete() {},
+        updateFormulaAutocomplete() {},
+        syncEditorOverlay() {},
+        hideMentionAutocompleteSoon() {},
+        hideFormulaAutocompleteSoon() {},
+        restoreFocusAfterEditingExit() {},
+        publishUiState() {},
+      };
+
+      bindFormulaBarEvents(app);
+
+      formulaInput.focus();
+      formulaInput.value = 'draft';
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+      assert.strictEqual(rawByCell.A1, 'old');
+      assert.strictEqual(activeInput.value, 'old');
+      assert.strictEqual(commits.length, 0);
+      assert.strictEqual(app.getEditingSessionDraft('A1'), 'draft');
+
+      formulaInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+
+      assert.strictEqual(rawByCell.A1, 'draft');
+      assert.strictEqual(activeInput.value, 'draft');
+      assert.deepStrictEqual(commits, [{ cellId: 'A1', raw: 'draft' }]);
+
+      rawByCell.A1 = 'old';
+      activeInput.value = 'old';
+      formulaInput.focus();
+      formulaInput.value = 'discard me';
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }));
+      formulaInput.blur();
+
+      assert.strictEqual(rawByCell.A1, 'old');
+      assert.strictEqual(activeInput.value, 'old');
+      assert.strictEqual(app.getEditingSessionDraft('A1'), null);
     });
 
     it('routes cmd+7 debug copy through the selected cell', async function () {
@@ -6369,9 +6702,11 @@ describe('metacells', function () {
       assert.ok(providers.some((item) => item.id === 'openai'));
       assert.ok(providers.some((item) => item.id === 'aws-bedrock'));
       assert.ok(providers.some((item) => item.id === 'corporate-ai-model'));
+      assert.ok(providers.some((item) => item.id === 'ltx-video-generator'));
       assert.ok(providers.some((item) => item.id === 'lm-studio'));
       assert.ok(manifest.some((item) => item.file === 'AWS_BEDROCK.js'));
       assert.ok(manifest.some((item) => item.file === 'CORPORATE_AI_MODEL.js'));
+      assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO_GENERATOR.js'));
       assert.ok(manifest.some((item) => item.file === 'LM_STUDIO.js'));
       assert.ok(
         manifest.every((item) =>
@@ -6399,6 +6734,48 @@ describe('metacells', function () {
         }),
         true,
       );
+    });
+
+    it('tests local video generator providers via GET /status with bearer auth when configured', async function () {
+      const originalFetch = global.fetch;
+      const calls = [];
+
+      global.fetch = async (url, options = {}) => {
+        calls.push({
+          url: String(url || ''),
+          method: String(options.method || 'GET').toUpperCase(),
+          headers: options.headers && typeof options.headers === 'object'
+            ? { ...options.headers }
+            : {},
+        });
+        return {
+          ok: true,
+          async text() {
+            return '';
+          },
+        };
+      };
+
+      try {
+        const result = await invokeRpc(
+          'ai.testProviderConnection',
+          'ltx_video_generator',
+          'http://127.0.0.1:8420',
+          'ltx_test_token',
+          null,
+        );
+
+        assert.deepStrictEqual(result, { ok: true });
+        assert.strictEqual(calls.length, 1);
+        assert.strictEqual(calls[0].url, 'http://127.0.0.1:8420/status');
+        assert.strictEqual(calls[0].method, 'GET');
+        assert.strictEqual(
+          calls[0].headers.Authorization,
+          'Bearer ltx_test_token',
+        );
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
 
     it('queues local image generator jobs through create, job, and file endpoints', async function () {
@@ -6534,6 +6911,415 @@ describe('metacells', function () {
           model: imageProviderBefore?.model || 'comfyui-local',
           apiKey: imageProviderBefore?.apiKey || '',
           enabled: imageProviderBefore?.enabled !== false,
+        });
+      }
+    });
+
+    it('queues local video generator jobs through generate, webhook, and download endpoints', async function () {
+      const originalFetch = global.fetch;
+      const settingsBefore = await invokeRpc('settings.get');
+      const videoProviderBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'ltx-video-generator',
+      );
+      const calls = [];
+      let downloadAttempts = 0;
+      const firstFrameBytes = Buffer.from([137, 80, 78, 71, 10, 20, 30, 40]);
+      const { createBinaryArtifact } = await import('../imports/api/artifacts/index.js');
+      const frameArtifact = await createBinaryArtifact({
+        base64Data: firstFrameBytes.toString('base64'),
+        mimeType: 'image/png',
+        fileName: 'frame.png',
+      });
+
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        const method = String(options.method || 'GET').toUpperCase();
+        const headers = options.headers && typeof options.headers === 'object'
+          ? { ...options.headers }
+          : {};
+        const call = {
+          url: target,
+          method,
+          headers,
+          body: typeof options.body === 'string' ? JSON.parse(options.body) : null,
+        };
+        calls.push(call);
+
+        if (target === 'http://127.0.0.1:8420/generate' && method === 'POST') {
+          const webhookUrl = String(call.body?.webhook_url || '').trim();
+          const webhookMatch = webhookUrl.match(/\/api\/providers\/ltx-video-generator\/webhook\/([^/?#]+)/i);
+          const webhookToken = webhookMatch ? decodeURIComponent(webhookMatch[1]) : '';
+          if (webhookToken) {
+            const { acceptLocalLtxVideoGeneratorWebhook } = await import('../imports/api/ai/index.js');
+            setTimeout(() => {
+              acceptLocalLtxVideoGeneratorWebhook(webhookToken, {
+                body: {
+                  job_id: 'job-video-123',
+                  status: 'completed',
+                  download_url: 'http://127.0.0.1:8420/jobs/job-video-123/download',
+                },
+              }).catch(() => {});
+            }, 0);
+          }
+          return {
+            ok: true,
+            async json() {
+              return {
+                id: 'job-video-123',
+                status: 'queued',
+                model_id: 'ltx2_unified',
+              };
+            },
+          };
+        }
+
+        if (target === 'http://127.0.0.1:8420/jobs/job-video-123/download' && method === 'GET') {
+          downloadAttempts += 1;
+          if (downloadAttempts === 1) {
+            return {
+              ok: true,
+              status: 202,
+              headers: {
+                get(name) {
+                  return String(name || '').toLowerCase() === 'content-type'
+                    ? 'application/json'
+                    : '';
+                },
+              },
+              async text() {
+                return JSON.stringify({
+                  id: 'job-video-123',
+                  status: 'processing',
+                  message: 'Generation is not complete yet',
+                });
+              },
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get(name) {
+                return String(name || '').toLowerCase() === 'content-type'
+                  ? 'video/mp4'
+                  : '';
+              },
+            },
+            async arrayBuffer() {
+              return Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112]).buffer;
+            },
+          };
+        }
+
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'ltx-video-generator',
+          name: 'Local Video Generator',
+          type: 'ltx_video_generator',
+          baseUrl: 'http://127.0.0.1:8420',
+          model: 'ltx2_unified',
+          apiKey: 'ltx_test_token',
+          enabled: true,
+        });
+        await invokeRpc('settings.updateDefaultAIProviders', {
+          text2text: settingsBefore.defaultAIProviders.text2text,
+          image2text: settingsBefore.defaultAIProviders.image2text,
+          imageGeneration: settingsBefore.defaultAIProviders.imageGeneration,
+          videoGeneration: {
+            providerId: 'ltx-video-generator',
+            modelId: 'ltx2_unified',
+          },
+          audioGeneration: settingsBefore.defaultAIProviders.audioGeneration,
+        });
+
+        const result = await invokeRpc('ai.generateVideoAttachment', 'animate this frame into a slow cinematic push-in', {
+          cacheKey: '',
+          fileName: 'shot.mp4',
+          queueMeta: null,
+          referenceImage: {
+            binaryArtifactId: String(frameArtifact?._id || ''),
+            name: 'frame.png',
+            type: 'image/png',
+          },
+          durationSeconds: 2,
+        });
+
+        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        const createCall = calls.find((entry) => entry.url === 'http://127.0.0.1:8420/generate');
+        assert.ok(createCall);
+        assert.strictEqual(
+          createCall.headers.Authorization,
+          'Bearer ltx_test_token',
+        );
+        assert.strictEqual(
+          createCall.body.prompt,
+          'animate this frame into a slow cinematic push-in',
+        );
+        assert.strictEqual(createCall.body.model_id, 'ltx2_unified');
+        assert.strictEqual(createCall.body.parameters.width, 768);
+        assert.strictEqual(createCall.body.parameters.height, 512);
+        assert.strictEqual(createCall.body.parameters.fps, 24);
+        assert.strictEqual(createCall.body.parameters.num_frames, 49);
+        assert.strictEqual(createCall.body.parameters.image_strength, 1);
+        assert.ok(
+          String(createCall.body.webhook_url || '').includes('/api/providers/ltx-video-generator/webhook/'),
+        );
+        assert.strictEqual(
+          createCall.body.first_frame_image.mime_type,
+          'image/png',
+        );
+        assert.strictEqual(
+          createCall.body.first_frame_image.filename,
+          'frame.png',
+        );
+        assert.strictEqual(
+          createCall.body.first_frame_image.data,
+          firstFrameBytes.toString('base64'),
+        );
+        assert.ok(
+          calls.some((entry) => entry.url === 'http://127.0.0.1:8420/jobs/job-video-123/download'),
+        );
+        assert.strictEqual(downloadAttempts, 2);
+      } finally {
+        global.fetch = originalFetch;
+        await invokeRpc('settings.updateDefaultAIProviders', settingsBefore.defaultAIProviders);
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'ltx-video-generator',
+          name: videoProviderBefore?.name || 'Local Video Generator',
+          type: videoProviderBefore?.type || 'ltx_video_generator',
+          baseUrl: videoProviderBefore?.baseUrl || 'http://127.0.0.1:8420',
+          model: videoProviderBefore?.model || 'ltx2_unified',
+          apiKey: videoProviderBefore?.apiKey || '',
+          enabled: videoProviderBefore?.enabled !== false,
+        });
+      }
+    });
+
+    it('infers local video generator parameters from the prompt with the text provider when enabled', async function () {
+      const originalFetch = global.fetch;
+      const settingsBefore = await invokeRpc('settings.get');
+      const videoProviderBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'ltx-video-generator',
+      );
+      const openaiProviderBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'openai',
+      );
+      const calls = [];
+
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        const method = String(options.method || 'GET').toUpperCase();
+        const headers = options.headers && typeof options.headers === 'object'
+          ? { ...options.headers }
+          : {};
+        const call = {
+          url: target,
+          method,
+          headers,
+          body: typeof options.body === 'string' ? JSON.parse(options.body) : null,
+        };
+        calls.push(call);
+
+        if (target === 'http://127.0.0.1:8420/templates' && method === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get(name) {
+                return String(name || '').toLowerCase() === 'content-type'
+                  ? 'application/json'
+                  : '';
+              },
+            },
+            async json() {
+              return {
+                templates: [
+                  {
+                    id: 'cinematic_push_in',
+                    name: 'Cinematic push-in',
+                    parameters: {
+                      fps: 30,
+                      guidance_scale: 4.5,
+                    },
+                  },
+                ],
+              };
+            },
+          };
+        }
+
+        if (target === 'http://127.0.0.1:9100/chat/completions' && method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        parameters: {
+                          width: 960,
+                          height: 576,
+                          duration_seconds: 4,
+                          fps: 30,
+                          audio_required: true,
+                          num_inference_steps: 15,
+                          guidance_scale: 4.5,
+                          seed: 123,
+                        },
+                      }),
+                    },
+                  },
+                ],
+              };
+            },
+          };
+        }
+
+        if (target === 'http://127.0.0.1:8420/generate' && method === 'POST') {
+          const webhookUrl = String(call.body?.webhook_url || '').trim();
+          const webhookMatch = webhookUrl.match(/\/api\/providers\/ltx-video-generator\/webhook\/([^/?#]+)/i);
+          const webhookToken = webhookMatch ? decodeURIComponent(webhookMatch[1]) : '';
+          if (webhookToken) {
+            const { acceptLocalLtxVideoGeneratorWebhook } = await import('../imports/api/ai/index.js');
+            setTimeout(() => {
+              acceptLocalLtxVideoGeneratorWebhook(webhookToken, {
+                body: {
+                  job_id: 'job-video-inferred',
+                  status: 'completed',
+                  download_url: 'http://127.0.0.1:8420/jobs/job-video-inferred/download',
+                },
+              }).catch(() => {});
+            }, 0);
+          }
+          return {
+            ok: true,
+            status: 201,
+            async json() {
+              return {
+                id: 'job-video-inferred',
+                status: 'queued',
+                model_id: 'ltx2_unified',
+              };
+            },
+          };
+        }
+
+        if (target === 'http://127.0.0.1:8420/jobs/job-video-inferred/download' && method === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get(name) {
+                return String(name || '').toLowerCase() === 'content-type'
+                  ? 'video/mp4'
+                  : '';
+              },
+            },
+            async arrayBuffer() {
+              return Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112]).buffer;
+            },
+          };
+        }
+
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'openai',
+          name: 'OpenAI',
+          type: 'openai',
+          baseUrl: 'http://127.0.0.1:9100',
+          model: 'gpt-4.1-mini',
+          apiKey: 'test_openai_key',
+          enabled: true,
+        });
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'ltx-video-generator',
+          name: 'Local Video Generator',
+          type: 'ltx_video_generator',
+          baseUrl: 'http://127.0.0.1:8420',
+          model: 'ltx2_unified',
+          apiKey: 'ltx_test_token',
+          inferVideoParamsFromPrompt: true,
+          enabled: true,
+        });
+        await invokeRpc('settings.updateDefaultAIProviders', {
+          text2text: {
+            providerId: 'openai',
+            modelId: 'gpt-4.1-mini',
+          },
+          image2text: settingsBefore.defaultAIProviders.image2text,
+          imageGeneration: settingsBefore.defaultAIProviders.imageGeneration,
+          videoGeneration: {
+            providerId: 'ltx-video-generator',
+            modelId: 'ltx2_unified',
+          },
+          audioGeneration: settingsBefore.defaultAIProviders.audioGeneration,
+        });
+
+        const result = await invokeRpc(
+          'ai.generateVideoAttachment',
+          'A cinematic fox turning toward camera in soft morning light',
+          {
+            cacheKey: '',
+            fileName: 'fox.mp4',
+            queueMeta: null,
+          },
+        );
+
+        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        const templateCall = calls.find((entry) => entry.url === 'http://127.0.0.1:8420/templates');
+        const chatCall = calls.find((entry) => entry.url === 'http://127.0.0.1:9100/chat/completions');
+        const createCall = calls.find((entry) => entry.url === 'http://127.0.0.1:8420/generate');
+        assert.ok(templateCall);
+        assert.ok(chatCall);
+        assert.ok(createCall);
+        assert.strictEqual(chatCall.headers.Authorization, 'Bearer test_openai_key');
+        assert.strictEqual(createCall.headers.Authorization, 'Bearer ltx_test_token');
+        assert.ok(
+          String(chatCall.body?.messages?.[1]?.content || '').includes('/templates list'),
+        );
+        assert.ok(
+          String(chatCall.body?.messages?.[1]?.content || '').includes('/generate parameters format'),
+        );
+        assert.ok(
+          String(chatCall.body?.messages?.[1]?.content || '').includes('Prefer returning duration_seconds'),
+        );
+        assert.strictEqual(createCall.body.parameters.width, 960);
+        assert.strictEqual(createCall.body.parameters.height, 576);
+        assert.strictEqual(createCall.body.parameters.fps, 24);
+        assert.strictEqual(createCall.body.parameters.num_frames, 97);
+        assert.strictEqual(createCall.body.parameters.num_inference_steps, 15);
+        assert.strictEqual(createCall.body.parameters.guidance_scale, 4.5);
+        assert.strictEqual(createCall.body.parameters.seed, 123);
+      } finally {
+        global.fetch = originalFetch;
+        await invokeRpc('settings.updateDefaultAIProviders', settingsBefore.defaultAIProviders);
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'openai',
+          name: openaiProviderBefore?.name || 'OpenAI',
+          type: openaiProviderBefore?.type || 'openai',
+          baseUrl: openaiProviderBefore?.baseUrl || 'https://api.openai.com/v1',
+          model: openaiProviderBefore?.model || 'gpt-4.1-mini',
+          apiKey: openaiProviderBefore?.apiKey || '',
+          enabled: openaiProviderBefore?.enabled !== false,
+        });
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'ltx-video-generator',
+          name: videoProviderBefore?.name || 'Local Video Generator',
+          type: videoProviderBefore?.type || 'ltx_video_generator',
+          baseUrl: videoProviderBefore?.baseUrl || 'http://127.0.0.1:8420',
+          model: videoProviderBefore?.model || 'ltx2_unified',
+          apiKey: videoProviderBefore?.apiKey || '',
+          inferVideoParamsFromPrompt:
+            videoProviderBefore?.inferVideoParamsFromPrompt === true,
+          enabled: videoProviderBefore?.enabled !== false,
         });
       }
     });
