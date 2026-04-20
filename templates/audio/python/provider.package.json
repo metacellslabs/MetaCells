@@ -1,0 +1,45 @@
+{
+  "provider": {
+    "id": "template-audio-python",
+    "name": "Template Audio Provider (Python)",
+    "type": "local_tts",
+    "baseUrlTemplate": "http://127.0.0.1:{port}",
+    "enabled": true,
+    "capabilities": {
+      "text2audio": {
+        "enabled": true,
+        "apiStyle": "local-tts",
+        "defaultModelId": "demo-wav",
+        "models": [
+          {
+            "id": "demo-wav",
+            "label": "Demo WAV"
+          }
+        ],
+        "mimeType": "audio/wav",
+        "fileExtension": "wav"
+      }
+    }
+  },
+  "runtime": {
+    "kind": "local-service",
+    "network": {
+      "bind": "127.0.0.1",
+      "preferredPort": 5612,
+      "portRange": [5612, 5699]
+    },
+    "start": {
+      "type": "command",
+      "cwd": ".",
+      "cmd": "python3 server.py",
+      "env": {
+        "HOST": "{host}",
+        "PORT": "{port}"
+      }
+    },
+    "health": {
+      "path": "/health"
+    }
+  }
+}
+

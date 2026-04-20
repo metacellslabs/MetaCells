@@ -4,6 +4,8 @@ MetaCells organizes automation using a spreadsheet-inspired computational model.
 
 Implementation note: the current `app/` runtime uses an Express server with SQLite-backed persistence. Operational debugging should follow the SQLite/RPC code paths, not legacy MongoDB or Meteor assumptions.
 
+For the current automation-runtime direction around virtual formulas, mobile runs, schedules, and durable execution ownership, see [automation-runtime-architecture-direction.md](/Users/zentelechia/projects/MetaCells/app/docs/automation-runtime-architecture-direction.md).
+
 Instead of writing traditional programs, users build workflows using **cells**, **worksheets**, and **workbooks**.
 
 Each layer builds on the previous one and allows complex systems to emerge from many small components.
@@ -228,6 +230,40 @@ Connectors may provide:
 - workflow triggers
 
 This allows MetaCells workflows to integrate with real-world systems.
+
+---
+
+# Settings ownership and connector isolation
+
+The current `app/` runtime supports both a legacy global settings document and user-scoped settings documents.
+
+- global compatibility document: `app_settings/default`
+- user-scoped settings document: `app_settings/user:{userId}`
+
+Workbook execution must not assume that channel configuration is global.
+
+The runtime now resolves workbook AI providers and configured channels from workbook ownership:
+
+workbook
+↓
+`ownerUserId`
+↓
+user-scoped settings document
+↓
+AI provider defaults
+configured channels
+OAuth/runtime state
+
+This matters for:
+
+- AI formulas
+- assistant provider resolution
+- channel-backed formulas
+- outbound channel actions
+- OAuth reconnect flows
+- polling and subscription runtime state
+
+Operational rule: if a code path starts from a workbook or a cell, settings must be derived from workbook ownership. If a code path starts from a webhook or callback for an existing channel, settings must be derived from the concrete `channel.id`.
 
 ---
 

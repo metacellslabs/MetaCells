@@ -25,6 +25,12 @@ export default defineFormula({
       helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
     ).trim();
     if (!prompt) return '';
+    if (options && options.collectDependenciesOnly) {
+      return buildPendingAttachment(
+        `${String(cellId || 'image').toLowerCase()}.png`,
+        'Generating image...',
+      );
+    }
     if (!engine || !engine.aiService || typeof engine.aiService.generateImageAttachment !== 'function') {
       throw new Error('IMAGE: AI image generation is unavailable');
     }

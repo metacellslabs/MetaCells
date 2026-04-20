@@ -13,6 +13,23 @@ import {
   getFormulaBarDisplayValue,
 } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 
+function createOverlayActionHandlers(action) {
+  return {
+    onPointerDown: (event) => {
+      event.preventDefault();
+      if (typeof action === 'function') {
+        action();
+      }
+    },
+    onClick: (event) => {
+      if (event.detail !== 0) return;
+      if (typeof action === 'function') {
+        action();
+      }
+    },
+  };
+}
+
 function OverlayDropdown({
   className = '',
   value,
@@ -135,11 +152,37 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
         }
       : undefined;
   const overlayCellId = overlayUi ? String(overlayUi.cellId || '') : '';
+  const overlaySaving = !!(overlayUi && overlayUi.saving);
   const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
   const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
   const saveReady =
     !!(overlayUi && overlayUi.visible) &&
+    !overlaySaving &&
     String(draftValue || '') !== String(baselineValue || '');
+  const openFullscreenHandlers = createOverlayActionHandlers(() => {
+    const app = appRef?.current;
+    if (!app || !overlayCellId || typeof app.openFullscreenCell !== 'function') {
+      return;
+    }
+    const input =
+      typeof app.getCellInput === 'function'
+        ? app.getCellInput(overlayCellId)
+        : app.inputById && overlayCellId
+          ? app.inputById[overlayCellId]
+          : null;
+    if (!input) return;
+    app.openFullscreenCell(input);
+  });
+  const commitOverlayHandlers = createOverlayActionHandlers(() => {
+    if (appRef?.current?.commitEditorOverlay) {
+      appRef.current.commitEditorOverlay();
+    }
+  });
+  const dismissOverlayHandlers = createOverlayActionHandlers(() => {
+    if (appRef?.current?.dismissEditorOverlay) {
+      appRef.current.dismissEditorOverlay();
+    }
+  });
 
   useEffect(() => {
     const input = inputRef.current;
@@ -165,18 +208,30 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     const input = inputRef.current;
     if (!input || !(overlayUi && overlayUi.visible)) return;
     const rafId = window.requestAnimationFrame(() => {
-      if (document.activeElement !== input) {
+      if (!overlaySaving && document.activeElement !== input) {
         input.focus();
       }
-      const end = String(input.value || '').length;
-      if (typeof input.setSelectionRange === 'function') {
-        input.setSelectionRange(end, end);
+      const valueLength = String(input.value || '').length;
+      const start = Number.isFinite(overlayUi.selectionStart)
+        ? Math.max(0, Math.min(Number(overlayUi.selectionStart), valueLength))
+        : valueLength;
+      const end = Number.isFinite(overlayUi.selectionEnd)
+        ? Math.max(0, Math.min(Number(overlayUi.selectionEnd), valueLength))
+        : start;
+      if (!overlaySaving && typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(start, end);
       }
     });
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [overlayUi && overlayUi.visible, overlayUi && overlayUi.cellId]);
+  }, [
+    overlaySaving,
+    overlayUi && overlayUi.visible,
+    overlayUi && overlayUi.cellId,
+    overlayUi && overlayUi.selectionStart,
+    overlayUi && overlayUi.selectionEnd,
+  ]);
 
   useEffect(() => {
     const isVisible = !!(overlayUi && overlayUi.visible);
@@ -268,23 +323,8 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               className="cell-editor-overlay-fullscreen"
               title="Open fullscreen editor"
               aria-label="Open fullscreen editor"
-              onMouseDown={(event) => {
-                event.preventDefault();
-              }}
-              onClick={() => {
-                const app = appRef?.current;
-                if (!app || !overlayCellId || typeof app.openFullscreenCell !== 'function') {
-                  return;
-                }
-                const input =
-                  typeof app.getCellInput === 'function'
-                    ? app.getCellInput(overlayCellId)
-                    : app.inputById && overlayCellId
-                      ? app.inputById[overlayCellId]
-                      : null;
-                if (!input) return;
-                app.openFullscreenCell(input);
-              }}
+              disabled={overlaySaving}
+              {...openFullscreenHandlers}
             >
               <svg
                 viewBox="0 0 24 24"
@@ -305,30 +345,17 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               type="button"
               className="app-dialog-button app-dialog-button-primary cell-editor-overlay-save"
               disabled={!saveReady}
-              onMouseDown={(event) => {
-                event.preventDefault();
-              }}
-              onClick={() => {
-                if (appRef?.current?.commitEditorOverlay) {
-                  appRef.current.commitEditorOverlay();
-                }
-              }}
+              {...commitOverlayHandlers}
             >
-              Save and close
+              {overlaySaving ? 'Saving...' : 'Save and close'}
             </button>
             <button
               type="button"
               className="cell-editor-overlay-close"
               title="Discard and close"
               aria-label="Discard and close"
-              onMouseDown={(event) => {
-                event.preventDefault();
-              }}
-              onClick={() => {
-                if (appRef?.current?.dismissEditorOverlay) {
-                  appRef.current.dismissEditorOverlay();
-                }
-              }}
+              disabled={overlaySaving}
+              {...dismissOverlayHandlers}
             >
               Discard and close
             </button>
@@ -337,13 +364,13 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
         <div className="cell-editor-overlay-body">
           <div className="cell-editor-overlay-controls">
             <label className="cell-editor-overlay-field">
-              <span className="cell-editor-overlay-field-label">Prompt type</span>
-              <OverlayDropdown
-                className="cell-editor-overlay-dropdown"
-                value={aiResultMode}
-                disabled={aiResultModeDisabled}
-                onChange={handleAIResultModeSelect}
-                options={[
+                <span className="cell-editor-overlay-field-label">Prompt type</span>
+                <OverlayDropdown
+                  className="cell-editor-overlay-dropdown"
+                  value={aiResultMode}
+                  disabled={aiResultModeDisabled || overlaySaving}
+                  onChange={handleAIResultModeSelect}
+                  options={[
                   { value: 'none', label: 'Plain' },
                   { value: 'value', label: 'Value' },
                   { value: 'list', label: 'List' },
@@ -362,6 +389,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
             className="cell-editor-overlay-input app-dialog-input"
             spellCheck={false}
             rows={4}
+            readOnly={overlaySaving}
             onKeyDownCapture={(event) => {
               const app = appRef?.current;
               if (!app) return;
@@ -376,14 +404,24 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               }
             }}
             onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!overlaySaving && appRef?.current?.commitEditorOverlay) {
+                  appRef.current.commitEditorOverlay();
+                }
+                return;
+              }
               if (event.key !== 'Escape') return;
               event.preventDefault();
               event.stopPropagation();
+              if (overlaySaving) return;
               if (appRef?.current?.dismissEditorOverlay) {
                 appRef.current.dismissEditorOverlay();
               }
             }}
             onInput={(event) => {
+              if (overlaySaving) return;
               const nextDisplayValue = String(event.currentTarget.value || '');
               setDraftValue(nextDisplayValue);
               const app = appRef?.current;
@@ -444,6 +482,21 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               </div>
             </div>
           ) : null}
+          <div className="cell-editor-overlay-foot">
+            <span className="cell-editor-overlay-hint">
+              Cmd/Ctrl+Enter to save and close
+            </span>
+            {overlaySaving ? (
+              <div
+                className="cell-editor-overlay-progress"
+                role="progressbar"
+                aria-label="Saving changes"
+                aria-valuetext="Saving changes"
+              >
+                <span className="cell-editor-overlay-progress-bar" />
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>
@@ -1588,6 +1641,8 @@ export function WorkbookMentionAutocomplete({ workbookUiState, appRef }) {
     <div
       className={`mention-autocomplete${
         ui && ui.sourceKind === 'overlay' ? ' is-overlay-editor' : ''
+      }${
+        ui && ui.sourceKind === 'fullscreen' ? ' is-fullscreen-editor' : ''
       }`}
       style={style}
     >
@@ -1639,6 +1694,10 @@ export function WorkbookFormulaAutocomplete({ workbookUiState, appRef }) {
     <div
       className={`formula-autocomplete${
         ui && ui.sourceKind === 'formula-bar' ? ' is-formula-bar' : ''
+      }${
+        ui && ui.sourceKind === 'overlay' ? ' is-overlay-editor' : ''
+      }${
+        ui && ui.sourceKind === 'fullscreen' ? ' is-fullscreen-editor' : ''
       }`}
       style={style}
     >

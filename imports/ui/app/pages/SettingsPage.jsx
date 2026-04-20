@@ -56,6 +56,14 @@ const DEFAULT_CAPABILITY_DEFAULTS = {
   videoGeneration: { providerId: '', modelId: '' },
   audioGeneration: { providerId: '', modelId: '' },
 };
+const CHANNEL_OAUTH_PROVIDERS = [
+  { id: 'instagram', label: 'Instagram' },
+  { id: 'googledrive', label: 'Google Drive' },
+  { id: 'facebook', label: 'Facebook' },
+  { id: 'linkedin', label: 'LinkedIn' },
+  { id: 'twitter', label: 'X' },
+  { id: 'reddit', label: 'Reddit' },
+];
 
 function normalizeCapabilityDefaults(value) {
   const source = value && typeof value === 'object' ? value : {};
@@ -113,7 +121,7 @@ function upsertSavedProvider(providers, nextProvider) {
   return nextList;
 }
 
-function buildInstagramOauthClientContext() {
+function buildChannelOauthClientContext() {
   if (typeof window === 'undefined') {
     return {
       clientType: 'web',
@@ -122,9 +130,14 @@ function buildInstagramOauthClientContext() {
   }
   const returnUrl = new URL(window.location.href);
   returnUrl.searchParams.set('tab', 'channels');
-  returnUrl.searchParams.delete('instagram_oauth');
-  returnUrl.searchParams.delete('instagram_channel_id');
-  returnUrl.searchParams.delete('instagram_oauth_message');
+  CHANNEL_OAUTH_PROVIDERS.forEach((provider) => {
+    returnUrl.searchParams.delete(`${provider.id}_oauth`);
+    returnUrl.searchParams.delete(`${provider.id}_channel_id`);
+    returnUrl.searchParams.delete(`${provider.id}_oauth_message`);
+  });
+  returnUrl.searchParams.delete('oauth');
+  returnUrl.searchParams.delete('channel_id');
+  returnUrl.searchParams.delete('oauth_message');
   return {
     clientType: 'web',
     returnTo: returnUrl.toString(),
@@ -134,11 +147,8 @@ function buildInstagramOauthClientContext() {
 export function SettingsPage() {
   const auth = useAuth();
   const navigate = useNavigate();
-  const handledInstagramOauthResultRef = useRef('');
+  const handledChannelOauthResultRef = useRef('');
   const [tabParam, setTabParam] = useSearchParam('tab');
-  const [instagramOauthParam, setInstagramOauthParam] = useSearchParam('instagram_oauth');
-  const [, setInstagramChannelIdParam] = useSearchParam('instagram_channel_id');
-  const [, setInstagramOauthMessageParam] = useSearchParam('instagram_oauth_message');
   const [registeredProviders, setRegisteredProviders] = useState(DEFAULT_AI_PROVIDERS);
   const registeredChannelConnectors = DEFAULT_CHANNEL_CONNECTORS;
   const defaultProviderId = String(
@@ -160,6 +170,7 @@ export function SettingsPage() {
   const [channelDrafts, setChannelDrafts] = useState({});
   const [savingChannelId, setSavingChannelId] = useState('');
   const [testingChannelId, setTestingChannelId] = useState('');
+  const [removingChannelId, setRemovingChannelId] = useState('');
   const [connectingOauthChannelId, setConnectingOauthChannelId] = useState('');
   const [pollingNow, setPollingNow] = useState(false);
   const [jobSettingsDraft, setJobSettingsDraft] = useState(() =>
@@ -200,6 +211,7 @@ export function SettingsPage() {
   const [installedChannelPackages, setInstalledChannelPackages] = useState([]);
   const [availableChannelBlueprints, setAvailableChannelBlueprints] = useState([]);
   const [removingInstallationId, setRemovingInstallationId] = useState('');
+  const [formulaUninstallDialog, setFormulaUninstallDialog] = useState(null);
   const [removingChannelPackageId, setRemovingChannelPackageId] = useState('');
   const [installingBlueprintId, setInstallingBlueprintId] = useState('');
   const [publishingBlueprintId, setPublishingBlueprintId] = useState('');
@@ -257,6 +269,17 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
+    if (!formulaUninstallDialog) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !removingInstallationId) {
+        setFormulaUninstallDialog(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [formulaUninstallDialog, removingInstallationId]);
+
+  useEffect(() => {
     const nextTab = String(tabParam || '').trim();
     setActiveSettingsTab(
       SETTINGS_TAB_IDS.includes(nextTab) ? nextTab : SETTINGS_TAB_IDS[0],
@@ -272,42 +295,65 @@ export function SettingsPage() {
   }, [activeSettingsTab, setTabParam, tabParam]);
 
   useEffect(() => {
-    const status = String(instagramOauthParam || '').trim();
-    if (!status) return;
+    if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search || '');
-    const message = String(params.get('instagram_oauth_message') || '').trim();
-    const channelId = String(params.get('instagram_channel_id') || '').trim();
-    const handledKey = `${status}:${channelId}:${message}`;
-    if (handledInstagramOauthResultRef.current === handledKey) return;
-    handledInstagramOauthResultRef.current = handledKey;
+    const providerResult = CHANNEL_OAUTH_PROVIDERS.map((provider) => ({
+      ...provider,
+      status: String(params.get(`${provider.id}_oauth`) || '').trim(),
+      channelId: String(params.get(`${provider.id}_channel_id`) || '').trim(),
+      message: String(params.get(`${provider.id}_oauth_message`) || '').trim(),
+    })).find((provider) => provider.status) || {
+      id: 'generic',
+      label: 'Channel',
+      status: String(params.get('oauth') || '').trim(),
+      channelId: String(params.get('channel_id') || '').trim(),
+      message: String(params.get('oauth_message') || '').trim(),
+    };
+    if (!providerResult) return;
+    if (!providerResult.status) return;
+    const handledKey = [
+      providerResult.id,
+      providerResult.status,
+      providerResult.channelId,
+      providerResult.message,
+    ].join(':');
+    if (handledChannelOauthResultRef.current === handledKey) return;
+    handledChannelOauthResultRef.current = handledKey;
     invalidateSettingsCache();
     reloadSettings().catch((error) => {
-      console.error('Failed to reload settings after Instagram OAuth', error);
+      console.error('Failed to reload settings after channel OAuth', error);
     });
     window.setTimeout(() => {
       window.alert(
-        message ||
-          (status === 'success'
-            ? 'Instagram account connected.'
-            : 'Instagram connection failed.'),
+        providerResult.message ||
+          (providerResult.status === 'success'
+            ? `${providerResult.label} account connected.`
+            : `${providerResult.label} connection failed.`),
       );
     }, 0);
     setConnectingOauthChannelId('');
-    setInstagramOauthParam('', { replace: true });
-    setInstagramChannelIdParam('', { replace: true });
-    setInstagramOauthMessageParam('', { replace: true });
-  }, [
-    instagramOauthParam,
-    reloadSettings,
-    setInstagramChannelIdParam,
-    setInstagramOauthMessageParam,
-    setInstagramOauthParam,
-  ]);
+    const nextUrl = new URL(window.location.href);
+    if (providerResult.id === 'generic') {
+      nextUrl.searchParams.delete('oauth');
+      nextUrl.searchParams.delete('channel_id');
+      nextUrl.searchParams.delete('oauth_message');
+    } else {
+      nextUrl.searchParams.delete(`${providerResult.id}_oauth`);
+      nextUrl.searchParams.delete(`${providerResult.id}_channel_id`);
+      nextUrl.searchParams.delete(`${providerResult.id}_oauth_message`);
+    }
+    window.history.replaceState({}, '', nextUrl.toString());
+  }, [reloadSettings]);
 
   useEffect(() => {
-    if (String(instagramOauthParam || '').trim()) return;
-    handledInstagramOauthResultRef.current = '';
-  }, [instagramOauthParam]);
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search || '');
+    const hasPendingOauthStatus = CHANNEL_OAUTH_PROVIDERS.some((provider) =>
+      String(params.get(`${provider.id}_oauth`) || '').trim(),
+    ) || String(params.get('oauth') || '').trim();
+    if (hasPendingOauthStatus) return;
+    handledChannelOauthResultRef.current = '';
+  });
 
   useEffect(() => {
     fetchSettingsCached()
@@ -894,7 +940,7 @@ export function SettingsPage() {
     if (connectingOauthChannelId) return;
     const draft = channelDrafts[channelId];
     if (!draft) return;
-    const oauthClient = buildInstagramOauthClientContext();
+    const oauthClient = buildChannelOauthClientContext();
     setConnectingOauthChannelId(channelId);
     rpc('channels.oauth.getConnectUrl', {
       channelId: String(draft.id || channelId || ''),
@@ -913,13 +959,33 @@ export function SettingsPage() {
           returnTo: oauthClient.returnTo,
         });
         if (!authUrl) {
-          throw new Error('Instagram OAuth URL was not returned by the server');
+          throw new Error('Channel OAuth URL was not returned by the server');
         }
         window.location.assign(authUrl);
       })
       .catch((error) => {
         setConnectingOauthChannelId('');
         window.alert(error.reason || error.message || 'Failed to start channel connect flow');
+      });
+  };
+
+  const handleRemoveChannel = (channelId, label) => {
+    const normalizedChannelId = String(channelId || '').trim();
+    if (!normalizedChannelId || removingChannelId) return;
+    const displayLabel = String(label || '').trim() || normalizedChannelId;
+    if (!window.confirm(`Disconnect channel "${displayLabel}"?`)) return;
+    setRemovingChannelId(normalizedChannelId);
+    rpc('settings.removeCommunicationChannel', normalizedChannelId)
+      .then(() => {
+        invalidateSettingsCache();
+        return reloadSettings();
+      })
+      .then(() => setRemovingChannelId(''))
+      .catch((error) => {
+        setRemovingChannelId('');
+        window.alert(
+          error.reason || error.message || 'Failed to disconnect communication channel',
+        );
       });
   };
 
@@ -1178,26 +1244,36 @@ export function SettingsPage() {
       });
   };
 
-  const handleRemoveInstallation = (installationId, formulaName) => {
+  const handleUninstallInstallation = (installationId, formulaName) => {
     const normalizedInstallationId = String(installationId || '').trim();
     if (!normalizedInstallationId || removingInstallationId) return;
     const label = String(formulaName || 'this formula').trim() || 'this formula';
-    if (!window.confirm(`Remove ${label} from local installed formulas?`)) {
-      return;
-    }
+    setFormulaUninstallDialog({
+      installationId: normalizedInstallationId,
+      formulaName: label,
+    });
+  };
+
+  const confirmUninstallInstallation = () => {
+    if (!formulaUninstallDialog || removingInstallationId) return;
+    const normalizedInstallationId = String(
+      formulaUninstallDialog.installationId || '',
+    ).trim();
+    if (!normalizedInstallationId) return;
     setRemovingInstallationId(normalizedInstallationId);
-    rpc('virtualFormulas.removeInstallation', normalizedInstallationId)
+    rpc('virtualFormulas.uninstallInstallation', normalizedInstallationId)
       .then(() => {
         invalidateVirtualFormulasCache();
         return reloadInstalledFormulas();
       })
       .then(() => {
         setRemovingInstallationId('');
+        setFormulaUninstallDialog(null);
       })
       .catch((error) => {
         setRemovingInstallationId('');
         window.alert(
-          error.reason || error.message || 'Failed to remove installed formula',
+          error.reason || error.message || 'Failed to uninstall formula',
         );
       });
   };
@@ -1386,6 +1462,8 @@ export function SettingsPage() {
           savingChannelId={savingChannelId}
           handleTestChannel={handleTestChannel}
           testingChannelId={testingChannelId}
+          removingChannelId={removingChannelId}
+          handleRemoveChannel={handleRemoveChannel}
           channelActivity={channelActivity}
           connectingOauthChannelId={connectingOauthChannelId}
           handleConnectChannel={handleConnectChannel}
@@ -1440,7 +1518,7 @@ export function SettingsPage() {
         <SettingsFormulasSection
           installedFormulas={installedFormulas}
           removingInstallationId={removingInstallationId}
-          onRemoveInstallation={handleRemoveInstallation}
+          onUninstallInstallation={handleUninstallInstallation}
           installedChannelPackages={installedChannelPackages}
           removingChannelPackageId={removingChannelPackageId}
           onRemoveChannelPackage={handleRemoveChannelPackage}
@@ -1487,38 +1565,92 @@ export function SettingsPage() {
   };
 
   return (
-    <AppPageTemplate
-      className="home-page settings-page"
-      headerClassName="home-card app-page-shell-header"
-      bodyClassName="home-card app-page-shell-body settings-card settings-layout"
-      sidebarClassName="settings-shell-sidebar"
-      contentClassName="app-page-shell-content settings-shell-content"
-      header={
-        <AppPageHeader
-          title="Settings"
-          subtitle="Manage AI providers and communication channel connections."
-          aside={
-            <Link className="home-secondary-link app-page-back-link" to="/">
-              ← Back
-            </Link>
-          }
-        />
-      }
-      sidebar={
-        <SettingsTabs
-          tabs={SETTINGS_TABS}
-          activeTab={activeSettingsTab}
-          onSelect={setActiveSettingsTab}
-        />
-      }
-      content={
+    <>
+      <AppPageTemplate
+        className="home-page settings-page"
+        headerClassName="home-card app-page-shell-header"
+        bodyClassName="home-card app-page-shell-body settings-card settings-layout"
+        sidebarClassName="settings-shell-sidebar"
+        contentClassName="app-page-shell-content settings-shell-content"
+        header={
+          <AppPageHeader
+            title="Settings"
+            subtitle="Manage AI providers and communication channel connections."
+            aside={
+              <Link className="home-secondary-link app-page-back-link" to="/">
+                ← Back
+              </Link>
+            }
+          />
+        }
+        sidebar={
+          <SettingsTabs
+            tabs={SETTINGS_TABS}
+            activeTab={activeSettingsTab}
+            onSelect={setActiveSettingsTab}
+          />
+        }
+        content={
+          <div
+            className={`settings-panel${activeSettingsTab === 'channels' ? ' settings-panel--channels' : ''}`}
+            role="tabpanel"
+          >
+            {isLoading ? (
+              <p className="home-empty-note">Loading settings...</p>
+            ) : (
+              renderSettingsPanel()
+            )}
+          </div>
+        }
+      />
+      {formulaUninstallDialog ? (
         <div
-          className={`settings-panel${activeSettingsTab === 'channels' ? ' settings-panel--channels' : ''}`}
-          role="tabpanel"
+          className="app-dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !removingInstallationId) {
+              setFormulaUninstallDialog(null);
+            }
+          }}
         >
-          {isLoading ? <p className="home-empty-note">Loading settings...</p> : renderSettingsPanel()}
+          <div
+            className="app-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="uninstall-formula-dialog-title"
+          >
+            <div className="app-dialog-header">
+              <h2 id="uninstall-formula-dialog-title" className="app-dialog-title">
+                Uninstall formula?
+              </h2>
+              <p className="app-dialog-description">
+                This will uninstall "
+                {formulaUninstallDialog.formulaName}
+                " from the local runtime. It will disappear from autocomplete and
+                new invocations will stop resolving.
+              </p>
+            </div>
+            <div className="app-dialog-actions">
+              <button
+                type="button"
+                className="app-dialog-button"
+                onClick={() => setFormulaUninstallDialog(null)}
+                disabled={!!removingInstallationId}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="app-dialog-button app-dialog-button-primary is-danger"
+                onClick={confirmUninstallInstallation}
+                disabled={!!removingInstallationId}
+              >
+                {removingInstallationId ? 'Uninstalling...' : 'Uninstall'}
+              </button>
+            </div>
+          </div>
         </div>
-      }
-    />
+      ) : null}
+    </>
   );
 }

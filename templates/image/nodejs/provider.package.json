@@ -1,0 +1,45 @@
+{
+  "provider": {
+    "id": "template-image-node",
+    "name": "Template Image Provider (Node.js)",
+    "type": "local_image",
+    "baseUrlTemplate": "http://127.0.0.1:{port}",
+    "enabled": true,
+    "capabilities": {
+      "text2image": {
+        "enabled": true,
+        "apiStyle": "local-image-generator",
+        "defaultModelId": "demo-png",
+        "models": [
+          {
+            "id": "demo-png",
+            "label": "Demo PNG"
+          }
+        ],
+        "mimeType": "image/png",
+        "fileExtension": "png"
+      }
+    }
+  },
+  "runtime": {
+    "kind": "local-service",
+    "network": {
+      "bind": "127.0.0.1",
+      "preferredPort": 5511,
+      "portRange": [5511, 5599]
+    },
+    "start": {
+      "type": "command",
+      "cwd": ".",
+      "cmd": "node server.js",
+      "env": {
+        "HOST": "{host}",
+        "PORT": "{port}"
+      }
+    },
+    "health": {
+      "path": "/health"
+    }
+  }
+}
+

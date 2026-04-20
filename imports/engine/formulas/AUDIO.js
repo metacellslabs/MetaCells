@@ -25,6 +25,12 @@ export default defineFormula({
       helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
     ).trim();
     if (!text) return '';
+    if (options && options.collectDependenciesOnly) {
+      return buildPendingAttachment(
+        `${String(cellId || 'audio').toLowerCase()}.mp3`,
+        'Generating audio...',
+      );
+    }
     if (
       !engine ||
       !engine.aiService ||

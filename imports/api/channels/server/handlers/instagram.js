@@ -25,8 +25,17 @@ import {
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
+  findSettingsDocByChannelId,
+  getSettingsDoc,
+  listSettingsDocs,
 } from '../../../settings/index.js';
+import { getAppAuthConfig } from '../../../auth/index.js';
+import {
+  getOauthGrantById,
+  updateOauthGrant,
+  upsertOauthAccount,
+  upsertOauthGrant,
+} from '../../../oauth/index.js';
 import { Sheets } from '../../../sheets/index.js';
 import { decodeWorkbookDocument } from '../../../sheets/workbook-codec.js';
 import {
@@ -149,9 +158,8 @@ function buildOAuthRedirectBaseUrl(req, settings) {
   );
 }
 
-async function resolveInstagramPublicBaseUrl(settings, req = null) {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+async function resolveInstagramPublicBaseUrl(settings, req = null, contextOrOptions = null) {
+  const settingsDoc = await getSettingsDoc(contextOrOptions);
   return normalizeInstagramPublicBaseUrl(
     firstNonEmpty(
       settingsDoc && settingsDoc.general && settingsDoc.general.publicBaseUrl,
@@ -200,8 +208,8 @@ function verifyWebhookSignature(req, secret) {
   }
 }
 
-async function buildInstagramCallbackUrl(req, settings) {
-  const baseUrl = await resolveInstagramPublicBaseUrl(settings, req);
+async function buildInstagramCallbackUrl(req, settings, contextOrOptions = null) {
+  const baseUrl = await resolveInstagramPublicBaseUrl(settings, req, contextOrOptions);
   if (!baseUrl) throw new Error('Public backend base URL is required for Instagram OAuth');
   if (
     new RegExp(`${INSTAGRAM_OAUTH_CALLBACK_PATH.replace(/\//g, '\\/')}(?:\\?.*)?$`).test(
@@ -220,16 +228,21 @@ function normalizeOAuthScopes(value) {
     .join(',');
 }
 
-async function validateInstagramOAuthSettings(settings, req = null) {
+async function validateInstagramOAuthSettings(settings, req = null, contextOrOptions = null) {
   const validated = normalizeInstagramSettings(settings);
-  const instagramAppId = normalizeText(settings && settings.instagramAppId);
-  const instagramAppSecret = normalizeText(settings && settings.instagramAppSecret);
+  const appAuth = getAppAuthConfig();
+  const instagramAppId = normalizeText(
+    (settings && settings.instagramAppId) || appAuth.metaAppId,
+  );
+  const instagramAppSecret = normalizeText(
+    (settings && settings.instagramAppSecret) || appAuth.metaAppSecret,
+  );
   const oauthScopes = normalizeOAuthScopes(
     settings && settings.oauthScopes
       ? settings.oauthScopes
       : 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments,instagram_business_manage_messages',
   );
-  const redirectUri = await buildInstagramCallbackUrl(req, settings);
+  const redirectUri = await buildInstagramCallbackUrl(req, settings, contextOrOptions);
 
   if (!instagramAppId) throw new Error('Instagram app ID is required for OAuth connect');
   if (!instagramAppSecret) throw new Error('Instagram app secret is required for OAuth connect');
@@ -345,12 +358,181 @@ function normalizeInstagramSettings(settings) {
   };
 }
 
+function buildStoredInstagramSettings(settings) {
+  const source = asPlainObject(settings);
+  const normalized = normalizeInstagramSettings(source);
+  return {
+    ...source,
+    accessToken: '',
+    instagramUserId: normalized.instagramUserId,
+    defaultImageUrl: normalized.defaultImageUrl,
+    defaultVideoUrl: normalized.defaultVideoUrl,
+    defaultCaption: normalized.defaultCaption,
+    defaultPublishKind: normalized.defaultPublishKind,
+    connectedUsername: normalized.connectedUsername,
+    accessTokenExpiresAt: '',
+    apiBaseUrl: normalized.apiBaseUrl,
+    pollLookbackDays: normalized.pollLookbackDays,
+    mediaLimit: normalized.mediaLimit,
+    commentsLimit: normalized.commentsLimit,
+    commentTextLimit: normalized.commentTextLimit,
+  };
+}
+
 function validateInstagramSettings(settings) {
   const normalized = normalizeInstagramSettings(settings);
   if (!normalized.accessToken) throw new Error('Instagram access token is required');
   if (!normalized.instagramUserId) throw new Error('Instagram user ID is required');
   if (!normalized.apiBaseUrl) throw new Error('Instagram API base URL is required');
   return normalized;
+}
+
+async function updateInstagramChannelSettings(channelId, settingsPatch = {}, metaPatch = {}) {
+  const normalizedChannelId = normalizeText(channelId);
+  if (!normalizedChannelId) return;
+  const settingsSet = Object.fromEntries(
+    Object.keys(asPlainObject(settingsPatch)).map((key) => [
+      `communicationChannels.$.settings.${key}`,
+      settingsPatch[key],
+    ]),
+  );
+  const metaSet = Object.fromEntries(
+    Object.keys(asPlainObject(metaPatch)).map((key) => [`communicationChannels.$.${key}`, metaPatch[key]]),
+  );
+  const settingsDoc = await findSettingsDocByChannelId(normalizedChannelId);
+  if (!settingsDoc) return;
+  await AppSettings.updateAsync(
+    {
+      _id: String((settingsDoc && settingsDoc._id) || DEFAULT_SETTINGS_ID),
+      'communicationChannels.id': normalizedChannelId,
+    },
+    {
+      $set: {
+        ...settingsSet,
+        ...metaSet,
+        updatedAt: new Date(),
+      },
+    },
+  );
+}
+
+async function ensureLegacyInstagramOauthGrant(channel, settings) {
+  const currentChannel = asPlainObject(channel);
+  const normalizedSettings = normalizeInstagramSettings(settings);
+  const existingGrantId = normalizeText(currentChannel.oauthGrantId);
+  if (!normalizedSettings.accessToken && existingGrantId) {
+    return {
+      oauthGrantId: existingGrantId,
+      oauthAccountId: normalizeText(currentChannel.oauthAccountId),
+      grant: await getOauthGrantById(existingGrantId),
+    };
+  }
+  if (!normalizedSettings.accessToken) {
+    return {
+      oauthGrantId: '',
+      oauthAccountId: normalizeText(currentChannel.oauthAccountId),
+      grant: null,
+    };
+  }
+
+  const account = await upsertOauthAccount({
+    provider: 'instagram',
+    providerAccountId:
+      normalizeText(currentChannel.externalAccountId) ||
+      normalizeText(currentChannel.accountKey) ||
+      normalizeText(normalizedSettings.instagramUserId) ||
+      normalizeText(currentChannel.id),
+    displayName:
+      normalizeText(currentChannel.accountLabel) ||
+      normalizeText(normalizedSettings.connectedUsername) ||
+      normalizeText(currentChannel.label) ||
+      'instagram',
+    metadata: {
+      connectorId: 'instagram',
+      channelId: normalizeText(currentChannel.id),
+      instagramUserId: normalizedSettings.instagramUserId,
+    },
+  });
+  const grant = await upsertOauthGrant({
+    id: existingGrantId,
+    provider: 'instagram',
+    accountId: String(account && account._id ? account._id : ''),
+    clientKey: normalizeText(settings && settings.instagramAppId),
+    resourceType: 'channel-connector',
+    resourceId: 'instagram',
+    grantedScopes:
+      Array.isArray(currentChannel.grantedScopes) && currentChannel.grantedScopes.length
+        ? currentChannel.grantedScopes
+        : normalizeOAuthScopes(settings && settings.oauthScopes).split(',').filter(Boolean),
+    requiredScopes:
+      Array.isArray(currentChannel.requiredScopes) && currentChannel.requiredScopes.length
+        ? currentChannel.requiredScopes
+        : normalizeOAuthScopes(settings && settings.oauthScopes).split(',').filter(Boolean),
+    accessToken: normalizedSettings.accessToken,
+    expiresAt: normalizedSettings.accessTokenExpiresAt,
+    metadata: {
+      connectorId: 'instagram',
+      channelId: normalizeText(currentChannel.id),
+      instagramUserId: normalizedSettings.instagramUserId,
+      connectedUsername: normalizedSettings.connectedUsername,
+    },
+    status: 'active',
+    lastUsedAt: new Date(),
+  });
+  await updateInstagramChannelSettings(
+    currentChannel.id,
+    {
+      accessToken: '',
+      accessTokenExpiresAt: '',
+    },
+    {
+      oauthProvider: 'instagram',
+      oauthAccountId: String(account && account._id ? account._id : ''),
+      oauthGrantId: String(grant && grant._id ? grant._id : ''),
+    },
+  );
+  return {
+    oauthGrantId: String(grant && grant._id ? grant._id : ''),
+    oauthAccountId: String(account && account._id ? account._id : ''),
+    grant,
+  };
+}
+
+async function buildInstagramRuntimeSettings(settings, channel = null) {
+  const currentChannel = asPlainObject(channel);
+  const migrated = await ensureLegacyInstagramOauthGrant(currentChannel, settings);
+  const oauthGrantId = normalizeText(
+    (migrated && migrated.oauthGrantId) || currentChannel.oauthGrantId,
+  );
+  const grant =
+    migrated && migrated.grant
+      ? migrated.grant
+      : oauthGrantId
+        ? await getOauthGrantById(oauthGrantId)
+        : null;
+  const merged = {
+    ...normalizeInstagramSettings(settings),
+    accessToken:
+      normalizeText(settings && settings.accessToken) || normalizeText(grant && grant.accessToken),
+    accessTokenExpiresAt:
+      normalizeText(settings && settings.accessTokenExpiresAt) ||
+      normalizeText(grant && grant.expiresAt),
+  };
+  const validated = validateInstagramSettings(merged);
+  if (oauthGrantId) {
+    await updateOauthGrant(oauthGrantId, {
+      accessToken: validated.accessToken,
+      expiresAt: validated.accessTokenExpiresAt,
+      lastUsedAt: new Date(),
+      lastError: '',
+      status: 'active',
+      metadata: {
+        instagramUserId: validated.instagramUserId,
+        connectedUsername: validated.connectedUsername,
+      },
+    });
+  }
+  return validated;
 }
 
 function buildInstagramErrorMessage(payload, fallback) {
@@ -497,14 +679,14 @@ function buildInstagramPermalink(username, mediaId, commentId) {
 }
 
 async function loadConfiguredInstagramChannels() {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  const channels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
-    ? settingsDoc.communicationChannels
-    : [];
-  return channels.filter(
-    (channel) => channel && String(channel.connectorId || '') === 'instagram',
-  );
+  const settingsDocs = await listSettingsDocs();
+  return settingsDocs
+    .flatMap((settingsDoc) =>
+      Array.isArray(settingsDoc && settingsDoc.communicationChannels)
+        ? settingsDoc.communicationChannels
+        : [],
+    )
+    .filter((channel) => channel && String(channel.connectorId || '') === 'instagram');
 }
 
 async function findConfiguredInstagramChannelsByVerifyToken(verifyToken) {
@@ -548,8 +730,13 @@ async function updateInstagramChannelRuntimeState(channel, eventDoc) {
   const channelId = normalizeText(channel && channel.id);
   if (!channelId || !eventDoc) return;
   const uid = Number(eventDoc.uid) || Date.now();
+  const settingsDoc = await findSettingsDocByChannelId(channelId);
+  if (!settingsDoc) return;
   await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': channelId },
+    {
+      _id: String((settingsDoc && settingsDoc._id) || DEFAULT_SETTINGS_ID),
+      'communicationChannels.id': channelId,
+    },
     {
       $set: {
         'communicationChannels.$.status': 'connected',
@@ -573,6 +760,19 @@ async function storeInstagramWebhookEvent(channel, payload) {
     connectorId: 'instagram',
   });
   await updateInstagramChannelRuntimeState(channel, savedEvent);
+  try {
+    const { enqueueChannelAutomationTriggersForEvent } = await import(
+      '../../../automations/index.js'
+    );
+    await enqueueChannelAutomationTriggersForEvent(channel, savedEvent);
+  } catch (error) {
+    logInstagram('automation-trigger.enqueue.failed', {
+      channelId: normalizeText(channel && channel.id),
+      label: normalizeText(channel && channel.label),
+      eventId: normalizeText(savedEvent && savedEvent._id),
+      message: error && error.message ? error.message : String(error),
+    });
+  }
   return savedEvent;
 }
 
@@ -707,9 +907,8 @@ function validateInstagramPublishableMediaUrl(rawUrl) {
   return parsed.toString();
 }
 
-async function resolveInstagramChannelContext(preferredLabel = '') {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+async function resolveInstagramChannelContext(preferredLabel = '', contextOrOptions = null) {
+  const settingsDoc = await getSettingsDoc(contextOrOptions);
   const channels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
     ? settingsDoc.communicationChannels
     : [];
@@ -1160,11 +1359,10 @@ async function updateInstagramChannelAfterOauth({
   accessToken,
   expiresInSeconds,
 }) {
-  await ensureDefaultSettings();
   const connector = getRegisteredChannelConnectorById('instagram');
   if (!connector) throw new Error('Instagram channel connector not found');
 
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const current = await findSettingsDocByChannelId(channelId);
   const channels = Array.isArray(current && current.communicationChannels)
     ? current.communicationChannels.slice()
     : [];
@@ -1184,14 +1382,60 @@ async function updateInstagramChannelAfterOauth({
     }
     return currentLabel;
   })();
+  const instagramUserId = firstNonEmpty(profile && profile.id, settings && settings.instagramUserId);
+  const account = await upsertOauthAccount({
+    provider: 'instagram',
+    providerAccountId:
+      normalizeText(existingChannel.externalAccountId) ||
+      normalizeText(existingChannel.accountKey) ||
+      normalizeText(instagramUserId) ||
+      normalizeText(channelId),
+    displayName:
+      username ||
+      normalizeText(existingChannel.accountLabel) ||
+      normalizeText(existingChannel.label) ||
+      'instagram',
+    metadata: {
+      connectorId: 'instagram',
+      channelId: normalizeText(channelId),
+      instagramUserId: normalizeText(instagramUserId),
+    },
+  });
+  const requiredScopes = normalizeText(settings && settings.oauthScopes)
+    ? String(settings.oauthScopes)
+        .split(',')
+        .map((item) => normalizeText(item))
+        .filter(Boolean)
+    : [];
+  const grant = await upsertOauthGrant({
+    id: normalizeText(existingChannel.oauthGrantId),
+    provider: 'instagram',
+    accountId: String(account && account._id ? account._id : ''),
+    clientKey: normalizeText((settings && settings.instagramAppId) || getAppAuthConfig().metaAppId),
+    resourceType: 'channel-connector',
+    resourceId: 'instagram',
+    grantedScopes: requiredScopes,
+    requiredScopes,
+    accessToken,
+    expiresAt,
+    metadata: {
+      connectorId: 'instagram',
+      channelId: normalizeText(channelId),
+      instagramUserId: normalizeText(instagramUserId),
+      connectedUsername: username,
+    },
+    status: 'active',
+    lastUsedAt: new Date(),
+  });
   const nextSettings = normalizeChannelSettings(connector, {
     ...(existingChannel && existingChannel.settings),
     ...(settings || {}),
-    accessToken,
-    instagramUserId: firstNonEmpty(profile && profile.id, settings && settings.instagramUserId),
+    accessToken: '',
+    instagramUserId,
     connectedUsername: username,
-    accessTokenExpiresAt: expiresAt,
+    accessTokenExpiresAt: '',
   });
+  const storedSettings = buildStoredInstagramSettings(nextSettings);
 
   channels[index] = {
     ...existingChannel,
@@ -1199,14 +1443,17 @@ async function updateInstagramChannelAfterOauth({
     type: connector.type,
     label: nextLabel,
     enabled: enabled !== false,
-    settings: nextSettings,
+    settings: storedSettings,
     status: 'connected',
     authType: 'oauth',
     authState: 'connected',
     authUpdatedAt: new Date(),
     authError: '',
     accountLabel: username,
-    externalAccountId: firstNonEmpty(profile && profile.id, settings && settings.instagramUserId),
+    externalAccountId: instagramUserId,
+    oauthProvider: 'instagram',
+    oauthAccountId: String(account && account._id ? account._id : ''),
+    oauthGrantId: String(grant && grant._id ? grant._id : ''),
     lastTestAt: new Date(),
     lastTestMessage: username
       ? `Connected Instagram account ${username}`
@@ -1216,7 +1463,7 @@ async function updateInstagramChannelAfterOauth({
   };
 
   await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID },
+    { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
     {
       $set: {
         communicationChannels: channels,
@@ -1229,13 +1476,11 @@ async function updateInstagramChannelAfterOauth({
     enabled: enabled !== false,
     accountKey: normalizeText(firstNonEmpty(profile && profile.id, username)),
     accountLabel: username,
-    externalAccountId: firstNonEmpty(profile && profile.id, settings && settings.instagramUserId),
-    requiredScopes: normalizeText(settings && settings.oauthScopes)
-      ? String(settings.oauthScopes)
-          .split(',')
-          .map((item) => normalizeText(item))
-          .filter(Boolean)
-      : [],
+    externalAccountId: instagramUserId,
+    oauthProvider: 'instagram',
+    oauthAccountId: String(account && account._id ? account._id : ''),
+    oauthGrantId: String(grant && grant._id ? grant._id : ''),
+    requiredScopes,
     lastTestAt: new Date(),
     lastTestMessage: username
       ? `Connected Instagram account ${username}`
@@ -1308,7 +1553,7 @@ function normalizeWebhookEntryPayload(entry, change) {
 
 async function buildWebhookEventsForChannel(channel, webhookPayload) {
   const settings = asPlainObject(channel && channel.settings);
-  const validated = validateInstagramSettings(settings);
+  const validated = await buildInstagramRuntimeSettings(settings, channel);
   const entries = asArray(webhookPayload && webhookPayload.entry);
   const events = [];
 
@@ -1502,8 +1747,8 @@ function buildNormalizedCommentEvent(channel, media, comment, reply = null) {
   };
 }
 
-export async function testInstagramConnection(settings) {
-  const validated = validateInstagramSettings(settings);
+export async function testInstagramConnection(settings, channel = null) {
+  const validated = await buildInstagramRuntimeSettings(settings, channel);
 
   try {
     logInstagram('test.start', { instagramUserId: validated.instagramUserId });
@@ -1742,7 +1987,7 @@ async function commentOnInstagramMedia(validated, source) {
 export async function sendInstagramMessage(payload) {
   const source = asPlainObject(payload);
   const settings = asPlainObject(source.settings);
-  const validated = validateInstagramSettings(settings);
+  const validated = await buildInstagramRuntimeSettings(settings, source.channel || null);
   const attachments = asArray(source.attachments).filter(
     (item) => item && typeof item === 'object',
   );
@@ -1759,7 +2004,7 @@ export async function sendInstagramMessage(payload) {
 }
 
 export async function pollInstagramChannel(channel, settings) {
-  const validated = validateInstagramSettings(settings);
+  const validated = await buildInstagramRuntimeSettings(settings, channel);
   const profile = await fetchInstagramUserProfile(validated);
   const mediaItems = await fetchRecentInstagramMedia(validated);
   const lastSeenUid = Number(channel && channel.lastSeenUid) || 0;
@@ -1841,7 +2086,7 @@ function buildRemoteMediaSearchResult(channel, media) {
 }
 
 export async function searchInstagramChannel({ channel, settings, query, options }) {
-  const validated = validateInstagramSettings(settings);
+  const validated = await buildInstagramRuntimeSettings(settings, channel);
   const limit = clamp(options && options.limit, 1, 50, 20);
   const includeComments = options && options.includeComments === true;
   const normalizedQuery = normalizeText(query).toLowerCase();
@@ -1923,6 +2168,15 @@ async function resolveInstagramFormulaInvocation(source) {
   const sheetDocumentId = normalizeText(input.sheetDocumentId);
   const activeSheetId = normalizeText(input.activeSheetId);
   const rootCellId = normalizeText(input.rootCellId).toUpperCase();
+  const sheetOwnerRecord = sheetDocumentId
+    ? await Sheets.findOneAsync(
+        { _id: sheetDocumentId },
+        { fields: { ownerUserId: 1 } },
+      )
+    : null;
+  const settingsContext = normalizeText(sheetOwnerRecord && sheetOwnerRecord.ownerUserId)
+    ? { userId: normalizeText(sheetOwnerRecord && sheetOwnerRecord.ownerUserId) }
+    : null;
 
   if (!kind) {
     return {
@@ -1935,11 +2189,18 @@ async function resolveInstagramFormulaInvocation(source) {
   }
 
   try {
-    const { channel, settings } = await resolveInstagramChannelContext(channelLabel);
-    const validated = validateInstagramSettings(settings);
+    const { channel, settings } = await resolveInstagramChannelContext(
+      channelLabel,
+      settingsContext,
+    );
+    const validated = await buildInstagramRuntimeSettings(settings, channel);
 
     if (kind === 'post') {
-      const instagramPublicBaseUrl = await resolveInstagramPublicBaseUrl(settings);
+      const instagramPublicBaseUrl = await resolveInstagramPublicBaseUrl(
+        settings,
+        null,
+        settingsContext,
+      );
       const directAttachment = normalizeChannelAttachment(input.mediaAttachment, {
         publicBaseUrl: instagramPublicBaseUrl,
       });
@@ -2237,12 +2498,11 @@ async function beginInstagramOAuthConnect({
   req,
 }) {
   await purgeExpiredInstagramOauthSessions();
-  await ensureDefaultSettings();
   const connector = getRegisteredChannelConnectorById('instagram');
   if (!connector) {
     throw new AppError('channel-connector-not-found', 'Instagram channel connector not found');
   }
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const current = await findSettingsDocByChannelId(channelId);
   const channels = Array.isArray(current && current.communicationChannels)
     ? current.communicationChannels.slice()
     : [];
@@ -2256,7 +2516,7 @@ async function beginInstagramOAuthConnect({
     ...(existingChannel && existingChannel.settings),
     ...(settings || {}),
   });
-  const validated = await validateInstagramOAuthSettings(nextSettings, req);
+  const validated = await validateInstagramOAuthSettings(nextSettings, req, current);
   const nextLabel = normalizeText(label || existingChannel.label || connector.name) || connector.name;
   const normalizedClientType = normalizeChannelOauthClientType(clientType);
   const nextReturnTo = firstNonEmpty(
@@ -2282,7 +2542,7 @@ async function beginInstagramOAuthConnect({
   };
 
   await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID },
+    { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
     {
       $set: {
         communicationChannels: channels,
@@ -2402,7 +2662,11 @@ async function consumeInstagramOauthCallback(req) {
   }
 
   try {
-    const validated = await validateInstagramOAuthSettings(session.settings, req);
+    const validated = await validateInstagramOAuthSettings(
+      session.settings,
+      req,
+      await findSettingsDocByChannelId(session.channelId),
+    );
     const shortLived = await exchangeInstagramCodeForShortLivedToken(validated, code);
     const shortToken = normalizeText(shortLived && shortLived.access_token);
     if (!shortToken) throw new Error('Instagram OAuth token exchange did not return an access token');
@@ -2505,8 +2769,9 @@ const INSTAGRAM_HANDLER = defineChannelHandler({
     actions: ['test', 'publish', 'reply', 'poll', 'search'],
     entities: ['account', 'media', 'comment', 'reply', 'insight'],
   },
-  testConnection: async ({ settings }) => testInstagramConnection(settings),
-  send: async ({ settings, payload }) => sendInstagramMessage({ ...(payload || {}), settings }),
+  testConnection: async ({ channel, settings }) => testInstagramConnection(settings, channel),
+  send: async ({ channel, settings, payload }) =>
+    sendInstagramMessage({ ...(payload || {}), settings, channel }),
   poll: async ({ channel, settings }) => pollInstagramChannel(channel, settings),
   search: async ({ channel, settings, query, options }) =>
     searchInstagramChannel({ channel, settings, query, options }),

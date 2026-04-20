@@ -215,6 +215,7 @@ export function installEditorMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.commitEditorOverlay = function () {
     var activeInput = this.getActiveCellInput ? this.getActiveCellInput() : null;
     if (!activeInput || !this.isEditingCell(activeInput)) return;
+    var targetCellId = String(activeInput.id || '').toUpperCase();
     var raw = String(
       buildFormulaBarRawValue(
         this,
@@ -233,6 +234,13 @@ export function installEditorMethods(SpreadsheetApp) {
         origin: 'formula-bar',
         restoreFocus: true,
       });
+      if (typeof this.hasPendingPersistence === 'function' && this.hasPendingPersistence()) {
+        this.editorOverlaySavePendingCellId = targetCellId;
+        this.editorOverlayPendingFocus = false;
+        if (typeof this.syncEditorOverlay === 'function') this.syncEditorOverlay();
+        if (typeof this.publishUiState === 'function') this.publishUiState();
+        return;
+      }
       this.dismissEditorOverlay();
       return;
     }
@@ -241,6 +249,13 @@ export function installEditorMethods(SpreadsheetApp) {
       rawValue: raw,
       origin: 'cell',
     });
+    if (typeof this.hasPendingPersistence === 'function' && this.hasPendingPersistence()) {
+      this.editorOverlaySavePendingCellId = targetCellId;
+      this.editorOverlayPendingFocus = false;
+      if (typeof this.syncEditorOverlay === 'function') this.syncEditorOverlay();
+      if (typeof this.publishUiState === 'function') this.publishUiState();
+      return;
+    }
     this.dismissEditorOverlay();
     this.restoreFocusAfterEditingExit({ defer: false });
   };

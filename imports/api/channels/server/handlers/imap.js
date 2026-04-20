@@ -6,6 +6,16 @@ import {
 } from '../../../artifacts/index.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
+import { getAppAuthConfig } from '../../../auth/index.js';
+import {
+  updateConfiguredChannelRecord,
+} from '../../configured-channels.js';
+import {
+  getOauthGrantById,
+  updateOauthGrant,
+  upsertOauthAccount,
+  upsertOauthGrant,
+} from '../../../oauth/index.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -285,11 +295,148 @@ function usesOAuth(settings) {
   );
 }
 
-async function fetchGoogleOAuthAccessToken(settings, username) {
-  const clientId = String(settings.oauthClientId || '').trim();
-  const clientSecret = String(settings.oauthClientSecret || '').trim();
-  const refreshToken = String(settings.oauthRefreshToken || '').trim();
-  const fallbackAccessToken = String(settings.oauthAccessToken || '').trim();
+function normalizeEmailOauthClientSettings(settings) {
+  const source = settings && typeof settings === 'object' ? settings : {};
+  const appAuth = getAppAuthConfig();
+  return {
+    ...source,
+    oauthClientId: String(source.oauthClientId || appAuth.googleClientId || '').trim(),
+    oauthClientSecret: String(source.oauthClientSecret || appAuth.googleClientSecret || '').trim(),
+  };
+}
+
+async function updateImapChannelOauthMeta(channelId, patch = {}) {
+  const normalizedChannelId = String(channelId || '').trim();
+  if (!normalizedChannelId) return;
+  await updateConfiguredChannelRecord(normalizedChannelId, patch);
+}
+
+async function updateImapChannelOauthSettings(channelId, settingsPatch = {}) {
+  const normalizedChannelId = String(channelId || '').trim();
+  if (!normalizedChannelId) return;
+  const source = settingsPatch && typeof settingsPatch === 'object' ? settingsPatch : {};
+  await updateConfiguredChannelRecord(normalizedChannelId, {}, source);
+}
+
+async function ensureLegacyEmailOauthGrant(channel, settings, username) {
+  const currentChannel = channel && typeof channel === 'object' ? channel : {};
+  const normalizedSettings = normalizeEmailOauthClientSettings(settings);
+  const explicitRefreshToken = String(normalizedSettings.oauthRefreshToken || '').trim();
+  const explicitAccessToken = String(normalizedSettings.oauthAccessToken || '').trim();
+  const explicitClientKey = String(normalizedSettings.oauthClientId || '').trim();
+  const existingGrantId = String(currentChannel.oauthGrantId || '').trim();
+  const shouldBootstrapGrant =
+    !!currentChannel &&
+    !!String(currentChannel.id || '').trim() &&
+    (explicitRefreshToken || explicitAccessToken || existingGrantId);
+
+  if (!shouldBootstrapGrant) {
+    return {
+      oauthGrantId: existingGrantId,
+      oauthAccountId: String(currentChannel.oauthAccountId || '').trim(),
+      grant: existingGrantId ? await getOauthGrantById(existingGrantId) : null,
+      settings: normalizedSettings,
+    };
+  }
+
+  if (!explicitRefreshToken && !explicitAccessToken && existingGrantId) {
+    return {
+      oauthGrantId: existingGrantId,
+      oauthAccountId: String(currentChannel.oauthAccountId || '').trim(),
+      grant: await getOauthGrantById(existingGrantId),
+      settings: normalizedSettings,
+    };
+  }
+
+  const normalizedUsername = String(username || normalizedSettings.username || '').trim().toLowerCase();
+  const providerAccountId =
+    String(currentChannel.externalAccountId || currentChannel.accountKey || normalizedUsername || currentChannel.id || '').trim();
+  const account = await upsertOauthAccount({
+    provider: 'google',
+    providerAccountId,
+    email: normalizedUsername,
+    displayName:
+      String(currentChannel.accountLabel || normalizedUsername || currentChannel.label || 'gmail').trim(),
+    metadata: {
+      connectorId: String(currentChannel.connectorId || 'gmail'),
+      channelId: String(currentChannel.id || ''),
+    },
+  });
+  const grant = await upsertOauthGrant({
+    id: existingGrantId,
+    provider: 'google',
+    accountId: String(account && account._id ? account._id : ''),
+    clientKey: explicitClientKey,
+    resourceType: 'channel-connector',
+    resourceId: 'gmail',
+    grantedScopes: ['https://mail.google.com/'],
+    requiredScopes: ['https://mail.google.com/'],
+    refreshToken: explicitRefreshToken,
+    accessToken: explicitAccessToken,
+    expiresAt: '',
+    metadata: {
+      connectorId: String(currentChannel.connectorId || 'gmail'),
+      channelId: String(currentChannel.id || ''),
+      source: explicitRefreshToken || explicitAccessToken ? 'channel-settings' : 'oauth-grant',
+    },
+  });
+  await updateImapChannelOauthMeta(currentChannel.id, {
+    oauthProvider: 'google',
+    oauthAccountId: String(account && account._id ? account._id : ''),
+    oauthGrantId: String(grant && grant._id ? grant._id : ''),
+  });
+  await updateImapChannelOauthSettings(currentChannel.id, {
+    oauthClientId: '',
+    oauthClientSecret: '',
+    oauthRefreshToken: '',
+    oauthAccessToken: '',
+  });
+  return {
+    oauthGrantId: String(grant && grant._id ? grant._id : ''),
+    oauthAccountId: String(account && account._id ? account._id : ''),
+    grant,
+    settings: normalizedSettings,
+  };
+}
+
+async function resolveEmailOauthContext(settings, username, channel = null) {
+  const normalizedSettings = normalizeEmailOauthClientSettings(settings);
+  const currentChannel = channel && typeof channel === 'object' ? channel : null;
+  if (!usesOAuth(normalizedSettings)) {
+    return {
+      settings: normalizedSettings,
+      grant: null,
+      oauthGrantId: currentChannel ? String(currentChannel.oauthGrantId || '').trim() : '',
+    };
+  }
+
+  const migrated = await ensureLegacyEmailOauthGrant(currentChannel, normalizedSettings, username);
+  const grant =
+    migrated && migrated.grant
+      ? migrated.grant
+      : migrated && migrated.oauthGrantId
+        ? await getOauthGrantById(migrated.oauthGrantId)
+        : null;
+  return {
+    settings: {
+      ...normalizedSettings,
+      oauthRefreshToken:
+        String(normalizedSettings.oauthRefreshToken || grant?.refreshToken || '').trim(),
+      oauthAccessToken:
+        String(normalizedSettings.oauthAccessToken || grant?.accessToken || '').trim(),
+    },
+    grant,
+    oauthGrantId: String((migrated && migrated.oauthGrantId) || '').trim(),
+  };
+}
+
+async function fetchGoogleOAuthAccessToken(settings, username, channel = null) {
+  const oauthContext = await resolveEmailOauthContext(settings, username, channel);
+  const resolved = oauthContext.settings;
+  const clientId = String(resolved.oauthClientId || '').trim();
+  const clientSecret = String(resolved.oauthClientSecret || '').trim();
+  const refreshToken = String(resolved.oauthRefreshToken || '').trim();
+  const fallbackAccessToken = String(resolved.oauthAccessToken || '').trim();
   const user = String(username || settings.username || '').trim();
 
   if (!clientId) {
@@ -340,6 +487,22 @@ async function fetchGoogleOAuthAccessToken(settings, username) {
     username: user,
     expiresIn: Number(data && data.expires_in) || 0,
   });
+  if (oauthContext.oauthGrantId) {
+    await updateOauthGrant(oauthContext.oauthGrantId, {
+      accessToken,
+      refreshToken,
+      expiresAt:
+        Number(data && data.expires_in) > 0
+          ? new Date(Date.now() + Number(data.expires_in) * 1000).toISOString()
+          : '',
+      grantedScopes: ['https://mail.google.com/'],
+      requiredScopes: ['https://mail.google.com/'],
+      lastRefreshAt: new Date(),
+      lastUsedAt: new Date(),
+      lastError: '',
+      status: 'active',
+    });
+  }
   return {
     accessToken,
     expiresAt:
@@ -349,8 +512,9 @@ async function fetchGoogleOAuthAccessToken(settings, username) {
   };
 }
 
-async function buildEmailAuth(settings, username) {
-  if (!usesOAuth(settings)) {
+export async function buildEmailAuth(settings, username, channel = null) {
+  const oauthContext = await resolveEmailOauthContext(settings, username, channel);
+  if (!usesOAuth(oauthContext.settings)) {
     return {
       mode: 'password',
       auth: {
@@ -365,7 +529,7 @@ async function buildEmailAuth(settings, username) {
     };
   }
 
-  const token = await fetchGoogleOAuthAccessToken(settings, username);
+  const token = await fetchGoogleOAuthAccessToken(oauthContext.settings, username, channel);
   return {
     mode: 'oauth',
     auth: {
@@ -374,20 +538,22 @@ async function buildEmailAuth(settings, username) {
     },
     smtpAuth: {
       type: 'OAuth2',
-      user: String(settings.smtpUsername || settings.username || '').trim(),
-      clientId: String(settings.oauthClientId || '').trim(),
-      clientSecret: String(settings.oauthClientSecret || '').trim(),
-      refreshToken: String(settings.oauthRefreshToken || '').trim(),
+      user: String(
+        oauthContext.settings.smtpUsername || oauthContext.settings.username || '',
+      ).trim(),
+      clientId: String(oauthContext.settings.oauthClientId || '').trim(),
+      clientSecret: String(oauthContext.settings.oauthClientSecret || '').trim(),
+      refreshToken: String(oauthContext.settings.oauthRefreshToken || '').trim(),
       accessToken: token.accessToken,
     },
     token,
   };
 }
 
-export async function testImapConnection(settings) {
+export async function testImapConnection(settings, channel = null) {
   const { host, username, password, mailbox } = validateImapSettings(settings);
   const smtp = validateSmtpSettings(settings);
-  const authBundle = await buildEmailAuth(settings, username);
+  const authBundle = await buildEmailAuth(settings, username, channel);
 
   const ImapFlow = await loadImapFlow();
   const nodemailer = await loadNodemailer();
@@ -490,7 +656,7 @@ export async function sendImapMessage(payload) {
       ? source.settings
       : {};
   const smtp = validateSmtpSettings(settings);
-  const authBundle = await buildEmailAuth(settings, smtp.username);
+  const authBundle = await buildEmailAuth(settings, smtp.username, source.channel || null);
   const nodemailer = await loadNodemailer();
   const transporter = nodemailer.createTransport({
     host: smtp.host,
@@ -672,7 +838,7 @@ async function fetchImapEventsSince({
 
 export async function pollImapMessages(settings, channel) {
   const { host, username, mailbox } = validateImapSettings(settings);
-  const authBundle = await buildEmailAuth(settings, username);
+  const authBundle = await buildEmailAuth(settings, username, channel);
   const ImapFlow = await loadImapFlow();
   const client = new ImapFlow({
     host,
@@ -843,7 +1009,7 @@ export async function subscribeImapMessages({
   onState,
 }) {
   const { host, username, mailbox } = validateImapSettings(settings);
-  const authBundle = await buildEmailAuth(settings, username);
+  const authBundle = await buildEmailAuth(settings, username, channel);
   const ImapFlow = await loadImapFlow();
   const client = new ImapFlow({
     host,
@@ -960,9 +1126,9 @@ const IMAP_HANDLER = defineChannelHandler({
     actions: ['test', 'send', 'poll', 'search'],
     entities: ['message', 'thread', 'attachment'],
   },
-  testConnection: async ({ settings }) => testImapConnection(settings),
-  send: async ({ settings, payload }) =>
-    sendImapMessage({ ...(payload || {}), settings }),
+  testConnection: async ({ channel, settings }) => testImapConnection(settings, channel),
+  send: async ({ channel, settings, payload }) =>
+    sendImapMessage({ ...(payload || {}), settings, channel }),
   poll: async ({ settings, channel }) => pollImapMessages(settings, channel),
   subscribe: async ({ settings, channel, onEvent, onError, onState }) =>
     subscribeImapMessages({ settings, channel, onEvent, onError, onState }),

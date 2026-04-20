@@ -9,6 +9,12 @@ export default defineChannelConnector({
   packageName: 'Reddit Data API',
   supportsReceive: false,
   supportsSend: true,
+  providerFeatures: {
+    supportsOAuth: true,
+    supportsInteractiveOAuth: true,
+    supportsPublishing: true,
+    supportsMultiAccount: true,
+  },
   capabilities: {
     test: true,
     send: true,
@@ -58,7 +64,7 @@ export default defineChannelConnector({
     '/reddit:send:{"title":"Weekly status","body":"This uses the default subreddit from channel settings."}',
   ],
   help: [
-    'Configure a Reddit OAuth access token with `identity` and `submit` scopes to publish self-posts.',
+    'Connect a Reddit account with the shared app OAuth credentials, or paste a bearer token manually if you need to rotate credentials.',
     'Posts are submitted as text/self posts via the official `POST /api/submit` endpoint.',
     'Set `Default subreddit` in the channel settings if you want formulas to omit the subreddit field.',
     'This first version creates text posts only. Link posts, media posts, flair selection, and comment actions are not included yet.',

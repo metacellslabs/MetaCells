@@ -9,6 +9,12 @@ export default defineChannelConnector({
   packageName: 'Facebook Graph API',
   supportsReceive: false,
   supportsSend: true,
+  providerFeatures: {
+    supportsOAuth: true,
+    supportsInteractiveOAuth: true,
+    supportsPublishing: true,
+    supportsMultiAccount: true,
+  },
   capabilities: {
     test: true,
     send: true,
@@ -45,6 +51,13 @@ export default defineChannelConnector({
       defaultValue: '',
     },
     {
+      key: 'oauthScopes',
+      label: 'OAuth scopes',
+      type: 'text',
+      placeholder: 'pages_show_list pages_manage_posts pages_read_engagement',
+      defaultValue: 'pages_show_list pages_manage_posts pages_read_engagement',
+    },
+    {
       key: 'apiBaseUrl',
       label: 'API base URL',
       type: 'text',
@@ -58,7 +71,8 @@ export default defineChannelConnector({
     '/fb:send:shipping update is live',
   ],
   help: [
-    'Configure a Facebook Page access token and Page ID to publish text posts to a Page.',
+    'Connect a Facebook account with the shared Meta app credentials, or paste a Page token manually if you need to rotate credentials.',
+    'If one Facebook account manages multiple Pages, set `Page ID` before connect so MetaCells binds the channel to the intended Page.',
     'This first version posts plain text through the Graph API Page feed endpoint.',
     'Media upload, comments, reactions, and inbound event polling are not included yet.',
   ],

@@ -12,13 +12,18 @@ import { publishServerEvent } from '../../../server/ws-events.js';
 import { getActiveChannelPayloadMap } from '../channels/runtime-state.js';
 import {
   deferJobExecution,
+  DeadLetterJobs,
   enqueueDurableJob,
+  Jobs,
   registerJobHandler,
 } from '../jobs/index.js';
 import {
   ASYNC_CONTINUATION_KIND,
   registerAsyncContinuationHandler,
 } from '../async-continuations/index.js';
+import { parseAttachmentSourceValue } from '../artifacts/index.js';
+import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
+import { getWorkbookCellRecord } from '../sheets/cell-record-helpers.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { getCardProviderBlueprintById } from '../channels/extensions/card-provider/registry.js';
 import { getSocialProviderBlueprintById } from '../channels/extensions/social-provider/registry.js';
@@ -54,7 +59,12 @@ const INSTALLED_VIRTUAL_FORMULA_DEFINITIONS_TTL_MS = 1_000;
 const VIRTUAL_FORMULAS_EVENT_SCOPE = 'virtual-formulas';
 const VIRTUAL_FORMULA_ADVANCE_JOB_TYPE = 'virtual_formulas.advance_run';
 const VIRTUAL_FORMULA_RUN_LEASE_MS = 60_000;
+const VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS = 30_000;
+const VIRTUAL_FORMULA_ADVANCE_TIMEOUT_GRACE_MS = 5_000;
 const virtualFormulaMonitorCache = new Map();
+
+const ACTIVE_JOB_STATUSES = new Set(['queued', 'leased', 'running', 'retrying']);
+const TERMINAL_JOB_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -122,6 +132,50 @@ function compactLargeValue(value, depth = 0) {
   return value;
 }
 
+function buildPendingAttachmentInvocationFromOutput(run, output) {
+  const source = asPlainObject(output);
+  const attachment =
+    parseAttachmentSourceValue(
+      Object.prototype.hasOwnProperty.call(source, 'computedValue')
+        ? source.computedValue
+        : null,
+    ) ||
+    parseAttachmentSourceValue(
+      Object.prototype.hasOwnProperty.call(source, 'displayValue')
+        ? source.displayValue
+        : null,
+    ) ||
+    null;
+  if (!attachment) return {};
+  if (attachment.pending !== true && attachment.converting !== true) {
+    return {};
+  }
+
+  const statusText = String(
+    attachment.statusText ||
+      source.displayValue ||
+      source.statusText ||
+      run.statusText ||
+      'Waiting for generated attachment',
+  ).trim();
+  return {
+    pending: true,
+    kind: 'attachment',
+    waitingOn: ['attachment.processing'],
+    statusText,
+    upstreamSheetId: String(run.activeSheetId || '').trim(),
+    upstreamCellId: String(run.rootCellId || '').trim().toUpperCase(),
+    attachment: {
+      name: String(attachment.name || '').trim(),
+      type: String(attachment.type || '').trim(),
+      pending: attachment.pending === true,
+      converting: attachment.converting === true,
+      binaryArtifactId: String(attachment.binaryArtifactId || '').trim(),
+      contentArtifactId: String(attachment.contentArtifactId || '').trim(),
+    },
+  };
+}
+
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -166,6 +220,207 @@ function loadCollectionDocById(store, collectionName, id) {
     .prepare('SELECT doc FROM documents WHERE collection_name = ? AND id = ? LIMIT 1')
     .get(normalizedCollectionName, normalizedId);
   return loadStoredDoc(row && row.doc);
+}
+
+function nowDate() {
+  return new Date();
+}
+
+function getDateValue(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function getElapsedMsSince(value) {
+  const date = getDateValue(value);
+  if (!date) return Infinity;
+  return Math.max(0, Date.now() - date.getTime());
+}
+
+function isManualCancellationErrorMessage(message) {
+  return String(message || '').trim().toLowerCase() === 'cancelled manually';
+}
+
+function pickMeaningfulProducerFailure(jobsInput, deadLettersInput) {
+  const jobs = Array.isArray(jobsInput) ? jobsInput : [];
+  const deadLetters = Array.isArray(deadLettersInput) ? deadLettersInput : [];
+
+  for (let index = 0; index < jobs.length; index += 1) {
+    const job = jobs[index];
+    const status = String(job && job.status ? job.status : '').trim().toLowerCase();
+    const lastError = String(job && job.lastError ? job.lastError : '').trim();
+    if (status === 'failed' && lastError) {
+      return { source: 'job', record: job };
+    }
+  }
+
+  for (let index = 0; index < deadLetters.length; index += 1) {
+    const deadLetter = deadLetters[index];
+    const lastError = String(
+      deadLetter && deadLetter.lastError ? deadLetter.lastError : '',
+    ).trim();
+    if (!lastError || isManualCancellationErrorMessage(lastError)) continue;
+    return { source: 'dead-letter', record: deadLetter };
+  }
+
+  for (let index = 0; index < jobs.length; index += 1) {
+    const job = jobs[index];
+    const status = String(job && job.status ? job.status : '').trim().toLowerCase();
+    const lastError = String(job && job.lastError ? job.lastError : '').trim();
+    if (!lastError || !TERMINAL_JOB_STATUSES.has(status)) continue;
+    if (isManualCancellationErrorMessage(lastError)) continue;
+    return { source: 'job', record: job };
+  }
+
+  const latestTerminalJob = jobs.find((job) =>
+    TERMINAL_JOB_STATUSES.has(String(job && job.status ? job.status : '').trim().toLowerCase()),
+  );
+  if (latestTerminalJob) {
+    return { source: 'job', record: latestTerminalJob };
+  }
+  if (deadLetters.length) {
+    return { source: 'dead-letter', record: deadLetters[0] };
+  }
+  return { source: '', record: null };
+}
+
+function isMaterializedAttachmentReady(attachment) {
+  const source = asPlainObject(attachment);
+  if (!Object.keys(source).length) return false;
+  if (source.pending === true || source.converting === true) return false;
+  return !!(
+    String(source.binaryArtifactId || '').trim() ||
+    String(source.contentArtifactId || '').trim() ||
+    String(source.content || '').trim()
+  );
+}
+
+function getWorkbookCellAttachment(cell) {
+  const source = asPlainObject(cell);
+  return (
+    parseAttachmentSourceValue(source.value) ||
+    parseAttachmentSourceValue(source.source) ||
+    parseAttachmentSourceValue(asPlainObject(source.runtime).value) ||
+    parseAttachmentSourceValue(asPlainObject(source.runtime).source) ||
+    null
+  );
+}
+
+function isFormulaCellRecord(cell) {
+  const source = asPlainObject(cell);
+  return String(source.source || '').trim().charAt(0) === '=';
+}
+
+function getActualAttachmentCellRefForWait(run, waitStep) {
+  const output = asPlainObject(waitStep && waitStep.output);
+  const previousOutputs = asPlainObject(output.previousOutputs);
+  const evalOutput = asPlainObject(previousOutputs['eval-output-source']);
+  const runtimeOutput = asPlainObject(evalOutput.runtimeOutput);
+  const pendingInvocation = asPlainObject(output.pendingInvocation);
+  const runtimeSheetId = String(runtimeOutput.sheetId || '').trim();
+  const runtimeCellId = String(runtimeOutput.cellId || '').trim().toUpperCase();
+  if (
+    String(runtimeOutput.kind || '').trim().toLowerCase() === 'cell' &&
+    runtimeSheetId &&
+    runtimeCellId
+  ) {
+    return {
+      sheetId: runtimeSheetId,
+      cellId: runtimeCellId,
+      source: 'runtime-output',
+    };
+  }
+  const upstreamSheetId = String(pendingInvocation.upstreamSheetId || '').trim();
+  const upstreamCellId = String(pendingInvocation.upstreamCellId || '').trim().toUpperCase();
+  if (upstreamSheetId && upstreamCellId) {
+    return {
+      sheetId: upstreamSheetId,
+      cellId: upstreamCellId,
+      source: 'pending-invocation',
+    };
+  }
+  return {
+    sheetId: String(run.activeSheetId || '').trim(),
+    cellId: String(run.rootCellId || '').trim().toUpperCase(),
+    source: 'run-root',
+  };
+}
+
+async function getLatestJobsForSourceCell(sheetDocumentId, activeSheetId, sourceCellId) {
+  const workbookId = String(sheetDocumentId || '').trim();
+  const sheetId = String(activeSheetId || '').trim();
+  const cellId = String(sourceCellId || '').trim().toUpperCase();
+  if (!workbookId || !sheetId || !cellId) {
+    return {
+      activeJob: null,
+      latestJob: null,
+      latestDeadLetter: null,
+      jobs: [],
+      deadLetters: [],
+    };
+  }
+  const jobs = await Jobs.find(
+    {
+      'payload.queueMeta.sheetDocumentId': workbookId,
+      'payload.queueMeta.activeSheetId': sheetId,
+      'payload.queueMeta.sourceCellId': cellId,
+    },
+    { sort: { createdAt: -1 }, limit: 20 },
+  ).fetchAsync();
+  const activeJob =
+    jobs.find((job) => ACTIVE_JOB_STATUSES.has(String(job && job.status || '').trim().toLowerCase())) ||
+    null;
+  const latestJob = jobs[0] || null;
+  const deadLetters = await DeadLetterJobs.find(
+    {
+      'payload.queueMeta.sheetDocumentId': workbookId,
+      'payload.queueMeta.activeSheetId': sheetId,
+      'payload.queueMeta.sourceCellId': cellId,
+    },
+    { sort: { createdAt: -1 }, limit: 5 },
+  ).fetchAsync();
+  return {
+    activeJob,
+    latestJob,
+    latestDeadLetter: deadLetters[0] || null,
+    jobs,
+    deadLetters,
+  };
+}
+
+async function getLatestAdvanceJobsForRun(runId) {
+  const normalizedRunId = String(runId || '').trim();
+  if (!normalizedRunId) {
+    return {
+      activeJob: null,
+      latestJob: null,
+      latestDeadLetter: null,
+    };
+  }
+  const jobs = await Jobs.find(
+    {
+      type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
+      'payload.runId': normalizedRunId,
+    },
+    { sort: { createdAt: -1 }, limit: 20 },
+  ).fetchAsync();
+  const activeJob =
+    jobs.find((job) => ACTIVE_JOB_STATUSES.has(String(job && job.status || '').trim().toLowerCase())) ||
+    null;
+  const latestJob = jobs[0] || null;
+  const deadLetters = await DeadLetterJobs.find(
+    {
+      type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
+      'payload.runId': normalizedRunId,
+    },
+    { sort: { createdAt: -1 }, limit: 5 },
+  ).fetchAsync();
+  return {
+    activeJob,
+    latestJob,
+    latestDeadLetter: deadLetters[0] || null,
+  };
 }
 
 function buildJsonDateSql(pathSpec) {
@@ -524,7 +779,7 @@ async function enqueueVirtualFormulaAdvance(runOrId, options = {}) {
       : await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
   if (!run || !run._id) return null;
   if (isTerminalRunStatus(run.status)) return null;
-  return enqueueDurableJob({
+  const enqueuedJob = await enqueueDurableJob({
     type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
     payload: {
       runId: String(run._id || '').trim(),
@@ -533,6 +788,47 @@ async function enqueueVirtualFormulaAdvance(runOrId, options = {}) {
     },
     dedupeKey: buildAdvanceRunDedupeKey(run, opts),
   });
+  const latestJob =
+    enqueuedJob && enqueuedJob._id
+      ? await Jobs.findOneAsync(String(enqueuedJob._id || '').trim())
+      : enqueuedJob;
+  const latestStatus = String((latestJob && latestJob.status) || '').trim().toLowerCase();
+  const latestError = String((latestJob && latestJob.lastError) || '').trim();
+  if (latestStatus === 'failed' && latestError.startsWith('Backend enqueue failed:')) {
+    return advanceVirtualFormulaRunInline(run, opts);
+  }
+  return latestJob || enqueuedJob;
+}
+
+async function advanceVirtualFormulaRunInline(runOrId, options = {}) {
+  const opts = asPlainObject(options);
+  const normalizedRunId =
+    runOrId && typeof runOrId === 'object'
+      ? String(runOrId._id || '').trim()
+      : String(runOrId || '').trim();
+  if (!normalizedRunId) return null;
+  const run =
+    runOrId && typeof runOrId === 'object' && runOrId._id
+      ? runOrId
+      : await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+  if (!run || !run._id) return null;
+  if (isTerminalRunStatus(run.status)) return run;
+  const leaseOwner = `inline:${normalizedRunId}:${Date.now()}`;
+  const leasedRun = await claimVirtualFormulaRunLease(
+    normalizedRunId,
+    leaseOwner,
+    VIRTUAL_FORMULA_RUN_LEASE_MS,
+  );
+  if (!leasedRun) {
+    return VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+  }
+  try {
+    return startRunExecutionInternal(leasedRun, {
+      stopAtStepIds: normalizeStringArray(opts.stopAtStepIds),
+    });
+  } finally {
+    await releaseVirtualFormulaRunLease(normalizedRunId, leaseOwner);
+  }
 }
 
 function summarizeInvocationArg(value) {
@@ -932,8 +1228,11 @@ export function normalizeVirtualFormulaPackage(value) {
     'vf',
   );
   const normalizedVersion = Math.max(1, Number(manifest.version || definition.version) || 1);
+  const normalizedTitle = String(
+    definition.title || manifest.title || metadata.title || definition.name || normalizedId,
+  ).trim();
   const normalizedName = String(
-    definition.name || manifest.title || metadata.title || normalizedId,
+    definition.name || manifest.formulaName || metadata.formulaName || normalizedId,
   ).trim();
 
   const sourceRoles = (Array.isArray(definition.sourceRoles)
@@ -959,7 +1258,7 @@ export function normalizeVirtualFormulaPackage(value) {
       version: 1,
       id: normalizedId,
       packageVersion: normalizedVersion,
-      title: normalizedName,
+      title: normalizedTitle,
       exportedAt: String(manifest.exportedAt || '').trim(),
       description: String(manifest.description || definition.description || '').trim(),
       tags: normalizeStringArray(manifest.tags || metadata.tags),
@@ -967,6 +1266,7 @@ export function normalizeVirtualFormulaPackage(value) {
     definition: {
       id: normalizedId,
       name: normalizedName,
+      title: normalizedTitle,
       version: normalizedVersion,
       description: String(definition.description || manifest.description || '').trim(),
       inputs: (Array.isArray(definition.inputs) ? definition.inputs : []).map(
@@ -1504,6 +1804,31 @@ export async function loadInstalledVirtualFormulaDefinitions(ownerId = 'local-ru
   return byName;
 }
 
+async function removeVirtualFormulaInstallation(installationId) {
+  const normalizedInstallationId = String(installationId || '').trim();
+  if (!normalizedInstallationId) {
+    throw new AppError(
+      'virtual-formula-installation-not-found',
+      'Virtual formula installation not found',
+    );
+  }
+  const installation = await VirtualFormulaInstallations.findByIdAsync(
+    normalizedInstallationId,
+  );
+  if (!installation) {
+    throw new AppError(
+      'virtual-formula-installation-not-found',
+      'Virtual formula installation not found',
+    );
+  }
+
+  await VirtualFormulaWatchers.removeAsync({
+    installationId: normalizedInstallationId,
+  });
+  await VirtualFormulaInstallations.removeAsync(normalizedInstallationId);
+  return { ok: true, installationId: normalizedInstallationId };
+}
+
 function buildRunStatusPayload(run, input) {
   const patch = asPlainObject(input);
   return {
@@ -1656,7 +1981,32 @@ function shiftCellIdByRows(cellId, rowOffset) {
   return `${match[1]}${Math.max(1, (parseInt(match[2], 10) || 1) + (Number(rowOffset) || 0))}`;
 }
 
-function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run) {
+function collectRuntimeOutputs(runtimeOutput, evalOutput) {
+  const evaluation = asPlainObject(evalOutput);
+  const outputs = Array.isArray(evaluation.runtimeOutputs)
+    ? evaluation.runtimeOutputs.filter((entry) => entry && typeof entry === 'object')
+    : [];
+  if (outputs.length) return outputs;
+  const output = asPlainObject(runtimeOutput);
+  return Object.keys(output).length ? [output] : [];
+}
+
+function buildCellPatchFromWorkbookCell(cell) {
+  const source = asPlainObject(cell);
+  if (!Object.keys(source).length) return null;
+  if (Object.prototype.hasOwnProperty.call(source, 'value')) {
+    return source.value;
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'displayValue')) {
+    return source.displayValue;
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'source')) {
+    return source.source;
+  }
+  return '';
+}
+
+async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run) {
   const output = asPlainObject(runtimeOutput);
   const evaluation = asPlainObject(evalOutput);
   const kind = String(output.kind || '').trim().toLowerCase();
@@ -1665,15 +2015,89 @@ function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run) {
     runtimeRun.activeSheetId || runtimeRun.sheetId || output.sheetId || '',
   ).trim();
   const runtimeRootCellId = String(runtimeRun.rootCellId || '').trim().toUpperCase();
-  if (kind === 'cell' && (runtimeSheetId || output.sheetId) && (runtimeRootCellId || output.cellId)) {
-    return {
-      cells: {
-        [`${runtimeSheetId || String(output.sheetId).trim()}:${runtimeRootCellId || String(output.cellId).trim().toUpperCase()}`]:
-          Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
-            ? evaluation.computedValue
-            : '',
-      },
-    };
+  const declaredOutputs = collectRuntimeOutputs(runtimeOutput, evaluation);
+  const cells = {};
+  if (declaredOutputs.length && String(runtimeRun.sheetDocumentId || '').trim()) {
+    const sheetDocument = loadCollectionDocById(
+      'state',
+      'sheets',
+      String(runtimeRun.sheetDocumentId || '').trim(),
+    );
+    if (sheetDocument) {
+      const workbook = decodeWorkbookDocument(asPlainObject(sheetDocument.workbook));
+      const runtimeWorkbook = decodeWorkbookDocument(asPlainObject(sheetDocument.runtimeWorkbook));
+      declaredOutputs.forEach((entry) => {
+        const next = asPlainObject(entry);
+        const nextKind = String(next.kind || '').trim().toLowerCase();
+        const nextSheetId = String(next.sheetId || runtimeSheetId || '').trim();
+        if (!nextSheetId) return;
+        if (nextKind === 'cell') {
+          const nextCellId = String(next.cellId || '').trim().toUpperCase();
+          if (!nextCellId) return;
+          const runtimeCell = getWorkbookCellRecord(runtimeWorkbook, nextSheetId, nextCellId);
+          const workbookCell = getWorkbookCellRecord(workbook, nextSheetId, nextCellId);
+          const value =
+            buildCellPatchFromWorkbookCell(runtimeCell) ??
+            buildCellPatchFromWorkbookCell(workbookCell);
+          if (value != null) {
+            cells[`${nextSheetId}:${nextCellId}`] = value;
+          }
+          return;
+        }
+        if (nextKind === 'region') {
+          const startCellId = String(next.startCellId || '').trim().toUpperCase();
+          const endCellId = String(next.endCellId || '').trim().toUpperCase();
+          if (!startCellId || !endCellId) return;
+          const start = /^([A-Z]+)([0-9]+)$/.exec(startCellId);
+          const end = /^([A-Z]+)([0-9]+)$/.exec(endCellId);
+          if (!start || !end) return;
+          const startCol = start[1];
+          const endCol = end[1];
+          const rowStart = Math.min(parseInt(start[2], 10) || 1, parseInt(end[2], 10) || 1);
+          const rowEnd = Math.max(parseInt(start[2], 10) || 1, parseInt(end[2], 10) || 1);
+          let startIndex = 0;
+          let endIndex = 0;
+          for (let i = 0; i < startCol.length; i += 1) startIndex = startIndex * 26 + (startCol.charCodeAt(i) - 64);
+          for (let i = 0; i < endCol.length; i += 1) endIndex = endIndex * 26 + (endCol.charCodeAt(i) - 64);
+          const colStart = Math.min(startIndex, endIndex);
+          const colEnd = Math.max(startIndex, endIndex);
+          for (let row = rowStart; row <= rowEnd; row += 1) {
+            for (let col = colStart; col <= colEnd; col += 1) {
+              let label = '';
+              let nextCol = col;
+              while (nextCol > 0) {
+                const rem = (nextCol - 1) % 26;
+                label = String.fromCharCode(65 + rem) + label;
+                nextCol = Math.floor((nextCol - 1) / 26);
+              }
+              const cellId = `${label}${row}`;
+              const runtimeCell = getWorkbookCellRecord(runtimeWorkbook, nextSheetId, cellId);
+              const workbookCell = getWorkbookCellRecord(workbook, nextSheetId, cellId);
+              const value =
+                buildCellPatchFromWorkbookCell(runtimeCell) ??
+                buildCellPatchFromWorkbookCell(workbookCell);
+              if (value != null) {
+                cells[`${nextSheetId}:${cellId}`] = value;
+              }
+            }
+          }
+        }
+      });
+    }
+  }
+  if (
+    kind === 'cell' &&
+    (runtimeSheetId || output.sheetId) &&
+    (runtimeRootCellId || output.cellId)
+  ) {
+    cells[
+      `${runtimeSheetId || String(output.sheetId).trim()}:${runtimeRootCellId || String(output.cellId).trim().toUpperCase()}`
+    ] = Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
+      ? evaluation.computedValue
+      : '';
+  }
+  if (Object.keys(cells).length) {
+    return { cells };
   }
   const regionSheetId = runtimeSheetId || String(output.sheetId || '').trim();
   const regionStartCellId =
@@ -1738,7 +2162,21 @@ function pickStepConfigChannelLabels(step, run) {
     .map((item) =>
       String(item && typeof item === 'object' ? item.label || item.id || '' : item || '').trim(),
     )
-    .filter(Boolean);
+      .filter(Boolean);
+}
+
+function buildSnapshotChannelPayloadLookup(run) {
+  const snapshot = asPlainObject(run && run.snapshot);
+  const channels = Array.isArray(snapshot.channels) ? snapshot.channels : [];
+  const lookup = {};
+  channels.forEach((entry) => {
+    const item = asPlainObject(entry);
+    const label = String(item.label || item.id || '').trim().toLowerCase();
+    const payload = asPlainObject(item.payload);
+    if (!label || !Object.keys(payload).length) return;
+    lookup[label] = payload;
+  });
+  return lookup;
 }
 
 function buildBundledResourceLookup(definitionRecord) {
@@ -1920,6 +2358,9 @@ async function completeRunStepInternal(run, step, patch) {
   const nextCursor =
     steps.find((item) => String(item.status || '').trim().toLowerCase() !== 'completed') ||
     null;
+  const latestRun = (await VirtualFormulaRuns.findByIdAsync(run._id)) || run;
+  const currentResultPatch = asPlainObject(latestRun.resultPatch);
+  const currentStatusText = String(latestRun.statusText || run.statusText || '').trim();
 
   await VirtualFormulaRuns.updateAsync(run._id, {
     $set: {
@@ -1931,7 +2372,7 @@ async function completeRunStepInternal(run, step, patch) {
             : allCompleted
               ? 'completed'
               : 'running',
-      statusText: nextStatusText || run.statusText || '',
+      statusText: nextStatusText || currentStatusText,
       currentStepId: nextCursor ? nextCursor.stepId : '',
       currentPhase: allCompleted ? 'completed' : step.kind,
       waitingOn: nextStatus === 'waiting' ? nextWaitingOn : [],
@@ -1939,14 +2380,14 @@ async function completeRunStepInternal(run, step, patch) {
       resultPatch:
         nextStatus === 'completed' && Object.keys(nextResultPatch).length
           ? nextResultPatch
-          : run.resultPatch || {},
+          : currentResultPatch,
       resumeNoForceRefreshAI: false,
       error: nextError,
       leaseOwner: '',
       leaseUntil: null,
       completedAt:
-        nextStatus !== 'failed' && allCompleted ? new Date() : run.completedAt || null,
-      failedAt: nextStatus === 'failed' ? new Date() : run.failedAt || null,
+        nextStatus !== 'failed' && allCompleted ? new Date() : latestRun.completedAt || null,
+      failedAt: nextStatus === 'failed' ? new Date() : latestRun.failedAt || null,
     },
   });
 
@@ -1954,7 +2395,7 @@ async function completeRunStepInternal(run, step, patch) {
     cursor: nextCursor ? nextCursor.stepId : '',
     phase: allCompleted ? 'completed' : step.kind,
     stepId: step.stepId,
-    statusText: nextStatusText || run.statusText || '',
+    statusText: nextStatusText || currentStatusText,
     payload: {
       stepStatus: nextStatus,
       waitingOn: nextWaitingOn,
@@ -2098,9 +2539,15 @@ function buildRuntimeVirtualFormulaPackage(invocation) {
   const source = asPlainObject(invocation);
   const definition = asPlainObject(source.definition);
   const normalizedName = String(definition.name || source.definitionName || 'Runtime Formula').trim();
+  const normalizedTitle = String(definition.title || normalizedName).trim();
   const definitionId = buildRuntimeDefinitionId(normalizedName);
   const inputs = Array.isArray(definition.inputs) ? definition.inputs : [];
-  const output = asPlainObject(definition.output);
+  const outputs = Array.isArray(definition.outputs)
+    ? definition.outputs
+    : Object.keys(asPlainObject(definition.output)).length
+      ? [asPlainObject(definition.output)]
+      : [];
+  const output = asPlainObject(outputs[0]);
   const outputKind = String(source.outputKind || 'region').trim().toLowerCase() || 'region';
   const runtimeDefaults = {
     outputSheetId: String(output.sheetId || '').trim(),
@@ -2110,20 +2557,25 @@ function buildRuntimeVirtualFormulaPackage(invocation) {
   return normalizeVirtualFormulaPackage({
     manifest: {
       id: definitionId,
-      title: normalizedName,
+      title: normalizedTitle,
       description: String(definition.description || '').trim(),
       tags: ['runtime-formula'],
     },
     definition: {
       id: definitionId,
       name: normalizedName,
+      title: normalizedTitle,
       description: String(definition.description || '').trim(),
       inputs: inputs.map((entry, index) => ({
         id: entry && entry.cellId ? String(entry.cellId).toUpperCase() : `input-${index + 1}`,
         name: entry && entry.cellId ? String(entry.cellId).toUpperCase() : `Input ${index + 1}`,
         type: 'cell',
       })),
-      outputs: [{ name: outputKind, type: outputKind }],
+      outputs: (outputs.length ? outputs : [output]).map((entry, index) => ({
+        id: `output-${index + 1}`,
+        name: String(entry && entry.kind ? entry.kind : outputKind).trim(),
+        type: String(entry && entry.kind ? entry.kind : outputKind).trim(),
+      })),
       executionGraph: {
         version: 1,
         nodes: buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults),
@@ -2146,6 +2598,15 @@ function buildRuntimeVirtualFormulaPackage(invocation) {
           reportTabId: String(output.reportTabId || '').trim(),
           sourceCellId: String(source.outputSourceCellId || '').trim().toUpperCase(),
         },
+        runtimeOutputs: (outputs.length ? outputs : [output]).map((entry) => ({
+          kind: String(entry && entry.kind ? entry.kind : outputKind).trim().toLowerCase(),
+          sheetId: String(entry && entry.sheetId ? entry.sheetId : '').trim(),
+          cellId: String(entry && entry.cellId ? entry.cellId : '').trim().toUpperCase(),
+          startCellId: String(entry && entry.startCellId ? entry.startCellId : '').trim().toUpperCase(),
+          endCellId: String(entry && entry.endCellId ? entry.endCellId : '').trim().toUpperCase(),
+          reportTabId: String(entry && entry.reportTabId ? entry.reportTabId : '').trim(),
+          sourceCellId: String(source.outputSourceCellId || '').trim().toUpperCase(),
+        })),
       },
     },
     metadata: {
@@ -2367,6 +2828,236 @@ async function failRunFromExternalError(run, input = {}) {
     output: asPlainObject(source.output),
   });
   return failed.run;
+}
+
+async function reconcileAttachmentWaitingRun(run) {
+  const latestRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
+  if (!latestRun) return null;
+  if (String(latestRun.status || '').trim().toLowerCase() !== 'waiting') return latestRun;
+  if (!normalizeStringArray(latestRun.waitingOn).includes('attachment.processing')) {
+    return latestRun;
+  }
+
+  const waitStep = await findWaitingExternalStep(latestRun);
+  const waitOutput = asPlainObject(waitStep && waitStep.output);
+  const pendingInvocation = asPlainObject(waitOutput.pendingInvocation);
+  if (String(pendingInvocation.kind || '').trim().toLowerCase() !== 'attachment') {
+    return latestRun;
+  }
+
+  const definitionRecord = await getDefinitionRecordForRun(latestRun);
+  const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
+  const workbookId = String(metadata.sourceWorkbookId || latestRun.sheetDocumentId || '').trim();
+  const target = getActualAttachmentCellRefForWait(latestRun, waitStep);
+  const runAgeMs = getElapsedMsSince(latestRun.createdAt || latestRun.updatedAt);
+  if (!workbookId || !target.sheetId || !target.cellId) {
+    if (runAgeMs < VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS) return latestRun;
+    return failRunFromExternalError(latestRun, {
+      statusText: 'Attachment source is unavailable',
+      error: 'Attachment source is unavailable',
+      output: {
+        reason: 'missing-attachment-source',
+        workbookId,
+        target,
+      },
+    });
+  }
+
+  const sheetDocument = loadCollectionDocById('state', 'sheets', workbookId);
+  if (!sheetDocument) {
+    if (runAgeMs < VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS) return latestRun;
+    return failRunFromExternalError(latestRun, {
+      statusText: 'Source workbook is unavailable',
+      error: `Source workbook ${workbookId} is unavailable`,
+      output: {
+        reason: 'missing-source-workbook',
+        workbookId,
+        target,
+      },
+    });
+  }
+
+  const workbook = decodeWorkbookDocument(asPlainObject(sheetDocument.workbook));
+  const runtimeWorkbook = decodeWorkbookDocument(asPlainObject(sheetDocument.runtimeWorkbook));
+  const targetCell = getWorkbookCellRecord(workbook, target.sheetId, target.cellId);
+  const runtimeTargetCell = getWorkbookCellRecord(runtimeWorkbook, target.sheetId, target.cellId);
+  const attachment =
+    getWorkbookCellAttachment(runtimeTargetCell) ||
+    getWorkbookCellAttachment(targetCell);
+  if (isMaterializedAttachmentReady(attachment)) {
+    return resumeRunFromExternalSuccess(latestRun, {
+      statusText: String(
+        pendingInvocation.statusText || 'Attachment became available',
+      ).trim(),
+      output: {
+        waiting: false,
+        ready: true,
+        reconciled: true,
+        attachment: asPlainObject(attachment),
+      },
+    });
+  }
+
+  const attachmentError = String(attachment && attachment.error ? attachment.error : '').trim();
+  if (attachmentError) {
+    return failRunFromExternalError(latestRun, {
+      statusText: attachmentError,
+      error: attachmentError,
+      output: {
+        reason: 'attachment-error',
+        reconciled: true,
+        attachment: asPlainObject(attachment),
+      },
+    });
+  }
+
+  if (!targetCell) {
+    if (runAgeMs < VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS) return latestRun;
+    return failRunFromExternalError(latestRun, {
+      statusText: 'Attachment source cell is unavailable',
+      error: `Attachment source cell ${target.sheetId}!${target.cellId} is unavailable`,
+      output: {
+        reason: 'missing-attachment-cell',
+        workbookId,
+        target,
+      },
+    });
+  }
+
+  if (!isFormulaCellRecord(targetCell)) {
+    return latestRun;
+  }
+
+  const producerJobs = await getLatestJobsForSourceCell(workbookId, target.sheetId, target.cellId);
+  if (producerJobs.activeJob) {
+    return latestRun;
+  }
+  const latestProducerJob = producerJobs.latestJob;
+  const latestDeadLetter = producerJobs.latestDeadLetter;
+  const failureCandidate = pickMeaningfulProducerFailure(
+    producerJobs.jobs,
+    producerJobs.deadLetters,
+  );
+  const failureRecord = failureCandidate.record;
+  const latestProducerError = String(
+    (failureRecord && failureRecord.lastError) ||
+      (latestProducerJob && latestProducerJob.lastError) ||
+      (latestDeadLetter && latestDeadLetter.lastError) ||
+      '',
+  ).trim();
+  const latestProducerStatus = String(
+    (failureRecord && failureRecord.status) ||
+      (latestProducerJob && latestProducerJob.status) ||
+      '',
+  ).trim().toLowerCase();
+  if (
+    latestProducerError &&
+    (TERMINAL_JOB_STATUSES.has(latestProducerStatus) ||
+      failureCandidate.source === 'dead-letter' ||
+      latestDeadLetter)
+  ) {
+    return failRunFromExternalError(latestRun, {
+      statusText: latestProducerError,
+      error: latestProducerError,
+      output: {
+        reason: 'producer-job-failed',
+        reconciled: true,
+        producerJobId: String(
+          (failureCandidate.source === 'job' && failureRecord && failureRecord._id) ||
+            (latestProducerJob && latestProducerJob._id) ||
+            '',
+        ),
+        target,
+      },
+    });
+  }
+
+  if (
+    runAgeMs >= VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS &&
+    attachment &&
+    (attachment.pending === true || attachment.converting === true)
+  ) {
+    return failRunFromExternalError(latestRun, {
+      statusText: 'Attachment processing stalled',
+      error: `No active producer job found for pending attachment ${target.sheetId}!${target.cellId}`,
+      output: {
+        reason: 'producer-job-missing',
+        reconciled: true,
+        target,
+        attachment: asPlainObject(attachment),
+      },
+    });
+  }
+
+  return latestRun;
+}
+
+async function reconcileAdvanceRun(run) {
+  const latestRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
+  if (!latestRun) return null;
+  const status = String(latestRun.status || '').trim().toLowerCase();
+  if (status !== 'running') return latestRun;
+
+  const advanceJobs = await getLatestAdvanceJobsForRun(latestRun._id);
+  const activeJob = advanceJobs.activeJob;
+  if (activeJob) {
+    const startedAt = getDateValue(activeJob.startedAt || activeJob.createdAt);
+    const timeoutMs = Math.max(1_000, Number(activeJob.timeoutMs) || 0);
+    if (
+      startedAt &&
+      Date.now() - startedAt.getTime() >
+        timeoutMs + VIRTUAL_FORMULA_ADVANCE_TIMEOUT_GRACE_MS
+    ) {
+      return updateRunLifecycleState(latestRun, {
+        status: 'failed',
+        statusText: 'Virtual formula advance job timed out',
+        error: `Advance job ${String(activeJob._id || '')} exceeded ${timeoutMs} ms`,
+        currentPhase: 'failed',
+        waitingOn: [],
+        failedAt: nowDate(),
+        reason: 'advance-job-timeout',
+      });
+    }
+    return latestRun;
+  }
+
+  const latestJob = advanceJobs.latestJob;
+  const latestDeadLetter = advanceJobs.latestDeadLetter;
+  const latestJobStatus = String((latestJob && latestJob.status) || '').trim().toLowerCase();
+  const latestJobError = String(
+    (latestJob && latestJob.lastError) ||
+      (latestDeadLetter && latestDeadLetter.lastError) ||
+      '',
+  ).trim();
+  if (
+    latestJobError &&
+    ((latestJob && TERMINAL_JOB_STATUSES.has(latestJobStatus)) || latestDeadLetter)
+  ) {
+    return updateRunLifecycleState(latestRun, {
+      status: 'failed',
+      statusText: latestJobError,
+      error: latestJobError,
+      currentPhase: 'failed',
+      waitingOn: [],
+      failedAt: nowDate(),
+      reason: 'advance-job-failed',
+    });
+  }
+
+  return latestRun;
+}
+
+async function reconcileVirtualFormulaRunState(run) {
+  const latestRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
+  if (!latestRun) return null;
+  const status = String(latestRun.status || '').trim().toLowerCase();
+  if (status === 'waiting') {
+    return reconcileAttachmentWaitingRun(latestRun);
+  }
+  if (status === 'running') {
+    return reconcileAdvanceRun(latestRun);
+  }
+  return latestRun;
 }
 
 export async function resumeVirtualFormulaRunById(runId, payload = {}) {
@@ -3408,11 +4099,13 @@ async function processRunStepRecordInternal(run, step) {
 
     if (step.kind === 'snapshot-channel') {
       const labels = pickStepConfigChannelLabels(step, run);
+      const snapshotPayloadMap = buildSnapshotChannelPayloadLookup(run);
       const payloadMap = await getActiveChannelPayloadMap();
       const byLabel = {};
       labels.forEach((label) => {
-        const normalized = String(label || '').trim();
-        byLabel[normalized] = payloadMap[normalized] || null;
+        const normalized = String(label || '').trim().toLowerCase();
+        byLabel[normalized] =
+          snapshotPayloadMap[normalized] || payloadMap[normalized] || null;
       });
       return markRunStepCompleted(run, step, {
         statusText: String(step.label || 'Snapshotted channels').trim(),
@@ -3516,6 +4209,9 @@ async function processRunStepRecordInternal(run, step) {
             evaluation && Array.isArray(evaluation.spillMatrix)
               ? evaluation.spillMatrix
               : [],
+          runtimeOutputs: Array.isArray(evaluation && evaluation.runtimeOutputs)
+            ? evaluation.runtimeOutputs
+            : [],
           runtimeOutput: asPlainObject(
             evaluation && evaluation.runtimeOutput ? evaluation.runtimeOutput : {},
           ),
@@ -3530,7 +4226,9 @@ async function processRunStepRecordInternal(run, step) {
       const upstreamOutput = dependsOn.length
         ? asPlainObject(outputs[dependsOn[dependsOn.length - 1]])
         : asPlainObject(outputs['eval-output-source']);
-      const pendingInvocation = asPlainObject(upstreamOutput.pendingInvocation);
+      const pendingInvocation = Object.keys(asPlainObject(upstreamOutput.pendingInvocation)).length
+        ? asPlainObject(upstreamOutput.pendingInvocation)
+        : buildPendingAttachmentInvocationFromOutput(run, upstreamOutput);
       const waitingOn = normalizeStringArray(
         pendingInvocation.waitingOn && pendingInvocation.waitingOn.length
           ? pendingInvocation.waitingOn
@@ -3609,7 +4307,7 @@ async function processRunStepRecordInternal(run, step) {
             normalizeStringArray(step.dependsOn)[normalizeStringArray(step.dependsOn).length - 1]
           ],
       );
-      const derivedPatch = buildResultPatchFromRuntimeOutput(
+      const derivedPatch = await buildResultPatchFromRuntimeOutput(
         asPlainObject(evalOutput.runtimeOutput),
         evalOutput,
         run,
@@ -3632,9 +4330,10 @@ async function processRunStepRecordInternal(run, step) {
     }
 
     if (step.kind === 'finalize') {
+      const resultPatch = asPlainObject(step.config.resultPatch);
       return markRunStepCompleted(run, step, {
         statusText: String(step.label || 'Completed').trim(),
-        resultPatch: asPlainObject(step.config.resultPatch),
+        ...(Object.keys(resultPatch).length ? { resultPatch } : {}),
         output: { finalized: true },
       });
     }
@@ -3824,28 +4523,12 @@ registerMethods({
 
   async 'virtualFormulas.removeInstallation'(installationId) {
     check(installationId, String);
-    const normalizedInstallationId = String(installationId || '').trim();
-    if (!normalizedInstallationId) {
-      throw new AppError(
-        'virtual-formula-installation-not-found',
-        'Virtual formula installation not found',
-      );
-    }
-    const installation = await VirtualFormulaInstallations.findByIdAsync(
-      normalizedInstallationId,
-    );
-    if (!installation) {
-      throw new AppError(
-        'virtual-formula-installation-not-found',
-        'Virtual formula installation not found',
-      );
-    }
+    return removeVirtualFormulaInstallation(installationId);
+  },
 
-    await VirtualFormulaWatchers.removeAsync({
-      installationId: normalizedInstallationId,
-    });
-    await VirtualFormulaInstallations.removeAsync(normalizedInstallationId);
-    return { ok: true, installationId: normalizedInstallationId };
+  async 'virtualFormulas.uninstallInstallation'(installationId) {
+    check(installationId, String);
+    return removeVirtualFormulaInstallation(installationId);
   },
 
   async 'virtualFormulas.createRun'(input) {
@@ -3921,8 +4604,19 @@ registerMethods({
   async 'virtualFormulas.listRecentRuns'(limitInput) {
     check(limitInput, Match.Maybe(Number));
     const limit = Math.max(1, Math.min(20, Number(limitInput) || 3));
-    return withMonitorCache(`virtualFormulas.listRecentRuns:${limit}`, 500, () => {
+    return withMonitorCache(`virtualFormulas.listRecentRuns:${limit}`, 500, async () => {
       const definitionsById = loadDefinitionDisplayMap();
+      const recentRuns = loadRecentRunMonitorRecords(limit, definitionsById);
+      for (let index = 0; index < recentRuns.length; index += 1) {
+        const run = recentRuns[index];
+        if (!run || !run._id) continue;
+        if (!['running', 'waiting'].includes(String(run.status || '').trim().toLowerCase())) {
+          continue;
+        }
+        try {
+          await reconcileVirtualFormulaRunState(run);
+        } catch (_error) {}
+      }
       return loadRecentRunMonitorRecords(limit, definitionsById);
     });
   },
@@ -3930,7 +4624,13 @@ registerMethods({
   async 'virtualFormulas.getRunStatus'(runId) {
     check(runId, String);
     const normalizedRunId = String(runId || '').trim();
-    return withMonitorCache(`virtualFormulas.getRunStatus:${normalizedRunId}`, 250, () => {
+    return withMonitorCache(`virtualFormulas.getRunStatus:${normalizedRunId}`, 250, async () => {
+      const currentRun = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+      if (currentRun) {
+        try {
+          await reconcileVirtualFormulaRunState(currentRun);
+        } catch (_error) {}
+      }
       const definitionsById = loadDefinitionDisplayMap();
       const run = loadRunMonitorRecordById(normalizedRunId, definitionsById);
       if (!run) {
@@ -3944,6 +4644,15 @@ registerMethods({
         checkpoints,
       };
     });
+  },
+
+  async 'virtualFormulas.reconcileRun'(runId) {
+    check(runId, String);
+    const run = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
+    if (!run) {
+      throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
+    }
+    return reconcileVirtualFormulaRunState(run);
   },
 
   async 'virtualFormulas.setRunStatus'(runId, patch) {

@@ -4,10 +4,21 @@ import { extractFileContentWithConverter } from '../../../files/index.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
 import {
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
-} from '../../../settings/index.js';
+  findConfiguredChannelByConnectorId,
+  findConfiguredChannelById,
+  getChannelSettingsContextFromSource,
+  updateConfiguredChannelRecord,
+} from '../../configured-channels.js';
+import { getAppAuthConfig } from '../../../auth/index.js';
+import {
+  getOauthAccountById,
+  getOauthGrantById,
+  OauthGrants,
+  updateOauthGrant,
+  upsertOauthAccount,
+  upsertOauthGrant,
+} from '../../../oauth/index.js';
+import { getPublicAppBaseUrl } from '../../../../../lib/service-defaults.js';
 import {
   buildAttachmentSourceValue,
 } from '../../../artifacts/index.js';
@@ -90,7 +101,6 @@ function normalizeGoogleDriveSettings(settings) {
       source.oauthScopes ||
         'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
     ),
-    publicBaseUrl: normalizeText(source.publicBaseUrl),
     limit: Math.max(1, Math.min(100, parseInt(source.limit, 10) || 20)),
     apiBaseUrl: normalizeText(source.apiBaseUrl || 'https://www.googleapis.com/drive/v3').replace(
       /\/+$/,
@@ -102,8 +112,19 @@ function normalizeGoogleDriveSettings(settings) {
   };
 }
 
-function validateDriveSettings(settings) {
+function resolveGoogleDriveOauthClientSettings(settings) {
   const normalized = normalizeGoogleDriveSettings(settings);
+  const appAuth = getAppAuthConfig();
+  return {
+    ...normalized,
+    oauthClientId: normalized.oauthClientId || normalizeText(appAuth.googleClientId),
+    oauthClientSecret:
+      normalized.oauthClientSecret || normalizeText(appAuth.googleClientSecret),
+  };
+}
+
+function validateDriveSettings(settings) {
+  const normalized = resolveGoogleDriveOauthClientSettings(settings);
   if (
     !normalized.accessToken &&
     !(
@@ -140,12 +161,18 @@ function normalizeGoogleDrivePublicBaseUrl(value) {
   return text;
 }
 
-function buildGoogleDriveCallbackUrl(req, settings) {
+function buildGoogleDriveBaseOrigin(req) {
+  const configured = normalizeGoogleDrivePublicBaseUrl(getPublicAppBaseUrl());
+  if (configured) return configured;
+  return normalizeGoogleDrivePublicBaseUrl(buildRequestBaseUrl(req));
+}
+
+function buildGoogleDriveCallbackUrl(req) {
   const baseUrl = normalizeGoogleDrivePublicBaseUrl(
-    normalizeText(settings && settings.publicBaseUrl) || buildRequestBaseUrl(req),
+    buildGoogleDriveBaseOrigin(req),
   );
   if (!baseUrl) {
-    throw new Error('Public backend base URL is required for Google Drive OAuth');
+    throw new Error('Public app base URL is required for Google Drive OAuth');
   }
   if (
     new RegExp(`${GOOGLE_DRIVE_OAUTH_CALLBACK_PATH.replace(/\//g, '\\/')}(?:\\?.*)?$`).test(
@@ -201,29 +228,255 @@ function buildWorkspaceFolderName(channel, settings) {
   return `metacells-${channelId || 'drive'}`;
 }
 
+function buildDriveStoredChannelSettings(settings) {
+  const normalized = normalizeGoogleDriveSettings(settings);
+  return {
+    folderId: normalized.folderId,
+    workspaceFolderName: normalized.workspaceFolderName,
+    autoCreateWorkspaceFolder: normalized.autoCreateWorkspaceFolder,
+    oauthScopes: normalized.oauthScopes,
+    limit: normalized.limit,
+    apiBaseUrl: normalized.apiBaseUrl,
+    uploadBaseUrl: normalized.uploadBaseUrl,
+  };
+}
+
+function buildGoogleOauthClientKey() {
+  return normalizeText(getAppAuthConfig().googleClientId);
+}
+
+function hasDriveUsableOauthState(channel) {
+  const currentChannel = asPlainObject(channel);
+  const settings = normalizeGoogleDriveSettings(currentChannel.settings);
+  return Boolean(
+    normalizeText(currentChannel.oauthGrantId) ||
+      settings.oauthRefreshToken ||
+      settings.oauthAccessToken ||
+      settings.accessToken,
+  );
+}
+
 async function updateDriveChannelSettings(channelId, settingsPatch = {}, metaPatch = {}) {
   const normalizedChannelId = normalizeText(channelId);
   if (!normalizedChannelId) return;
-  const settingsSet = Object.fromEntries(
-    Object.keys(asPlainObject(settingsPatch)).map((key) => [
-      `communicationChannels.$.settings.${key}`,
-      settingsPatch[key],
-    ]),
+  await updateConfiguredChannelRecord(
+    normalizedChannelId,
+    metaPatch,
+    settingsPatch,
   );
-  const metaSet = Object.fromEntries(
-    Object.keys(asPlainObject(metaPatch)).map((key) => [`communicationChannels.$.${key}`, metaPatch[key]]),
-  );
-  await ensureDefaultSettings();
-  await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': normalizedChannelId },
+}
+
+async function loadDriveChannelRecord(channelId) {
+  const normalizedChannelId = normalizeText(channelId);
+  if (!normalizedChannelId) {
+    throw new Error('Channel id is required for Google Drive OAuth');
+  }
+  const channel = await findConfiguredChannelById(normalizedChannelId);
+  if (!channel) {
+    throw new Error('Google Drive communication channel not found');
+  }
+  return {
+    channel: asPlainObject(channel),
+  };
+}
+
+async function ensureLegacyDriveOauthGrant(channel, settings) {
+  const currentChannel = asPlainObject(channel);
+  const currentSettings = normalizeGoogleDriveSettings(settings);
+  if (normalizeText(currentChannel.oauthGrantId)) {
+    return {
+      oauthProvider: normalizeText(currentChannel.oauthProvider) || 'google',
+      oauthAccountId: normalizeText(currentChannel.oauthAccountId),
+      oauthGrantId: normalizeText(currentChannel.oauthGrantId),
+      grant: await getOauthGrantById(currentChannel.oauthGrantId),
+    };
+  }
+  if (normalizeText(currentChannel.id)) {
+    const inferredGrantCandidates = await OauthGrants.find({
+      provider: 'google',
+      resourceType: 'channel-connector',
+      resourceId: 'google-drive',
+      'metadata.channelId': normalizeText(currentChannel.id),
+      revokedAt: null,
+      status: 'active',
+    }).fetchAsync();
+    const inferredGrant = inferredGrantCandidates
+      .slice()
+      .sort((left, right) => {
+        const leftTime = Date.parse(
+          String(
+            (left && (left.lastRefreshAt || left.lastUsedAt || left.createdAt)) || '',
+          ),
+        );
+        const rightTime = Date.parse(
+          String(
+            (right && (right.lastRefreshAt || right.lastUsedAt || right.createdAt)) || '',
+          ),
+        );
+        return (Number.isFinite(rightTime) ? rightTime : 0) - (Number.isFinite(leftTime) ? leftTime : 0);
+      })[0] || null;
+    if (inferredGrant) {
+      const inferredAccount = await getOauthAccountById(inferredGrant.accountId);
+      await updateDriveChannelSettings(
+        currentChannel.id,
+        {},
+        {
+          oauthProvider: 'google',
+          oauthAccountId: normalizeText(inferredGrant.accountId),
+          oauthGrantId: normalizeText(inferredGrant._id),
+        },
+      );
+      await markOauthChannelConnected(currentChannel.id, {
+        authType: 'oauth',
+        oauthProvider: 'google',
+        oauthAccountId: normalizeText(inferredGrant.accountId),
+        oauthGrantId: normalizeText(inferredGrant._id),
+        accountLabel: normalizeText(
+          inferredAccount &&
+            (inferredAccount.displayName || inferredAccount.email || inferredAccount.providerAccountId),
+        ),
+        accountKey: normalizeText(
+          inferredAccount &&
+            (inferredAccount.email || inferredAccount.providerAccountId),
+        ),
+        externalAccountId: normalizeText(
+          inferredAccount && inferredAccount.providerAccountId,
+        ),
+        grantedScopes:
+          Array.isArray(inferredGrant.grantedScopes) ? inferredGrant.grantedScopes : [],
+        requiredScopes:
+          Array.isArray(inferredGrant.requiredScopes) ? inferredGrant.requiredScopes : [],
+        lastTestAt: new Date(),
+        lastTestMessage: 'Recovered Google Drive OAuth grant link',
+      });
+      return {
+        oauthProvider: 'google',
+        oauthAccountId: normalizeText(inferredGrant.accountId),
+        oauthGrantId: normalizeText(inferredGrant._id),
+        grant: inferredGrant,
+      };
+    }
+  }
+  if (
+    !currentSettings.oauthRefreshToken &&
+    !currentSettings.oauthAccessToken &&
+    !currentSettings.accessToken
+  ) {
+    return {
+      oauthProvider: normalizeText(currentChannel.oauthProvider) || 'google',
+      oauthAccountId: normalizeText(currentChannel.oauthAccountId),
+      oauthGrantId: '',
+      grant: null,
+    };
+  }
+
+  const providerAccountId =
+    normalizeText(currentChannel.externalAccountId) ||
+    normalizeText(currentChannel.accountKey) ||
+    normalizeText(currentChannel.accountLabel) ||
+    normalizeText(currentChannel.id) ||
+    crypto.randomUUID();
+  const emailCandidate =
+    normalizeText(currentChannel.accountKey).includes('@')
+      ? normalizeText(currentChannel.accountKey)
+      : normalizeText(currentChannel.accountLabel).includes('@')
+        ? normalizeText(currentChannel.accountLabel)
+        : '';
+  const account = await upsertOauthAccount({
+    provider: 'google',
+    providerAccountId,
+    email: emailCandidate,
+    displayName:
+      normalizeText(currentChannel.accountLabel) ||
+      normalizeText(currentChannel.label) ||
+      emailCandidate,
+    metadata: {
+      connectorId: 'google-drive',
+      channelId: normalizeText(currentChannel.id),
+      migratedFrom: 'communicationChannels.settings',
+    },
+  });
+  const grant = await upsertOauthGrant({
+    provider: 'google',
+    accountId: String(account && account._id ? account._id : ''),
+    clientKey: buildGoogleOauthClientKey(),
+    resourceType: 'channel-connector',
+    resourceId: 'google-drive',
+    grantedScopes:
+      Array.isArray(currentChannel.grantedScopes) && currentChannel.grantedScopes.length
+        ? currentChannel.grantedScopes
+        : currentSettings.oauthScopes,
+    requiredScopes:
+      Array.isArray(currentChannel.requiredScopes) && currentChannel.requiredScopes.length
+        ? currentChannel.requiredScopes
+        : currentSettings.oauthScopes,
+    refreshToken: currentSettings.oauthRefreshToken,
+    accessToken: currentSettings.oauthAccessToken || currentSettings.accessToken,
+    expiresAt: currentSettings.accessTokenExpiresAt,
+    metadata: {
+      connectorId: 'google-drive',
+      channelId: normalizeText(currentChannel.id),
+      migratedFrom: 'communicationChannels.settings',
+    },
+  });
+
+  await updateDriveChannelSettings(
+    currentChannel.id,
     {
-      $set: {
-        ...settingsSet,
-        ...metaSet,
-        updatedAt: new Date(),
-      },
+      oauthRefreshToken: '',
+      oauthAccessToken: '',
+      accessToken: '',
+      accessTokenExpiresAt: '',
+    },
+    {
+      oauthProvider: 'google',
+      oauthAccountId: String(account && account._id ? account._id : ''),
+      oauthGrantId: String(grant && grant._id ? grant._id : ''),
     },
   );
+
+  return {
+    oauthProvider: 'google',
+    oauthAccountId: String(account && account._id ? account._id : ''),
+    oauthGrantId: String(grant && grant._id ? grant._id : ''),
+    grant,
+  };
+}
+
+async function resolveDriveOauthContext(channel, settings) {
+  const currentChannel = asPlainObject(channel);
+  const migrated = await ensureLegacyDriveOauthGrant(currentChannel, settings);
+  const oauthGrantId = normalizeText(
+    (migrated && migrated.oauthGrantId) || currentChannel.oauthGrantId,
+  );
+  const grant =
+    migrated && migrated.grant
+      ? migrated.grant
+      : oauthGrantId
+        ? await getOauthGrantById(oauthGrantId)
+        : null;
+  const normalized = normalizeGoogleDriveSettings(settings);
+  const grantRefreshToken = normalizeText(grant && grant.refreshToken);
+  const grantAccessToken = normalizeText(grant && grant.accessToken);
+  const grantExpiresAt = normalizeText(grant && grant.expiresAt);
+
+  return {
+    oauthProvider: normalizeText(
+      (migrated && migrated.oauthProvider) || currentChannel.oauthProvider || 'google',
+    ),
+    oauthAccountId: normalizeText(
+      (migrated && migrated.oauthAccountId) || currentChannel.oauthAccountId,
+    ),
+    oauthGrantId,
+    grant,
+    settings: {
+      ...normalized,
+      oauthRefreshToken: normalized.oauthRefreshToken || grantRefreshToken,
+      oauthAccessToken: normalized.oauthAccessToken || grantAccessToken,
+      accessToken: normalized.accessToken || grantAccessToken,
+      accessTokenExpiresAt: normalized.accessTokenExpiresAt || grantExpiresAt,
+    },
+  };
 }
 
 async function exchangeGoogleRefreshToken(validated) {
@@ -279,14 +532,37 @@ async function exchangeGoogleRefreshToken(validated) {
   };
 }
 
-async function buildDriveRuntimeSettings(settings) {
-  const validated = validateDriveSettings(settings);
+async function buildDriveRuntimeSettings(settings, channel = null) {
+  const oauthContext = await resolveDriveOauthContext(channel, settings);
+  const validated = validateDriveSettings(oauthContext.settings);
   const token = await exchangeGoogleRefreshToken(validated);
-  return {
+  const runtimeSettings = {
     ...validated,
-    accessToken: normalizeText(token.accessToken || validated.accessToken || validated.oauthAccessToken),
+    accessToken: normalizeText(
+      token.accessToken || validated.accessToken || validated.oauthAccessToken,
+    ),
     accessTokenExpiresAt: normalizeText(token.expiresAt || validated.accessTokenExpiresAt),
   };
+  if (oauthContext.oauthGrantId) {
+    await updateOauthGrant(oauthContext.oauthGrantId, {
+      accessToken: runtimeSettings.accessToken,
+      refreshToken: validated.oauthRefreshToken,
+      expiresAt: runtimeSettings.accessTokenExpiresAt,
+      grantedScopes:
+        (oauthContext.grant && oauthContext.grant.grantedScopes) ||
+        (channel && channel.grantedScopes) ||
+        validated.oauthScopes,
+      requiredScopes:
+        (channel && channel.requiredScopes) ||
+        (oauthContext.grant && oauthContext.grant.requiredScopes) ||
+        validated.oauthScopes,
+      lastRefreshAt: new Date(),
+      lastUsedAt: new Date(),
+      lastError: '',
+      status: 'active',
+    });
+  }
+  return runtimeSettings;
 }
 
 async function callDriveApi(validated, path, options = {}) {
@@ -726,8 +1002,8 @@ async function resolveUploadBinary(source, attachments) {
   };
 }
 
-export async function testGoogleDriveConnection(settings) {
-  const validated = await buildDriveRuntimeSettings(settings);
+export async function testGoogleDriveConnection(settings, channel = null) {
+  const validated = await buildDriveRuntimeSettings(settings, channel);
   const payload = await callDriveApi(
     validated,
     '/files?pageSize=1&fields=files(id,name)',
@@ -765,7 +1041,7 @@ export async function handleGoogleDriveEvent(eventType, payload) {
 }
 
 export async function pollGoogleDriveFiles(settings, channel) {
-  const validated = await buildDriveRuntimeSettings(settings);
+  const validated = await buildDriveRuntimeSettings(settings, channel);
   const workspace = await ensureDriveWorkspaceFolder(validated, channel);
   const scopedSettings = workspace.folderId
     ? { ...validated, folderId: workspace.folderId }
@@ -804,7 +1080,7 @@ export async function sendGoogleDriveMessage(payload) {
     source.settings && typeof source.settings === 'object'
       ? source.settings
       : {};
-  const validated = await buildDriveRuntimeSettings(settings);
+  const validated = await buildDriveRuntimeSettings(settings, source.channel || null);
   const attachments = Array.isArray(source.attachments)
     ? source.attachments.filter((item) => item && typeof item === 'object')
     : [];
@@ -832,7 +1108,7 @@ export async function sendGoogleDriveMessage(payload) {
 }
 
 export async function searchGoogleDriveChannel({ channel, settings, query, options }) {
-  const validated = await buildDriveRuntimeSettings(settings);
+  const validated = await buildDriveRuntimeSettings(settings, channel);
   const scopedSettings = {
     ...validated,
     folderId: normalizeText((options && options.folderId) || validated.folderId),
@@ -854,24 +1130,17 @@ export async function searchGoogleDriveChannel({ channel, settings, query, optio
   };
 }
 
-async function resolveDriveChannelContext(preferredLabel = '') {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  const channels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
-    ? settingsDoc.communicationChannels
-    : [];
-  const targetLabel = normalizeText(preferredLabel).toLowerCase();
-  const exact = channels.find((channel) => {
-    if (!channel || String(channel.connectorId || '') !== 'google-drive') return false;
-    return normalizeText(channel.label).toLowerCase() === targetLabel;
+async function resolveDriveChannelContext(preferredLabel = '', contextOrOptions = null) {
+  const channel = await findConfiguredChannelByConnectorId('google-drive', {
+    preferredLabel,
+    contextOrOptions,
+    includeDisabled: false,
+    preferChannel: (candidate) =>
+      hasDriveUsableOauthState(candidate) &&
+      ['connected', 'oauth-in-progress'].includes(
+        normalizeText(candidate && (candidate.authState || candidate.status)).toLowerCase(),
+      ),
   });
-  const fallback = channels.find(
-    (channel) =>
-      channel &&
-      String(channel.connectorId || '') === 'google-drive' &&
-      channel.enabled !== false,
-  );
-  const channel = exact || fallback;
   if (!channel) {
     throw new Error('Google Drive communication channel is not configured');
   }
@@ -897,8 +1166,12 @@ async function resolveGoogleDriveFormulaInvocation(source) {
   }
 
   try {
-    const { channel, settings } = await resolveDriveChannelContext(channelLabel);
-    const validated = await buildDriveRuntimeSettings(settings);
+    const settingsContext = await getChannelSettingsContextFromSource(input);
+    const { channel, settings } = await resolveDriveChannelContext(
+      channelLabel,
+      settingsContext,
+    );
+    const validated = await buildDriveRuntimeSettings(settings, channel);
 
     if (kind === 'search') {
       const limit = Math.max(1, Math.min(100, parseInt(input.limit, 10) || validated.limit));
@@ -972,11 +1245,17 @@ async function beginGoogleDriveOAuthConnect({
   req,
 }) {
   const normalizedChannelId = normalizeText(channelId);
-  if (!normalizedChannelId) {
-    throw new Error('Channel id is required for Google Drive OAuth');
-  }
-  const validated = normalizeGoogleDriveSettings(settings);
-  const redirectUri = buildGoogleDriveCallbackUrl(req, settings);
+  const { channel: existingChannel } = await loadDriveChannelRecord(
+    normalizedChannelId,
+  );
+  const nextLabel =
+    normalizeText(label || existingChannel.label || 'Google Drive') || 'Google Drive';
+  const nextSettings = normalizeGoogleDriveSettings({
+    ...asPlainObject(existingChannel.settings),
+    ...asPlainObject(settings),
+  });
+  const redirectUri = buildGoogleDriveCallbackUrl(req);
+  const validated = resolveGoogleDriveOauthClientSettings(nextSettings);
   if (!validated.oauthClientId) {
     throw new Error('OAuth client ID is required for Google Drive connect');
   }
@@ -987,14 +1266,25 @@ async function beginGoogleDriveOAuthConnect({
     throw new Error('Google Drive OAuth scopes are required');
   }
 
+  await updateDriveChannelSettings(normalizedChannelId, nextSettings, {
+    connectorId: normalizeText(existingChannel.connectorId) || 'google-drive',
+    type: normalizeText(existingChannel.type) || 'google-drive',
+    label: nextLabel,
+    enabled: enabled !== false,
+    status: 'oauth-in-progress',
+    authType: 'oauth',
+    authState: 'oauth-in-progress',
+    authUpdatedAt: new Date(),
+    authError: '',
+  });
+
   const session = await createChannelOauthSession({
     connectorId: 'google-drive',
     channelId: normalizedChannelId,
-    label,
+    label: nextLabel,
     enabled,
     settings: {
-      ...asPlainObject(settings),
-      publicBaseUrl: normalizeText(settings && settings.publicBaseUrl),
+      ...nextSettings,
     },
     clientType,
     returnTo,
@@ -1022,6 +1312,7 @@ async function beginGoogleDriveOAuthConnect({
 
   return {
     ok: true,
+    authUrl: url.toString(),
     url: url.toString(),
     state: session.state,
     expiresAt: session.expiresAt,
@@ -1029,7 +1320,7 @@ async function beginGoogleDriveOAuthConnect({
 }
 
 async function exchangeGoogleCodeForTokens(session, code) {
-  const settings = normalizeGoogleDriveSettings(session && session.settings);
+  const settings = resolveGoogleDriveOauthClientSettings(session && session.settings);
   const redirectUri = normalizeText(session && session.metadata && session.metadata.redirectUri);
   const response = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
     method: 'POST',
@@ -1091,6 +1382,9 @@ async function completeGoogleDriveOAuthConnect(req) {
     if (!code) throw new Error('Google Drive OAuth callback is missing code');
     const tokens = await exchangeGoogleCodeForTokens(session, code);
     const settings = normalizeGoogleDriveSettings(session.settings);
+    const currentChannel = (await loadDriveChannelRecord(session.channelId)).channel;
+    const grantedScopes = normalizeScopeList(tokens.scope || session.metadata?.oauthScopes);
+    const requiredScopes = normalizeScopeList(session.metadata && session.metadata.oauthScopes);
     const runtimeSettings = await buildDriveRuntimeSettings({
       ...session.settings,
       oauthAccessToken: normalizeText(tokens.access_token),
@@ -1108,34 +1402,74 @@ async function completeGoogleDriveOAuthConnect(req) {
       id: session.channelId,
       label: session.label,
     });
+    const account = await upsertOauthAccount({
+      provider: 'google',
+      providerAccountId: normalizeText(user.permissionId || user.emailAddress || session.channelId),
+      email: normalizeText(user.emailAddress),
+      displayName: normalizeText(user.displayName || user.emailAddress || session.label),
+      metadata: {
+        connectorId: 'google-drive',
+        channelId: session.channelId,
+      },
+    });
+    const grant = await upsertOauthGrant({
+      id: normalizeText(currentChannel && currentChannel.oauthGrantId),
+      provider: 'google',
+      accountId: String(account && account._id ? account._id : ''),
+      clientKey: buildGoogleOauthClientKey(),
+      resourceType: 'channel-connector',
+      resourceId: 'google-drive',
+      grantedScopes,
+      requiredScopes,
+      refreshToken:
+        normalizeText(tokens.refresh_token) || settings.oauthRefreshToken,
+      accessToken: normalizeText(tokens.access_token),
+      expiresAt:
+        Number(tokens.expires_in) > 0
+          ? new Date(Date.now() + Number(tokens.expires_in) * 1000).toISOString()
+          : '',
+      metadata: {
+        connectorId: 'google-drive',
+        channelId: session.channelId,
+      },
+      lastRefreshAt: new Date(),
+      lastUsedAt: new Date(),
+      lastError: '',
+      status: 'active',
+    });
     await updateDriveChannelSettings(
       session.channelId,
       {
-        oauthAccessToken: normalizeText(tokens.access_token),
-        accessToken: normalizeText(tokens.access_token),
-        oauthRefreshToken:
-          normalizeText(tokens.refresh_token) || settings.oauthRefreshToken,
-        accessTokenExpiresAt:
-          Number(tokens.expires_in) > 0
-            ? new Date(Date.now() + Number(tokens.expires_in) * 1000).toISOString()
-            : '',
-        folderId: normalizeText(workspace.folderId),
-        workspaceFolderName:
-          normalizeText(workspace.name) ||
-          buildWorkspaceFolderName({ id: session.channelId }, session.settings),
+        ...buildDriveStoredChannelSettings({
+          ...settings,
+          folderId: normalizeText(workspace.folderId),
+          workspaceFolderName:
+            normalizeText(workspace.name) ||
+            buildWorkspaceFolderName({ id: session.channelId }, session.settings),
+        }),
+        oauthRefreshToken: '',
+        oauthAccessToken: '',
+        accessToken: '',
+        accessTokenExpiresAt: '',
       },
       {
+        oauthProvider: 'google',
+        oauthAccountId: String(account && account._id ? account._id : ''),
+        oauthGrantId: String(grant && grant._id ? grant._id : ''),
         lastTestAt: new Date(),
         lastTestMessage: 'Google Drive OAuth connected',
       },
     );
     await markOauthChannelConnected(session.channelId, {
       authType: 'oauth',
+      oauthProvider: 'google',
+      oauthAccountId: String(account && account._id ? account._id : ''),
+      oauthGrantId: String(grant && grant._id ? grant._id : ''),
       accountLabel: normalizeText(user.displayName || user.emailAddress),
       accountKey: normalizeText(user.emailAddress || user.permissionId),
       externalAccountId: normalizeText(user.permissionId),
-      grantedScopes: normalizeScopeList(tokens.scope || session.metadata?.oauthScopes),
-      requiredScopes: normalizeScopeList(session.metadata && session.metadata.oauthScopes),
+      grantedScopes,
+      requiredScopes,
       lastTestAt: new Date(),
       lastTestMessage: 'Google Drive OAuth connected',
     });
@@ -1187,7 +1521,7 @@ const GOOGLE_DRIVE_HANDLER = defineChannelHandler({
     actions: ['test', 'upload', 'poll', 'search'],
     entities: ['file', 'folder', 'change'],
   },
-  testConnection: async ({ settings }) => testGoogleDriveConnection(settings),
+  testConnection: async ({ channel, settings }) => testGoogleDriveConnection(settings, channel),
   send: async ({ settings, payload, channel }) =>
     sendGoogleDriveMessage({ ...(payload || {}), settings, channel }),
   poll: async ({ settings, channel }) => pollGoogleDriveFiles(settings, channel),

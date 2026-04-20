@@ -1,0 +1,45 @@
+{
+  "provider": {
+    "id": "template-video-node",
+    "name": "Template Video Provider (Node.js)",
+    "type": "local_video",
+    "baseUrlTemplate": "http://127.0.0.1:{port}",
+    "enabled": true,
+    "capabilities": {
+      "text2video": {
+        "enabled": true,
+        "apiStyle": "local-video-generator",
+        "defaultModelId": "demo-mp4",
+        "models": [
+          {
+            "id": "demo-mp4",
+            "label": "Demo MP4"
+          }
+        ],
+        "mimeType": "video/mp4",
+        "fileExtension": "mp4"
+      }
+    }
+  },
+  "runtime": {
+    "kind": "local-service",
+    "network": {
+      "bind": "127.0.0.1",
+      "preferredPort": 5711,
+      "portRange": [5711, 5799]
+    },
+    "start": {
+      "type": "command",
+      "cwd": ".",
+      "cmd": "node server.js",
+      "env": {
+        "HOST": "{host}",
+        "PORT": "{port}"
+      }
+    },
+    "health": {
+      "path": "/health"
+    }
+  }
+}
+

@@ -243,6 +243,7 @@ export class FormulaEngine {
           return isPendingDependencyMessage(askEmptyMessage) ? '...' : '';
         }
         this.recordAIPromptDependencies(options, promptDependencies);
+        if (this.shouldCollectDependenciesOnly(options)) return '...';
         if (!this.arePromptDependenciesResolved(sheetId, promptRaw, options))
           return '...';
         var opts = options || {};
@@ -307,6 +308,13 @@ export class FormulaEngine {
           );
           return isPendingDependencyMessage(listEmptyMessage) ? '...' : '';
         }
+        if (this.shouldCollectDependenciesOnly(options)) {
+          this.recordAIPromptDependencies(
+            options,
+            this.collectAIPromptDependencies(sheetId, listPrompt),
+          );
+          return '...';
+        }
         var listOpts = options || {};
         var listResult = this.listAI(
           sheetId,
@@ -360,6 +368,13 @@ export class FormulaEngine {
             tableSpec.placeholder || tableEmptyMessage,
           );
           return isPendingDependencyMessage(tableEmptyMessage) ? '...' : '';
+        }
+        if (this.shouldCollectDependenciesOnly(options)) {
+          this.recordAIPromptDependencies(
+            options,
+            this.collectAIPromptDependencies(sheetId, tableSpec.prompt),
+          );
+          return '...';
         }
         var tableOpts = options || {};
         var tableResult = this.tableAI(
@@ -574,6 +589,11 @@ export class FormulaEngine {
       : null;
   }
 
+  shouldCollectDependenciesOnly(options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    return opts.collectDependenciesOnly === true;
+  }
+
   setDisplayPlaceholder(options, value) {
     var runtimeMeta = this.getRuntimeMeta(options);
     if (!runtimeMeta) return;
@@ -640,6 +660,7 @@ export class FormulaEngine {
       askAI: (text) => {
         var dependencies = this.collectAIPromptDependencies(sheetId, text);
         this.recordAIPromptDependencies(options, dependencies);
+        if (this.shouldCollectDependenciesOnly(options)) return '...';
         if (!this.arePromptDependenciesResolved(sheetId, text, options))
           return '...';
         var prepared = this.prepareAIPrompt(
@@ -682,6 +703,8 @@ export class FormulaEngine {
         this.recalc(sheetId, cellId, condition, targetCellRef, stack),
       update: (targetCellRef, newFormulaValue) =>
         this.updateCellFormula(sheetId, cellId, targetCellRef, newFormulaValue),
+      append: (targetCellRef, appendedText) =>
+        this.appendCellText(sheetId, cellId, targetCellRef, appendedText),
       sheetRef: (sheetName, refCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
         if (!refSheetId) throw new Error('Unknown sheet: ' + sheetName);

@@ -65,31 +65,10 @@ export default defineChannelConnector({
       defaultValue: true,
     },
     {
-      key: 'oauthClientId',
-      label: 'OAuth client ID',
-      type: 'text',
-      placeholder: 'Google OAuth client id',
-      defaultValue: '',
-    },
-    {
-      key: 'oauthClientSecret',
-      label: 'OAuth client secret',
-      type: 'password',
-      placeholder: 'Google OAuth client secret',
-      defaultValue: '',
-    },
-    {
       key: 'oauthRefreshToken',
       label: 'OAuth refresh token',
       type: 'password',
       placeholder: 'Google OAuth refresh token',
-      defaultValue: '',
-    },
-    {
-      key: 'oauthAccessToken',
-      label: 'OAuth access token',
-      type: 'password',
-      placeholder: 'Optional cached access token',
       defaultValue: '',
     },
     {
@@ -158,7 +137,7 @@ export default defineChannelConnector({
     'Use /gmail in formulas to bind logic to the latest Gmail event and message payload.',
     "Use `' /gmail ...` with Prompt mode Value, List, or Table to process Gmail events into workbook results.",
     'Use `/gmail:send:{"to":"user@example.com","subj":"Hi","body":"hello"}` to send outbound mail through Gmail SMTP.',
-    'OAuth mode uses Google client id, client secret, and refresh token to mint access tokens for IMAP/SMTP.',
+    'OAuth mode uses the app Google OAuth client and the channel refresh token to mint access tokens for IMAP/SMTP.',
     'App-password mode is still supported when OAuth is disabled. App passwords usually require 2-Step Verification to be enabled on the Google account.',
   ],
 });

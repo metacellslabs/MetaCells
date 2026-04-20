@@ -192,6 +192,29 @@ function getCellAIOverrideMeta(app, cellId) {
   };
 }
 
+function getDefaultProviderSelection(app, capabilityKey) {
+  var defaults =
+    app && app.defaultAIProviders && typeof app.defaultAIProviders === 'object'
+      ? app.defaultAIProviders
+      : null;
+  if (!defaults) return null;
+  var aliases = getCapabilityAliases(capabilityKey);
+  for (var i = 0; i < aliases.length; i++) {
+    var key = aliases[i];
+    var selection =
+      defaults[key] && typeof defaults[key] === 'object' ? defaults[key] : null;
+    if (!selection) continue;
+    var providerId = String(selection.providerId || '').trim();
+    var modelId = String(selection.modelId || '').trim();
+    if (!providerId && !modelId) continue;
+    return {
+      providerId: providerId,
+      modelId: modelId,
+    };
+  }
+  return null;
+}
+
 function buildProviderList(app, capabilityKey) {
   var providers = Array.isArray(app && app.availableAIProviders)
     ? app.availableAIProviders
@@ -255,14 +278,25 @@ export function collectAttachmentProviderUi(app, activeCellId, rawValue, locked)
   }
   var providerOptions = buildProviderList(app, formula.capabilityKey);
   var override = getCellAIOverrideMeta(app, cellId);
+  var defaultSelection = getDefaultProviderSelection(app, formula.capabilityKey);
   var activeProviderId = String(app && app.activeAIProviderId ? app.activeAIProviderId : '').trim();
   var selectedProvider =
     getProviderById(providerOptions, override && override.providerId) ||
+    getProviderById(providerOptions, defaultSelection && defaultSelection.providerId) ||
     getProviderById(providerOptions, activeProviderId) ||
     providerOptions[0] ||
     null;
+  var preferredModelId = String((override && override.modelId) || '').trim();
+  if (
+    !preferredModelId &&
+    selectedProvider &&
+    String((defaultSelection && defaultSelection.providerId) || '').trim() ===
+      String(selectedProvider.id || '').trim()
+  ) {
+    preferredModelId = String((defaultSelection && defaultSelection.modelId) || '').trim();
+  }
   var selectedModelId =
-    String((override && override.modelId) || (selectedProvider && selectedProvider.model) || '').trim();
+    String(preferredModelId || (selectedProvider && selectedProvider.model) || '').trim();
   return {
     visible: true,
     disabled: locked === true || !providerOptions.length,
@@ -279,7 +313,12 @@ export function collectAttachmentProviderUi(app, activeCellId, rawValue, locked)
   };
 }
 
-export function setAvailableAIProviders(app, providers, activeProviderId) {
+export function setAvailableAIProviders(
+  app,
+  providers,
+  activeProviderId,
+  defaultAIProviders,
+) {
   app.availableAIProviders = Array.isArray(providers)
     ? providers
         .map(function (provider) {
@@ -288,6 +327,10 @@ export function setAvailableAIProviders(app, providers, activeProviderId) {
         .filter(Boolean)
     : [];
   app.activeAIProviderId = String(activeProviderId || '').trim();
+  app.defaultAIProviders =
+    defaultAIProviders && typeof defaultAIProviders === 'object'
+      ? JSON.parse(JSON.stringify(defaultAIProviders))
+      : {};
   if (typeof app.publishUiState === 'function') app.publishUiState();
 }
 

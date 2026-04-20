@@ -1,3 +1,5 @@
+import { getAIResultMode } from '../../lib/ai-formula.js';
+
 // Description: recalc methods extracted from FormulaEngine for smaller logical modules.
 export const recalcMethods = {
   recalc(sheetId, sourceCellId, condition, targetCellRef, stack) {
@@ -53,6 +55,37 @@ export const recalcMethods = {
       target.sheetId,
       target.cellId,
     );
+    if (prevRaw === nextRaw) return true;
+    this.storageService.setCellValue(target.sheetId, target.cellId, nextRaw);
+    return true;
+  },
+
+  appendCellText(sourceSheetId, sourceCellId, targetCellRef, appendedText) {
+    var target = this.normalizeUpdateTarget(
+      sourceSheetId,
+      sourceCellId,
+      targetCellRef,
+    );
+    if (!target) return false;
+
+    var prevRaw = String(
+      this.storageService.getCellValue(target.sheetId, target.cellId) || '',
+    );
+    var targetMeta =
+      this.storageService &&
+      typeof this.storageService.getCellMeta === 'function'
+        ? this.storageService.getCellMeta(target.sheetId, target.cellId)
+        : null;
+
+    if (
+      this.parseAttachmentSource(prevRaw) ||
+      (String(prevRaw).trim().charAt(0) === '=' &&
+        !getAIResultMode(prevRaw, targetMeta))
+    ) {
+      throw new Error('APPEND target must be a text or AI cell');
+    }
+
+    var nextRaw = prevRaw + String(appendedText == null ? '' : appendedText);
     if (prevRaw === nextRaw) return true;
     this.storageService.setCellValue(target.sheetId, target.cellId, nextRaw);
     return true;

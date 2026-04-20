@@ -125,6 +125,12 @@ export default defineFormula({
     );
     const durationSeconds = resolveDurationArg(helpers.firstScalar(args[2]));
     if (!prompt) return '';
+    if (options && options.collectDependenciesOnly) {
+      return buildPendingAttachment(
+        `${String(cellId || 'video').toLowerCase()}.mp4`,
+        'Generating video...',
+      );
+    }
     if (!engine || !engine.aiService || typeof engine.aiService.generateVideoAttachment !== 'function') {
       throw new Error('VIDEO: AI video generation is unavailable');
     }

@@ -1,5 +1,30 @@
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
+import { getAppAuthConfig } from '../../../auth/index.js';
+import { updateOauthGrant, upsertOauthAccount, upsertOauthGrant } from '../../../oauth/index.js';
+import {
+  beginChannelOauthConnect,
+  buildOauthCallbackUrl,
+  buildProviderOauthStatusRedirect,
+  firstNonEmpty,
+  normalizeScopeList,
+  normalizeText,
+  renderOauthResultPage,
+  resolveProviderOauthResultRedirect,
+  updateChannelOauthMetadata,
+} from '../oauth-connect-helpers.js';
+import { consumeChannelOauthSession } from '../oauth-sessions.js';
+import {
+  markOauthChannelConnected,
+  markOauthChannelError,
+} from '../oauth-channel-state.js';
+import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
+
+const REDDIT_AUTHORIZE_URL = 'https://www.reddit.com/api/v1/authorize';
+const REDDIT_TOKEN_URL = 'https://www.reddit.com/api/v1/access_token';
+const REDDIT_OAUTH_CALLBACK_PATH = '/channels/reddit/oauth/callback';
+const REDDIT_OAUTH_SESSION_TTL_MS = 15 * 60 * 1000;
+const REDDIT_TOKEN_REFRESH_SKEW_MS = 60 * 1000;
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -20,29 +45,62 @@ function logReddit(event, payload) {
   logChannelServerMessage('channels.reddit', event, payload);
 }
 
-function validateRedditSettings(settings) {
-  const accessToken = String(
-    settings && settings.accessToken ? settings.accessToken : '',
-  ).trim();
-  const defaultSubreddit = String(
-    settings && settings.defaultSubreddit ? settings.defaultSubreddit : '',
-  )
-    .trim()
-    .replace(/^r\//i, '');
-  const apiBaseUrl = String(
-    settings && settings.apiBaseUrl ? settings.apiBaseUrl : 'https://oauth.reddit.com',
-  )
-    .trim()
-    .replace(/\/+$/, '');
+function normalizeRedditSettings(settings) {
+  const source = settings && typeof settings === 'object' ? settings : {};
+  return {
+    accessToken: normalizeText(source.accessToken),
+    defaultSubreddit: normalizeText(source.defaultSubreddit).replace(/^r\//i, ''),
+    oauthScopes: normalizeScopeList(source.oauthScopes || 'identity submit'),
+    apiBaseUrl: normalizeText(source.apiBaseUrl || 'https://oauth.reddit.com').replace(
+      /\/+$/,
+      '',
+    ),
+  };
+}
 
-  if (!accessToken) {
+function resolveRedditOauthClientSettings(settings) {
+  const normalized = normalizeRedditSettings(settings);
+  const appAuth = getAppAuthConfig();
+  return {
+    ...normalized,
+    oauthClientId: normalizeText(appAuth.redditClientId),
+    oauthClientSecret: normalizeText(appAuth.redditClientSecret),
+  };
+}
+
+function validateRedditSettings(settings) {
+  const normalized = resolveRedditOauthClientSettings(settings);
+  if (!normalized.accessToken) {
     throw new Error('Reddit access token is required');
   }
-  if (!apiBaseUrl) {
+  if (!normalized.apiBaseUrl) {
     throw new Error('Reddit API base URL is required');
   }
+  return normalized;
+}
 
-  return { accessToken, defaultSubreddit, apiBaseUrl };
+function validateRedditOauthSettings(settings) {
+  const normalized = resolveRedditOauthClientSettings(settings);
+  if (!normalized.oauthClientId || !normalized.oauthClientSecret) {
+    throw new Error('Reddit OAuth credentials are not configured in the main app environment');
+  }
+  if (!normalized.oauthScopes.length) {
+    throw new Error('Reddit OAuth scopes are required');
+  }
+  if (!normalized.apiBaseUrl) {
+    throw new Error('Reddit API base URL is required');
+  }
+  return normalized;
+}
+
+function buildBasicAuthHeader(clientId, clientSecret) {
+  return `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
+}
+
+function shouldRefreshToken(expiresAt) {
+  const timestamp = new Date(String(expiresAt || ''));
+  if (Number.isNaN(timestamp.getTime())) return false;
+  return timestamp.getTime() <= Date.now() + REDDIT_TOKEN_REFRESH_SKEW_MS;
 }
 
 function buildRedditErrorMessage(payload, fallback) {
@@ -53,22 +111,123 @@ function buildRedditErrorMessage(payload, fallback) {
         .map((item) => (Array.isArray(item) ? item.join(': ') : String(item || '')))
         .filter(Boolean)
     : [];
-  const message = String(
+  return normalizeText(
     source.message ||
       source.error ||
       source.reason ||
       (errors.length ? errors.join('; ') : '') ||
-      fallback ||
-      '',
-  ).trim();
-  return message;
+      fallback,
+  );
 }
 
-async function callRedditApi(
-  { accessToken, apiBaseUrl },
-  path,
-  options = {},
-) {
+async function exchangeRedditToken(params, settings) {
+  const response = await fetch(REDDIT_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: buildBasicAuthHeader(
+        settings.oauthClientId,
+        settings.oauthClientSecret,
+      ),
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': 'MetaCells/1.0',
+    },
+    body: new URLSearchParams(params).toString(),
+  });
+  const text = normalizeText(await response.text());
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch (_error) {
+    payload = null;
+  }
+  if (!response.ok) {
+    throw new Error(
+      buildRedditErrorMessage(
+        payload,
+        text || response.statusText || 'Reddit OAuth token exchange failed',
+      ),
+    );
+  }
+  return payload || {};
+}
+
+async function maybeRefreshRedditAccessToken(oauthContext, currentSettings) {
+  const grant = oauthContext && oauthContext.grant;
+  if (!grant || !normalizeText(grant.refreshToken) || !shouldRefreshToken(grant.expiresAt)) {
+    return oauthContext.settings;
+  }
+  const settings = validateRedditOauthSettings(currentSettings);
+  const payload = await exchangeRedditToken(
+    {
+      grant_type: 'refresh_token',
+      refresh_token: normalizeText(grant.refreshToken),
+    },
+    settings,
+  );
+  const refreshedAccessToken = normalizeText(payload && payload.access_token);
+  if (!refreshedAccessToken) {
+    throw new Error('Reddit refresh token exchange did not return an access token');
+  }
+  const refreshedScopes = normalizeScopeList(
+    normalizeText(payload && payload.scope) || settings.oauthScopes,
+  );
+  const expiresInSeconds = Math.max(0, Number(payload && payload.expires_in) || 0);
+  const expiresAt =
+    expiresInSeconds > 0
+      ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
+      : '';
+  await updateOauthGrant(grant._id, {
+    accessToken: refreshedAccessToken,
+    refreshToken: normalizeText(payload && payload.refresh_token) || normalizeText(grant.refreshToken),
+    expiresAt,
+    grantedScopes: refreshedScopes,
+    lastRefreshAt: new Date(),
+    lastError: '',
+    status: 'active',
+  });
+  return {
+    ...oauthContext.settings,
+    accessToken: refreshedAccessToken,
+  };
+}
+
+async function buildRedditRuntimeSettings(settings, channel = null) {
+  const normalized = normalizeRedditSettings(settings);
+  const oauthContext = await resolveStoredBearerTokenSettings({
+    provider: 'reddit',
+    resourceId: 'reddit',
+    accessTokenKey: 'accessToken',
+    channel,
+    settings,
+    grantedScopes: normalized.oauthScopes,
+    requiredScopes: normalized.oauthScopes,
+    clientKey: normalizeText(getAppAuthConfig().redditClientId),
+    buildAccountInput({ channel: currentChannel }) {
+      return {
+        providerAccountId: normalizeText(
+          currentChannel && (currentChannel.externalAccountId || currentChannel.id),
+        ),
+        displayName:
+          normalizeText(
+            currentChannel && (currentChannel.accountLabel || currentChannel.label),
+          ) || 'reddit',
+      };
+    },
+    buildMetadata({ channel: currentChannel, settings: currentSettings }) {
+      return {
+        connectorId: 'reddit',
+        channelId: normalizeText(currentChannel && currentChannel.id),
+        defaultSubreddit: normalizeText(
+          currentSettings && currentSettings.defaultSubreddit,
+        ),
+      };
+    },
+  });
+  const mergedSettings = await maybeRefreshRedditAccessToken(oauthContext, oauthContext.settings);
+  return validateRedditSettings(mergedSettings);
+}
+
+async function callRedditApi({ accessToken, apiBaseUrl }, path, options = {}) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: String(options.method || 'GET'),
     headers: {
@@ -79,11 +238,11 @@ async function callRedditApi(
     body: options.body,
   });
 
-  const text = String(await response.text()).trim();
+  const text = normalizeText(await response.text());
   let payload = null;
   try {
     payload = text ? JSON.parse(text) : null;
-  } catch (error) {
+  } catch (_error) {
     payload = null;
   }
 
@@ -99,13 +258,222 @@ async function callRedditApi(
   return payload;
 }
 
-export async function testRedditConnection(settings) {
-  const validated = validateRedditSettings(settings);
+async function updateRedditChannelAfterOauth({
+  session,
+  validated,
+  tokenPayload,
+  profile,
+}) {
+  const username = normalizeText(profile && profile.name);
+  const userId = normalizeText(profile && profile.id);
+  const accountLabel = username ? `u/${username}` : userId || session.label;
+  const grantedScopes = normalizeScopeList(
+    normalizeText(tokenPayload && tokenPayload.scope) || validated.oauthScopes,
+  );
+  const requiredScopes = normalizeScopeList(validated.oauthScopes);
+  const expiresInSeconds = Math.max(0, Number(tokenPayload && tokenPayload.expires_in) || 0);
+  const expiresAt =
+    expiresInSeconds > 0
+      ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
+      : '';
+
+  const account = await upsertOauthAccount({
+    provider: 'reddit',
+    providerAccountId: userId || username || session.channelId,
+    displayName: accountLabel,
+    metadata: {
+      connectorId: 'reddit',
+      channelId: session.channelId,
+      username,
+      userId,
+    },
+    status: 'active',
+  });
+
+  const grant = await upsertOauthGrant({
+    provider: 'reddit',
+    accountId: String(account && account._id ? account._id : ''),
+    clientKey: validated.oauthClientId,
+    resourceType: 'channel-connector',
+    resourceId: 'reddit',
+    grantedScopes,
+    requiredScopes,
+    accessToken: normalizeText(tokenPayload && tokenPayload.access_token),
+    refreshToken: normalizeText(tokenPayload && tokenPayload.refresh_token),
+    expiresAt,
+    tokenType: normalizeText(tokenPayload && tokenPayload.token_type) || 'bearer',
+    metadata: {
+      connectorId: 'reddit',
+      channelId: session.channelId,
+      username,
+      userId,
+      defaultSubreddit: validated.defaultSubreddit,
+    },
+    status: 'active',
+    lastUsedAt: new Date(),
+  });
+
+  const message = `Connected Reddit account ${accountLabel}`;
+  await updateChannelOauthMetadata(
+    session.channelId,
+    {
+      accessToken: '',
+      defaultSubreddit: validated.defaultSubreddit,
+      apiBaseUrl: validated.apiBaseUrl,
+    },
+    {
+      oauthProvider: 'reddit',
+      oauthAccountId: String(account && account._id ? account._id : ''),
+      oauthGrantId: String(grant && grant._id ? grant._id : ''),
+      accountKey: userId,
+      accountLabel,
+      externalAccountId: userId,
+      lastTestAt: new Date(),
+      lastTestMessage: message,
+      watchError: '',
+    },
+  );
+  await markOauthChannelConnected(session.channelId, {
+    accountKey: userId,
+    accountLabel,
+    externalAccountId: userId,
+    grantedScopes,
+    requiredScopes,
+    lastTestAt: new Date(),
+    lastTestMessage: message,
+    watchError: '',
+  });
+  return message;
+}
+
+async function beginRedditOAuthConnect({
+  channelId,
+  label,
+  enabled,
+  settings,
+  clientType,
+  returnTo,
+  req,
+}) {
+  const draft = await beginChannelOauthConnect({
+    connectorId: 'reddit',
+    providerKey: 'reddit',
+    channelId,
+    label,
+    enabled,
+    settings,
+    clientType,
+    returnTo,
+    ttlMs: REDDIT_OAUTH_SESSION_TTL_MS,
+    validateSettings: validateRedditOauthSettings,
+  });
+  const validated = validateRedditOauthSettings(draft.settings);
+  const redirectUri = buildOauthCallbackUrl(REDDIT_OAUTH_CALLBACK_PATH, req);
+  const authUrl = new URL(REDDIT_AUTHORIZE_URL);
+  authUrl.searchParams.set('client_id', validated.oauthClientId);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('state', draft.state);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('duration', 'permanent');
+  authUrl.searchParams.set('scope', validated.oauthScopes.join(' '));
+  return {
+    ok: true,
+    authUrl: authUrl.toString(),
+    url: authUrl.toString(),
+  };
+}
+
+async function consumeRedditOAuthCallback(req) {
+  const query =
+    req && req.query && typeof req.query === 'object'
+      ? req.query
+      : {};
+  const state = normalizeText(query.state);
+  const code = normalizeText(query.code);
+  const oauthError = normalizeText(query.error);
+  const session = state ? await consumeChannelOauthSession(state) : null;
+
+  if (!session) {
+    const message = 'Reddit authorization session is missing or expired.';
+    return {
+      status: 'error',
+      message,
+      redirectPath: buildProviderOauthStatusRedirect('reddit', 'error', '', message),
+    };
+  }
+
+  if (oauthError) {
+    const message = firstNonEmpty(oauthError, 'Reddit authorization failed');
+    return {
+      status: 'error',
+      message,
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'error', message),
+    };
+  }
+
+  if (!code) {
+    const message = 'Reddit authorization code is missing.';
+    return {
+      status: 'error',
+      message,
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'error', message),
+    };
+  }
+
+  try {
+    const validated = validateRedditOauthSettings(session.settings);
+    const redirectUri = buildOauthCallbackUrl(REDDIT_OAUTH_CALLBACK_PATH, req);
+    const tokenPayload = await exchangeRedditToken(
+      {
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+      },
+      validated,
+    );
+    const accessToken = normalizeText(tokenPayload && tokenPayload.access_token);
+    if (!accessToken) {
+      throw new Error('Reddit OAuth token exchange did not return an access token');
+    }
+    const profile = await callRedditApi(
+      { accessToken, apiBaseUrl: validated.apiBaseUrl },
+      '/api/v1/me',
+    );
+    const message = await updateRedditChannelAfterOauth({
+      session,
+      validated,
+      tokenPayload,
+      profile,
+    });
+    return {
+      status: 'success',
+      message,
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'success', message),
+    };
+  } catch (error) {
+    const message = formatNestedError(error) || 'Reddit OAuth connect failed';
+    try {
+      await markOauthChannelError(session.channelId, message, {
+        lastTestAt: new Date(),
+        lastTestMessage: message,
+        watchError: message,
+      });
+    } catch (_updateError) {}
+    return {
+      status: 'error',
+      message,
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'error', message),
+    };
+  }
+}
+
+export async function testRedditConnection(settings, channel = null) {
+  const validated = await buildRedditRuntimeSettings(settings, channel);
 
   try {
     logReddit('test.start', { apiBaseUrl: validated.apiBaseUrl });
     const payload = await callRedditApi(validated, '/api/v1/me');
-    const name = String(payload && payload.name ? payload.name : '').trim();
+    const name = normalizeText(payload && payload.name);
     logReddit('test.success', { name });
     return {
       ok: true,
@@ -125,14 +493,13 @@ export async function sendRedditMessage(payload) {
     source.settings && typeof source.settings === 'object'
       ? source.settings
       : {};
-  const validated = validateRedditSettings(settings);
-  const subreddit = String(
-    source.subreddit || validated.defaultSubreddit || '',
-  )
-    .trim()
-    .replace(/^r\//i, '');
-  const title = String(source.title == null ? '' : source.title).trim();
-  const body = String(source.body == null ? '' : source.body).trim();
+  const validated = await buildRedditRuntimeSettings(settings, source.channel || null);
+  const subreddit = normalizeText(source.subreddit || validated.defaultSubreddit).replace(
+    /^r\//i,
+    '',
+  );
+  const title = normalizeText(source.title);
+  const body = normalizeText(source.body);
   const attachments = Array.isArray(source.attachments)
     ? source.attachments.filter((item) => item && typeof item === 'object')
     : [];
@@ -180,9 +547,9 @@ export async function sendRedditMessage(payload) {
   return {
     ok: true,
     subreddit,
-    url: String(data.url || ''),
-    name: String(data.name || ''),
-    id: String(data.id || ''),
+    url: normalizeText(data.url),
+    name: normalizeText(data.name),
+    id: normalizeText(data.id),
   };
 }
 
@@ -190,6 +557,12 @@ const REDDIT_HANDLER = defineChannelHandler({
   id: 'reddit',
   name: 'Reddit',
   summary: 'Reddit outbound posting channel for self posts.',
+  providerFeatures: {
+    supportsOAuth: true,
+    supportsInteractiveOAuth: true,
+    supportsPublishing: true,
+    supportsMultiAccount: true,
+  },
   docs: ['https://developers.reddit.com/docs/api/'],
   popularMethods: ['api/v1/me', 'api/submit', 'new', 'search'],
   capabilities: {
@@ -204,9 +577,40 @@ const REDDIT_HANDLER = defineChannelHandler({
     actions: ['test', 'submit'],
     entities: ['subreddit', 'post', 'listing'],
   },
-  testConnection: async ({ settings }) => testRedditConnection(settings),
-  send: async ({ settings, payload }) =>
-    sendRedditMessage({ ...(payload || {}), settings }),
+  testConnection: async ({ channel, settings }) => testRedditConnection(settings, channel),
+  send: async ({ channel, settings, payload }) =>
+    sendRedditMessage({ ...(payload || {}), settings, channel }),
+  getConnectUrl: async (input) =>
+    beginRedditOAuthConnect({
+      channelId: String(input && input.channelId ? input.channelId : ''),
+      label: input && input.label,
+      enabled: !input || input.enabled !== false,
+      settings: (input && input.settings) || {},
+      clientType: input && input.clientType,
+      returnTo: input && input.returnTo,
+      req: null,
+    }),
+  createMiddleware() {
+    return async (req, res, next) => {
+      const url = normalizeText(req && req.url);
+      const method = normalizeText(req && req.method).toUpperCase() || 'GET';
+      if (
+        new RegExp(`^${REDDIT_OAUTH_CALLBACK_PATH.replace(/\//g, '\\/')}(?:\\?.*)?$`).test(
+          url,
+        ) &&
+        method === 'GET'
+      ) {
+        const result = await consumeRedditOAuthCallback(req);
+        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(
+          renderOauthResultPage('Reddit', result.status, result.message, result.redirectPath),
+        );
+        return;
+      }
+      next();
+    };
+  },
 });
 
 export default REDDIT_HANDLER;

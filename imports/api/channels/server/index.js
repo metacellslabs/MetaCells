@@ -6,7 +6,9 @@ import { getRegisteredChannelConnectorById } from '../connectors/index.js';
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
+  findSettingsDocByChannelId,
+  getSettingsDoc,
+  listSettingsDocs,
 } from '../../settings/index.js';
 import { registerAIQueueSheetRuntimeHooks } from '../../ai/index.js';
 import {
@@ -232,8 +234,13 @@ function getTelegramTokenSuffix(settings) {
 
 async function saveChannelRuntimeState(channelId, updates) {
   const source = updates && typeof updates === 'object' ? updates : {};
+  const settingsDoc = await findSettingsDocByChannelId(channelId);
+  if (!settingsDoc) return;
   await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': channelId },
+    {
+      _id: String((settingsDoc && settingsDoc._id) || DEFAULT_SETTINGS_ID),
+      'communicationChannels.id': channelId,
+    },
     {
       $set: {
         ...Object.fromEntries(
@@ -250,52 +257,58 @@ async function saveChannelRuntimeState(channelId, updates) {
 }
 
 async function migrateLegacyChannelEvents() {
-  await ensureDefaultSettings();
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  const channels = Array.isArray(current && current.communicationChannels)
-    ? current.communicationChannels
-    : [];
-  let changed = false;
-  const nextChannels = [];
+  const settingsDocs = await listSettingsDocs();
 
-  for (let i = 0; i < channels.length; i += 1) {
-    const channel =
-      channels[i] && typeof channels[i] === 'object'
-        ? { ...channels[i] }
-        : null;
-    if (!channel) continue;
-    if (
-      !channel.lastEventId &&
-      channel.lastEvent &&
-      typeof channel.lastEvent === 'object'
-    ) {
-      const savedEvent = await insertChannelEvent({
-        ...channel.lastEvent,
-        label: String(channel.label || ''),
-        channelId: String(channel.id || ''),
-        connectorId: String(channel.connectorId || channel.type || ''),
-      });
-      channel.lastEventId = String((savedEvent && savedEvent._id) || '');
-      channel.lastEventPreview = buildChannelEventPreview(savedEvent);
-      delete channel.lastEvent;
-      changed = true;
+  for (let docIndex = 0; docIndex < settingsDocs.length; docIndex += 1) {
+    const current = settingsDocs[docIndex];
+    const channels = Array.isArray(current && current.communicationChannels)
+      ? current.communicationChannels
+      : [];
+    let changed = false;
+    const nextChannels = [];
+
+    for (let i = 0; i < channels.length; i += 1) {
+      const channel =
+        channels[i] && typeof channels[i] === 'object'
+          ? { ...channels[i] }
+          : null;
+      if (!channel) continue;
+      if (
+        !channel.lastEventId &&
+        channel.lastEvent &&
+        typeof channel.lastEvent === 'object'
+      ) {
+        const savedEvent = await insertChannelEvent({
+          ...channel.lastEvent,
+          label: String(channel.label || ''),
+          channelId: String(channel.id || ''),
+          connectorId: String(channel.connectorId || channel.type || ''),
+        });
+        channel.lastEventId = String((savedEvent && savedEvent._id) || '');
+        channel.lastEventPreview = buildChannelEventPreview(savedEvent);
+        delete channel.lastEvent;
+        changed = true;
+      }
+      nextChannels.push(channel);
     }
-    nextChannels.push(channel);
-  }
 
-  if (!changed) return;
+    if (!changed) continue;
 
-  await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID },
-    {
-      $set: {
-        communicationChannels: nextChannels,
-        updatedAt: new Date(),
+    await AppSettings.updateAsync(
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
+      {
+        $set: {
+          communicationChannels: nextChannels,
+          updatedAt: new Date(),
+        },
       },
-    },
-  );
+    );
 
-  logChannelRuntime('legacy.events.migrated', { count: nextChannels.length });
+    logChannelRuntime('legacy.events.migrated', {
+      docId: String((current && current._id) || DEFAULT_SETTINGS_ID),
+      count: nextChannels.length,
+    });
+  }
 }
 
 async function triggerChannelMentionRecompute(channelLabel) {
@@ -316,6 +329,13 @@ async function triggerVirtualFormulaChannelWatchers(channelLabel) {
       triggerKind: 'channel-event',
     })) || { matchedCount: 0, triggeredCount: 0 }
   );
+}
+
+async function enqueueChannelAutomationTriggerRuns(channel, eventDoc) {
+  const { enqueueChannelAutomationTriggersForEvent } = await import(
+    '../../automations/index.js'
+  );
+  return enqueueChannelAutomationTriggersForEvent(channel, eventDoc);
 }
 
 async function applyChannelEvent(channel, payload, nextUid) {
@@ -356,6 +376,17 @@ async function applyChannelEvent(channel, payload, nextUid) {
     preview: buildChannelEventPreview(savedEvent),
     nextUid: Number(nextUid) || 0,
   });
+
+  try {
+    await enqueueChannelAutomationTriggerRuns(channel, savedEvent);
+  } catch (error) {
+    logChannelRuntime('automation-trigger.enqueue.failed', {
+      channelId: String(channel.id || ''),
+      label: String(channel.label || ''),
+      eventId: String((savedEvent && savedEvent._id) || ''),
+      message: error && error.message ? error.message : String(error),
+    });
+  }
 
   try {
     await triggerVirtualFormulaChannelWatchers(channel.label);
@@ -544,9 +575,9 @@ async function pollSingleChannel(channel) {
 }
 
 async function pollEnabledChannels() {
-  await ensureDefaultSettings();
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  const channels = buildNormalizedChannels(current)
+  const settingsDocs = await listSettingsDocs();
+  const channels = settingsDocs
+    .flatMap((current) => buildNormalizedChannels(current))
     .filter((channel) => channel && channel.enabled !== false)
     .filter((channel) => {
       const label = normalizeChannelLabel(channel.label);
@@ -554,9 +585,14 @@ async function pollEnabledChannels() {
     });
 
   logChannelRuntime('poll.scan.start', {
-    totalConfigured: Array.isArray(current && current.communicationChannels)
-      ? current.communicationChannels.length
-      : 0,
+    totalConfigured: settingsDocs.reduce(
+      (sum, current) =>
+        sum +
+        (Array.isArray(current && current.communicationChannels)
+          ? current.communicationChannels.length
+          : 0),
+      0,
+    ),
     enabledWithLabels: channels.length,
     labels: channels.map((channel) => String((channel && channel.label) || '')),
   });
@@ -763,9 +799,8 @@ async function ensureChannelSubscription(channel) {
 }
 
 async function reconcileChannelSubscriptions() {
-  await ensureDefaultSettings();
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  const channels = buildNormalizedChannels(current);
+  const settingsDocs = await listSettingsDocs();
+  const channels = settingsDocs.flatMap((current) => buildNormalizedChannels(current));
   const activeIds = new Set();
 
   for (let i = 0; i < channels.length; i += 1) {
@@ -825,7 +860,8 @@ export function isChannelPollingWorkerStarted() {
 }
 
 registerAIQueueSheetRuntimeHooks({
-    loadChannelPayloads: async () => getActiveChannelPayloadMap(),
+    loadChannelPayloads: async (_queueMeta, settingsContext) =>
+      getActiveChannelPayloadMap(settingsContext),
   });
 
   registerStartupHook(async () => {
@@ -848,8 +884,6 @@ registerAIQueueSheetRuntimeHooks({
         settings: Match.Maybe(Object),
       });
 
-      await ensureDefaultSettings();
-
       const connector = getRegisteredChannelConnectorById(channel.connectorId);
       if (!connector) {
         throw new AppError(
@@ -858,7 +892,7 @@ registerAIQueueSheetRuntimeHooks({
         );
       }
 
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const nextChannels = Array.isArray(
         current && current.communicationChannels,
       )
@@ -879,7 +913,27 @@ registerAIQueueSheetRuntimeHooks({
           existingChannel && existingChannel.status
             ? existingChannel.status
             : 'saved',
-        settings: normalizeChannelSettings(connector, channel.settings),
+        oauthProvider: String(
+          channel.oauthProvider || (existingChannel && existingChannel.oauthProvider) || '',
+        ),
+        oauthAccountId: String(
+          channel.oauthAccountId || (existingChannel && existingChannel.oauthAccountId) || '',
+        ),
+        oauthGrantId: String(
+          channel.oauthGrantId || (existingChannel && existingChannel.oauthGrantId) || '',
+        ),
+        settings: normalizeChannelSettings(connector, {
+          ...(
+            existingChannel &&
+            existingChannel.settings &&
+            typeof existingChannel.settings === 'object'
+              ? existingChannel.settings
+              : {}
+          ),
+          ...(channel.settings && typeof channel.settings === 'object'
+            ? channel.settings
+            : {}),
+        }),
         lastTestMessage: String(
           (existingChannel && existingChannel.lastTestMessage) || '',
         ),
@@ -970,7 +1024,40 @@ registerAIQueueSheetRuntimeHooks({
         nextChannels[index] = { ...nextChannels[index], ...normalizedChannel };
 
       await AppSettings.updateAsync(
-        { _id: DEFAULT_SETTINGS_ID },
+        { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
+        {
+          $set: {
+            communicationChannels: nextChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await reconcileChannelSubscriptions();
+    },
+
+    async 'settings.removeCommunicationChannel'(channelId) {
+      check(channelId, String);
+
+      const current = await getSettingsDoc(this);
+      const nextChannels = Array.isArray(
+        current && current.communicationChannels,
+      )
+        ? [...current.communicationChannels]
+        : [];
+      const index = nextChannels.findIndex(
+        (item) => item && String(item.id || '') === String(channelId || ''),
+      );
+      if (index === -1) {
+        throw new AppError(
+          'channel-not-found',
+          'Communication channel not found',
+        );
+      }
+
+      nextChannels.splice(index, 1);
+
+      await AppSettings.updateAsync(
+        { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
         {
           $set: {
             communicationChannels: nextChannels,
@@ -989,8 +1076,7 @@ registerAIQueueSheetRuntimeHooks({
     async 'settings.testCommunicationChannel'(channelId) {
       check(channelId, String);
 
-      await ensureDefaultSettings();
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const channels = Array.isArray(current && current.communicationChannels)
         ? current.communicationChannels
         : [];
@@ -1018,7 +1104,10 @@ registerAIQueueSheetRuntimeHooks({
         });
 
         await AppSettings.updateAsync(
-          { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': channelId },
+          {
+            _id: String((current && current._id) || DEFAULT_SETTINGS_ID),
+            'communicationChannels.id': channelId,
+          },
           {
             $set: {
               'communicationChannels.$.status':
@@ -1055,7 +1144,10 @@ registerAIQueueSheetRuntimeHooks({
         ).trim();
 
         await AppSettings.updateAsync(
-          { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': channelId },
+          {
+            _id: String((current && current._id) || DEFAULT_SETTINGS_ID),
+            'communicationChannels.id': channelId,
+          },
           {
             $set: {
               'communicationChannels.$.status': 'error',
@@ -1083,8 +1175,7 @@ registerAIQueueSheetRuntimeHooks({
         returnTo: Match.Maybe(String),
       });
 
-      await ensureDefaultSettings();
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const channels = Array.isArray(current && current.communicationChannels)
         ? current.communicationChannels
         : [];
@@ -1137,8 +1228,7 @@ registerAIQueueSheetRuntimeHooks({
         ),
       );
 
-      await ensureDefaultSettings();
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const channels = Array.isArray(current && current.communicationChannels)
         ? current.communicationChannels
         : [];
@@ -1190,8 +1280,7 @@ registerAIQueueSheetRuntimeHooks({
         ),
       );
 
-      await ensureDefaultSettings();
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const channels = Array.isArray(current && current.communicationChannels)
         ? current.communicationChannels
         : [];
@@ -1250,8 +1339,7 @@ registerAIQueueSheetRuntimeHooks({
       check(query, Match.Maybe(String));
       check(options, Match.Maybe(Object));
 
-      await ensureDefaultSettings();
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const channels = Array.isArray(current && current.communicationChannels)
         ? current.communicationChannels
         : [];
@@ -1298,8 +1386,7 @@ registerAIQueueSheetRuntimeHooks({
       check(query, Match.Maybe(String));
       check(options, Match.Maybe(Object));
 
-      await ensureDefaultSettings();
-      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const current = await getSettingsDoc(this);
       const channels = Array.isArray(current && current.communicationChannels)
         ? current.communicationChannels
         : [];

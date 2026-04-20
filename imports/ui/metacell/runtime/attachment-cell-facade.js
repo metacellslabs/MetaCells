@@ -2,48 +2,15 @@ import {
   applyDocumentCellSource,
   buildCellHistoryKey,
 } from './document-cell-facade.js';
+import {
+  inferAttachmentFromFormulaRaw,
+  isAttachmentFormulaRaw,
+} from './attachment-formula-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
     ? String(app.getVisibleSheetId() || '')
     : String(app.activeSheetId || '');
-}
-
-function inferGeneratedAttachmentFromFormulaRaw(rawValue) {
-  var text = String(rawValue || '').trim();
-  if (!text) return null;
-  var match = /^\s*=\s*(PDF|DOCX|FILE)\s*\(\s*(["'])(.*?)\2/i.exec(text);
-  if (!match) return null;
-  var kind = String(match[1] || '').toUpperCase();
-  var name = String(match[3] || '').trim();
-  if (kind === 'PDF') {
-    return {
-      name: name || 'Attached file.pdf',
-      type: 'application/pdf',
-      generated: true,
-      generatedAs: 'PDF',
-      content: '',
-      encoding: 'utf8',
-    };
-  }
-  if (kind === 'DOCX') {
-    return {
-      name: name || 'Attached file.docx',
-      type:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      generated: true,
-      generatedAs: 'DOCX_MD',
-      content: '',
-      encoding: 'utf8',
-    };
-  }
-  return {
-    name: name || 'Attached file',
-    type: 'application/octet-stream',
-    generated: true,
-    content: '',
-    encoding: 'utf8',
-  };
 }
 
 function resolveEvaluatedGeneratedAttachment(app, sheetId, cellId, rawValue) {
@@ -56,7 +23,7 @@ function resolveEvaluatedGeneratedAttachment(app, sheetId, cellId, rawValue) {
     return null;
   }
   var raw = String(rawValue || '').trim();
-  if (!/^\s*=\s*(PDF|DOCX|FILE)\s*\(/i.test(raw)) return null;
+  if (!isAttachmentFormulaRaw(raw)) return null;
   try {
     var evaluated = app.runWithAISuppressed(function () {
       return app.formulaEngine.evaluateCell(
@@ -119,7 +86,7 @@ export function resolveCellAttachment(app, sheetId, cellId) {
   );
   if (evaluated) return evaluated;
   if (String(rawValue == null ? '' : rawValue).trim() === '') return null;
-  return inferGeneratedAttachmentFromFormulaRaw(rawValue);
+  return inferAttachmentFromFormulaRaw(rawValue);
 }
 
 export function setPendingAttachmentCell(app, options) {

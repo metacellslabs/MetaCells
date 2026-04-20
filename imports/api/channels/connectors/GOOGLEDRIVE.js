@@ -39,54 +39,6 @@ export default defineChannelConnector({
     },
     { key: 'enabled', label: 'Enabled', type: 'checkbox', defaultValue: true },
     {
-      key: 'oauthClientId',
-      label: 'OAuth client ID',
-      type: 'text',
-      placeholder: 'Google OAuth client ID',
-      defaultValue: '',
-      helpText:
-        'Create a Google Cloud OAuth client of type Web application and paste its client ID here.',
-    },
-    {
-      key: 'oauthClientSecret',
-      label: 'OAuth client secret',
-      type: 'password',
-      placeholder: 'Google OAuth client secret',
-      defaultValue: '',
-      helpText:
-        'Paste the client secret from the same Google Cloud OAuth client.',
-    },
-    {
-      key: 'oauthRefreshToken',
-      label: 'OAuth refresh token',
-      type: 'password',
-      placeholder: 'Stored after browser connect',
-      defaultValue: '',
-      helpText:
-        'Filled automatically after Connect. You normally do not paste this manually.',
-    },
-    {
-      key: 'oauthAccessToken',
-      label: 'OAuth access token',
-      type: 'password',
-      placeholder: 'Optional fallback access token',
-      defaultValue: '',
-    },
-    {
-      key: 'accessTokenExpiresAt',
-      label: 'Access token expires at',
-      type: 'text',
-      placeholder: 'Optional ISO timestamp',
-      defaultValue: '',
-    },
-    {
-      key: 'accessToken',
-      label: 'Legacy access token',
-      type: 'password',
-      placeholder: 'Optional bearer token fallback',
-      defaultValue: '',
-    },
-    {
       key: 'folderId',
       label: 'Folder ID',
       type: 'text',
@@ -124,15 +76,6 @@ export default defineChannelConnector({
         'Recommended scopes for search, download, and uploads. Keep both unless you intentionally narrow access.',
     },
     {
-      key: 'publicBaseUrl',
-      label: 'Public backend base URL',
-      type: 'text',
-      placeholder: 'https://app.example.com',
-      defaultValue: '',
-      helpText:
-        'Used to build the OAuth callback URL. Example: https://app.example.com',
-    },
-    {
       key: 'limit',
       label: 'Files per poll',
       type: 'number',
@@ -162,7 +105,7 @@ export default defineChannelConnector({
     '=DRIVE_FILE(A2, "drive")',
   ],
   help: [
-    'Browser OAuth stores refresh tokens for each configured Google Drive account.',
+    'Browser OAuth uses the same Google OAuth app configured for MetaCells sign-in and stores tokens in the shared OAuth store per connected Drive account.',
     'When auto-create is enabled, the channel creates a workspace folder named `metacells-<channel-id>` and reuses it for uploads.',
     'Use `DRIVE_SEARCH(query, [channelLabel])` to spill file ids, names, mime types, and links into cells.',
     'Use `DRIVE_FILE(fileId, [channelLabel])` to materialize a Drive file as a workbook attachment so `@thatCell` resolves to its content.',

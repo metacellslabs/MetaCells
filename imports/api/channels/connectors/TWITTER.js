@@ -9,6 +9,12 @@ export default defineChannelConnector({
   packageName: 'X API v2',
   supportsReceive: false,
   supportsSend: true,
+  providerFeatures: {
+    supportsOAuth: true,
+    supportsInteractiveOAuth: true,
+    supportsPublishing: true,
+    supportsMultiAccount: true,
+  },
   capabilities: {
     test: true,
     send: true,
@@ -51,7 +57,7 @@ export default defineChannelConnector({
     '/x:send:shipping update is live',
   ],
   help: [
-    'Configure an X user access token with write access, then use `/x hello` or `/x:send:hello` in a cell to publish a post once on commit.',
+    'Connect an X account with the shared app OAuth credentials, or paste a user token manually if you need to rotate credentials.',
     'This first version sends text-only posts. Workbook attachments are not uploaded to X yet.',
     'The API base URL defaults to `https://api.x.com` and should usually be left unchanged.',
   ],

@@ -9,6 +9,12 @@ export default defineChannelConnector({
   packageName: 'LinkedIn API',
   supportsReceive: false,
   supportsSend: true,
+  providerFeatures: {
+    supportsOAuth: true,
+    supportsInteractiveOAuth: true,
+    supportsPublishing: true,
+    supportsMultiAccount: true,
+  },
   capabilities: {
     test: true,
     send: true,
@@ -58,7 +64,7 @@ export default defineChannelConnector({
     '/linkedin:send:our new release is live',
   ],
   help: [
-    'Configure a LinkedIn member access token with `w_member_social` to publish a text post.',
+    'Connect a LinkedIn account with the shared app OAuth credentials, or paste a member token manually if you need to rotate credentials.',
     'If the token also supports OpenID `/userinfo`, MetaCells can resolve the member author automatically from the token `sub` claim.',
     'If `/userinfo` is not available for the token, set `Author URN` manually as `urn:li:person:...`.',
     'This first version sends text-only posts. Media upload is not included yet.',

@@ -46,6 +46,176 @@ function pushPortableRef(targets, ref) {
   targets.push({ ...ref });
 }
 
+function getVirtualFormulaOutputs(definition) {
+  var source = definition && typeof definition === 'object' ? definition : null;
+  if (!source) return [];
+  if (Array.isArray(source.outputs) && source.outputs.length) {
+    return source.outputs.filter(function (entry) {
+      return entry && typeof entry === 'object';
+    });
+  }
+  if (source.output && typeof source.output === 'object') {
+    return [source.output];
+  }
+  return [];
+}
+
+function resolveVirtualFormulaTargetFromMention(engine, sheetId, mention) {
+  if (!mention || typeof mention !== 'object') return null;
+
+  if (mention.kind === 'sheet-region') {
+    var regionSheetId = engine.findSheetIdByName(mention.sheetName);
+    if (!regionSheetId) return null;
+    return {
+      kind: 'region',
+      sheetId: regionSheetId,
+      startCellId: String(mention.startCellId || '').toUpperCase(),
+      endCellId: String(mention.endCellId || '').toUpperCase(),
+    };
+  }
+
+  if (mention.kind === 'region') {
+    return {
+      kind: 'region',
+      sheetId: String(sheetId || ''),
+      startCellId: String(mention.startCellId || '').toUpperCase(),
+      endCellId: String(mention.endCellId || '').toUpperCase(),
+    };
+  }
+
+  if (mention.kind === 'sheet-cell') {
+    var refSheetId = engine.findSheetIdByName(mention.sheetName);
+    if (!refSheetId) return null;
+    return {
+      kind: 'cell',
+      sheetId: refSheetId,
+      cellId: String(mention.cellId || '').toUpperCase(),
+    };
+  }
+
+  if (mention.kind !== 'plain') return null;
+  if (engine.isExistingCellId(mention.token)) {
+    return {
+      kind: 'cell',
+      sheetId: String(sheetId || ''),
+      cellId: String(mention.token || '').toUpperCase(),
+    };
+  }
+
+  var named = engine.storageService.resolveNamedCell(mention.token);
+  if (named && named.sheetId) {
+    if (named.startCellId && named.endCellId) {
+      return {
+        kind: 'region',
+        sheetId: String(named.sheetId || ''),
+        startCellId: String(named.startCellId || '').toUpperCase(),
+        endCellId: String(named.endCellId || '').toUpperCase(),
+      };
+    }
+    if (named.cellId) {
+      return {
+        kind: 'cell',
+        sheetId: String(named.sheetId || ''),
+        cellId: String(named.cellId || '').toUpperCase(),
+      };
+    }
+  }
+
+  var reportId = engine.findReportTabId(sheetId, mention.token);
+  if (reportId) {
+    return {
+      kind: 'report',
+      reportTabId: String(reportId || ''),
+    };
+  }
+
+  return null;
+}
+
+function buildPortableVirtualFormulaRefFromMention(engine, sheetId, mention) {
+  if (!mention || typeof mention !== 'object') return null;
+
+  if (mention.kind === 'sheet-region') {
+    return {
+      kind: 'sheet-region',
+      token: String(mention.displayToken || ''),
+      sheetName: String(mention.sheetName || '').trim(),
+      sheetId: String(engine.findSheetIdByName(mention.sheetName) || '').trim(),
+      startCellId: String(mention.startCellId || '').toUpperCase(),
+      endCellId: String(mention.endCellId || '').toUpperCase(),
+    };
+  }
+
+  if (mention.kind === 'region') {
+    return {
+      kind: 'local-region',
+      token: String(mention.displayToken || ''),
+      sheetId: String(sheetId || '').trim(),
+      sheetName: engine.findSheetNameById(sheetId),
+      startCellId: String(mention.startCellId || '').toUpperCase(),
+      endCellId: String(mention.endCellId || '').toUpperCase(),
+    };
+  }
+
+  if (mention.kind === 'sheet-cell') {
+    return {
+      kind: 'sheet-cell',
+      token: String(mention.displayToken || ''),
+      sheetName: String(mention.sheetName || '').trim(),
+      sheetId: String(engine.findSheetIdByName(mention.sheetName) || '').trim(),
+      cellId: String(mention.cellId || '').toUpperCase(),
+    };
+  }
+
+  if (mention.kind !== 'plain') return null;
+  if (engine.isExistingCellId(mention.token)) {
+    return {
+      kind: 'local-cell',
+      token: String(mention.displayToken || ''),
+      sheetId: String(sheetId || '').trim(),
+      sheetName: engine.findSheetNameById(sheetId),
+      cellId: String(mention.token || '').toUpperCase(),
+    };
+  }
+
+  var named = engine.storageService.resolveNamedCell(mention.token);
+  if (named && named.sheetId) {
+    if (named.startCellId && named.endCellId) {
+      return {
+        kind: 'named-region',
+        token: String(mention.displayToken || ''),
+        name: String(mention.token || '').trim(),
+        sheetId: String(named.sheetId || '').trim(),
+        sheetName: engine.findSheetNameById(named.sheetId),
+        startCellId: String(named.startCellId || '').toUpperCase(),
+        endCellId: String(named.endCellId || '').toUpperCase(),
+      };
+    }
+    if (named.cellId) {
+      return {
+        kind: 'named-cell',
+        token: String(mention.displayToken || ''),
+        name: String(mention.token || '').trim(),
+        sheetId: String(named.sheetId || '').trim(),
+        sheetName: engine.findSheetNameById(named.sheetId),
+        cellId: String(named.cellId || '').toUpperCase(),
+      };
+    }
+  }
+
+  var reportId = engine.findReportTabId(sheetId, mention.token);
+  if (reportId) {
+    return {
+      kind: 'report',
+      token: String(mention.displayToken || ''),
+      reportName: String(mention.token || '').trim(),
+      reportTabId: String(reportId || '').trim(),
+    };
+  }
+
+  return null;
+}
+
 export const virtualFormulaMethods = {
   findSheetNameById(sheetId) {
     var target = String(sheetId || '').trim();
@@ -82,173 +252,33 @@ export const virtualFormulaMethods = {
     var results = [];
 
     for (var i = 0; i < mentions.length; i += 1) {
-      var mention = mentions[i];
-      if (!mention) continue;
-
-      if (mention.kind === 'sheet-region') {
-        pushPortableRef(results, {
-          kind: 'sheet-region',
-          token: String(mention.displayToken || ''),
-          sheetName: String(mention.sheetName || '').trim(),
-          sheetId: String(this.findSheetIdByName(mention.sheetName) || '').trim(),
-          startCellId: String(mention.startCellId || '').toUpperCase(),
-          endCellId: String(mention.endCellId || '').toUpperCase(),
-        });
-        continue;
-      }
-
-      if (mention.kind === 'region') {
-        pushPortableRef(results, {
-          kind: 'local-region',
-          token: String(mention.displayToken || ''),
-          sheetId: String(sheetId || '').trim(),
-          sheetName: this.findSheetNameById(sheetId),
-          startCellId: String(mention.startCellId || '').toUpperCase(),
-          endCellId: String(mention.endCellId || '').toUpperCase(),
-        });
-        continue;
-      }
-
-      if (mention.kind === 'sheet-cell') {
-        pushPortableRef(results, {
-          kind: 'sheet-cell',
-          token: String(mention.displayToken || ''),
-          sheetName: String(mention.sheetName || '').trim(),
-          sheetId: String(this.findSheetIdByName(mention.sheetName) || '').trim(),
-          cellId: String(mention.cellId || '').toUpperCase(),
-        });
-        continue;
-      }
-
-      if (mention.kind !== 'plain') continue;
-      if (this.isExistingCellId(mention.token)) {
-        pushPortableRef(results, {
-          kind: 'local-cell',
-          token: String(mention.displayToken || ''),
-          sheetId: String(sheetId || '').trim(),
-          sheetName: this.findSheetNameById(sheetId),
-          cellId: String(mention.token || '').toUpperCase(),
-        });
-        continue;
-      }
-
-      var named = this.storageService.resolveNamedCell(mention.token);
-      if (!named || !named.sheetId) continue;
-      if (named.startCellId && named.endCellId) {
-        pushPortableRef(results, {
-          kind: 'named-region',
-          token: String(mention.displayToken || ''),
-          name: String(mention.token || '').trim(),
-          sheetId: String(named.sheetId || '').trim(),
-          sheetName: this.findSheetNameById(named.sheetId),
-          startCellId: String(named.startCellId || '').toUpperCase(),
-          endCellId: String(named.endCellId || '').toUpperCase(),
-        });
-        continue;
-      }
-      if (named.cellId) {
-        pushPortableRef(results, {
-          kind: 'named-cell',
-          token: String(mention.displayToken || ''),
-          name: String(mention.token || '').trim(),
-          sheetId: String(named.sheetId || '').trim(),
-          sheetName: this.findSheetNameById(named.sheetId),
-          cellId: String(named.cellId || '').toUpperCase(),
-        });
-      }
+      pushPortableRef(
+        results,
+        buildPortableVirtualFormulaRefFromMention(this, sheetId, mentions[i]),
+      );
     }
 
     return results;
   },
 
   buildPortableVirtualFormulaOutputRef(sheetId, outputSpec) {
+    var refs = this.buildPortableVirtualFormulaOutputRefs(sheetId, outputSpec);
+    return refs.length ? refs[0] : null;
+  },
+
+  buildPortableVirtualFormulaOutputRefs(sheetId, outputSpec) {
     var spec = String(outputSpec == null ? '' : outputSpec).trim();
-    if (!spec) return null;
+    if (!spec) return [];
     var mentions = this.collectExplicitMentionTokens(spec);
-    if (!mentions.length) return null;
-    var mention = mentions[0];
-    if (!mention) return null;
-
-    if (mention.kind === 'sheet-region') {
-      return {
-        kind: 'sheet-region',
-        token: String(mention.displayToken || ''),
-        sheetName: String(mention.sheetName || '').trim(),
-        sheetId: String(this.findSheetIdByName(mention.sheetName) || '').trim(),
-        startCellId: String(mention.startCellId || '').toUpperCase(),
-        endCellId: String(mention.endCellId || '').toUpperCase(),
-      };
+    if (!mentions.length) return [];
+    var results = [];
+    for (var i = 0; i < mentions.length; i += 1) {
+      pushPortableRef(
+        results,
+        buildPortableVirtualFormulaRefFromMention(this, sheetId, mentions[i]),
+      );
     }
-
-    if (mention.kind === 'region') {
-      return {
-        kind: 'local-region',
-        token: String(mention.displayToken || ''),
-        sheetId: String(sheetId || '').trim(),
-        sheetName: this.findSheetNameById(sheetId),
-        startCellId: String(mention.startCellId || '').toUpperCase(),
-        endCellId: String(mention.endCellId || '').toUpperCase(),
-      };
-    }
-
-    if (mention.kind === 'sheet-cell') {
-      return {
-        kind: 'sheet-cell',
-        token: String(mention.displayToken || ''),
-        sheetName: String(mention.sheetName || '').trim(),
-        sheetId: String(this.findSheetIdByName(mention.sheetName) || '').trim(),
-        cellId: String(mention.cellId || '').toUpperCase(),
-      };
-    }
-
-    if (mention.kind === 'plain') {
-      if (this.isExistingCellId(mention.token)) {
-        return {
-          kind: 'local-cell',
-          token: String(mention.displayToken || ''),
-          sheetId: String(sheetId || '').trim(),
-          sheetName: this.findSheetNameById(sheetId),
-          cellId: String(mention.token || '').toUpperCase(),
-        };
-      }
-
-      var named = this.storageService.resolveNamedCell(mention.token);
-      if (named && named.sheetId) {
-        if (named.startCellId && named.endCellId) {
-          return {
-            kind: 'named-region',
-            token: String(mention.displayToken || ''),
-            name: String(mention.token || '').trim(),
-            sheetId: String(named.sheetId || '').trim(),
-            sheetName: this.findSheetNameById(named.sheetId),
-            startCellId: String(named.startCellId || '').toUpperCase(),
-            endCellId: String(named.endCellId || '').toUpperCase(),
-          };
-        }
-        if (named.cellId) {
-          return {
-            kind: 'named-cell',
-            token: String(mention.displayToken || ''),
-            name: String(mention.token || '').trim(),
-            sheetId: String(named.sheetId || '').trim(),
-            sheetName: this.findSheetNameById(named.sheetId),
-            cellId: String(named.cellId || '').toUpperCase(),
-          };
-        }
-      }
-
-      var reportId = this.findReportTabId(sheetId, mention.token);
-      if (reportId) {
-        return {
-          kind: 'report',
-          token: String(mention.displayToken || ''),
-          reportName: String(mention.token || '').trim(),
-          reportTabId: String(reportId || '').trim(),
-        };
-      }
-    }
-
-    return null;
+    return results;
   },
 
   getFormulaCellOverride(options, sheetId, cellId) {
@@ -286,7 +316,7 @@ export const virtualFormulaMethods = {
     var closeParen = body.lastIndexOf(')');
     if (openParen === -1 || closeParen <= openParen) return null;
     var args = this.splitFormulaArgumentList(body.slice(openParen + 1, closeParen));
-    if (args.length < 3) return null;
+    if (args.length < 3 || args.length > 4) return null;
 
     var nameArg = this.normalizeNewFormulaLiteral(args[0]);
     var inputsArg = this.normalizeNewFormulaLiteral(args[1]);
@@ -296,7 +326,8 @@ export const virtualFormulaMethods = {
     if (!name) return null;
 
     var inputTargets = this.resolveVirtualFormulaInputTargets(sheetId, inputsArg);
-    var outputTarget = this.resolveVirtualFormulaOutputTarget(sheetId, outputArg);
+    var outputTargets = this.resolveVirtualFormulaOutputTargets(sheetId, outputArg);
+    var outputTarget = outputTargets.length ? outputTargets[0] : null;
     if (!inputTargets.length || !outputTarget) return null;
 
     return {
@@ -314,11 +345,16 @@ export const virtualFormulaMethods = {
         sheetId,
         inputsArg,
       ),
+      portableOutputRefs: this.buildPortableVirtualFormulaOutputRefs(
+        sheetId,
+        outputArg,
+      ),
       portableOutputRef: this.buildPortableVirtualFormulaOutputRef(
         sheetId,
         outputArg,
       ),
       inputs: inputTargets,
+      outputs: outputTargets,
       output: outputTarget,
     };
   },
@@ -387,81 +423,21 @@ export const virtualFormulaMethods = {
   },
 
   resolveVirtualFormulaOutputTarget(sheetId, outputSpec) {
+    var outputs = this.resolveVirtualFormulaOutputTargets(sheetId, outputSpec);
+    return outputs.length ? outputs[0] : null;
+  },
+
+  resolveVirtualFormulaOutputTargets(sheetId, outputSpec) {
     var spec = String(outputSpec == null ? '' : outputSpec).trim();
-    if (!spec) return null;
+    if (!spec) return [];
     var mentions = this.collectExplicitMentionTokens(spec);
-    if (!mentions.length) return null;
-    var mention = mentions[0];
-    if (!mention) return null;
-
-    if (mention.kind === 'sheet-region') {
-      var regionSheetId = this.findSheetIdByName(mention.sheetName);
-      if (!regionSheetId) return null;
-      return {
-        kind: 'region',
-        sheetId: regionSheetId,
-        startCellId: String(mention.startCellId || '').toUpperCase(),
-        endCellId: String(mention.endCellId || '').toUpperCase(),
-      };
+    if (!mentions.length) return [];
+    var results = [];
+    for (var i = 0; i < mentions.length; i += 1) {
+      var next = resolveVirtualFormulaTargetFromMention(this, sheetId, mentions[i]);
+      if (next) results.push(next);
     }
-
-    if (mention.kind === 'region') {
-      return {
-        kind: 'region',
-        sheetId: String(sheetId || ''),
-        startCellId: String(mention.startCellId || '').toUpperCase(),
-        endCellId: String(mention.endCellId || '').toUpperCase(),
-      };
-    }
-
-    if (mention.kind === 'sheet-cell') {
-      var refSheetId = this.findSheetIdByName(mention.sheetName);
-      if (!refSheetId) return null;
-      return {
-        kind: 'cell',
-        sheetId: refSheetId,
-        cellId: String(mention.cellId || '').toUpperCase(),
-      };
-    }
-
-    if (mention.kind === 'plain') {
-      if (this.isExistingCellId(mention.token)) {
-        return {
-          kind: 'cell',
-          sheetId: String(sheetId || ''),
-          cellId: String(mention.token || '').toUpperCase(),
-        };
-      }
-
-      var named = this.storageService.resolveNamedCell(mention.token);
-      if (named && named.sheetId) {
-        if (named.startCellId && named.endCellId) {
-          return {
-            kind: 'region',
-            sheetId: String(named.sheetId || ''),
-            startCellId: String(named.startCellId || '').toUpperCase(),
-            endCellId: String(named.endCellId || '').toUpperCase(),
-          };
-        }
-        if (named.cellId) {
-          return {
-            kind: 'cell',
-            sheetId: String(named.sheetId || ''),
-            cellId: String(named.cellId || '').toUpperCase(),
-          };
-        }
-      }
-
-      var reportId = this.findReportTabId(sheetId, mention.token);
-      if (reportId) {
-        return {
-          kind: 'report',
-          reportTabId: String(reportId || ''),
-        };
-      }
-    }
-
-    return null;
+    return results;
   },
 
   getRuntimeFormulaDefinitions() {
@@ -874,7 +850,9 @@ export const virtualFormulaMethods = {
       }
       return '...';
     }
-    if (!definition || !definition.output) return '';
+    var outputs = getVirtualFormulaOutputs(definition);
+    var primaryOutput = outputs.length ? outputs[0] : null;
+    if (!definition || !primaryOutput) return '';
     if (definition.sheetId && definition.cellId) {
       this.recordDependencyCell(options, definition.sheetId, definition.cellId);
     }
@@ -888,28 +866,38 @@ export const virtualFormulaMethods = {
       definitionName: String(definition && definition.name || '').trim(),
       definitionSheetId: String(definition && definition.sheetId || '').trim(),
       definitionCellId: String(definition && definition.cellId || '').trim().toUpperCase(),
-      outputKind: definition && definition.output ? String(definition.output.kind || '') : '',
+      outputKind: primaryOutput ? String(primaryOutput.kind || '') : '',
       args: Array.isArray(args) ? args.slice() : [],
       statusText: 'Waiting for AI response',
     };
 
-    if (definition.output.kind === 'cell') {
-      this.recordDependencyCell(
-        options,
-        definition.output.sheetId,
-        definition.output.cellId,
-      );
-      return this.evaluateCell(
-        definition.output.sheetId,
-        definition.output.cellId,
-        stack,
-        nextOptions,
-      );
+    if (primaryOutput.kind === 'cell') {
+      var primaryValue = '';
+      for (var cellIndex = 0; cellIndex < outputs.length; cellIndex += 1) {
+        var cellOutput = outputs[cellIndex];
+        if (!cellOutput || cellOutput.kind !== 'cell') continue;
+        this.recordDependencyCell(
+          options,
+          cellOutput.sheetId,
+          cellOutput.cellId,
+        );
+        var nextValue = this.evaluateCell(
+          cellOutput.sheetId,
+          cellOutput.cellId,
+          stack,
+          nextOptions,
+        );
+        if (cellIndex === 0) primaryValue = nextValue;
+      }
+      return primaryValue;
     }
 
-    if (definition.output.kind === 'region') {
+    if (primaryOutput.kind === 'region') {
       var outputResult = this.evaluateVirtualFormulaOutputRegion(
-        definition,
+        {
+          ...definition,
+          output: primaryOutput,
+        },
         callerSheetId,
         callerCellId,
         stack,
@@ -934,9 +922,12 @@ export const virtualFormulaMethods = {
               sheetId: String(definition.sheetId || '').trim(),
               cellId: String(definition.cellId || '').trim().toUpperCase(),
               inputs: Array.isArray(definition.inputs) ? definition.inputs.slice() : [],
+              outputs: outputs.map(function (entry) {
+                return entry && typeof entry === 'object' ? { ...entry } : entry;
+              }),
               output:
-                definition.output && typeof definition.output === 'object'
-                  ? { ...definition.output }
+                primaryOutput && typeof primaryOutput === 'object'
+                  ? { ...primaryOutput }
                   : null,
             },
             outputKind: 'region',
@@ -954,9 +945,9 @@ export const virtualFormulaMethods = {
       return '';
     }
 
-    if (definition.output.kind === 'report') {
+    if (primaryOutput.kind === 'report') {
       return this.getReportContentValue(
-        definition.output.reportTabId,
+        primaryOutput.reportTabId,
         stack,
         nextOptions,
         false,

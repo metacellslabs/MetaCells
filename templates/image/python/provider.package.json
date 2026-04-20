@@ -1,0 +1,45 @@
+{
+  "provider": {
+    "id": "template-image-python",
+    "name": "Template Image Provider (Python)",
+    "type": "local_image",
+    "baseUrlTemplate": "http://127.0.0.1:{port}",
+    "enabled": true,
+    "capabilities": {
+      "text2image": {
+        "enabled": true,
+        "apiStyle": "local-image-generator",
+        "defaultModelId": "demo-png",
+        "models": [
+          {
+            "id": "demo-png",
+            "label": "Demo PNG"
+          }
+        ],
+        "mimeType": "image/png",
+        "fileExtension": "png"
+      }
+    }
+  },
+  "runtime": {
+    "kind": "local-service",
+    "network": {
+      "bind": "127.0.0.1",
+      "preferredPort": 5512,
+      "portRange": [5512, 5599]
+    },
+    "start": {
+      "type": "command",
+      "cwd": ".",
+      "cmd": "python3 server.py",
+      "env": {
+        "HOST": "{host}",
+        "PORT": "{port}"
+      }
+    },
+    "health": {
+      "path": "/health"
+    }
+  }
+}
+

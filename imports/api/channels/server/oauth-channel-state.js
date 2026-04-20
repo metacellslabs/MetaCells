@@ -1,7 +1,7 @@
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
+  findSettingsDocByChannelId,
 } from '../../settings/index.js';
 
 function normalizeText(value) {
@@ -26,9 +26,15 @@ export async function updateOauthChannelState(channelId, patch = {}) {
   if (!normalizedChannelId) {
     throw new Error('Channel id is required');
   }
-  await ensureDefaultSettings();
+  const settingsDoc = await findSettingsDocByChannelId(normalizedChannelId);
+  if (!settingsDoc) {
+    throw new Error('Communication channel not found');
+  }
   await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': normalizedChannelId },
+    {
+      _id: String((settingsDoc && settingsDoc._id) || DEFAULT_SETTINGS_ID),
+      'communicationChannels.id': normalizedChannelId,
+    },
     {
       $set: {
         ...buildChannelSetPatch(patch),

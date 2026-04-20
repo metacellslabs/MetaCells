@@ -106,6 +106,8 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.mentionAutocompleteState = null;
   app.formulaAutocompleteState = null;
   app.formulaAutocompleteUiState = null;
+  app.editorOverlayForceOpenCellId = '';
+  app.editorOverlaySavePendingCellId = '';
   ensureRuntimeCache(app);
   app.crossTabMentionContext = null;
   app.suppressBlurCommitOnce = false;

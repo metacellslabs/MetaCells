@@ -8,10 +8,9 @@ import {
   INTERNAL_URL_PARSE_BASE,
 } from '../../../../../lib/service-defaults.js';
 import {
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
-} from '../../../settings/index.js';
+  findConfiguredChannelByConnectorId,
+  getChannelSettingsContextFromSource,
+} from '../../configured-channels.js';
 import { normalizeChannelLabel } from '../../mentioning.js';
 
 const WISE_CONNECTOR_ID = 'wise-cards';
@@ -163,33 +162,16 @@ async function callWiseTwcardApi(settingsInput, method, apiPath, { body, headers
   return payload;
 }
 
-async function loadWiseChannels() {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  return Array.isArray(settingsDoc && settingsDoc.communicationChannels)
-    ? settingsDoc.communicationChannels.filter(
-        (channel) =>
-          channel &&
-          channel.enabled !== false &&
-          String(channel.connectorId || channel.type || '') === WISE_CONNECTOR_ID,
-      )
-    : [];
+async function findConfiguredWiseChannel(preferredLabel = '', contextOrOptions = null) {
+  return findConfiguredChannelByConnectorId(WISE_CONNECTOR_ID, {
+    preferredLabel,
+    contextOrOptions,
+    includeDisabled: false,
+  });
 }
 
-async function findConfiguredWiseChannel(preferredLabel = '') {
-  const channels = await loadWiseChannels();
-  const normalizedPreferred = normalizeChannelLabel(preferredLabel);
-  if (normalizedPreferred) {
-    const matched = channels.find(
-      (channel) => normalizeChannelLabel(channel.label) === normalizedPreferred,
-    );
-    if (matched) return matched;
-  }
-  return channels[0] || null;
-}
-
-async function resolveWiseChannelContext(preferredLabel = '') {
-  const channel = await findConfiguredWiseChannel(preferredLabel);
+async function resolveWiseChannelContext(preferredLabel = '', contextOrOptions = null) {
+  const channel = await findConfiguredWiseChannel(preferredLabel, contextOrOptions);
   if (!channel) throw new Error('No enabled WISE_CARDS channel is configured');
   return {
     channel,
@@ -703,7 +685,12 @@ export async function resolveWiseCardsFormulaInvocation(input) {
   const source = asPlainObject(input);
   const kind = normalizeText(source.kind || 'list').toLowerCase();
   const preferredChannelLabel = normalizeText(source.channelLabel || 'wise-cards');
-  const { settings } = await resolveWiseChannelContext(preferredChannelLabel);
+  const settingsContext = await getChannelSettingsContextFromSource(source);
+  const channelContext = await resolveWiseChannelContext(
+    preferredChannelLabel,
+    settingsContext,
+  );
+  const { settings } = channelContext;
 
   if (kind === 'list') {
     const profileId = resolveProfileId(source, settings);

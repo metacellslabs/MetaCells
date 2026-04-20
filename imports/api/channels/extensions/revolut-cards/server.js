@@ -5,10 +5,9 @@ import {
   createGenericCardProviderPagesMiddleware,
 } from '../card-provider/pages.js';
 import {
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
-} from '../../../settings/index.js';
+  findConfiguredChannelByConnectorId,
+  getChannelSettingsContextFromSource,
+} from '../../configured-channels.js';
 import { normalizeChannelLabel } from '../../mentioning.js';
 
 const REVOLUT_CONNECTOR_ID = 'revolut-cards';
@@ -111,33 +110,16 @@ async function callRevolutApi(settingsInput, method, apiPath, { query, body, hea
   return payload;
 }
 
-async function loadRevolutChannels() {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  return Array.isArray(settingsDoc && settingsDoc.communicationChannels)
-    ? settingsDoc.communicationChannels.filter(
-        (channel) =>
-          channel &&
-          channel.enabled !== false &&
-          String(channel.connectorId || channel.type || '') === REVOLUT_CONNECTOR_ID,
-      )
-    : [];
+async function findConfiguredRevolutChannel(preferredLabel = '', contextOrOptions = null) {
+  return findConfiguredChannelByConnectorId(REVOLUT_CONNECTOR_ID, {
+    preferredLabel,
+    contextOrOptions,
+    includeDisabled: false,
+  });
 }
 
-async function findConfiguredRevolutChannel(preferredLabel = '') {
-  const channels = await loadRevolutChannels();
-  const normalizedPreferred = normalizeChannelLabel(preferredLabel);
-  if (normalizedPreferred) {
-    const matched = channels.find(
-      (channel) => normalizeChannelLabel(channel.label) === normalizedPreferred,
-    );
-    if (matched) return matched;
-  }
-  return channels[0] || null;
-}
-
-async function resolveRevolutChannelContext(preferredLabel = '') {
-  const channel = await findConfiguredRevolutChannel(preferredLabel);
+async function resolveRevolutChannelContext(preferredLabel = '', contextOrOptions = null) {
+  const channel = await findConfiguredRevolutChannel(preferredLabel, contextOrOptions);
   if (!channel) throw new Error('No enabled REVOLUT_CARDS channel is configured');
   return {
     channel,
@@ -391,7 +373,12 @@ export async function resolveRevolutCardsFormulaInvocation(input) {
   const source = asPlainObject(input);
   const kind = normalizeText(source.kind || 'list').toLowerCase();
   const preferredChannelLabel = normalizeText(source.channelLabel || 'revolut-cards');
-  const { settings } = await resolveRevolutChannelContext(preferredChannelLabel);
+  const settingsContext = await getChannelSettingsContextFromSource(source);
+  const channelContext = await resolveRevolutChannelContext(
+    preferredChannelLabel,
+    settingsContext,
+  );
+  const { settings } = channelContext;
 
   if (kind === 'list') {
     const cards = await listCards(settings);

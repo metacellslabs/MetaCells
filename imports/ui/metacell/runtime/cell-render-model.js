@@ -6,6 +6,7 @@ import {
 } from '../../../lib/ai-formula.js';
 import { parseChannelSendCommand } from '../../../api/channels/commands.js';
 import { getAttachmentDisplayLabel } from './attachment-render-runtime.js';
+import { inferAttachmentFromFormulaRaw } from './attachment-formula-runtime.js';
 
 var dateFormatterCache = {};
 var numberFormatterCache = {};
@@ -259,6 +260,13 @@ export function resolveRenderableAttachment(
   );
 }
 
+export function shouldShowRawFormulaInFormulaView(rawValue, showFormulas) {
+  if (showFormulas !== true) return false;
+  return /^\s*=\s*(IMAGE|VIDEO|PDF|FILE|DRIVE_FILE|GOOGLE_DRIVE_FILE)\s*\(/i.test(
+    String(rawValue || ''),
+  );
+}
+
 function resolveFormulaAttachmentForRender(app, rawValue, computedValue, displayValue) {
   var parsedAttachment = resolveRenderableAttachment(
     app,
@@ -373,40 +381,21 @@ function getWaitingDependencyMessage(app, sheetId, rawValue, showFormulas, attac
 }
 
 function inferAttachmentPreviewFromFormulaRaw(rawValue) {
-  var text = String(rawValue || '').trim();
-  if (!text) return null;
-  var match = /^\s*=\s*(PDF|DOCX|FILE)\s*\(\s*(["'])(.*?)\2/i.exec(text);
-  if (!match) return null;
-  var kind = String(match[1] || '').toUpperCase();
-  var name = String(match[3] || '').trim();
-  if (kind === 'PDF') {
+  var inferred = inferAttachmentFromFormulaRaw(rawValue);
+  if (!inferred) return null;
+  if (String(inferred.generatedAs || '').toUpperCase() === 'PDF') {
     return {
-      name: name || 'application/pdf',
-      type: 'application/pdf',
-      generated: true,
-      generatedAs: 'PDF',
-      content: '',
-      encoding: 'utf8',
+      ...inferred,
+      name: String(inferred.name || 'application/pdf'),
     };
   }
-  if (kind === 'DOCX') {
+  if (String(inferred.generatedAs || '').toUpperCase() === 'DOCX_MD') {
     return {
-      name: name || 'DOCX_MD',
-      type:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      generated: true,
-      generatedAs: 'DOCX_MD',
-      content: '',
-      encoding: 'utf8',
+      ...inferred,
+      name: String(inferred.name || 'DOCX_MD'),
     };
   }
-  return {
-    name: name || 'Attached file',
-    type: 'application/octet-stream',
-    generated: true,
-    content: '',
-    encoding: 'utf8',
-  };
+  return inferred;
 }
 
 export function shouldShowGeneratedAISkeleton(
@@ -518,9 +507,11 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
       : isChannelCommand && storedDisplay
         ? storedDisplay
         : raw;
-  var attachment = isFormula
-    ? resolveFormulaAttachmentForRender(app, raw, storedComputed, displayValue)
-    : resolveRenderableAttachment(app, raw, storedComputed, displayValue);
+  var attachment = shouldShowRawFormulaInFormulaView(raw, showFormulas)
+    ? null
+    : isFormula
+      ? resolveFormulaAttachmentForRender(app, raw, storedComputed, displayValue)
+      : resolveRenderableAttachment(app, raw, storedComputed, displayValue);
 
   if (attachment) {
     displayValue = getAttachmentDisplayLabel(attachment);

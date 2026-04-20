@@ -1156,6 +1156,7 @@ export function rebuildWorkbookDependencyGraph(
             cellId,
             {},
             {
+              collectDependenciesOnly: true,
               forceRefreshAI: false,
               channelPayloads,
               dependencyCollector,
@@ -1481,6 +1482,17 @@ function canReuseComputedCell(
     storageService.getCellComputedValue(sheetId, cellId) || '',
   );
   if (!value) return false;
+  if (
+    raw.charAt(0) === '=' &&
+    shouldRecomputeDriveSearchForMissingSpill(
+      storageService,
+      sheetId,
+      cellId,
+      raw,
+    )
+  ) {
+    return false;
+  }
   const aiResultMode = getAIResultMode(raw, meta);
   if (aiResultMode) {
     const normalizedValue = String(value || '').trim();
@@ -1501,6 +1513,74 @@ function canReuseComputedCell(
   );
 }
 
+function parseExpectedDriveSearchGeneratedCellCount(displayValue) {
+  const normalizedDisplayValue = String(displayValue || '').trim();
+  if (!normalizedDisplayValue) return null;
+  if (normalizedDisplayValue === 'No Google Drive files found') {
+    return 3;
+  }
+  const match = /^Found\s+(\d+)\s+Google Drive file(?:s)?$/u.exec(
+    normalizedDisplayValue,
+  );
+  if (!match) return null;
+  const fileCount = Math.max(0, parseInt(match[1], 10) || 0);
+  const matrixRows = 1 + fileCount;
+  const matrixCols = 4;
+  return Math.max(0, matrixRows * matrixCols - 1);
+}
+
+function shouldRecomputeDriveSearchForMissingSpill(
+  storageService,
+  sheetId,
+  cellId,
+  rawValue,
+) {
+  if (!/^\s*=\s*(?:GOOGLE_)?DRIVE_SEARCH\s*\(/iu.test(String(rawValue || ''))) {
+    return false;
+  }
+  if (
+    !storageService ||
+    typeof storageService.listGeneratedCellsBySource !== 'function'
+  ) {
+    return false;
+  }
+  const expectedGeneratedCells = parseExpectedDriveSearchGeneratedCellCount(
+    storageService.getCellDisplayValue(sheetId, cellId),
+  );
+  if (expectedGeneratedCells == null) {
+    return true;
+  }
+  const generatedCells = storageService.listGeneratedCellsBySource(sheetId, cellId);
+  return generatedCells.length !== expectedGeneratedCells;
+}
+
+function shouldPrehydrateDriveSearchSpillSource(
+  storageService,
+  sheetId,
+  cellId,
+) {
+  if (
+    String(storageService.getGeneratedCellSource(sheetId, cellId) || '').trim()
+  ) {
+    return false;
+  }
+  const rawValue = storageService.getCellValue(sheetId, cellId);
+  if (
+    !shouldRecomputeDriveSearchForMissingSpill(
+      storageService,
+      sheetId,
+      cellId,
+      rawValue,
+    )
+  ) {
+    return false;
+  }
+  if (String(storageService.getCellState(sheetId, cellId) || '') !== 'resolved') {
+    return false;
+  }
+  return !!String(storageService.getCellComputedValue(sheetId, cellId) || '').trim();
+}
+
 export async function computeSheetSnapshot({
   sheetDocumentId,
   workbookData,
@@ -1514,7 +1594,42 @@ export async function computeSheetSnapshot({
   changedSignals = [],
   explicitTargetCellMap = null,
   waitForPendingAI = true,
+  computeMetrics = null,
 }) {
+  const metrics =
+    computeMetrics && typeof computeMetrics === 'object'
+      ? computeMetrics
+      : null;
+  const addMetricDuration = (name, durationMs) => {
+    if (!metrics || !name) return;
+    const normalizedDuration = Math.max(
+      0,
+      Math.round(Number(durationMs || 0) * 1000) / 1000,
+    );
+    if (!normalizedDuration) return;
+    if (!metrics.durations || typeof metrics.durations !== 'object') {
+      metrics.durations = {};
+    }
+    metrics.durations[name] =
+      Number(metrics.durations[name] || 0) + normalizedDuration;
+  };
+  const incrementMetric = (name, delta = 1) => {
+    if (!metrics || !name) return;
+    const normalizedDelta = Math.max(0, Number(delta || 0));
+    if (!normalizedDelta) return;
+    if (!metrics.counts || typeof metrics.counts !== 'object') {
+      metrics.counts = {};
+    }
+    metrics.counts[name] = Number(metrics.counts[name] || 0) + normalizedDelta;
+  };
+  const measureAsync = async (name, callback) => {
+    const startedAt = Date.now();
+    try {
+      return await callback();
+    } finally {
+      addMetricDuration(name, Date.now() - startedAt);
+    }
+  };
   const dependencySignatureCache = new Map();
   const settleTraceId = [
     'compute',
@@ -1544,7 +1659,9 @@ export async function computeSheetSnapshot({
   );
   const rawStorage = new MemoryWorkbookStorage(invalidatedWorkbook);
   const storageService = new StorageService(rawStorage);
-  await ensureChangedRawCellEmbeddings(storageService, changedSignals);
+  await measureAsync('changedEmbeddingWarmMs', async () =>
+    ensureChangedRawCellEmbeddings(storageService, changedSignals),
+  );
   const tabs = storageService.readTabs();
   const sheetTabIds = tabs
     .filter((tab) => tab && tab.type === 'sheet')
@@ -1572,7 +1689,10 @@ export async function computeSheetSnapshot({
     void computedErrors;
     void computedProcessedEventIds;
     try {
-      await persistWorkbook(rawStorage.snapshot(), persistOptions);
+      incrementMetric('persistSnapshotCount');
+      await measureAsync('persistSnapshotMs', async () =>
+        persistWorkbook(rawStorage.snapshot(), persistOptions),
+      );
     } catch (error) {
       if (isConflictError(error)) {
         return;
@@ -2164,8 +2284,10 @@ export async function computeSheetSnapshot({
     () => storageService.readTabs(),
     buildCellIds(invalidatedWorkbook),
   );
-  formulaEngine.installedVirtualFormulaDefinitions =
-    await loadInstalledVirtualFormulaDefinitions('local-runtime');
+  formulaEngine.installedVirtualFormulaDefinitions = await measureAsync(
+    'loadVirtualFormulaDefinitionsMs',
+    async () => loadInstalledVirtualFormulaDefinitions('local-runtime'),
+  );
 
   const valuesBySheet = {};
   const errorsBySheet = {};
@@ -2206,6 +2328,129 @@ export async function computeSheetSnapshot({
       valuesBySheet,
       workbook: rawStorage.snapshot(),
     };
+  }
+
+  const prehydrateDriveSearchSpills = async () => {
+    for (let sheetIndex = 0; sheetIndex < orderedSheetIds.length; sheetIndex += 1) {
+      const sheetId = orderedSheetIds[sheetIndex];
+      const targetedSheetCells =
+        targetCellMap && targetCellMap[sheetId] ? targetCellMap[sheetId] : null;
+      const candidateCellIds = targetedSheetCells
+        ? Object.keys(targetedSheetCells)
+        : null;
+      if (candidateCellIds && !candidateCellIds.length) {
+        continue;
+      }
+      const evaluationPlan =
+        typeof formulaEngine.buildEvaluationPlan === 'function'
+          ? formulaEngine.buildEvaluationPlan(sheetId)
+          : formulaEngine.cellIds;
+      const cellsToScan = candidateCellIds || evaluationPlan;
+      for (let cellIndex = 0; cellIndex < cellsToScan.length; cellIndex += 1) {
+        const cellId = cellsToScan[cellIndex];
+        if (!shouldPrehydrateDriveSearchSpillSource(storageService, sheetId, cellId)) {
+          continue;
+        }
+        const dependencyCollector = createDependencyCollector();
+        const runtimeMeta = {};
+        try {
+          let computedValue = await evaluateCellWithSearchEmbeddings(
+            formulaEngine,
+            storageService,
+            sheetId,
+            cellId,
+            {},
+            {
+              forceRefreshAI: false,
+              computeReasonAI: 'spill-rehydrate',
+              channelPayloads,
+              dependencyCollector,
+              runtimeMeta,
+            },
+          );
+          let cardsResult = null;
+          if (
+            runtimeMeta.channelFormulaInvocation &&
+            runtimeMeta.channelFormulaInvocation.pending
+          ) {
+            cardsResult = resolvePendingChannelFormulaResult(
+              await resolveChannelFormulaInvocation({
+                ...runtimeMeta.channelFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sheetId,
+                rootCellId: cellId,
+              }),
+              runtimeMeta,
+              runtimeMeta.channelFormulaInvocation.connectorId,
+            );
+            if (cardsResult.hasComputedValue) {
+              computedValue = cardsResult.computedValue;
+            }
+          }
+          if (!Object.prototype.hasOwnProperty.call(runtimeMeta, 'spillMatrix')) {
+            continue;
+          }
+          const dependencies = dependencyCollector.snapshot();
+          const dependencySignature = buildDependencySignatureCached(
+            storageService,
+            dependencies,
+            channelPayloads,
+            dependencySignatureCache,
+            channelPayloadSignature,
+          );
+          applyFormulaSpillRuntimeMeta(
+            formulaEngine,
+            storageService,
+            sheetId,
+            cellId,
+            runtimeMeta,
+          );
+          storageService.setComputedCellValue(
+            sheetId,
+            cellId,
+            computedValue,
+            (cardsResult && cardsResult.state) ||
+              inferFormulaRuntimeState(
+                storageService.getCellValue(sheetId, cellId),
+                computedValue,
+                storageService.getCellMeta(sheetId, cellId),
+                runtimeMeta,
+              ),
+            cardsResult ? String(cardsResult.error || '') : '',
+            {
+              dependencySignature,
+              ...(Object.prototype.hasOwnProperty.call(runtimeMeta, 'displayValue')
+                ? {
+                    displayValue: String(
+                      runtimeMeta.displayValue == null
+                        ? ''
+                        : runtimeMeta.displayValue,
+                    ),
+                  }
+                : {}),
+            },
+          );
+          storageService.setCellDependencies(sheetId, cellId, dependencies);
+          storageService.setCellRuntimeState(sheetId, cellId, {
+            lastProcessedChannelEventIds: buildProcessedChannelEventIdsCached(
+              dependencies,
+              channelPayloads,
+              dependencySignatureCache,
+              channelPayloadSignature,
+            ),
+          });
+        } catch (_error) {
+          // Leave the existing computed value untouched; the regular compute loop
+          // will surface any fresh error when it reaches this source cell.
+        }
+      }
+    }
+  };
+
+  if (!forceRefreshAI && !manualTriggerAI) {
+    await measureAsync('prehydrateDriveSearchSpillsMs', async () =>
+      prehydrateDriveSearchSpills(),
+    );
   }
 
   const evaluateWorkbook = async () => {
@@ -2290,33 +2535,39 @@ export async function computeSheetSnapshot({
         let cardsResult = null;
         let shortlinkResult = null;
         try {
-          let computedValue = await evaluateCellWithSearchEmbeddings(
-            formulaEngine,
-            storageService,
-            sheetId,
-            cellId,
-            {},
-            {
-              forceRefreshAI,
-              manualTriggerAI,
-              computeReasonAI,
-              channelPayloads,
-              dependencyCollector,
-              runtimeMeta,
-            },
+          incrementMetric('evaluatedCellCount');
+          let computedValue = await measureAsync('evaluateCellMs', async () =>
+            evaluateCellWithSearchEmbeddings(
+              formulaEngine,
+              storageService,
+              sheetId,
+              cellId,
+              {},
+              {
+                forceRefreshAI,
+                manualTriggerAI,
+                computeReasonAI,
+                channelPayloads,
+                dependencyCollector,
+                runtimeMeta,
+              },
+            ),
           );
           if (
             runtimeMeta.virtualFormulaInvocation &&
             runtimeMeta.virtualFormulaInvocation.pending
           ) {
-            const run = await ensureRuntimeVirtualFormulaRun({
-              ...runtimeMeta.virtualFormulaInvocation,
-              sheetDocumentId,
-              activeSheetId: sheetId,
-              rootCellId: cellId,
-              triggerKind: forceRefreshAI ? 'manual-refresh' : 'runtime-formula',
-              dependencySnapshot: dependencyCollector.snapshot(),
-            });
+            incrementMetric('virtualFormulaRunCount');
+            const run = await measureAsync('virtualFormulaRunMs', async () =>
+              ensureRuntimeVirtualFormulaRun({
+                ...runtimeMeta.virtualFormulaInvocation,
+                sheetDocumentId,
+                activeSheetId: sheetId,
+                rootCellId: cellId,
+                triggerKind: forceRefreshAI ? 'manual-refresh' : 'runtime-formula',
+                dependencySnapshot: dependencyCollector.snapshot(),
+              }),
+            );
             const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
               run,
               sheetId,
@@ -2332,13 +2583,16 @@ export async function computeSheetSnapshot({
             runtimeMeta.actionFormulaInvocation &&
             runtimeMeta.actionFormulaInvocation.pending
           ) {
-            actionResult = await resolveActionFormulaInvocation({
-              ...runtimeMeta.actionFormulaInvocation,
-              sheetDocumentId,
-              sheetId,
-              cellId,
-              ensureRequest: buildActionEnsureRequest,
-            });
+            incrementMetric('actionFormulaCount');
+            actionResult = await measureAsync('actionFormulaMs', async () =>
+              resolveActionFormulaInvocation({
+                ...runtimeMeta.actionFormulaInvocation,
+                sheetDocumentId,
+                sheetId,
+                cellId,
+                ensureRequest: buildActionEnsureRequest,
+              }),
+            );
             applyActionFormulaRuntimeMeta(actionResult, runtimeMeta);
             if (Object.prototype.hasOwnProperty.call(actionResult, 'computedValue')) {
               computedValue = actionResult.computedValue;
@@ -2348,13 +2602,16 @@ export async function computeSheetSnapshot({
             runtimeMeta.channelFormulaInvocation &&
             runtimeMeta.channelFormulaInvocation.pending
           ) {
+            incrementMetric('channelFormulaCount');
             cardsResult = resolvePendingChannelFormulaResult(
-              await resolveChannelFormulaInvocation({
-                ...runtimeMeta.channelFormulaInvocation,
-                sheetDocumentId,
-                activeSheetId: sheetId,
-                rootCellId: cellId,
-              }),
+              await measureAsync('channelFormulaMs', async () =>
+                resolveChannelFormulaInvocation({
+                  ...runtimeMeta.channelFormulaInvocation,
+                  sheetDocumentId,
+                  activeSheetId: sheetId,
+                  rootCellId: cellId,
+                }),
+              ),
               runtimeMeta,
               runtimeMeta.channelFormulaInvocation.connectorId,
             );
@@ -2366,13 +2623,16 @@ export async function computeSheetSnapshot({
             runtimeMeta.shortlinkFormulaInvocation &&
             runtimeMeta.shortlinkFormulaInvocation.pending
           ) {
+            incrementMetric('shortlinkFormulaCount');
             shortlinkResult = resolvePendingShortlinkFormulaResult(
-              await resolveShortlinkFormulaInvocation({
-                ...runtimeMeta.shortlinkFormulaInvocation,
-                sheetDocumentId,
-                activeSheetId: sheetId,
-                rootCellId: cellId,
-              }),
+              await measureAsync('shortlinkFormulaMs', async () =>
+                resolveShortlinkFormulaInvocation({
+                  ...runtimeMeta.shortlinkFormulaInvocation,
+                  sheetDocumentId,
+                  activeSheetId: sheetId,
+                  rootCellId: cellId,
+                }),
+              ),
               runtimeMeta,
             );
             if (shortlinkResult.hasComputedValue) {
@@ -2477,9 +2737,11 @@ export async function computeSheetSnapshot({
   };
 
   if (manualTriggerAI) {
-    await aiService.withManualTrigger(evaluateWorkbook);
+    await measureAsync('evaluateWorkbookMs', async () =>
+      aiService.withManualTrigger(evaluateWorkbook),
+    );
   } else {
-    await evaluateWorkbook();
+    await measureAsync('evaluateWorkbookMs', async () => evaluateWorkbook());
   }
 
   if (Object.keys(valuesBySheet).length) {

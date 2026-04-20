@@ -178,7 +178,11 @@ export function buildInstalledFormulaRecords(bundle) {
         ownerId: String(item.ownerId || '').trim(),
         active: item.active !== false,
         updatedAt: item.updatedAt || item.createdAt || null,
-        name: String(definition && definition.name ? definition.name : definitionId).trim(),
+        name: String(
+          definition && (definition.title || definition.name)
+            ? definition.title || definition.name
+            : definitionId,
+        ).trim(),
         description: String(
           definition && definition.description ? definition.description : '',
         ).trim(),

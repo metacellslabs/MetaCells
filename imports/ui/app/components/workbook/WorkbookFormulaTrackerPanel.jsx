@@ -344,17 +344,26 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
         pkg && typeof pkg === 'object' && pkg.manifest && typeof pkg.manifest === 'object'
           ? pkg.manifest
           : {};
+      const definition =
+        pkg && typeof pkg === 'object' && pkg.definition && typeof pkg.definition === 'object'
+          ? pkg.definition
+          : {};
       setPublishDialogState({
         mode: 'publish',
         sheetId: String(sheetId || ''),
         cellId: String(cellId || '').toUpperCase(),
+        initialFormulaName: String(definition.name || '').trim(),
         initialTitle: String(
           manifest.title || manifest.id || cellId || '',
         ).trim(),
-        initialDescription: 'Virtual formula package exported from the current workbook.',
+        initialDescription: String(
+          manifest.description || definition.description || '',
+        ).trim(),
         initialTags: Array.isArray(manifest.tags) && manifest.tags.length
           ? manifest.tags
           : ['virtual-formula'],
+        initialInputs: Array.isArray(definition.inputs) ? definition.inputs : [],
+        initialOutputs: Array.isArray(definition.outputs) ? definition.outputs : [],
         fileDependencies: Array.isArray(preview && preview.fileDependencies)
           ? preview.fileDependencies
           : [],
@@ -383,6 +392,13 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
             fileDependencies: Array.isArray(values && values.fileDependencies)
               ? values.fileDependencies
               : [],
+            publishMetadata: {
+              formulaName: String((values && values.formulaName) || '').trim().toUpperCase(),
+              title: String((values && values.title) || '').trim(),
+              description: String((values && values.description) || '').trim(),
+              inputs: Array.isArray(values && values.inputs) ? values.inputs : [],
+              outputs: Array.isArray(values && values.outputs) ? values.outputs : [],
+            },
           },
         ).then(async (pkg) => {
           if (app) {
@@ -407,6 +423,13 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
             fileDependencies: Array.isArray(values && values.fileDependencies)
               ? values.fileDependencies
               : [],
+            publishMetadata: {
+              formulaName: String((values && values.formulaName) || '').trim().toUpperCase(),
+              title: String((values && values.title) || '').trim(),
+              description: String((values && values.description) || '').trim(),
+              inputs: Array.isArray(values && values.inputs) ? values.inputs : [],
+              outputs: Array.isArray(values && values.outputs) ? values.outputs : [],
+            },
           },
         );
         await submitRuntimeVirtualFormulaPublish(app, pkg, values);
@@ -552,11 +575,14 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
       <VirtualFormulaPublishDialog
         isOpen={!!publishDialogState}
         mode={publishDialogState ? publishDialogState.mode : 'publish'}
+        initialFormulaName={publishDialogState ? publishDialogState.initialFormulaName : ''}
         initialTitle={publishDialogState ? publishDialogState.initialTitle : ''}
         initialDescription={
           publishDialogState ? publishDialogState.initialDescription : ''
         }
         initialTags={publishDialogState ? publishDialogState.initialTags : []}
+        initialInputs={publishDialogState ? publishDialogState.initialInputs : []}
+        initialOutputs={publishDialogState ? publishDialogState.initialOutputs : []}
         initialFileDependencies={
           publishDialogState ? publishDialogState.fileDependencies : []
         }

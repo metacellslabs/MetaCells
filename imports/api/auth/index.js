@@ -39,6 +39,22 @@ export function getAppAuthConfig() {
   const secret = normalizeText(process.env.METACELLS_AUTH_SECRET);
   const googleClientId = normalizeText(process.env.METACELLS_GOOGLE_CLIENT_ID);
   const googleClientSecret = normalizeText(process.env.METACELLS_GOOGLE_CLIENT_SECRET);
+  const metaAppId = normalizeText(
+    process.env.METACELLS_META_APP_ID || process.env.METACELLS_FACEBOOK_APP_ID,
+  );
+  const metaAppSecret = normalizeText(
+    process.env.METACELLS_META_APP_SECRET || process.env.METACELLS_FACEBOOK_APP_SECRET,
+  );
+  const linkedInClientId = normalizeText(process.env.METACELLS_LINKEDIN_CLIENT_ID);
+  const linkedInClientSecret = normalizeText(process.env.METACELLS_LINKEDIN_CLIENT_SECRET);
+  const xClientId = normalizeText(
+    process.env.METACELLS_X_CLIENT_ID || process.env.METACELLS_TWITTER_CLIENT_ID,
+  );
+  const xClientSecret = normalizeText(
+    process.env.METACELLS_X_CLIENT_SECRET || process.env.METACELLS_TWITTER_CLIENT_SECRET,
+  );
+  const redditClientId = normalizeText(process.env.METACELLS_REDDIT_CLIENT_ID);
+  const redditClientSecret = normalizeText(process.env.METACELLS_REDDIT_CLIENT_SECRET);
   const required = parseBooleanEnv(process.env.METACELLS_AUTH_REQUIRED, false);
   const configured = !!(secret && googleClientId && googleClientSecret);
   return {
@@ -48,6 +64,18 @@ export function getAppAuthConfig() {
     secret,
     googleClientId,
     googleClientSecret,
+    metaAppId,
+    metaAppSecret,
+    facebookAppId: metaAppId,
+    facebookAppSecret: metaAppSecret,
+    linkedInClientId,
+    linkedInClientSecret,
+    xClientId,
+    xClientSecret,
+    twitterClientId: xClientId,
+    twitterClientSecret: xClientSecret,
+    redditClientId,
+    redditClientSecret,
     accessTokenTtlSeconds: parseIntegerEnv(
       process.env.METACELLS_AUTH_ACCESS_TTL_SECONDS,
       DEFAULT_ACCESS_TOKEN_TTL_SECONDS,

@@ -58,6 +58,13 @@ function updateEditorOverlayUiState(app, nextState) {
           inputTop: Number(nextState.inputTop || 0),
           inputWidth: Number(nextState.inputWidth || 0),
           inputHeight: Number(nextState.inputHeight || 0),
+          selectionStart: Number.isFinite(nextState.selectionStart)
+            ? Number(nextState.selectionStart)
+            : null,
+          selectionEnd: Number.isFinite(nextState.selectionEnd)
+            ? Number(nextState.selectionEnd)
+            : null,
+          saving: nextState.saving === true,
         }
       : {
           visible: false,
@@ -70,6 +77,9 @@ function updateEditorOverlayUiState(app, nextState) {
           inputTop: 0,
           inputWidth: 0,
           inputHeight: 0,
+          selectionStart: null,
+          selectionEnd: null,
+          saving: false,
         };
   var prev = app.editorOverlayUiState;
   var changed =
@@ -83,7 +93,10 @@ function updateEditorOverlayUiState(app, nextState) {
     prev.inputLeft !== next.inputLeft ||
     prev.inputTop !== next.inputTop ||
     prev.inputWidth !== next.inputWidth ||
-    prev.inputHeight !== next.inputHeight;
+    prev.inputHeight !== next.inputHeight ||
+    prev.selectionStart !== next.selectionStart ||
+    prev.selectionEnd !== next.selectionEnd ||
+    prev.saving !== next.saving;
   if (!changed) return;
   app.editorOverlayUiState = next;
   if (typeof app.publishUiState === 'function') {
@@ -106,13 +119,41 @@ export function focusEditorOverlayInput(app) {
     return;
   }
   app.editorOverlayPendingFocus = false;
+  var selectionStart =
+    app.editorOverlayUiState &&
+    Number.isFinite(app.editorOverlayUiState.selectionStart)
+      ? Number(app.editorOverlayUiState.selectionStart)
+      : null;
+  var selectionEnd =
+    app.editorOverlayUiState &&
+    Number.isFinite(app.editorOverlayUiState.selectionEnd)
+      ? Number(app.editorOverlayUiState.selectionEnd)
+      : null;
+  if (selectionStart == null || selectionEnd == null) {
+    var sourceInput =
+      app.editorOverlayReturnTarget === 'formula' && app.formulaInput
+        ? app.formulaInput
+        : app.activeInput;
+    if (sourceInput) {
+      if (typeof sourceInput.selectionStart === 'number') {
+        selectionStart = Number(sourceInput.selectionStart);
+      }
+      if (typeof sourceInput.selectionEnd === 'number') {
+        selectionEnd = Number(sourceInput.selectionEnd);
+      }
+    }
+  }
   app.editorOverlayInput.focus();
   if (
     typeof app.setEditorSelectionRange === 'function' &&
     typeof app.editorOverlayInput.setSelectionRange === 'function'
   ) {
-    var end = String(app.editorOverlayInput.value || '').length;
-    app.setEditorSelectionRange(end, end, app.editorOverlayInput);
+    var valueLength = String(app.editorOverlayInput.value || '').length;
+    var start =
+      selectionStart == null ? valueLength : Math.max(0, Math.min(selectionStart, valueLength));
+    var end =
+      selectionEnd == null ? start : Math.max(0, Math.min(selectionEnd, valueLength));
+    app.setEditorSelectionRange(start, end, app.editorOverlayInput);
   }
 }
 
@@ -130,6 +171,8 @@ export function dismissEditorOverlay(app) {
   app.editorOverlayDismissedCellId = String(app.activeInput.id || '');
   app.editorOverlayPendingFocus = false;
   app.editorOverlayClosing = true;
+  app.editorOverlayForceOpenCellId = '';
+  app.editorOverlaySavePendingCellId = '';
   if (app._overlayBlurCommitTimer) {
     clearTimeout(app._overlayBlurCommitTimer);
     app._overlayBlurCommitTimer = null;
@@ -193,10 +236,39 @@ export function syncEditorOverlay(app) {
   if (!app || !app.editorOverlay || !app.tableWrap) return;
   var overlayFocused =
     !!app.editorOverlayInput && document.activeElement === app.editorOverlayInput;
+  var activeCellId = String(
+    app.activeInput && app.activeInput.id ? app.activeInput.id : '',
+  );
+  var savePendingForCell =
+    !!activeCellId &&
+    String(app.editorOverlaySavePendingCellId || '') === activeCellId;
+  var persistencePending =
+    !!(
+      app &&
+      typeof app.hasPendingPersistence === 'function' &&
+      app.hasPendingPersistence()
+    );
+  if (savePendingForCell && !persistencePending) {
+    var completedInput = app.activeInput;
+    var returnTarget = String(app.editorOverlayReturnTarget || '');
+    app.editorOverlaySavePendingCellId = '';
+    app.editorOverlayForceOpenCellId = '';
+    hideEditorOverlay(app);
+    requestAnimationFrame(function () {
+      if (returnTarget === 'formula' && app.formulaInput) {
+        app.formulaInput.focus();
+        return;
+      }
+      if (completedInput && typeof app.focusCellProxy === 'function') {
+        app.focusCellProxy(completedInput);
+      }
+    });
+    return;
+  }
   if (
     !app.activeInput ||
     !app.activeInput.parentElement ||
-    !app.isEditingCell(app.activeInput) ||
+    (!app.isEditingCell(app.activeInput) && !savePendingForCell) ||
     (app.isReportActive && app.isReportActive())
   ) {
     setSourceOverlayEditingState(app, false);
@@ -211,18 +283,25 @@ export function syncEditorOverlay(app) {
       typeof app.canInsertFormulaMention === 'function' &&
       app.canInsertFormulaMention(raw)
     );
+  var shouldForceShow =
+    !!activeCellId &&
+    String(app.editorOverlayForceOpenCellId || '') === activeCellId;
   var overlayAlreadyActive =
     !!(
       app.editorOverlayUiState &&
       app.editorOverlayUiState.visible === true &&
-      app.editorOverlayUiState.cellId === String(app.activeInput.id || '')
+      app.editorOverlayUiState.cellId === activeCellId
     );
   var shouldShow =
-    String(raw || '').length > 7 || overlayFocused || overlayAlreadyActive;
+    savePendingForCell ||
+    shouldForceShow ||
+    String(raw || '').length > 7 ||
+    overlayFocused ||
+    overlayAlreadyActive;
   if (
     shouldShow &&
     app.editorOverlayDismissedCellId &&
-    String(app.editorOverlayDismissedCellId) === String(app.activeInput.id || '')
+    String(app.editorOverlayDismissedCellId) === activeCellId
   ) {
     setSourceOverlayEditingState(app, false);
     updateEditorOverlayUiState(app, null);
@@ -231,6 +310,7 @@ export function syncEditorOverlay(app) {
   if (!shouldShow) {
     setSourceOverlayEditingState(app, false);
     app.editorOverlayDismissedCellId = '';
+    app.editorOverlayForceOpenCellId = '';
     hideEditorOverlay(app);
     return;
   }
@@ -248,14 +328,14 @@ export function syncEditorOverlay(app) {
     !!(
       app.editorOverlayUiState &&
       app.editorOverlayUiState.visible === true &&
-      app.editorOverlayUiState.cellId === String(app.activeInput.id || '')
+      app.editorOverlayUiState.cellId === activeCellId
     );
-  if (!wasVisible && !overlayFocused) {
+  var activeEditorInput =
+    typeof app.getActiveEditorInput === 'function'
+      ? app.getActiveEditorInput()
+      : null;
+  if (!wasVisible && !overlayFocused && !savePendingForCell) {
     app.editorOverlayPendingFocus = true;
-    var activeEditorInput =
-      typeof app.getActiveEditorInput === 'function'
-        ? app.getActiveEditorInput()
-        : null;
     app.editorOverlayReturnTarget =
       activeEditorInput && activeEditorInput === app.formulaInput
         ? 'formula'
@@ -264,7 +344,7 @@ export function syncEditorOverlay(app) {
 
   updateEditorOverlayUiState(app, {
     visible: true,
-    cellId: String(app.activeInput.id || ''),
+    cellId: activeCellId,
     left: Math.round(relativeRect.left),
     top: Math.round(relativeRect.top),
     width: Math.max(0, Math.round(relativeRect.width)),
@@ -273,11 +353,23 @@ export function syncEditorOverlay(app) {
     inputTop: Math.round(viewportRect.top),
     inputWidth: Math.max(0, Math.round(viewportRect.width)),
     inputHeight: Math.max(0, Math.round(viewportRect.height)),
+    selectionStart:
+      activeEditorInput && typeof activeEditorInput.selectionStart === 'number'
+        ? Number(activeEditorInput.selectionStart)
+        : null,
+    selectionEnd:
+      activeEditorInput && typeof activeEditorInput.selectionEnd === 'number'
+        ? Number(activeEditorInput.selectionEnd)
+        : null,
+    saving: savePendingForCell && persistencePending,
   });
   app.editorOverlay.classList.toggle('is-mention-mode', isMentionMode);
   setSourceOverlayEditingState(app, true);
-  if (app.editorOverlayInput && app.editorOverlayPendingFocus) {
+  if (app.editorOverlayInput && app.editorOverlayPendingFocus && !savePendingForCell) {
     focusEditorOverlayInput(app);
+  }
+  if (shouldForceShow) {
+    app.editorOverlayForceOpenCellId = '';
   }
 }
 
@@ -291,6 +383,7 @@ export function hideEditorOverlay(app) {
   setSourceOverlayEditingState(app, false);
   app.editorOverlayPendingFocus = false;
   app.editorOverlayClosing = false;
+  app.editorOverlayForceOpenCellId = '';
   app.editorOverlayReturnTarget = '';
   updateEditorOverlayUiState(app, null);
 }

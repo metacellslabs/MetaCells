@@ -1,7 +1,14 @@
 import { defineFormula } from './definition.js';
 
+function sanitizePdfFileStem(name) {
+  return String(name == null ? '' : name)
+    .replace(/\s+/g, ' ')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, ' ')
+    .trim();
+}
+
 function normalizePdfFileName(name) {
-  const raw = String(name == null ? '' : name).trim();
+  const raw = sanitizePdfFileStem(name);
   if (!raw) return '';
   if (/\.pdf$/i.test(raw)) return raw;
   return raw.replace(/\.[^./\\]+$/, '') + '.pdf';
@@ -16,6 +23,13 @@ function resolveContentValue(value, helpers) {
   return helpers.matrixToCsv(helpers.toMatrix(value));
 }
 
+function derivePdfFileNameFromContent(content) {
+  const normalized = sanitizePdfFileStem(content);
+  if (!normalized) return 'document.pdf';
+  const stem = normalized.length > 120 ? normalized.slice(0, 120).trim() : normalized;
+  return normalizePdfFileName(stem || 'document');
+}
+
 export default defineFormula({
   name: 'PDF',
   signature: 'PDF(name, content)',
@@ -23,10 +37,14 @@ export default defineFormula({
     'Creates a PDF file attachment from content. Equivalent to FILE(name, content, "PDF").',
   examples: ['`=PDF("invoice.pdf", A1)`', '`=PDF("report.pdf", B2)`'],
   execute: ({ args, helpers }) => {
-    const name = normalizePdfFileName(
-      helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
-    );
-    const content = resolveContentValue(args[1], helpers);
+    const hasExplicitContentArg = Array.isArray(args) && args.length > 1;
+    const firstArg = helpers.firstScalar(args[0]);
+    const name = hasExplicitContentArg
+      ? normalizePdfFileName(firstArg == null ? '' : firstArg)
+      : derivePdfFileNameFromContent(resolveContentValue(args[0], helpers));
+    const content = hasExplicitContentArg
+      ? resolveContentValue(args[1], helpers)
+      : resolveContentValue(args[0], helpers);
 
     if (!name) return '';
 

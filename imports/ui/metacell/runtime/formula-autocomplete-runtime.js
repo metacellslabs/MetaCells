@@ -392,7 +392,14 @@ export function updateFormulaAutocomplete(app, input) {
     visible: true,
     anchorElement: input,
     anchorCaret: true,
-    sourceKind: input === app.formulaInput ? 'formula-bar' : 'cell',
+    sourceKind:
+      input === app.formulaInput
+        ? 'formula-bar'
+        : input === app.editorOverlayInput
+          ? 'overlay'
+          : input === app.fullscreenEditor
+            ? 'fullscreen'
+            : 'cell',
     activeIndex: activeIndex,
     items: items,
   });
@@ -420,7 +427,11 @@ export function renderFormulaAutocompleteList(app) {
       sourceKind:
         app.formulaAutocompleteState.input === app.formulaInput
           ? 'formula-bar'
-          : 'cell',
+          : app.formulaAutocompleteState.input === app.editorOverlayInput
+            ? 'overlay'
+            : app.formulaAutocompleteState.input === app.fullscreenEditor
+              ? 'fullscreen'
+              : 'cell',
       activeIndex: app.formulaAutocompleteState.activeIndex,
       items: app.formulaAutocompleteState.items,
     }),
@@ -432,7 +443,14 @@ export function positionFormulaAutocomplete(app, input) {
     visible: true,
     anchorElement: input,
     anchorCaret: true,
-    sourceKind: input === app.formulaInput ? 'formula-bar' : 'cell',
+    sourceKind:
+      input === app.formulaInput
+        ? 'formula-bar'
+        : input === app.editorOverlayInput
+          ? 'overlay'
+          : input === app.fullscreenEditor
+            ? 'fullscreen'
+            : 'cell',
     activeIndex:
       app.formulaAutocompleteState &&
       Number.isFinite(app.formulaAutocompleteState.activeIndex)

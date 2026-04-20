@@ -1,3 +1,4 @@
+import { getDb } from '../../../lib/db.js';
 import { defineModel } from '../../../lib/orm.js';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
@@ -27,6 +28,7 @@ export { DEFAULT_AI_PROVIDERS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS 
 export const AppSettings = defineModel('app_settings');
 
 export const DEFAULT_SETTINGS_ID = 'default';
+const USER_SETTINGS_ID_PREFIX = 'user:';
 export const DEFAULT_ACTIVE_AI_PROVIDER =
   getRegisteredAIProviderById('openai');
 export const DEFAULT_LM_STUDIO_PROVIDER =
@@ -78,6 +80,44 @@ let cachedJobSettings = { ...DEFAULT_JOB_SETTINGS };
 let cachedActiveAIProviderType = String(
   DEFAULT_ACTIVE_AI_PROVIDER?.type || DEFAULT_AI_PROVIDERS[0]?.type || '',
 );
+
+export function normalizeSettingsOwnerUserId(value) {
+  return String(value || '').trim();
+}
+
+export function getSettingsContextUserId(contextOrOptions = null) {
+  if (typeof contextOrOptions === 'string') {
+    return normalizeSettingsOwnerUserId(contextOrOptions);
+  }
+  const source =
+    contextOrOptions && typeof contextOrOptions === 'object'
+      ? contextOrOptions
+      : {};
+  return normalizeSettingsOwnerUserId(
+    source.userId ||
+      (source.user && (source.user.id || source.user._id)) ||
+      '',
+  );
+}
+
+export function buildSettingsDocumentId(userId = '') {
+  const normalizedUserId = normalizeSettingsOwnerUserId(userId);
+  return normalizedUserId
+    ? `${USER_SETTINGS_ID_PREFIX}${normalizedUserId}`
+    : DEFAULT_SETTINGS_ID;
+}
+
+function stripSettingsDocumentMeta(settingsDoc) {
+  const source =
+    settingsDoc && typeof settingsDoc === 'object' ? settingsDoc : {};
+  const next = { ...source };
+  delete next._id;
+  delete next.userId;
+  delete next.scope;
+  delete next.createdAt;
+  delete next.updatedAt;
+  return next;
+}
 
 function getContainerHostAlias() {
   return String(process.env.METACELLS_CONTAINER_HOST_ALIAS || '').trim();
@@ -806,13 +846,11 @@ function stableStringify(value) {
   return JSON.stringify(value == null ? null : value);
 }
 
-function createDefaultSettingsDoc() {
-  const now = new Date();
+function createDefaultSettingsState() {
   const activeAIProviderId = String(
     DEFAULT_ACTIVE_AI_PROVIDER?.id || DEFAULT_AI_PROVIDERS[0]?.id || '',
   );
   return {
-    _id: DEFAULT_SETTINGS_ID,
     aiProviders: normalizeProviders(DEFAULT_AI_PROVIDERS),
     aiProviderModelCatalogs: {},
     activeAIProviderId,
@@ -827,9 +865,82 @@ function createDefaultSettingsDoc() {
     hubPublish: normalizeHubPublishSettings(DEFAULT_HUB_PUBLISH_SETTINGS),
     shortener: normalizeShortenerSettings(DEFAULT_SHORTENER_SETTINGS),
     workbookUi: normalizeWorkbookUiSettings(DEFAULT_WORKBOOK_UI_SETTINGS),
+  };
+}
+
+function createDefaultSettingsDoc(options = {}) {
+  const source = options && typeof options === 'object' ? options : {};
+  const userId = normalizeSettingsOwnerUserId(source.userId);
+  const now = new Date();
+  return {
+    _id: String(source._id || buildSettingsDocumentId(userId)).trim() || DEFAULT_SETTINGS_ID,
+    userId,
+    scope: userId ? 'user' : 'global',
+    ...createDefaultSettingsState(),
     createdAt: now,
     updatedAt: now,
   };
+}
+
+function settingsDocHasCustomState(settingsDoc) {
+  return (
+    stableStringify(stripSettingsDocumentMeta(settingsDoc)) !==
+    stableStringify(createDefaultSettingsState())
+  );
+}
+
+function cloneLegacySettingsDocForUser(settingsDoc, userId) {
+  const normalizedUserId = normalizeSettingsOwnerUserId(userId);
+  const now = new Date();
+  return {
+    _id: buildSettingsDocumentId(normalizedUserId),
+    userId: normalizedUserId,
+    scope: 'user',
+    ...stripSettingsDocumentMeta(settingsDoc),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+async function determineLegacySettingsOwnerUserId() {
+  try {
+    const ownerRows = getDb('state')
+      .prepare(`
+        SELECT
+          json_extract(doc, '$.ownerUserId') AS ownerUserId,
+          COUNT(1) AS sheetCount
+        FROM documents
+        WHERE collection_name = 'sheets'
+          AND COALESCE(json_extract(doc, '$.ownerUserId'), '') <> ''
+        GROUP BY ownerUserId
+        ORDER BY sheetCount DESC, ownerUserId ASC
+        LIMIT 1
+      `)
+      .all();
+    const ownerUserId = normalizeSettingsOwnerUserId(
+      ownerRows && ownerRows[0] ? ownerRows[0].ownerUserId : '',
+    );
+    if (ownerUserId) return ownerUserId;
+  } catch (_error) {}
+
+  try {
+    const userRows = getDb('state')
+      .prepare(`
+        SELECT
+          id,
+          COALESCE(json_extract(doc, '$.createdAt.__metacellsDate'), json_extract(doc, '$.createdAt')) AS createdAtIso
+        FROM documents
+        WHERE collection_name = 'app_users'
+        ORDER BY createdAtIso ASC, id ASC
+        LIMIT 1
+      `)
+      .all();
+    return normalizeSettingsOwnerUserId(
+      userRows && userRows[0] ? userRows[0].id : '',
+    );
+  } catch (_error) {
+    return '';
+  }
 }
 
 function getDefaultChannelConnectorById(connectorId) {
@@ -846,6 +957,7 @@ function normalizeChannelSettings(connector, settings) {
   const fields = Array.isArray(connector && connector.settingsFields)
     ? connector.settingsFields
     : [];
+  const knownKeys = new Set(fields.map((field) => String(field.key || '')));
   const next = {};
 
   for (let i = 0; i < fields.length; i += 1) {
@@ -857,6 +969,11 @@ function normalizeChannelSettings(connector, settings) {
         ? ''
         : field.defaultValue;
   }
+
+  Object.keys(source).forEach((key) => {
+    if (knownKeys.has(String(key || ''))) return;
+    next[key] = source[key];
+  });
 
   return next;
 }
@@ -977,6 +1094,11 @@ function buildChannelInstanceRecord(input, connector, existingChannels = []) {
         ? source.settings
         : current && current.settings,
     ),
+    oauthProvider: String(source.oauthProvider || (current && current.oauthProvider) || '').trim(),
+    oauthAccountId: String(
+      source.oauthAccountId || (current && current.oauthAccountId) || '',
+    ).trim(),
+    oauthGrantId: String(source.oauthGrantId || (current && current.oauthGrantId) || '').trim(),
     accountKey: String(source.accountKey || (current && current.accountKey) || '').trim(),
     accountLabel: String(source.accountLabel || (current && current.accountLabel) || '').trim(),
     externalAccountId: String(
@@ -1228,10 +1350,73 @@ export async function ensureDefaultSettings() {
   }
 }
 
-export async function resetLMStudioBaseUrlInDb() {
-  await ensureDefaultSettings();
+export async function ensureSettingsForUser(userId) {
+  const normalizedUserId = normalizeSettingsOwnerUserId(userId);
+  if (!normalizedUserId) {
+    return ensureDefaultSettings();
+  }
 
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const docId = buildSettingsDocumentId(normalizedUserId);
+  const existing = await AppSettings.findOneAsync(docId);
+  if (existing) {
+    return existing;
+  }
+
+  const legacyDefault = await ensureDefaultSettings();
+  const legacyOwnerUserId = await determineLegacySettingsOwnerUserId();
+  const shouldAdoptLegacyDefault =
+    settingsDocHasCustomState(legacyDefault) &&
+    legacyOwnerUserId === normalizedUserId;
+  const nextDoc = shouldAdoptLegacyDefault
+    ? cloneLegacySettingsDocForUser(legacyDefault, normalizedUserId)
+    : createDefaultSettingsDoc({ userId: normalizedUserId });
+
+  try {
+    await AppSettings.insertAsync(nextDoc);
+    return nextDoc;
+  } catch (error) {
+    if (!error || String(error.code || '') !== '11000') {
+      throw error;
+    }
+    const current = await AppSettings.findOneAsync(docId);
+    if (current) return current;
+    throw error;
+  }
+}
+
+export async function getSettingsDoc(contextOrOptions = null) {
+  const userId = getSettingsContextUserId(contextOrOptions);
+  return userId ? ensureSettingsForUser(userId) : ensureDefaultSettings();
+}
+
+export async function listSettingsDocs() {
+  await ensureDefaultSettings();
+  return AppSettings.find({}).fetchAsync();
+}
+
+export async function findSettingsDocByChannelId(channelId) {
+  const normalizedChannelId = String(channelId || '').trim();
+  if (!normalizedChannelId) return null;
+
+  const direct = await AppSettings.findOneAsync({
+    'communicationChannels.id': normalizedChannelId,
+  });
+  if (direct) return direct;
+
+  const docs = await listSettingsDocs();
+  return (
+    docs.find((doc) =>
+      Array.isArray(doc && doc.communicationChannels)
+        ? doc.communicationChannels.some(
+            (channel) => String((channel && channel.id) || '').trim() === normalizedChannelId,
+          )
+        : false,
+    ) || null
+  );
+}
+
+export async function resetLMStudioBaseUrlInDb(contextOrOptions = null) {
+  const current = await getSettingsDoc(contextOrOptions);
   const providers = normalizeProviders(current && current.aiProviders);
   const lmStudioDefault = getDefaultProviderByType('lm_studio');
   const nextProviders = providers.map((provider) => {
@@ -1261,16 +1446,18 @@ export async function resetLMStudioBaseUrlInDb() {
     nextActiveAIProviderId;
 
   if (!providersChanged && !activeProviderChanged) {
-    updateCachedActiveAIProviderType({
-      ...(current || {}),
-      aiProviders: nextProviders,
-      activeAIProviderId: nextActiveAIProviderId,
-    });
+    if (!getSettingsContextUserId(contextOrOptions)) {
+      updateCachedActiveAIProviderType({
+        ...(current || {}),
+        aiProviders: nextProviders,
+        activeAIProviderId: nextActiveAIProviderId,
+      });
+    }
     return String(lmStudioDefault?.baseUrl || '');
   }
 
   await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID },
+    { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
     {
       $set: {
         aiProviders: nextProviders,
@@ -1280,17 +1467,19 @@ export async function resetLMStudioBaseUrlInDb() {
     },
   );
 
-  updateCachedActiveAIProviderType({
-    ...(current || {}),
-    aiProviders: nextProviders,
-    activeAIProviderId: nextActiveAIProviderId,
-  });
+  if (!getSettingsContextUserId(contextOrOptions)) {
+    updateCachedActiveAIProviderType({
+      ...(current || {}),
+      aiProviders: nextProviders,
+      activeAIProviderId: nextActiveAIProviderId,
+    });
+  }
 
   return String(lmStudioDefault?.baseUrl || '');
 }
 
-export async function getLMStudioBaseUrl() {
-  const settings = await ensureDefaultSettings();
+export async function getLMStudioBaseUrl(contextOrOptions = null) {
+  const settings = await getSettingsDoc(contextOrOptions);
   const providers = normalizeProviders(settings.aiProviders);
   const provider = providers.find(
     (item) => item && item.type === 'lm_studio' && item.enabled !== false,
@@ -1301,8 +1490,8 @@ export async function getLMStudioBaseUrl() {
   );
 }
 
-export async function getActiveAIProvider() {
-  const rawSettings = await ensureDefaultSettings();
+export async function getActiveAIProvider(contextOrOptions = null) {
+  const rawSettings = await getSettingsDoc(contextOrOptions);
   const settings = await getNormalizedSettingsDoc(rawSettings);
   const providers = normalizeProviders(settings.aiProviders, settings.availableAIProviders);
   const fallbackActiveId = String(
@@ -1362,13 +1551,13 @@ function applyAIProviderOverride(provider, override) {
   };
 }
 
-export async function getAIProviderForCapability(capabilityKey, override) {
+export async function getAIProviderForCapability(capabilityKey, override, contextOrOptions = null) {
   const targetCapability = String(capabilityKey || '').trim();
   if (!targetCapability) {
-    return getActiveAIProvider();
+    return getActiveAIProvider(contextOrOptions);
   }
 
-  const rawSettings = await ensureDefaultSettings();
+  const rawSettings = await getSettingsDoc(contextOrOptions);
   const settings = await getNormalizedSettingsDoc(rawSettings);
   const providers = normalizeProviders(settings.aiProviders, settings.availableAIProviders);
   const fallbackActiveId = String(
@@ -1440,31 +1629,31 @@ export async function getAIProviderForCapability(capabilityKey, override) {
     return applyAIProviderOverride(matchedProvider, override);
   }
 
-  return getActiveAIProvider();
+  return getActiveAIProvider(contextOrOptions);
 }
 
-export async function getJobSettings() {
-  const settings = await ensureDefaultSettings();
+export async function getJobSettings(contextOrOptions = null) {
+  const settings = await getSettingsDoc(contextOrOptions);
   return normalizeJobSettings(settings && settings.jobSettings);
 }
 
-export async function getHubPublishSettings() {
-  const settings = await ensureDefaultSettings();
+export async function getHubPublishSettings(contextOrOptions = null) {
+  const settings = await getSettingsDoc(contextOrOptions);
   return normalizeHubPublishSettings(settings && settings.hubPublish);
 }
 
-export async function getShortenerSettings() {
-  const settings = await ensureDefaultSettings();
+export async function getShortenerSettings(contextOrOptions = null) {
+  const settings = await getSettingsDoc(contextOrOptions);
   return normalizeShortenerSettings(settings && settings.shortener);
 }
 
-export async function getWorkbookUiSettings() {
-  const settings = await ensureDefaultSettings();
+export async function getWorkbookUiSettings(contextOrOptions = null) {
+  const settings = await getSettingsDoc(contextOrOptions);
   return normalizeWorkbookUiSettings(settings && settings.workbookUi);
 }
 
-export async function getPublicWebhookBaseUrl() {
-  const rawSettings = await ensureDefaultSettings();
+export async function getPublicWebhookBaseUrl(contextOrOptions = null) {
+  const rawSettings = await getSettingsDoc(contextOrOptions);
   const settings = await getNormalizedSettingsDoc(rawSettings);
   return String(settings?.general?.publicBaseUrl || getPublicAppBaseUrl() || '').trim();
 }
@@ -1494,12 +1683,12 @@ export async function initSettings() {
 
 registerMethods({
   async 'settings.get'() {
-    const doc = await ensureDefaultSettings();
+    const doc = await getSettingsDoc(this);
     return getNormalizedSettingsDoc(doc);
   },
 
   async 'settings.resetLMStudioBaseUrl'() {
-    return resetLMStudioBaseUrlInDb();
+    return resetLMStudioBaseUrlInDb(this);
   },
 
   async 'settings.upsertAIProvider'(provider) {
@@ -1513,9 +1702,7 @@ registerMethods({
       enabled: Boolean,
     });
 
-    await ensureDefaultSettings();
-
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const availableProviders = await listAvailableAIProviders();
     const nextProviders = normalizeProviders(
       current && current.aiProviders,
@@ -1534,7 +1721,7 @@ registerMethods({
     }
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           aiProviders: nextProviders,
@@ -1542,17 +1729,18 @@ registerMethods({
         },
       },
     );
-    updateCachedActiveAIProviderType({
-      ...(current || {}),
-      aiProviders: nextProviders,
-    });
+    if (!getSettingsContextUserId(this)) {
+      updateCachedActiveAIProviderType({
+        ...(current || {}),
+        aiProviders: nextProviders,
+      });
+    }
   },
 
   async 'settings.setActiveAIProvider'(providerId) {
     check(providerId, String);
 
-    await ensureDefaultSettings();
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const availableProviders = await listAvailableAIProviders();
     const providers = normalizeProviders(current && current.aiProviders, availableProviders);
     const exists = providers.some((item) => item && item.id === providerId);
@@ -1561,7 +1749,7 @@ registerMethods({
     }
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           activeAIProviderId: String(providerId),
@@ -1569,11 +1757,13 @@ registerMethods({
         },
       },
     );
-    updateCachedActiveAIProviderType({
-      ...(current || {}),
-      activeAIProviderId: String(providerId),
-      aiProviders: providers,
-    });
+    if (!getSettingsContextUserId(this)) {
+      updateCachedActiveAIProviderType({
+        ...(current || {}),
+        activeAIProviderId: String(providerId),
+        aiProviders: providers,
+      });
+    }
   },
 
   async 'settings.updateJobSettings'(jobSettings) {
@@ -1593,11 +1783,11 @@ registerMethods({
       fileExtractHeartbeatIntervalMs: Number,
     });
 
-    await ensureDefaultSettings();
+    const current = await getSettingsDoc(this);
     const nextJobSettings = normalizeJobSettings(jobSettings);
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           jobSettings: nextJobSettings,
@@ -1606,7 +1796,9 @@ registerMethods({
       },
     );
 
-    updateCachedJobSettings(nextJobSettings);
+    if (!getSettingsContextUserId(this)) {
+      updateCachedJobSettings(nextJobSettings);
+    }
     import('../jobs/index.js')
       .then((module) => {
         if (module && typeof module.pokeJobsWorker === 'function') {
@@ -1626,10 +1818,10 @@ registerMethods({
       token: Match.Maybe(String),
     });
 
-    await ensureDefaultSettings();
+    const current = await getSettingsDoc(this);
     const nextHubPublish = normalizeHubPublishSettings(hubPublish);
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           hubPublish: nextHubPublish,
@@ -1646,10 +1838,10 @@ registerMethods({
       token: Match.Maybe(String),
     });
 
-    await ensureDefaultSettings();
+    const current = await getSettingsDoc(this);
     const nextShortener = normalizeShortenerSettings(shortener);
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           shortener: nextShortener,
@@ -1666,10 +1858,10 @@ registerMethods({
       showDebugConsole: Boolean,
     });
 
-    await ensureDefaultSettings();
+    const current = await getSettingsDoc(this);
     const nextWorkbookUi = normalizeWorkbookUiSettings(workbookUi);
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           workbookUi: nextWorkbookUi,
@@ -1685,14 +1877,13 @@ registerMethods({
       publicBaseUrl: Match.Maybe(String),
     });
 
-    await ensureDefaultSettings();
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const nextGeneral = normalizeGeneralSettings(
       general,
       current && current.communicationChannels,
     );
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           general: nextGeneral,
@@ -1727,8 +1918,7 @@ registerMethods({
       },
     });
 
-    await ensureDefaultSettings();
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const availableProviders = await listAvailableAIProviders();
     const activeAIProviderId = String(
       (current && current.activeAIProviderId) ||
@@ -1743,7 +1933,7 @@ registerMethods({
     );
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           defaultAIProviders: nextDefaultAIProviders,
@@ -1761,8 +1951,7 @@ registerMethods({
     check(baseUrl, String);
     check(apiKey, Match.Maybe(String));
 
-    await ensureDefaultSettings();
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const nextCatalogs = normalizeProviderModelCatalogs(
       current && current.aiProviderModelCatalogs,
     );
@@ -1779,7 +1968,7 @@ registerMethods({
     });
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           aiProviderModelCatalogs: nextCatalogs,
@@ -1797,7 +1986,6 @@ registerMethods({
   async 'settings.addCommunicationChannel'(connectorId) {
     check(connectorId, String);
 
-    await ensureDefaultSettings();
     const connector = getDefaultChannelConnectorById(connectorId);
     if (!connector) {
       throw new AppError(
@@ -1806,14 +1994,14 @@ registerMethods({
       );
     }
 
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const nextChannels = normalizeChannels(
       current && current.communicationChannels,
     );
     nextChannels.push(buildChannelInstanceRecord({}, connector, nextChannels));
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           communicationChannels: nextChannels,
@@ -1826,7 +2014,6 @@ registerMethods({
   async 'settings.addCommunicationChannelPackage'(packageId) {
     check(packageId, String);
 
-    await ensureDefaultSettings();
     const { ChannelPackageDefinitions } = await import('../channel-packages/index.js');
     const normalizedPackageId = String(packageId || '').trim();
     if (!normalizedPackageId) {
@@ -1855,7 +2042,7 @@ registerMethods({
       );
     }
 
-    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const current = await getSettingsDoc(this);
     const nextChannels = normalizeChannels(current && current.communicationChannels);
     const packageTitle = String(
       (pkg && pkg.blueprint && pkg.blueprint.name) ||
@@ -1874,7 +2061,7 @@ registerMethods({
     nextChannels.push(nextChannel);
 
     await AppSettings.updateAsync(
-      { _id: DEFAULT_SETTINGS_ID },
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
       {
         $set: {
           communicationChannels: nextChannels,

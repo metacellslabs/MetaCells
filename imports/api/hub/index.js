@@ -4,9 +4,7 @@ import { check, Match } from '../../../lib/check.js';
 import { registerMethods, invokeMethod, invokeMethodWithContext } from '../../../lib/rpc.js';
 import {
   getHubPublishSettings,
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
+  getSettingsDoc,
 } from '../settings/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import '../channel-packages/index.js';
@@ -511,7 +509,7 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
   };
 }
 
-async function ensureRequiredFormulaChannelsInstalled(requirements) {
+async function ensureRequiredFormulaChannelsInstalled(requirements, context = null) {
   const source = requirements && typeof requirements === 'object' ? requirements : {};
   const requiredPackages = Array.isArray(source.requiredChannelPackages)
     ? source.requiredChannelPackages
@@ -520,8 +518,7 @@ async function ensureRequiredFormulaChannelsInstalled(requirements) {
     return { packages: [], activatedChannels: [] };
   }
 
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const settingsDoc = await getSettingsDoc(context);
   const existingChannels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
     ? settingsDoc.communicationChannels
     : [];
@@ -574,7 +571,11 @@ async function ensureRequiredFormulaChannelsInstalled(requirements) {
           String(channel.connectorId || '').trim() === connectorId),
     );
     if (!alreadyConfigured && executableBuiltIn) {
-      const activation = await invokeMethod('settings.addCommunicationChannelPackage', packageId);
+      const activation = await invokeMethodWithContext(
+        context,
+        'settings.addCommunicationChannelPackage',
+        packageId,
+      );
       activatedChannels.push({
         packageId,
         connectorId,
@@ -700,7 +701,7 @@ async function publishChannelPackageToHub(apiBaseUrl, token, pkg, publishInput) 
 registerMethods({
   async 'hub.listMarketplaceWorkbooks'(searchQuery) {
     check(searchQuery, Match.Maybe(String));
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -748,7 +749,7 @@ registerMethods({
 
   async 'hub.listMarketplaceVirtualFormulas'(searchQuery) {
     check(searchQuery, Match.Maybe(String));
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -796,7 +797,7 @@ registerMethods({
 
   async 'hub.listMarketplaceChannels'(searchQuery) {
     check(searchQuery, Match.Maybe(String));
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -841,7 +842,7 @@ registerMethods({
 
   async 'hub.listMarketplaceProviders'(searchQuery) {
     check(searchQuery, Match.Maybe(String));
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -891,7 +892,7 @@ registerMethods({
       title: String,
     });
 
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -991,7 +992,7 @@ registerMethods({
     });
 
     const solution = input && input.solution ? input.solution : {};
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1014,6 +1015,10 @@ registerMethods({
         method: 'POST',
       },
       'hub-import-download-failed',
+      {
+        timeoutMs: 30_000,
+        retries: 4,
+      },
     );
     const fileUrl = buildAbsoluteHubUrl(
       apiBaseUrl,
@@ -1026,7 +1031,19 @@ registerMethods({
       );
     }
 
-    const response = await fetch(fileUrl);
+    let response = null;
+    try {
+      response = await fetchWithHubRetry(fileUrl, {}, {
+        retries: 3,
+        retryDelayMs: 500,
+        timeoutMs: 15_000,
+      });
+    } catch (error) {
+      throw new AppError(
+        'hub-import-download-failed',
+        describeFetchError(error) || 'Failed to download virtual formula package',
+      );
+    }
     if (!response.ok) {
       throw new AppError(
         'hub-import-download-failed',
@@ -1057,7 +1074,10 @@ registerMethods({
     }
 
     const preview = await invokeMethod('virtualFormulas.previewImportPackage', pkg);
-    const channelSetup = await ensureRequiredFormulaChannelsInstalled(preview.requirements);
+    const channelSetup = await ensureRequiredFormulaChannelsInstalled(
+      preview.requirements,
+      this,
+    );
     const publishState = String(input.publishState || 'published').trim() || 'published';
     const shouldInstall =
       Array.isArray(input.bindingEntries) || Array.isArray(input.configurableCellOverrides);
@@ -1101,7 +1121,7 @@ registerMethods({
       publishState: Match.Maybe(String),
     });
     const solution = input && input.solution ? input.solution : {};
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1178,7 +1198,7 @@ registerMethods({
       publishState: Match.Maybe(String),
     });
     const solution = input && input.solution ? input.solution : {};
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1278,7 +1298,7 @@ registerMethods({
       );
     }
 
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1422,7 +1442,7 @@ registerMethods({
       );
     }
 
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1479,7 +1499,7 @@ registerMethods({
       );
     }
 
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1524,7 +1544,7 @@ registerMethods({
         'Description must be at least 20 characters',
       );
     }
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(
@@ -1569,7 +1589,7 @@ registerMethods({
         'Description must be at least 20 characters',
       );
     }
-    const settings = await getHubPublishSettings();
+    const settings = await getHubPublishSettings(this);
     const apiBaseUrl = normalizeApiBaseUrl(settings && settings.apiBaseUrl);
     if (!apiBaseUrl) {
       throw new AppError(

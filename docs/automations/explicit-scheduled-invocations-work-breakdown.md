@@ -6,6 +6,10 @@ Primary design document:
 
 - [app/docs/automations/explicit-scheduled-invocations-plan.md](/Users/zentelechia/projects/MetaCells/app/docs/automations/explicit-scheduled-invocations-plan.md)
 
+Related follow-on analysis:
+
+- [app/docs/automations/mobile-virtual-formulas-scheduling-gap-analysis.md](/Users/zentelechia/projects/MetaCells/app/docs/automations/mobile-virtual-formulas-scheduling-gap-analysis.md)
+
 ## Delivery Strategy
 
 Implement this in narrow vertical slices.

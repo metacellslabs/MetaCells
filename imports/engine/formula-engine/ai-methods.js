@@ -1131,6 +1131,15 @@ export const aiMethods = {
     if (typeof this.recordAIPromptDependencies === 'function') {
       this.recordAIPromptDependencies(options, dependencies);
     }
+    if (
+      typeof this.shouldCollectDependenciesOnly === 'function' &&
+      this.shouldCollectDependenciesOnly(options)
+    ) {
+      if (runtimeMeta) {
+        runtimeMeta.spillMatrix = [];
+      }
+      return '...';
+    }
     if (!this.arePromptDependenciesResolved(sheetId, text, options)) {
       return '...';
     }
@@ -1251,6 +1260,15 @@ export const aiMethods = {
     var dependencies = this.collectAIPromptDependencies(sheetId, text);
     if (typeof this.recordAIPromptDependencies === 'function') {
       this.recordAIPromptDependencies(options, dependencies);
+    }
+    if (
+      typeof this.shouldCollectDependenciesOnly === 'function' &&
+      this.shouldCollectDependenciesOnly(options)
+    ) {
+      if (runtimeMeta) {
+        runtimeMeta.spillMatrix = [];
+      }
+      return '...';
     }
     if (!this.arePromptDependenciesResolved(sheetId, text, options)) {
       return '...';

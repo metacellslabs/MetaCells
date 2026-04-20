@@ -41,6 +41,7 @@ export function buildHelpSections(settings = {}) {
       items: [
         '`recalc(condition, cellRef)` forces a target cell to run again when a condition becomes true. Example: `=B1>5 && recalc(B1>5, @target)`',
         '`update(cellRef, newValue)` changes another cell from a formula, useful for workflows and chained actions',
+        '`append(cellRef, text)` appends text to the end of a regular text cell or AI prompt cell',
         '`VECSEARCH(region, value)` returns the closest semantic match from a region using the search service embeddings',
         '`VECLOOKUPS(region, value, columnToReturn, [numberOfResults])` ranks rows by semantic similarity and spills the selected return column',
       ],
@@ -78,6 +79,7 @@ export function buildHelpSections(settings = {}) {
       'Title: AI table spill\nFormula: `Use prompt mode Table with @idea`\nValue: `spills generated rows and columns into the grid`',
       'Title: Region mention\nFormula: `Summarise @C1:B10`\nValue: `passes the full region values into the AI prompt and returns one summary for that block when the cell result type is AI value`',
       'Title: Workflow update\nFormula: `=update(@target, "new prompt")`\nValue: `rewrites the target cell so the updated prompt runs on next compute using that cell selected Prompt mode`',
+      'Title: Append prompt text\nFormula: `=append(@target, " in 3 bullets")`\nValue: `adds text to the end of a regular text cell or AI prompt cell source`',
       'Title: Conditional recalc\nFormula: `=B1>5 && recalc(B1>5, @target)`\nValue: `reruns the target formula only after B1 becomes greater than 5`',
       'Title: Semantic search\nFormula: `=VECSEARCH(B10:B17, "best friends")`\nValue: `returns the closest semantic match from the region using E5 embeddings`',
       'Title: Semantic ranked spill\nFormula: `=VECLOOKUPS(B10:C17, "enterprise security", 2, 3)`\nValue: `returns the best row match in the formula cell and spills the next 2 values from column 2 below`',

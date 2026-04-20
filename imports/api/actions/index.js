@@ -35,6 +35,7 @@ import {
   buildInteractSpec,
 } from '../../engine/formulas/INTERACT.js';
 import { buildAttachmentSourceValue } from '../artifacts/index.js';
+import { sendMobilePushForActionRequest } from '../push/index.js';
 
 export const ActionRequests = defineModel('action_requests');
 export const ActionResponses = defineModel('action_responses');
@@ -475,6 +476,31 @@ function buildDeliveryPolicy(source, resolutionPolicy) {
       targetId: actorId,
     })),
   };
+}
+
+async function resolveRequestTargetUserIds(source) {
+  const input = asPlainObject(source);
+  const explicitTargetUserIds = normalizeStringArray(input.targetUserIds);
+  if (explicitTargetUserIds.length) {
+    return explicitTargetUserIds;
+  }
+
+  const explicitOwnerUserId = normalizeId(input.ownerUserId);
+  if (explicitOwnerUserId) {
+    return [explicitOwnerUserId];
+  }
+
+  const sheetDocumentId = normalizeId(input.sheetDocumentId);
+  if (!sheetDocumentId) {
+    return [];
+  }
+
+  const sheet = await Sheets.findOneAsync(
+    { _id: sheetDocumentId },
+    { fields: { ownerUserId: 1 } },
+  );
+  const ownerUserId = normalizeId(sheet && sheet.ownerUserId);
+  return ownerUserId ? [ownerUserId] : [];
 }
 
 function buildRequestPayload(source) {
@@ -2699,6 +2725,8 @@ function buildInteractResolvedResult(request) {
 export async function ensureActionRequest(input) {
   const source = asPlainObject(input);
   const actorId = normalizeId(source.actorId) || 'local-user';
+  const targetUserIds = await resolveRequestTargetUserIds(source);
+  const ownerUserId = normalizeId(targetUserIds[0]);
   const formulaName = normalizeText(source.formulaName).toUpperCase() || 'CONFIRM';
   const kind = normalizeText(source.kind).toLowerCase() || 'confirm';
   const sourceInteraction = source.interactionSpec || source.interaction;
@@ -2845,6 +2873,8 @@ export async function ensureActionRequest(input) {
     sheetDocumentId: normalizeId(source.sheetDocumentId),
     sheetId: normalizeId(source.sheetId),
     cellId: normalizeText(source.cellId).toUpperCase(),
+    ownerUserId,
+    targetUserIds,
     runId,
     stepId,
     formulaName,
@@ -2879,6 +2909,14 @@ export async function ensureActionRequest(input) {
   publishActionsEvent('actions.request.created', {
     request: normalizeRequestForClient(created || { ...doc, _id: requestId }),
   });
+  try {
+    await sendMobilePushForActionRequest(created || { ...doc, _id: requestId });
+  } catch (error) {
+    console.error('[actions] failed to send mobile push for request', {
+      requestId,
+      message: error && error.message ? error.message : String(error),
+    });
+  }
   if (
     isInteractionRequestKind(kind) &&
     isFormulaDrivenInteraction(payload.interaction)

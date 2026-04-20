@@ -96,6 +96,10 @@ export function collectAppUiStateSnapshot(app) {
       app.editorOverlayUiState && typeof app.editorOverlayUiState === 'object'
         ? {
             ...app.editorOverlayUiState,
+            saving:
+              app.editorOverlayUiState.saving === true &&
+              String(app.editorOverlayUiState.cellId || '') ===
+                String(app.editorOverlaySavePendingCellId || ''),
             mentionMode:
               !!(
                 app.editorOverlayUiState.visible === true &&

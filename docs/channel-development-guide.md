@@ -35,6 +35,7 @@ These are the main files you will touch.
 ### Core Runtime Helpers
 
 - [app/imports/api/channels/connectors/definition.js](../imports/api/channels/connectors/definition.js)
+- [app/imports/api/channels/configured-channels.js](../imports/api/channels/configured-channels.js)
 - [app/imports/api/channels/server/handler-definition.js](../imports/api/channels/server/handler-definition.js)
 - [app/imports/api/channels/server/oauth-sessions.js](../imports/api/channels/server/oauth-sessions.js)
 - [app/imports/api/channels/server/oauth-channel-state.js](../imports/api/channels/server/oauth-channel-state.js)
@@ -53,6 +54,53 @@ These are the main files you will touch.
 - [app/imports/api/channels/extensions/googledrive/formulas.js](../imports/api/channels/extensions/googledrive/formulas.js)
 - [app/imports/api/channels/server/handlers/instagram.js](../imports/api/channels/server/handlers/instagram.js)
 - [app/imports/api/channels/server/handlers/imap.js](../imports/api/channels/server/handlers/imap.js)
+
+## Settings Ownership And Channel Resolution
+
+Channel settings are no longer treated as one global runtime document.
+
+MetaCells now persists:
+
+- legacy/global settings in `app_settings/default`
+- user-scoped settings in `app_settings/user:{userId}`
+
+For new channel work, treat `default` as compatibility fallback only.
+
+### Required Rules
+
+- never read configured channels by calling `AppSettings.findOne(DEFAULT_SETTINGS_ID)` in new channel code
+- workbook-driven channel behavior must resolve settings from the workbook owner's `ownerUserId`
+- webhook, OAuth callback, polling, and runtime state updates must resolve the owning settings document from the concrete `channel.id`
+- multi-account behavior must separate channels by `channel.id`, not only by connector id or label
+
+### Shared Helper APIs
+
+Use [app/imports/api/channels/configured-channels.js](../imports/api/channels/configured-channels.js) instead of ad hoc queries.
+
+Recommended entry points:
+
+- `getChannelSettingsContextFromSource(input)`
+  - resolves `{ userId }` from workbook-like input such as `sheetDocumentId`
+- `findConfiguredChannelByConnectorId(connectorId, { preferredLabel, contextOrOptions })`
+  - resolves the effective configured channel for a connector within the current workbook/user scope
+- `findConfiguredChannelById(channelId)`
+  - resolves a concrete configured channel by instance id
+- `updateConfiguredChannelRecord(channelId, metaPatch, settingsPatch)`
+  - updates OAuth/runtime/settings fields in the owning settings document for that channel
+
+### Practical Pattern
+
+For formula invocation code:
+
+1. call `getChannelSettingsContextFromSource(input)`
+2. pass that context into `findConfiguredChannelByConnectorId(...)` or a connector-specific wrapper
+3. use the returned `channel.settings`
+
+For OAuth/webhook/runtime updates:
+
+1. trust the concrete `channel.id`
+2. update through `updateConfiguredChannelRecord(...)`
+3. avoid rewriting whole `communicationChannels` arrays unless absolutely necessary
 
 ## Naming Rules
 
@@ -209,6 +257,7 @@ To support several accounts of the same provider:
 
 - do not key tokens by connector id only
 - always resolve credentials from the concrete `channel.id`
+- do not assume the first channel in `app_settings/default` is the active one
 - do not reuse temporary OAuth state across channel instances
 - persist provider container ids such as Drive folder ids per channel instance
 - make formulas resolve by `channelLabel` when more than one instance can exist
@@ -338,4 +387,3 @@ Before calling the channel done, confirm:
 - search returns normalized items
 - downloads or uploads return stable metadata for workbook usage
 - docs explain setup and scopes
-

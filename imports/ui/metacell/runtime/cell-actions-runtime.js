@@ -9,6 +9,7 @@ import {
   resolveCellAttachment,
 } from './attachment-cell-facade.js';
 import { clearAttachmentToPlaceholder } from './attachment-selection-facade.js';
+import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -103,14 +104,54 @@ function canConfigureAIResult(rawValue) {
   return String(rawValue == null ? '' : rawValue).trim().charAt(0) !== '=';
 }
 
+function readCellContextSnapshot(app, sheetId, cellId) {
+  var normalizedCellId = String(cellId || '').toUpperCase();
+  var raw = String(app.getRawCellValue(normalizedCellId) || '');
+  var display = String(app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '');
+  var computed = String(app.storage.getCellComputedValue(sheetId, normalizedCellId) || '');
+  var attachment = resolveCellAttachment(app, sheetId, normalizedCellId);
+  if (
+    !attachment &&
+    raw &&
+    typeof app.readCellComputedValue === 'function' &&
+    typeof app.parseAttachmentSource === 'function'
+  ) {
+    var evaluatedComputed = String(
+      app.readCellComputedValue(sheetId, normalizedCellId) || '',
+    );
+    var evaluatedAttachment = app.parseAttachmentSource(evaluatedComputed);
+    if (evaluatedAttachment) {
+      attachment = evaluatedAttachment;
+      if (!computed) computed = evaluatedComputed;
+      if (!display) {
+        display = String(
+          evaluatedAttachment.name ||
+            evaluatedAttachment.generatedAs ||
+            evaluatedAttachment.type ||
+            '',
+        );
+      }
+    }
+  }
+  return {
+    cellId: normalizedCellId,
+    raw: raw,
+    display: display,
+    computed: computed,
+    attachment: attachment,
+  };
+}
+
 function getCellContext(app, input) {
   if (!app || !input) return null;
-  var cellId = String(input.id || '').toUpperCase();
+  var selectedCellId = String(input.id || '').toUpperCase();
+  var cellId = resolveSelectionSourceCellId(app, selectedCellId) || selectedCellId;
   var sheetId = getVisibleSheetId(app);
-  var raw = String(app.getRawCellValue(cellId) || '');
-  var display = String(app.storage.getCellDisplayValue(sheetId, cellId) || '');
-  var computed = String(app.storage.getCellComputedValue(sheetId, cellId) || '');
-  var attachment = resolveCellAttachment(app, sheetId, cellId);
+  var snapshot = readCellContextSnapshot(app, sheetId, cellId);
+  var raw = snapshot.raw;
+  var display = snapshot.display;
+  var computed = snapshot.computed;
+  var attachment = snapshot.attachment;
   var downloadHref = attachment ? buildAttachmentHref(app.grid, attachment) : '';
   var channelBinding =
     typeof app.getCellChannelBinding === 'function'
@@ -143,8 +184,8 @@ export function buildCellActionMenuItems(app, input) {
     if (hasAttachmentContentPreview(context.attachment)) {
       attachmentItems.push({ id: 'attachment-preview', label: 'Show Content' });
     }
-    if (!hasAttachmentFilePreview(context.attachment, context.downloadHref) && context.downloadHref) {
-      attachmentItems.push({ id: 'attachment-download', label: 'Download File' });
+    if (context.downloadHref) {
+      attachmentItems.push({ id: 'attachment-download', label: 'Download' });
     }
     attachmentItems.push({ id: 'attachment-remove', label: 'Remove File' });
     return attachmentItems;
@@ -320,13 +361,85 @@ function positionCellActionMenu(app, input, actions, menu, anchorElement) {
   menu.dataset.align = 'left';
 }
 
-function getCellActionsRoot(input) {
-  return input && input.parentElement
-    ? input.parentElement.querySelector(':scope > .cell-actions')
-    : null;
+function buildFloatingCellActionsRoot() {
+  var actions = document.createElement('div');
+  actions.className = 'cell-actions floating-cell-actions';
+  actions.innerHTML =
+    "<button type='button' class='cell-action cell-action-trigger' data-action='menu' title='More actions' aria-label='More actions'>...</button>" +
+    "<div class='cell-action-menu' hidden></div>";
+  return actions;
 }
 
-export function closeCellActionMenu(input) {
+function getFloatingCellActionsRoot(app) {
+  return app && app.floatingCellActionsRoot ? app.floatingCellActionsRoot : null;
+}
+
+function resolveCellInputFromPoint(app, clientX, clientY) {
+  if (
+    !app ||
+    typeof clientX !== 'number' ||
+    typeof clientY !== 'number' ||
+    !document ||
+    typeof document.elementFromPoint !== 'function'
+  ) {
+    return null;
+  }
+  var actions = getFloatingCellActionsRoot(app);
+  var previousPointerEvents = actions ? actions.style.pointerEvents : '';
+  if (actions) actions.style.pointerEvents = 'none';
+  var target = null;
+  try {
+    target = document.elementFromPoint(clientX, clientY);
+  } finally {
+    if (actions) actions.style.pointerEvents = previousPointerEvents;
+  }
+  var cell = target && target.closest ? target.closest('td') : null;
+  if (!cell) return null;
+  return cell.querySelector('.cell-anchor-input');
+}
+
+function clearFloatingCellActionsHideTimer(app) {
+  if (!app || !app.floatingCellActionsHideTimer) return;
+  clearTimeout(app.floatingCellActionsHideTimer);
+  app.floatingCellActionsHideTimer = null;
+}
+
+function resolveFloatingCellActionsPosition(app, input) {
+  if (!app || !input || !input.parentElement) return null;
+  var cell = input.parentElement;
+  if (!cell.getBoundingClientRect) return null;
+  var cellRect = cell.getBoundingClientRect();
+  var width = 22;
+  var height = 22;
+  return {
+    top: cellRect.top + 2,
+    left: cellRect.right - width - 2,
+    width: width,
+    height: height,
+  };
+}
+
+function closeFloatingCellActionMenu(app) {
+  var actions = getFloatingCellActionsRoot(app);
+  if (!actions) return;
+  actions.classList.remove('is-open');
+  var menu = actions.querySelector('.cell-action-menu');
+  if (menu) {
+    menu.hidden = true;
+    menu.innerHTML = '';
+  }
+}
+
+function closeCellActionMenuInternal(app, input) {
+  var floatingActions = getFloatingCellActionsRoot(app);
+  if (
+    floatingActions &&
+    app &&
+    app.floatingCellActionsInput === input
+  ) {
+    closeFloatingCellActionMenu(app);
+    return;
+  }
   var actions = getCellActionsRoot(input);
   if (!actions) return;
   actions.classList.remove('is-open');
@@ -335,6 +448,136 @@ export function closeCellActionMenu(input) {
     menu.hidden = true;
     menu.innerHTML = '';
   }
+}
+
+function getCellActionsRoot(input) {
+  return input && input.parentElement
+    ? input.parentElement.querySelector(':scope > .cell-actions')
+    : null;
+}
+
+export function ensureFloatingCellActions(app) {
+  if (!app || !app.tableWrap) return null;
+  if (app.floatingCellActionsRoot && app.floatingCellActionsRoot.parentNode) {
+    return app.floatingCellActionsRoot;
+  }
+  var actions = buildFloatingCellActionsRoot();
+  actions.addEventListener('mousemove', function (e) {
+    var input = resolveCellInputFromPoint(app, e.clientX, e.clientY);
+    if (!input || input === app.floatingCellActionsInput) return;
+    showFloatingCellActions(app, input);
+  });
+  actions.addEventListener('mouseenter', function () {
+    clearFloatingCellActionsHideTimer(app);
+  });
+  actions.addEventListener('mouseleave', function () {
+    scheduleFloatingCellActionsHide(app, 140);
+  });
+  actions.addEventListener('mousedown', function (e) {
+    e.stopPropagation();
+  });
+  actions.addEventListener('click', function (e) {
+    var input =
+      resolveCellInputFromPoint(app, e.clientX, e.clientY) ||
+      app.floatingCellActionsInput;
+    if (!input) return;
+    if (input !== app.floatingCellActionsInput) {
+      showFloatingCellActions(app, input);
+    }
+    var menuItem = e.target.closest && e.target.closest('.cell-action-menu-item');
+    if (menuItem && menuItem.dataset && menuItem.dataset.menuAction) {
+      e.preventDefault();
+      e.stopPropagation();
+      performCellActionMenuItem(app, input, menuItem.dataset.menuAction);
+      return;
+    }
+    var trigger = e.target.closest && e.target.closest('.cell-action-trigger');
+    if (!trigger) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleCellActionMenu(app, input, trigger);
+  });
+  document.body.appendChild(actions);
+  app.floatingCellActionsRoot = actions;
+  return actions;
+}
+
+export function showFloatingCellActions(app, input) {
+  if (!app || !input || !input.parentElement) return;
+  var cell = input.parentElement;
+  if (
+    cell.classList.contains('spill-covered') ||
+    cell.classList.contains('ai-spill-service-cell') ||
+    (typeof app.isEditingCell === 'function' && app.isEditingCell(input))
+  ) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
+  clearFloatingCellActionsHideTimer(app);
+  var actions = ensureFloatingCellActions(app);
+  if (!actions) return;
+  var position = resolveFloatingCellActionsPosition(app, input);
+  if (!position) return;
+  app.floatingCellActionsInput = input;
+  actions.style.top = position.top + 'px';
+  actions.style.left = position.left + 'px';
+  actions.style.width = position.width + 'px';
+  actions.style.height = position.height + 'px';
+  actions.classList.add('is-visible');
+}
+
+export function syncFloatingCellActionsPosition(app) {
+  if (!app || !app.floatingCellActionsInput) return;
+  var input = app.floatingCellActionsInput;
+  if (!input.isConnected || !input.parentElement) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
+  if (
+    typeof app.isEditingCell === 'function' &&
+    app.isEditingCell(input)
+  ) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
+  var position = resolveFloatingCellActionsPosition(app, input);
+  var actions = ensureFloatingCellActions(app);
+  if (!position || !actions) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
+  actions.style.top = position.top + 'px';
+  actions.style.left = position.left + 'px';
+  actions.style.width = position.width + 'px';
+  actions.style.height = position.height + 'px';
+}
+
+export function scheduleFloatingCellActionsHide(app, delay) {
+  if (!app) return;
+  clearFloatingCellActionsHideTimer(app);
+  app.floatingCellActionsHideTimer = setTimeout(function () {
+    app.floatingCellActionsHideTimer = null;
+    hideFloatingCellActions(app);
+  }, Math.max(0, Number(delay || 0)));
+}
+
+export function hideFloatingCellActions(app, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var actions = getFloatingCellActionsRoot(app);
+  if (!actions) return;
+  if (opts.force) {
+    clearFloatingCellActionsHideTimer(app);
+  }
+  if (!opts.force && actions.classList.contains('is-open')) return;
+  actions.classList.remove('is-visible');
+  closeFloatingCellActionMenu(app);
+  if (opts.force) {
+    app.floatingCellActionsInput = null;
+  }
+}
+
+export function closeCellActionMenu(input, app) {
+  closeCellActionMenuInternal(app, input);
 }
 
 export function closeAllCellActionMenus(root) {
@@ -349,11 +592,24 @@ export function closeAllCellActionMenus(root) {
       menu.innerHTML = '';
     }
   }
+  var floatingActions = document.querySelectorAll('.floating-cell-actions.is-open');
+  for (var j = 0; j < floatingActions.length; j++) {
+    floatingActions[j].classList.remove('is-open');
+    var floatingMenu = floatingActions[j].querySelector('.cell-action-menu');
+    if (floatingMenu) {
+      floatingMenu.hidden = true;
+      floatingMenu.innerHTML = '';
+    }
+  }
 }
 
 export function toggleCellActionMenu(app, input, anchorElement) {
   if (!app || !input) return;
-  var actions = getCellActionsRoot(input);
+  var floatingActions = getFloatingCellActionsRoot(app);
+  var actions =
+    floatingActions && app.floatingCellActionsInput === input
+      ? floatingActions
+      : getCellActionsRoot(input);
   if (!actions) return;
   var menu = actions.querySelector('.cell-action-menu');
   if (!menu) return;
@@ -364,6 +620,7 @@ export function toggleCellActionMenu(app, input, anchorElement) {
   if (!items.length) return;
   menu.innerHTML = buildMenuMarkup(items, 0);
   menu.hidden = false;
+  actions.classList.add('is-visible');
   actions.classList.add('is-open');
   positionCellActionMenu(app, input, actions, menu, anchorElement);
 }
@@ -438,5 +695,5 @@ export function performCellActionMenuItem(app, input, actionId) {
   if (action === 'attachment-remove') {
     removeCellAttachment(app, context);
   }
-  closeCellActionMenu(input);
+  closeCellActionMenuInternal(app, input);
 }

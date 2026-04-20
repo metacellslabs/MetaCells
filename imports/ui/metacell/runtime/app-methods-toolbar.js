@@ -220,8 +220,17 @@ export function installToolbarMethods(SpreadsheetApp) {
     navigateToNamedCellRuntime(this, name);
   };
 
-  SpreadsheetApp.prototype.setAvailableAIProviders = function (providers, activeProviderId) {
-    setAvailableAIProvidersRuntime(this, providers, activeProviderId);
+  SpreadsheetApp.prototype.setAvailableAIProviders = function (
+    providers,
+    activeProviderId,
+    defaultAIProviders,
+  ) {
+    setAvailableAIProvidersRuntime(
+      this,
+      providers,
+      activeProviderId,
+      defaultAIProviders,
+    );
   };
 
   SpreadsheetApp.prototype.applyAttachmentProviderSelection = function (providerId) {

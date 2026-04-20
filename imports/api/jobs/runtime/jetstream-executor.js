@@ -52,6 +52,10 @@ function toErrorMessage(error) {
   return String(error);
 }
 
+function isNonRetryableJobError(error) {
+  return !!(error && typeof error === 'object' && error.retryable === false);
+}
+
 function buildAIJobTraceId(job) {
   const source = job && typeof job === 'object' ? job : {};
   const payload = source.payload && typeof source.payload === 'object' ? source.payload : {};
@@ -383,6 +387,14 @@ export async function executeJetStreamDeliveredJob(type, delivery, handler, opti
       if (delivery && typeof delivery.retry === 'function') {
         delivery.retry(DEFAULT_RETRY_DELAY_MS);
       }
+      return;
+    }
+    if (isNonRetryableJobError(error)) {
+      await markJobFailedFromDelivery(runningJob, error, Math.max(
+        1,
+        parseInt(runningJob.maxAttempts, 10) || 1,
+      ));
+      delivery.fail(toErrorMessage(error));
       return;
     }
     const retryPolicy =

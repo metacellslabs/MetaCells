@@ -12,12 +12,15 @@ for events such as:
 - new action requests that need approval
 - optional job-completion notifications later
 
+The existing websocket channel should stay in place as an additional fallback path while the app is already open.
+
 ## Recommendation
 
 Use:
 
 - `Firebase Cloud Messaging (FCM)` as the single push provider for Android and iOS delivery
 - the existing `app/` runtime as the trusted backend that stores device tokens and sends push messages
+- the existing websocket stream as a secondary in-app fallback channel
 
 Do not add a separate push server unless you later need independent scaling, tenant-isolated credentials, or a dedicated notification pipeline.
 

@@ -2,7 +2,9 @@ import { AI_MODE } from './constants.js';
 import {
   buildCellRenderModel,
   resolveRenderableAttachment,
+  shouldShowRawFormulaInFormulaView,
 } from './cell-render-model.js';
+import { inferAttachmentFromFormulaRaw } from './attachment-formula-runtime.js';
 import {
   ensureGridCellChrome,
   getDirectGridCellChild,
@@ -50,47 +52,16 @@ function syncSpeakFormulaPlayback(app, model) {
   }
 }
 
-function inferAttachmentFromRawFormula(rawValue) {
-  var text = String(rawValue || '').trim();
-  var match = /^\s*=\s*(PDF|DOCX|FILE)\s*\(\s*(["'])(.*?)\2/i.exec(text);
-  if (!match) return null;
-  var kind = String(match[1] || '').toUpperCase();
-  var name = String(match[3] || '').trim();
-  if (kind === 'PDF') {
-    return {
-      name: name || 'Attached file.pdf',
-      type: 'application/pdf',
-      generated: true,
-      generatedAs: 'PDF',
-      content: '',
-      encoding: 'utf8',
-    };
-  }
-  if (kind === 'DOCX') {
-    return {
-      name: name || 'Attached file.docx',
-      type:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      generated: true,
-      generatedAs: 'DOCX_MD',
-      content: '',
-      encoding: 'utf8',
-    };
-  }
-  return {
-    name: name || 'Attached file',
-    type: 'application/octet-stream',
-    generated: true,
-    content: '',
-    encoding: 'utf8',
-  };
-}
-
 function resolveAttachmentForRender(app, model, modelOptions, sheetId, cellId) {
+  if (model && shouldShowRawFormulaInFormulaView(model.raw, model.showFormulas)) {
+    return null;
+  }
   var attachment = model && model.attachment ? model.attachment : null;
   if (attachment) return attachment;
   if (!app || typeof app.parseAttachmentSource !== 'function') {
-    return model && model.isFormula ? inferAttachmentFromRawFormula(model.raw) : null;
+    return model && model.isFormula
+      ? inferAttachmentFromFormulaRaw(model.raw)
+      : null;
   }
   var raw =
     model && Object.prototype.hasOwnProperty.call(model, 'raw')
@@ -108,7 +79,7 @@ function resolveAttachmentForRender(app, model, modelOptions, sheetId, cellId) {
       : app.storage.getCellDisplayValue(sheetId, cellId);
   return (
     resolveRenderableAttachment(app, raw, storedComputed, storedDisplay) ||
-    (model && model.isFormula ? inferAttachmentFromRawFormula(raw) : null)
+    (model && model.isFormula ? inferAttachmentFromFormulaRaw(raw) : null)
   );
 }
 

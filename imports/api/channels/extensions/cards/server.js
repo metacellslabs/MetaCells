@@ -7,10 +7,12 @@ import {
   SYSTEM_METHOD_CONTEXT,
 } from '../../../../../lib/rpc.js';
 import {
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
-} from '../../../settings/index.js';
+  findConfiguredChannelByConnectorId,
+  findConfiguredChannelById,
+  getChannelSettingsContextFromSource,
+  listConfiguredChannelsByConnectorId,
+  updateConfiguredChannelRecord,
+} from '../../configured-channels.js';
 import { normalizeChannelLabel } from '../../mentioning.js';
 import {
   buildChannelEventPreview,
@@ -189,33 +191,24 @@ function coerceCardsListValue(value) {
   return JSON.stringify(value);
 }
 
-async function loadCardsChannels() {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
-  return Array.isArray(settingsDoc && settingsDoc.communicationChannels)
-    ? settingsDoc.communicationChannels.filter(
-        (channel) =>
-          channel &&
-          channel.enabled !== false &&
-          String(channel.connectorId || channel.type || '') === CARDS_CONNECTOR_ID,
-      )
-    : [];
+async function loadCardsChannels(contextOrOptions = null) {
+  return listConfiguredChannelsByConnectorId(
+    CARDS_CONNECTOR_ID,
+    contextOrOptions,
+    { includeDisabled: false },
+  );
 }
 
-export async function findConfiguredCardsChannel(preferredLabel = '') {
-  const channels = await loadCardsChannels();
-  const normalizedPreferred = normalizeChannelLabel(preferredLabel);
-  if (normalizedPreferred) {
-    const matched = channels.find(
-      (channel) => normalizeChannelLabel(channel.label) === normalizedPreferred,
-    );
-    if (matched) return matched;
-  }
-  return channels[0] || null;
+export async function findConfiguredCardsChannel(preferredLabel = '', contextOrOptions = null) {
+  return findConfiguredChannelByConnectorId(CARDS_CONNECTOR_ID, {
+    preferredLabel,
+    contextOrOptions,
+    includeDisabled: false,
+  });
 }
 
-export async function resolveCardsChannelContext(preferredLabel = '') {
-  const channel = await findConfiguredCardsChannel(preferredLabel);
+export async function resolveCardsChannelContext(preferredLabel = '', contextOrOptions = null) {
+  const channel = await findConfiguredCardsChannel(preferredLabel, contextOrOptions);
   if (!channel) {
     throw new Error('No enabled CARDS channel is configured');
   }
@@ -439,32 +432,22 @@ function extractWebhookUserId(payload) {
 }
 
 async function findConfiguredCardsChannelById(channelId = '') {
-  const channels = await loadCardsChannels();
-  return (
-    channels.find((channel) => normalizeText(channel && channel.id) === normalizeText(channelId)) ||
-    null
-  );
+  return findConfiguredChannelById(channelId);
 }
 
 async function updateCardsChannelRuntimeState(channel, eventDoc) {
   const channelId = normalizeText(channel && channel.id);
   if (!channelId || !eventDoc) return;
   const uid = Number(eventDoc.uid) || Date.now();
-  await AppSettings.updateAsync(
-    { _id: DEFAULT_SETTINGS_ID, 'communicationChannels.id': channelId },
-    {
-      $set: {
-        'communicationChannels.$.status': 'connected',
-        'communicationChannels.$.watchError': '',
-        'communicationChannels.$.lastEventId': normalizeText(eventDoc && eventDoc._id),
-        'communicationChannels.$.lastEventPreview': buildChannelEventPreview(eventDoc),
-        'communicationChannels.$.lastEventAt': new Date(),
-        'communicationChannels.$.lastSeenUid': uid,
-        'communicationChannels.$.lastPolledAt': new Date(),
-        updatedAt: new Date(),
-      },
-    },
-  );
+  await updateConfiguredChannelRecord(channelId, {
+    status: 'connected',
+    watchError: '',
+    lastEventId: normalizeText(eventDoc && eventDoc._id),
+    lastEventPreview: buildChannelEventPreview(eventDoc),
+    lastEventAt: new Date(),
+    lastSeenUid: uid,
+    lastPolledAt: new Date(),
+  });
 }
 
 async function storeCardsChannelEvent(channel, payload) {
@@ -475,6 +458,19 @@ async function storeCardsChannelEvent(channel, payload) {
     connectorId: CARDS_CONNECTOR_ID,
   });
   await updateCardsChannelRuntimeState(channel, savedEvent);
+  try {
+    const { enqueueChannelAutomationTriggersForEvent } = await import(
+      '../../../automations/index.js'
+    );
+    await enqueueChannelAutomationTriggersForEvent(channel, savedEvent);
+  } catch (error) {
+    logCards('automation-trigger.enqueue.failed', {
+      channelId: normalizeText(channel && channel.id),
+      label: normalizeText(channel && channel.label),
+      eventId: normalizeText(savedEvent && savedEvent._id),
+      message: error && error.message ? error.message : String(error),
+    });
+  }
   return savedEvent;
 }
 
@@ -1419,9 +1415,15 @@ async function resolveIssuanceUser(settings, record, cardName) {
 export async function resolveCardsFormulaInvocation(input) {
   const source = asPlainObject(input);
   const invocationKind = normalizeText(source.kind || 'issue').toLowerCase();
+  const settingsContext = await getChannelSettingsContextFromSource(source);
+  const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
+  const channelContext = await resolveCardsChannelContext(
+    preferredChannelLabel,
+    settingsContext,
+  );
+  const { channel, settings } = channelContext;
+  const resolveCardsChannelContext = async () => channelContext;
   if (invocationKind === 'list') {
-    const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
-    const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const cards = await listCards(settings, {
       type: 'VIRTUAL',
       sortBy: 'createdAt',
@@ -2156,7 +2158,6 @@ export async function resolveCardsFormulaInvocation(input) {
   const activeSheetId = normalizeText(source.activeSheetId);
   const rootCellId = normalizeText(source.rootCellId).toUpperCase();
   const cardName = normalizeText(source.cardName);
-  const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
 
   if (!sheetDocumentId || !activeSheetId || !rootCellId || !cardName) {
     return {
@@ -2169,7 +2170,6 @@ export async function resolveCardsFormulaInvocation(input) {
     };
   }
 
-  const { channel, settings } = await resolveCardsChannelContext(preferredChannelLabel);
   let record = await getIssuanceByFormulaCell(sheetDocumentId, activeSheetId, rootCellId);
   const baseRecord = {
     channelId: normalizeText(channel.id),
@@ -2471,7 +2471,9 @@ export async function pollCardsTransactions(channel, settingsInput) {
 export async function getCardsKycStatusPayload(issuanceId) {
   const issuance = await CardIssuances.findOneAsync({ _id: normalizeText(issuanceId) });
   if (!issuance) return null;
-  const { settings } = await resolveCardsChannelContext(issuance.channelLabel);
+  const channel = await findConfiguredCardsChannelById(issuance.channelId);
+  if (!channel) return null;
+  const settings = normalizeSettings(channel.settings);
   const synced = await syncSingleIssuanceRecord(issuance, settings);
   const record = synced && synced.record ? synced.record : issuance;
   await requestIssuanceCellRecompute(record, 'cards-kyc-status-refresh');

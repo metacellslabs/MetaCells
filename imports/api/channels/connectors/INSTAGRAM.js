@@ -68,14 +68,6 @@ export default defineChannelConnector({
       'accessTokenExpiresAt',
     ],
     fieldOverrides: {
-      instagramAppId: {
-        label: 'Meta app ID',
-        helpText: 'Choose which Meta app this Instagram channel should use for OAuth.',
-      },
-      instagramAppSecret: {
-        label: 'Meta app secret',
-        helpText: 'Used server-side during the Connect Instagram flow.',
-      },
       connectedUsername: {
         readOnly: true,
       },
@@ -84,18 +76,6 @@ export default defineChannelConnector({
       },
     },
     extraFields: [
-      {
-        key: 'instagramAppId',
-        type: 'text',
-        placeholder: 'Meta app client ID',
-        defaultValue: '',
-      },
-      {
-        key: 'instagramAppSecret',
-        type: 'password',
-        placeholder: 'Meta app client secret',
-        defaultValue: '',
-      },
       {
         key: 'oauthScopes',
         type: 'text',
@@ -144,7 +124,7 @@ export default defineChannelConnector({
     providerName: 'Instagram',
     connectOnly: true,
     extraHelp: [
-      'Choose a Meta app, set the public backend callback URL, then use Connect Instagram to authorize a professional account.',
+      'Use the shared Meta app configured for the main app, then connect an Instagram professional account.',
       'Send payloads with `imageUrl` or `videoUrl` to publish media. If `commentId` or `parentCommentId` is set, MetaCells posts a reply instead.',
       'Workbook image attachments for `INSTAGRAM_POST(@media, ...)` must end up as JPEG or video at publish time. PNG workbook images are converted to JPEG automatically before the Instagram publish request.',
       'Polling fetches recent media and comment threads and stores new comments as channel events.',

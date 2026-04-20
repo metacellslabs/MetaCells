@@ -1,3 +1,6 @@
+import { buildCellActionMenuItems } from './cell-actions-runtime.js';
+import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
+
 export function ensureAddTabMenu(app) {
   return app.addTabMenuUiState || null;
 }
@@ -134,8 +137,23 @@ export function openContextMenu(app, clientX, clientY) {
   var isCellContext = !!(
     app.contextMenuState && app.contextMenuState.type === 'cell'
   );
+  var contextInput = getContextMenuInput(app);
+  var cellActionItems =
+    isCellContext && contextInput
+      ? buildCellActionMenuItems(app, contextInput)
+          .filter(function (item) {
+            return item && item.id && !item.children;
+          })
+          .map(function (item) {
+            return {
+              action: String(item.id || ''),
+              label: String(item.label || ''),
+            };
+          })
+      : [];
   var menuWidth = 180;
-  var menuHeight = isCellContext ? 224 : 180;
+  var baseMenuHeight = isCellContext ? 224 : 180;
+  var menuHeight = baseMenuHeight + cellActionItems.length * 34;
   var viewportWidth =
     window.innerWidth || document.documentElement.clientWidth || 0;
   var viewportHeight =
@@ -157,6 +175,7 @@ export function openContextMenu(app, clientX, clientY) {
     left: Math.round(left),
     top: Math.round(top),
     showCellActions: isCellContext,
+    cellActionItems: cellActionItems,
     lockActionLabel:
       isCellContext &&
       app &&
@@ -179,6 +198,7 @@ export function hideContextMenu(app) {
     left: 0,
     top: 0,
     showCellActions: false,
+    cellActionItems: [],
     lockActionLabel: 'Lock cells',
     lockActionDisabled: true,
   };
@@ -195,6 +215,8 @@ export function getContextMenuUiState(app) {
     left: state ? Number(state.left || 0) : 0,
     top: state ? Number(state.top || 0) : 0,
     showCellActions: state ? state.showCellActions === true : false,
+    cellActionItems:
+      state && Array.isArray(state.cellActionItems) ? state.cellActionItems : [],
     lockActionLabel: state ? String(state.lockActionLabel || 'Lock cells') : 'Lock cells',
     lockActionDisabled: state ? state.lockActionDisabled === true : true,
   };
@@ -202,8 +224,7 @@ export function getContextMenuUiState(app) {
 
 function resolveSpillSourceInput(app, input) {
   if (!app || !input) return input;
-  if (typeof app.getSpillSourceForCell !== 'function') return input;
-  var sourceCellId = app.getSpillSourceForCell(app.activeSheetId, input.id);
+  var sourceCellId = resolveSelectionSourceCellId(app, input.id);
   if (!sourceCellId || sourceCellId === String(input.id || '').toUpperCase()) {
     return input;
   }
@@ -212,4 +233,23 @@ function resolveSpillSourceInput(app, input) {
       ? app.getCellInput(sourceCellId)
       : app.inputById && app.inputById[sourceCellId]) || input
   );
+}
+
+function getContextMenuInput(app) {
+  if (
+    !app ||
+    !app.contextMenuState ||
+    app.contextMenuState.type !== 'cell' ||
+    typeof app.cellIdFrom !== 'function'
+  ) {
+    return null;
+  }
+  var visualCellId = app.cellIdFrom(app.contextMenuState.col, app.contextMenuState.row);
+  var cellId = resolveSelectionSourceCellId(app, visualCellId) || visualCellId;
+  if (!cellId) return null;
+  return typeof app.getCellInput === 'function'
+    ? app.getCellInput(cellId)
+    : app.inputById
+      ? app.inputById[cellId]
+      : null;
 }

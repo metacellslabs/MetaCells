@@ -9,7 +9,7 @@ import './settings-page.css';
 const FORMULA_SHEET_ID = 'sheet-1';
 const AI_SHEET_ID = 'sheet-3';
 const FORMULA_CHECK_START_ROW = 2;
-const FORMULA_CHECK_END_ROW = 52;
+const FORMULA_CHECK_END_ROW = 54;
 const AI_CHECK_START_ROW = 2;
 const AI_CHECK_END_ROW = 19;
 

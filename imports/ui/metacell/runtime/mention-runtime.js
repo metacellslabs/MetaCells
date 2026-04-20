@@ -164,7 +164,12 @@ export function updateMentionAutocomplete(app, input) {
     items: items,
     activeIndex: activeIndex,
   };
-  var sourceKind = input === app.editorOverlayInput ? 'overlay' : 'default';
+  var sourceKind =
+    input === app.editorOverlayInput
+      ? 'overlay'
+      : input === app.fullscreenEditor
+        ? 'fullscreen'
+        : 'default';
   var anchorCaret =
     input === app.editorOverlayInput || input === app.fullscreenEditor;
   syncMentionAutocompleteUiToAnchor(app, {
@@ -375,7 +380,10 @@ export function renderMentionAutocompleteList(app) {
         app.mentionAutocompleteState &&
         app.mentionAutocompleteState.input === app.editorOverlayInput
           ? 'overlay'
-          : 'default',
+          : app.mentionAutocompleteState &&
+              app.mentionAutocompleteState.input === app.fullscreenEditor
+            ? 'fullscreen'
+            : 'default',
       activeIndex: app.mentionAutocompleteState.activeIndex,
       items: app.mentionAutocompleteState.items,
     }),
@@ -388,7 +396,12 @@ export function positionMentionAutocomplete(app, input) {
     anchorElement: input,
     anchorCaret:
       input === app.editorOverlayInput || input === app.fullscreenEditor,
-    sourceKind: input === app.editorOverlayInput ? 'overlay' : 'default',
+    sourceKind:
+      input === app.editorOverlayInput
+        ? 'overlay'
+        : input === app.fullscreenEditor
+          ? 'fullscreen'
+          : 'default',
     activeIndex:
       app.mentionAutocompleteState &&
       Number.isFinite(app.mentionAutocompleteState.activeIndex)

@@ -24,6 +24,7 @@ import {
 } from './attachment-selection-facade.js';
 import { ensureAttachFileInputBinding } from './attachment-picker-facade.js';
 import { applyComputedCellRender } from './compute-render-runtime.js';
+import { isAttachmentFormulaRaw } from './attachment-formula-runtime.js';
 import {
   ensureGridCellChrome,
   getDirectGridCellChild,
@@ -112,7 +113,7 @@ function getAttachmentDisplayValue(app, rawValue) {
 }
 
 function isFormulaAttachmentPreviewRaw(rawValue) {
-  return /^\s*=\s*(PDF|DOCX|FILE)\s*\(/i.test(String(rawValue || ''));
+  return isAttachmentFormulaRaw(rawValue);
 }
 
 function syncActiveAttachmentValue(app, cellId, rawValue) {

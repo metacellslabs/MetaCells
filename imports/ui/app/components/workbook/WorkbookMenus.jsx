@@ -49,6 +49,8 @@ export function WorkbookContextMenu({ workbookUiState, appRef }) {
   const left = menuUi ? Number(menuUi.left || 0) : 0;
   const top = menuUi ? Number(menuUi.top || 0) : 0;
   const showCellActions = menuUi ? menuUi.showCellActions === true : false;
+  const cellActionItems =
+    menuUi && Array.isArray(menuUi.cellActionItems) ? menuUi.cellActionItems : [];
   const lockActionLabel = menuUi ? String(menuUi.lockActionLabel || 'Lock cells') : 'Lock cells';
   const lockActionDisabled = menuUi ? menuUi.lockActionDisabled === true : true;
 
@@ -62,6 +64,8 @@ export function WorkbookContextMenu({ workbookUiState, appRef }) {
     { sep: true },
     { action: 'recalc', label: 'Re-calc', cellOnly: true },
     { action: 'view-schedule-runs', label: 'View logs', cellOnly: true },
+    ...(showCellActions && cellActionItems.length ? [{ sep: true }] : []),
+    ...cellActionItems,
     {
       action: 'toggle-lock',
       label: lockActionLabel,

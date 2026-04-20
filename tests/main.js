@@ -121,6 +121,121 @@ describe('metacells', function () {
     });
   });
 
+  it('attachment provider UI follows image-generation defaults before active provider fallback', async function () {
+    const {
+      collectAttachmentProviderUi,
+    } = await import('../imports/ui/metacell/runtime/attachment-provider-runtime.js');
+
+    const ui = collectAttachmentProviderUi(
+      {
+        activeAIProviderId: 'image-generator',
+        defaultAIProviders: {
+          imageGeneration: {
+            providerId: 'gemini',
+            modelId: 'gemini-2.5-flash-image',
+          },
+        },
+        availableAIProviders: [
+          {
+            id: 'gemini',
+            name: 'Gemini',
+            model: 'gemini-2.5-flash-image',
+            enabled: true,
+            capabilities: {
+              imageGeneration: {
+                enabled: true,
+                model: 'gemini-2.5-flash-image',
+              },
+            },
+          },
+          {
+            id: 'image-generator',
+            name: 'Local Image Generator',
+            model: 'comfyui-local',
+            enabled: true,
+            capabilities: {
+              imageGeneration: {
+                enabled: true,
+                model: 'comfyui-local',
+                apiStyle: 'local-image-generator',
+              },
+            },
+          },
+        ],
+        getCellMeta() {
+          return null;
+        },
+      },
+      'G12',
+      '=IMAGE(@G9)',
+      false,
+    );
+
+    assert.strictEqual(ui.visible, true);
+    assert.strictEqual(ui.currentProviderId, 'gemini');
+    assert.strictEqual(ui.currentModelId, 'gemini-2.5-flash-image');
+  });
+
+  it('attachment provider UI keeps explicit cell override ahead of defaults', async function () {
+    const {
+      collectAttachmentProviderUi,
+    } = await import('../imports/ui/metacell/runtime/attachment-provider-runtime.js');
+
+    const ui = collectAttachmentProviderUi(
+      {
+        activeAIProviderId: 'gemini',
+        defaultAIProviders: {
+          imageGeneration: {
+            providerId: 'gemini',
+            modelId: 'gemini-2.5-flash-image',
+          },
+        },
+        availableAIProviders: [
+          {
+            id: 'gemini',
+            name: 'Gemini',
+            model: 'gemini-2.5-flash-image',
+            enabled: true,
+            capabilities: {
+              imageGeneration: {
+                enabled: true,
+                model: 'gemini-2.5-flash-image',
+              },
+            },
+          },
+          {
+            id: 'image-generator',
+            name: 'Local Image Generator',
+            model: 'comfyui-local',
+            enabled: true,
+            capabilities: {
+              imageGeneration: {
+                enabled: true,
+                model: 'comfyui-local',
+                apiStyle: 'local-image-generator',
+              },
+            },
+          },
+        ],
+        getCellMeta() {
+          return {
+            ai: {
+              providerId: 'image-generator',
+              modelId: 'comfyui-local',
+            },
+          };
+        },
+      },
+      'G12',
+      '=IMAGE(@G9)',
+      false,
+    );
+
+    assert.strictEqual(ui.currentProviderId, 'image-generator');
+    assert.strictEqual(ui.currentModelId, 'comfyui-local');
+    assert.strictEqual(ui.overrideProviderId, 'image-generator');
+  });
+
   it('INTERACT formula evaluates nested IMAGE preview and exposes interaction runtime metadata', async function () {
     const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
 
@@ -832,6 +947,93 @@ describe('metacells', function () {
       const snapshot = collectAppUiStateSnapshot(app);
 
       assert.deepStrictEqual(snapshot.selectionUi.dependencyRects, []);
+    });
+
+    it('preserves caret position when the editor overlay takes focus from the formula bar', async function () {
+      const { focusEditorOverlayInput } = await import(
+        '../imports/ui/metacell/runtime/editor-overlay-runtime.js'
+      );
+
+      const activeInput = document.createElement('input');
+      activeInput.value = 'alpha beta gamma';
+      activeInput.id = 'B2';
+      activeInput.className = 'cell-anchor-input';
+      activeInput.readOnly = true;
+      document.body.appendChild(activeInput);
+
+      const formulaInput = document.createElement('textarea');
+      formulaInput.value = 'alpha beta gamma';
+      document.body.appendChild(formulaInput);
+      formulaInput.focus();
+      formulaInput.setSelectionRange(6, 10);
+
+      const overlayInput = document.createElement('textarea');
+      overlayInput.value = 'alpha beta gamma';
+      document.body.appendChild(overlayInput);
+
+      const app = {
+        activeInput,
+        formulaInput,
+        editorOverlayInput: overlayInput,
+        editorOverlayReturnTarget: 'formula',
+        editorOverlayPendingFocus: true,
+        editorOverlayUiState: {
+          visible: true,
+          selectionStart: 6,
+          selectionEnd: 10,
+        },
+        isEditingCell(input) {
+          return input === activeInput;
+        },
+        setEditorSelectionRange(start, end, input) {
+          input.setSelectionRange(start, end);
+        },
+      };
+
+      try {
+        focusEditorOverlayInput(app);
+
+        assert.strictEqual(document.activeElement, overlayInput);
+        assert.strictEqual(overlayInput.selectionStart, 6);
+        assert.strictEqual(overlayInput.selectionEnd, 10);
+      } finally {
+        overlayInput.remove();
+        formulaInput.remove();
+        activeInput.remove();
+      }
+    });
+
+    it('reports editor overlay saving state in the UI snapshot', async function () {
+      const { collectAppUiStateSnapshot } = await import(
+        '../imports/ui/metacell/runtime/ui-snapshot-runtime.js'
+      );
+
+      const app = {
+        activeSheetId: 'sheet-1',
+        editorOverlaySavePendingCellId: 'B2',
+        editorOverlayUiState: {
+          visible: true,
+          cellId: 'B2',
+          left: 10,
+          top: 20,
+          width: 120,
+          height: 80,
+          inputLeft: 10,
+          inputTop: 20,
+          inputWidth: 120,
+          inputHeight: 80,
+          selectionStart: 3,
+          selectionEnd: 5,
+          saving: true,
+        },
+        editorOverlayInput: { id: 'editor-overlay-input-B2' },
+      };
+
+      const snapshot = collectAppUiStateSnapshot(app);
+
+      assert.strictEqual(snapshot.editorOverlayUi.saving, true);
+      assert.strictEqual(snapshot.editorOverlayUi.selectionStart, 3);
+      assert.strictEqual(snapshot.editorOverlayUi.selectionEnd, 5);
     });
 
     it('applies mention autocomplete selections inside the fullscreen editor', async function () {
@@ -2004,6 +2206,59 @@ describe('metacells', function () {
       );
     });
 
+    it('exports multi-output runtime NEWFORMULA definitions with publish metadata', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Multi Output');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              B2: { source: 'coffee beans' },
+              B3: { source: 'compare vendor files' },
+              F5: {
+                source: '=NEWFORMULA("prices",[@B2,@B3],[@D10,@E10])',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+        {
+          publishMetadata: {
+            formulaName: 'PRICES',
+            title: 'Prices Formula',
+            description: 'Compare price inputs and generate a summary plus a file output.',
+            inputs: [
+              { name: 'Product Query', description: 'What to search for.' },
+              { name: 'Instructions', description: 'How to compare the results.' },
+            ],
+            outputs: [
+              { name: 'Summary', description: 'Short answer for the user.' },
+              { name: 'Spreadsheet', description: 'Generated comparison file.', type: 'file' },
+            ],
+          },
+        },
+      );
+
+      assert.strictEqual(pkg.manifest.title, 'Prices Formula');
+      assert.strictEqual(pkg.definition.title, 'Prices Formula');
+      assert.strictEqual(pkg.definition.name, 'PRICES');
+      assert.strictEqual(pkg.definition.inputs.length, 2);
+      assert.strictEqual(pkg.definition.inputs[0].name, 'Product Query');
+      assert.strictEqual(pkg.definition.outputs.length, 2);
+      assert.strictEqual(pkg.definition.outputs[0].name, 'Summary');
+      assert.strictEqual(pkg.definition.outputs[1].name, 'Spreadsheet');
+      assert.strictEqual(pkg.definition.outputs[1].type, 'file');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutputs.length, 2);
+      assert.strictEqual(pkg.definition.defaults.portableOutputRefs.length, 2);
+      assert.strictEqual(pkg.definition.defaults.runtimeOutputs[0].cellId, 'D10');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutputs[1].cellId, 'E10');
+    });
+
     it('exports runtime NEWFORMULA definitions when the output cell is still empty', async function () {
       const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Empty Output');
       await invokeRpc('sheets.saveWorkbook', sheetId, {
@@ -2264,6 +2519,72 @@ describe('metacells', function () {
       assert.strictEqual(preview.fileDependencies.length, 1);
       assert.strictEqual(preview.fileDependencies[0].cellId, 'F4');
       assert.strictEqual(preview.fileDependencies[0].name, 'policy.txt');
+    });
+
+    it('exports runtime NEWFORMULA file inputs as distinct resource roles', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Multi File Inputs');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              B2: { source: 'extract prices from these files' },
+              B3: {
+                source:
+                  '__ATTACHMENT__:{"name":"vendor-a.pdf","type":"application/pdf","content":"Vendor A"}',
+              },
+              B4: {
+                source:
+                  '__ATTACHMENT__:{"name":"vendor-b.pdf","type":"application/pdf","content":"Vendor B"}',
+              },
+              F5: {
+                source: '=NEWFORMULA("prices",[@B2,@B3,@B4],[@D10,@E10])',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+        {
+          fileDependencies: [
+            {
+              id: 'file-1',
+              mode: 'install',
+              name: 'Vendor A PDF',
+              description: 'First supplier price list.',
+            },
+            {
+              id: 'file-2',
+              mode: 'install',
+              name: 'Vendor B PDF',
+              description: 'Second supplier price list.',
+            },
+          ],
+          publishMetadata: {
+            formulaName: 'PRICES',
+            title: 'Prices Formula',
+            description: 'Compare two supplier files and return the result.',
+            inputs: [{ name: 'Query', description: 'Product or SKU to compare.' }],
+            outputs: [
+              { name: 'Summary', description: 'Short comparison result.' },
+              { name: 'Workbook', description: 'Generated comparison workbook.', type: 'file' },
+            ],
+          },
+        },
+      );
+
+      assert.strictEqual(pkg.definition.inputs.length, 1);
+      assert.strictEqual(pkg.definition.inputs[0].name, 'Query');
+      assert.strictEqual(pkg.definition.resourceRoles.length, 2);
+      assert.strictEqual(pkg.definition.resourceRoles[0].label, 'Vendor A PDF');
+      assert.strictEqual(pkg.definition.resourceRoles[0].description, 'First supplier price list.');
+      assert.strictEqual(pkg.definition.resourceRoles[1].label, 'Vendor B PDF');
+      assert.strictEqual(pkg.definition.resourceRoles[1].description, 'Second supplier price list.');
+      assert.strictEqual(pkg.definition.defaults.runtimeResourceCells.length, 2);
     });
 
     it('recognizes installed Hub formulas as formula invocations', async function () {
@@ -2908,6 +3229,9 @@ describe('metacells', function () {
         'finalize',
       );
       assert.strictEqual(finalized.run.status, 'completed');
+      assert.deepStrictEqual(finalized.run.resultPatch, {
+        cells: { F12: 'done' },
+      });
     });
 
     it('processes eval-cell steps through the registered runtime hook', async function () {
@@ -2997,6 +3321,525 @@ describe('metacells', function () {
       registerVirtualFormulaRuntimeHooks({
         evaluateRuntimeCell: async () => null,
       });
+    });
+
+    it('waits for pending attachment outputs even without an explicit pendingInvocation', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Pending Attachment' },
+          definition: {
+            name: 'Runtime Pending Attachment',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  config: { sheetId: 'sheet-1', cellId: 'C8' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await generated attachment',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Done',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => ({
+          pending: false,
+          statusText: 'Generating image...',
+          computedValue:
+            '__ATTACHMENT__:{"name":"g12.png","type":"image/png","pending":true,"statusText":"Generating image..."}',
+          displayValue: 'g12.png',
+          pendingInvocation: null,
+        }),
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-pending-attachment',
+        activeSheetId: 'sheet-77',
+        rootCellId: 'G12',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source');
+
+      const awaited = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'await-external',
+      );
+      assert.strictEqual(awaited.run.status, 'waiting');
+      assert.deepStrictEqual(awaited.run.waitingOn, ['attachment.processing']);
+      assert.strictEqual(awaited.step.output.pendingInvocation.kind, 'attachment');
+      assert.strictEqual(awaited.step.output.pendingInvocation.upstreamSheetId, 'sheet-77');
+      assert.strictEqual(awaited.step.output.pendingInvocation.upstreamCellId, 'G12');
+      assert.strictEqual(awaited.step.output.pendingInvocation.statusText, 'Generating image...');
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('reconciles waiting attachment runs when the producer job has already failed', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { Jobs, DeadLetterJobs } = await import('../imports/api/jobs/index.js');
+      const { Sheets } = await import('../imports/api/sheets/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await Jobs.removeAsync({});
+      await DeadLetterJobs.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Reconcile Waiting Run' },
+          definition: {
+            id: 'runtime-reconcile-waiting-run',
+            name: 'RUNTIME_RECONCILE_WAITING_RUN',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  dependsOn: ['capture-inputs'],
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Wait for async result',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize output',
+                  dependsOn: ['await-external'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['materialize-output'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Reconcile Waiting Run');
+      try {
+        await invokeRpc('sheets.saveWorkbook', sheetId, {
+          tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+          activeTabId: 'sheet-1',
+          sheets: {
+            'sheet-1': {
+              cells: {
+                G12: {
+                  source: '=IMAGE(@G9)',
+                  value:
+                    '__ATTACHMENT__:{"name":"g12.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image..."}',
+                  displayValue: 'g12.png',
+                },
+              },
+            },
+          },
+        });
+
+        const run = await invokeRpc('virtualFormulas.createRun', {
+          definitionId: definition.definition.id,
+          sheetDocumentId: sheetId,
+          activeSheetId: 'sheet-1',
+          rootCellId: 'A1',
+        });
+        await invokeRpc('virtualFormulas.planRun', run._id);
+
+        const steps = await VirtualFormulaRunSteps.find(
+          { runId: run._id },
+          { sort: { sequence: 1, createdAt: 1 } },
+        ).fetchAsync();
+        const captureStep = steps.find((step) => step.stepId === 'capture-inputs');
+        const evalStep = steps.find((step) => step.stepId === 'eval-output-source');
+        const waitStep = steps.find((step) => step.stepId === 'await-external');
+
+        await VirtualFormulaRunSteps.updateAsync(captureStep._id, {
+          $set: {
+            status: 'completed',
+            statusText: 'capture-inputs',
+            completedAt: new Date(),
+            output: {
+              invocationFormula: '=RUNTIME_RECONCILE_WAITING_RUN()',
+            },
+          },
+        });
+        await VirtualFormulaRunSteps.updateAsync(evalStep._id, {
+          $set: {
+            status: 'completed',
+            statusText: 'g12.png',
+            completedAt: new Date(),
+            output: {
+              computedValue:
+                '__ATTACHMENT__:{"name":"g12.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image..."}',
+              displayValue: 'g12.png',
+              runtimeOutput: {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'G12',
+              },
+            },
+          },
+        });
+        await VirtualFormulaRunSteps.updateAsync(waitStep._id, {
+          $set: {
+            status: 'waiting',
+            statusText: 'g12.png',
+            output: {
+              waiting: true,
+              waitingOn: ['attachment.processing'],
+              pendingInvocation: {
+                pending: true,
+                kind: 'attachment',
+                waitingOn: ['attachment.processing'],
+                statusText: 'Generating image...',
+              },
+              previousOutputs: {
+                'eval-output-source': {
+                  runtimeOutput: {
+                    kind: 'cell',
+                    sheetId: 'sheet-1',
+                    cellId: 'G12',
+                  },
+                },
+              },
+            },
+          },
+        });
+        await VirtualFormulaRuns.updateAsync(run._id, {
+          $set: {
+            status: 'waiting',
+            statusText: 'g12.png',
+            currentStepId: 'await-external',
+            currentPhase: 'await-external',
+            waitingOn: ['attachment.processing'],
+            updatedAt: new Date(),
+          },
+        });
+
+        await Jobs.insertAsync({
+          type: 'ai.request_chat',
+          status: 'failed',
+          attempts: 1,
+          maxAttempts: 1,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          completedAt: new Date(),
+          lastError: 'producer failed',
+          payload: {
+            queueMeta: {
+              sheetDocumentId: sheetId,
+              activeSheetId: 'sheet-1',
+              sourceCellId: 'G12',
+              formulaKind: 'image',
+            },
+          },
+        });
+
+        const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
+        assert.strictEqual(reconciled.status, 'failed');
+        assert.strictEqual(reconciled.error, 'producer failed');
+      } finally {
+        await Sheets.removeAsync({ _id: sheetId });
+      }
+    });
+
+    it('reconciles waiting attachment runs from runtime workbook attachment state', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { Sheets } = await import('../imports/api/sheets/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Reconcile Waiting Run From Runtime Workbook' },
+          definition: {
+            id: 'runtime-reconcile-waiting-run-runtime-workbook',
+            name: 'RUNTIME_RECONCILE_WAITING_RUN_RUNTIME_WORKBOOK',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  dependsOn: ['capture-inputs'],
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Wait for async result',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize output',
+                  dependsOn: ['await-external'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['materialize-output'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const sheetId = await invokeRpc(
+        'sheets.create',
+        'Runtime Reconcile Waiting Run From Runtime Workbook',
+      );
+      try {
+        await invokeRpc('sheets.saveWorkbook', sheetId, {
+          tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+          activeTabId: 'sheet-1',
+          sheets: {
+            'sheet-1': {
+              cells: {
+                G12: {
+                  source: '=IMAGE(@G9)',
+                  value: '',
+                  displayValue: '',
+                },
+              },
+            },
+          },
+        });
+        await Sheets.updateAsync(
+          { _id: sheetId },
+          {
+            $set: {
+              runtimeWorkbook: {
+                version: 1,
+                tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+                activeTabId: 'sheet-1',
+                sheets: {
+                  'sheet-1': {
+                    cells: {
+                      G12: {
+                        value:
+                          '__ATTACHMENT__:{"name":"g12.png","type":"image/png","generated":true,"pending":false,"error":"TIMEOUT"}',
+                        displayValue: 'g12.png',
+                        state: 'resolved',
+                      },
+                    },
+                  },
+                },
+              },
+              updatedAt: new Date(),
+            },
+          },
+        );
+
+        const run = await invokeRpc('virtualFormulas.createRun', {
+          definitionId: definition.definition.id,
+          sheetDocumentId: sheetId,
+          activeSheetId: 'sheet-1',
+          rootCellId: 'A1',
+        });
+        await invokeRpc('virtualFormulas.planRun', run._id);
+
+        const steps = await VirtualFormulaRunSteps.find(
+          { runId: run._id },
+          { sort: { sequence: 1, createdAt: 1 } },
+        ).fetchAsync();
+        const captureStep = steps.find((step) => step.stepId === 'capture-inputs');
+        const evalStep = steps.find((step) => step.stepId === 'eval-output-source');
+        const waitStep = steps.find((step) => step.stepId === 'await-external');
+
+        await VirtualFormulaRunSteps.updateAsync(captureStep._id, {
+          $set: {
+            status: 'completed',
+            statusText: 'capture-inputs',
+            completedAt: new Date(),
+            output: {
+              invocationFormula: '=RUNTIME_RECONCILE_WAITING_RUN_RUNTIME_WORKBOOK()',
+            },
+          },
+        });
+        await VirtualFormulaRunSteps.updateAsync(evalStep._id, {
+          $set: {
+            status: 'completed',
+            statusText: 'g12.png',
+            completedAt: new Date(),
+            output: {
+              computedValue:
+                '__ATTACHMENT__:{"name":"g12.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image..."}',
+              displayValue: 'g12.png',
+              runtimeOutput: {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'G12',
+              },
+            },
+          },
+        });
+        await VirtualFormulaRunSteps.updateAsync(waitStep._id, {
+          $set: {
+            status: 'waiting',
+            statusText: 'g12.png',
+            output: {
+              waiting: true,
+              waitingOn: ['attachment.processing'],
+              pendingInvocation: {
+                pending: true,
+                kind: 'attachment',
+                waitingOn: ['attachment.processing'],
+                statusText: 'Generating image...',
+              },
+              previousOutputs: {
+                'eval-output-source': {
+                  runtimeOutput: {
+                    kind: 'cell',
+                    sheetId: 'sheet-1',
+                    cellId: 'G12',
+                  },
+                },
+              },
+            },
+          },
+        });
+        await VirtualFormulaRuns.updateAsync(run._id, {
+          $set: {
+            status: 'waiting',
+            statusText: 'g12.png',
+            currentStepId: 'await-external',
+            currentPhase: 'await-external',
+            waitingOn: ['attachment.processing'],
+            updatedAt: new Date(),
+          },
+        });
+
+        const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
+        assert.strictEqual(reconciled.status, 'failed');
+        assert.strictEqual(reconciled.error, 'TIMEOUT');
+      } finally {
+        await Sheets.removeAsync({ _id: sheetId });
+      }
+    });
+
+    it('reconciles running runs when the advance job has already failed', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { Jobs, DeadLetterJobs } = await import('../imports/api/jobs/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await Jobs.removeAsync({});
+      await DeadLetterJobs.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Reconcile Advance Run' },
+          definition: {
+            id: 'runtime-reconcile-advance-run',
+            name: 'RUNTIME_RECONCILE_ADVANCE_RUN',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  dependsOn: ['capture-inputs'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-reconcile-advance-run',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'A1',
+      });
+      await VirtualFormulaRuns.updateAsync(run._id, {
+        $set: {
+          status: 'running',
+          statusText: 'capture-inputs',
+          currentStepId: 'eval-output-source',
+          currentPhase: 'capture-inputs',
+          updatedAt: new Date(),
+        },
+      });
+
+      await Jobs.insertAsync({
+        type: 'virtual_formulas.advance_run',
+        status: 'failed',
+        attempts: 1,
+        maxAttempts: 1,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        completedAt: new Date(),
+        lastError: 'advance job failed',
+        payload: {
+          runId: run._id,
+          reason: 'start-run',
+          stopAtStepIds: [],
+        },
+      });
+
+      const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
+      assert.strictEqual(reconciled.status, 'failed');
+      assert.strictEqual(reconciled.error, 'advance job failed');
     });
 
     it('processes await-external and derives runtime materialized output from eval-cell output', async function () {
@@ -4654,6 +5497,7 @@ describe('metacells', function () {
         C1: '=PDF("invoice.pdf", A1)',
         C2: '=DOCX("summary.docx", A2)',
         C3: '=PDF("summary.pdf", A2)',
+        C5: '=PDF(A1)',
         D1: '=FILE("", A1)',
       };
       const storageService = {
@@ -4754,6 +5598,15 @@ describe('metacells', function () {
       assert.match(markdownPdfText, /\(doc \(https:\/\/example\.com\)\) Tj/);
       assert.strictEqual(pdfData.content, 'Hello World');
 
+      const shorthandPdfResult = formulaEngine.evaluateCell('sheet-1', 'C5', {});
+      const shorthandPdfData = JSON.parse(
+        String(shorthandPdfResult).slice('__ATTACHMENT__:'.length),
+      );
+      assert.strictEqual(shorthandPdfData.type, 'application/pdf');
+      assert.strictEqual(shorthandPdfData.generatedAs, 'PDF');
+      assert.strictEqual(shorthandPdfData.content, 'Hello World');
+      assert.strictEqual(shorthandPdfData.name, 'Hello World.pdf');
+
       const docxResult = formulaEngine.evaluateCell('sheet-1', 'C2', {});
       const docxData = JSON.parse(
         String(docxResult).slice('__ATTACHMENT__:'.length),
@@ -4768,6 +5621,39 @@ describe('metacells', function () {
         formulaEngine.evaluateCell('sheet-1', 'D1', {}),
         '',
         'FILE with empty name should return empty string',
+      );
+    });
+
+    it('wraps PDF text within page margins and splits long output across pages', async function () {
+      const { buildSimplePdfBase64 } = await import('../imports/engine/pdf-utils.js');
+
+      const longToken = 'W'.repeat(180);
+      const wrappedPdfText = Buffer.from(
+        buildSimplePdfBase64(longToken),
+        'base64',
+      ).toString('utf8');
+      assert.match(wrappedPdfText, /64 728 Td/);
+      assert.ok(
+        (wrappedPdfText.match(/\) Tj/g) || []).length >= 2,
+        'long unbroken text should be wrapped into multiple draw operations',
+      );
+      assert.doesNotMatch(
+        wrappedPdfText,
+        new RegExp('\\(' + longToken + '\\) Tj'),
+      );
+
+      const manyLines = Array.from({ length: 120 }, function (_value, index) {
+        return 'Line ' + String(index + 1);
+      }).join('\n');
+      const pagedPdfText = Buffer.from(
+        buildSimplePdfBase64(manyLines),
+        'base64',
+      ).toString('utf8');
+      const pageCountMatch = pagedPdfText.match(/\/Count\s+(\d+)/);
+      assert.ok(pageCountMatch, 'multi-page PDF should include a page count');
+      assert.ok(
+        Number(pageCountMatch[1]) >= 2,
+        'long output should span multiple PDF pages',
       );
     });
 
@@ -5068,6 +5954,89 @@ describe('metacells', function () {
         shouldHighlightEmptyMentionedCell(app, 'sheet-1', 'C5', ''),
         false,
       );
+    });
+
+    it('keeps attachment formulas visible in formula view', async function () {
+      const { shouldShowRawFormulaInFormulaView } =
+        await import('../imports/ui/metacell/runtime/cell-render-model.js');
+
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=IMAGE(@A1)', true),
+        true,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView(' = video(@A1, @B1, 6)', true),
+        true,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=PDF("report.pdf", A1)', true),
+        true,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=FILE("report.txt", A1)', true),
+        true,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=DRIVE_FILE(@D24)', true),
+        true,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=GOOGLE_DRIVE_FILE("file-123")', true),
+        true,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=DOCX("report.docx", A1)', true),
+        false,
+      );
+      assert.strictEqual(
+        shouldShowRawFormulaInFormulaView('=IMAGE(@A1)', false),
+        false,
+      );
+    });
+
+    it('treats unresolved DRIVE_FILE formulas as attachment previews', async function () {
+      const { resolveCellAttachment } =
+        await import('../imports/ui/metacell/runtime/attachment-cell-facade.js');
+
+      const app = {
+        activeSheetId: 'sheet-1',
+        storage: {
+          getCellValue(sheetId, cellId) {
+            if (sheetId === 'sheet-1' && cellId === 'A1') {
+              return '=DRIVE_FILE(@D24)';
+            }
+            return '';
+          },
+          getCellComputedValue() {
+            return '';
+          },
+          getCellDisplayValue() {
+            return '';
+          },
+        },
+        parseAttachmentSource(value) {
+          const raw = String(value || '');
+          if (!raw.startsWith('__ATTACHMENT__:')) return null;
+          return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+        },
+        runWithAISuppressed(fn) {
+          return fn();
+        },
+        formulaEngine: {
+          evaluateCell() {
+            return '';
+          },
+        },
+      };
+
+      assert.deepStrictEqual(resolveCellAttachment(app, 'sheet-1', 'A1'), {
+        name: 'Attached file',
+        type: 'application/octet-stream',
+        generated: true,
+        sourceConnectorId: 'google-drive',
+        content: '',
+        encoding: 'utf8',
+      });
     });
 
     it('persists display placeholders separately from computed values', async function () {
@@ -6149,6 +7118,78 @@ describe('metacells', function () {
       );
     });
 
+    it('sends DRIVE_FILE mentions as attached text content while preserving prompt text', async function () {
+      const { buildChannelSendBodyFromPreparedPrompt } =
+        await import('../imports/api/channels/commands.js');
+      const { FormulaEngine } =
+        await import('../imports/engine/formula-engine.js');
+
+      const computedAttachment =
+        '__ATTACHMENT__:{"name":"policy.txt","type":"text/plain","content":"Policy body","binaryArtifactId":"bin-drive","contentArtifactId":"txt-drive"}';
+      const storageService = {
+        getCellValue(sheetId, cellId) {
+          if (cellId === 'A1') {
+            return '=DRIVE_FILE("file-123")';
+          }
+          return '';
+        },
+        getCellComputedValue(sheetId, cellId) {
+          if (cellId === 'A1') return computedAttachment;
+          return '';
+        },
+        getCellState() {
+          return 'resolved';
+        },
+        getCellDisplayValue(sheetId, cellId) {
+          if (cellId === 'A1') return 'policy.txt';
+          return '';
+        },
+        resolveNamedCell(name) {
+          if (name === 'drive_file') return { sheetId: 'sheet-1', cellId: 'A1' };
+          return null;
+        },
+      };
+      const formulaEngine = new FormulaEngine(
+        storageService,
+        {},
+        () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        ['A1', 'B1'],
+      );
+
+      const prepared = formulaEngine.prepareAIPrompt(
+        'sheet-1',
+        'summarize @drive_file briefly',
+        {},
+        { channelPayloads: {} },
+      );
+
+      assert.strictEqual(
+        prepared.userPrompt,
+        'summarize <attached file: policy.txt> briefly',
+      );
+      assert.deepStrictEqual(prepared.userContent[1], {
+        type: 'text',
+        text: 'Attached file: policy.txt\n\nPolicy body',
+      });
+      assert.deepStrictEqual(prepared.textAttachments, [
+        {
+          sheetId: 'sheet-1',
+          cellId: 'A1',
+          name: 'policy.txt',
+          type: 'text/plain',
+          binaryArtifactId: 'bin-drive',
+          url: '',
+          downloadUrl: '',
+          previewUrl: '',
+          content: 'Policy body',
+        },
+      ]);
+      assert.strictEqual(
+        buildChannelSendBodyFromPreparedPrompt(prepared),
+        'summarize <attached file: policy.txt> briefly\n\nAttached file: policy.txt\n\nPolicy body',
+      );
+    });
+
     it('strips attached image placeholders from AI text parts while preserving image content parts', async function () {
       const { AIService } =
         await import('../imports/ui/metacell/runtime/ai-service.js');
@@ -6266,6 +7307,64 @@ describe('metacells', function () {
       } finally {
         await AppSettings.removeAsync({ _id: DEFAULT_SETTINGS_ID });
         await ensureDefaultSettings();
+      }
+    });
+
+    it('removes a communication channel instance by id', async function () {
+      const {
+        DEFAULT_SETTINGS_ID,
+        ensureDefaultSettings,
+        AppSettings,
+      } = await import('../imports/api/settings/index.js');
+
+      await ensureDefaultSettings();
+      const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const originalChannels = structuredClone(
+        Array.isArray(current && current.communicationChannels)
+          ? current.communicationChannels
+          : [],
+      );
+
+      try {
+        await invokeRpc('settings.addCommunicationChannel', 'google-drive');
+        const afterAdd = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+        const nextChannels = Array.isArray(afterAdd && afterAdd.communicationChannels)
+          ? afterAdd.communicationChannels
+          : [];
+        const addedChannel = nextChannels.find(
+          (channel) =>
+            channel &&
+            String(channel.connectorId || '') === 'google-drive' &&
+            !originalChannels.some((item) => item && item.id === channel.id),
+        );
+
+        assert.ok(addedChannel, 'expected a google-drive channel to be added');
+
+        await invokeRpc(
+          'settings.removeCommunicationChannel',
+          String(addedChannel.id || ''),
+        );
+
+        const afterRemove = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+        const removedChannels = Array.isArray(afterRemove && afterRemove.communicationChannels)
+          ? afterRemove.communicationChannels
+          : [];
+        assert.ok(
+          !removedChannels.some(
+            (channel) => channel && String(channel.id || '') === String(addedChannel.id || ''),
+          ),
+          'expected the added channel to be removed',
+        );
+      } finally {
+        await AppSettings.updateAsync(
+          { _id: DEFAULT_SETTINGS_ID },
+          {
+            $set: {
+              communicationChannels: originalChannels,
+              updatedAt: new Date(),
+            },
+          },
+        );
       }
     });
 
@@ -7883,6 +8982,58 @@ describe('metacells', function () {
       }
     });
 
+    it('rebuilds workbook dependency graphs without executing async AI or media formulas', async function () {
+      const { rebuildWorkbookDependencyGraph } = await import(
+        '../imports/api/sheets/server/compute.js'
+      );
+
+      const rebuilt = rebuildWorkbookDependencyGraph({
+        version: 1,
+        tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        activeTabId: 'sheet-1',
+        aiMode: 'auto',
+        namedCells: {},
+        sheets: {
+          'sheet-1': {
+            cells: {
+              A1: {
+                source: 'hello',
+                value: 'hello',
+                displayValue: 'hello',
+                state: 'resolved',
+              },
+              B1: {
+                source: 'summarize @A1',
+                meta: { ai: { resultMode: 'table' } },
+              },
+              C1: {
+                source: '=IMAGE(@A1)',
+              },
+            },
+            columnWidths: {},
+            rowHeights: {},
+            reportContent: '',
+          },
+        },
+        caches: {},
+        globals: {},
+      });
+
+      const graph =
+        rebuilt &&
+        rebuilt.dependencyGraph &&
+        rebuilt.dependencyGraph.byCell &&
+        typeof rebuilt.dependencyGraph.byCell === 'object'
+          ? rebuilt.dependencyGraph.byCell
+          : {};
+      assert.deepStrictEqual(graph['sheet-1:B1'].cells, [
+        { sheetId: 'sheet-1', cellId: 'A1' },
+      ]);
+      assert.deepStrictEqual(graph['sheet-1:C1'].cells, [
+        { sheetId: 'sheet-1', cellId: 'A1' },
+      ]);
+    });
+
     it('detects channel mentions inside workbook formulas', async function () {
       const { workbookMentionsChannel } =
         await import('../imports/api/sheets/index.js');
@@ -8680,11 +9831,29 @@ describe('app auth and artifact storage seams', function () {
   const originalAuthSecret = process.env.METACELLS_AUTH_SECRET;
   const originalGoogleClientId = process.env.METACELLS_GOOGLE_CLIENT_ID;
   const originalGoogleClientSecret = process.env.METACELLS_GOOGLE_CLIENT_SECRET;
+  const originalMetaAppId = process.env.METACELLS_META_APP_ID;
+  const originalMetaAppSecret = process.env.METACELLS_META_APP_SECRET;
+  const originalLinkedInClientId = process.env.METACELLS_LINKEDIN_CLIENT_ID;
+  const originalLinkedInClientSecret = process.env.METACELLS_LINKEDIN_CLIENT_SECRET;
+  const originalXClientId = process.env.METACELLS_X_CLIENT_ID;
+  const originalXClientSecret = process.env.METACELLS_X_CLIENT_SECRET;
+  const originalRedditClientId = process.env.METACELLS_REDDIT_CLIENT_ID;
+  const originalRedditClientSecret = process.env.METACELLS_REDDIT_CLIENT_SECRET;
+  const originalPublicAppUrl = process.env.METACELLS_PUBLIC_APP_URL;
 
   beforeEach(function () {
     process.env.METACELLS_AUTH_SECRET = 'test-auth-secret-for-metacells';
     process.env.METACELLS_GOOGLE_CLIENT_ID = 'google-client-id';
     process.env.METACELLS_GOOGLE_CLIENT_SECRET = 'google-client-secret';
+    process.env.METACELLS_META_APP_ID = 'meta-app-id';
+    process.env.METACELLS_META_APP_SECRET = 'meta-app-secret';
+    process.env.METACELLS_LINKEDIN_CLIENT_ID = 'linkedin-client-id';
+    process.env.METACELLS_LINKEDIN_CLIENT_SECRET = 'linkedin-client-secret';
+    process.env.METACELLS_X_CLIENT_ID = 'x-client-id';
+    process.env.METACELLS_X_CLIENT_SECRET = 'x-client-secret';
+    process.env.METACELLS_REDDIT_CLIENT_ID = 'reddit-client-id';
+    process.env.METACELLS_REDDIT_CLIENT_SECRET = 'reddit-client-secret';
+    process.env.METACELLS_PUBLIC_APP_URL = 'https://app.metacells.test';
   });
 
   afterEach(function () {
@@ -8702,6 +9871,51 @@ describe('app auth and artifact storage seams', function () {
       delete process.env.METACELLS_GOOGLE_CLIENT_SECRET;
     } else {
       process.env.METACELLS_GOOGLE_CLIENT_SECRET = originalGoogleClientSecret;
+    }
+    if (typeof originalMetaAppId === 'undefined') {
+      delete process.env.METACELLS_META_APP_ID;
+    } else {
+      process.env.METACELLS_META_APP_ID = originalMetaAppId;
+    }
+    if (typeof originalMetaAppSecret === 'undefined') {
+      delete process.env.METACELLS_META_APP_SECRET;
+    } else {
+      process.env.METACELLS_META_APP_SECRET = originalMetaAppSecret;
+    }
+    if (typeof originalLinkedInClientId === 'undefined') {
+      delete process.env.METACELLS_LINKEDIN_CLIENT_ID;
+    } else {
+      process.env.METACELLS_LINKEDIN_CLIENT_ID = originalLinkedInClientId;
+    }
+    if (typeof originalLinkedInClientSecret === 'undefined') {
+      delete process.env.METACELLS_LINKEDIN_CLIENT_SECRET;
+    } else {
+      process.env.METACELLS_LINKEDIN_CLIENT_SECRET = originalLinkedInClientSecret;
+    }
+    if (typeof originalXClientId === 'undefined') {
+      delete process.env.METACELLS_X_CLIENT_ID;
+    } else {
+      process.env.METACELLS_X_CLIENT_ID = originalXClientId;
+    }
+    if (typeof originalXClientSecret === 'undefined') {
+      delete process.env.METACELLS_X_CLIENT_SECRET;
+    } else {
+      process.env.METACELLS_X_CLIENT_SECRET = originalXClientSecret;
+    }
+    if (typeof originalRedditClientId === 'undefined') {
+      delete process.env.METACELLS_REDDIT_CLIENT_ID;
+    } else {
+      process.env.METACELLS_REDDIT_CLIENT_ID = originalRedditClientId;
+    }
+    if (typeof originalRedditClientSecret === 'undefined') {
+      delete process.env.METACELLS_REDDIT_CLIENT_SECRET;
+    } else {
+      process.env.METACELLS_REDDIT_CLIENT_SECRET = originalRedditClientSecret;
+    }
+    if (typeof originalPublicAppUrl === 'undefined') {
+      delete process.env.METACELLS_PUBLIC_APP_URL;
+    } else {
+      process.env.METACELLS_PUBLIC_APP_URL = originalPublicAppUrl;
     }
   });
 
@@ -8723,6 +9937,2088 @@ describe('app auth and artifact storage seams', function () {
     assert.strictEqual(payload.email, 'person@example.com');
     assert.strictEqual(payload.role, 'user');
     assert.ok(Number(payload.exp) > Number(payload.iat));
+  });
+
+  it('uses app Google OAuth client credentials for Drive formulas when the channel omits them', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { resolveChannelFormulaInvocation } = await import(
+      '../imports/api/channels/formula-runtime.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'google-drive-env-fallback-test';
+    const label = 'drive-env-fallback-test';
+    const fetchCalls = [];
+    const originalFetch = global.fetch;
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      fetchCalls.push({
+        url: href,
+        method: String(options.method || 'GET'),
+        body: String(options.body || ''),
+      });
+      if (href === 'https://oauth2.googleapis.com/token') {
+        const params = new URLSearchParams(String(options.body || ''));
+        assert.strictEqual(params.get('client_id'), 'google-client-id');
+        assert.strictEqual(params.get('client_secret'), 'google-client-secret');
+        assert.strictEqual(params.get('refresh_token'), 'drive-refresh-token');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              access_token: 'drive-access-token',
+              expires_in: 3600,
+            });
+          },
+        };
+      }
+      if (href.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              files: [
+                {
+                  id: 'file-1',
+                  name: 'Quarterly Report',
+                  mimeType: 'application/pdf',
+                  webViewLink: 'https://example.com/file-1',
+                },
+              ],
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in test: ${href}`);
+    };
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label,
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                settings: {
+                  oauthRefreshToken: 'drive-refresh-token',
+                  oauthClientId: '',
+                  oauthClientSecret: '',
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await resolveChannelFormulaInvocation({
+        connectorId: 'google-drive',
+        kind: 'search',
+        query: 'quarterly',
+        channelLabel: label,
+      });
+
+      assert.strictEqual(result.state, 'resolved');
+      assert.strictEqual(result.error, '');
+      assert.strictEqual(result.displayValue, 'Found 1 Google Drive file');
+      assert.deepStrictEqual(result.spillMatrix, [
+        ['id', 'name', 'mimeType', 'url'],
+        ['file-1', 'Quarterly Report', 'application/pdf', 'https://example.com/file-1'],
+      ]);
+      assert.ok(
+        fetchCalls.some((call) => call.url === 'https://oauth2.googleapis.com/token'),
+      );
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('uses shared oauth grants for Drive formulas when the channel no longer stores tokens', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { resolveChannelFormulaInvocation } = await import(
+      '../imports/api/channels/formula-runtime.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'google-drive-oauth-store-test';
+    const accountId = 'oauth-account-google-drive-test';
+    const grantId = 'oauth-grant-google-drive-test';
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      fetchCalls.push({
+        url: href,
+        method: String(options.method || 'GET'),
+        body: String(options.body || ''),
+      });
+      if (href === 'https://oauth2.googleapis.com/token') {
+        const params = new URLSearchParams(String(options.body || ''));
+        assert.strictEqual(params.get('client_id'), 'google-client-id');
+        assert.strictEqual(params.get('client_secret'), 'google-client-secret');
+        assert.strictEqual(params.get('refresh_token'), 'grant-refresh-token');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              access_token: 'grant-access-token',
+              expires_in: 3600,
+            });
+          },
+        };
+      }
+      if (href.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              files: [
+                {
+                  id: 'file-9',
+                  name: 'Grant Scoped File',
+                  mimeType: 'application/pdf',
+                  webViewLink: 'https://example.com/file-9',
+                },
+              ],
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in test: ${href}`);
+    };
+
+    try {
+      await OauthAccounts.removeAsync({ _id: accountId });
+      await OauthGrants.removeAsync({ _id: grantId });
+
+      await OauthAccounts.insertAsync({
+        _id: accountId,
+        provider: 'google',
+        providerAccountId: 'permission-1',
+        email: 'grant-user@example.com',
+        displayName: 'Grant User',
+        status: 'active',
+      });
+      await OauthGrants.insertAsync({
+        _id: grantId,
+        provider: 'google',
+        accountId,
+        clientKey: 'google-client-id',
+        resourceType: 'channel-connector',
+        resourceId: 'google-drive',
+        grantedScopes: [
+          'https://www.googleapis.com/auth/drive.readonly',
+          'https://www.googleapis.com/auth/drive.file',
+        ],
+        requiredScopes: [
+          'https://www.googleapis.com/auth/drive.readonly',
+          'https://www.googleapis.com/auth/drive.file',
+        ],
+        scopeFingerprint:
+          'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly',
+        refreshToken: 'grant-refresh-token',
+        accessToken: '',
+        expiresAt: '',
+        status: 'active',
+        revokedAt: null,
+      });
+
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label: 'drive-grant-test',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                oauthProvider: 'google',
+                oauthAccountId: accountId,
+                oauthGrantId: grantId,
+                settings: {
+                  folderId: '',
+                  workspaceFolderName: '',
+                  autoCreateWorkspaceFolder: true,
+                  oauthScopes:
+                    'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await resolveChannelFormulaInvocation({
+        connectorId: 'google-drive',
+        kind: 'search',
+        query: 'grant',
+        channelLabel: 'drive-grant-test',
+      });
+
+      assert.strictEqual(result.state, 'resolved');
+      assert.strictEqual(result.error, '');
+      assert.strictEqual(result.displayValue, 'Found 1 Google Drive file');
+      assert.deepStrictEqual(result.spillMatrix, [
+        ['id', 'name', 'mimeType', 'url'],
+        ['file-9', 'Grant Scoped File', 'application/pdf', 'https://example.com/file-9'],
+      ]);
+
+      const updatedGrant = await OauthGrants.findOneAsync(grantId);
+      assert.strictEqual(String(updatedGrant.accessToken || ''), 'grant-access-token');
+      assert.ok(
+        fetchCalls.some((call) => call.url === 'https://oauth2.googleapis.com/token'),
+      );
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({ _id: grantId });
+      await OauthAccounts.removeAsync({ _id: accountId });
+    }
+  });
+
+  it('prefers a connected oauth-backed Drive channel over an earlier enabled draft channel', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { resolveChannelFormulaInvocation } = await import(
+      '../imports/api/channels/formula-runtime.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const accountId = 'oauth-account-google-drive-priority-test';
+    const grantId = 'oauth-grant-google-drive-priority-test';
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      fetchCalls.push(href);
+      if (href === 'https://oauth2.googleapis.com/token') {
+        const params = new URLSearchParams(String(options.body || ''));
+        assert.strictEqual(params.get('refresh_token'), 'priority-refresh-token');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              access_token: 'priority-access-token',
+              expires_in: 3600,
+            });
+          },
+        };
+      }
+      if (href.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              files: [
+                {
+                  id: 'file-priority-1',
+                  name: 'Priority File',
+                  mimeType: 'application/pdf',
+                  webViewLink: 'https://example.com/file-priority-1',
+                },
+              ],
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in Drive priority test: ${href}`);
+    };
+
+    try {
+      await OauthAccounts.removeAsync({ _id: accountId });
+      await OauthGrants.removeAsync({ _id: grantId });
+
+      await OauthAccounts.insertAsync({
+        _id: accountId,
+        provider: 'google',
+        providerAccountId: 'permission-priority',
+        email: 'priority-user@example.com',
+        displayName: 'Priority User',
+        status: 'active',
+      });
+      await OauthGrants.insertAsync({
+        _id: grantId,
+        provider: 'google',
+        accountId,
+        clientKey: 'google-client-id',
+        resourceType: 'channel-connector',
+        resourceId: 'google-drive',
+        grantedScopes: [
+          'https://www.googleapis.com/auth/drive.readonly',
+          'https://www.googleapis.com/auth/drive.file',
+        ],
+        requiredScopes: [
+          'https://www.googleapis.com/auth/drive.readonly',
+          'https://www.googleapis.com/auth/drive.file',
+        ],
+        scopeFingerprint:
+          'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly',
+        refreshToken: 'priority-refresh-token',
+        accessToken: '',
+        expiresAt: '',
+        status: 'active',
+        revokedAt: null,
+      });
+
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: 'google-drive-draft-priority-test',
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label: 'google_drive',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  folderId: '',
+                  workspaceFolderName: '',
+                  autoCreateWorkspaceFolder: true,
+                  oauthScopes:
+                    'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+              {
+                id: 'google-drive-connected-priority-test',
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label: 'priority-drive',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                oauthProvider: 'google',
+                oauthAccountId: accountId,
+                oauthGrantId: grantId,
+                settings: {
+                  folderId: '',
+                  workspaceFolderName: '',
+                  autoCreateWorkspaceFolder: true,
+                  oauthScopes:
+                    'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await resolveChannelFormulaInvocation({
+        connectorId: 'google-drive',
+        kind: 'search',
+        query: 'priority',
+      });
+
+      assert.strictEqual(result.state, 'resolved');
+      assert.strictEqual(result.error, '');
+      assert.strictEqual(result.displayValue, 'Found 1 Google Drive file');
+      assert.deepStrictEqual(result.spillMatrix, [
+        ['id', 'name', 'mimeType', 'url'],
+        ['file-priority-1', 'Priority File', 'application/pdf', 'https://example.com/file-priority-1'],
+      ]);
+      assert.ok(
+        fetchCalls.some((href) => href === 'https://oauth2.googleapis.com/token'),
+      );
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({ _id: grantId });
+      await OauthAccounts.removeAsync({ _id: accountId });
+    }
+  });
+
+  it('recovers a google drive oauth grant link from grant metadata when the channel lost oauthGrantId', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { resolveChannelFormulaInvocation } = await import(
+      '../imports/api/channels/formula-runtime.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'google-drive-recover-grant-test';
+    const accountId = 'oauth-account-google-drive-recover-test';
+    const grantId = 'oauth-grant-google-drive-recover-test';
+    const originalFetch = global.fetch;
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      if (href === 'https://oauth2.googleapis.com/token') {
+        const params = new URLSearchParams(String(options.body || ''));
+        assert.strictEqual(params.get('refresh_token'), 'recover-refresh-token');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              access_token: 'recover-access-token',
+              expires_in: 3600,
+            });
+          },
+        };
+      }
+      if (href.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              files: [
+                {
+                  id: 'file-recover-1',
+                  name: 'Recovered File',
+                  mimeType: 'application/pdf',
+                  webViewLink: 'https://example.com/file-recover-1',
+                },
+              ],
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in Drive recovery test: ${href}`);
+    };
+
+    try {
+      await OauthAccounts.removeAsync({ _id: accountId });
+      await OauthGrants.removeAsync({ _id: grantId });
+
+      await OauthAccounts.insertAsync({
+        _id: accountId,
+        provider: 'google',
+        providerAccountId: 'permission-recover',
+        email: 'recover-user@example.com',
+        displayName: 'Recover User',
+        status: 'active',
+      });
+      await OauthGrants.insertAsync({
+        _id: grantId,
+        provider: 'google',
+        accountId,
+        clientKey: 'google-client-id',
+        resourceType: 'channel-connector',
+        resourceId: 'google-drive',
+        grantedScopes: [
+          'https://www.googleapis.com/auth/drive.readonly',
+          'https://www.googleapis.com/auth/drive.file',
+        ],
+        requiredScopes: [
+          'https://www.googleapis.com/auth/drive.readonly',
+          'https://www.googleapis.com/auth/drive.file',
+        ],
+        scopeFingerprint:
+          'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly',
+        refreshToken: 'recover-refresh-token',
+        accessToken: '',
+        expiresAt: '',
+        status: 'active',
+        revokedAt: null,
+        metadata: {
+          connectorId: 'google-drive',
+          channelId,
+        },
+      });
+
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label: 'drive',
+                enabled: true,
+                status: 'oauth-in-progress',
+                authState: 'oauth-in-progress',
+                oauthProvider: '',
+                oauthAccountId: '',
+                oauthGrantId: '',
+                settings: {
+                  folderId: '',
+                  workspaceFolderName: '',
+                  autoCreateWorkspaceFolder: true,
+                  oauthScopes:
+                    'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await resolveChannelFormulaInvocation({
+        connectorId: 'google-drive',
+        kind: 'search',
+        query: 'recover',
+      });
+
+      assert.strictEqual(result.state, 'resolved');
+      assert.strictEqual(result.error, '');
+      assert.strictEqual(result.displayValue, 'Found 1 Google Drive file');
+      assert.deepStrictEqual(result.spillMatrix, [
+        ['id', 'name', 'mimeType', 'url'],
+        ['file-recover-1', 'Recovered File', 'application/pdf', 'https://example.com/file-recover-1'],
+      ]);
+
+      const updatedSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const recoveredChannel = (updatedSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      assert.strictEqual(String(recoveredChannel.oauthProvider || ''), 'google');
+      assert.strictEqual(String(recoveredChannel.oauthAccountId || ''), accountId);
+      assert.strictEqual(String(recoveredChannel.oauthGrantId || ''), grantId);
+      assert.strictEqual(String(recoveredChannel.authState || ''), 'connected');
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({ _id: grantId });
+      await OauthAccounts.removeAsync({ _id: accountId });
+    }
+  });
+
+  it('rehydrates DRIVE_SEARCH spill cells before reusing a cached search result', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { computeSheetSnapshot } = await import(
+      '../imports/api/sheets/server/compute.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const originalFetch = global.fetch;
+
+    global.fetch = async (url) => {
+      const href = String(url || '');
+      if (href.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              files: [
+                {
+                  id: 'file-spill-1',
+                  name: 'Spill File',
+                  mimeType: 'application/pdf',
+                  webViewLink: 'https://example.com/file-spill-1',
+                },
+              ],
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in DRIVE_SEARCH spill rehydration test: ${href}`);
+    };
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: 'google-drive-spill-rehydrate-test',
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label: 'drive',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                settings: {
+                  accessToken: 'drive-access-token',
+                  folderId: '',
+                  workspaceFolderName: '',
+                  autoCreateWorkspaceFolder: true,
+                  oauthScopes:
+                    'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await computeSheetSnapshot({
+        sheetDocumentId: 'sheet-doc-drive-search-spill-rehydrate',
+        workbookData: {
+          version: 1,
+          tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+          activeTabId: 'sheet-1',
+          aiMode: 'auto',
+          namedCells: {},
+          sheets: {
+            'sheet-1': {
+              cells: {
+                D20: {
+                  source: '=DRIVE_SEARCH("venture")',
+                  sourceType: 'formula',
+                  value: 'file-spill-1',
+                  displayValue: 'Found 1 Google Drive file',
+                  state: 'resolved',
+                  error: '',
+                  generatedBy: '',
+                  sourceVersion: 1,
+                  computedVersion: 1,
+                  dependencyVersion: 1,
+                  dependencySignature:
+                    '{"cells":[],"namedRefs":[],"channelLabels":[{"label":"google-drive","eventId":""}],"attachments":[]}',
+                  version: 1,
+                },
+              },
+              columnWidths: {},
+              rowHeights: {},
+              reportContent: '',
+            },
+          },
+          caches: {},
+          globals: {},
+          dependencyGraph: {
+            byCell: {},
+            dependentsByCell: {},
+            authoritative: true,
+            revision: 1,
+            updatedAt: new Date().toISOString(),
+            reason: 'test',
+          },
+        },
+        activeSheetId: 'sheet-1',
+        waitForPendingAI: false,
+      });
+
+      const cells = result.workbook.sheets['sheet-1'].cells;
+      assert.strictEqual(cells.D20.value, 'file-spill-1');
+      assert.strictEqual(cells.D20.displayValue, 'Found 1 Google Drive file');
+      assert.strictEqual(cells.D21.generatedBy, 'D20');
+      assert.strictEqual(cells.D21.value, 'id');
+      assert.strictEqual(cells.D22.generatedBy, 'D20');
+      assert.strictEqual(cells.D22.value, 'file-spill-1');
+      assert.strictEqual(cells.E22.generatedBy, 'D20');
+      assert.strictEqual(cells.E22.value, 'Spill File');
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('skips unrelated DRIVE_SEARCH spill rehydration during targeted recompute', async function () {
+    const { computeSheetSnapshot } = await import(
+      '../imports/api/sheets/server/compute.js'
+    );
+
+    const originalFetch = global.fetch;
+    let fetchCount = 0;
+    global.fetch = async (url) => {
+      fetchCount += 1;
+      throw new Error(
+        `Unexpected fetch URL in targeted DRIVE_SEARCH spill rehydration test: ${String(url || '')}`
+      );
+    };
+
+    try {
+      const result = await computeSheetSnapshot({
+        sheetDocumentId: 'sheet-doc-drive-search-targeted-recompute',
+        workbookData: {
+          version: 1,
+          tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+          activeTabId: 'sheet-1',
+          aiMode: 'auto',
+          namedCells: {},
+          sheets: {
+            'sheet-1': {
+              cells: {
+                A1: {
+                  source: '1',
+                  sourceType: 'value',
+                  value: '1',
+                  displayValue: '1',
+                  state: 'resolved',
+                  error: '',
+                  generatedBy: '',
+                  sourceVersion: 1,
+                  computedVersion: 1,
+                  dependencyVersion: 1,
+                  dependencySignature:
+                    '{"cells":[],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+                  version: 1,
+                },
+                D20: {
+                  source: '=DRIVE_SEARCH("venture")',
+                  sourceType: 'formula',
+                  value: 'file-spill-1',
+                  displayValue: 'Found 1 Google Drive file',
+                  state: 'resolved',
+                  error: '',
+                  generatedBy: '',
+                  sourceVersion: 1,
+                  computedVersion: 1,
+                  dependencyVersion: 1,
+                  dependencySignature:
+                    '{"cells":[],"namedRefs":[],"channelLabels":[{"label":"google-drive","eventId":""}],"attachments":[]}',
+                  version: 1,
+                },
+              },
+              columnWidths: {},
+              rowHeights: {},
+              reportContent: '',
+            },
+          },
+          caches: {},
+          globals: {},
+          dependencyGraph: {
+            byCell: {},
+            dependentsByCell: {},
+            authoritative: true,
+            revision: 1,
+            updatedAt: new Date().toISOString(),
+            reason: 'test',
+          },
+        },
+        activeSheetId: 'sheet-1',
+        waitForPendingAI: false,
+        changedSignals: [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'A1' }],
+        explicitTargetCellMap: { 'sheet-1': { A1: true } },
+      });
+
+      const cells = result.workbook.sheets['sheet-1'].cells;
+      assert.strictEqual(fetchCount, 0);
+      assert.strictEqual(cells.D20.value, 'file-spill-1');
+      assert.strictEqual(cells.D21, undefined);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('starts Drive OAuth with app Google credentials and the shared app callback URL', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { default: googleDriveHandler } = await import(
+      '../imports/api/channels/server/handlers/googledrive.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'google-drive-oauth-connect-test';
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'google-drive',
+                type: 'google-drive',
+                label: 'drive-connect-test',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  oauthClientId: '',
+                  oauthClientSecret: '',
+                  oauthScopes:
+                    'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+                  folderId: '',
+                  workspaceFolderName: '',
+                  autoCreateWorkspaceFolder: true,
+                  limit: 20,
+                  apiBaseUrl: 'https://www.googleapis.com/drive/v3',
+                  uploadBaseUrl: 'https://www.googleapis.com/upload/drive/v3',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await googleDriveHandler.getConnectUrl({
+        channelId,
+        label: 'drive-connect-test',
+        enabled: true,
+        settings: {
+          oauthScopes:
+            'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+        },
+        clientType: 'web',
+        returnTo: '/settings?tab=channels',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(result.authUrl, 'expected authUrl in Drive OAuth response');
+      assert.strictEqual(result.url, result.authUrl);
+
+      const authUrl = new URL(result.authUrl);
+      assert.strictEqual(authUrl.origin + authUrl.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+      assert.strictEqual(authUrl.searchParams.get('client_id'), 'google-client-id');
+      assert.strictEqual(
+        authUrl.searchParams.get('redirect_uri'),
+        'https://app.metacells.test/channels/googledrive/oauth/callback',
+      );
+      assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
+      assert.strictEqual(authUrl.searchParams.get('access_type'), 'offline');
+      assert.strictEqual(authUrl.searchParams.get('prompt'), 'consent');
+      assert.strictEqual(authUrl.searchParams.get('include_granted_scopes'), 'true');
+      assert.strictEqual(
+        authUrl.searchParams.get('scope'),
+        'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file',
+      );
+    } finally {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('starts Instagram OAuth with shared Meta app credentials and the shared app callback URL', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { default: instagramHandler } = await import(
+      '../imports/api/channels/server/handlers/instagram.js'
+    );
+    const { default: instagramConnector } = await import(
+      '../imports/api/channels/connectors/INSTAGRAM.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'instagram-oauth-connect-test';
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'instagram',
+                type: 'instagram',
+                label: 'instagram-connect-test',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  oauthScopes:
+                    'instagram_business_basic,instagram_business_content_publish',
+                  apiBaseUrl: 'https://graph.instagram.com/v23.0',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await instagramHandler.getConnectUrl({
+        channelId,
+        label: 'instagram-connect-test',
+        enabled: true,
+        settings: {
+          oauthScopes:
+            'instagram_business_basic,instagram_business_content_publish',
+        },
+        clientType: 'web',
+        returnTo: '/settings?tab=channels',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(result.authUrl, 'expected authUrl in Instagram OAuth response');
+
+      const authUrl = new URL(result.authUrl);
+      assert.strictEqual(
+        authUrl.origin + authUrl.pathname,
+        'https://www.instagram.com/oauth/authorize',
+      );
+      assert.strictEqual(authUrl.searchParams.get('client_id'), 'meta-app-id');
+      assert.strictEqual(
+        authUrl.searchParams.get('redirect_uri'),
+        'https://app.metacells.test/channels/instagram/oauth/callback',
+      );
+      assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
+      assert.strictEqual(
+        authUrl.searchParams.get('scope'),
+        'instagram_business_basic,instagram_business_content_publish',
+      );
+      assert.ok(
+        !instagramConnector.settingsFields.some((field) => field.key === 'instagramAppId'),
+      );
+      assert.ok(
+        !instagramConnector.settingsFields.some((field) => field.key === 'instagramAppSecret'),
+      );
+    } finally {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('starts Facebook OAuth with shared Meta app credentials and the shared app callback URL', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { default: facebookHandler } = await import(
+      '../imports/api/channels/server/handlers/facebook.js'
+    );
+    const { default: facebookConnector } = await import(
+      '../imports/api/channels/connectors/FACEBOOK.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'facebook-oauth-connect-test';
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'facebook',
+                type: 'facebook',
+                label: 'facebook-connect-test',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  pageId: 'page-123',
+                  oauthScopes: 'pages_show_list pages_manage_posts pages_read_engagement',
+                  apiBaseUrl: 'https://graph.facebook.com/v23.0',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await facebookHandler.getConnectUrl({
+        channelId,
+        label: 'facebook-connect-test',
+        enabled: true,
+        settings: {
+          pageId: 'page-123',
+          oauthScopes: 'pages_show_list pages_manage_posts pages_read_engagement',
+        },
+        clientType: 'web',
+        returnTo: '/settings?tab=channels',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(result.authUrl, 'expected authUrl in Facebook OAuth response');
+
+      const authUrl = new URL(result.authUrl);
+      assert.strictEqual(
+        authUrl.origin + authUrl.pathname,
+        'https://www.facebook.com/v23.0/dialog/oauth',
+      );
+      assert.strictEqual(authUrl.searchParams.get('client_id'), 'meta-app-id');
+      assert.strictEqual(
+        authUrl.searchParams.get('redirect_uri'),
+        'https://app.metacells.test/channels/facebook/oauth/callback',
+      );
+      assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
+      assert.strictEqual(
+        authUrl.searchParams.get('scope'),
+        'pages_show_list,pages_manage_posts,pages_read_engagement',
+      );
+      assert.strictEqual(authUrl.searchParams.get('auth_type'), 'rerequest');
+      assert.ok(
+        facebookConnector.providerFeatures &&
+          facebookConnector.providerFeatures.supportsInteractiveOAuth,
+      );
+    } finally {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('starts LinkedIn OAuth with shared app credentials and the shared app callback URL', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { default: linkedInHandler } = await import(
+      '../imports/api/channels/server/handlers/linkedin.js'
+    );
+    const { default: linkedInConnector } = await import(
+      '../imports/api/channels/connectors/LINKEDIN.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'linkedin-oauth-connect-test';
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'linkedin',
+                type: 'linkedin',
+                label: 'linkedin-connect-test',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  oauthScopes: 'openid profile w_member_social',
+                  apiBaseUrl: 'https://api.linkedin.com',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await linkedInHandler.getConnectUrl({
+        channelId,
+        label: 'linkedin-connect-test',
+        enabled: true,
+        settings: {
+          oauthScopes: 'openid profile w_member_social',
+        },
+        clientType: 'web',
+        returnTo: '/settings?tab=channels',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(result.authUrl, 'expected authUrl in LinkedIn OAuth response');
+
+      const authUrl = new URL(result.authUrl);
+      assert.strictEqual(
+        authUrl.origin + authUrl.pathname,
+        'https://www.linkedin.com/oauth/v2/authorization',
+      );
+      assert.strictEqual(authUrl.searchParams.get('client_id'), 'linkedin-client-id');
+      assert.strictEqual(
+        authUrl.searchParams.get('redirect_uri'),
+        'https://app.metacells.test/channels/linkedin/oauth/callback',
+      );
+      assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
+      assert.strictEqual(
+        authUrl.searchParams.get('scope'),
+        'openid profile w_member_social',
+      );
+      assert.strictEqual(authUrl.searchParams.get('enable_extended_login'), 'true');
+      assert.ok(
+        linkedInConnector.providerFeatures &&
+          linkedInConnector.providerFeatures.supportsInteractiveOAuth,
+      );
+    } finally {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('starts X OAuth with PKCE, shared app credentials, and the shared app callback URL', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { default: twitterHandler } = await import(
+      '../imports/api/channels/server/handlers/twitter.js'
+    );
+    const { default: twitterConnector } = await import(
+      '../imports/api/channels/connectors/TWITTER.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'twitter-oauth-connect-test';
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'twitter',
+                type: 'twitter',
+                label: 'twitter-connect-test',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  oauthScopes: 'tweet.read tweet.write users.read offline.access',
+                  apiBaseUrl: 'https://api.x.com',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await twitterHandler.getConnectUrl({
+        channelId,
+        label: 'twitter-connect-test',
+        enabled: true,
+        settings: {
+          oauthScopes: 'tweet.read tweet.write users.read offline.access',
+        },
+        clientType: 'web',
+        returnTo: '/settings?tab=channels',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(result.authUrl, 'expected authUrl in X OAuth response');
+
+      const authUrl = new URL(result.authUrl);
+      assert.strictEqual(authUrl.origin + authUrl.pathname, 'https://x.com/i/oauth2/authorize');
+      assert.strictEqual(authUrl.searchParams.get('client_id'), 'x-client-id');
+      assert.strictEqual(
+        authUrl.searchParams.get('redirect_uri'),
+        'https://app.metacells.test/channels/twitter/oauth/callback',
+      );
+      assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
+      assert.strictEqual(
+        authUrl.searchParams.get('scope'),
+        'tweet.read tweet.write users.read offline.access',
+      );
+      assert.strictEqual(authUrl.searchParams.get('code_challenge_method'), 'S256');
+      assert.ok(String(authUrl.searchParams.get('code_challenge') || '').length > 10);
+      assert.ok(
+        twitterConnector.providerFeatures &&
+          twitterConnector.providerFeatures.supportsInteractiveOAuth,
+      );
+    } finally {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('starts Reddit OAuth with shared app credentials and the shared app callback URL', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const { default: redditHandler } = await import(
+      '../imports/api/channels/server/handlers/reddit.js'
+    );
+    const { default: redditConnector } = await import(
+      '../imports/api/channels/connectors/REDDIT.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'reddit-oauth-connect-test';
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'reddit',
+                type: 'reddit',
+                label: 'reddit-connect-test',
+                enabled: true,
+                status: 'draft',
+                authState: 'pending-config',
+                settings: {
+                  oauthScopes: 'identity submit',
+                  defaultSubreddit: 'metacells',
+                  apiBaseUrl: 'https://oauth.reddit.com',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const result = await redditHandler.getConnectUrl({
+        channelId,
+        label: 'reddit-connect-test',
+        enabled: true,
+        settings: {
+          oauthScopes: 'identity submit',
+          defaultSubreddit: 'metacells',
+        },
+        clientType: 'web',
+        returnTo: '/settings?tab=channels',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(result.authUrl, 'expected authUrl in Reddit OAuth response');
+
+      const authUrl = new URL(result.authUrl);
+      assert.strictEqual(
+        authUrl.origin + authUrl.pathname,
+        'https://www.reddit.com/api/v1/authorize',
+      );
+      assert.strictEqual(authUrl.searchParams.get('client_id'), 'reddit-client-id');
+      assert.strictEqual(
+        authUrl.searchParams.get('redirect_uri'),
+        'https://app.metacells.test/channels/reddit/oauth/callback',
+      );
+      assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
+      assert.strictEqual(authUrl.searchParams.get('duration'), 'permanent');
+      assert.strictEqual(authUrl.searchParams.get('scope'), 'identity submit');
+      assert.ok(
+        redditConnector.providerFeatures &&
+          redditConnector.providerFeatures.supportsInteractiveOAuth,
+      );
+    } finally {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  });
+
+  it('migrates Gmail OAuth tokens into shared grants and clears legacy channel secrets', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { buildEmailAuth } = await import(
+      '../imports/api/channels/server/handlers/imap.js'
+    );
+    const { default: gmailConnector } = await import(
+      '../imports/api/channels/connectors/GMAIL.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'gmail-oauth-store-migration-test';
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      fetchCalls.push({
+        url: href,
+        method: String(options.method || 'GET'),
+        body: String(options.body || ''),
+      });
+      if (href === 'https://oauth2.googleapis.com/token') {
+        const params = new URLSearchParams(String(options.body || ''));
+        assert.strictEqual(params.get('client_id'), 'google-client-id');
+        assert.strictEqual(params.get('client_secret'), 'google-client-secret');
+        assert.strictEqual(params.get('refresh_token'), 'gmail-legacy-refresh-token');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              access_token: 'gmail-grant-access-token',
+              expires_in: 3600,
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in Gmail OAuth test: ${href}`);
+    };
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'gmail',
+                type: 'gmail',
+                label: 'gmail-grant-test',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                settings: {
+                  host: 'imap.gmail.com',
+                  port: 993,
+                  secure: true,
+                  username: 'grant-user@gmail.com',
+                  useOAuth: true,
+                  oauthClientId: '',
+                  oauthClientSecret: '',
+                  oauthRefreshToken: 'gmail-legacy-refresh-token',
+                  oauthAccessToken: 'gmail-legacy-access-token',
+                  password: '',
+                  mailbox: 'INBOX',
+                  smtpHost: 'smtp.gmail.com',
+                  smtpPort: 465,
+                  smtpSecure: true,
+                  smtpUsername: 'grant-user@gmail.com',
+                  smtpPassword: '',
+                  from: 'grant-user@gmail.com',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const appSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const channel = (appSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      const authBundle = await buildEmailAuth(
+        channel.settings,
+        'grant-user@gmail.com',
+        channel,
+      );
+
+      assert.strictEqual(authBundle.mode, 'oauth');
+      assert.strictEqual(authBundle.auth.user, 'grant-user@gmail.com');
+      assert.strictEqual(authBundle.auth.accessToken, 'gmail-grant-access-token');
+      assert.strictEqual(authBundle.smtpAuth.clientId, 'google-client-id');
+      assert.strictEqual(authBundle.smtpAuth.clientSecret, 'google-client-secret');
+      assert.strictEqual(authBundle.smtpAuth.refreshToken, 'gmail-legacy-refresh-token');
+      assert.ok(
+        fetchCalls.some((call) => call.url === 'https://oauth2.googleapis.com/token'),
+      );
+      assert.ok(
+        !gmailConnector.settingsFields.some((field) => field.key === 'oauthClientId'),
+      );
+      assert.ok(
+        !gmailConnector.settingsFields.some((field) => field.key === 'oauthClientSecret'),
+      );
+      assert.ok(
+        !gmailConnector.settingsFields.some((field) => field.key === 'oauthAccessToken'),
+      );
+
+      const updatedSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const migratedChannel = (updatedSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      assert.strictEqual(String(migratedChannel.oauthProvider || ''), 'google');
+      assert.ok(String(migratedChannel.oauthAccountId || '').length > 0);
+      assert.ok(String(migratedChannel.oauthGrantId || '').length > 0);
+      assert.strictEqual(String(migratedChannel.settings.oauthClientId || ''), '');
+      assert.strictEqual(String(migratedChannel.settings.oauthClientSecret || ''), '');
+      assert.strictEqual(String(migratedChannel.settings.oauthRefreshToken || ''), '');
+      assert.strictEqual(String(migratedChannel.settings.oauthAccessToken || ''), '');
+
+      const grant = await OauthGrants.findOneAsync(migratedChannel.oauthGrantId);
+      assert.ok(grant);
+      assert.strictEqual(String(grant.provider || ''), 'google');
+      assert.strictEqual(String(grant.clientKey || ''), 'google-client-id');
+      assert.strictEqual(String(grant.refreshToken || ''), 'gmail-legacy-refresh-token');
+      assert.strictEqual(String(grant.accessToken || ''), 'gmail-grant-access-token');
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({
+        resourceType: 'channel-connector',
+        resourceId: 'gmail',
+        'metadata.channelId': channelId,
+      });
+      await OauthAccounts.removeAsync({
+        provider: 'google',
+        'metadata.channelId': channelId,
+      });
+    }
+  });
+
+  it('uses shared oauth grants for Instagram search when the channel no longer stores tokens', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { searchInstagramChannel } = await import(
+      '../imports/api/channels/server/handlers/instagram.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'instagram-oauth-store-test';
+    const accountId = 'oauth-account-instagram-test';
+    const grantId = 'oauth-grant-instagram-test';
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      fetchCalls.push({
+        url: href,
+        method: String(options.method || 'GET'),
+      });
+      if (href.startsWith('https://graph.instagram.com/v23.0/ig-user-1/media?')) {
+        const requestUrl = new URL(href);
+        assert.strictEqual(
+          requestUrl.searchParams.get('access_token'),
+          'instagram-grant-access-token',
+        );
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              data: [
+                {
+                  id: 'ig-media-1',
+                  caption: 'Grant backed Instagram post',
+                  media_type: 'IMAGE',
+                  media_product_type: 'FEED',
+                  media_url: 'https://example.com/ig-media-1.jpg',
+                  permalink: 'https://instagram.com/p/ig-media-1',
+                  timestamp: '2026-01-01T00:00:00Z',
+                  comments_count: 3,
+                  like_count: 7,
+                  username: 'grant_ig_user',
+                },
+              ],
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in Instagram OAuth test: ${href}`);
+    };
+
+    try {
+      await OauthAccounts.removeAsync({ _id: accountId });
+      await OauthGrants.removeAsync({ _id: grantId });
+
+      await OauthAccounts.insertAsync({
+        _id: accountId,
+        provider: 'instagram',
+        providerAccountId: 'ig-user-1',
+        displayName: 'grant_ig_user',
+        status: 'active',
+      });
+      await OauthGrants.insertAsync({
+        _id: grantId,
+        provider: 'instagram',
+        accountId,
+        clientKey: 'instagram-app-id',
+        resourceType: 'channel-connector',
+        resourceId: 'instagram',
+        grantedScopes: ['instagram_business_basic'],
+        requiredScopes: ['instagram_business_basic'],
+        scopeFingerprint: 'instagram_business_basic',
+        accessToken: 'instagram-grant-access-token',
+        expiresAt: '',
+        status: 'active',
+        revokedAt: null,
+      });
+
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'instagram',
+                type: 'instagram',
+                label: 'instagram-grant-test',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                oauthProvider: 'instagram',
+                oauthAccountId: accountId,
+                oauthGrantId: grantId,
+                settings: {
+                  instagramUserId: 'ig-user-1',
+                  connectedUsername: 'grant_ig_user',
+                  apiBaseUrl: 'https://graph.instagram.com/v23.0',
+                  mediaLimit: 10,
+                  commentsLimit: 25,
+                  commentTextLimit: 2000,
+                  pollLookbackDays: 14,
+                  defaultCaption: '',
+                  defaultImageUrl: '',
+                  defaultVideoUrl: '',
+                  defaultPublishKind: 'image',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const appSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const channel = (appSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      const result = await searchInstagramChannel({
+        channel,
+        settings: channel.settings,
+        query: 'grant backed',
+        options: { limit: 10, includeComments: false },
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.total, 1);
+      assert.strictEqual(result.items[0].id, 'ig-media-1');
+      assert.strictEqual(result.items[0].title, 'Grant backed Instagram post');
+      assert.ok(
+        fetchCalls.some((call) =>
+          call.url.startsWith('https://graph.instagram.com/v23.0/ig-user-1/media?'),
+        ),
+      );
+
+      const updatedGrant = await OauthGrants.findOneAsync(grantId);
+      assert.strictEqual(String(updatedGrant.accessToken || ''), 'instagram-grant-access-token');
+      assert.strictEqual(String(updatedGrant.status || ''), 'active');
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({ _id: grantId });
+      await OauthAccounts.removeAsync({ _id: accountId });
+    }
+  });
+
+  it('migrates GitHub access tokens into shared grants and clears legacy channel secrets', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { testGitHubConnection } = await import(
+      '../imports/api/channels/server/handlers/github.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'github-oauth-store-migration-test';
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      fetchCalls.push({
+        url: href,
+        auth: String((options.headers && options.headers.Authorization) || ''),
+      });
+      if (href === 'https://api.github.com/repos/metacells/app') {
+        assert.strictEqual(
+          String((options.headers && options.headers.Authorization) || ''),
+          'Bearer github-legacy-access-token',
+        );
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              full_name: 'metacells/app',
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in GitHub OAuth test: ${href}`);
+    };
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'github',
+                type: 'github',
+                label: 'gh-grant-test',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                settings: {
+                  accessToken: 'github-legacy-access-token',
+                  owner: 'metacells',
+                  repo: 'app',
+                  defaultBranch: 'main',
+                  localRepoPath: '',
+                  apiBaseUrl: 'https://api.github.com',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const appSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const channel = (appSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      const result = await testGitHubConnection(channel.settings, channel);
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(fetchCalls.some((call) => call.url === 'https://api.github.com/repos/metacells/app'));
+
+      const updatedSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const migratedChannel = (updatedSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      assert.strictEqual(String(migratedChannel.oauthProvider || ''), 'github');
+      assert.ok(String(migratedChannel.oauthAccountId || '').length > 0);
+      assert.ok(String(migratedChannel.oauthGrantId || '').length > 0);
+      assert.strictEqual(String(migratedChannel.settings.accessToken || ''), '');
+
+      const grant = await OauthGrants.findOneAsync(migratedChannel.oauthGrantId);
+      assert.ok(grant);
+      assert.strictEqual(String(grant.provider || ''), 'github');
+      assert.strictEqual(String(grant.accessToken || ''), 'github-legacy-access-token');
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({
+        resourceType: 'channel-connector',
+        resourceId: 'github',
+        'metadata.channelId': channelId,
+      });
+      await OauthAccounts.removeAsync({
+        provider: 'github',
+        'metadata.channelId': channelId,
+      });
+    }
+  });
+
+  it('migrates Facebook page access tokens into shared grants and clears legacy channel secrets', async function () {
+    const {
+      AppSettings,
+      DEFAULT_SETTINGS_ID,
+      ensureDefaultSettings,
+    } = await import('../imports/api/settings/index.js');
+    const {
+      OauthAccounts,
+      OauthGrants,
+    } = await import('../imports/api/oauth/index.js');
+    const { testFacebookConnection } = await import(
+      '../imports/api/channels/server/handlers/facebook.js'
+    );
+
+    await ensureDefaultSettings();
+    const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+    const originalChannels = structuredClone(
+      Array.isArray(current && current.communicationChannels)
+        ? current.communicationChannels
+        : [],
+    );
+    const channelId = 'facebook-oauth-store-migration-test';
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url) => {
+      const href = String(url || '');
+      fetchCalls.push(href);
+      if (href.startsWith('https://graph.facebook.com/v23.0/page-123?')) {
+        const requestUrl = new URL(href);
+        assert.strictEqual(
+          requestUrl.searchParams.get('access_token'),
+          'facebook-page-legacy-access-token',
+        );
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              name: 'MetaCells Page',
+            });
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch URL in Facebook OAuth test: ${href}`);
+    };
+
+    try {
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels.concat([
+              {
+                id: channelId,
+                connectorId: 'facebook',
+                type: 'facebook',
+                label: 'fb-grant-test',
+                enabled: true,
+                status: 'connected',
+                authState: 'connected',
+                settings: {
+                  pageAccessToken: 'facebook-page-legacy-access-token',
+                  pageId: 'page-123',
+                  apiBaseUrl: 'https://graph.facebook.com/v23.0',
+                },
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]),
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const appSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const channel = (appSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      const result = await testFacebookConnection(channel.settings, channel);
+
+      assert.strictEqual(result.ok, true);
+      assert.ok(
+        fetchCalls.some((href) =>
+          href.startsWith('https://graph.facebook.com/v23.0/page-123?'),
+        ),
+      );
+
+      const updatedSettings = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+      const migratedChannel = (updatedSettings.communicationChannels || []).find(
+        (item) => String(item && item.id) === channelId,
+      );
+      assert.strictEqual(String(migratedChannel.oauthProvider || ''), 'facebook');
+      assert.ok(String(migratedChannel.oauthAccountId || '').length > 0);
+      assert.ok(String(migratedChannel.oauthGrantId || '').length > 0);
+      assert.strictEqual(String(migratedChannel.settings.pageAccessToken || ''), '');
+
+      const grant = await OauthGrants.findOneAsync(migratedChannel.oauthGrantId);
+      assert.ok(grant);
+      assert.strictEqual(String(grant.provider || ''), 'facebook');
+      assert.strictEqual(String(grant.accessToken || ''), 'facebook-page-legacy-access-token');
+    } finally {
+      global.fetch = originalFetch;
+      await AppSettings.updateAsync(
+        { _id: DEFAULT_SETTINGS_ID },
+        {
+          $set: {
+            communicationChannels: originalChannels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      await OauthGrants.removeAsync({
+        resourceType: 'channel-connector',
+        resourceId: 'facebook',
+        'metadata.channelId': channelId,
+      });
+      await OauthAccounts.removeAsync({
+        provider: 'facebook',
+        'metadata.channelId': channelId,
+      });
+    }
   });
 
   it('scopes workbooks to the authenticated app user', async function () {

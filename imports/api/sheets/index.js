@@ -31,7 +31,6 @@ import {
   decodeSheetDocumentStorage,
   decodeWorkbookDocument,
   encodeWorkbookForDocument,
-  flattenWorkbook,
 } from './workbook-codec.js';
 import {
   getCellDisplayValueText,
@@ -109,8 +108,7 @@ import {
   recordRecomputeTrace,
   summarizeRecomputeTraces,
 } from '../recompute-traces/index.js';
-import { getJobSettingsSync } from '../settings/index.js';
-import { AppSettings, DEFAULT_SETTINGS_ID, ensureDefaultSettings } from '../settings/index.js';
+import { getJobSettingsSync, getSettingsDoc } from '../settings/index.js';
 import { debugLog } from '../../lib/debug-log.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { getCardProviderBlueprintById } from '../channels/extensions/card-provider/registry.js';
@@ -233,8 +231,10 @@ registerActionRequestResolutionHandler(async (request) => {
 });
 
 async function resolveRequiredChannelsForFormula(sheetDocument, activeSheetId, cellId) {
-  await ensureDefaultSettings();
-  const settingsDoc = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const ownerUserId = getSheetDocumentOwnerUserId(sheetDocument);
+  const settingsDoc = await getSettingsDoc(
+    ownerUserId ? { userId: ownerUserId } : null,
+  );
   const configuredChannels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
     ? settingsDoc.communicationChannels
     : [];
@@ -1916,14 +1916,39 @@ function buildRuntimeWorkbookSnapshot(workbookValue) {
       ...(workbook.globals || {}),
     },
   };
+  const sheets =
+    workbook.sheets && typeof workbook.sheets === 'object'
+      ? workbook.sheets
+      : {};
 
-  listWorkbookSheetIds(workbook).forEach((sheetId) => {
-    listWorkbookSheetCellEntries(workbook, sheetId).forEach(({ cellId, cell }) => {
-      if (!hasRuntimeCellFields(cell)) return;
+  Object.keys(sheets).forEach((sheetId) => {
+    const sourceSheet =
+      sheets[sheetId] && typeof sheets[sheetId] === 'object'
+        ? sheets[sheetId]
+        : null;
+    const sourceCells =
+      sourceSheet && sourceSheet.cells && typeof sourceSheet.cells === 'object'
+        ? sourceSheet.cells
+        : {};
+    const runtimeCells = {};
+
+    Object.keys(sourceCells).forEach((cellId) => {
+      const normalizedCellId = String(cellId || '').toUpperCase();
+      const cell =
+        sourceCells[cellId] && typeof sourceCells[cellId] === 'object'
+          ? sourceCells[cellId]
+          : null;
+      if (!cell || !hasRuntimeCellFields(cell)) return;
       const runtimeCell = buildRuntimeCellSnapshotFromRecord(cell);
       if (!runtimeCell) return;
-      setWorkbookCellRecord(nextWorkbook, sheetId, cellId, runtimeCell);
+      runtimeCells[normalizedCellId] = runtimeCell;
     });
+
+    if (Object.keys(runtimeCells).length) {
+      nextWorkbook.sheets[sheetId] = {
+        cells: runtimeCells,
+      };
+    }
   });
 
   return nextWorkbook;
@@ -2215,72 +2240,107 @@ export function startSheetsStartupSelfHealBackground(delayMs = 15000) {
 }
 
 function collectChangedDependencySignals(previousWorkbook, nextWorkbook) {
-  const before = flattenWorkbook(previousWorkbook);
-  const after = flattenWorkbook(nextWorkbook);
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const previous =
+    previousWorkbook && typeof previousWorkbook === 'object'
+      ? previousWorkbook
+      : {};
+  const next =
+    nextWorkbook && typeof nextWorkbook === 'object' ? nextWorkbook : {};
   const changes = [];
   const namedRefChanges = {};
+  const seenCellKeys = Object.create(null);
+  const sheetIds = new Set([
+    ...listWorkbookSheetIds(previous),
+    ...listWorkbookSheetIds(next),
+  ]);
 
-  keys.forEach((key) => {
-    const prevValue = Object.prototype.hasOwnProperty.call(before, key)
-      ? before[key]
-      : undefined;
-    const nextValue = Object.prototype.hasOwnProperty.call(after, key)
-      ? after[key]
-      : undefined;
-    if (prevValue === nextValue) return;
+  sheetIds.forEach((sheetId) => {
+    const previousSheet = getWorkbookSheetRecord(previous, sheetId);
+    const nextSheet = getWorkbookSheetRecord(next, sheetId);
+    const previousCells =
+      previousSheet &&
+      previousSheet.cells &&
+      typeof previousSheet.cells === 'object'
+        ? previousSheet.cells
+        : {};
+    const nextCells =
+      nextSheet &&
+      nextSheet.cells &&
+      typeof nextSheet.cells === 'object'
+        ? nextSheet.cells
+        : {};
+    const cellIds = new Set([
+      ...Object.keys(previousCells),
+      ...Object.keys(nextCells),
+    ]);
 
-    const cellMatch = /^SHEET:([^:]+):CELL:([A-Za-z]+[0-9]+)$/.exec(
-      String(key || ''),
-    );
-    if (cellMatch) {
-      changes.push({
-        kind: 'cell',
-        sheetId: cellMatch[1],
-        cellId: String(cellMatch[2]).toUpperCase(),
-      });
-      return;
-    }
-
-    const generatedCellMatch =
-      /^SHEET:([^:]+):CELL_GEN_SOURCE:([A-Za-z]+[0-9]+)$/.exec(
-        String(key || ''),
+    cellIds.forEach((cellId) => {
+      const normalizedCellId = String(cellId || '').toUpperCase();
+      const previousCell =
+        previousCells[cellId] && typeof previousCells[cellId] === 'object'
+          ? previousCells[cellId]
+          : null;
+      const nextCell =
+        nextCells[cellId] && typeof nextCells[cellId] === 'object'
+          ? nextCells[cellId]
+          : null;
+      const previousSource = String(
+        previousCell && Object.prototype.hasOwnProperty.call(previousCell, 'source')
+          ? previousCell.source
+          : '',
       );
-    if (generatedCellMatch) {
+      const nextSource = String(
+        nextCell && Object.prototype.hasOwnProperty.call(nextCell, 'source')
+          ? nextCell.source
+          : '',
+      );
+      const previousGeneratedBy = String(
+        previousCell && Object.prototype.hasOwnProperty.call(previousCell, 'generatedBy')
+          ? previousCell.generatedBy
+          : '',
+      );
+      const nextGeneratedBy = String(
+        nextCell && Object.prototype.hasOwnProperty.call(nextCell, 'generatedBy')
+          ? nextCell.generatedBy
+          : '',
+      );
+      if (
+        previousSource === nextSource &&
+        previousGeneratedBy === nextGeneratedBy
+      ) {
+        return;
+      }
+      const key = `${String(sheetId || '')}:${normalizedCellId}`;
+      if (seenCellKeys[key]) return;
+      seenCellKeys[key] = true;
       changes.push({
         kind: 'cell',
-        sheetId: generatedCellMatch[1],
-        cellId: String(generatedCellMatch[2]).toUpperCase(),
+        sheetId: String(sheetId || ''),
+        cellId: normalizedCellId,
       });
+    });
+  });
+
+  const previousNamedCells =
+    previous.namedCells && typeof previous.namedCells === 'object'
+      ? previous.namedCells
+      : {};
+  const nextNamedCells =
+    next.namedCells && typeof next.namedCells === 'object'
+      ? next.namedCells
+      : {};
+  const allNames = new Set([
+    ...Object.keys(previousNamedCells),
+    ...Object.keys(nextNamedCells),
+  ]);
+  allNames.forEach((name) => {
+    if (
+      JSON.stringify(previousNamedCells[name] || null) ===
+      JSON.stringify(nextNamedCells[name] || null)
+    ) {
       return;
     }
-
-    if (String(key) === 'NAMED_CELLS') {
-      const previousNamedCells =
-        previousWorkbook &&
-        previousWorkbook.namedCells &&
-        typeof previousWorkbook.namedCells === 'object'
-          ? previousWorkbook.namedCells
-          : {};
-      const nextNamedCells =
-        nextWorkbook &&
-        nextWorkbook.namedCells &&
-        typeof nextWorkbook.namedCells === 'object'
-          ? nextWorkbook.namedCells
-          : {};
-      const allNames = new Set([
-        ...Object.keys(previousNamedCells),
-        ...Object.keys(nextNamedCells),
-      ]);
-      allNames.forEach((name) => {
-        if (
-          JSON.stringify(previousNamedCells[name] || null) ===
-          JSON.stringify(nextNamedCells[name] || null)
-        )
-          return;
-        namedRefChanges[String(name)] = true;
-      });
-    }
+    namedRefChanges[String(name)] = true;
   });
 
   Object.keys(namedRefChanges).forEach((name) => {
@@ -2727,6 +2787,11 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       computedValue: effectiveComputedValue,
       displayValue: pendingStatusText,
       spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
+      runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
+        ? defaults.runtimeOutputs.map((entry) =>
+            entry && typeof entry === 'object' ? { ...entry } : entry,
+          )
+        : [],
       runtimeOutput:
         defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
           ? { ...defaults.runtimeOutput }
@@ -2817,6 +2882,11 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
           spillMatrix: Array.isArray(dependencyRuntimeMeta.spillMatrix)
             ? dependencyRuntimeMeta.spillMatrix
             : [],
+          runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
+            ? defaults.runtimeOutputs.map((entry) =>
+                entry && typeof entry === 'object' ? { ...entry } : entry,
+              )
+            : [],
           runtimeOutput:
             defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
               ? { ...defaults.runtimeOutput }
@@ -2867,6 +2937,11 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     computedValue: effectiveComputedValue,
     displayValue: effectiveDisplayValue,
     spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
+    runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
+      ? defaults.runtimeOutputs.map((entry) =>
+          entry && typeof entry === 'object' ? { ...entry } : entry,
+        )
+      : [],
     runtimeOutput:
       defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
         ? { ...defaults.runtimeOutput }
@@ -2902,6 +2977,37 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
             }
         : null,
   };
+}
+
+function prettifyVirtualFormulaTitle(value) {
+  return String(value || '')
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\b([a-z])/g, (match) => match.toUpperCase());
+}
+
+function normalizeVirtualFormulaPublishFieldMetadata(list, count, prefix) {
+  const source = Array.isArray(list) ? list : [];
+  const next = [];
+  for (let index = 0; index < count; index += 1) {
+    const item = source[index] && typeof source[index] === 'object' ? source[index] : {};
+    next.push({
+      id: String(item.id || `${prefix}-${index + 1}`).trim() || `${prefix}-${index + 1}`,
+      name: String(item.name || '').trim(),
+      description: String(item.description || '').trim(),
+      type: String(item.type || '').trim().toLowerCase(),
+    });
+  }
+  return next;
+}
+
+function inferVirtualFormulaOutputFieldType(output) {
+  const item = output && typeof output === 'object' ? output : {};
+  const kind = String(item.kind || '').trim().toLowerCase();
+  if (kind === 'region') return 'table';
+  if (kind === 'report') return 'report';
+  return 'string';
 }
 
 async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId, cellId, options = {}) {
@@ -3060,6 +3166,37 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
     storageService,
     definition,
   );
+  const publishMetadata =
+    options && options.publishMetadata && typeof options.publishMetadata === 'object'
+      ? options.publishMetadata
+      : {};
+  const normalizedFormulaName = String(
+    publishMetadata.formulaName || definition.name || '',
+  )
+    .trim()
+    .toUpperCase();
+  const normalizedTitle = String(
+    publishMetadata.title || prettifyVirtualFormulaTitle(normalizedFormulaName),
+  ).trim();
+  const normalizedDescription = String(
+    publishMetadata.description || definition.description || '',
+  ).trim();
+  const inputTargets = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const outputTargets = Array.isArray(definition.outputs)
+    ? definition.outputs
+    : definition.output
+      ? [definition.output]
+      : [];
+  const inputMetadata = normalizeVirtualFormulaPublishFieldMetadata(
+    publishMetadata.inputs,
+    inputTargets.length,
+    'input',
+  );
+  const outputMetadata = normalizeVirtualFormulaPublishFieldMetadata(
+    publishMetadata.outputs,
+    outputTargets.length,
+    'output',
+  );
   const requiredChannels = await resolveRequiredChannelsForFormula(
     sheetDocument,
     normalizedActiveSheetId,
@@ -3067,32 +3204,40 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
   );
   const exportDefinition = applyRuntimeFileDependencyPackaging(
     {
-      id: String(definition.name || '').trim().toLowerCase(),
-      name: String(definition.name || '').trim(),
+      id: String(normalizedFormulaName || definition.name || '').trim().toLowerCase(),
+      title: normalizedTitle,
+      name: String(normalizedFormulaName || definition.name || '').trim(),
       version: 1,
-      description: String(definition.description || '').trim(),
-      inputs: (Array.isArray(definition.inputs) ? definition.inputs : []).map((entry, index) => ({
+      description: normalizedDescription,
+      inputs: inputTargets.map((entry, index) => ({
         id: `input-${index + 1}`,
-        name: `${String(entry && entry.cellId ? entry.cellId : `Input ${index + 1}`)}`,
+        name:
+          String(inputMetadata[index] && inputMetadata[index].name) ||
+          `${String(entry && entry.cellId ? entry.cellId : `Input ${index + 1}`)}`,
         type: 'string',
         required: true,
+        description: String(
+          (inputMetadata[index] && inputMetadata[index].description) || '',
+        ).trim(),
         defaultValue: '',
       })),
-      outputs: [
-        {
-          id: 'output',
-          name: String(
-            definition.output && definition.output.kind
-              ? definition.output.kind
-              : 'output',
+      outputs: outputTargets.map((entry, index) => ({
+        id: `output-${index + 1}`,
+        name:
+          String(outputMetadata[index] && outputMetadata[index].name) ||
+          String(
+            entry && entry.kind
+              ? entry.kind
+              : `Output ${index + 1}`,
           ).trim(),
-          type:
-            definition.output && String(definition.output.kind || '').trim() === 'region'
-              ? 'table'
-              : 'string',
-          required: true,
-        },
-      ],
+        type:
+          String(outputMetadata[index] && outputMetadata[index].type) ||
+          inferVirtualFormulaOutputFieldType(entry),
+        required: true,
+        description: String(
+          (outputMetadata[index] && outputMetadata[index].description) || '',
+        ).trim(),
+      })),
       sourceRoles: [],
       resourceRoles: [],
       bundledResources: [],
@@ -3101,8 +3246,8 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
       defaults: {
         runtimeOutputSourceCellId:
           String(
-            definition.output &&
-              String(definition.output.kind || '').trim().toLowerCase() === 'region' &&
+            outputTargets[0] &&
+              String(outputTargets[0].kind || '').trim().toLowerCase() === 'region' &&
               formulaEngine &&
               typeof formulaEngine.findVirtualFormulaRegionSpillSource === 'function'
               ? formulaEngine.findVirtualFormulaRegionSpillSource(definition)
@@ -3131,7 +3276,7 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
                 cellId: String(definition.cellId || '').trim().toUpperCase(),
                 token: `@${String(definition.cellId || '').trim().toUpperCase()}`,
               },
-        runtimeInputCells: (Array.isArray(definition.inputs) ? definition.inputs : []).map((entry) => ({
+        runtimeInputCells: inputTargets.map((entry) => ({
           sheetId: String(entry && entry.sheetId ? entry.sheetId : '').trim(),
           cellId: String(entry && entry.cellId ? entry.cellId : '').trim().toUpperCase(),
         })),
@@ -3140,10 +3285,18 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
               entry && typeof entry === 'object' ? { ...entry } : entry,
             )
           : [],
+        runtimeOutputs: outputTargets.map((entry) =>
+          entry && typeof entry === 'object' ? { ...entry } : entry,
+        ),
         runtimeOutput:
           definition.output && typeof definition.output === 'object'
             ? { ...definition.output }
             : null,
+        portableOutputRefs: Array.isArray(definition.portableOutputRefs)
+          ? definition.portableOutputRefs.map((entry) =>
+              entry && typeof entry === 'object' ? { ...entry } : entry,
+            )
+          : [],
         portableOutputRef:
           definition.portableOutputRef && typeof definition.portableOutputRef === 'object'
             ? { ...definition.portableOutputRef }
@@ -3164,13 +3317,24 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
     buildRuntimeFileDependencyOptionMap(
       options && typeof options === 'object' ? options.fileDependencies : {},
     ),
+    Object.fromEntries(
+      (Array.isArray(options && options.fileDependencies) ? options.fileDependencies : []).map(
+        (item) => [
+          String(item && item.id ? item.id : '').trim(),
+          {
+            name: String(item && item.name ? item.name : '').trim(),
+            description: String(item && item.description ? item.description : '').trim(),
+          },
+        ],
+      ),
+    ),
   );
 
   return {
     package: normalizeVirtualFormulaPackage({
       manifest: {
-        title: String(definition.name || '').trim(),
-        description: String(definition.description || '').trim(),
+        title: normalizedTitle,
+        description: normalizedDescription,
         tags: ['virtual-formula', 'runtime'],
       },
       definition: exportDefinition,
@@ -3790,7 +3954,7 @@ async function collectRuntimeFormulaFileDependencies(formulaEngine, storageServi
   return results;
 }
 
-function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optionMap) {
+function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optionMap, resourceMetadataMap = {}) {
   const source = definition && typeof definition === 'object' ? definition : {};
   const sourceDefaults =
     source.defaults && typeof source.defaults === 'object'
@@ -3852,6 +4016,14 @@ function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optio
     const sheetId = String(item.sheetId || '').trim();
     const cellId = String(item.cellId || '').trim().toUpperCase();
     if (!id || !sheetId || !cellId) return;
+    const metadata =
+      resourceMetadataMap && typeof resourceMetadataMap[id] === 'object'
+        ? resourceMetadataMap[id]
+        : {};
+    const resolvedName = String(metadata.name || item.name || item.cellId || id).trim();
+    const resolvedDescription = String(
+      metadata.description || `Provide a file for ${String(item.description || `${sheetId}!${cellId}`).trim()}`,
+    ).trim();
     const mode = optionMap[id] === 'install' ? 'install' : 'bundle';
     nextDefinition.defaults.runtimeResourceCells.push({
       roleId: id,
@@ -3862,7 +4034,7 @@ function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optio
     if (mode === 'install') {
       nextDefinition.resourceRoles.push({
         id,
-        label: String(item.name || item.cellId || id).trim(),
+        label: resolvedName,
         kind: 'resource',
         required: true,
         multiplicity: 'one',
@@ -3870,17 +4042,17 @@ function applyRuntimeFileDependencyPackaging(definition, fileDependencies, optio
         acceptedMimeTypes: [],
         capabilities: [],
         schema: [],
-        description: `Provide a file for ${String(item.description || `${sheetId}!${cellId}`).trim()}`,
+        description: resolvedDescription,
       });
       return;
     }
     nextDefinition.bundledResources.push({
       id,
-      name: String(item.name || item.cellId || id).trim(),
+      name: resolvedName,
       mimeType: 'application/vnd.metacells.attachment-bundle+json',
       encoding: 'utf8',
       content: JSON.stringify(item.bundlePayload || {}),
-      description: `Bundled file from ${String(item.description || `${sheetId}!${cellId}`).trim()}`,
+      description: resolvedDescription,
     });
   });
 
@@ -4021,15 +4193,37 @@ async function applyRuntimeFileDependencyBindings({
 
 function stripWorkbookRuntimeStateForDocumentPersist(workbookValue) {
   const workbook = decodeWorkbookDocument(workbookValue || {});
-  const nextWorkbook = decodeWorkbookDocument(workbook);
+  const nextWorkbook = {
+    ...workbook,
+    sheets: {},
+  };
+  const sheets =
+    workbook.sheets && typeof workbook.sheets === 'object'
+      ? workbook.sheets
+      : {};
 
-  listWorkbookCellEntries(nextWorkbook).forEach(({ sheetId, cellId, cell }) => {
-    const normalized = normalizeDocumentPersistCellRecord(cell);
-    if (!normalized) {
-      deleteWorkbookCellRecord(nextWorkbook, sheetId, cellId);
-      return;
-    }
-    setWorkbookCellRecord(nextWorkbook, sheetId, cellId, normalized);
+  Object.keys(sheets).forEach((sheetId) => {
+    const sourceSheet =
+      sheets[sheetId] && typeof sheets[sheetId] === 'object'
+        ? sheets[sheetId]
+        : {};
+    const sourceCells =
+      sourceSheet.cells && typeof sourceSheet.cells === 'object'
+        ? sourceSheet.cells
+        : {};
+    const nextCells = {};
+
+    Object.keys(sourceCells).forEach((cellId) => {
+      const normalizedCellId = String(cellId || '').toUpperCase();
+      const normalized = normalizeDocumentPersistCellRecord(sourceCells[cellId]);
+      if (!normalized) return;
+      nextCells[normalizedCellId] = normalized;
+    });
+
+    nextWorkbook.sheets[sheetId] = {
+      ...sourceSheet,
+      cells: nextCells,
+    };
   });
 
   nextWorkbook.dependencyGraph = {
@@ -5163,6 +5357,72 @@ async function syncWorkbookSchedulesAfterPersist(payload, logMessage) {
   }
 }
 
+function roundTimingMs(value) {
+  return Math.max(0, Math.round(Number(value || 0) * 1000) / 1000);
+}
+
+function logStructuredSlowWorkbookMethod(method, startedAt, meta = {}) {
+  const durationMs = Date.now() - startedAt;
+  if (durationMs < 1000) return;
+  const payload = meta && typeof meta === 'object' ? meta : {};
+  const phases = Array.isArray(payload.phases) ? payload.phases : [];
+  const normalizedPhases = phases
+    .filter((phase) => phase && phase.name)
+    .map((phase) => ({
+      name: String(phase.name || ''),
+      durationMs: roundTimingMs(phase.durationMs),
+      ...(phase.extra && typeof phase.extra === 'object' ? phase.extra : {}),
+    }))
+    .sort((left, right) => right.durationMs - left.durationMs);
+  const computeMetrics =
+    payload.computeMetrics && typeof payload.computeMetrics === 'object'
+      ? payload.computeMetrics
+      : null;
+  console.warn('[rpc] slow detail', {
+    method: String(method || ''),
+    durationMs,
+    ...Object.keys(payload).reduce((result, key) => {
+      if (
+        key === 'phases' ||
+        key === 'computeMetrics' ||
+        key === 'phaseStartedAt'
+      ) {
+        return result;
+      }
+      result[key] = payload[key];
+      return result;
+    }, {}),
+    ...(normalizedPhases.length ? { phases: normalizedPhases } : {}),
+    ...(computeMetrics &&
+    ((computeMetrics.durations &&
+      Object.keys(computeMetrics.durations).length) ||
+      (computeMetrics.counts && Object.keys(computeMetrics.counts).length))
+      ? {
+          computeMetrics: {
+            ...(computeMetrics.durations &&
+            Object.keys(computeMetrics.durations).length
+              ? {
+                  durations: Object.keys(computeMetrics.durations).reduce(
+                    (result, key) => {
+                      result[key] = roundTimingMs(computeMetrics.durations[key]);
+                      return result;
+                    },
+                    {},
+                  ),
+                }
+              : {}),
+            ...(computeMetrics.counts &&
+            Object.keys(computeMetrics.counts).length
+              ? {
+                  counts: computeMetrics.counts,
+                }
+              : {}),
+          },
+        }
+      : {}),
+  });
+}
+
 async function removeWorkbookSchedulesAfterDelete(sheetId) {
   try {
     const module = await import('../schedules/index.js');
@@ -5305,15 +5565,13 @@ export async function applyRuntimeWorkbookMutation({
           normalizedActiveSheetId,
         )
       : [];
+    const attachmentStrippedWorkbook =
+      stripWorkbookAttachmentInlineData(normalizedNextWorkbook);
     const persistedAt = new Date();
     await updateSheetRuntimeFields(normalizedSheetDocumentId, {
       set: {
         runtimeWorkbook: encodeWorkbookForDocument(
-          buildRuntimeWorkbookSnapshot(
-            stripWorkbookAttachmentInlineData(
-              decodeWorkbookDocument(normalizedNextWorkbook),
-            ),
-          ),
+          buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
         ),
         ...buildSheetChannelIndexFields(normalizedNextWorkbook),
         runtimeUpdatedAt: persistedAt,
@@ -5712,8 +5970,22 @@ registerMethods({
     check(sheetId, String);
     check(workbook, isPlainObject);
     check(options, Match.Maybe(isPlainObject));
+    const methodStartedAt = Date.now();
+    const phases = [];
+    let phaseStartedAt = methodStartedAt;
+    const computeMetrics = {};
+    const recordPhase = (name, extra = null) => {
+      const now = Date.now();
+      phases.push({
+        name,
+        durationMs: now - phaseStartedAt,
+        ...(extra && typeof extra === 'object' ? { extra } : {}),
+      });
+      phaseStartedAt = now;
+    };
 
     const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
+    recordPhase('requireAccessibleSheetDocument');
     const clientWorkbook = buildClientWorkbookSnapshot(workbook);
     const currentRevision = getDocumentRevisionFromSheetDocument(sheetDocument);
     const currentRuntimeRevision =
@@ -5746,17 +6018,16 @@ registerMethods({
       invalidateWorkbookDependencies(nextWorkbook, changes),
     );
     const repairedWorkbook = rebuildWorkbookDependencyGraph(invalidatedWorkbook);
+    const attachmentStrippedWorkbook =
+      stripWorkbookAttachmentInlineData(repairedWorkbook);
     const persistedWorkbook =
-      stripWorkbookAttachmentInlineData(
-        stripWorkbookRuntimeStateForDocumentPersist(repairedWorkbook),
-      );
+      stripWorkbookRuntimeStateForDocumentPersist(attachmentStrippedWorkbook);
     const persistedRuntimeWorkbook = encodeWorkbookForDocument(
-      buildRuntimeWorkbookSnapshot(
-        stripWorkbookAttachmentInlineData(
-          decodeWorkbookDocument(repairedWorkbook),
-        ),
-      ),
+      buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
     );
+    recordPhase('prepareWorkbookSnapshots', {
+      changeCount: changes.length,
+    });
 
     const persistedAt = new Date();
     await updateSheetDocumentFields(sheetId, {
@@ -5771,6 +6042,7 @@ registerMethods({
         storage: '',
       },
     });
+    recordPhase('updateSheetDocumentFields');
 
     if (changes.length) {
       await notifyQueuedSheetDependenciesChanged(sheetId, changes);
@@ -5780,6 +6052,9 @@ registerMethods({
         'sheet-save',
       );
     }
+    recordPhase('notifyDependencyChanges', {
+      changeCount: changes.length,
+    });
     publishWorkbookRuntimeUpdatedEvent({
       sheetDocumentId: sheetId,
       activeSheetId: '',
@@ -5797,6 +6072,7 @@ registerMethods({
       },
       'Failed to sync workbook schedules after save',
     );
+    recordPhase('syncWorkbookSchedulesAfterPersist');
 
     const changedFormulaSignals = changes.filter((change) => {
       if (!change || change.kind !== 'cell') return false;
@@ -5828,6 +6104,9 @@ registerMethods({
       const hydratedWorkbook =
         await hydrateWorkbookAttachmentArtifacts(repairedWorkbook);
       const channelPayloads = await getActiveChannelPayloadMap();
+      recordPhase('hydrateAndLoadChannelPayloads', {
+        changedFormulaSignalCount: changedFormulaSignals.length,
+      });
       await computeSheetSnapshot({
         sheetDocumentId: sheetId,
         workbookData: hydratedWorkbook,
@@ -5839,6 +6118,7 @@ registerMethods({
         waitForPendingAI: false,
         changedSignals: changedFormulaSignals,
         explicitTargetCellMap,
+        computeMetrics,
         persistWorkbook: async (nextWorkbook) => {
           const latestSheetDocument = await Sheets.findOneAsync(
             { _id: sheetId },
@@ -5854,7 +6134,17 @@ registerMethods({
           });
         },
       });
+      recordPhase('autoComputeChangedFormulaSignals', {
+        changedFormulaSignalCount: changedFormulaSignals.length,
+      });
     }
+    logStructuredSlowWorkbookMethod('sheets.saveWorkbook', methodStartedAt, {
+      sheetId,
+      changeCount: changes.length,
+      changedFormulaSignalCount: changedFormulaSignals.length,
+      phases,
+      computeMetrics,
+    });
 
     return {
       revision: toWorkbookRevision(persistedAt),
@@ -5869,6 +6159,18 @@ registerMethods({
     check(activeSheetId, String);
     check(options, Match.Maybe(isPlainObject));
     const computeMethodStartedAt = Date.now();
+    const phases = [];
+    let phaseStartedAt = computeMethodStartedAt;
+    const computeMetrics = {};
+    const recordPhase = (name, extra = null) => {
+      const now = Date.now();
+      phases.push({
+        name,
+        durationMs: now - phaseStartedAt,
+        ...(extra && typeof extra === 'object' ? { extra } : {}),
+      });
+      phaseStartedAt = now;
+    };
     const computeMethodTraceId =
       options && typeof options === 'object' ? String(options.traceId || '') : '';
     debugLog('aiServerComputeEntry', '[compute-rpc][server]', {
@@ -5914,6 +6216,7 @@ registerMethods({
     );
 
     const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
+    recordPhase('requireAccessibleSheetDocument');
     if (profiler) profiler.step('normalize.done');
     logComputePhase('sheets.computeGrid.normalize.done');
 
@@ -5956,6 +6259,13 @@ registerMethods({
         sheetDocument,
         repairedWorkbook,
       );
+    recordPhase('reconcilePendingAttachmentJobs', {
+      recoveredCells:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.recoveredCells
+          ? recoveredPendingAttachments.recoveredCells
+          : 0,
+    });
     if (
       recoveredPendingAttachments &&
       recoveredPendingAttachments.recoveredCells > 0
@@ -5970,9 +6280,11 @@ registerMethods({
       await hydrateWorkbookAttachmentArtifacts(repairedWorkbook);
     if (profiler) profiler.step('hydrate.done');
     logComputePhase('sheets.computeGrid.hydrate.done');
+    recordPhase('hydrateWorkbookAttachmentArtifacts');
     const channelPayloads = await getActiveChannelPayloadMap();
     if (profiler) profiler.step('channel_payloads.done');
     logComputePhase('sheets.computeGrid.channel_payloads.done');
+    recordPhase('getActiveChannelPayloadMap');
     const changedSignals = collectChangedDependencySignals(
       persistedWorkbook,
       sourceWorkbook,
@@ -6068,6 +6380,7 @@ registerMethods({
         waitForPendingAI: false,
         changedSignals,
         explicitTargetCellMap,
+        computeMetrics,
         persistWorkbook: async (nextWorkbook) => {
           const normalizedNextWorkbook = decodeWorkbookDocument(nextWorkbook);
           const latestSheetDocument = await Sheets.findOneAsync(
@@ -6127,6 +6440,10 @@ registerMethods({
           profiler.step('persist.done', { changes: changes.length });
         },
       });
+      recordPhase('computeSheetSnapshot', {
+        changedSignalCount: changedSignals.length,
+        targetCellCount: bulkTargetCellIds.length,
+      });
       const nextWorkbookAfterChannelHistory =
       result && result.workbook
         ? await (async () => {
@@ -6155,6 +6472,7 @@ registerMethods({
             return nextWorkbook;
           })()
         : result && result.workbook;
+      recordPhase('runChannelHistory');
       if (nextWorkbookAfterChannelHistory && result) {
         const previousWorkbookBeforeChannelHistory = decodeWorkbookDocument(
           result.workbook || {},
@@ -6179,6 +6497,7 @@ registerMethods({
           'Failed to sync workbook schedules after channel history persist',
         );
       }
+      recordPhase('persistChannelHistoryRuntime');
       if (profiler)
         profiler.step('compute.done', {
           values:
@@ -6264,6 +6583,14 @@ registerMethods({
           result && Array.isArray(result.changedCellIds)
             ? result.changedCellIds.length
             : 0,
+      });
+      logStructuredSlowWorkbookMethod('sheets.computeGrid', computeMethodStartedAt, {
+        sheetId,
+        activeSheetId,
+        changedSignalCount: changedSignals.length,
+        targetCellCount: bulkTargetCellIds.length,
+        phases,
+        computeMetrics,
       });
 
       return result;

@@ -517,6 +517,24 @@ function getAIProviderOverrideFromQueueMeta(queueMeta) {
   };
 }
 
+async function getAISettingsContextFromQueueMeta(queueMeta) {
+  const source = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  const explicitUserId = String(
+    source.settingsUserId || source.ownerUserId || source.userId || '',
+  ).trim();
+  if (explicitUserId) {
+    return { userId: explicitUserId };
+  }
+  const sheetDocumentId = String(source.sheetDocumentId || '').trim();
+  if (!sheetDocumentId) return null;
+  const sheetDoc = await Sheets.findOneAsync(
+    { _id: sheetDocumentId },
+    { fields: { ownerUserId: 1 } },
+  );
+  const ownerUserId = String((sheetDoc && sheetDoc.ownerUserId) || '').trim();
+  return ownerUserId ? { userId: ownerUserId } : null;
+}
+
 function getTTSBaseUrl() {
   return getDefaultTtsServiceBaseUrl();
 }
@@ -597,6 +615,33 @@ function buildFailedGeneratedImageAttachmentSource(fileName, message) {
     pending: false,
     error: String(message || 'Image generation failed').trim() || 'Image generation failed',
   });
+}
+
+function createNonRetryableJobError(message, extras = {}) {
+  const error = new Error(String(message || 'Job failed').trim() || 'Job failed');
+  error.retryable = false;
+  Object.assign(error, extras);
+  return error;
+}
+
+function toNonRetryableJobError(error, fallbackMessage) {
+  if (error && error.retryable === false) return error;
+  return createNonRetryableJobError(
+    error && error.message ? error.message : fallbackMessage,
+  );
+}
+
+function isNonRetryableImageGenerationMessage(message) {
+  const normalized = String(message || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized === 'image prompt is required' ||
+    normalized === 'active ai provider does not support image generation' ||
+    normalized.startsWith('unsupported image generation api style:') ||
+    normalized === 'active ai provider image generation model is not configured' ||
+    normalized === 'image provider returned no binary image data' ||
+    normalized.includes('not available in your country')
+  );
 }
 
 function parseLocalImageGeneratorDimensions(size) {
@@ -1381,10 +1426,11 @@ function coerceAIOutputForFormat(content, outputFormat) {
   return normalizedContent;
 }
 
-async function fetchModelFromServer(providerOverride) {
+async function fetchModelFromServer(providerOverride, settingsContext = null) {
   const provider = await getAIProviderForCapability(
     'text2text',
     providerOverride,
+    settingsContext,
   );
   const providerKey = [provider.type, provider.baseUrl, provider.model].join(
     '|',
@@ -1616,12 +1662,13 @@ async function buildQueuedPayload(queueMeta) {
   if (!queueMeta) return null;
   const workbookData = await loadWorkbookForQueueMeta(queueMeta);
   if (!workbookData) return null;
+  const settingsContext = await getAISettingsContextFromQueueMeta(queueMeta);
 
   const rawStorage = new WorkbookStorageAdapter(workbookData);
   const storageService = new StorageService(rawStorage);
   const channelPayloads =
     typeof loadChannelPayloadsHook === 'function'
-      ? (await loadChannelPayloadsHook()) || {}
+      ? (await loadChannelPayloadsHook(queueMeta, settingsContext)) || {}
       : {};
   const aiService = new AIService(storageService, () => {}, {
     sheetDocumentId: queueMeta.sheetDocumentId,
@@ -2598,10 +2645,12 @@ async function runAIChatJob(job) {
       });
     }
     const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
-    const model = await fetchModelFromServer(providerOverride);
+    const settingsContext = await getAISettingsContextFromQueueMeta(task.queueMeta);
+    const model = await fetchModelFromServer(providerOverride, settingsContext);
     const provider = await getAIProviderForCapability(
       'text2text',
       providerOverride,
+      settingsContext,
     );
     const effectiveMessages = providerSupportsImageInput(provider, model)
       ? task.payload.messages || []
@@ -2894,222 +2943,286 @@ async function runAIImageJob(job) {
   const prompt = String(task.payload.prompt || '').trim();
   const cacheKey = String(task.payload.cacheKey || '').trim();
   const requestedFileName = String(task.payload.fileName || '').trim();
+  try {
+    if (!prompt) {
+      throw createNonRetryableJobError('Image prompt is required');
+    }
+    if (await shouldSkipQueuedResolvedTask(task.queueMeta)) {
+      const currentValue = await getResolvedSourceCellValue(task.queueMeta);
+      return String(currentValue || '');
+    }
 
-  if (!prompt) {
-    throw new Error('Image prompt is required');
-  }
-  if (await shouldSkipQueuedResolvedTask(task.queueMeta)) {
-    const currentValue = await getResolvedSourceCellValue(task.queueMeta);
-    return String(currentValue || '');
-  }
-
-  const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
-  const provider = await getAIProviderForCapability(
-    'imageGeneration',
-    providerOverride,
-  );
-  const imageConfig = getProviderImageGenerationConfig(provider);
-  if (!imageConfig || imageConfig.enabled !== true) {
-    throw new Error('Active AI provider does not support image generation');
-  }
-  if (
-    imageConfig.apiStyle !== 'openai-images' &&
-    imageConfig.apiStyle !== 'local-image-generator' &&
-    imageConfig.apiStyle !== 'gemini-images'
-  ) {
-    throw new Error(
-      `Unsupported image generation API style: ${String(imageConfig.apiStyle || 'unknown')}`,
+    const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
+    const settingsContext = await getAISettingsContextFromQueueMeta(task.queueMeta);
+    const provider = await getAIProviderForCapability(
+      'imageGeneration',
+      providerOverride,
+      settingsContext,
     );
-  }
-  const model = String(imageConfig.model || '').trim();
-  const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
-
-  log('method.ai.generateImage.start', {
-    provider: String(provider.type || ''),
-    model,
-    sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
-    activeSheetId: String(task.queueMeta?.activeSheetId || ''),
-    sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
-  });
-
-  let base64Data = '';
-  if (imageConfig.apiStyle === 'local-image-generator') {
-    base64Data = await fetchLocalImageGeneratorBase64(
-      requestBaseUrl,
-      prompt,
-      imageConfig,
-    );
-  } else if (imageConfig.apiStyle === 'gemini-images') {
-    if (!model) {
-      throw new Error('Active AI provider image generation model is not configured');
+    const imageConfig = getProviderImageGenerationConfig(provider);
+    if (!imageConfig || imageConfig.enabled !== true) {
+      throw createNonRetryableJobError('Active AI provider does not support image generation');
     }
-    let requestUrl = `${requestBaseUrl}/models/${encodeURIComponent(model)}:generateContent`;
-    if (provider.apiKey) {
-      requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+    if (
+      imageConfig.apiStyle !== 'openai-images' &&
+      imageConfig.apiStyle !== 'local-image-generator' &&
+      imageConfig.apiStyle !== 'gemini-images'
+    ) {
+      throw createNonRetryableJobError(
+        `Unsupported image generation API style: ${String(imageConfig.apiStyle || 'unknown')}`,
+      );
     }
-    const requestHeaders = {
-      'Content-Type': 'application/json',
-    };
-    if (provider.apiKey) {
-      requestHeaders['X-goog-api-key'] = provider.apiKey;
-    }
-    const requestBody = JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: prompt }],
-        },
-      ],
-      generationConfig: {
-        responseModalities: ['TEXT', 'IMAGE'],
-      },
-    });
+    const model = String(imageConfig.model || '').trim();
+    const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
 
-    const response = await fetchAIProviderJson(requestUrl, {
-      method: 'POST',
-      headers: requestHeaders,
-      body: requestBody,
-      timeoutMs: Math.max(
-        AI_PROVIDER_FETCH_TIMEOUT_MS,
-        Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
-      ),
-    });
-
-    if (!response.ok) {
-      const body = await response.text();
-      let details = body;
-      try {
-        const parsed = JSON.parse(body);
-        details =
-          parsed &&
-          parsed.error &&
-          (parsed.error.message || parsed.error.code || parsed.error.type)
-            ? String(
-                parsed.error.message || parsed.error.code || parsed.error.type,
-              )
-            : body;
-      } catch (_error) {}
-      throw new Error(String(details || `HTTP ${response.status}`).trim());
-    }
-
-    const data = await response.json();
-    const inlineData = extractGeminiInlineDataParts(data).find((item) =>
-      String(item.mimeType || item.mime_type || '')
-        .trim()
-        .toLowerCase()
-        .startsWith('image/'),
-    );
-    base64Data = String(
-      (inlineData && (inlineData.data || inlineData.bytesBase64Encoded)) || '',
-    ).trim();
-  } else {
-    if (!model) {
-      throw new Error('Active AI provider image generation model is not configured');
-    }
-    const requestUrl = `${requestBaseUrl}/images/generations`;
-    const requestHeaders = {
-      'Content-Type': 'application/json',
-    };
-    if (provider.apiKey) {
-      requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
-    }
-
-    const requestBody = JSON.stringify({
+    log('method.ai.generateImage.start', {
+      provider: String(provider.type || ''),
       model,
-      prompt,
-      size: String(imageConfig.size || '1024x1024'),
-      response_format: 'b64_json',
+      sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
+      activeSheetId: String(task.queueMeta?.activeSheetId || ''),
+      sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
     });
 
-    const response = await fetchAIProviderJson(requestUrl, {
-      method: 'POST',
-      headers: requestHeaders,
-      body: requestBody,
-      timeoutMs: Math.max(
-        AI_PROVIDER_FETCH_TIMEOUT_MS,
-        Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
-      ),
-    });
+    let base64Data = '';
+    if (imageConfig.apiStyle === 'local-image-generator') {
+      base64Data = await fetchLocalImageGeneratorBase64(
+        requestBaseUrl,
+        prompt,
+        imageConfig,
+      );
+    } else if (imageConfig.apiStyle === 'gemini-images') {
+      if (!model) {
+        throw createNonRetryableJobError(
+          'Active AI provider image generation model is not configured',
+        );
+      }
+      let requestUrl = `${requestBaseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+      if (provider.apiKey) {
+        requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+      }
+      const requestHeaders = {
+        'Content-Type': 'application/json',
+      };
+      if (provider.apiKey) {
+        requestHeaders['X-goog-api-key'] = provider.apiKey;
+      }
+      const requestBody = JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+        },
+      });
 
-    if (!response.ok) {
-      const body = await response.text();
-      let details = body;
-      try {
-        const parsed = JSON.parse(body);
-        details =
-          parsed &&
-          parsed.error &&
-          (parsed.error.message || parsed.error.code || parsed.error.type)
-            ? String(
-                parsed.error.message || parsed.error.code || parsed.error.type,
-              )
-            : body;
-      } catch (_error) {}
-      throw new Error(String(details || `HTTP ${response.status}`).trim());
-    }
+      const response = await fetchAIProviderJson(requestUrl, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: requestBody,
+        timeoutMs: Math.max(
+          AI_PROVIDER_FETCH_TIMEOUT_MS,
+          Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+        ),
+      });
 
-    const data = await response.json();
-    const item =
-      data && Array.isArray(data.data) && data.data.length ? data.data[0] : null;
-    base64Data = String((item && item.b64_json) || '').trim();
-    if (!base64Data && item && item.url) {
-      base64Data = await fetchRemoteAssetAsBase64(String(item.url || '').trim());
-    }
-  }
-  if (!base64Data) {
-    throw new Error('Image provider returned no binary image data');
-  }
-
-  const mimeType = String(imageConfig.mimeType || 'image/png').trim();
-  const fileName = sanitizeGeneratedImageFileName(
-    requestedFileName || 'image',
-    imageConfig.fileExtension || 'png',
-  );
-  const owner =
-    task.queueMeta &&
-    task.queueMeta.sheetDocumentId &&
-    task.queueMeta.activeSheetId &&
-    task.queueMeta.sourceCellId
-      ? {
-          ownerType: 'workbook-cell',
-          ownerId: [
-            String(task.queueMeta.sheetDocumentId || ''),
-            String(task.queueMeta.activeSheetId || ''),
-            String(task.queueMeta.sourceCellId || '').toUpperCase(),
-          ].join(':'),
+      if (!response.ok) {
+        const body = await response.text();
+        let details = body;
+        try {
+          const parsed = JSON.parse(body);
+          details =
+            parsed &&
+            parsed.error &&
+            (parsed.error.message || parsed.error.code || parsed.error.type)
+              ? String(
+                  parsed.error.message || parsed.error.code || parsed.error.type,
+                )
+              : body;
+        } catch (_error) {}
+        const message = String(details || `HTTP ${response.status}`).trim();
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+          throw createNonRetryableJobError(message, { statusCode: response.status });
         }
-      : null;
-  const binaryArtifact = await createBinaryArtifact({
-    base64Data,
-    mimeType,
-    fileName,
-    owner,
-  });
-  const promptArtifact = await createTextArtifact({
-    text: prompt,
-    mimeType: 'text/plain; charset=utf-8',
-    fileName: `${fileName}.prompt.txt`,
-    owner,
-  });
-  const attachmentSource = buildAttachmentSourceValue({
-    name: fileName,
-    type: mimeType,
-    content: prompt,
-    contentArtifactId: String((promptArtifact && promptArtifact._id) || ''),
-    binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
-    downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
-    previewUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
-    generated: true,
-  });
+        throw new Error(message);
+      }
 
-  return applyTaskResult(
-    task,
-    {
-      cacheKey,
-      cacheKind: 'ask',
-    },
-    attachmentSource,
-  );
+      const data = await response.json();
+      const inlineData = extractGeminiInlineDataParts(data).find((item) =>
+        String(item.mimeType || item.mime_type || '')
+          .trim()
+          .toLowerCase()
+          .startsWith('image/'),
+      );
+      base64Data = String(
+        (inlineData && (inlineData.data || inlineData.bytesBase64Encoded)) || '',
+      ).trim();
+    } else {
+      if (!model) {
+        throw createNonRetryableJobError(
+          'Active AI provider image generation model is not configured',
+        );
+      }
+      const requestUrl = `${requestBaseUrl}/images/generations`;
+      const requestHeaders = {
+        'Content-Type': 'application/json',
+      };
+      if (provider.apiKey) {
+        requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+      }
+
+      const requestBody = JSON.stringify({
+        model,
+        prompt,
+        size: String(imageConfig.size || '1024x1024'),
+        response_format: 'b64_json',
+      });
+
+      const response = await fetchAIProviderJson(requestUrl, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: requestBody,
+        timeoutMs: Math.max(
+          AI_PROVIDER_FETCH_TIMEOUT_MS,
+          Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+        ),
+      });
+
+      if (!response.ok) {
+        const body = await response.text();
+        let details = body;
+        try {
+          const parsed = JSON.parse(body);
+          details =
+            parsed &&
+            parsed.error &&
+            (parsed.error.message || parsed.error.code || parsed.error.type)
+              ? String(
+                  parsed.error.message || parsed.error.code || parsed.error.type,
+                )
+              : body;
+        } catch (_error) {}
+        const message = String(details || `HTTP ${response.status}`).trim();
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+          throw createNonRetryableJobError(message, { statusCode: response.status });
+        }
+        throw new Error(message);
+      }
+
+      const data = await response.json();
+      const item =
+        data && Array.isArray(data.data) && data.data.length ? data.data[0] : null;
+      base64Data = String((item && item.b64_json) || '').trim();
+      if (!base64Data && item && item.url) {
+        base64Data = await fetchRemoteAssetAsBase64(String(item.url || '').trim());
+      }
+    }
+    if (!base64Data) {
+      throw createNonRetryableJobError('Image provider returned no binary image data');
+    }
+
+    const mimeType = String(imageConfig.mimeType || 'image/png').trim();
+    const fileName = sanitizeGeneratedImageFileName(
+      requestedFileName || 'image',
+      imageConfig.fileExtension || 'png',
+    );
+    const owner =
+      task.queueMeta &&
+      task.queueMeta.sheetDocumentId &&
+      task.queueMeta.activeSheetId &&
+      task.queueMeta.sourceCellId
+        ? {
+            ownerType: 'workbook-cell',
+            ownerId: [
+              String(task.queueMeta.sheetDocumentId || ''),
+              String(task.queueMeta.activeSheetId || ''),
+              String(task.queueMeta.sourceCellId || '').toUpperCase(),
+            ].join(':'),
+          }
+        : null;
+    const binaryArtifact = await createBinaryArtifact({
+      base64Data,
+      mimeType,
+      fileName,
+      owner,
+    });
+    const promptArtifact = await createTextArtifact({
+      text: prompt,
+      mimeType: 'text/plain; charset=utf-8',
+      fileName: `${fileName}.prompt.txt`,
+      owner,
+    });
+    const attachmentSource = buildAttachmentSourceValue({
+      name: fileName,
+      type: mimeType,
+      content: prompt,
+      contentArtifactId: String((promptArtifact && promptArtifact._id) || ''),
+      binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+      downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+      previewUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+      generated: true,
+    });
+
+    return applyTaskResult(
+      task,
+      {
+        cacheKey,
+        cacheKind: 'ask',
+      },
+      attachmentSource,
+    );
+  } catch (error) {
+    const message = error && error.message ? error.message : String(error || '');
+    const effectiveError = isNonRetryableImageGenerationMessage(message)
+      ? toNonRetryableJobError(error, message)
+      : error;
+    if (
+      task.queueMeta &&
+      task.queueMeta.sheetDocumentId &&
+      typeof applyQueuedSheetFailureHook === 'function'
+    ) {
+      try {
+        await applyQueuedSheetFailureHook(
+          {
+            ...task.queueMeta,
+            dedupeKey: String(task.key || '').trim(),
+          },
+          {
+            message: String(message || 'Image generation failed').trim(),
+            cacheKey: cacheKey,
+            cacheKind: 'ask',
+            content: buildFailedGeneratedImageAttachmentSource(
+              requestedFileName || 'image',
+              message,
+            ),
+          },
+        );
+      } catch (hookError) {
+        log('method.ai.generateImage.apply_failure.error', {
+          message:
+            hookError && hookError.message
+              ? hookError.message
+              : String(hookError),
+          sourceCellId: String(task.queueMeta.sourceCellId || '').trim().toUpperCase(),
+        });
+      }
+      const changedCellIds = await collectChangedCellIdsForQueueMeta(
+        task.queueMeta,
+      );
+      publishWorkbookEvent({
+        type: 'workbook.ai.failed',
+        sheetDocumentId: task.queueMeta.sheetDocumentId,
+        activeSheetId: task.queueMeta.activeSheetId,
+        changedCellIds: changedCellIds,
+        sourceCellId: task.queueMeta.sourceCellId,
+        formulaKind: task.queueMeta.formulaKind,
+        status: 'failed',
+      });
+    }
+    throw effectiveError;
+  }
 }
 
 async function runAIVideoJob(job) {
@@ -3146,9 +3259,11 @@ async function runAIVideoJob(job) {
   }
 
   const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
+  const settingsContext = await getAISettingsContextFromQueueMeta(task.queueMeta);
   const provider = await getAIProviderForCapability(
     'videoGeneration',
     providerOverride,
+    settingsContext,
   );
   const videoConfig = getProviderVideoGenerationConfig(provider);
   if (!videoConfig || videoConfig.enabled !== true) {
@@ -3374,9 +3489,11 @@ async function runAIAudioJob(job) {
   }
 
   const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
+  const settingsContext = await getAISettingsContextFromQueueMeta(task.queueMeta);
   const provider = await getAIProviderForCapability(
     'audioGeneration',
     providerOverride,
+    settingsContext,
   );
   const audioConfig = getProviderAudioGenerationConfig(provider);
   const ttsBaseUrl =

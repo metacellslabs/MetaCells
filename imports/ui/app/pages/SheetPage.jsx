@@ -109,6 +109,15 @@ function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
         ? { ...nextWorkbook.sheets }
         : {},
   };
+  const resolveCellAttachment = (cell) => {
+    const source = cell && typeof cell === 'object' ? cell : null;
+    if (!source) return null;
+    return (
+      parseAttachmentSource(source.source) ||
+      parseAttachmentSource(source.value) ||
+      parseAttachmentSource(source.displayValue)
+    );
+  };
 
   Object.keys(localSheets).forEach((sheetId) => {
     const localSheet = localSheets[sheetId];
@@ -118,8 +127,7 @@ function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
         : {};
     Object.keys(localCells).forEach((cellId) => {
       const localCell = localCells[cellId];
-      const localRaw = String((localCell && localCell.source) || '');
-      const localAttachment = parseAttachmentSource(localRaw);
+      const localAttachment = resolveCellAttachment(localCell);
       if (!localAttachment) return;
       const remoteSheet = mergedWorkbook.sheets[sheetId];
       const remoteCells =
@@ -127,8 +135,7 @@ function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
           ? remoteSheet.cells
           : {};
       const remoteCell = remoteCells[cellId];
-      const remoteRaw = String((remoteCell && remoteCell.source) || '');
-      const remoteAttachment = parseAttachmentSource(remoteRaw);
+      const remoteAttachment = resolveCellAttachment(remoteCell);
       if (
         attachmentCompletenessScore(localAttachment) <=
         attachmentCompletenessScore(remoteAttachment)
@@ -141,7 +148,7 @@ function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
           ...remoteCells,
           [cellId]: {
             ...(remoteCell || {}),
-            source: localRaw,
+            ...(localCell && typeof localCell === 'object' ? localCell : {}),
           },
         },
       };
@@ -149,6 +156,108 @@ function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
   });
 
   return mergedWorkbook;
+}
+
+function mergeSheetRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
+  const documentWorkbook =
+    documentWorkbookValue && typeof documentWorkbookValue === 'object'
+      ? JSON.parse(JSON.stringify(documentWorkbookValue))
+      : {};
+  const runtimeWorkbook =
+    runtimeWorkbookValue && typeof runtimeWorkbookValue === 'object'
+      ? runtimeWorkbookValue
+      : {};
+  const mergedWorkbook = JSON.parse(JSON.stringify(documentWorkbook));
+  const runtimeSheets =
+    runtimeWorkbook && runtimeWorkbook.sheets && typeof runtimeWorkbook.sheets === 'object'
+      ? runtimeWorkbook.sheets
+      : {};
+
+  Object.keys(runtimeSheets).forEach((sheetId) => {
+    const runtimeSheet = runtimeSheets[sheetId];
+    const runtimeCells =
+      runtimeSheet && runtimeSheet.cells && typeof runtimeSheet.cells === 'object'
+        ? runtimeSheet.cells
+        : {};
+    if (!mergedWorkbook.sheets || typeof mergedWorkbook.sheets !== 'object') {
+      mergedWorkbook.sheets = {};
+    }
+    const previousSheet =
+      mergedWorkbook.sheets[sheetId] && typeof mergedWorkbook.sheets[sheetId] === 'object'
+        ? mergedWorkbook.sheets[sheetId]
+        : {};
+    const previousCells =
+      previousSheet.cells && typeof previousSheet.cells === 'object'
+        ? previousSheet.cells
+        : {};
+    const nextCells = { ...previousCells };
+
+    Object.keys(runtimeCells).forEach((cellId) => {
+      const runtimeCell =
+        runtimeCells[cellId] && typeof runtimeCells[cellId] === 'object'
+          ? runtimeCells[cellId]
+          : {};
+      const runtimeCellWithoutSource = { ...runtimeCell };
+      if (!String(runtimeCell.generatedBy || '').trim()) {
+        delete runtimeCellWithoutSource.source;
+      }
+      const previousCell =
+        previousCells[cellId] && typeof previousCells[cellId] === 'object'
+          ? previousCells[cellId]
+          : {};
+      const previousCellWithoutRuntimeFields = { ...previousCell };
+      delete previousCellWithoutRuntimeFields.value;
+      delete previousCellWithoutRuntimeFields.displayValue;
+      delete previousCellWithoutRuntimeFields.state;
+      delete previousCellWithoutRuntimeFields.error;
+      delete previousCellWithoutRuntimeFields.generatedBy;
+      delete previousCellWithoutRuntimeFields.computedVersion;
+      delete previousCellWithoutRuntimeFields.dependencyVersion;
+      delete previousCellWithoutRuntimeFields.dependencySignature;
+      nextCells[cellId] = {
+        ...previousCellWithoutRuntimeFields,
+        ...runtimeCellWithoutSource,
+        runtime: {
+          ...runtimeCellWithoutSource,
+        },
+      };
+    });
+
+    mergedWorkbook.sheets[sheetId] = {
+      ...previousSheet,
+      ...runtimeSheet,
+      cells: nextCells,
+    };
+  });
+
+  mergedWorkbook.caches = {
+    ...((documentWorkbook && documentWorkbook.caches) || {}),
+    ...((runtimeWorkbook && runtimeWorkbook.caches) || {}),
+  };
+  mergedWorkbook.globals = {
+    ...((documentWorkbook && documentWorkbook.globals) || {}),
+    ...((runtimeWorkbook && runtimeWorkbook.globals) || {}),
+  };
+  if (runtimeWorkbook.dependencyGraph && typeof runtimeWorkbook.dependencyGraph === 'object') {
+    mergedWorkbook.dependencyGraph = runtimeWorkbook.dependencyGraph;
+  }
+  return mergedWorkbook;
+}
+
+function normalizeSheetPayload(sheetData) {
+  const source = sheetData && typeof sheetData === 'object' ? sheetData : null;
+  if (!source) return null;
+  const workbook =
+    source.workbook && typeof source.workbook === 'object' ? source.workbook : null;
+  const runtimeWorkbook =
+    source.runtimeWorkbook && typeof source.runtimeWorkbook === 'object'
+      ? source.runtimeWorkbook
+      : null;
+  if (!workbook || !runtimeWorkbook) return source;
+  return {
+    ...source,
+    workbook: mergeSheetRuntimeWorkbook(workbook, runtimeWorkbook),
+  };
 }
 
 function loadWorkbookRuntimeDeps() {
@@ -402,8 +511,7 @@ export function SheetPage({
   };
 
   const applyRemoteSheetDataToRuntime = (sheetData) => {
-    const nextSheet =
-      sheetData && typeof sheetData === 'object' ? sheetData : null;
+    const nextSheet = normalizeSheetPayload(sheetData);
     if (!nextSheet) return false;
     const nextWorkbookDocument =
       nextSheet.workbook && typeof nextSheet.workbook === 'object'
@@ -508,7 +616,7 @@ export function SheetPage({
     Promise.allSettled([rpc('sheets.one', sheetId), rpc('settings.get')])
       .then(([sheetResult, settingsResult]) => {
         if (sheetResult.status === 'fulfilled') {
-          setSheet(sheetResult.value);
+          setSheet(normalizeSheetPayload(sheetResult.value));
         } else {
           console.error('Failed to load sheet data', sheetResult.reason);
           setSheet(null);
@@ -1062,6 +1170,14 @@ export function SheetPage({
   const activeAIProviderId = String(
     (settings && settings.activeAIProviderId) || '',
   ).trim();
+  const defaultAIProviders =
+    settings && settings.defaultAIProviders && typeof settings.defaultAIProviders === 'object'
+      ? settings.defaultAIProviders
+      : null;
+  const defaultAIProviderSignature = useMemo(
+    () => JSON.stringify(defaultAIProviders || {}),
+    [defaultAIProviders],
+  );
 
   useEffect(() => {
     if (!sheet) return;
@@ -1161,6 +1277,7 @@ export function SheetPage({
               availableChannels,
               availableAIProviders,
               activeAIProviderId,
+              defaultAIProviders,
               onUiStateChange: setWorkbookUiState,
               onActiveSheetChange: (nextTabId) => {
                 if (!syncRouteWithActiveSheet) return;
@@ -1185,6 +1302,15 @@ export function SheetPage({
               applyRemoteSheetData: (sheetData) =>
                 applyRemoteSheetDataToRuntime(sheetData),
               fetchRemoteSheetData: () => rpc('sheets.one', sheetId),
+              onStateChange: () => {
+                if (!appRef.current) return;
+                if (typeof appRef.current.syncEditorOverlay === 'function') {
+                  appRef.current.syncEditorOverlay();
+                }
+                if (typeof appRef.current.publishUiState === 'function') {
+                  appRef.current.publishUiState({ immediate: true });
+                }
+              },
             });
             syncControllerRef.current.dispatch({
               type: 'BOOTSTRAP_LOADED',
@@ -1279,11 +1405,14 @@ export function SheetPage({
     appRef.current.setAvailableAIProviders(
       availableAIProviders,
       activeAIProviderId,
+      defaultAIProviders,
     );
   }, [
     availableAIProviders,
     availableAIProviderSignature,
     activeAIProviderId,
+    defaultAIProviders,
+    defaultAIProviderSignature,
   ]);
 
   useEffect(() => {
@@ -1727,17 +1856,26 @@ export function SheetPage({
         pkg && typeof pkg === 'object' && pkg.manifest && typeof pkg.manifest === 'object'
           ? pkg.manifest
           : {};
+      const definition =
+        pkg && typeof pkg === 'object' && pkg.definition && typeof pkg.definition === 'object'
+          ? pkg.definition
+          : {};
       setVirtualFormulaPublishDialogState({
         sheetId: String(activeVirtualFormulaUi.sheetId || ''),
         cellId: String(activeVirtualFormulaUi.cellId || '').toUpperCase(),
+        initialFormulaName: String(definition.name || '').trim(),
         initialTitle: String(
           manifest.title || manifest.id || activeVirtualFormulaUi.cellId || '',
         ).trim(),
-        initialDescription: 'Virtual formula package exported from the current workbook.',
+        initialDescription: String(
+          manifest.description || definition.description || '',
+        ).trim(),
         initialTags:
           Array.isArray(manifest.tags) && manifest.tags.length
             ? manifest.tags
             : ['virtual-formula'],
+        initialInputs: Array.isArray(definition.inputs) ? definition.inputs : [],
+        initialOutputs: Array.isArray(definition.outputs) ? definition.outputs : [],
         fileDependencies: Array.isArray(preview && preview.fileDependencies)
           ? preview.fileDependencies
           : [],
@@ -1761,6 +1899,7 @@ export function SheetPage({
     }
     setIsPublishingVirtualFormula(true);
     try {
+      const formulaName = String((values && values.formulaName) || '').trim().toUpperCase();
       const title = String((values && values.title) || '').trim();
       const description = String((values && values.description) || '').trim();
       const tags = Array.isArray(values && values.tags)
@@ -1775,6 +1914,13 @@ export function SheetPage({
           fileDependencies: Array.isArray(values && values.fileDependencies)
             ? values.fileDependencies
             : [],
+          publishMetadata: {
+            formulaName,
+            title,
+            description,
+            inputs: Array.isArray(values && values.inputs) ? values.inputs : [],
+            outputs: Array.isArray(values && values.outputs) ? values.outputs : [],
+          },
         },
       );
       const result = await rpc('hub.publishVirtualFormulaPackage', {
@@ -2196,6 +2342,11 @@ export function SheetPage({
         />
         <VirtualFormulaPublishDialog
           isOpen={!!virtualFormulaPublishDialogState}
+          initialFormulaName={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialFormulaName
+              : ''
+          }
           initialTitle={
             virtualFormulaPublishDialogState
               ? virtualFormulaPublishDialogState.initialTitle
@@ -2209,6 +2360,16 @@ export function SheetPage({
           initialTags={
             virtualFormulaPublishDialogState
               ? virtualFormulaPublishDialogState.initialTags
+              : []
+          }
+          initialInputs={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialInputs
+              : []
+          }
+          initialOutputs={
+            virtualFormulaPublishDialogState
+              ? virtualFormulaPublishDialogState.initialOutputs
               : []
           }
           initialFileDependencies={

@@ -23,6 +23,10 @@ function setCellFormat(adapter, sheetId, cellId, format, presentation) {
   }
 }
 
+function setCellMeta(adapter, sheetId, cellId, metaPatch) {
+  adapter.setCellMeta(sheetId, cellId, metaPatch);
+}
+
 function applyRowFormat(adapter, sheetId, rowNumber, format, presentation) {
   ['B', 'C', 'D', 'E', 'F', 'G'].forEach((column) => {
     setCellFormat(
@@ -99,6 +103,9 @@ function buildBaseFormulaTestWorkbook() {
     'K10',
     'Edit J10 to verify that dependent formulas recalculate correctly',
   );
+  setCell(adapter, MAIN_SHEET_ID, 'J15', 'Hello');
+  setCell(adapter, AI_SHEET_ID, 'J7', 'Summarize launch');
+  setCellMeta(adapter, AI_SHEET_ID, 'J7', { ai: { resultMode: 'value' } });
 
   const rows = [
     [
@@ -451,6 +458,20 @@ function buildBaseFormulaTestWorkbook() {
       'application/pdf',
       '=IF(B52=C52,"PASS","FAIL")',
       'Uses FILE with an explicit PDF type argument instead of PDF().',
+    ],
+    [
+      'APPEND text cell',
+      '=IF(append(@J15," world"),J15,"")',
+      'Hello world',
+      '=IF(B53==C53,"PASS","FAIL")',
+      'Appends text to the end of a regular text cell source.',
+    ],
+    [
+      'APPEND AI prompt cell',
+      '=IF(append(@\'AI Playground\'!J7," in 3 bullets"),_@\'AI Playground\'!J7,"")',
+      'Summarize launch in 3 bullets',
+      '=IF(B54==C54,"PASS","FAIL")',
+      'Appends text to the end of an AI prompt cell source.',
     ],
   ];
 

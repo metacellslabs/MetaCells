@@ -399,8 +399,12 @@ export const parserMethods = {
       withStrippedDollars,
       sourceCellId,
     );
-    var withRecalcTargets = this.preprocessRecalcTargets(
+    var withAppendTargets = this.preprocessAppendTargets(
       withUpdateTargets,
+      sourceCellId,
+    );
+    var withRecalcTargets = this.preprocessRecalcTargets(
+      withAppendTargets,
       sourceCellId,
     );
     var withRawAtSheetRegionRefs = withRecalcTargets.replace(
@@ -543,7 +547,9 @@ export const parserMethods = {
               '")';
       },
     );
-    return this.preprocessConcatenationOperators(withPlainMentions);
+    return this.decodeDeferredTargetReferences(
+      this.preprocessConcatenationOperators(withPlainMentions),
+    );
   },
 
   splitFormulaArgumentList(text) {
@@ -960,10 +966,31 @@ export const parserMethods = {
     return result;
   },
 
-  preprocessUpdateTargetArg(rawArg, sourceCellId) {
+  encodeDeferredTargetReference(value) {
+    var source = String(value == null ? '' : value);
+    if (!source) return '""';
+    var encoded = '';
+    for (var i = 0; i < source.length; i += 1) {
+      encoded += source.charCodeAt(i).toString(16).padStart(4, '0');
+    }
+    return '"__TARGET_REF__:' + encoded + '"';
+  },
+
+  decodeDeferredTargetReferences(formula) {
+    var source = String(formula == null ? '' : formula);
+    return source.replace(/"__TARGET_REF__:([0-9a-f]+)"/gi, (_, encoded) => {
+      var decoded = '';
+      for (var i = 0; i + 3 < encoded.length; i += 4) {
+        decoded += String.fromCharCode(parseInt(encoded.slice(i, i + 4), 16));
+      }
+      return '"' + this.escapeForDoubleQuotedString(decoded) + '"';
+    });
+  },
+
+  normalizeDeferredTargetReference(rawArg, sourceCellId) {
     var value = String(rawArg || '').trim();
     if (!value || /^cell$/i.test(value)) {
-      return '"' + sourceCellId + '"';
+      return String(sourceCellId || '').toUpperCase();
     }
 
     var plain = value.charAt(0) === '@' ? value.substring(1).trim() : value;
@@ -972,35 +999,77 @@ export const parserMethods = {
       /^["']((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)![A-Za-z]+[0-9]+)["']$/.exec(
         value,
       );
-    if (quotedCell)
-      return '"' + this.escapeForDoubleQuotedString(quotedCell[1]) + '"';
+    if (quotedCell) return quotedCell[1];
 
     var quotedLocal = /^["']([A-Za-z]+[0-9]+)["']$/.exec(value);
-    if (quotedLocal) return '"' + quotedLocal[1].toUpperCase() + '"';
+    if (quotedLocal) return quotedLocal[1].toUpperCase();
 
     var sheetCell =
       /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/.exec(plain);
     if (sheetCell) {
       var sheetName = sheetCell[1] || sheetCell[2] || '';
       var cellId = sheetCell[3].toUpperCase();
-      if (sheetCell[1])
-        return (
-          '"\'' +
-          this.escapeForDoubleQuotedString(sheetName) +
-          "'!" +
-          cellId +
-          '"'
-        );
-      return (
-        '"' + this.escapeForDoubleQuotedString(sheetName) + '!' + cellId + '"'
-      );
+      var shouldQuoteSheetName =
+        !!sheetCell[1] || /[^A-Za-z0-9_-]/.test(sheetName);
+      return shouldQuoteSheetName
+        ? "'" + sheetName + "'!" + cellId
+        : sheetName + '!' + cellId;
     }
 
     var localCell = /^([A-Za-z]+[0-9]+)$/.exec(plain);
-    if (localCell) return '"' + localCell[1].toUpperCase() + '"';
+    if (localCell) return localCell[1].toUpperCase();
 
-    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(plain)) return '"' + plain + '"';
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(plain)) return plain;
+    return '';
+  },
+
+  preprocessUpdateTargetArg(rawArg, sourceCellId) {
+    var normalized = this.normalizeDeferredTargetReference(rawArg, sourceCellId);
+    if (normalized) {
+      return this.encodeDeferredTargetReference(normalized);
+    }
     return rawArg;
+  },
+
+  preprocessAppendTargets(formula, sourceCellId) {
+    var text = String(formula || '');
+    var source = String(sourceCellId || '').toUpperCase();
+    var result = '';
+    var cursor = 0;
+    var token = 'append(';
+
+    while (cursor < text.length) {
+      var idx = text.toLowerCase().indexOf(token, cursor);
+      if (idx === -1) {
+        result += text.slice(cursor);
+        break;
+      }
+      var prev = idx > 0 ? text.charAt(idx - 1) : '';
+      if (/[A-Za-z0-9_.$]/.test(prev)) {
+        result += text.slice(cursor, idx + 1);
+        cursor = idx + 1;
+        continue;
+      }
+
+      result += text.slice(cursor, idx);
+      var argsStart = idx + token.length;
+      var argsEnd = this.findClosingParen(text, argsStart - 1);
+      if (argsEnd === -1) {
+        result += text.slice(idx);
+        break;
+      }
+
+      var argsText = text.slice(argsStart, argsEnd);
+      var args = this.splitTopLevelArgs(argsText);
+      if (args.length >= 1) {
+        args[0] = this.preprocessUpdateTargetArg(args[0], source);
+      }
+
+      result += 'append(' + args.join(',') + ')';
+      cursor = argsEnd + 1;
+    }
+
+    return result;
   },
 
   preprocessRecalcTargets(formula, sourceCellId) {

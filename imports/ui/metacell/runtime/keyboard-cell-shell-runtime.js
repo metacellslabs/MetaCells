@@ -1,6 +1,10 @@
 import {
   closeAllCellActionMenus,
+  hideFloatingCellActions,
   performCellActionMenuItem,
+  scheduleFloatingCellActionsHide,
+  showFloatingCellActions,
+  syncFloatingCellActionsPosition,
   toggleCellActionMenu,
 } from './cell-actions-runtime.js';
 
@@ -74,7 +78,11 @@ function handleCellShellDoubleClick(app, input, e) {
   if (e.target.closest && e.target.closest('.fill-handle')) return;
   if (e.target.closest && e.target.closest('.cell-actions')) return;
   app.setActiveInput(input);
+  app.editorOverlayForceOpenCellId = String(input.id || '').toUpperCase();
   app.startEditingCell(input);
+  if (typeof app.syncEditorOverlay === 'function') {
+    app.syncEditorOverlay();
+  }
 }
 
 function handleCellShellMouseDown(app, input, e) {
@@ -156,5 +164,62 @@ export function bindDelegatedCellShellEvents(app) {
       return;
     }
     handleCellShellMouseDown(app, input, e);
+  });
+
+  app.table.addEventListener('mouseover', function (e) {
+    if (isCellOutputLinkTarget(e.target)) return;
+    if (e.target.closest && e.target.closest('.cell-actions')) return;
+    var input = resolveCellInputFromEventTarget(e.target);
+    if (!input) return;
+    showFloatingCellActions(app, input);
+  });
+
+  app.table.addEventListener('focusin', function (e) {
+    if (isCellOutputLinkTarget(e.target)) return;
+    var input = resolveCellInputFromEventTarget(e.target);
+    if (!input) return;
+    showFloatingCellActions(app, input);
+  });
+
+  if (app.tableWrap) {
+    app.tableWrap.addEventListener('mouseleave', function (e) {
+      var floatingRoot = app.floatingCellActionsRoot;
+      if (
+        floatingRoot &&
+        e.relatedTarget &&
+        floatingRoot.contains &&
+        floatingRoot.contains(e.relatedTarget)
+      ) {
+        return;
+      }
+      if (
+        e.relatedTarget &&
+        app.tableWrap.contains &&
+        app.tableWrap.contains(e.relatedTarget)
+      ) {
+        return;
+      }
+      scheduleFloatingCellActionsHide(app, 140);
+    });
+
+    app.tableWrap.addEventListener('scroll', function () {
+      syncFloatingCellActionsPosition(app);
+    });
+  }
+
+  document.addEventListener('mousedown', function (e) {
+    var floatingRoot = app.floatingCellActionsRoot;
+    if (
+      floatingRoot &&
+      e.target &&
+      floatingRoot.contains &&
+      floatingRoot.contains(e.target)
+    ) {
+      return;
+    }
+    if (e.target && e.target.closest && e.target.closest('td')) {
+      return;
+    }
+    hideFloatingCellActions(app, { force: true });
   });
 }

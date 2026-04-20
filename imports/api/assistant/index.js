@@ -2,7 +2,11 @@ import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { defineModel } from '../../../lib/orm.js';
 import { getPublicAppBaseUrl } from '../../../lib/service-defaults.js';
-import { registerMethods, getMethodHandler } from '../../../lib/rpc.js';
+import {
+  registerMethods,
+  getMethodHandler,
+  invokeMethodWithContext,
+} from '../../../lib/rpc.js';
 import { Sheets } from '../sheets/index.js';
 import {
   decodeWorkbookDocument,
@@ -20,10 +24,8 @@ import {
   getRegisteredChannelConnectors,
 } from '../channels/connectors/index.js';
 import {
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
   getActiveAIProvider,
+  getSettingsDoc,
 } from '../settings/index.js';
 import { getRegisteredAIProviders } from '../settings/providers/index.js';
 import {
@@ -40,6 +42,22 @@ import {
 
 const assistantToolRegistry = [];
 export const AssistantConversations = defineModel('assistant_conversations');
+
+function normalizeAssistantUserId(value) {
+  return String(value || '').trim();
+}
+
+function buildAssistantRpcContext(ownerUserId) {
+  const userId = normalizeAssistantUserId(ownerUserId);
+  return userId ? { userId } : null;
+}
+
+function getAssistantSettingsContext(sheetDocument) {
+  const source =
+    sheetDocument && typeof sheetDocument === 'object' ? sheetDocument : {};
+  const ownerUserId = normalizeAssistantUserId(source.ownerUserId);
+  return ownerUserId ? { userId: ownerUserId } : null;
+}
 
 function normalizeToolSlug(value) {
   return String(value || '')
@@ -742,17 +760,12 @@ function buildAssistantToolsManifest(channels) {
   );
 }
 
-async function loadSettingsDoc() {
-  await ensureDefaultSettings();
-  return (
-    (await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID)) || {
-      communicationChannels: [],
-    }
-  );
+async function loadSettingsDoc(contextOrOptions = null) {
+  return getSettingsDoc(contextOrOptions);
 }
 
-async function buildAssistantManifest(sheetDocumentId, workbook) {
-  const settingsDoc = await loadSettingsDoc();
+async function buildAssistantManifest(sheetDocumentId, workbook, settingsContext = null) {
+  const settingsDoc = await loadSettingsDoc(settingsContext);
   const channelManifest = buildChannelManifest(settingsDoc);
   const providers = getRegisteredAIProviders().map((provider) => ({
     id: String(provider.id || ''),
@@ -968,8 +981,8 @@ function buildConversationMessages(
   return messages;
 }
 
-async function callProviderChat(messages) {
-  const provider = await getActiveAIProvider();
+async function callProviderChat(messages, settingsContext = null) {
+  const provider = await getActiveAIProvider(settingsContext);
   const model = String(
     provider && provider.model
       ? provider.model
@@ -1065,15 +1078,22 @@ function makeTabId(kind) {
   )}`;
 }
 
-async function persistAssistantWorkbook(sheetDocumentId, workbook) {
+async function persistAssistantWorkbook(sheetDocumentId, workbook, rpcContext = null) {
   const saveWorkbook = getMethodHandler('sheets.saveWorkbook');
   const computeGrid = getMethodHandler('sheets.computeGrid');
   if (typeof saveWorkbook !== 'function' || typeof computeGrid !== 'function') {
     throw new Error('Workbook persistence methods are unavailable');
   }
-  await saveWorkbook(sheetDocumentId, workbook);
+  await invokeMethodWithContext(
+    rpcContext,
+    'sheets.saveWorkbook',
+    sheetDocumentId,
+    workbook,
+  );
   const activeTabId = String(workbook.activeTabId || '') || 'sheet-1';
-  const result = await computeGrid(
+  const result = await invokeMethodWithContext(
+    rpcContext,
+    'sheets.computeGrid',
     sheetDocumentId,
     activeTabId,
     {
@@ -1086,22 +1106,44 @@ async function persistAssistantWorkbook(sheetDocumentId, workbook) {
   return result && result.workbook ? decodeWorkbookDocument(result.workbook) : decodeWorkbookDocument(workbook);
 }
 
-async function sendAssistantChannelMessage(channelLabel, payload, channelId) {
+async function sendAssistantChannelMessage(
+  channelLabel,
+  payload,
+  channelId,
+  rpcContext = null,
+) {
   const sendByLabel = getMethodHandler('channels.sendByLabel');
   if (typeof sendByLabel === 'function') {
-    return sendByLabel(channelLabel, payload);
+    return invokeMethodWithContext(
+      rpcContext,
+      'channels.sendByLabel',
+      channelLabel,
+      payload,
+    );
   }
   const sendChannel = getMethodHandler('channels.send');
   if (typeof sendChannel !== 'function') {
     throw new Error('Channel send method is unavailable');
   }
-  return sendChannel(channelId, payload);
+  return invokeMethodWithContext(
+    rpcContext,
+    'channels.send',
+    channelId,
+    payload,
+  );
 }
 
-async function searchAssistantChannel(channelLabel, payload, channelId) {
+async function searchAssistantChannel(
+  channelLabel,
+  payload,
+  channelId,
+  rpcContext = null,
+) {
   const searchByLabel = getMethodHandler('channels.searchByLabel');
   if (typeof searchByLabel === 'function') {
-    return searchByLabel(
+    return invokeMethodWithContext(
+      rpcContext,
+      'channels.searchByLabel',
       channelLabel,
       String((payload && payload.query) || ''),
       payload,
@@ -1111,7 +1153,9 @@ async function searchAssistantChannel(channelLabel, payload, channelId) {
   if (typeof searchChannel !== 'function') {
     throw new Error('Channel search method is unavailable');
   }
-  return searchChannel(
+  return invokeMethodWithContext(
+    rpcContext,
+    'channels.search',
     channelId,
     String((payload && payload.query) || ''),
     payload,
@@ -1147,9 +1191,19 @@ function getDynamicAssistantTool(toolName, context) {
         payload[key] = normalizeChannelPayloadValue(key, args && args[key]);
       });
       if (match.dynamicType === 'search') {
-        return searchAssistantChannel(match.channelLabel, payload, match.channelId);
+        return searchAssistantChannel(
+          match.channelLabel,
+          payload,
+          match.channelId,
+          context && context.rpcContext,
+        );
       }
-      return sendAssistantChannelMessage(match.channelLabel, payload, match.channelId);
+      return sendAssistantChannelMessage(
+        match.channelLabel,
+        payload,
+        match.channelId,
+        context && context.rpcContext,
+      );
     },
   };
 }
@@ -1512,15 +1566,22 @@ async function handleAssistantChat({
 }) {
   const sheetId = String(sheetDocumentId || '').trim();
   if (!sheetId) throw new Error('Assistant chat requires sheetDocumentId');
-  const sheetDoc = await Sheets.findOneAsync({ _id: sheetId }, { fields: { workbook: 1 } });
+  const sheetDoc = await Sheets.findOneAsync(
+    { _id: sheetId },
+    { fields: { workbook: 1, ownerUserId: 1 } },
+  );
   if (!sheetDoc) throw new AppError('not-found', 'Workbook not found');
+  const settingsContext = getAssistantSettingsContext(sheetDoc);
+  const rpcContext = buildAssistantRpcContext(
+    settingsContext && settingsContext.userId,
+  );
   let workbook = await hydrateWorkbookAttachmentArtifacts(
     decodeWorkbookDocument(workbookSnapshot || sheetDoc.workbook || {}),
   );
   const persistedConversation = await getStoredConversationMessages(sheetId);
   const persistedUploads = await getStoredConversationUploads(sheetId);
   const promptUploads = await hydrateAssistantUploadsForPrompt(persistedUploads);
-  const manifest = await buildAssistantManifest(sheetId, workbook);
+  const manifest = await buildAssistantManifest(sheetId, workbook, settingsContext);
   const systemPrompt = buildAssistantSystemPrompt(manifest);
   const userTurn = createConversationMessage('user', String(message || ''));
   const conversation = persistedConversation.concat(userTurn);
@@ -1537,7 +1598,7 @@ async function handleAssistantChat({
   let assistantMessage = '';
 
   for (let iteration = 0; iteration < 4; iteration += 1) {
-    const responseText = await callProviderChat(messages);
+    const responseText = await callProviderChat(messages, settingsContext);
     const envelope = parseAssistantEnvelope(responseText);
     assistantMessage = envelope.message || assistantMessage;
     if (!Array.isArray(envelope.toolCalls) || !envelope.toolCalls.length) {
@@ -1552,6 +1613,7 @@ async function handleAssistantChat({
       storage,
       getWorkbook: () => adapter.snapshot(),
       getUpload: (uploadId) => getAssistantUploadById(sheetId, uploadId),
+      rpcContext,
       markMutated: (kind, details) => {
         workbookMutated = true;
         mutationLog.push({
@@ -1581,7 +1643,11 @@ async function handleAssistantChat({
     }
 
     if (mutationLog.length) {
-      workbook = await persistAssistantWorkbook(sheetId, adapter.snapshot());
+      workbook = await persistAssistantWorkbook(
+        sheetId,
+        adapter.snapshot(),
+        rpcContext,
+      );
       workbook = await hydrateWorkbookAttachmentArtifacts(workbook);
     } else {
       workbook = adapter.snapshot();
@@ -1650,12 +1716,14 @@ registerMethods({
     check(sheetDocumentId, String);
     const sheetDoc = await Sheets.findOneAsync(
       { _id: sheetDocumentId },
-      { fields: { workbook: 1 } },
+      { fields: { workbook: 1, ownerUserId: 1 } },
     );
     if (!sheetDoc) throw new AppError('not-found', 'Workbook not found');
+    const settingsContext = getAssistantSettingsContext(sheetDoc);
     return buildAssistantManifest(
       sheetDocumentId,
       workbookSnapshot || sheetDoc.workbook || {},
+      settingsContext,
     );
   },
   async 'assistant.getConversation'(sheetDocumentId) {

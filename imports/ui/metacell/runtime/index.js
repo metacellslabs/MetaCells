@@ -52,6 +52,7 @@ import {
   DEFAULT_ROW_HEIGHT,
   AI_MODE,
 } from './constants.js';
+import { performCellActionMenuItem } from './cell-actions-runtime.js';
 import { ensureReportUI as ensureReportUIRuntime } from './report-shell-runtime.js';
 import {
   deleteColumnsAtContext as deleteColumnsAtContextRuntime,
@@ -182,6 +183,10 @@ export class SpreadsheetApp {
         }).filter(Boolean)
       : [];
     this.activeAIProviderId = String(opts.activeAIProviderId || '');
+    this.defaultAIProviders =
+      opts.defaultAIProviders && typeof opts.defaultAIProviders === 'object'
+        ? JSON.parse(JSON.stringify(opts.defaultAIProviders))
+        : {};
     if (!this.sheetDocumentId) {
       throw new Error('SpreadsheetApp requires sheetDocumentId');
     }
@@ -653,6 +658,28 @@ export class SpreadsheetApp {
 
   runContextMenuAction(action) {
     if (!action || this.isReportActive()) return;
+    if (
+      (action === 'attachment-file-preview' ||
+        action === 'attachment-open' ||
+        action === 'attachment-preview' ||
+        action === 'attachment-download' ||
+        action === 'attachment-remove') &&
+      this.contextMenuState &&
+      this.contextMenuState.type === 'cell'
+    ) {
+      var attachmentCellId = this.cellIdFrom(
+        this.contextMenuState.col,
+        this.contextMenuState.row,
+      );
+      var attachmentInput =
+        typeof this.getCellInput === 'function'
+          ? this.getCellInput(attachmentCellId)
+          : this.inputById[attachmentCellId];
+      if (attachmentInput) {
+        performCellActionMenuItem(this, attachmentInput, action);
+      }
+      return;
+    }
     if (action === 'recalc') {
       this.recalcContextCell();
       return;

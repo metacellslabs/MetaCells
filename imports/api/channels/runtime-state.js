@@ -1,7 +1,5 @@
 import {
-  AppSettings,
-  DEFAULT_SETTINGS_ID,
-  ensureDefaultSettings,
+  getSettingsDoc,
 } from '../settings/index.js';
 import {
   buildChannelAttachmentPath,
@@ -83,9 +81,8 @@ async function buildChannelPayloadMapFromChannelsAndEvents(
   return map;
 }
 
-export async function getActiveChannelPayloadMap() {
-  await ensureDefaultSettings();
-  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+export async function getActiveChannelPayloadMap(contextOrOptions = null) {
+  const current = await getSettingsDoc(contextOrOptions);
   const channels = Array.isArray(current && current.communicationChannels)
     ? current.communicationChannels
     : [];

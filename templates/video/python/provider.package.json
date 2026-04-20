@@ -1,0 +1,45 @@
+{
+  "provider": {
+    "id": "template-video-python",
+    "name": "Template Video Provider (Python)",
+    "type": "local_video",
+    "baseUrlTemplate": "http://127.0.0.1:{port}",
+    "enabled": true,
+    "capabilities": {
+      "text2video": {
+        "enabled": true,
+        "apiStyle": "local-video-generator",
+        "defaultModelId": "demo-mp4",
+        "models": [
+          {
+            "id": "demo-mp4",
+            "label": "Demo MP4"
+          }
+        ],
+        "mimeType": "video/mp4",
+        "fileExtension": "mp4"
+      }
+    }
+  },
+  "runtime": {
+    "kind": "local-service",
+    "network": {
+      "bind": "127.0.0.1",
+      "preferredPort": 5712,
+      "portRange": [5712, 5799]
+    },
+    "start": {
+      "type": "command",
+      "cwd": ".",
+      "cmd": "python3 server.py",
+      "env": {
+        "HOST": "{host}",
+        "PORT": "{port}"
+      }
+    },
+    "health": {
+      "path": "/health"
+    }
+  }
+}
+

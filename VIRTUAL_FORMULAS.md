@@ -26,6 +26,12 @@ We are moving away from ad hoc recompute plus cache-based async behavior toward:
 - explicit watchers/subscriptions
 - checkpointed execution graph
 
+Architectural direction:
+
+- virtual formulas should converge toward the automation runtime model described in [docs/automation-runtime-architecture-direction.md](/Users/zentelechia/projects/MetaCells/app/docs/automation-runtime-architecture-direction.md)
+- normal workbook recompute remains spreadsheet-native
+- durable orchestration ownership should belong to the runtime layer, not only to workbook cells
+
 ## Core Concepts
 
 ### Virtual Formula Definition

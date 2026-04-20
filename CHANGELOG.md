@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-04-20
+
+### Changed
+
+- Workbook-owned AI and channel runtime resolution now uses user-scoped settings documents (`user:{userId}`) instead of falling back to the shared `app_settings/default` document for workbook execution paths.
+- Workbook AI formulas, assistant provider resolution, and channel-backed formula invocations now resolve settings from the workbook owner's `ownerUserId`, which prevents one user's workbook from using another user's configured AI provider or outbound channel.
+- Channel runtime polling, subscription reconciliation, and channel event payload loading now enumerate settings across user-scoped documents instead of assuming a single global channel list.
+- Hub publishing/import, automation trigger channel selection, and generic OAuth channel state/token persistence were updated to operate against the current user's settings document or the concrete `channel.id` document that owns the channel.
+- A shared configured-channel helper layer was added under `imports/api/channels/configured-channels.js` so new connector implementations can resolve channels by workbook owner context or exact channel id without reintroducing `default`-document assumptions.
+- The Home page now exposes a visible `Settings` entry next to `Approvals` and `Marketplace`.
+
+### Documentation
+
+- Updated channel development guidance to document the new channel/settings ownership rules and the shared configured-channel helper APIs that future connectors should use.
+- Updated architecture notes to document that settings and configured channels are now isolated per user and that workbook execution resolves settings from workbook ownership rather than from a single global settings record.
+
+### Verification
+
+- `node --check imports/api/settings/index.js`
+- `node --check imports/api/assistant/index.js`
+- `node --check imports/api/sheets/index.js`
+- `node --check imports/api/hub/index.js`
+- `node --check imports/api/channels/configured-channels.js`
+- `node --check imports/api/channels/server/oauth-connect-helpers.js`
+- `node --check imports/api/channels/server/oauth-channel-state.js`
+- `node --check imports/api/channels/server/oauth-bearer-store.js`
+- `node --check imports/api/channels/server/handlers/googledrive.js`
+- `node --check imports/api/channels/server/handlers/imap.js`
+- `node --check imports/api/channels/extensions/cards/server.js`
+- `node --check imports/api/channels/extensions/wise-cards/server.js`
+- `node --check imports/api/channels/extensions/revolut-cards/server.js`
+- `npm run build`
+
 ## 2026-04-14
 
 ### Changed

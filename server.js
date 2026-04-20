@@ -2,7 +2,10 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import os from 'os';
 import http from 'http';
+import { execFile as execFileCallback } from 'node:child_process';
+import util from 'node:util';
 import './lib/load-env.js';
 import { connectToDatabase, getDb } from './lib/db.js';
 import { getPublicAppBaseUrl } from './lib/service-defaults.js';
@@ -30,6 +33,8 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const execFile = util.promisify(execFileCallback);
+const PANDOC_CLI = process.env.PANDOC_PATH || 'pandoc';
 
 // --- Import all API modules (triggers registerMethods calls) ---
 import './imports/api/settings/index.js';
@@ -60,6 +65,7 @@ import {
   createAppAuthMiddleware,
   registerAppAuthRoutes,
 } from './imports/api/auth/server.js';
+import { registerMobilePushRoutes } from './imports/api/push/server.js';
 
 // --- Import init functions ---
 import { initSettings, getJobSettingsSync } from './imports/api/settings/index.js';
@@ -86,6 +92,7 @@ import {
 } from './imports/api/artifacts/index.js';
 import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
 import { debugLog } from './imports/lib/debug-log.js';
+import { sendStartupPushTestToAllDevices } from './imports/api/push/index.js';
 
 // --- Build Express app ---
 const app = express();
@@ -134,6 +141,7 @@ server.on('connection', (socket) => {
 app.use(express.json({ limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
 registerAppAuthRoutes(app);
+registerMobilePushRoutes(app, requireAppAuth);
 app.post(
   '/api/providers/image-generator/webhook/:token',
   express.raw({ type: () => true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }),
@@ -285,54 +293,292 @@ function summarizeResultPatch(resultPatch, rootCellRef) {
   };
 }
 
+function escapeHtmlForPdf(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeAttachmentFileName(name, fallback = 'attachment') {
+  const raw = String(name || fallback).trim();
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, '_');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return fallback;
+  return cleaned;
+}
+
+function decodeBase64Utf8(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return Buffer.from(text, 'base64').toString('utf8');
+}
+
+async function buildServerUnicodePdfBase64(content) {
+  const normalizedContent = String(content == null ? '' : content);
+  try {
+    const puppeteerModule = await import('puppeteer');
+    const puppeteer = puppeteerModule.default || puppeteerModule;
+    const browser = await puppeteer.launch({
+      headless: true,
+      defaultViewport: {
+        width: 1240,
+        height: 1754,
+        deviceScaleFactor: 1,
+      },
+    });
+    try {
+      const page = await browser.newPage();
+      const html =
+        '<!doctype html>' +
+        '<html><head><meta charset="utf-8" />' +
+        '<style>' +
+        '@page { size: A4; margin: 20mm 16mm; }' +
+        'html, body { margin: 0; padding: 0; background: #ffffff; color: #111111; }' +
+        'body { font-family: "Arial Unicode MS", Arial, "Noto Sans", sans-serif; font-size: 13px; line-height: 1.45; }' +
+        'main { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }' +
+        '</style></head><body><main>' +
+        escapeHtmlForPdf(normalizedContent) +
+        '</main></body></html>';
+      await page.setContent(html, {
+        waitUntil: 'domcontentloaded',
+      });
+      const pdfBuffer = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+      return Buffer.from(pdfBuffer).toString('base64');
+    } finally {
+      await browser.close();
+    }
+  } catch (_error) {
+    return buildSimplePdfBase64(normalizedContent);
+  }
+}
+
+async function buildServerDocxBase64FromMarkdown(content) {
+  const normalizedContent = String(content == null ? '' : content);
+  const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'metacells-docx-'));
+  const inputPath = path.join(tempDir, 'input.md');
+  const outputPath = path.join(tempDir, 'output.docx');
+  try {
+    await fs.promises.writeFile(inputPath, normalizedContent, 'utf8');
+    await execFile(
+      PANDOC_CLI,
+      ['-f', 'gfm', '-t', 'docx', inputPath, '-o', outputPath],
+      {
+        timeout: 60_000,
+        maxBuffer: 20 * 1024 * 1024,
+      },
+    );
+    const binary = await fs.promises.readFile(outputPath);
+    return Buffer.from(binary).toString('base64');
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
+  const attachment =
+    attachmentPayload && typeof attachmentPayload === 'object'
+      ? attachmentPayload
+      : {};
+  const generatedAs = normalizeMobileText(attachment.generatedAs).toUpperCase();
+  const mimeType = normalizeMobileText(attachment.type) || 'application/octet-stream';
+  const content = String(attachment.content || '');
+  const rawName = normalizeMobileText(attachment.name) || 'attachment';
+
+  if (generatedAs === 'DOCX_MD') {
+    const normalizedDocxName = /\.docx$/i.test(rawName) ? rawName : `${rawName}.docx`;
+    const docxBase64 = await buildServerDocxBase64FromMarkdown(content);
+    return {
+      fileName: sanitizeAttachmentFileName(normalizedDocxName, 'generated.docx'),
+      mimeType:
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: Buffer.from(docxBase64, 'base64'),
+    };
+  }
+
+  if (generatedAs === 'PDF') {
+    const normalizedPdfName = /\.pdf$/i.test(rawName) ? rawName : `${rawName}.pdf`;
+    const pdfBase64 = await buildServerUnicodePdfBase64(content);
+    return {
+      fileName: sanitizeAttachmentFileName(normalizedPdfName, 'generated.pdf'),
+      mimeType: 'application/pdf',
+      buffer: Buffer.from(pdfBase64, 'base64'),
+    };
+  }
+
+  if (normalizeMobileText(attachment.encoding).toLowerCase() === 'base64') {
+    return {
+      fileName: sanitizeAttachmentFileName(rawName, 'attachment'),
+      mimeType,
+      buffer: Buffer.from(content, 'base64'),
+    };
+  }
+
+  return {
+    fileName: sanitizeAttachmentFileName(rawName, 'attachment'),
+    mimeType,
+    buffer: Buffer.from(content, 'utf8'),
+  };
+}
+
 async function buildMobileAttachmentResult(rawValue, output = {}) {
   const normalizedOutput = asPlainObject(output);
   const cells = asPlainObject(normalizedOutput.cells);
-  const cellValues = Object.values(cells);
-  const directAttachment =
-    parseAttachmentSourceValue(rawValue) ||
-    cellValues
-      .map((value) => parseAttachmentSourceValue(String(value == null ? '' : value)))
-      .find(Boolean) ||
-    null;
-  const attachment = directAttachment;
-  if (!attachment) return null;
-  let binaryArtifactId = normalizeMobileText(attachment.binaryArtifactId);
-  const fallbackUrl = normalizeMobileText(attachment.downloadUrl);
-  const mimeType = normalizeMobileText(attachment.type) || 'application/octet-stream';
-  const generatedAs = normalizeMobileText(attachment.generatedAs).toUpperCase();
-  const attachmentName = normalizeMobileText(attachment.name) || 'Generated file';
-
-  if (!binaryArtifactId && generatedAs === 'PDF') {
-    const pdfBase64 = buildSimplePdfBase64(String(attachment.content || ''));
-    const artifact = await createBinaryArtifact({
-      base64Data: pdfBase64,
-      mimeType: 'application/pdf',
-      fileName: attachmentName,
-      owner: {
-        ownerType: 'mobile_automation_result',
-        ownerId: attachmentName,
-        scope: 'generated_pdf',
-      },
-    });
-    binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+  const attachments = [
+    parseAttachmentSourceValue(rawValue),
+    ...Object.values(cells).map((value) =>
+      parseAttachmentSourceValue(String(value == null ? '' : value)),
+    ),
+  ].filter(Boolean);
+  if (!attachments.length) return null;
+  const dedupedAttachments = [];
+  const seenAttachmentKeys = new Set();
+  for (let index = 0; index < attachments.length; index += 1) {
+    const attachment = attachments[index] && typeof attachments[index] === 'object'
+      ? attachments[index]
+      : {};
+    const dedupeKey = [
+      normalizeMobileText(attachment.binaryArtifactId),
+      normalizeMobileText(attachment.contentArtifactId),
+      normalizeMobileText(attachment.downloadUrl),
+      normalizeMobileText(attachment.name),
+      normalizeMobileText(attachment.type),
+      String(attachment.content || '').trim(),
+    ].join('::');
+    if (seenAttachmentKeys.has(dedupeKey)) continue;
+    seenAttachmentKeys.add(dedupeKey);
+    dedupedAttachments.push(attachment);
   }
 
-  const absoluteUrl = binaryArtifactId
-    ? `${MOBILE_BACKEND_BASE_URL}${buildArtifactPath(binaryArtifactId)}`
-    : fallbackUrl
-      ? `${MOBILE_BACKEND_BASE_URL}${fallbackUrl.startsWith('/') ? '' : '/'}${fallbackUrl}`
-      : '';
-  return {
-    resultText: attachmentName,
-    resultFileUrl: absoluteUrl,
-    resultFileName: attachmentName,
-    resultFileMimeType: mimeType,
-    output: {
+  const files = [];
+  for (let index = 0; index < dedupedAttachments.length; index += 1) {
+    const attachment = dedupedAttachments[index];
+    let binaryArtifactId = normalizeMobileText(attachment.binaryArtifactId);
+    const fallbackUrl = normalizeMobileText(attachment.downloadUrl);
+    const mimeType = normalizeMobileText(attachment.type) || 'application/octet-stream';
+    const generatedAs = normalizeMobileText(attachment.generatedAs).toUpperCase();
+    const attachmentName =
+      normalizeMobileText(attachment.name) || `Generated file ${index + 1}`;
+
+    if (!binaryArtifactId && generatedAs === 'PDF') {
+      const pdfBase64 = await buildServerUnicodePdfBase64(String(attachment.content || ''));
+      const artifact = await createBinaryArtifact({
+        base64Data: pdfBase64,
+        mimeType: 'application/pdf',
+        fileName: attachmentName,
+        owner: {
+          ownerType: 'mobile_automation_result',
+          ownerId: attachmentName,
+          scope: 'generated_pdf',
+        },
+      });
+      binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+    }
+    if (!binaryArtifactId && generatedAs === 'DOCX_MD') {
+      const docxBase64 = await buildServerDocxBase64FromMarkdown(
+        String(attachment.content || ''),
+      );
+      const normalizedDocxName = /\.docx$/i.test(attachmentName)
+        ? attachmentName
+        : `${attachmentName}.docx`;
+      const artifact = await createBinaryArtifact({
+        base64Data: docxBase64,
+        mimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        fileName: sanitizeAttachmentFileName(normalizedDocxName, 'generated.docx'),
+        owner: {
+          ownerType: 'mobile_automation_result',
+          ownerId: normalizedDocxName,
+          scope: 'generated_docx',
+        },
+      });
+      binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+    }
+
+    const absoluteUrl = binaryArtifactId
+      ? `${MOBILE_BACKEND_BASE_URL}${buildArtifactPath(binaryArtifactId)}`
+      : fallbackUrl
+        ? `${MOBILE_BACKEND_BASE_URL}${fallbackUrl.startsWith('/') ? '' : '/'}${fallbackUrl}`
+        : '';
+    const hasInlineContent =
+      !!normalizeMobileText(attachment.contentArtifactId) ||
+      !!String(attachment.content || '').trim();
+    files.push({
+      name: attachmentName,
+      url: absoluteUrl,
+      mimeType,
+      hasInlineContent,
       attachment: {
         ...attachment,
         binaryArtifactId,
       },
+    });
+  }
+
+  const pendingFile = files.find(
+    (item) =>
+      (item.attachment.pending === true || item.attachment.converting === true) &&
+      !item.url,
+  );
+  if (pendingFile) {
+    return {
+      pending: true,
+      statusText:
+        normalizeMobileText(pendingFile.attachment.statusText) ||
+        normalizeMobileText(normalizedOutput.statusText) ||
+        'Generating attachment...',
+      resultText: '',
+      resultFileUrl: '',
+      resultFileName: pendingFile.name,
+      resultFiles: [],
+      output: {
+        attachment: pendingFile.attachment,
+      },
+    };
+  }
+
+  const failedFile = files.find(
+    (item) =>
+      normalizeMobileText(item.attachment.error) &&
+      !(item.url || item.hasInlineContent),
+  );
+  if (failedFile) {
+    return {
+      failed: true,
+      error: normalizeMobileText(failedFile.attachment.error),
+      statusText: normalizeMobileText(failedFile.attachment.error),
+      resultText: '',
+      resultFileUrl: '',
+      resultFileName: failedFile.name,
+      resultFiles: [],
+      output: {
+        attachment: failedFile.attachment,
+      },
+    };
+  }
+
+  const resultFiles = files
+    .filter((item) => item.url)
+    .map((item) => ({
+      name: item.name,
+      url: item.url,
+      mimeType: item.mimeType,
+    }));
+  const primaryFile = resultFiles[0] || null;
+
+  return {
+    resultText: '',
+    resultFileUrl: primaryFile ? primaryFile.url : '',
+    resultFileName: primaryFile ? primaryFile.name : '',
+    resultFiles,
+    output: {
+      attachments: files.map((item) => item.attachment),
+      attachment: files[0] ? files[0].attachment : null,
     },
   };
 }
@@ -1197,8 +1443,16 @@ async function maybeResumeMobileAttachmentWaitingRun(run) {
 
   const sheetDocument = await invokeMethod('sheets.one', sourceWorkbookId);
   const workbook = asPlainObject(sheetDocument && sheetDocument.workbook);
+  const runtimeWorkbook = asPlainObject(sheetDocument && sheetDocument.runtimeWorkbook);
   const upstreamCell = getWorkbookCellRecord(workbook, upstreamSheetId, upstreamCellId);
-  const attachment = getWorkbookCellAttachment(upstreamCell);
+  const runtimeUpstreamCell = getWorkbookCellRecord(
+    runtimeWorkbook,
+    upstreamSheetId,
+    upstreamCellId,
+  );
+  const attachment =
+    getWorkbookCellAttachment(runtimeUpstreamCell) ||
+    getWorkbookCellAttachment(upstreamCell);
   if (!isMaterializedAttachmentReady(attachment)) {
     return run;
   }
@@ -1391,6 +1645,33 @@ async function runVirtualFormulaForMobile(payload, installResult) {
 
     const summary = await summarizeCompletedRunForMobile(latestRun, rootCellRef);
     const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+    if (attachmentResult && attachmentResult.pending) {
+      return {
+        ok: true,
+        runId: String(latestRun._id || ''),
+        status: 'waiting',
+        statusText: normalizeMobileText(attachmentResult.statusText) || 'Generating attachment',
+        usedRunner: 'virtual-formulas',
+        resultText: '',
+        output: attachmentResult.output,
+      };
+    }
+    if (attachmentResult && attachmentResult.failed) {
+      shouldCleanupSheet = true;
+      return {
+        ok: false,
+        runId: String(latestRun._id || ''),
+        status: 'failed',
+        statusText: normalizeMobileText(attachmentResult.statusText) || 'Attachment generation failed',
+        usedRunner: 'virtual-formulas',
+        resultText: '',
+        error:
+          normalizeMobileText(attachmentResult.error) ||
+          normalizeMobileText(attachmentResult.statusText) ||
+          'Attachment generation failed',
+        output: attachmentResult.output,
+      };
+    }
     const summaryText = normalizeMobileText(summary.resultText);
     const statusText = normalizeMobileText(latestRun && latestRun.statusText);
     if (!summaryText && looksLikeStepLabel(statusText)) {
@@ -1409,13 +1690,15 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       statusText: normalizeMobileText(summary.statusText) || statusText,
       run: latestRun,
       usedRunner: 'virtual-formulas',
-      resultText:
-        (attachmentResult && attachmentResult.resultText) ||
-        summaryText ||
-        statusText ||
-        'Automation completed.',
+      resultText: attachmentResult
+        ? normalizeMobileText(attachmentResult.resultText)
+        : summaryText || statusText || 'Automation completed.',
       resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
       resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
+      resultFiles:
+        attachmentResult && Array.isArray(attachmentResult.resultFiles)
+          ? attachmentResult.resultFiles
+          : [],
       output: attachmentResult ? attachmentResult.output : summary.output,
     };
   } finally {
@@ -1426,8 +1709,18 @@ async function runVirtualFormulaForMobile(payload, installResult) {
 }
 
 async function buildMobileRunStatusResult(runId) {
-  const existingRun = await VirtualFormulaRuns.findByIdAsync(String(runId || '').trim());
-  const run = await maybeResumeMobileAttachmentWaitingRun(existingRun);
+  const normalizedRunId = String(runId || '').trim();
+  const existingRun = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+  let run = existingRun;
+  if (run && run._id) {
+    try {
+      const reconciled = await invokeMethod('virtualFormulas.reconcileRun', normalizedRunId);
+      if (reconciled && reconciled._id) {
+        run = reconciled;
+      }
+    } catch (_error) {}
+  }
+  run = await maybeResumeMobileAttachmentWaitingRun(run);
   if (!run) {
     throw new Error('Mobile automation run was not found');
   }
@@ -1459,17 +1752,46 @@ async function buildMobileRunStatusResult(runId) {
 
   const summary = await summarizeCompletedRunForMobile(run, '');
   const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+  if (attachmentResult && attachmentResult.pending) {
+    return {
+      ok: true,
+      runId: String(run._id || ''),
+      status: 'waiting',
+      statusText: normalizeMobileText(attachmentResult.statusText) || 'Generating attachment',
+      resultText: '',
+      output: attachmentResult.output,
+    };
+  }
+  if (attachmentResult && attachmentResult.failed) {
+    await cleanupMobileRunSheetById(run.sheetDocumentId);
+    return {
+      ok: false,
+      runId: String(run._id || ''),
+      status: 'failed',
+      statusText: normalizeMobileText(attachmentResult.statusText) || 'Attachment generation failed',
+      error:
+        normalizeMobileText(attachmentResult.error) ||
+        normalizeMobileText(attachmentResult.statusText) ||
+        'Attachment generation failed',
+      resultText: '',
+      output: attachmentResult.output,
+    };
+  }
   await cleanupMobileRunSheetById(run.sheetDocumentId);
   return {
     ok: Object.prototype.hasOwnProperty.call(summary, 'ok') ? summary.ok !== false : true,
     runId: String(run._id || ''),
     status: 'completed',
     statusText: normalizeMobileText(summary.statusText) || normalizeMobileText(run.statusText) || 'Completed',
-    resultText:
-      (attachmentResult && attachmentResult.resultText) ||
-      normalizeMobileText(summary.resultText),
+    resultText: attachmentResult
+      ? normalizeMobileText(attachmentResult.resultText)
+      : normalizeMobileText(summary.resultText),
     resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
     resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
+    resultFiles:
+      attachmentResult && Array.isArray(attachmentResult.resultFiles)
+        ? attachmentResult.resultFiles
+        : [],
     output: attachmentResult ? attachmentResult.output : summary.output,
   };
 }
@@ -1510,10 +1832,11 @@ async function runPortableExecutionForMobile(
   }
 
   const portableInputRefs = Array.isArray(defaults.portableInputRefs) ? defaults.portableInputRefs : [];
-  const portableOutputRef =
-    defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
-      ? defaults.portableOutputRef
-      : null;
+  const portableOutputRefs = Array.isArray(defaults.portableOutputRefs)
+    ? defaults.portableOutputRefs
+    : defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
+      ? [defaults.portableOutputRef]
+      : [];
 
   const promptLines = [
     `Automation: ${normalizeMobileText(definition.name || automation.title || automation.slug) || 'Automation'}`,
@@ -1523,7 +1846,9 @@ async function runPortableExecutionForMobile(
     portableInputRefs.length
       ? `Portable input refs:\n${portableInputRefs.map((entry) => `- ${formatPortableRef(entry)}`).join('\n')}`
       : '',
-    portableOutputRef ? `Portable output ref:\n- ${formatPortableRef(portableOutputRef)}` : '',
+    portableOutputRefs.length
+      ? `Portable output refs:\n${portableOutputRefs.map((entry) => `- ${formatPortableRef(entry)}`).join('\n')}`
+      : '',
     `Resolved prompt:\n${renderedPrompt}`,
     Object.keys(inputs).length
       ? `Raw mobile inputs:\n${Object.entries(inputs)
@@ -1588,9 +1913,11 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
   const description = normalizeMobileText(definition.description || automation.description);
   const tags = Array.isArray(automation.tags) ? automation.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : [];
   const portableInputRefs = Array.isArray(defaults.portableInputRefs) ? defaults.portableInputRefs : [];
-  const portableOutputRef = defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
-    ? defaults.portableOutputRef
-    : null;
+  const portableOutputRefs = Array.isArray(defaults.portableOutputRefs)
+    ? defaults.portableOutputRefs
+    : defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
+      ? [defaults.portableOutputRef]
+      : [];
 
   const promptLines = [
     `Automation: ${title}`,
@@ -1599,7 +1926,9 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
     portableInputRefs.length
       ? `Portable input refs:\n${portableInputRefs.map((entry) => `- ${formatPortableRef(entry)}`).join('\n')}`
       : '',
-    portableOutputRef ? `Portable output ref:\n- ${formatPortableRef(portableOutputRef)}` : '',
+    portableOutputRefs.length
+      ? `Portable output refs:\n${portableOutputRefs.map((entry) => `- ${formatPortableRef(entry)}`).join('\n')}`
+      : '',
     invocationArgs.length ? `Invocation args:\n${invocationArgs.map((value, index) => `${index + 1}. ${value}`).join('\n')}` : '',
     Object.keys(inputs).length
       ? `Raw mobile inputs:\n${Object.entries(inputs)
@@ -1977,6 +2306,33 @@ app.get('/api/mobile/automations/runs/:runId', requireAppAuth, async (req, res) 
   }
 });
 
+app.get('/api/generated-attachments/download', async (req, res) => {
+  try {
+    const encodedPayload =
+      req && req.query ? String(req.query.payload || '').trim() : '';
+    if (!encodedPayload) {
+      res.status(400).json({ error: 'Attachment payload is required' });
+      return;
+    }
+    const decodedPayload = decodeBase64Utf8(encodedPayload);
+    const parsedPayload = JSON.parse(decodedPayload || '{}');
+    const generated = await buildGeneratedAttachmentDownloadResponse(parsedPayload);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${String(generated.fileName || 'attachment').replace(/"/g, '')}"`,
+    );
+    res.type(String(generated.mimeType || 'application/octet-stream'));
+    res.send(generated.buffer);
+  } catch (err) {
+    res.status(500).json({
+      error:
+        err && (err.reason || err.message)
+          ? err.reason || err.message
+          : 'Failed to generate attachment',
+    });
+  }
+});
+
 // --- Static asset routes ---
 app.use(createArtifactMiddleware());
 app.use(createChannelEventAttachmentMiddleware());
@@ -2086,6 +2442,11 @@ async function main() {
     workbookWss = setupWorkbookWebSocketServer(server);
     debugLog('serverStartup', `[server] listening on http://0.0.0.0:${PORT}`);
     startSheetsStartupSelfHealBackground(15000);
+    void sendStartupPushTestToAllDevices().catch((error) => {
+      console.error('[push] startup push test crashed', {
+        message: error && error.message ? error.message : String(error),
+      });
+    });
   });
 }
 

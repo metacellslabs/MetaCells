@@ -9,7 +9,6 @@ import {
 } from './storage.js';
 import {
   cloneCellRecordWithSource,
-  listWorkbookCellEntries,
 } from '../sheets/cell-record-helpers.js';
 
 export const Artifacts = defineModel('artifacts');
@@ -165,48 +164,107 @@ export function buildAttachmentSourceValue(payload) {
 
 export async function hydrateWorkbookAttachmentArtifacts(workbookValue) {
   const workbook =
-    workbookValue && typeof workbookValue === 'object'
-      ? JSON.parse(JSON.stringify(workbookValue))
+    workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
+  const nextWorkbook = {
+    ...workbook,
+    sheets: {},
+  };
+  const sheets =
+    workbook.sheets && typeof workbook.sheets === 'object'
+      ? workbook.sheets
       : {};
-  for (const entry of listWorkbookCellEntries(workbook)) {
-    const { sheetId, cellId, cell } = entry;
-    const attachment = parseAttachmentSourceValue(cell.source);
-    if (!attachment) continue;
-    if (attachment.content || !attachment.contentArtifactId) continue;
-    const content = await getArtifactText(
-      String(attachment.contentArtifactId || ''),
-    );
-    workbook.sheets[sheetId].cells[cellId] = cloneCellRecordWithSource(
-      cell,
-      buildAttachmentSourceValue({
-        ...attachment,
-        content: String(content || ''),
-      }),
-    );
+
+  for (const sheetId of Object.keys(sheets)) {
+    const sourceSheet =
+      sheets[sheetId] && typeof sheets[sheetId] === 'object'
+        ? sheets[sheetId]
+        : {};
+    const sourceCells =
+      sourceSheet.cells && typeof sourceSheet.cells === 'object'
+        ? sourceSheet.cells
+        : {};
+    const nextCells = {};
+
+    for (const cellId of Object.keys(sourceCells)) {
+      const cell =
+        sourceCells[cellId] && typeof sourceCells[cellId] === 'object'
+          ? sourceCells[cellId]
+          : sourceCells[cellId];
+      const attachment = parseAttachmentSourceValue(cell && cell.source);
+      if (!attachment || attachment.content || !attachment.contentArtifactId) {
+        nextCells[cellId] = cell;
+        continue;
+      }
+      const content = await getArtifactText(
+        String(attachment.contentArtifactId || ''),
+      );
+      nextCells[cellId] = cloneCellRecordWithSource(
+        cell,
+        buildAttachmentSourceValue({
+          ...attachment,
+          content: String(content || ''),
+        }),
+      );
+    }
+
+    nextWorkbook.sheets[sheetId] = {
+      ...sourceSheet,
+      cells: nextCells,
+    };
   }
 
-  return workbook;
+  return nextWorkbook;
 }
 
 export function stripWorkbookAttachmentInlineData(workbookValue) {
   const workbook =
-    workbookValue && typeof workbookValue === 'object'
-      ? JSON.parse(JSON.stringify(workbookValue))
+    workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
+  const nextWorkbook = {
+    ...workbook,
+    sheets: {},
+  };
+  const sheets =
+    workbook.sheets && typeof workbook.sheets === 'object'
+      ? workbook.sheets
       : {};
-  for (const entry of listWorkbookCellEntries(workbook)) {
-    const { sheetId, cellId, cell } = entry;
-    const attachment = parseAttachmentSourceValue(cell.source);
-    if (!attachment) continue;
-    workbook.sheets[sheetId].cells[cellId] = cloneCellRecordWithSource(
-      cell,
-      buildAttachmentSourceValue({
-        ...attachment,
-        content: '',
-      }),
-    );
-  }
 
-  return workbook;
+  Object.keys(sheets).forEach((sheetId) => {
+    const sourceSheet =
+      sheets[sheetId] && typeof sheets[sheetId] === 'object'
+        ? sheets[sheetId]
+        : {};
+    const sourceCells =
+      sourceSheet.cells && typeof sourceSheet.cells === 'object'
+        ? sourceSheet.cells
+        : {};
+    const nextCells = {};
+
+    Object.keys(sourceCells).forEach((cellId) => {
+      const cell =
+        sourceCells[cellId] && typeof sourceCells[cellId] === 'object'
+          ? sourceCells[cellId]
+          : sourceCells[cellId];
+      const attachment = parseAttachmentSourceValue(cell && cell.source);
+      if (!attachment) {
+        nextCells[cellId] = cell;
+        return;
+      }
+      nextCells[cellId] = cloneCellRecordWithSource(
+        cell,
+        buildAttachmentSourceValue({
+          ...attachment,
+          content: '',
+        }),
+      );
+    });
+
+    nextWorkbook.sheets[sheetId] = {
+      ...sourceSheet,
+      cells: nextCells,
+    };
+  });
+
+  return nextWorkbook;
 }
 
 registerMethods({

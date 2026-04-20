@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
+import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -56,6 +57,42 @@ function validateGitHubSettings(settings) {
   }
 
   return { accessToken, owner, repo, defaultBranch, localRepoPath, apiBaseUrl };
+}
+
+async function buildGitHubRuntimeSettings(settings, channel = null) {
+  const oauthContext = await resolveStoredBearerTokenSettings({
+    provider: 'github',
+    resourceId: 'github',
+    accessTokenKey: 'accessToken',
+    channel,
+    settings,
+    buildAccountInput({ channel: currentChannel, settings: currentSettings }) {
+      const owner = String(currentSettings && currentSettings.owner ? currentSettings.owner : '').trim();
+      const repo = String(currentSettings && currentSettings.repo ? currentSettings.repo : '').trim();
+      return {
+        providerAccountId:
+          String(
+            currentChannel && currentChannel.externalAccountId
+              ? currentChannel.externalAccountId
+              : owner || currentChannel && currentChannel.id
+                ? owner || currentChannel.id
+                : '',
+          ).trim(),
+        displayName: [owner, repo].filter(Boolean).join('/') || String(
+          currentChannel && currentChannel.label ? currentChannel.label : 'github',
+        ).trim(),
+      };
+    },
+    buildMetadata({ channel: currentChannel, settings: currentSettings }) {
+      return {
+        connectorId: 'github',
+        channelId: String(currentChannel && currentChannel.id ? currentChannel.id : '').trim(),
+        owner: String(currentSettings && currentSettings.owner ? currentSettings.owner : '').trim(),
+        repo: String(currentSettings && currentSettings.repo ? currentSettings.repo : '').trim(),
+      };
+    },
+  });
+  return validateGitHubSettings(oauthContext.settings);
 }
 
 async function callGitHubApi(validated, path) {
@@ -159,8 +196,8 @@ async function ensureGitRepo(localRepoPath) {
   return cwd;
 }
 
-export async function testGitHubConnection(settings) {
-  const validated = validateGitHubSettings(settings);
+export async function testGitHubConnection(settings, channel = null) {
+  const validated = await buildGitHubRuntimeSettings(settings, channel);
   const repoPayload = await callGitHubApi(
     validated,
     `/repos/${encodeURIComponent(validated.owner)}/${encodeURIComponent(validated.repo)}`,
@@ -198,7 +235,7 @@ export async function handleGitHubEvent(eventType, payload) {
 }
 
 export async function pollGitHubEvents(settings, channel) {
-  const validated = validateGitHubSettings(settings);
+  const validated = await buildGitHubRuntimeSettings(settings, channel);
   const lastSeenUid = Number(channel && channel.lastSeenUid) || 0;
   const eventsPayload = await callGitHubApi(
     validated,
@@ -237,7 +274,7 @@ export async function sendGitHubMessage(payload) {
     source.settings && typeof source.settings === 'object'
       ? source.settings
       : {};
-  const validated = validateGitHubSettings(settings);
+  const validated = await buildGitHubRuntimeSettings(settings, source.channel || null);
   const action = String(source.action || '').trim().toLowerCase();
   const branch = String(source.branch || validated.defaultBranch || 'main').trim();
   const commitMessage = String(
@@ -328,9 +365,9 @@ const GITHUB_HANDLER = defineChannelHandler({
     actions: ['test', 'push', 'pull', 'poll', 'search'],
     entities: ['repository', 'event', 'issue', 'pull_request', 'commit'],
   },
-  testConnection: async ({ settings }) => testGitHubConnection(settings),
-  send: async ({ settings, payload }) =>
-    sendGitHubMessage({ ...(payload || {}), settings }),
+  testConnection: async ({ channel, settings }) => testGitHubConnection(settings, channel),
+  send: async ({ channel, settings, payload }) =>
+    sendGitHubMessage({ ...(payload || {}), settings, channel }),
   poll: async ({ settings, channel }) => pollGitHubEvents(settings, channel),
   normalizeEvent: async ({ eventType, payload }) =>
     handleGitHubEvent(eventType, payload),

@@ -1,0 +1,45 @@
+{
+  "provider": {
+    "id": "template-audio-node",
+    "name": "Template Audio Provider (Node.js)",
+    "type": "local_tts",
+    "baseUrlTemplate": "http://127.0.0.1:{port}",
+    "enabled": true,
+    "capabilities": {
+      "text2audio": {
+        "enabled": true,
+        "apiStyle": "local-tts",
+        "defaultModelId": "demo-wav",
+        "models": [
+          {
+            "id": "demo-wav",
+            "label": "Demo WAV"
+          }
+        ],
+        "mimeType": "audio/wav",
+        "fileExtension": "wav"
+      }
+    }
+  },
+  "runtime": {
+    "kind": "local-service",
+    "network": {
+      "bind": "127.0.0.1",
+      "preferredPort": 5611,
+      "portRange": [5611, 5699]
+    },
+    "start": {
+      "type": "command",
+      "cwd": ".",
+      "cmd": "node server.js",
+      "env": {
+        "HOST": "{host}",
+        "PORT": "{port}"
+      }
+    },
+    "health": {
+      "path": "/health"
+    }
+  }
+}
+

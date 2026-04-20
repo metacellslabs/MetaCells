@@ -54,6 +54,21 @@ function getAttachmentPreviewKind(meta) {
   return '';
 }
 
+function base64EncodeUtf8(value) {
+  var text = String(value == null ? '' : value);
+  if (typeof window !== 'undefined' && typeof window.btoa === 'function') {
+    return window.btoa(unescape(encodeURIComponent(text)));
+  }
+  return '';
+}
+
+function buildGeneratedAttachmentServerHref(meta) {
+  var payload = JSON.stringify(meta || {});
+  var encoded = base64EncodeUtf8(payload);
+  if (!encoded) return '';
+  return '/api/generated-attachments/download?payload=' + encodeURIComponent(encoded);
+}
+
 export function renderAttachmentValue(grid, attachment) {
   var meta = attachment || {};
   var pending = !!meta.pending;
@@ -203,6 +218,19 @@ export function buildAttachmentHref(grid, attachment) {
 
   var mimeType = String(meta.type || 'application/octet-stream').trim();
   var encoding = String(meta.encoding || 'utf8').trim().toLowerCase();
+  if (String(meta.generatedAs || '').toUpperCase() === 'DOCX_MD') {
+    if (encoding === 'base64') {
+      return 'data:' + mimeType + ';base64,' + String(content);
+    }
+    return buildGeneratedAttachmentServerHref({
+      name: String(meta.name || '').trim(),
+      type: mimeType,
+      content: String(content),
+      encoding: encoding || 'utf8',
+      generated: meta.generated === true,
+      generatedAs: 'DOCX_MD',
+    });
+  }
   if (String(meta.generatedAs || '').toUpperCase() === 'PDF') {
     if (encoding === 'base64') {
       return 'data:' + mimeType + ';base64,' + String(content);
