@@ -320,6 +320,117 @@ export const mentionMethods = {
     return this.formatEmptyMentionDependencyMessage(emptyMentions);
   },
 
+  expandResolvableMentionsInTextValue(sheetId, text, stack, options) {
+    var source = String(text == null ? '' : text);
+    if (!source || source.indexOf('@') === -1) return source;
+    var resolutionOptions =
+      options && typeof options === 'object' ? { ...options } : null;
+    var pattern =
+      /(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|(_)?@([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)|(_)?@([A-Za-z_][A-Za-z0-9_]*)/g;
+
+    return source.replace(
+      pattern,
+      (
+        matchText,
+        rangeRawPrefix,
+        qSheetRange,
+        pSheetRange,
+        rangeStart,
+        rangeEnd,
+        localRangeRawPrefix,
+        localRangeStart,
+        localRangeEnd,
+        sheetRawPrefix,
+        qSheetCell,
+        pSheetCell,
+        sheetCellId,
+        plainRawPrefix,
+        plainToken,
+        offset,
+      ) => {
+        if (offset > 0) {
+          var previousChar = source.charAt(offset - 1);
+          if (previousChar === '@' || /[A-Za-z0-9_]/.test(previousChar)) {
+            return matchText;
+          }
+        }
+
+        try {
+          if (rangeStart && rangeEnd) {
+            var rangeSheetName = qSheetRange || pSheetRange || '';
+            var rangeSheetId = this.findSheetIdByName(rangeSheetName);
+            if (!rangeSheetId) return matchText;
+            return rangeRawPrefix
+              ? this.regionToRawCsv(
+                  rangeSheetId,
+                  rangeStart.toUpperCase(),
+                  rangeEnd.toUpperCase(),
+                  resolutionOptions,
+                )
+              : this.regionToCsv(
+                  rangeSheetId,
+                  rangeStart.toUpperCase(),
+                  rangeEnd.toUpperCase(),
+                  stack || {},
+                  resolutionOptions,
+                );
+          }
+
+          if (localRangeStart && localRangeEnd) {
+            return localRangeRawPrefix
+              ? this.regionToRawCsv(
+                  sheetId,
+                  localRangeStart.toUpperCase(),
+                  localRangeEnd.toUpperCase(),
+                  resolutionOptions,
+                )
+              : this.regionToCsv(
+                  sheetId,
+                  localRangeStart.toUpperCase(),
+                  localRangeEnd.toUpperCase(),
+                  stack || {},
+                  resolutionOptions,
+                );
+          }
+
+          if (sheetCellId) {
+            var sheetName = qSheetCell || pSheetCell || '';
+            var refSheetId = this.findSheetIdByName(sheetName);
+            if (!refSheetId) return matchText;
+            var resolvedSheetValue = sheetRawPrefix
+              ? this.getMentionRawValue(refSheetId, sheetCellId.toUpperCase())
+              : this.getMentionValue(
+                  refSheetId,
+                  sheetCellId.toUpperCase(),
+                  stack,
+                  resolutionOptions,
+                );
+            return typeof resolvedSheetValue === 'undefined'
+              ? matchText
+              : String(resolvedSheetValue == null ? '' : resolvedSheetValue);
+          }
+
+          if (plainToken) {
+            var resolvedPlainValue = this.getPlainMentionValue(
+              sheetId,
+              plainToken,
+              stack,
+              resolutionOptions,
+              !!plainRawPrefix,
+            );
+            return typeof resolvedPlainValue === 'undefined'
+              ? matchText
+              : String(resolvedPlainValue == null ? '' : resolvedPlainValue);
+          }
+        } catch (error) {
+          return matchText;
+        }
+
+        return matchText;
+      },
+    );
+  },
+
   getMentionValue(sheetId, cellId, stack, options) {
     var targetCellId = String(cellId || '').toUpperCase();
     var override = this.getFormulaCellOverride(options, sheetId, targetCellId);

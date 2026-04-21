@@ -275,6 +275,64 @@ function openCellBordersPicker(app) {
   if (app && typeof app.publishUiState === 'function') app.publishUiState();
 }
 
+function isToolbarPickerEventInside(node, target) {
+  if (!node || !target) return false;
+  if (node === target) return true;
+  return !!(node.contains && node.contains(target));
+}
+
+function dismissToolbarPickerOnOutsideClick(app, target, button, popover, closePicker) {
+  if (!popover || popover.hidden) return;
+  if (isToolbarPickerEventInside(button, target)) return;
+  if (isToolbarPickerEventInside(popover, target)) return;
+  closePicker(app);
+}
+
+function bindToolbarPickerDismissHandlers(app) {
+  if (!app || app.useReactShellControls || app.toolbarPickerDismissHandlersBound) {
+    return;
+  }
+  app.toolbarPickerDismissHandlersBound = true;
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    dismissToolbarPickerOnOutsideClick(
+      app,
+      target,
+      app.cellFormatButton,
+      app.cellFormatPopover,
+      closeCellFormatPicker,
+    );
+    dismissToolbarPickerOnOutsideClick(
+      app,
+      target,
+      app.cellBordersButton,
+      app.cellBordersPopover,
+      closeCellBordersPicker,
+    );
+    dismissToolbarPickerOnOutsideClick(
+      app,
+      target,
+      app.cellBgColorButton,
+      app.cellBgColorPopover,
+      closeBgColorPicker,
+    );
+    dismissToolbarPickerOnOutsideClick(
+      app,
+      target,
+      app.cellFontFamilyButton,
+      app.cellFontFamilyPopover,
+      closeCellFontFamilyPicker,
+    );
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    closeCellFormatPicker(app);
+    closeCellBordersPicker(app);
+    closeBgColorPicker(app);
+    closeCellFontFamilyPicker(app);
+  });
+}
+
 export function toggleCellFormatPicker(app) {
   if (!app || !app.cellFormatPopover) return;
   if (app.cellFormatPopover.hidden) {
@@ -406,6 +464,7 @@ export function setupCellFormatControls(app) {
   if (!app.cellFormatButton) return;
   app.syncCellFormatControl();
   if (app.useReactShellControls) return;
+  bindToolbarPickerDismissHandlers(app);
   app.cellFormatButton.addEventListener('click', function (event) {
     if (app.cellFormatButton.disabled) return;
     event.preventDefault();
@@ -415,40 +474,17 @@ export function setupCellFormatControls(app) {
       openCellFormatPicker(app);
     }
   });
-  app.cellFormatOptions.forEach(function (option) {
-    option.addEventListener('click', function () {
-      if (!app.activeCellId || app.isReportActive()) return;
-      app.captureHistorySnapshot('cell-format');
-      var cellIds = getSelectedRegionCellIds(app);
-      if (!cellIds.length) return;
-      var value = String(option.getAttribute('data-format') || 'text');
-      for (var i = 0; i < cellIds.length; i++) {
-        app.setCellFormat(cellIds[i], value);
-      }
-      app.renderCurrentSheetFromStorage();
-      closeCellFormatPicker(app);
+  if (app.cellFormatPopover) {
+    app.cellFormatPopover.addEventListener('click', function (event) {
+      var option =
+        event.target && event.target.closest
+          ? event.target.closest('.cell-format-option')
+          : null;
+      if (!option) return;
+      event.preventDefault();
+      applyCellFormat(app, option.getAttribute('data-format'));
     });
-  });
-  document.addEventListener('click', function (event) {
-    if (!app.cellFormatPopover || app.cellFormatPopover.hidden) return;
-    var target = event.target;
-    if (
-      target === app.cellFormatButton ||
-      (app.cellFormatButton.contains && app.cellFormatButton.contains(target))
-    ) {
-      return;
-    }
-    if (
-      app.cellFormatPopover.contains &&
-      app.cellFormatPopover.contains(target)
-    ) {
-      return;
-    }
-    closeCellFormatPicker(app);
-  });
-  document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') closeCellFormatPicker(app);
-  });
+  }
 }
 
 export function setupCellPresentationControls(app) {
@@ -463,6 +499,7 @@ export function setupCellPresentationControls(app) {
     });
   }
   if (app.useReactShellControls) return;
+  bindToolbarPickerDismissHandlers(app);
   if (app.cellBoldButton) {
     app.cellBoldButton.addEventListener('click', () => {
       toggleCellBold(app);
@@ -495,27 +532,6 @@ export function setupCellPresentationControls(app) {
       applyBordersPresetToSelection(app, String(option.getAttribute('data-preset') || 'none'));
       closeCellBordersPicker(app);
     });
-    document.addEventListener('click', function (event) {
-      if (app.cellBordersPopover.hidden) return;
-      var target = event.target;
-      if (app.cellBordersButton === target) return;
-      if (
-        app.cellBordersButton.contains &&
-        app.cellBordersButton.contains(target)
-      ) {
-        return;
-      }
-      if (
-        app.cellBordersPopover.contains &&
-        app.cellBordersPopover.contains(target)
-      ) {
-        return;
-      }
-      closeCellBordersPicker(app);
-    });
-    document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape') closeCellBordersPicker(app);
-    });
   }
   if (app.cellBgColorButton) {
     app.cellBgColorButton.addEventListener('click', (event) => {
@@ -537,28 +553,6 @@ export function setupCellPresentationControls(app) {
       if (!chip) return;
       event.preventDefault();
       applyCellBgColor(app, chip.getAttribute('data-color'));
-    });
-    document.addEventListener('click', (event) => {
-      if (app.cellBgColorPopover.hidden) return;
-      var target = event.target;
-      if (
-        target === app.cellBgColorButton ||
-        (app.cellBgColorButton &&
-          app.cellBgColorButton.contains &&
-          app.cellBgColorButton.contains(target))
-      ) {
-        return;
-      }
-      if (
-        app.cellBgColorPopover.contains &&
-        app.cellBgColorPopover.contains(target)
-      ) {
-        return;
-      }
-      closeBgColorPicker(app);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') closeBgColorPicker(app);
     });
   }
   if (app.cellBgColorCustomInput) {
@@ -592,27 +586,6 @@ export function setupCellPresentationControls(app) {
         app,
         String(option.getAttribute('data-font-family') || 'default'),
       );
-    });
-    document.addEventListener('click', function (event) {
-      if (app.cellFontFamilyPopover.hidden) return;
-      var target = event.target;
-      if (app.cellFontFamilyButton === target) return;
-      if (
-        app.cellFontFamilyButton.contains &&
-        app.cellFontFamilyButton.contains(target)
-      ) {
-        return;
-      }
-      if (
-        app.cellFontFamilyPopover.contains &&
-        app.cellFontFamilyPopover.contains(target)
-      ) {
-        return;
-      }
-      closeCellFontFamilyPicker(app);
-    });
-    document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape') closeCellFontFamilyPicker(app);
     });
   }
   if (app.cellWrapButton) {

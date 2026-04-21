@@ -2,14 +2,16 @@ import {
   WorkbookAttachmentOverlays,
   WorkbookCellContentLayer,
   WorkbookConfirmationRequestLayer,
-  WorkbookDebugConsole,
-  WorkbookEditorOverlay,
   WorkbookFullscreenOverlay,
   WorkbookFormulaAutocomplete,
-  WorkbookLiveIndicators,
   WorkbookMentionAutocomplete,
-  WorkbookSelectionOverlay,
 } from './WorkbookOverlays.jsx';
+import {
+  WorkbookDebugConsole,
+  WorkbookLiveIndicators,
+} from './WorkbookDebugConsole.jsx';
+import { WorkbookEditorOverlay } from './WorkbookEditorOverlay.jsx';
+import { WorkbookSelectionOverlay } from './WorkbookSelectionOverlay.jsx';
 import {
   WorkbookAddTabMenu,
   WorkbookAssistantPanel,
@@ -48,7 +50,7 @@ export function SheetWorkbookViewport({
           workbookUiState={workbookUiState}
           appRef={appRef}
         />
-        <table></table>
+        <table className="workbook-grid"></table>
       </div>
       <WorkbookMentionAutocomplete
         workbookUiState={workbookUiState}
@@ -80,7 +82,7 @@ export function SheetWorkbookViewport({
       {settings &&
       settings.workbookUi &&
       settings.workbookUi.showDebugConsole === true ? (
-        <WorkbookDebugConsole workbookUiState={workbookUiState} />
+        <WorkbookDebugConsole workbookUiState={workbookUiState} appRef={appRef} />
       ) : null}
       <WorkbookLiveIndicators />
       {children}

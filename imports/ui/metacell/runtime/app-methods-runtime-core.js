@@ -8,6 +8,7 @@ import {
   setupAttachmentLinkPreview as setupAttachmentLinkPreviewRuntime,
   showFloatingAttachmentPreview as showFloatingAttachmentPreviewRuntime,
 } from './attachment-preview-runtime.js';
+import { syncFloatingCellActionsPosition as syncFloatingCellActionsPositionRuntime } from './cell-actions-runtime.js';
 import {
   applyRightOverflowText as applyRightOverflowTextRuntime,
   computeAll as computeAllRuntime,
@@ -70,6 +71,10 @@ export function installRuntimeCoreMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.hideFloatingAttachmentPreview = function () {
     hideFloatingAttachmentPreviewRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.syncFloatingCellActionsPosition = function () {
+    syncFloatingCellActionsPositionRuntime(this);
   };
 
   SpreadsheetApp.prototype.findSheetIdByName = function (sheetName) {

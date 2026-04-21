@@ -44,6 +44,42 @@ function stableSerialize(value) {
   return JSON.stringify(value == null ? null : value);
 }
 
+function isGeneratedResultMode(mode) {
+  return mode === 'list' || mode === 'table';
+}
+
+function isDriveSearchFormulaRaw(rawValue) {
+  return /^\s*=\s*(?:GOOGLE_)?DRIVE_SEARCH\s*\(/iu.test(
+    String(rawValue || ''),
+  );
+}
+
+function isFormulaRaw(rawValue) {
+  return /^\s*=/.test(String(rawValue || ''));
+}
+
+function isActiveGeneratedCellSource(cell) {
+  var sourceCell = cell && typeof cell === 'object' ? cell : null;
+  if (!sourceCell) return false;
+  var raw = String(sourceCell.source || '');
+  if (isGeneratedResultMode(getAIResultMode(raw, sourceCell.meta))) return true;
+  if (isDriveSearchFormulaRaw(raw)) return true;
+  return isFormulaRaw(raw);
+}
+
+function shouldClearGeneratedCellsAfterSourceMutation(previousCell, nextCell) {
+  var previous =
+    previousCell && typeof previousCell === 'object' ? previousCell : null;
+  var next = nextCell && typeof nextCell === 'object' ? nextCell : null;
+  if (!previous || !next) return false;
+  var previousMode = getAIResultMode(previous.source, previous.meta);
+  var nextMode = getAIResultMode(next.source, next.meta);
+  if (!isGeneratedResultMode(previousMode)) return false;
+  if (previousMode !== nextMode) return true;
+  if (String(previous.source || '') !== String(next.source || '')) return true;
+  return false;
+}
+
 function deepClone(value) {
   return JSON.parse(JSON.stringify(value || {}));
 }
@@ -522,6 +558,9 @@ export class WorkbookStorageAdapter {
   constructor(workbook, options = {}) {
     this.workbook = normalizeWorkbook(workbook);
     this.options = isPlainObject(options) ? { ...options } : {};
+    if (this.options.pruneStaleGeneratedCells === true) {
+      this.pruneStaleGeneratedCells();
+    }
   }
 
   snapshot() {
@@ -530,6 +569,9 @@ export class WorkbookStorageAdapter {
 
   replaceAll(nextWorkbook) {
     this.workbook = normalizeWorkbook(nextWorkbook);
+    if (this.options.pruneStaleGeneratedCells === true) {
+      this.pruneStaleGeneratedCells();
+    }
   }
 
   ensureSheet(sheetId) {
@@ -884,6 +926,7 @@ export class WorkbookStorageAdapter {
     if (!sheet) return;
     var id = String(cellId || '').toUpperCase();
     var previous = this.getCellRecord(sheetId, id);
+    var previousSnapshot = previous ? deepClone(previous) : null;
     var next = normalizeCellRecord(value, previous, meta);
     var hasExplicitGeneratedBy =
       !!(
@@ -931,6 +974,9 @@ export class WorkbookStorageAdapter {
       ) {
         this.clearCellDependencies(sheetId, id);
       }
+      if (shouldClearGeneratedCellsAfterSourceMutation(previousSnapshot, next)) {
+        this.clearGeneratedCellsBySource(sheetId, id);
+      }
       delete sheet.cells[id];
       return;
     }
@@ -953,6 +999,9 @@ export class WorkbookStorageAdapter {
     ) {
       this.clearCellDependencies(sheetId, id);
     }
+    if (shouldClearGeneratedCellsAfterSourceMutation(previousSnapshot, next)) {
+      this.clearGeneratedCellsBySource(sheetId, id);
+    }
   }
 
   setCellMeta(sheetId, cellId, metaPatch) {
@@ -964,6 +1013,7 @@ export class WorkbookStorageAdapter {
       if (!isPlainObject(metaPatch)) return;
       cell = normalizeCellRecord('', null);
     }
+    var previousSnapshot = deepClone(cell);
     cell.meta = normalizeCellMeta(
       mergeCellMeta(cell.meta, metaPatch),
       cell.meta,
@@ -991,9 +1041,15 @@ export class WorkbookStorageAdapter {
           cell.borders.left !== true))
     ) {
       delete sheet.cells[id];
+      if (shouldClearGeneratedCellsAfterSourceMutation(previousSnapshot, cell)) {
+        this.clearGeneratedCellsBySource(sheetId, id);
+      }
       return;
     }
     sheet.cells[id] = cell;
+    if (shouldClearGeneratedCellsAfterSourceMutation(previousSnapshot, cell)) {
+      this.clearGeneratedCellsBySource(sheetId, id);
+    }
   }
 
   setCellFormat(sheetId, cellId, format) {
@@ -1596,6 +1652,34 @@ export class WorkbookStorageAdapter {
       }
     }
 
+    return total;
+  }
+
+  pruneStaleGeneratedCells() {
+    var total = 0;
+    var changed = true;
+    while (changed) {
+      changed = false;
+      var sheetIds = this.listSheetIds();
+      for (var sheetIndex = 0; sheetIndex < sheetIds.length; sheetIndex++) {
+        var sheetId = sheetIds[sheetIndex];
+        var ids = this.listCellIds(sheetId);
+        for (var i = 0; i < ids.length; i++) {
+          var cellId = String(ids[i] || '').toUpperCase();
+          var cell = this.getCellRecord(sheetId, cellId);
+          var generatedBy = String((cell && cell.generatedBy) || '')
+            .trim()
+            .toUpperCase();
+          if (!generatedBy) continue;
+          if (isActiveGeneratedCellSource(this.getCellRecord(sheetId, generatedBy))) {
+            continue;
+          }
+          this.setCellSource(sheetId, cellId, '', { generatedBy: '' });
+          total += 1;
+          changed = true;
+        }
+      }
+    }
     return total;
   }
 

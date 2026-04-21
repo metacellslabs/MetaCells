@@ -2,6 +2,12 @@ import { cleanupViewportRendering as cleanupViewportRenderingRuntime } from './v
 import { cleanupCellPrefixMenus } from './cell-prefix-menu-runtime.js';
 
 export function destroySpreadsheetAppRuntime(app) {
+  if (
+    app.grid &&
+    typeof app.grid.disconnectPointerMetricsObservers === 'function'
+  ) {
+    app.grid.disconnectPointerMetricsObservers();
+  }
   if (typeof app.detachSheetEventSubscription === 'function') {
     app.detachSheetEventSubscription();
     app.detachSheetEventSubscription = null;

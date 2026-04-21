@@ -427,7 +427,16 @@ export class FormulaEngine {
         }
         return tableResult;
       }
-      if (raw.charAt(0) !== '=') return this.coerce(raw);
+      if (raw.charAt(0) !== '=') {
+        return this.coerce(
+          this.expandResolvableMentionsInTextValue(
+            sheetId,
+            raw,
+            stack,
+            options,
+          ),
+        );
+      }
       var equalFormulaSpec = this.parseFormulaDisplayPlaceholder(
         this.stripOptionalFormulaQuestionMarker(raw.substring(1)),
       );

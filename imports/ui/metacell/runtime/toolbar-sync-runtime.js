@@ -1,5 +1,9 @@
 import { AI_MODE } from './constants.js';
-import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
+import {
+  getAIResultMode,
+  isAIFormula,
+  isExplicitAsyncAIFormula,
+} from '../../../lib/ai-formula.js';
 import { getFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import { getToolbarPickerOpenState, setToolbarPickerOpenState } from './toolbar-popover-runtime.js';
 import { getBordersPresetValue } from './toolbar-actions-runtime.js';
@@ -66,7 +70,10 @@ function getAIResultModeForCell(app, cellId, rawValue) {
 }
 
 function isManualAIFormulaRaw(rawValue, metaValue) {
-  return isAIFormula(rawValue, metaValue);
+  return (
+    isAIFormula(rawValue, metaValue) ||
+    isExplicitAsyncAIFormula(rawValue, metaValue)
+  );
 }
 
 function hasPendingManualAIWork(app) {

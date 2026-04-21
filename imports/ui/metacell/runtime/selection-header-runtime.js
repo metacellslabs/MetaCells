@@ -1,5 +1,36 @@
 import { focusGridCellInput } from './grid-cell-runtime.js';
+import { resolveGridCellAtPoint } from './grid-pointer-hit-test-runtime.js';
 import { getSelectionRangeState, setSelectionRangeState } from './selection-range-facade.js';
+
+function isPointerWithinCellBounds(app, cell, event) {
+  var resolved =
+    app &&
+    event &&
+    typeof event.clientX === 'number' &&
+    typeof event.clientY === 'number'
+      ? resolveGridCellAtPoint(app, event.clientX, event.clientY)
+      : null;
+  if (resolved) {
+    return resolved.cell === cell;
+  }
+  if (
+    !cell ||
+    !event ||
+    typeof event.clientX !== 'number' ||
+    typeof event.clientY !== 'number' ||
+    typeof cell.getBoundingClientRect !== 'function'
+  ) {
+    return true;
+  }
+  var rect = cell.getBoundingClientRect();
+  var tolerance = 0.5;
+  return !(
+    event.clientX < rect.left - tolerance ||
+    event.clientX > rect.right + tolerance ||
+    event.clientY < rect.top - tolerance ||
+    event.clientY > rect.bottom + tolerance
+  );
+}
 
 export function clearHeaderSelectionHighlight(app) {
   var maxRow = app.table.rows.length - 1;
@@ -50,67 +81,60 @@ export function updateAxisHeaderHighlight(app) {
 }
 
 export function bindHeaderSelectionEvents(app) {
-  var headerRow = app.table.rows[0];
-  for (var colIndex = 1; colIndex < headerRow.cells.length; colIndex++) {
-    var colHeader = headerRow.cells[colIndex];
-    if (colHeader.dataset.boundHeaderSelection === 'true') continue;
-    colHeader.dataset.boundHeaderSelection = 'true';
-    colHeader.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      if (
-        e.target.closest &&
-        (e.target.closest('.col-resize-handle') ||
-          e.target.closest('.sort-button'))
-      )
-        return;
-      e.preventDefault();
-      startHeaderSelectionDrag(app, 'col', e.currentTarget.cellIndex);
-    });
-    colHeader.addEventListener('click', (e) => {
-      if (e.button !== 0) return;
-      if (
-        e.target.closest &&
-        (e.target.closest('.col-resize-handle') ||
-          e.target.closest('.sort-button'))
-      ) {
-        return;
-      }
-      e.preventDefault();
-      applyHeaderSelectionRange(
-        app,
-        'col',
-        e.currentTarget.cellIndex,
-        e.currentTarget.cellIndex,
-      );
-    });
-  }
+  if (!app || !app.table) return;
+  if (app.table.dataset.boundHeaderSelection === 'true') return;
+  app.table.dataset.boundHeaderSelection = 'true';
 
-  for (var rowIndex = 1; rowIndex < app.table.rows.length; rowIndex++) {
-    var rowHeader = app.table.rows[rowIndex].cells[0];
-    if (rowHeader.dataset.boundHeaderSelection === 'true') continue;
-    rowHeader.dataset.boundHeaderSelection = 'true';
-    rowHeader.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      if (e.target.closest && e.target.closest('.row-resize-handle')) return;
-      e.preventDefault();
-      startHeaderSelectionDrag(
-        app,
-        'row',
-        e.currentTarget.parentElement.rowIndex,
-      );
-    });
-    rowHeader.addEventListener('click', (e) => {
-      if (e.button !== 0) return;
-      if (e.target.closest && e.target.closest('.row-resize-handle')) return;
-      e.preventDefault();
-      applyHeaderSelectionRange(
-        app,
-        'row',
-        e.currentTarget.parentElement.rowIndex,
-        e.currentTarget.parentElement.rowIndex,
-      );
-    });
+  app.table.addEventListener('mousedown', function (event) {
+    var headerTarget = resolveHeaderSelectionTarget(app, event);
+    if (!headerTarget) return;
+    event.preventDefault();
+    startHeaderSelectionDrag(app, headerTarget.mode, headerTarget.index);
+  });
+
+  app.table.addEventListener('click', function (event) {
+    var headerTarget = resolveHeaderSelectionTarget(app, event);
+    if (!headerTarget) return;
+    event.preventDefault();
+    applyHeaderSelectionRange(
+      app,
+      headerTarget.mode,
+      headerTarget.index,
+      headerTarget.index,
+    );
+  });
+}
+
+function resolveHeaderSelectionTarget(app, event) {
+  if (!event || event.button !== 0 || !event.target || !event.target.closest) {
+    return null;
   }
+  var cell = event.target.closest('td');
+  if (!cell || !cell.parentElement) return null;
+  if (!isPointerWithinCellBounds(app, cell, event)) return null;
+
+  var rowIndex = cell.parentElement.rowIndex;
+  var cellIndex = cell.cellIndex;
+  if (rowIndex === 0 && cellIndex > 0) {
+    if (
+      event.target.closest('.col-resize-handle') ||
+      event.target.closest('.sort-button')
+    ) {
+      return null;
+    }
+    return {
+      mode: 'col',
+      index: cellIndex,
+    };
+  }
+  if (rowIndex > 0 && cellIndex === 0) {
+    if (event.target.closest('.row-resize-handle')) return null;
+    return {
+      mode: 'row',
+      index: rowIndex,
+    };
+  }
+  return null;
 }
 
 export function startHeaderSelectionDrag(app, mode, anchorIndex) {
@@ -136,9 +160,22 @@ export function startHeaderSelectionDrag(app, mode, anchorIndex) {
 
 export function onHeaderSelectionDragMove(app, event) {
   if (!app.headerSelectionDrag) return;
-  var el = document.elementFromPoint(event.clientX, event.clientY);
-  if (!el || !el.closest) return;
-  var td = el.closest('td');
+  var resolved =
+    event &&
+    typeof event.clientX === 'number' &&
+    typeof event.clientY === 'number'
+      ? resolveGridCellAtPoint(app, event.clientX, event.clientY)
+      : null;
+  var td = resolved && resolved.cell ? resolved.cell : null;
+  if (
+    !td &&
+    typeof document !== 'undefined' &&
+    document &&
+    typeof document.elementFromPoint === 'function'
+  ) {
+    var el = document.elementFromPoint(event.clientX, event.clientY);
+    td = el && el.closest ? el.closest('td') : null;
+  }
   if (!td) return;
   var mode = app.headerSelectionDrag.mode;
   var index =

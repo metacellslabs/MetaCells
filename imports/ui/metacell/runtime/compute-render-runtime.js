@@ -320,6 +320,7 @@ export function applyComputedCellRender(app, input, options) {
       aiSkeleton: model.showAISkeleton,
       aiSkeletonVariant: model.aiSkeletonVariant,
       error: !!model.errorHint,
+      errorTitle: model.errorHint,
       state: model.cellState,
       alignRight: !model.showFormulas && model.formatMeta.isNumeric,
       align: model.showFormulas ? 'left' : model.formatMeta.align,

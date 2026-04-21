@@ -9,7 +9,10 @@ import {
   resolveCellAttachment,
 } from './attachment-cell-facade.js';
 import { clearAttachmentToPlaceholder } from './attachment-selection-facade.js';
+import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.js';
 import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
+
+var FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS = 180;
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -389,6 +392,8 @@ function resolveCellInputFromPoint(app, clientX, clientY) {
   if (actions) actions.style.pointerEvents = 'none';
   var target = null;
   try {
+    var surfaceInput = resolveGridCellInputFromPoint(app, clientX, clientY);
+    if (surfaceInput) return surfaceInput;
     target = document.elementFromPoint(clientX, clientY);
   } finally {
     if (actions) actions.style.pointerEvents = previousPointerEvents;
@@ -396,6 +401,24 @@ function resolveCellInputFromPoint(app, clientX, clientY) {
   var cell = target && target.closest ? target.closest('td') : null;
   if (!cell) return null;
   return cell.querySelector('.cell-anchor-input');
+}
+
+function shouldDelayFloatingCellActionsHover() {
+  if (
+    typeof window === 'undefined' ||
+    !window ||
+    typeof window.matchMedia !== 'function'
+  ) {
+    return false;
+  }
+  return !!window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+}
+
+function clearFloatingCellActionsShowTimer(app) {
+  if (!app || !app.floatingCellActionsShowTimer) return;
+  clearTimeout(app.floatingCellActionsShowTimer);
+  app.floatingCellActionsShowTimer = null;
+  app.floatingCellActionsPendingInput = null;
 }
 
 function clearFloatingCellActionsHideTimer(app) {
@@ -466,7 +489,7 @@ export function ensureFloatingCellActions(app) {
     if (actions.classList.contains('is-open')) return;
     var input = resolveCellInputFromPoint(app, e.clientX, e.clientY);
     if (!input || input === app.floatingCellActionsInput) return;
-    showFloatingCellActions(app, input);
+    requestFloatingCellActionsHover(app, input);
   });
   actions.addEventListener('mouseenter', function () {
     clearFloatingCellActionsHideTimer(app);
@@ -503,7 +526,35 @@ export function ensureFloatingCellActions(app) {
   return actions;
 }
 
-export function showFloatingCellActions(app, input) {
+export function requestFloatingCellActionsHover(app, input) {
+  if (!app || !input || !input.parentElement) return;
+  if (!shouldDelayFloatingCellActionsHover()) {
+    showFloatingCellActions(app, input, { skipHoverDelay: true });
+    return;
+  }
+  var actions = ensureFloatingCellActions(app);
+  if (
+    actions &&
+    actions.classList.contains('is-visible') &&
+    app.floatingCellActionsInput === input
+  ) {
+    return;
+  }
+  if (app.floatingCellActionsPendingInput === input) return;
+  clearFloatingCellActionsHideTimer(app);
+  clearFloatingCellActionsShowTimer(app);
+  app.floatingCellActionsPendingInput = input;
+  app.floatingCellActionsShowTimer = setTimeout(function () {
+    app.floatingCellActionsShowTimer = null;
+    var pendingInput = app.floatingCellActionsPendingInput;
+    app.floatingCellActionsPendingInput = null;
+    if (!pendingInput) return;
+    showFloatingCellActions(app, pendingInput, { skipHoverDelay: true });
+  }, FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS);
+}
+
+export function showFloatingCellActions(app, input, options) {
+  var opts = options && typeof options === 'object' ? options : {};
   if (!app || !input || !input.parentElement) return;
   var cell = input.parentElement;
   if (
@@ -514,7 +565,12 @@ export function showFloatingCellActions(app, input) {
     hideFloatingCellActions(app, { force: true });
     return;
   }
+  if (!opts.skipHoverDelay && shouldDelayFloatingCellActionsHover()) {
+    requestFloatingCellActionsHover(app, input);
+    return;
+  }
   clearFloatingCellActionsHideTimer(app);
+  clearFloatingCellActionsShowTimer(app);
   var actions = ensureFloatingCellActions(app);
   if (!actions) return;
   var position = resolveFloatingCellActionsPosition(app, input);
@@ -555,6 +611,7 @@ export function syncFloatingCellActionsPosition(app) {
 
 export function scheduleFloatingCellActionsHide(app, delay) {
   if (!app) return;
+  clearFloatingCellActionsShowTimer(app);
   clearFloatingCellActionsHideTimer(app);
   app.floatingCellActionsHideTimer = setTimeout(function () {
     app.floatingCellActionsHideTimer = null;
@@ -567,6 +624,7 @@ export function hideFloatingCellActions(app, options) {
   var actions = getFloatingCellActionsRoot(app);
   if (!actions) return;
   if (opts.force) {
+    clearFloatingCellActionsShowTimer(app);
     clearFloatingCellActionsHideTimer(app);
   }
   if (!opts.force && actions.classList.contains('is-open')) return;

@@ -52,6 +52,50 @@ function shouldHandleFormulaMentionArrow(app, input, raw, event) {
   return hasFormulaMentionPreview(app, input);
 }
 
+function getClipboardText(clipboardData) {
+  if (!clipboardData || typeof clipboardData.getData !== 'function') return '';
+  return String(clipboardData.getData('text/plain') || '');
+}
+
+function isStructuredGridPasteText(text) {
+  var normalized = String(text || '').replace(/\r/g, '');
+  if (!normalized) return false;
+  return normalized.indexOf('\t') !== -1 || normalized.indexOf('\n') !== -1;
+}
+
+function endCellEditingForStructuredPaste(app, input) {
+  if (!app || !input || !app.isEditingCell(input)) return;
+  if (input.parentElement) {
+    input.parentElement.classList.remove('formula-bar-editing');
+  }
+  if (app.grid && typeof app.grid.setEditing === 'function') {
+    app.grid.setEditing(input, false);
+  }
+  if (typeof app.clearEditingSession === 'function') {
+    app.clearEditingSession({ cellId: input.id });
+  }
+  if (app.editStartRawByCell) {
+    delete app.editStartRawByCell[input.id];
+  }
+  app.formulaRefCursorId = null;
+  app.formulaMentionPreview = null;
+  if (typeof app.syncAIDraftLock === 'function') {
+    app.syncAIDraftLock();
+  }
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState();
+  }
+}
+
+function handleStructuredGridPaste(app, input, clipboardData) {
+  if (!app || typeof app.applyPastedText !== 'function') return false;
+  var text = getClipboardText(clipboardData);
+  if (!isStructuredGridPasteText(text)) return false;
+  endCellEditingForStructuredPaste(app, input);
+  app.applyPastedText(text);
+  return true;
+}
+
 export function bindCellInputEditingEvents(app, input) {
   if (!input || input.dataset.boundEditing === 'true') return;
   input.dataset.boundEditing = 'true';
@@ -172,6 +216,9 @@ export function bindCellInputEditingEvents(app, input) {
         e.preventDefault();
         return;
       }
+    }
+    if (handleStructuredGridPaste(app, input, e.clipboardData || null)) {
+      e.preventDefault();
     }
   });
 

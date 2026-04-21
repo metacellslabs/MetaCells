@@ -119,13 +119,6 @@ export function handleWorkbookGlobalKeydown(app, e) {
       app.copySelectedRangeToClipboard();
       return true;
     }
-    if (!isEditableTarget && !app.isReportActive() && key === 'v' && app.activeInput) {
-      e.preventDefault();
-      if (typeof app.pasteFromClipboard === 'function') {
-        app.pasteFromClipboard();
-      }
-      return true;
-    }
     if (!isEditableTarget && !app.isReportActive() && key === 'x' && app.activeInput) {
       e.preventDefault();
       if (typeof app.cutSelectedRangeToClipboard === 'function') {

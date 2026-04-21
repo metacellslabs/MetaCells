@@ -13,6 +13,7 @@ import {
   clearDependencyHighlight,
   collectDependencyHintsFromRaw,
 } from './selection-dependency-runtime.js';
+import { hideFloatingCellActions } from './cell-actions-runtime.js';
 import {
   cellHasAnyRawValue,
   extendSelectionRangeTowardCell,
@@ -106,6 +107,13 @@ export function startEditingCell(app, input) {
 export function setActiveInput(app, input) {
   if (app.activeInput && app.activeInput.parentElement) {
     app.activeInput.parentElement.classList.remove('active-cell');
+  }
+  if (
+    app &&
+    app.floatingCellActionsInput &&
+    app.floatingCellActionsInput !== input
+  ) {
+    hideFloatingCellActions(app, { force: true });
   }
   app.activeInput = input;
   if (typeof app.setSelectionActiveCellId === 'function') {

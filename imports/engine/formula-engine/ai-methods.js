@@ -1163,6 +1163,7 @@ export const aiMethods = {
     var startIndex =
       typeof fillStartFromIndex === 'number' ? fillStartFromIndex : 1;
 
+    var resolvedItems = null;
     var immediateResult = this.aiService.list(
       prompt,
       total,
@@ -1187,7 +1188,9 @@ export const aiMethods = {
           }
           return;
         }
-        var rows = (Array.isArray(items) ? items : [])
+        var itemList = Array.isArray(items) ? items : [];
+        resolvedItems = itemList;
+        var rows = itemList
           .slice(startIndex)
           .map((item) => [String(item == null ? '' : item)]);
         this.spillMatrixToSheet(
@@ -1221,15 +1224,21 @@ export const aiMethods = {
       },
     );
     if (runtimeMeta) {
-      var cachedItems = Array.isArray(immediateResult) ? immediateResult : [];
-      runtimeMeta.spillMatrix = this.buildAISpillPresentationMatrix(
-        'list',
-        cachedItems
-          .slice(startIndex)
-          .map(function (item) {
-            return [String(item == null ? '' : item)];
-          }),
-      );
+      var cachedItems = Array.isArray(resolvedItems)
+        ? resolvedItems
+        : Array.isArray(immediateResult)
+          ? immediateResult
+          : [];
+      runtimeMeta.spillMatrix = cachedItems.length
+        ? this.buildAISpillPresentationMatrix(
+            'list',
+            cachedItems
+              .slice(startIndex)
+              .map(function (item) {
+                return [String(item == null ? '' : item)];
+              }),
+          )
+        : [];
     }
     return immediateResult;
   },
@@ -1418,11 +1427,11 @@ export const aiMethods = {
             options,
           );
           return String(value == null ? '' : value);
-        })
-        .filter((value) => value.trim() !== '');
+        });
       if (generatedValues.length) {
         return generatedValues
           .slice(3)
+          .filter((value) => value.trim() !== '')
           .join('\n');
       }
     }

@@ -135,6 +135,79 @@ export function SheetFormulaBarFormatRow({
     ? `${attachmentProviderUi.label}: ${attachmentProviderName}`
     : attachmentProviderName;
 
+  const handleCellFormatPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.cell-format-option')
+        : null;
+    if (!option) return;
+    const format = String(option.getAttribute('data-format') || '');
+    if (!format) return;
+    onApplyCellFormat(format);
+  };
+
+  const handleCellAlignGroupClick = (event) => {
+    const button =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.cell-align-button')
+        : null;
+    if (!button) return;
+    onApplyCellAlign(String(button.getAttribute('data-align') || 'left'));
+  };
+
+  const handleCellBordersPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.cell-borders-option')
+        : null;
+    if (!option) return;
+    onApplyCellBordersPreset(String(option.getAttribute('data-preset') || 'none'));
+  };
+
+  const handleBgColorPopoverClick = (event) => {
+    const chip =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.cell-bg-color-chip')
+        : null;
+    if (!chip) return;
+    const color = chip.getAttribute('data-color');
+    if (color == null) return;
+    onApplyCellBgColor(color);
+  };
+
+  const handleCellFontFamilyPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.cell-font-family-option')
+        : null;
+    if (!option) return;
+    onApplyCellFontFamily(
+      String(option.getAttribute('data-font-family') || 'default'),
+    );
+  };
+
+  const handleAiResultPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.toolbar-ai-result-option')
+        : null;
+    if (!option) return;
+    const mode = String(option.getAttribute('data-ai-result-mode') || '');
+    if (!mode) return;
+    onApplyAIResultMode(mode);
+    setAiResultMenuOpen(false);
+  };
+
+  const handleAttachmentProviderPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.toolbar-provider-option')
+        : null;
+    if (!option) return;
+    const providerId = option.getAttribute('data-provider-id');
+    onApplyAttachmentProviderSelection(providerId == null ? undefined : providerId);
+  };
+
   const clearCellFormatCloseTimer = () => {
     if (cellFormatCloseTimerRef.current != null) {
       window.clearTimeout(cellFormatCloseTimerRef.current);
@@ -326,6 +399,7 @@ export function SheetFormulaBarFormatRow({
               id="cell-format-popover"
               className="cell-format-popover"
               hidden={!formulaBarUi.formatPickerOpen}
+              onClick={handleCellFormatPopoverClick}
             >
               {[
                 'text',
@@ -345,7 +419,6 @@ export function SheetFormulaBarFormatRow({
                   className="cell-format-option"
                   isActive={formulaBarUi.currentFormat === format}
                   data-format={format}
-                  onClick={() => onApplyCellFormat(format)}
                 >
                   {getFormatLabel(format)}
                 </ToolbarDropdownOption>
@@ -396,6 +469,7 @@ export function SheetFormulaBarFormatRow({
             className="cell-align-group"
             role="group"
             aria-label="Cell align"
+            onClick={handleCellAlignGroupClick}
           >
             {['left', 'center', 'right'].map((align) => (
               <button
@@ -406,7 +480,6 @@ export function SheetFormulaBarFormatRow({
                   formulaBarUi.align === align ? ' is-active' : ''
                 }`}
                 data-align={align}
-                onClick={() => onApplyCellAlign(align)}
                 aria-label={`Align ${align}`}
                 title={`Align ${align}`}
               >
@@ -453,6 +526,7 @@ export function SheetFormulaBarFormatRow({
               id="cell-borders-popover"
               className="cell-borders-popover"
               hidden={!formulaBarUi.bordersPickerOpen}
+              onClick={handleCellBordersPopoverClick}
             >
               {BORDER_PRESETS.map(([preset, icon]) => (
                 <button
@@ -465,7 +539,6 @@ export function SheetFormulaBarFormatRow({
                       : ''
                   }`}
                   data-preset={preset}
-                  onClick={() => onApplyCellBordersPreset(preset)}
                   aria-label={`${preset} border`}
                   title={`${preset} border`}
                 >
@@ -508,6 +581,7 @@ export function SheetFormulaBarFormatRow({
               id="cell-bg-color-popover"
               className="cell-bg-color-popover"
               hidden={!formulaBarUi.bgColorPickerOpen}
+              onClick={handleBgColorPopoverClick}
             >
               <div className="cell-bg-color-section">
                 <span className="cell-bg-color-heading">Standard</span>
@@ -519,7 +593,6 @@ export function SheetFormulaBarFormatRow({
                       !formulaBarUi.backgroundColor ? ' is-active' : ''
                     }`}
                     data-color=""
-                    onClick={() => onApplyCellBgColor('')}
                     title="No fill"
                   >
                     <span className="cell-bg-color-chip-label">None</span>
@@ -535,7 +608,6 @@ export function SheetFormulaBarFormatRow({
                           : ''
                       }`}
                       data-color={color}
-                      onClick={() => onApplyCellBgColor(color)}
                       title={title}
                       style={{ '--chip-color': color }}
                     ></button>
@@ -561,7 +633,6 @@ export function SheetFormulaBarFormatRow({
                             : ''
                         }`}
                         data-color={color}
-                        onClick={() => onApplyCellBgColor(color)}
                         title={color}
                         style={{ '--chip-color': color }}
                       ></button>
@@ -642,6 +713,7 @@ export function SheetFormulaBarFormatRow({
               id="cell-font-family-popover"
               className="cell-font-family-popover"
               hidden={!formulaBarUi.fontFamilyPickerOpen}
+              onClick={handleCellFontFamilyPopoverClick}
             >
               {[
                 ['default', 'System UI', 'inherit'],
@@ -657,7 +729,6 @@ export function SheetFormulaBarFormatRow({
                   isActive={String(formulaBarUi.fontFamily || 'default') === fontFamily}
                   data-font-family={fontFamily}
                   style={{ fontFamily: styleFontFamily }}
-                  onClick={() => onApplyCellFontFamily(fontFamily)}
                 >
                   {label}
                 </ToolbarDropdownOption>
@@ -809,7 +880,10 @@ export function SheetFormulaBarFormatRow({
             </LucideIcon>
           </button>
           {aiResultMenuOpen ? (
-            <ToolbarDropdownPopover className="toolbar-ai-result-popover">
+            <ToolbarDropdownPopover
+              className="toolbar-ai-result-popover"
+              onClick={handleAiResultPopoverClick}
+            >
               {[
                 ['none', 'None', 'Treat the cell as regular text with no prompt shortcut'],
                 ['value', 'Value', 'One generated value in the current cell'],
@@ -820,10 +894,7 @@ export function SheetFormulaBarFormatRow({
                   key={mode}
                   className="toolbar-ai-result-option"
                   isActive={formulaBarUi.aiResultMode === mode}
-                  onClick={() => {
-                    onApplyAIResultMode(mode);
-                    setAiResultMenuOpen(false);
-                  }}
+                  data-ai-result-mode={mode}
                 >
                   <span className="toolbar-ai-result-option-inline">
                     <span className="toolbar-ai-result-option-title">{label}</span>
@@ -877,7 +948,10 @@ export function SheetFormulaBarFormatRow({
             </LucideIcon>
           </button>
           {attachmentProviderMenuOpen ? (
-            <ToolbarDropdownPopover className="toolbar-provider-popover">
+            <ToolbarDropdownPopover
+              className="toolbar-provider-popover"
+              onClick={handleAttachmentProviderPopoverClick}
+            >
               {Array.isArray(attachmentProviderUi.providerOptions) &&
               attachmentProviderUi.providerOptions.length ? (
                 attachmentProviderUi.providerOptions.map((provider) => {
@@ -889,9 +963,7 @@ export function SheetFormulaBarFormatRow({
                       key={provider.id || provider.name}
                       className="toolbar-provider-option"
                       isActive={isActive}
-                      onClick={() => {
-                        onApplyAttachmentProviderSelection(provider.id);
-                      }}
+                      data-provider-id={provider.id}
                     >
                       <span className="toolbar-provider-option-title">
                         {provider.name}

@@ -1,0 +1,542 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { rpc } from '../../../../lib/rpc-client.js';
+import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
+
+const DEFAULT_ACTION_ACTOR_ID = 'local-user';
+const APPROVAL_ARCHIVE_PAGE_SIZE = 20;
+
+function normalizeActionRequests(items) {
+  return Array.isArray(items) ? items : [];
+}
+
+function getActionRequestId(request) {
+  return String(request && request._id ? request._id : '').trim();
+}
+
+function isPendingActionRequest(request) {
+  const status = String(request && request.status ? request.status : '')
+    .trim()
+    .toLowerCase();
+  return status === 'pending' || status === 'partially-approved';
+}
+
+function mergePendingActionRequest(currentRequests, request) {
+  const requestId = getActionRequestId(request);
+  if (!requestId) return currentRequests;
+  const nextRequests = Array.isArray(currentRequests) ? currentRequests.slice() : [];
+  const existingIndex = nextRequests.findIndex((item) => getActionRequestId(item) === requestId);
+
+  if (!isPendingActionRequest(request)) {
+    if (existingIndex === -1) return currentRequests;
+    nextRequests.splice(existingIndex, 1);
+    return nextRequests;
+  }
+
+  if (existingIndex === -1) {
+    return [request].concat(nextRequests);
+  }
+  nextRequests[existingIndex] = request;
+  return nextRequests;
+}
+
+export function useSheetApprovals({ sheetId, workbookUiState, appRef }) {
+  const approvalListRef = useRef(null);
+  const approvalCardRefs = useRef({});
+  const previousApprovalRequestIdsRef = useRef(null);
+  const pendingApprovalScrollRequestIdRef = useRef('');
+  const [approvalRequests, setApprovalRequests] = useState([]);
+  const [approvalArchiveRequests, setApprovalArchiveRequests] = useState([]);
+  const [isApprovalSidebarOpen, setIsApprovalSidebarOpen] = useState(false);
+  const [approvalSidebarMode, setApprovalSidebarMode] = useState('pending');
+  const [approvalBadgePulseKey, setApprovalBadgePulseKey] = useState(0);
+  const [isLoadingApprovalRequests, setIsLoadingApprovalRequests] = useState(false);
+  const [isLoadingApprovalArchive, setIsLoadingApprovalArchive] = useState(false);
+  const [isLoadingMoreApprovalArchive, setIsLoadingMoreApprovalArchive] = useState(false);
+  const [approvalArchiveHasMore, setApprovalArchiveHasMore] = useState(false);
+  const [approvalPendingErrorText, setApprovalPendingErrorText] = useState('');
+  const [approvalArchiveErrorText, setApprovalArchiveErrorText] = useState('');
+  const [busyApprovalRequestId, setBusyApprovalRequestId] = useState('');
+  const [activeInteractionRequestId, setActiveInteractionRequestId] = useState('');
+  const [interactionDraft, setInteractionDraft] = useState('');
+  const [interactionErrorText, setInteractionErrorText] = useState('');
+
+  const loadApprovalRequests = useCallback(() => {
+    if (!sheetId) {
+      setApprovalRequests([]);
+      setIsLoadingApprovalRequests(false);
+      return Promise.resolve([]);
+    }
+    setIsLoadingApprovalRequests(true);
+    setApprovalPendingErrorText('');
+    return rpc('actions.listPending', {
+      actorId: DEFAULT_ACTION_ACTOR_ID,
+      sheetDocumentId: sheetId,
+    })
+      .then((items) => {
+        const normalized = normalizeActionRequests(items);
+        setApprovalRequests(normalized);
+        setIsLoadingApprovalRequests(false);
+        return normalized;
+      })
+      .catch((error) => {
+        console.error('Failed to load approval requests', error);
+        setApprovalRequests([]);
+        setApprovalPendingErrorText(
+          error.reason || error.message || 'Failed to load approvals',
+        );
+        setIsLoadingApprovalRequests(false);
+        return [];
+      });
+  }, [sheetId]);
+
+  const loadApprovalArchivePage = useCallback(
+    ({ offset = 0, append = false } = {}) => {
+      if (!sheetId) {
+        setApprovalArchiveRequests([]);
+        setApprovalArchiveHasMore(false);
+        setIsLoadingApprovalArchive(false);
+        setIsLoadingMoreApprovalArchive(false);
+        return Promise.resolve({ items: [], hasMore: false });
+      }
+      if (append) {
+        setIsLoadingMoreApprovalArchive(true);
+      } else {
+        setIsLoadingApprovalArchive(true);
+      }
+      setApprovalArchiveErrorText('');
+      return rpc('actions.listHistory', {
+        actorId: DEFAULT_ACTION_ACTOR_ID,
+        sheetDocumentId: sheetId,
+        status: 'confirmed',
+        offset,
+        limit: APPROVAL_ARCHIVE_PAGE_SIZE,
+      })
+        .then((result) => {
+          const items = normalizeActionRequests(result && result.items);
+          setApprovalArchiveRequests((current) => {
+            if (!append) return items;
+            const seen = new Set(
+              current.map((item) => String(item && item._id ? item._id : '')),
+            );
+            return current.concat(
+              items.filter((item) => {
+                const requestId = String(item && item._id ? item._id : '');
+                if (!requestId || seen.has(requestId)) return false;
+                seen.add(requestId);
+                return true;
+              }),
+            );
+          });
+          setApprovalArchiveHasMore(result && result.hasMore === true);
+          setIsLoadingApprovalArchive(false);
+          setIsLoadingMoreApprovalArchive(false);
+          return {
+            items,
+            hasMore: result && result.hasMore === true,
+          };
+        })
+        .catch((error) => {
+          console.error('Failed to load approval archive', error);
+          if (!append) {
+            setApprovalArchiveRequests([]);
+          }
+          setApprovalArchiveErrorText(
+            error.reason || error.message || 'Failed to load approval archive',
+          );
+          setApprovalArchiveHasMore(false);
+          setIsLoadingApprovalArchive(false);
+          setIsLoadingMoreApprovalArchive(false);
+          return { items: [], hasMore: false };
+        });
+    },
+    [sheetId],
+  );
+
+  useEffect(() => {
+    loadApprovalRequests();
+  }, [loadApprovalRequests]);
+
+  useEffect(() => {
+    setApprovalArchiveRequests([]);
+    setApprovalArchiveHasMore(false);
+    setApprovalArchiveErrorText('');
+  }, [sheetId]);
+
+  useEffect(() => {
+    if (approvalSidebarMode !== 'archive' || !isApprovalSidebarOpen) return;
+    if (approvalArchiveRequests.length) return;
+    loadApprovalArchivePage({ offset: 0, append: false });
+  }, [
+    approvalArchiveRequests.length,
+    approvalSidebarMode,
+    isApprovalSidebarOpen,
+    loadApprovalArchivePage,
+  ]);
+
+  useEffect(() => {
+    if (!isApprovalSidebarOpen || approvalSidebarMode === 'archive') {
+      setActiveInteractionRequestId('');
+      setInteractionDraft('');
+      setInteractionErrorText('');
+    }
+  }, [approvalSidebarMode, isApprovalSidebarOpen]);
+
+  useEffect(() => {
+    const previousIds = previousApprovalRequestIdsRef.current;
+    const nextIds = approvalRequests.map((item) => String(item && item._id ? item._id : ''));
+    previousApprovalRequestIdsRef.current = nextIds;
+    if (!previousIds) return;
+
+    const previousIdSet = new Set(previousIds);
+    const addedRequests = approvalRequests.filter((item) => {
+      const requestId = String(item && item._id ? item._id : '');
+      return requestId && !previousIdSet.has(requestId);
+    });
+    if (!addedRequests.length) return;
+
+    const activeCellId = String(
+      workbookUiState && workbookUiState.activeCellId
+        ? workbookUiState.activeCellId
+        : '',
+    )
+      .trim()
+      .toUpperCase();
+    const preferredRequest =
+      addedRequests.find(
+        (item) =>
+          String(item && item.cellId ? item.cellId : '').trim().toUpperCase() ===
+          activeCellId,
+      ) || addedRequests[0];
+    const requestId = String(preferredRequest && preferredRequest._id ? preferredRequest._id : '');
+    if (!requestId) return;
+    setApprovalBadgePulseKey((current) => current + 1);
+    pendingApprovalScrollRequestIdRef.current = requestId;
+
+    if (!isApprovalSidebarOpen || approvalSidebarMode === 'archive') return;
+
+    if (preferredRequest && preferredRequest.payload && preferredRequest.payload.interaction) {
+      setActiveInteractionRequestId(requestId);
+    }
+  }, [approvalRequests, approvalSidebarMode, isApprovalSidebarOpen, workbookUiState]);
+
+  useEffect(() => {
+    if (!activeInteractionRequestId) return;
+    const exists = approvalRequests.some(
+      (item) => String(item && item._id ? item._id : '') === activeInteractionRequestId,
+    );
+    if (!exists) {
+      setActiveInteractionRequestId('');
+      setInteractionDraft('');
+    }
+  }, [activeInteractionRequestId, approvalRequests]);
+
+  useEffect(() => {
+    if (!isApprovalSidebarOpen) return;
+    const requestId = String(pendingApprovalScrollRequestIdRef.current || '').trim();
+    if (!requestId) return;
+    const frameId = window.requestAnimationFrame(() => {
+      const node = approvalCardRefs.current[requestId];
+      if (node && typeof node.scrollIntoView === 'function') {
+        node.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'nearest',
+        });
+      } else if (
+        approvalListRef.current &&
+        typeof approvalListRef.current.scrollTo === 'function'
+      ) {
+        approvalListRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      pendingApprovalScrollRequestIdRef.current = '';
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isApprovalSidebarOpen, approvalRequests]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeServerEvents((message) => {
+      const event =
+        message &&
+        message.type === 'server.event' &&
+        message.event &&
+        typeof message.event === 'object'
+          ? message.event
+          : null;
+      if (!event) return;
+      if (String(event.scope || '') !== 'actions') return;
+
+      const payload =
+        event.payload && typeof event.payload === 'object' ? event.payload : {};
+      const request =
+        payload.request && typeof payload.request === 'object'
+          ? payload.request
+          : null;
+      if (
+        request &&
+        String(request.sheetDocumentId || '') === String(sheetId || '')
+      ) {
+        setApprovalRequests((current) => mergePendingActionRequest(current, request));
+        if (approvalSidebarMode === 'archive') {
+          loadApprovalArchivePage({ offset: 0, append: false });
+        }
+      }
+    });
+    return unsubscribe;
+  }, [approvalSidebarMode, loadApprovalArchivePage, sheetId]);
+
+  const handleRespondToApprovalRequest = useCallback(async (request, decision) => {
+    const requestId = String(request && request._id ? request._id : '').trim();
+    if (!requestId) return;
+    setBusyApprovalRequestId(requestId);
+    setApprovalPendingErrorText('');
+    try {
+      const updatedRequest = await rpc('actions.respond', {
+        requestId,
+        actorId: DEFAULT_ACTION_ACTOR_ID,
+        decision,
+        channel: 'desktop',
+      });
+      setApprovalRequests((current) => mergePendingActionRequest(current, updatedRequest));
+    } catch (error) {
+      console.error('Failed to respond to approval request', error);
+      setApprovalPendingErrorText(
+        error.reason || error.message || 'Failed to send approval response',
+      );
+    } finally {
+      setBusyApprovalRequestId('');
+    }
+  }, []);
+
+  const handleSendInteractionMessage = useCallback(
+    async (request) => {
+      const requestId = String(request && request._id ? request._id : '').trim();
+      const message = String(interactionDraft || '').trim();
+      if (!requestId || !message) return;
+      setBusyApprovalRequestId(requestId);
+      setInteractionErrorText('');
+      try {
+        await rpc('actions.respond', {
+          requestId,
+          actorId: DEFAULT_ACTION_ACTOR_ID,
+          decision: 'message',
+          message,
+          channel: 'desktop',
+        });
+        setInteractionDraft('');
+        await loadApprovalRequests();
+      } catch (error) {
+        console.error('Failed to send interact message', error);
+        setInteractionErrorText(
+          error.reason || error.message || 'Failed to send message',
+        );
+      } finally {
+        setBusyApprovalRequestId('');
+      }
+    },
+    [interactionDraft, loadApprovalRequests],
+  );
+
+  const handleOpenApprovalOrigin = useCallback(
+    (request) => {
+      const targetSheetId = String(request && request.sheetId ? request.sheetId : '').trim();
+      const targetCellId = String(request && request.cellId ? request.cellId : '')
+        .trim()
+        .toUpperCase();
+      if (!appRef.current || !targetSheetId || !targetCellId) return;
+      if (typeof appRef.current.switchToSheet === 'function') {
+        appRef.current.switchToSheet(targetSheetId);
+      }
+      window.requestAnimationFrame(() => {
+        if (!appRef.current) return;
+        if (typeof appRef.current.ensureGridCapacityForCellIds === 'function') {
+          appRef.current.ensureGridCapacityForCellIds([targetCellId]);
+        }
+        const input =
+          typeof appRef.current.getCellInput === 'function'
+            ? appRef.current.getCellInput(targetCellId)
+            : null;
+        const cell =
+          typeof appRef.current.getCellElement === 'function'
+            ? appRef.current.getCellElement(targetCellId)
+            : null;
+        if (cell && typeof cell.scrollIntoView === 'function') {
+          cell.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+            inline: 'center',
+          });
+        } else if (input && typeof input.scrollIntoView === 'function') {
+          input.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+            inline: 'center',
+          });
+        }
+        if (input) {
+          appRef.current.activeInput = input;
+          appRef.current.activeCellId = targetCellId;
+          if (typeof appRef.current.focusCellProxy === 'function') {
+            appRef.current.focusCellProxy(input);
+          } else if (typeof input.focus === 'function') {
+            input.focus();
+          }
+        }
+      });
+    },
+    [appRef],
+  );
+
+  const handleOpenApprovalRequestForCell = useCallback(
+    (targetSheetId, targetCellId) => {
+      const normalizedSheetId = String(targetSheetId || '').trim();
+      const normalizedCellId = String(targetCellId || '').trim().toUpperCase();
+      if (!normalizedCellId) return;
+      const matchingRequest = approvalRequests.find(
+        (item) =>
+          String(item && item.sheetId ? item.sheetId : '').trim() === normalizedSheetId &&
+          String(item && item.cellId ? item.cellId : '').trim().toUpperCase() ===
+            normalizedCellId,
+      );
+      if (matchingRequest && matchingRequest._id) {
+        pendingApprovalScrollRequestIdRef.current = String(matchingRequest._id || '');
+        if (matchingRequest.payload && matchingRequest.payload.interaction) {
+          setActiveInteractionRequestId(String(matchingRequest._id || ''));
+        }
+      }
+      setApprovalSidebarMode('pending');
+      setIsApprovalSidebarOpen(true);
+    },
+    [approvalRequests],
+  );
+
+  const handleToggleApprovalArchive = useCallback(() => {
+    const nextMode = approvalSidebarMode === 'archive' ? 'pending' : 'archive';
+    setApprovalSidebarMode(nextMode);
+    setIsApprovalSidebarOpen(true);
+    setActiveInteractionRequestId('');
+    setInteractionDraft('');
+    setInteractionErrorText('');
+  }, [approvalSidebarMode]);
+
+  const handleLoadMoreApprovalArchive = useCallback(() => {
+    if (isLoadingApprovalArchive || isLoadingMoreApprovalArchive || !approvalArchiveHasMore) {
+      return;
+    }
+    loadApprovalArchivePage({
+      offset: approvalArchiveRequests.length,
+      append: true,
+    });
+  }, [
+    approvalArchiveHasMore,
+    approvalArchiveRequests.length,
+    isLoadingApprovalArchive,
+    isLoadingMoreApprovalArchive,
+    loadApprovalArchivePage,
+  ]);
+
+  const handleToggleApprovalSidebar = useCallback(() => {
+    setIsApprovalSidebarOpen((current) => !current);
+  }, []);
+
+  const handleCloseApprovalSidebar = useCallback(() => {
+    setIsApprovalSidebarOpen(false);
+  }, []);
+
+  const handleBackFromInteraction = useCallback(() => {
+    setActiveInteractionRequestId('');
+    setInteractionDraft('');
+    setInteractionErrorText('');
+  }, []);
+
+  useEffect(() => {
+    if (!appRef.current) return undefined;
+    appRef.current.openConfirmationRequestForCell = handleOpenApprovalRequestForCell;
+    if (typeof window !== 'undefined') {
+      window.__metacellsOpenConfirmationRequest = (
+        targetSheetId,
+        targetCellId,
+      ) => {
+        handleOpenApprovalRequestForCell(targetSheetId, targetCellId);
+      };
+    }
+    return () => {
+      if (appRef.current) {
+        delete appRef.current.openConfirmationRequestForCell;
+      }
+      if (typeof window !== 'undefined') {
+        delete window.__metacellsOpenConfirmationRequest;
+      }
+    };
+  }, [appRef, handleOpenApprovalRequestForCell]);
+
+  useEffect(() => {
+    const handleOpenRequestTrigger = (event) => {
+      const target =
+        event && event.target && typeof event.target.closest === 'function'
+          ? event.target.closest('.cell-confirmation-request-link')
+          : null;
+      if (!target) return;
+      event.preventDefault();
+      if (typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      handleOpenApprovalRequestForCell(
+        String(target.getAttribute('data-sheet-id') || ''),
+        String(target.getAttribute('data-cell-id') || ''),
+      );
+    };
+    document.addEventListener('pointerdown', handleOpenRequestTrigger, true);
+    document.addEventListener('click', handleOpenRequestTrigger, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOpenRequestTrigger, true);
+      document.removeEventListener('click', handleOpenRequestTrigger, true);
+    };
+  }, [handleOpenApprovalRequestForCell]);
+
+  const visibleApprovalRequests =
+    approvalSidebarMode === 'archive' ? approvalArchiveRequests : approvalRequests;
+  const activeInteractionRequest =
+    approvalSidebarMode === 'pending' && activeInteractionRequestId
+      ? approvalRequests.find(
+          (item) =>
+            String(item && item._id ? item._id : '') === activeInteractionRequestId,
+        ) || null
+      : null;
+  const isLoadingVisibleApprovalRequests =
+    approvalSidebarMode === 'archive'
+      ? isLoadingApprovalArchive
+      : isLoadingApprovalRequests;
+  const visibleApprovalErrorText =
+    approvalSidebarMode === 'archive'
+      ? approvalArchiveErrorText
+      : approvalPendingErrorText;
+
+  return {
+    approvalRequests,
+    approvalBadgePulseKey,
+    isApprovalSidebarOpen,
+    approvalSidebarMode,
+    approvalArchiveHasMore,
+    isLoadingMoreApprovalArchive,
+    busyApprovalRequestId,
+    interactionDraft,
+    interactionErrorText,
+    activeInteractionRequest,
+    visibleApprovalRequests,
+    isLoadingVisibleApprovalRequests,
+    visibleApprovalErrorText,
+    approvalListRef,
+    approvalCardRefs,
+    setInteractionDraft,
+    setActiveInteractionRequestId,
+    handleRespondToApprovalRequest,
+    handleSendInteractionMessage,
+    handleOpenApprovalOrigin,
+    handleOpenApprovalRequestForCell,
+    handleToggleApprovalArchive,
+    handleLoadMoreApprovalArchive,
+    handleToggleApprovalSidebar,
+    handleCloseApprovalSidebar,
+    handleBackFromInteraction,
+  };
+}

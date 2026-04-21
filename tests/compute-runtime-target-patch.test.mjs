@@ -17,6 +17,7 @@ import {
   buildCellRenderModel,
 } from '../imports/ui/metacell/runtime/cell-render-model.js';
 import {
+  GridManager,
   shouldReplaceEditingProgressInput,
 } from '../imports/ui/metacell/runtime/grid-manager.js';
 
@@ -28,6 +29,60 @@ async function connectTestDb() {
     runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
     legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
   });
+}
+
+function createClassList(initialNames = []) {
+  const set = new Set(initialNames);
+  return {
+    add(name) {
+      set.add(String(name || ''));
+    },
+    remove(name) {
+      set.delete(String(name || ''));
+    },
+    contains(name) {
+      return set.has(String(name || ''));
+    },
+    toggle(name, force) {
+      const normalized = String(name || '');
+      if (!normalized) return false;
+      const nextValue =
+        typeof force === 'boolean' ? force : !set.has(normalized);
+      if (nextValue) set.add(normalized);
+      else set.delete(normalized);
+      return nextValue;
+    },
+  };
+}
+
+function createStyle() {
+  return {
+    setProperty(name, value) {
+      this[name] = value;
+    },
+  };
+}
+
+function createMockNode(className) {
+  const attributes = {};
+  return {
+    className,
+    classList: createClassList(String(className || '').split(/\s+/).filter(Boolean)),
+    style: createStyle(),
+    innerHTML: '',
+    attributes,
+    setAttribute(name, value) {
+      attributes[String(name || '')] = String(value || '');
+    },
+    removeAttribute(name) {
+      delete attributes[String(name || '')];
+    },
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(attributes, name)
+        ? attributes[name]
+        : null;
+    },
+  };
 }
 
 test('computeGrid returns runtime patch for explicit target cells even when unchanged', async () => {
@@ -221,4 +276,47 @@ test('AI render model prefers stored result over stale asking placeholder', () =
   const model = buildCellRenderModel(app, 'sheet-1', 'C2', {});
   assert.equal(model.displayValue, '782');
   assert.equal(model.showAISkeleton, false);
+});
+
+test('grid error render exposes full error message on output and status hover', () => {
+  const output = createMockNode('cell-output');
+  const lockNode = createMockNode('cell-lock-indicator');
+  const statusNode = createMockNode('cell-status');
+  const scheduleNode = createMockNode('cell-schedule-indicator');
+  const cell = createMockNode('');
+  cell.dataset = {};
+  cell.children = [output, lockNode, statusNode, scheduleNode];
+  const input = {
+    value: '',
+    style: createStyle(),
+    parentElement: cell,
+  };
+  const errorMessage = 'Formula syntax error: Unexpected token ;';
+
+  GridManager.prototype.renderCellValue.call(
+    {
+      escapeHtml(value) {
+        return String(value || '');
+      },
+      escapeForDoubleQuotedString(value) {
+        return String(value || '');
+      },
+      renderMarkdown(value) {
+        return String(value || '');
+      },
+    },
+    input,
+    '#ERROR',
+    false,
+    true,
+    {
+      error: true,
+      errorTitle: errorMessage,
+      state: 'error',
+    },
+  );
+
+  assert.equal(output.getAttribute('title'), errorMessage);
+  assert.equal(statusNode.getAttribute('title'), errorMessage);
+  assert.equal(cell.getAttribute('title'), errorMessage);
 });

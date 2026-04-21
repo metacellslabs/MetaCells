@@ -1069,6 +1069,62 @@ describe('metacells', function () {
       }
     });
 
+    it('snaps stale collapsed overlay caret to the end when the source editor already blurred', async function () {
+      const { focusEditorOverlayInput } = await import(
+        '../imports/ui/metacell/runtime/editor-overlay-runtime.js'
+      );
+      const { resolveEditorSelectionRange } = await import(
+        '../imports/ui/metacell/runtime/editor-selection-runtime.js'
+      );
+
+      const activeInput = document.createElement('input');
+      activeInput.type = 'text';
+      activeInput.value = 'alpha';
+      activeInput.id = 'B2';
+      document.body.appendChild(activeInput);
+      activeInput.focus();
+      activeInput.setSelectionRange(4, 4);
+
+      const blurTarget = document.createElement('button');
+      document.body.appendChild(blurTarget);
+      blurTarget.focus();
+
+      const overlayInput = document.createElement('textarea');
+      overlayInput.value = 'alpha';
+      document.body.appendChild(overlayInput);
+
+      const app = {
+        activeInput,
+        editorOverlayInput: overlayInput,
+        editorOverlayReturnTarget: 'cell',
+        editorOverlayPendingFocus: true,
+        editorOverlayUiState: {
+          visible: true,
+          selectionStart: 4,
+          selectionEnd: 4,
+        },
+        isEditingCell(input) {
+          return input === activeInput;
+        },
+        resolveEditorSelectionRange,
+        setEditorSelectionRange(start, end, input) {
+          input.setSelectionRange(start, end);
+        },
+      };
+
+      try {
+        focusEditorOverlayInput(app);
+
+        assert.strictEqual(document.activeElement, overlayInput);
+        assert.strictEqual(overlayInput.selectionStart, 5);
+        assert.strictEqual(overlayInput.selectionEnd, 5);
+      } finally {
+        overlayInput.remove();
+        blurTarget.remove();
+        activeInput.remove();
+      }
+    });
+
     it('keeps floating cell actions anchored while the menu is open', async function () {
       const {
         ensureFloatingCellActions,
@@ -1446,6 +1502,259 @@ describe('metacells', function () {
       assert.strictEqual(rawByCell.A1, 'old');
       assert.strictEqual(activeInput.value, 'old');
       assert.strictEqual(app.getEditingSessionDraft('A1'), null);
+    });
+
+    it('routes structured paste from an editing cell into grid paste mode', async function () {
+      const { bindCellInputEditingEvents } = await import(
+        '../imports/ui/metacell/runtime/editing-input-runtime.js'
+      );
+
+      const cellShell = document.createElement('div');
+      const input = document.createElement('input');
+      input.id = 'A1';
+      cellShell.appendChild(input);
+      document.body.appendChild(cellShell);
+
+      const pasted = [];
+      const gridEditingCalls = [];
+      const clearedSessions = [];
+      const publishedStates = [];
+      const app = {
+        activeInput: input,
+        editStartRawByCell: { A1: 'old value' },
+        formulaMentionPreview: { inputId: 'A1' },
+        formulaRefCursorId: 'A1',
+        grid: {
+          setEditing(target, editing) {
+            gridEditingCalls.push({ id: target.id, editing: !!editing });
+            target.readOnly = !editing;
+          },
+        },
+        isEditingCell(target) {
+          return target === input;
+        },
+        handleAttachmentPaste() {
+          return false;
+        },
+        applyPastedText(text) {
+          pasted.push(text);
+        },
+        clearEditingSession(options) {
+          clearedSessions.push(options);
+        },
+        syncAIDraftLock() {
+          publishedStates.push('sync-lock');
+        },
+        publishUiState() {
+          publishedStates.push('publish');
+        },
+        setActiveInput() {},
+        handleCellEditingBlur() {},
+        handleMentionAutocompleteKeydown() {
+          return false;
+        },
+        handleFormulaAutocompleteKeydown() {
+          return false;
+        },
+        finishCrossTabMentionAndReturnToSource() {
+          return false;
+        },
+        handleCellEditingEnter() {},
+        handleCellEditingEscape() {},
+        handleCellInputDraft() {},
+        hideMentionAutocompleteSoon() {},
+        hideFormulaAutocompleteSoon() {},
+        syncEditorOverlay() {},
+      };
+
+      try {
+        bindCellInputEditingEvents(app, input);
+
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', {
+          value: {
+            getData(type) {
+              return type === 'text/plain' ? 'A\tB\nC\tD' : '';
+            },
+          },
+        });
+
+        input.dispatchEvent(event);
+
+        assert.strictEqual(event.defaultPrevented, true);
+        assert.deepStrictEqual(pasted, ['A\tB\nC\tD']);
+        assert.deepStrictEqual(gridEditingCalls, [{ id: 'A1', editing: false }]);
+        assert.deepStrictEqual(clearedSessions, [{ cellId: 'A1' }]);
+        assert.strictEqual(app.editStartRawByCell.A1, undefined);
+        assert.strictEqual(app.formulaRefCursorId, null);
+        assert.strictEqual(app.formulaMentionPreview, null);
+        assert.deepStrictEqual(publishedStates, ['sync-lock', 'publish']);
+      } finally {
+        cellShell.remove();
+      }
+    });
+
+    it('leaves single-line paste inside an editing cell to the native input behavior', async function () {
+      const { bindCellInputEditingEvents } = await import(
+        '../imports/ui/metacell/runtime/editing-input-runtime.js'
+      );
+
+      const cellShell = document.createElement('div');
+      const input = document.createElement('input');
+      input.id = 'A1';
+      cellShell.appendChild(input);
+      document.body.appendChild(cellShell);
+
+      let pastedText = null;
+      let editingChanges = 0;
+      const app = {
+        grid: {
+          setEditing() {
+            editingChanges += 1;
+          },
+        },
+        isEditingCell(target) {
+          return target === input;
+        },
+        handleAttachmentPaste() {
+          return false;
+        },
+        applyPastedText(text) {
+          pastedText = text;
+        },
+        setActiveInput() {},
+        syncAIDraftLock() {},
+        handleCellEditingBlur() {},
+        handleMentionAutocompleteKeydown() {
+          return false;
+        },
+        handleFormulaAutocompleteKeydown() {
+          return false;
+        },
+        finishCrossTabMentionAndReturnToSource() {
+          return false;
+        },
+        handleCellEditingEnter() {},
+        handleCellEditingEscape() {},
+        handleCellInputDraft() {},
+        hideMentionAutocompleteSoon() {},
+        hideFormulaAutocompleteSoon() {},
+      };
+
+      try {
+        bindCellInputEditingEvents(app, input);
+
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', {
+          value: {
+            getData(type) {
+              return type === 'text/plain' ? 'just one line' : '';
+            },
+          },
+        });
+
+        input.dispatchEvent(event);
+
+        assert.strictEqual(event.defaultPrevented, false);
+        assert.strictEqual(pastedText, null);
+        assert.strictEqual(editingChanges, 0);
+      } finally {
+        cellShell.remove();
+      }
+    });
+
+    it('does not swallow cmd+v on the workbook surface before the paste event arrives', async function () {
+      const { handleWorkbookGlobalKeydown } = await import(
+        '../imports/ui/metacell/runtime/keyboard-shortcuts-runtime.js'
+      );
+
+      const activeInput = document.createElement('input');
+      activeInput.id = 'A1';
+      activeInput.readOnly = true;
+      document.body.appendChild(activeInput);
+      activeInput.focus();
+
+      let pasteShortcutCalls = 0;
+      const app = {
+        formulaInput: null,
+        cellNameInput: null,
+        reportEditor: null,
+        activeInput,
+        isReportActive() {
+          return false;
+        },
+        hasUnsavedFormulaBarEdit() {
+          return false;
+        },
+        pasteFromClipboard() {
+          pasteShortcutCalls += 1;
+        },
+      };
+
+      try {
+        const event = new KeyboardEvent('keydown', {
+          key: 'v',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+
+        const handled = handleWorkbookGlobalKeydown(app, event);
+
+        assert.strictEqual(handled, false);
+        assert.strictEqual(event.defaultPrevented, false);
+        assert.strictEqual(pasteShortcutCalls, 0);
+      } finally {
+        activeInput.remove();
+      }
+    });
+
+    it('applies document paste text to the active workbook selection', async function () {
+      const { handleWorkbookGlobalPaste } = await import(
+        '../imports/ui/metacell/runtime/keyboard-shortcuts-runtime.js'
+      );
+
+      const activeInput = document.createElement('input');
+      activeInput.id = 'A1';
+      activeInput.readOnly = true;
+      document.body.appendChild(activeInput);
+      activeInput.focus();
+
+      const pasted = [];
+      const app = {
+        formulaInput: null,
+        cellNameInput: null,
+        reportEditor: null,
+        activeInput,
+        isReportActive() {
+          return false;
+        },
+        handleAttachmentPaste() {
+          return false;
+        },
+        applyPastedText(text) {
+          pasted.push(text);
+        },
+      };
+
+      try {
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', {
+          value: {
+            getData(type) {
+              return type === 'text/plain' ? '@hero\tmale\n@classroom\troom' : '';
+            },
+          },
+        });
+
+        const handled = handleWorkbookGlobalPaste(app, event);
+
+        assert.strictEqual(handled, true);
+        assert.strictEqual(event.defaultPrevented, true);
+        assert.deepStrictEqual(pasted, ['@hero\tmale\n@classroom\troom']);
+      } finally {
+        activeInput.remove();
+      }
     });
 
     it('routes cmd+7 debug copy through the selected cell', async function () {

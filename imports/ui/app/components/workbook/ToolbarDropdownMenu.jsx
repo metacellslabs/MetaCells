@@ -80,6 +80,7 @@ export function ToolbarDropdownPopover({
   hidden = false,
   role = 'menu',
   children,
+  ...props
 }) {
   return (
     <div
@@ -89,6 +90,7 @@ export function ToolbarDropdownPopover({
       }`}
       role={role}
       hidden={hidden}
+      {...props}
     >
       {children}
     </div>

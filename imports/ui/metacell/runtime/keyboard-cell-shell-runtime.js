@@ -2,13 +2,14 @@ import {
   closeAllCellActionMenus,
   hideFloatingCellActions,
   performCellActionMenuItem,
+  requestFloatingCellActionsHover,
   scheduleFloatingCellActionsHide,
   showFloatingCellActions,
   syncFloatingCellActionsPosition,
   toggleCellActionMenu,
 } from './cell-actions-runtime.js';
 import {
-  resolveGridCellInputFromEvent,
+  resolveGridCellBodyInputFromEvent,
   resolveGridCellInputFromTarget,
 } from './grid-pointer-hit-test-runtime.js';
 
@@ -142,14 +143,14 @@ export function bindDelegatedCellShellEvents(app) {
       return;
     }
     closeAllCellActionMenus(app.table);
-    var input = resolveGridCellInputFromEvent(app, e);
+    var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
     handleCellShellClick(app, input, e);
   });
 
   app.table.addEventListener('dblclick', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
-    var input = resolveGridCellInputFromEvent(app, e);
+    var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
     handleCellShellDoubleClick(app, input, e);
   });
@@ -166,7 +167,7 @@ export function bindDelegatedCellShellEvents(app) {
       handleCellFillHandleMouseDown(app, input, e);
       return;
     }
-    var input = resolveGridCellInputFromEvent(app, e);
+    var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
     handleCellShellMouseDown(app, input, e);
   });
@@ -174,15 +175,17 @@ export function bindDelegatedCellShellEvents(app) {
   app.table.addEventListener('mouseover', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
     if (e.target.closest && e.target.closest('.cell-actions')) return;
-    var input = resolveGridCellInputFromEvent(app, e);
+    var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
-    showFloatingCellActions(app, input);
+    requestFloatingCellActionsHover(app, input);
   });
 
   app.table.addEventListener('focusin', function (e) {
     if (isCellOutputLinkTarget(e.target)) return;
-    var input = resolveGridCellInputFromEvent(app, e);
+    var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
+    app.setActiveInput(input);
+    app.syncAIDraftLock();
     showFloatingCellActions(app, input);
   });
 

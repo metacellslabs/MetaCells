@@ -47,6 +47,77 @@ function isProgressDisplayText(value) {
   );
 }
 
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function readRectSize(rect, axis) {
+  if (!rect) return 0;
+  if (axis === 'width') {
+    if (isFiniteNumber(rect.width)) return rect.width;
+    if (isFiniteNumber(rect.right) && isFiniteNumber(rect.left)) {
+      return rect.right - rect.left;
+    }
+    return 0;
+  }
+  if (isFiniteNumber(rect.height)) return rect.height;
+  if (isFiniteNumber(rect.bottom) && isFiniteNumber(rect.top)) {
+    return rect.bottom - rect.top;
+  }
+  return 0;
+}
+
+function readAxisSize(element, axis) {
+  if (!element) return 0;
+  var offsetKey = axis === 'width' ? 'offsetWidth' : 'offsetHeight';
+  if (isFiniteNumber(element[offsetKey]) && element[offsetKey] > 0) {
+    return Number(element[offsetKey]);
+  }
+  if (typeof element.getBoundingClientRect === 'function') {
+    return Math.max(0, readRectSize(element.getBoundingClientRect(), axis));
+  }
+  return 0;
+}
+
+function buildAxisMetrics(items, axis) {
+  var metrics = [];
+  var cursor = 0;
+  for (var index = 0; index < items.length; index += 1) {
+    var size = readAxisSize(items[index], axis);
+    metrics[index] = {
+      start: cursor,
+      end: cursor + size,
+      size: size,
+    };
+    cursor += size;
+  }
+  return metrics;
+}
+
+function findAxisMetricIndex(metrics, position) {
+  if (!Array.isArray(metrics) || !metrics.length || !isFiniteNumber(position)) {
+    return -1;
+  }
+  var tolerance = 0.5;
+  var low = 0;
+  var high = metrics.length - 1;
+  while (low <= high) {
+    var mid = Math.floor((low + high) / 2);
+    var item = metrics[mid];
+    if (!item) return -1;
+    if (position < item.start - tolerance) {
+      high = mid - 1;
+      continue;
+    }
+    if (position > item.end + tolerance) {
+      low = mid + 1;
+      continue;
+    }
+    return mid;
+  }
+  return -1;
+}
+
 export function shouldReplaceEditingProgressInput(currentValue, nextValue) {
   return isProgressDisplayText(currentValue) && !isProgressDisplayText(nextValue);
 }
@@ -59,22 +130,30 @@ export class GridManager {
     this.defaultColWidth = defaultColWidth;
     this.defaultRowHeight = defaultRowHeight;
     this.columnResizeGuide = null;
+    this.pointerMetrics = null;
+    this.pointerMetricsDirty = true;
+    this.pointerMetricsResizeObserver = null;
+    this.handlePointerMetricsWindowResize = null;
 
     this.buildGrid();
     this.fitRowHeaderColumnWidth();
     this.stabilizeHeaderMetrics();
+    this.bindPointerMetricsObservers();
   }
 
   buildGrid() {
     buildGridSurface(this);
+    this.invalidatePointerMetrics();
   }
 
   appendRows(startRowIndex, endRowIndex) {
     appendGridRows(this, startRowIndex, endRowIndex);
+    this.invalidatePointerMetrics();
   }
 
   appendColumns(startColIndex, endColIndex) {
     appendGridColumns(this, startColIndex, endColIndex);
+    this.invalidatePointerMetrics();
   }
 
   getInputs() {
@@ -132,20 +211,31 @@ export class GridManager {
     return row.cells[0] || null;
   }
 
+  getTableCell(rowIndex, colIndex) {
+    var row = this.getTableRow(rowIndex);
+    if (!row || !row.cells) return null;
+    if (!Number.isFinite(colIndex) || colIndex < 0) return null;
+    return row.cells[colIndex] || null;
+  }
+
   getFocusProxy(input) {
     return getGridCellFocusProxy(input);
   }
 
   fitRowHeaderColumnWidth() {
     fitGridRowHeaderColumnWidth(this);
+    this.invalidatePointerMetrics();
   }
 
   stabilizeHeaderMetrics() {
     stabilizeGridHeaderMetrics(this);
+    this.invalidatePointerMetrics();
   }
 
   setColumnWidth(colIndex, width) {
-    return setGridColumnWidth(this, colIndex, width);
+    var finalWidth = setGridColumnWidth(this, colIndex, width);
+    this.invalidatePointerMetrics();
+    return finalWidth;
   }
 
   lockAllColumnWidths() {
@@ -153,11 +243,15 @@ export class GridManager {
   }
 
   setColumnWidthFromGuide(colIndex, guideLeftX, columnLeftX) {
-    return setColumnWidthFromGuide(this, colIndex, guideLeftX, columnLeftX);
+    var finalWidth = setColumnWidthFromGuide(this, colIndex, guideLeftX, columnLeftX);
+    this.invalidatePointerMetrics();
+    return finalWidth;
   }
 
   setRowHeight(rowIndex, height) {
-    return setGridRowHeight(this, rowIndex, height);
+    var finalHeight = setGridRowHeight(this, rowIndex, height);
+    this.invalidatePointerMetrics();
+    return finalHeight;
   }
 
   applySavedSizes(getColumnWidth, getRowHeight) {
@@ -194,6 +288,133 @@ export class GridManager {
 
   updateTableSize() {
     updateGridTableSize(this);
+    this.invalidatePointerMetrics();
+  }
+
+  invalidatePointerMetrics() {
+    this.pointerMetricsDirty = true;
+  }
+
+  ensurePointerMetrics() {
+    if (!this.pointerMetricsDirty && this.pointerMetrics) {
+      return this.pointerMetrics;
+    }
+    this.pointerMetrics = this.buildPointerMetrics();
+    this.pointerMetricsDirty = false;
+    return this.pointerMetrics;
+  }
+
+  buildPointerMetrics() {
+    if (!this.table || !this.table.rows || !this.table.rows.length) return null;
+    var headerRow = this.table.rows[0];
+    if (!headerRow || !headerRow.cells || !headerRow.cells.length) return null;
+    return {
+      columns: buildAxisMetrics([].slice.call(headerRow.cells), 'width'),
+      rows: buildAxisMetrics([].slice.call(this.table.rows), 'height'),
+    };
+  }
+
+  bindPointerMetricsObservers() {
+    var wrap = this.table ? this.table.parentElement : null;
+    if (
+      typeof ResizeObserver === 'function' &&
+      !this.pointerMetricsResizeObserver
+    ) {
+      var grid = this;
+      this.pointerMetricsResizeObserver = new ResizeObserver(function () {
+        grid.invalidatePointerMetrics();
+      });
+      if (wrap) this.pointerMetricsResizeObserver.observe(wrap);
+      if (this.table) this.pointerMetricsResizeObserver.observe(this.table);
+    }
+    if (
+      typeof window !== 'undefined' &&
+      window &&
+      typeof window.addEventListener === 'function' &&
+      !this.handlePointerMetricsWindowResize
+    ) {
+      this.handlePointerMetricsWindowResize = this.invalidatePointerMetrics.bind(this);
+      window.addEventListener('resize', this.handlePointerMetricsWindowResize);
+    }
+  }
+
+  disconnectPointerMetricsObservers() {
+    if (
+      this.pointerMetricsResizeObserver &&
+      typeof this.pointerMetricsResizeObserver.disconnect === 'function'
+    ) {
+      this.pointerMetricsResizeObserver.disconnect();
+    }
+    this.pointerMetricsResizeObserver = null;
+    if (
+      this.handlePointerMetricsWindowResize &&
+      typeof window !== 'undefined' &&
+      window &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('resize', this.handlePointerMetricsWindowResize);
+    }
+    this.handlePointerMetricsWindowResize = null;
+  }
+
+  resolveCellCoordsFromClientPoint(clientX, clientY, options) {
+    if (!isFiniteNumber(clientX) || !isFiniteNumber(clientY)) return null;
+    var wrap = this.table ? this.table.parentElement : null;
+    if (!wrap || typeof wrap.getBoundingClientRect !== 'function') return null;
+
+    var metrics = this.ensurePointerMetrics();
+    if (!metrics || !metrics.columns.length || !metrics.rows.length) return null;
+
+    var wrapRect = wrap.getBoundingClientRect();
+    var contentLeft = Number(wrapRect.left || 0) + Number(wrap.clientLeft || 0);
+    var contentTop = Number(wrapRect.top || 0) + Number(wrap.clientTop || 0);
+    var contentWidth = Math.max(0, Number(wrap.clientWidth || 0));
+    var contentHeight = Math.max(0, Number(wrap.clientHeight || 0));
+    var tolerance = 0.5;
+    if (
+      clientX < contentLeft - tolerance ||
+      clientX > contentLeft + contentWidth + tolerance ||
+      clientY < contentTop - tolerance ||
+      clientY > contentTop + contentHeight + tolerance
+    ) {
+      return null;
+    }
+
+    var localX = clientX - contentLeft;
+    var localY = clientY - contentTop;
+    var rowHeaderWidth =
+      metrics.columns[0] && isFiniteNumber(metrics.columns[0].size)
+        ? metrics.columns[0].size
+        : 0;
+    var headerHeight =
+      metrics.rows[0] && isFiniteNumber(metrics.rows[0].size)
+        ? metrics.rows[0].size
+        : 0;
+    var surfaceX =
+      localX <= rowHeaderWidth + tolerance ? localX : localX + Number(wrap.scrollLeft || 0);
+    var surfaceY =
+      localY <= headerHeight + tolerance ? localY : localY + Number(wrap.scrollTop || 0);
+    var colIndex = findAxisMetricIndex(metrics.columns, surfaceX);
+    var rowIndex = findAxisMetricIndex(metrics.rows, surfaceY);
+    if (rowIndex < 0 || colIndex < 0) return null;
+
+    var opts = options && typeof options === 'object' ? options : {};
+    if (opts.bodyOnly && (rowIndex < 1 || colIndex < 1)) return null;
+
+    var cell = this.getTableCell(rowIndex, colIndex);
+    return {
+      rowIndex: rowIndex,
+      colIndex: colIndex,
+      cell: cell,
+      region:
+        rowIndex === 0
+          ? colIndex === 0
+            ? 'corner-header'
+            : 'column-header'
+          : colIndex === 0
+            ? 'row-header'
+            : 'body',
+    };
   }
 
   setEditing(input, editing) {
@@ -218,6 +439,11 @@ export class GridManager {
     var lockNode = getDirectGridCellChild(input.parentElement, 'cell-lock-indicator');
     var statusNode = getDirectGridCellChild(input.parentElement, 'cell-status');
     var opts = options || {};
+    if (opts.errorTitle) {
+      input.parentElement.setAttribute('title', String(opts.errorTitle));
+    } else {
+      input.parentElement.removeAttribute('title');
+    }
     var normalizedValue = value == null ? '' : String(value);
     var isProgressDisplayValue = isProgressDisplayText(normalizedValue);
     var isConfirmationDisplayValue =
@@ -310,6 +536,11 @@ export class GridManager {
         : '';
       output.style.fontSize = opts.fontSize ? String(opts.fontSize) + 'px' : '';
       output.style.fontFamily = getFontFamilyCssValue(opts.fontFamily);
+      if (opts.errorTitle) {
+        output.setAttribute('title', String(opts.errorTitle));
+      } else {
+        output.removeAttribute('title');
+      }
       if (opts.attachment) {
         output.innerHTML = this.renderAttachmentValue(opts.attachment);
       } else if (opts.aiSkeleton) {
@@ -425,7 +656,7 @@ export class GridManager {
         statusNode.className =
           'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
       } else if (nextState === 'error') {
-        title = 'Error';
+        title = String(opts.errorTitle || 'Error');
         statusNode.innerHTML =
           "<svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z' /><path d='M12 9v4' /><path d='M12 17h.01' /></svg>";
         statusNode.className =

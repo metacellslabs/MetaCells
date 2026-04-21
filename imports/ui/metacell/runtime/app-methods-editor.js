@@ -7,6 +7,7 @@ import {
 } from './editor-overlay-runtime.js';
 import {
   getEditorSelectionRange as getEditorSelectionRangeRuntime,
+  resolveEditorSelectionRange as resolveEditorSelectionRangeRuntime,
   setEditorSelectionRange as setEditorSelectionRangeRuntime,
 } from './editor-selection-runtime.js';
 import {
@@ -124,6 +125,10 @@ export function installEditorMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.getEditorSelectionRange = function (input) {
     return getEditorSelectionRangeRuntime(this, input);
+  };
+
+  SpreadsheetApp.prototype.resolveEditorSelectionRange = function (options) {
+    return resolveEditorSelectionRangeRuntime(options);
   };
 
   SpreadsheetApp.prototype.beginEditingSession = function (input, options) {

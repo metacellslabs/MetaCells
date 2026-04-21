@@ -1175,20 +1175,38 @@ export function rebuildWorkbookDependencyGraph(
   return rawStorage.snapshot();
 }
 
-function inferComputedCellState(rawValue, computedValue, metaValue) {
+export function inferComputedCellState(rawValue, computedValue, metaValue) {
   const raw = String(rawValue || '');
   const value = String(computedValue == null ? '' : computedValue);
-  const attachment = parseAttachmentSource(raw);
+  const rawAttachment = parseAttachmentSource(raw);
+  const computedAttachment = parseAttachmentSource(value);
 
   if (!raw) return 'resolved';
-  if (attachment && (attachment.pending === true || attachment.converting === true)) {
+  if (
+    computedAttachment &&
+    (computedAttachment.pending === true || computedAttachment.converting === true)
+  ) {
+    return 'pending';
+  }
+  if (computedAttachment && String(computedAttachment.error || '').trim()) {
+    return 'error';
+  }
+  if (
+    rawAttachment &&
+    (rawAttachment.pending === true || rawAttachment.converting === true)
+  ) {
     // Only treat as genuinely pending if the attachment has actual file data to process.
     // Empty stubs with pending:true but no name/content/artifact are dead placeholders.
-    if (attachment.name || attachment.content || attachment.contentArtifactId || attachment.binaryArtifactId) {
+    if (
+      rawAttachment.name ||
+      rawAttachment.content ||
+      rawAttachment.contentArtifactId ||
+      rawAttachment.binaryArtifactId
+    ) {
       return 'pending';
     }
   }
-  if (attachment && String(attachment.error || '').trim()) {
+  if (rawAttachment && String(rawAttachment.error || '').trim()) {
     return 'error';
   }
   if (value === '#REF!' || value === '#ERROR' || value === '#SELECT_FILE')
@@ -1447,7 +1465,7 @@ function buildDependencySignatureCached(
   return signature;
 }
 
-function canReuseComputedCell(
+export function canReuseComputedCell(
   storageService,
   sheetId,
   cellId,
@@ -1483,6 +1501,13 @@ function canReuseComputedCell(
   );
   if (!value) return false;
   if (value.indexOf('#AI_ERROR:') === 0) return false;
+  const valueAttachment = parseAttachmentSource(value);
+  if (
+    valueAttachment &&
+    (valueAttachment.pending === true || valueAttachment.converting === true)
+  ) {
+    return false;
+  }
   if (
     raw.charAt(0) === '=' &&
     shouldRecomputeDriveSearchForMissingSpill(

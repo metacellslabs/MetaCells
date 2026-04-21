@@ -504,3 +504,113 @@ test('mergeWorkbookDocument preserves generated cells omitted by client snapshot
   assert.equal(merged.sheets['sheet-1'].cells.D21.generatedBy, 'D20');
   assert.equal(merged.sheets['sheet-1'].cells.D21.value, 'file-id');
 });
+
+test('mergeWorkbookDocument drops generated AI spill cells after source mode changes to value', () => {
+  const persistedWorkbook = {
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {
+      'sheet-1': {
+        cells: {
+          B4: {
+            source: 'invoices to pay',
+            sourceType: 'formula',
+            state: 'resolved',
+            value: 'invoices to pay',
+            displayValue: 'invoices to pay',
+            sourceVersion: 1,
+            computedVersion: 1,
+            dependencyVersion: 1,
+            meta: { ai: { resultMode: 'table' } },
+          },
+          B5: {
+            source: 'Invoice A',
+            value: 'Invoice A',
+            displayValue: 'Invoice A',
+            state: 'resolved',
+            generatedBy: 'B4',
+            sourceVersion: 1,
+            computedVersion: 1,
+            dependencyVersion: 1,
+          },
+        },
+      },
+    },
+  };
+  const merged = mergeWorkbookDocument(persistedWorkbook, {
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {
+      'sheet-1': {
+        cells: {
+          B4: {
+            ...persistedWorkbook.sheets['sheet-1'].cells.B4,
+            meta: { ai: { resultMode: 'value' } },
+          },
+          B5: {
+            ...persistedWorkbook.sheets['sheet-1'].cells.B5,
+          },
+        },
+      },
+    },
+  });
+
+  assert.equal(merged.sheets['sheet-1'].cells.B4.meta.ai.resultMode, 'value');
+  assert.equal(merged.sheets['sheet-1'].cells.B5, undefined);
+});
+
+test('WorkbookStorageAdapter clears generated AI spill cells when source mode changes to value', () => {
+  const adapter = new WorkbookStorageAdapter({
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {
+      'sheet-1': {
+        cells: {},
+      },
+    },
+  });
+
+  adapter.setCellSource('sheet-1', 'B4', 'invoices to pay', {
+    ai: { resultMode: 'table' },
+  });
+  adapter.setCellSource('sheet-1', 'B5', 'Invoice A', { generatedBy: 'B4' });
+  adapter.setCellSource('sheet-1', 'C5', 'Invoice B', { generatedBy: 'B5' });
+
+  assert.deepEqual(adapter.listGeneratedCellsBySource('sheet-1', 'B4'), ['B5']);
+  adapter.setCellMeta('sheet-1', 'B4', { ai: { resultMode: 'value' } });
+
+  assert.deepEqual(adapter.listGeneratedCellsBySource('sheet-1', 'B4'), []);
+  assert.equal(adapter.getCellRecord('sheet-1', 'B5'), null);
+  assert.equal(adapter.getCellRecord('sheet-1', 'C5'), null);
+  assert.equal(adapter.getCellMeta('sheet-1', 'B4').ai.resultMode, 'value');
+});
+
+test('WorkbookStorageAdapter prunes old generated AI spill cells on load', () => {
+  const adapter = new WorkbookStorageAdapter(
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B4: {
+              source: 'invoices to pay',
+              sourceType: 'formula',
+              state: 'resolved',
+              value: 'single answer',
+              displayValue: 'single answer',
+              meta: { ai: { resultMode: 'value' } },
+            },
+            B5: {
+              source: 'Invoice A',
+              value: 'Invoice A',
+              displayValue: 'Invoice A',
+              state: 'resolved',
+              generatedBy: 'B4',
+            },
+          },
+        },
+      },
+    },
+    { pruneStaleGeneratedCells: true },
+  );
+
+  assert.equal(adapter.getCellRecord('sheet-1', 'B5'), null);
+  assert.equal(adapter.getCellMeta('sheet-1', 'B4').ai.resultMode, 'value');
+});

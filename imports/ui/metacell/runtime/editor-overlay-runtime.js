@@ -21,6 +21,14 @@ function getViewportCellRect(element) {
   };
 }
 
+function getEditorOverlaySourceInput(app) {
+  if (!app) return null;
+  if (app.editorOverlayReturnTarget === 'formula' && app.formulaInput) {
+    return app.formulaInput;
+  }
+  return app.activeInput || null;
+}
+
 function getActiveEditorRaw(app) {
   if (!app) return '';
   if (
@@ -129,11 +137,8 @@ export function focusEditorOverlayInput(app) {
     Number.isFinite(app.editorOverlayUiState.selectionEnd)
       ? Number(app.editorOverlayUiState.selectionEnd)
       : null;
+  var sourceInput = getEditorOverlaySourceInput(app);
   if (selectionStart == null || selectionEnd == null) {
-    var sourceInput =
-      app.editorOverlayReturnTarget === 'formula' && app.formulaInput
-        ? app.formulaInput
-        : app.activeInput;
     if (sourceInput) {
       if (typeof sourceInput.selectionStart === 'number') {
         selectionStart = Number(sourceInput.selectionStart);
@@ -143,17 +148,38 @@ export function focusEditorOverlayInput(app) {
       }
     }
   }
+  var sourceFocused = !!sourceInput && document.activeElement === sourceInput;
   app.editorOverlayInput.focus();
   if (
     typeof app.setEditorSelectionRange === 'function' &&
     typeof app.editorOverlayInput.setSelectionRange === 'function'
   ) {
     var valueLength = String(app.editorOverlayInput.value || '').length;
-    var start =
-      selectionStart == null ? valueLength : Math.max(0, Math.min(selectionStart, valueLength));
-    var end =
-      selectionEnd == null ? start : Math.max(0, Math.min(selectionEnd, valueLength));
-    app.setEditorSelectionRange(start, end, app.editorOverlayInput);
+    var normalized =
+      typeof app.resolveEditorSelectionRange === 'function'
+        ? app.resolveEditorSelectionRange({
+            valueLength: valueLength,
+            selectionStart: selectionStart,
+            selectionEnd: selectionEnd,
+            sourceFocused: sourceFocused,
+          })
+        : {
+            start:
+              selectionStart == null
+                ? valueLength
+                : Math.max(0, Math.min(selectionStart, valueLength)),
+            end:
+              selectionEnd == null
+                ? selectionStart == null
+                  ? valueLength
+                  : Math.max(0, Math.min(selectionStart, valueLength))
+                : Math.max(0, Math.min(selectionEnd, valueLength)),
+          };
+    app.setEditorSelectionRange(
+      normalized.start,
+      normalized.end,
+      app.editorOverlayInput,
+    );
   }
 }
 

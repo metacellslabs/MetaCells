@@ -15,7 +15,9 @@ function annotateGridHeaderCell(cell, rowIndex, colIndex) {
   if (colIndex === 0) {
     cell.dataset.testid = 'grid-row-header';
     cell.dataset.rowIndex = String(rowIndex || '');
+    return;
   }
+  cell.dataset.cellId = String(columnIndexToLabel(colIndex) || '') + String(rowIndex || '');
 }
 
 export function buildGridSurface(grid) {

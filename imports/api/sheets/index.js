@@ -2559,9 +2559,22 @@ function collectChangedDependencySignals(previousWorkbook, nextWorkbook) {
           ? nextCell.generatedBy
           : '',
       );
+      const previousMeta =
+        previousCell && previousCell.meta && typeof previousCell.meta === 'object'
+          ? previousCell.meta
+          : null;
+      const nextMeta =
+        nextCell && nextCell.meta && typeof nextCell.meta === 'object'
+          ? nextCell.meta
+          : null;
+      const formulaRelevantMetaChanged =
+        JSON.stringify(previousMeta || null) !== JSON.stringify(nextMeta || null) &&
+        (isFormulaSourceValue(previousSource, previousMeta) ||
+          isFormulaSourceValue(nextSource, nextMeta));
       if (
         previousSource === nextSource &&
-        previousGeneratedBy === nextGeneratedBy
+        previousGeneratedBy === nextGeneratedBy &&
+        !formulaRelevantMetaChanged
       ) {
         return;
       }
@@ -3633,6 +3646,82 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
   const clientWorkbook = decodeWorkbookDocument(clientWorkbookValue || {});
   const mergedWorkbook = decodeWorkbookDocument(persistedWorkbookValue || {});
 
+  const isGeneratedResultMode = (mode) => mode === 'list' || mode === 'table';
+  const getCellGeneratedResultMode = (cell) =>
+    getAIResultMode(
+      cell && typeof cell === 'object' ? cell.source || '' : '',
+      cell && typeof cell === 'object' ? cell.meta || null : null,
+    );
+  const isDriveSearchFormulaRaw = (rawValue) =>
+    /^\s*=\s*(?:GOOGLE_)?DRIVE_SEARCH\s*\(/iu.test(String(rawValue || ''));
+  const isFormulaRaw = (rawValue) => /^\s*=/.test(String(rawValue || ''));
+  const isActiveGeneratedCellSource = (cell) => {
+    if (!cell || typeof cell !== 'object') return false;
+    const raw = String(cell.source || '');
+    if (isGeneratedResultMode(getCellGeneratedResultMode(cell))) return true;
+    if (isDriveSearchFormulaRaw(raw)) return true;
+    return isFormulaRaw(raw);
+  };
+  const stableGeneratedSourceMeta = (cell) =>
+    JSON.stringify(cell && typeof cell === 'object' ? cell.meta || null : null);
+  const shouldPreserveOmittedGeneratedCell = (sheetId, generatedBy) => {
+    const normalizedGeneratedBy = String(generatedBy || '').trim().toUpperCase();
+    if (!normalizedGeneratedBy) return false;
+    const previousSourceCell =
+      getWorkbookCellRecord(persistedWorkbook, sheetId, normalizedGeneratedBy) ||
+      {};
+    const nextSourceCell =
+      getWorkbookCellRecord(mergedWorkbook, sheetId, normalizedGeneratedBy) || null;
+    if (!nextSourceCell) return false;
+    const previousSource = String(previousSourceCell.source || '');
+    const nextSource = String(nextSourceCell.source || '');
+    if (previousSource !== nextSource) return false;
+
+    const previousMode = getCellGeneratedResultMode(previousSourceCell);
+    const nextMode = getCellGeneratedResultMode(nextSourceCell);
+    if (
+      (isGeneratedResultMode(previousMode) || isGeneratedResultMode(nextMode)) &&
+      previousMode !== nextMode
+    ) {
+      return false;
+    }
+    if (
+      isGeneratedResultMode(previousMode) &&
+      stableGeneratedSourceMeta(previousSourceCell) !==
+        stableGeneratedSourceMeta(nextSourceCell)
+    ) {
+      return false;
+    }
+    return true;
+  };
+  const pruneStaleGeneratedCells = () => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      listWorkbookSheetIds(mergedWorkbook).forEach((sheetId) => {
+        listWorkbookSheetCellEntries(mergedWorkbook, sheetId).forEach(
+          ({ cellId, cell }) => {
+            const generatedBy = String(
+              cell && typeof cell === 'object' ? cell.generatedBy || '' : '',
+            )
+              .trim()
+              .toUpperCase();
+            if (!generatedBy) return;
+            if (
+              isActiveGeneratedCellSource(
+                getWorkbookCellRecord(mergedWorkbook, sheetId, generatedBy),
+              )
+            ) {
+              return;
+            }
+            deleteWorkbookCellRecord(mergedWorkbook, sheetId, cellId);
+            changed = true;
+          },
+        );
+      });
+    }
+  };
+
   const normalizeMergedDocumentCell = (previousCellValue, mergedCellValue) => {
     const previousCell =
       previousCellValue && typeof previousCellValue === 'object'
@@ -3792,6 +3881,7 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
         if (!generatedBy) return;
         if (getWorkbookCellRecord(clientWorkbook, sheetId, cellId)) return;
         if (getWorkbookCellRecord(mergedWorkbook, sheetId, cellId)) return;
+        if (!shouldPreserveOmittedGeneratedCell(sheetId, generatedBy)) return;
         setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, {
           ...(persistedCell && typeof persistedCell === 'object'
             ? persistedCell
@@ -3800,6 +3890,8 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
       },
     );
   });
+
+  pruneStaleGeneratedCells();
 
   mergedWorkbook.caches = {
     ...(persistedWorkbook.caches || {}),
@@ -6159,6 +6251,24 @@ function buildCellPatchBySheet(workbook, sheetId, changedCellIds = []) {
   };
 }
 
+function buildSheetCellTargetMap(workbookValue, sheetId) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  if (!normalizedSheetId) return null;
+  const sheet = getWorkbookSheetRecord(workbookValue || {}, normalizedSheetId);
+  const cells =
+    sheet && sheet.cells && typeof sheet.cells === 'object' ? sheet.cells : {};
+  const ids = Object.keys(cells)
+    .map((cellId) => String(cellId || '').trim().toUpperCase())
+    .filter(Boolean);
+  if (!ids.length) return null;
+  return {
+    [normalizedSheetId]: ids.reduce((acc, cellId) => {
+      acc[cellId] = true;
+      return acc;
+    }, {}),
+  };
+}
+
 function mergeCellIdLists(...lists) {
   const merged = [];
   lists.forEach((list) => {
@@ -6600,28 +6710,52 @@ registerMethods({
         expectedRevision,
       });
     }
-    const previousWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
-    const nextWorkbook = mergeWorkbookDocument(previousWorkbook, clientWorkbook);
-    const changes = collectChangedDependencySignals(
-      previousWorkbook,
-      nextWorkbook,
+    const prepareDetails = {};
+    const measurePrepare = async (name, callback) => {
+      const startedAt = Date.now();
+      try {
+        return await callback();
+      } finally {
+        prepareDetails[name] = Date.now() - startedAt;
+      }
+    };
+    const measurePrepareSync = (name, callback) => {
+      const startedAt = Date.now();
+      try {
+        return callback();
+      } finally {
+        prepareDetails[name] = Date.now() - startedAt;
+      }
+    };
+    const previousWorkbook = measurePrepareSync(
+      'getMergedWorkbookFromSheetDocumentMs',
+      () => getMergedWorkbookFromSheetDocument(sheetDocument),
     );
-    const invalidatedWorkbook = decodeWorkbookDocument(
-      invalidateWorkbookDependencies(nextWorkbook, changes),
+    const nextWorkbook = measurePrepareSync('mergeWorkbookDocumentMs', () =>
+      mergeWorkbookDocument(previousWorkbook, clientWorkbook),
     );
-    const repairedWorkbook = rebuildWorkbookDependencyGraph(invalidatedWorkbook);
-    const compactedWorkbook = await externalizeWorkbookAttachmentArtifacts(
-      repairedWorkbook,
-      {
-        sheetDocumentId: sheetId,
-        scope: 'save-workbook',
-      },
+    const changes = measurePrepareSync('collectChangedDependencySignalsMs', () =>
+      collectChangedDependencySignals(previousWorkbook, nextWorkbook),
     );
-    const cacheCompactedWorkbook = externalizeWorkbookCacheEntries(
-      compactedWorkbook,
-      {
-        sheetDocumentId: sheetId,
-      },
+    const invalidatedWorkbook = measurePrepareSync('invalidateWorkbookDependenciesMs', () =>
+      decodeWorkbookDocument(invalidateWorkbookDependencies(nextWorkbook, changes)),
+    );
+    const repairedWorkbook = invalidatedWorkbook;
+    prepareDetails.rebuildWorkbookDependencyGraphMs = 0;
+    const compactedWorkbook = await measurePrepare(
+      'externalizeWorkbookAttachmentArtifactsMs',
+      () =>
+        externalizeWorkbookAttachmentArtifacts(repairedWorkbook, {
+          sheetDocumentId: sheetId,
+          scope: 'save-workbook',
+        }),
+    );
+    const cacheCompactedWorkbook = measurePrepareSync(
+      'externalizeWorkbookCacheEntriesMs',
+      () =>
+        externalizeWorkbookCacheEntries(compactedWorkbook, {
+          sheetDocumentId: sheetId,
+        }),
     );
     assertWorkbookHasNoInlineAttachmentContent(cacheCompactedWorkbook, {
       label: `sheets.saveWorkbook:${sheetId}`,
@@ -6629,15 +6763,24 @@ registerMethods({
     assertWorkbookHasNoInlineCacheEntries(cacheCompactedWorkbook, {
       label: `sheets.saveWorkbook:${sheetId}`,
     });
-    const attachmentStrippedWorkbook =
-      stripWorkbookAttachmentInlineData(cacheCompactedWorkbook);
-    const persistedWorkbook =
-      stripWorkbookRuntimeStateForDocumentPersist(attachmentStrippedWorkbook);
-    const persistedRuntimeWorkbook = encodeWorkbookForDocument(
-      buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
+    const attachmentStrippedWorkbook = measurePrepareSync(
+      'stripWorkbookAttachmentInlineDataMs',
+      () => stripWorkbookAttachmentInlineData(cacheCompactedWorkbook),
+    );
+    const persistedWorkbook = measurePrepareSync(
+      'stripWorkbookRuntimeStateForDocumentPersistMs',
+      () => stripWorkbookRuntimeStateForDocumentPersist(attachmentStrippedWorkbook),
+    );
+    const persistedRuntimeWorkbook = measurePrepareSync(
+      'buildAndEncodeRuntimeWorkbookSnapshotMs',
+      () =>
+        encodeWorkbookForDocument(
+          buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
+        ),
     );
     recordPhase('prepareWorkbookSnapshots', {
       changeCount: changes.length,
+      prepareDetails,
     });
 
     const persistedAt = new Date();
@@ -6935,10 +7078,19 @@ registerMethods({
       persistedWorkbook,
       sourceWorkbook,
     );
+    const idleActiveSheetTargetCellMap =
+      !forceRefreshRequested &&
+      !(options && options.manualTriggerAI) &&
+      !explicitTargetCellMap &&
+      !changedSignals.length
+        ? buildSheetCellTargetMap(hydratedWorkbook, activeSheetId)
+        : null;
+    const computeExplicitTargetCellMap =
+      explicitTargetCellMap || idleActiveSheetTargetCellMap;
     const channelTargetCellMap =
-      forceRefreshRequested || (!explicitTargetCellMap && !changedSignals.length)
+      forceRefreshRequested
         ? null
-        : explicitTargetCellMap ||
+        : computeExplicitTargetCellMap ||
           buildTargetCellMap(
             isDependencyGraphAuthoritative(hydratedWorkbook)
               ? hydratedWorkbook
@@ -7002,6 +7154,10 @@ registerMethods({
           ? options.targetCellIds.length
           : 0,
       changedSignalCount: changedSignals.length,
+      idleActiveSheetTargetCount:
+        idleActiveSheetTargetCellMap && idleActiveSheetTargetCellMap[activeSheetId]
+          ? Object.keys(idleActiveSheetTargetCellMap[activeSheetId]).length
+          : 0,
       changedSignalKinds: collectChangedSignalKinds(changedSignals),
       traceId: options && typeof options === 'object' ? options.traceId || '' : '',
     });
@@ -7039,7 +7195,7 @@ registerMethods({
         ),
         waitForPendingAI: false,
         changedSignals,
-        explicitTargetCellMap,
+        explicitTargetCellMap: computeExplicitTargetCellMap,
         computeMetrics,
         persistWorkbook: async (nextWorkbook) => {
           const normalizedNextWorkbook = decodeWorkbookDocument(nextWorkbook);
@@ -7103,6 +7259,10 @@ registerMethods({
       recordPhase('computeSheetSnapshot', {
         changedSignalCount: changedSignals.length,
         targetCellCount: bulkTargetCellIds.length,
+        effectiveTargetCellCount:
+          computeExplicitTargetCellMap && computeExplicitTargetCellMap[activeSheetId]
+            ? Object.keys(computeExplicitTargetCellMap[activeSheetId]).length
+            : 0,
       });
       const nextWorkbookAfterChannelHistory =
       result && result.workbook

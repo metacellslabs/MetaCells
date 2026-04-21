@@ -219,6 +219,10 @@ function collectSelectionUiState(app, activeCellId) {
       ? String(app.getVisibleSheetId() || '')
       : String(app.activeSheetId || '');
   var wrapRect = app.tableWrap.getBoundingClientRect();
+  var surfaceRectRaw =
+    app.table && typeof app.table.getBoundingClientRect === 'function'
+      ? app.table.getBoundingClientRect()
+      : wrapRect;
   var getCellByCoords = function (rowIndex, colIndex) {
     return typeof app.getCellElementByCoords === 'function'
       ? app.getCellElementByCoords(rowIndex, colIndex)
@@ -238,11 +242,17 @@ function collectSelectionUiState(app, activeCellId) {
     if (!element || !element.getBoundingClientRect) return null;
     var rect = element.getBoundingClientRect();
     return {
-      left: rect.left - wrapRect.left + app.tableWrap.scrollLeft,
-      top: rect.top - wrapRect.top + app.tableWrap.scrollTop,
+      left: rect.left - surfaceRectRaw.left,
+      top: rect.top - surfaceRectRaw.top,
       width: rect.width,
       height: rect.height,
     };
+  };
+  var surfaceRect = {
+    left: surfaceRectRaw.left - wrapRect.left + app.tableWrap.scrollLeft,
+    top: surfaceRectRaw.top - wrapRect.top + app.tableWrap.scrollTop,
+    width: surfaceRectRaw.width,
+    height: surfaceRectRaw.height,
   };
   var getDependencyCellIds = function () {
     if (!activeCellId) return [];
@@ -378,8 +388,8 @@ function collectSelectionUiState(app, activeCellId) {
       var startRect = startCell.getBoundingClientRect();
       var endRect = endCell.getBoundingClientRect();
       rangeRect = {
-        left: startRect.left - wrapRect.left + app.tableWrap.scrollLeft,
-        top: startRect.top - wrapRect.top + app.tableWrap.scrollTop,
+        left: startRect.left - surfaceRectRaw.left,
+        top: startRect.top - surfaceRectRaw.top,
         width: endRect.right - startRect.left,
         height: endRect.bottom - startRect.top,
       };
@@ -495,6 +505,7 @@ function collectSelectionUiState(app, activeCellId) {
     selectionSheetId: selectionSheetId,
     selectionStartCellId: String(selectionStartCellId || ''),
     selectionEndCellId: String(selectionEndCellId || ''),
+    surfaceRect: surfaceRect,
     activeRect: activeRect,
     rangeRect: rangeRect,
     fillHandleRect: fillHandleRect,

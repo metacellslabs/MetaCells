@@ -8,31 +8,6 @@ export function bindCellFocusProxyEvents(app, input) {
   if (!proxy || proxy.dataset.bound === 'true') return;
   proxy.dataset.bound = 'true';
 
-  proxy.addEventListener('focus', function () {
-    app.setActiveInput(input);
-    app.syncAIDraftLock();
-  });
-
-  proxy.addEventListener('click', function (e) {
-    var targetInput = input;
-    e.preventDefault();
-    app.setActiveInput(targetInput);
-    if (e.shiftKey) {
-      var anchor = app.selectionAnchorId || targetInput.id;
-      app.setSelectionRange(anchor, targetInput.id);
-    } else {
-      app.setSelectionAnchor(targetInput.id);
-      app.clearSelectionRange();
-    }
-  });
-
-  proxy.addEventListener('dblclick', function (e) {
-    var targetInput = input;
-    e.preventDefault();
-    app.setActiveInput(targetInput);
-    app.startEditingCell(targetInput);
-  });
-
   proxy.addEventListener('keydown', function (e) {
     var targetInput = input;
     if (app.isEditingCell(targetInput) && app.isDirectTypeKey(e)) {
@@ -139,13 +114,6 @@ export function bindCellFocusProxyEvents(app, input) {
     if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) {
       e.preventDefault();
       app.copySelectedRangeToClipboard();
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && (e.key === 'v' || e.key === 'V')) {
-      e.preventDefault();
-      if (typeof app.pasteFromClipboard === 'function') {
-        app.pasteFromClipboard();
-      }
       return;
     }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'x' || e.key === 'X')) {

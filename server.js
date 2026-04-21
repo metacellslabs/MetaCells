@@ -101,7 +101,6 @@ import {
 import { compactWorkbookCellRecordPayload } from './imports/api/sheets/cell-payload-store.js';
 import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
 import { debugLog } from './imports/lib/debug-log.js';
-import { sendStartupPushTestToAllDevices } from './imports/api/push/index.js';
 
 // --- Build Express app ---
 const app = express();
@@ -2488,11 +2487,6 @@ async function main() {
     workbookWss = setupWorkbookWebSocketServer(server);
     debugLog('serverStartup', `[server] listening on http://0.0.0.0:${PORT}`);
     startSheetsStartupSelfHealBackground(15000);
-    void sendStartupPushTestToAllDevices().catch((error) => {
-      console.error('[push] startup push test crashed', {
-        message: error && error.message ? error.message : String(error),
-      });
-    });
   });
 }
 

@@ -244,6 +244,18 @@ export function SheetFormulaBarMainRow({
     setWorkbookPickerOpen(false);
   };
 
+  const handleWorkbookPickerPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.workbook-picker-option')
+        : null;
+    if (!option) return;
+    const workbookId = String(option.getAttribute('data-workbook-id') || '');
+    closeWorkbookPicker();
+    if (!workbookId) return;
+    navigate(`/metacell/${workbookId}`);
+  };
+
   const scheduleWorkbookPickerClose = () => {
     clearWorkbookPickerCloseTimer();
     workbookPickerCloseTimerRef.current = window.setTimeout(() => {
@@ -284,6 +296,39 @@ export function SheetFormulaBarMainRow({
         onToggleDisplayModePicker();
       }
     }, 140);
+  };
+
+  const handleNamedCellJumpPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.named-cell-jump-option')
+        : null;
+    if (!option) return;
+    const name = String(option.getAttribute('data-name') || '');
+    if (!name) return;
+    onNavigateToNamedCell(name);
+  };
+
+  const handleAIModePopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.ai-mode-option')
+        : null;
+    if (!option) return;
+    const mode = String(option.getAttribute('data-ai-mode') || '');
+    if (!mode) return;
+    onApplyAIMode(mode);
+  };
+
+  const handleDisplayModePopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.display-mode-option')
+        : null;
+    if (!option) return;
+    const mode = String(option.getAttribute('data-display-mode') || '');
+    if (!mode) return;
+    onApplyDisplayMode(mode);
   };
 
   useEffect(() => {
@@ -483,6 +528,7 @@ export function SheetFormulaBarMainRow({
                       id="workbook-picker-popover"
                       className="named-cell-jump-popover workbook-picker-popover"
                       hidden={!workbookPickerOpen}
+                      onClick={handleWorkbookPickerPopoverClick}
                     >
                       {workbookPickerLoading ? (
                         <div className="named-cell-jump-empty workbook-picker-empty">
@@ -499,12 +545,8 @@ export function SheetFormulaBarMainRow({
                               key={workbookId}
                               className="named-cell-jump-option workbook-picker-option"
                               isActive={workbookId === String(ui.sheetDocumentId || '')}
+                              data-workbook-id={workbookId}
                               onMouseDown={preventToolbarFocusSteal}
-                              onClick={() => {
-                                closeWorkbookPicker();
-                                if (!workbookId) return;
-                                navigate(`/metacell/${workbookId}`);
-                              }}
                             >
                               <span className="named-cell-jump-name">
                                 {workbookLabel}
@@ -572,6 +614,7 @@ export function SheetFormulaBarMainRow({
                     id="named-cell-jump-popover"
                     className="named-cell-jump-popover"
                     hidden={!namedCellJumpUi.pickerOpen}
+                    onClick={handleNamedCellJumpPopoverClick}
                   >
                     {Array.isArray(namedCellJumpUi.items) &&
                     namedCellJumpUi.items.length ? (
@@ -591,7 +634,6 @@ export function SheetFormulaBarMainRow({
                             data-sheet-id={String(item.sheetId || '')}
                             data-location={String(location || '')}
                             data-index={index}
-                            onClick={() => onNavigateToNamedCell(item.name)}
                           >
                             <span className="named-cell-jump-name">{item.name}</span>
                             <span className="named-cell-jump-location">
@@ -721,13 +763,13 @@ export function SheetFormulaBarMainRow({
                     id="ai-mode-popover"
                     className="ai-mode-popover"
                     hidden={!aiModeUi.pickerOpen}
+                    onClick={handleAIModePopoverClick}
                   >
                     <ToolbarDropdownOption
                       data-testid="ai-mode-option"
                       className="ai-mode-option"
                       isActive={aiModeUi.mode === 'auto'}
                       data-ai-mode="auto"
-                      onClick={() => onApplyAIMode('auto')}
                     >
                       Auto AI
                     </ToolbarDropdownOption>
@@ -736,7 +778,6 @@ export function SheetFormulaBarMainRow({
                       className="ai-mode-option"
                       isActive={!aiModeUi.mode || aiModeUi.mode === 'manual'}
                       data-ai-mode="manual"
-                      onClick={() => onApplyAIMode('manual')}
                     >
                       Manual AI
                     </ToolbarDropdownOption>
@@ -804,13 +845,13 @@ export function SheetFormulaBarMainRow({
                     id="display-mode-popover"
                     className="display-mode-popover"
                     hidden={!displayModeUi.pickerOpen}
+                    onClick={handleDisplayModePopoverClick}
                   >
                     <ToolbarDropdownOption
                       data-testid="display-mode-option"
                       className="display-mode-option"
                       isActive={displayMode !== 'formulas'}
                       data-display-mode="values"
-                      onClick={() => onApplyDisplayMode('values')}
                     >
                       Values
                     </ToolbarDropdownOption>
@@ -819,7 +860,6 @@ export function SheetFormulaBarMainRow({
                       className="display-mode-option"
                       isActive={displayMode === 'formulas'}
                       data-display-mode="formulas"
-                      onClick={() => onApplyDisplayMode('formulas')}
                     >
                       Formulas
                     </ToolbarDropdownOption>

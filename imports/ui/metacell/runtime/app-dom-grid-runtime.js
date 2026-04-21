@@ -1,5 +1,5 @@
 export function cacheSpreadsheetGridDomRefs(app) {
-  app.table = document.querySelector('table');
+  app.table = document.querySelector('.table-wrap > table.workbook-grid');
   app.tableWrap = document.querySelector('.table-wrap');
   app.formulaInput = document.querySelector('#formula-input');
   app.calcProgress = document.querySelector('#calc-progress');
