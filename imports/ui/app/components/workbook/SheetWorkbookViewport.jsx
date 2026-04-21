@@ -7,9 +7,8 @@ import {
   WorkbookMentionAutocomplete,
 } from './WorkbookOverlays.jsx';
 import {
-  WorkbookDebugConsole,
   WorkbookLiveIndicators,
-} from './WorkbookDebugConsole.jsx';
+} from './WorkbookLiveIndicators.jsx';
 import { WorkbookEditorOverlay } from './WorkbookEditorOverlay.jsx';
 import { WorkbookSelectionOverlay } from './WorkbookSelectionOverlay.jsx';
 import {
@@ -79,11 +78,6 @@ export function SheetWorkbookViewport({
         onPublishReport={onPublishReport}
         onExportPdf={onExportPdf}
       />
-      {settings &&
-      settings.workbookUi &&
-      settings.workbookUi.showDebugConsole === true ? (
-        <WorkbookDebugConsole workbookUiState={workbookUiState} appRef={appRef} />
-      ) : null}
       <WorkbookLiveIndicators />
       {children}
     </>

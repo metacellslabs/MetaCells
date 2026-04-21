@@ -3996,13 +3996,6 @@ button:hover {
   border-collapse: collapse;
   width: max-content;
   min-width: 100%;
-  --debug-hover-cell: #2563eb;
-  --debug-hover-header: #7c3aed;
-  --debug-hover-proxy: #dc2626;
-  --debug-hover-output: #16a34a;
-  --debug-hover-input: #ea580c;
-  --debug-hover-control: #0891b2;
-  --debug-hover-handle: #ca8a04;
 }
 
 .table-wrap > table.workbook-grid > tbody > tr > td {
@@ -4130,94 +4123,6 @@ td.active-cell .cell-react-shell::after {
 
 .table-wrap td .cell-focus-proxy:focus {
   outline: none;
-}
-
-.table-wrap > table.workbook-grid > tbody > tr > td:hover {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-cell) 72%, transparent);
-  outline-offset: -1px;
-}
-
-.table-wrap > table.workbook-grid > tbody > tr > td[data-cell-id]:hover::after {
-  content: attr(data-cell-id);
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  padding: 1px 4px;
-  background: color-mix(in srgb, var(--debug-hover-cell) 92%, white);
-  color: #fff;
-  font-size: 10px;
-  line-height: 1.2;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  pointer-events: none;
-  z-index: calc(var(--z-high) + 40);
-}
-
-.table-wrap > table.workbook-grid > tbody > tr:first-child > td:hover,
-.table-wrap > table.workbook-grid > tbody > tr > td:first-child:hover {
-  outline-color: color-mix(in srgb, var(--debug-hover-header) 78%, transparent);
-}
-
-.table-wrap > table.workbook-grid > tbody > tr:first-child > td:hover::after,
-.table-wrap > table.workbook-grid > tbody > tr > td:first-child:hover::after {
-  background: color-mix(in srgb, var(--debug-hover-header) 92%, white);
-}
-
-.table-wrap > table.workbook-grid > tbody > tr > td:hover .cell-focus-proxy {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-proxy) 82%, transparent);
-  outline-offset: -1px;
-}
-
-.table-wrap > table.workbook-grid > tbody > tr > td:hover .cell-output {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-output) 78%, transparent);
-  outline-offset: -1px;
-}
-
-.table-wrap > table.workbook-grid > tbody > tr > td:hover .cell-anchor-input {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-input) 76%, transparent);
-  outline-offset: -1px;
-}
-
-.table-wrap > table.workbook-grid > tbody > tr > td:hover .cell-lock-indicator,
-.table-wrap > table.workbook-grid > tbody > tr > td:hover .cell-status,
-.table-wrap > table.workbook-grid > tbody > tr > td:hover .cell-schedule-indicator {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-control) 82%, transparent);
-  outline-offset: 1px;
-}
-
-.selection-overlay-active,
-.selection-overlay-range {
-  position: relative;
-}
-
-.selection-overlay-active::after {
-  content: 'active ' attr(data-active-cell-id);
-  position: absolute;
-  top: -16px;
-  left: 0;
-  padding: 1px 4px;
-  background: rgba(17, 17, 17, 0.92);
-  color: #fff;
-  font-size: 10px;
-  line-height: 1.2;
-  font-weight: 700;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.selection-overlay-range::after {
-  content: attr(data-selection-start-cell-id) ' → ' attr(data-selection-end-cell-id);
-  position: absolute;
-  top: -16px;
-  left: 0;
-  padding: 1px 4px;
-  background: rgba(15, 106, 78, 0.92);
-  color: #fff;
-  font-size: 10px;
-  line-height: 1.2;
-  font-weight: 700;
-  white-space: nowrap;
-  pointer-events: none;
 }
 
 .table-wrap td .cell-anchor-input:focus {
@@ -4428,21 +4333,25 @@ td.has-formula::before {
   letter-spacing: 0.01em;
 }
 
-td.has-ai-result-mode .cell-output.formula-value {
-  color: var(--data-accent-strong);
+td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-output {
+  color: var(--sheet-ai-answer-fg);
+}
+
+td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-formula-badge {
+  color: var(--sheet-ai-answer-fg);
 }
 
 td.has-generated-spill-value:not(.has-attachment):not(.has-error) .cell-output {
-  color: var(--data-accent-strong);
+  color: var(--sheet-spill-fg);
   font-weight: 500;
 }
 
 td.has-generated-spill-value:not(.has-attachment):not(.has-error) {
-  background: color-mix(in srgb, var(--data-accent-soft) 36%, var(--panel));
+  background: var(--sheet-spill-bg);
 }
 
 td.has-generated-spill-value:not(.has-attachment):not(.has-error)::before {
-  background: color-mix(in srgb, var(--data-accent-soft) 36%, var(--panel));
+  background: var(--sheet-spill-bg);
 }
 
 td.has-channel-binding:not(.has-attachment) {
@@ -5987,8 +5896,7 @@ td > .cell-actions {
 .attachment-remove:hover,
 .embedded-attachment-open:hover,
 .embedded-attachment-download:hover {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-control) 88%, transparent);
-  outline-offset: -1px;
+  outline: none;
 }
 
 td.has-attachment .cell-action-trigger {
@@ -6296,8 +6204,7 @@ td.active-cell .fill-handle {
 }
 
 td.active-cell .fill-handle:hover {
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-handle) 88%, transparent);
-  outline-offset: -1px;
+  outline: none;
 }
 
 .table-wrap.recording-region-active td.active-cell .fill-handle {
@@ -6446,8 +6353,6 @@ td:first-child.dependency-row-header {
 
 .sort-button:hover {
   background: var(--ink-alpha-1);
-  outline: 1px solid color-mix(in srgb, var(--debug-hover-control) 88%, transparent);
-  outline-offset: -1px;
 }
 
 .col-header,
@@ -9420,172 +9325,6 @@ body.route-sheet .formula-bar {
   color: var(--overlay-ink);
 }
 
-.workbook-debug-console-toggle {
-  position: fixed;
-  left: 18px;
-  bottom: 18px;
-  z-index: var(--z-mid);
-  height: 36px;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--accent-alpha-3);
-  background: var(--ink-alpha-3);
-  color: var(--overlay-fg);
-  font-size: var(--type-md);
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  box-shadow: 0 10px 28px var(--ink-alpha-3);
-}
-
-.workbook-debug-pointer-marker {
-  position: fixed;
-  z-index: calc(var(--z-high) + 32);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.workbook-debug-pointer-marker-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  border: 2px solid #ffffff;
-  background: color-mix(in srgb, var(--danger) 84%, white 16%);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--danger) 30%, transparent),
-    0 0 18px color-mix(in srgb, var(--danger) 34%, transparent);
-}
-
-.workbook-debug-pointer-marker-label {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 2px 6px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--ink-alpha-3) 92%, black 8%);
-  color: var(--overlay-fg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
-  line-height: 1.2;
-  font-weight: 700;
-  white-space: nowrap;
-  box-shadow: 0 8px 20px var(--ink-alpha-2);
-}
-
-.workbook-debug-console {
-  position: fixed;
-  left: 18px;
-  bottom: 62px;
-  z-index: var(--z-mid);
-  width: min(460px, calc(100vw - 24px));
-  height: min(360px, calc(100vh - 120px));
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--accent-alpha-3);
-  background: var(--ink-alpha-3);
-  color: var(--info-bg);
-  box-shadow: 0 16px 44px var(--ink-alpha-3);
-  backdrop-filter: blur(var(--blur-md));
-}
-
-.workbook-debug-console-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--accent-alpha-2);
-  cursor: move;
-  user-select: none;
-  touch-action: none;
-}
-
-.workbook-debug-console-head strong {
-  font-size: var(--type-md);
-  letter-spacing: 0.02em;
-}
-
-.workbook-debug-console-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.workbook-debug-console-actions button {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--accent-alpha-3);
-  background: var(--ink-alpha-3);
-  color: var(--info-bg);
-  font-size: var(--type-sm);
-  font-weight: 700;
-}
-
-.workbook-debug-console-list {
-  min-height: 0;
-  overflow: auto;
-  padding: 10px 12px 12px;
-  display: grid;
-  gap: 8px;
-}
-
-.workbook-debug-console-entry {
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: var(--ink-alpha-3);
-  border-left: 4px solid var(--accent-alpha-3);
-}
-
-.workbook-debug-console-entry-meta {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  color: var(--text-faint);
-  font-size: var(--type-sm);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.workbook-debug-console-entry-detail {
-  margin-top: 4px;
-  color: var(--info-bg);
-  font-size: var(--type-md);
-  line-height: var(--line-md);
-  word-break: break-word;
-}
-
-.workbook-debug-console-entry-detail-pre {
-  white-space: pre-wrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.workbook-debug-console-entry-ws {
-  border-left-color: var(--info-accent);
-}
-
-.workbook-debug-console-entry-server {
-  border-left-color: var(--info-accent-soft);
-}
-
-.workbook-debug-console-entry-job {
-  border-left-color: var(--success-bright);
-}
-
-.workbook-debug-console-entry-runtime {
-  border-left-color: var(--warning);
-}
-
-.workbook-debug-console-empty {
-  color: var(--text-faint);
-  font-size: var(--type-md);
-  line-height: var(--line-lg);
-  padding: 8px 2px;
-}
 
 .sheet-page-shell {
   height: 100dvh;

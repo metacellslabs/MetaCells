@@ -193,7 +193,6 @@ export function SettingsPage() {
   });
   const [workbookUiDraft, setWorkbookUiDraft] = useState({
     theme: DEFAULT_WORKBOOK_THEME,
-    showDebugConsole: false,
   });
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
   const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
@@ -691,12 +690,6 @@ export function SettingsPage() {
         (settings && settings.workbookUi && settings.workbookUi.theme) ||
           DEFAULT_WORKBOOK_THEME,
       ),
-      showDebugConsole:
-        !!(
-          settings &&
-          settings.workbookUi &&
-          settings.workbookUi.showDebugConsole
-        ),
     });
     setCapabilityDefaultsDraft(
       normalizeCapabilityDefaults(settings && settings.defaultAIProviders),
@@ -1138,7 +1131,6 @@ export function SettingsPage() {
     setSavingWorkbookUiSettings(true);
     rpc('settings.updateWorkbookUiSettings', {
       theme: String(workbookUiDraft.theme || DEFAULT_WORKBOOK_THEME),
-      showDebugConsole: workbookUiDraft.showDebugConsole === true,
     })
       .then((nextWorkbookUi) => {
         invalidateSettingsCache();
@@ -1432,12 +1424,6 @@ export function SettingsPage() {
       (settings && settings.workbookUi && settings.workbookUi.theme) ||
         DEFAULT_WORKBOOK_THEME,
     ),
-    showDebugConsole:
-      !!(
-        settings &&
-        settings.workbookUi &&
-        settings.workbookUi.showDebugConsole
-      ),
   };
   const workbookUiDirty =
     JSON.stringify(savedWorkbookUi) !== JSON.stringify(workbookUiDraft);

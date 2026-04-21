@@ -283,6 +283,11 @@ export function applyComputedCellRender(app, input, options) {
   );
   input.parentElement.classList.toggle('has-formula', model.isFormula);
   input.parentElement.classList.toggle(
+    'has-ai-answer',
+    !!String(model.aiResultMode || '').trim() &&
+      !String(model.generatedBy || '').trim(),
+  );
+  input.parentElement.classList.toggle(
     'empty-mentioned-cell',
     model.highlightEmptyMentioned,
   );
@@ -362,6 +367,7 @@ export function clearComputedCellRenderState(input, app) {
   if (!input || !input.parentElement) return;
   input.parentElement.classList.remove('manual-formula');
   input.parentElement.classList.remove('has-formula');
+  input.parentElement.classList.remove('has-ai-answer');
   input.parentElement.classList.remove('empty-mentioned-cell');
   input.parentElement.classList.remove('has-display-value');
   input.parentElement.classList.remove('has-attachment');

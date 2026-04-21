@@ -178,6 +178,10 @@
   --info-bg: color-mix(in srgb, var(--info) 10%, var(--panel));
   --info-surface: color-mix(in srgb, var(--info) 12%, white 88%);
   --info-border: color-mix(in srgb, var(--info) 24%, var(--panel));
+  --sheet-ai-answer-fg: var(--success-strong);
+  --sheet-ai-answer-bg: color-mix(in srgb, var(--success-bg) 72%, var(--panel) 28%);
+  --sheet-spill-fg: var(--info-strong);
+  --sheet-spill-bg: color-mix(in srgb, var(--info-bg) 72%, var(--panel) 28%);
   --selection-accent: var(--info);
   --selection-accent-soft: var(--info-accent);
   --selection-accent-strong: var(--info-accent-strong);

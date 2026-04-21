@@ -2115,25 +2115,6 @@ export function SettingsGeneralSection({
             </select>
           </div>
         </div>
-        <div className="settings-checkbox-row">
-          <label
-            className="settings-checkbox-label"
-            htmlFor="workbook-ui-show-debug-console"
-          >
-            <input
-              id="workbook-ui-show-debug-console"
-              type="checkbox"
-              checked={!!(workbookUiDraft && workbookUiDraft.showDebugConsole)}
-              onChange={(event) =>
-                onWorkbookUiDraftChange('showDebugConsole', event.target.checked)
-              }
-            />
-            <span>Show workbook debug console</span>
-          </label>
-        </div>
-        <p className="settings-provider-note">
-          Off by default. Enable only when you need low-level workbook/socket event diagnostics.
-        </p>
         <div className="settings-actions">
           <button
             type="button"

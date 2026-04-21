@@ -48,7 +48,6 @@ export const DEFAULT_SHORTENER_SETTINGS = {
 };
 export const DEFAULT_WORKBOOK_UI_SETTINGS = {
   theme: 'minimal',
-  showDebugConsole: false,
 };
 export const DEFAULT_AI_PROVIDER_DEFAULTS = {
   text2text: {
@@ -1301,7 +1300,6 @@ function normalizeWorkbookUiSettings(workbookUi) {
       theme === 'dark' || theme === 'minimal' || theme === 'productive'
         ? theme
         : DEFAULT_WORKBOOK_UI_SETTINGS.theme,
-    showDebugConsole: source.showDebugConsole === true,
   };
 }
 
@@ -1862,7 +1860,6 @@ registerMethods({
   async 'settings.updateWorkbookUiSettings'(workbookUi) {
     check(workbookUi, {
       theme: String,
-      showDebugConsole: Boolean,
     });
 
     const current = await getSettingsDoc(this);
