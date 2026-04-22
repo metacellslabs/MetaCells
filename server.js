@@ -310,6 +310,7 @@ function buildRpcContextFromRequest(req) {
     auth,
     user,
     userId: String((user && (user.id || user._id)) || '').trim(),
+    system: !!(auth && auth.system === true),
     request: req || null,
   };
 }

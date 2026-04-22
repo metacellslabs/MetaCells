@@ -25,6 +25,50 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function parseBooleanEnv(value) {
+  const normalized = normalizeText(value).toLowerCase();
+  return ['1', 'true', 'yes', 'on'].includes(normalized);
+}
+
+function isLoopbackHost(value) {
+  const normalized = normalizeText(value)
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '::ffff:127.0.0.1'
+  );
+}
+
+function readRequestHost(req) {
+  const hostHeader = normalizeText(req && req.headers && req.headers.host);
+  if (!hostHeader) return '';
+  return normalizeText(hostHeader.split(':')[0]);
+}
+
+function readRemoteAddress(req) {
+  return normalizeText(
+    (req && req.socket && req.socket.remoteAddress) ||
+      (req && req.ip) ||
+      '',
+  );
+}
+
+export function shouldBypassAppAuthForLocalDev(req) {
+  const enabled = parseBooleanEnv(
+    process.env.METACELLS_DEV_ALLOW_LOCAL_API_WITHOUT_AUTH,
+  );
+  if (!enabled) return false;
+  if (normalizeText(process.env.NODE_ENV).toLowerCase() === 'production') {
+    return false;
+  }
+  if (!isLoopbackHost(readRequestHost(req))) return false;
+  if (!isLoopbackHost(readRemoteAddress(req))) return false;
+  return true;
+}
+
 export function readBearerToken(req) {
   const header = normalizeText(req && req.headers && req.headers.authorization);
   const match = /^Bearer\s+(.+)$/i.exec(header);
@@ -204,6 +248,24 @@ function buildAuthSuccessRedirect(target, session) {
 export function createAppAuthMiddleware() {
   return async function appAuthMiddleware(req, res, next) {
     if (!isAppAuthEnabled()) {
+      next();
+      return;
+    }
+
+    if (shouldBypassAppAuthForLocalDev(req)) {
+      const devUser = {
+        id: 'local-dev-auth-bypass',
+        email: 'local-dev-auth-bypass@metacells.local',
+        name: 'Local Dev Auth Bypass',
+        role: 'developer',
+        authProvider: 'local-dev-bypass',
+      };
+      req.auth = {
+        localDevBypass: true,
+        system: true,
+        user: devUser,
+      };
+      req.user = devUser;
       next();
       return;
     }

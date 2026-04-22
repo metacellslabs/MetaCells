@@ -2,6 +2,7 @@ import { AppError } from '../../../lib/app-error.js';
 import { defineModel } from '../../../lib/orm.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import crypto from 'node:crypto';
+import { isAttachmentTextPlaceholder } from '../../lib/attachment-text-placeholder.js';
 import {
   getArtifactBinaryStorage as getConfiguredArtifactBinaryStorage,
   resetArtifactBinaryStorage,
@@ -249,10 +250,25 @@ export async function externalizeAttachmentValueContent(
 
 async function hydrateAttachmentFieldValue(value) {
   const attachment = parseAttachmentSourceValue(value);
-  if (!attachment || attachment.content || !attachment.contentArtifactId) {
+  const inlineContent = String(
+    attachment &&
+      Object.prototype.hasOwnProperty.call(attachment, 'content')
+      ? attachment.content
+      : '',
+  );
+  const contentArtifactId = String(
+    (attachment && attachment.contentArtifactId) || '',
+  ).trim();
+  const shouldPreferArtifactContent =
+    !!contentArtifactId &&
+    isAttachmentTextPlaceholder(String(inlineContent || '').trim());
+  if (
+    !attachment ||
+    (!contentArtifactId || (inlineContent && !shouldPreferArtifactContent))
+  ) {
     return value;
   }
-  const content = await getArtifactText(String(attachment.contentArtifactId || ''));
+  const content = await getArtifactText(contentArtifactId);
   return buildAttachmentSourceValue({
     ...attachment,
     content: String(content || ''),

@@ -213,3 +213,65 @@ test('runtime mutation externalizes attachment content and sheets.one stays comp
 
   await Sheets.removeAsync({ _id: sheetDocumentId });
 });
+
+test('sheets.one hydrateAttachments replaces inline attachment placeholders with artifact text', async () => {
+  await connectTestDb();
+
+  const artifact = await createTextArtifact({
+    text: 'Hydrated PDF body for dependent formulas',
+    fileName: 'test.txt',
+  });
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Attachment placeholder hydration',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        D14: {
+          source: buildAttachmentSourceValue({
+            name: 'test.pdf',
+            type: 'application/pdf',
+            content: '[Attached file: test.pdf]',
+            contentArtifactId: String(artifact && artifact._id),
+          }),
+          value: buildAttachmentSourceValue({
+            name: 'test.pdf',
+            type: 'application/pdf',
+            content: '- [Attached file: test.pdf]',
+            contentArtifactId: String(artifact && artifact._id),
+          }),
+          displayValue: 'test.pdf',
+          state: 'resolved',
+        },
+      },
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+
+  const hydratedSheet = await invokeMethod('sheets.one', sheetDocumentId, {
+    hydrateAttachments: true,
+  });
+  const hydratedCell =
+    hydratedSheet?.workbook?.sheets?.['sheet-1']?.cells?.D14 || null;
+  const hydratedSource = parseAttachmentSourceValue(hydratedCell?.source || '');
+  const hydratedValue = parseAttachmentSourceValue(hydratedCell?.value || '');
+
+  assert.ok(hydratedSource);
+  assert.ok(hydratedValue);
+  assert.equal(
+    String(hydratedSource.content || ''),
+    'Hydrated PDF body for dependent formulas',
+  );
+  assert.equal(
+    String(hydratedValue.content || ''),
+    'Hydrated PDF body for dependent formulas',
+  );
+
+  await Sheets.removeAsync({ _id: sheetDocumentId });
+});
