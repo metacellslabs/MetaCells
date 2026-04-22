@@ -1,3 +1,6 @@
+import { loadHydratedCellText, getPreferredCellPayloadField } from './cell-text-payload-runtime.js';
+import { REPORT_MENTION_TOKEN_PATTERN } from './report-transform-runtime.js';
+
 function isReportLiveContentEmpty(root) {
   if (!root) return true;
   var text = String(root.textContent || '').replace(/\u00a0/g, ' ').trim();
@@ -23,9 +26,118 @@ function getEmptyReportStateHtml() {
   );
 }
 
+function buildReportMentionTokenPattern() {
+  return new RegExp(REPORT_MENTION_TOKEN_PATTERN.source, 'g');
+}
+
+function isHydratableReportMentionToken(token) {
+  var value = String(token || '');
+  if (!value) return false;
+  if (value.indexOf('Tab:[') === 0) return false;
+  if (value.indexOf('Input:') === 0) return false;
+  if (value.indexOf('File:') === 0) return false;
+  if (value.indexOf('!@') === 0) return false;
+  return true;
+}
+
+function collectReportMentionTokens(text) {
+  var source = String(text || '');
+  if (!source) return [];
+  var pattern = buildReportMentionTokenPattern();
+  var tokens = [];
+  var match;
+  while ((match = pattern.exec(source))) {
+    var token = String(match[0] || '');
+    if (!isHydratableReportMentionToken(token)) continue;
+    tokens.push(token);
+  }
+  return tokens;
+}
+
+function enumerateRangeCellIds(app, startCellId, endCellId) {
+  if (!app || typeof app.parseCellId !== 'function') return [];
+  var start = app.parseCellId(startCellId);
+  var end = app.parseCellId(endCellId);
+  if (!start || !end || typeof app.formatCellId !== 'function') return [];
+  var rowStart = Math.min(start.row, end.row);
+  var rowEnd = Math.max(start.row, end.row);
+  var colStart = Math.min(start.col, end.col);
+  var colEnd = Math.max(start.col, end.col);
+  var cellIds = [];
+  for (var row = rowStart; row <= rowEnd; row++) {
+    for (var col = colStart; col <= colEnd; col++) {
+      cellIds.push(String(app.formatCellId(col, row) || '').toUpperCase());
+    }
+  }
+  return cellIds;
+}
+
+export function hydrateReportMentionTargets(app, text) {
+  if (
+    !app ||
+    !app.sheetDocumentId ||
+    typeof app.resolveReportReference !== 'function'
+  ) {
+    return Promise.resolve(false);
+  }
+
+  var tokens = collectReportMentionTokens(text);
+  if (!tokens.length) return Promise.resolve(false);
+
+  var requestKeys = Object.create(null);
+  var requests = [];
+  for (var i = 0; i < tokens.length; i++) {
+    var token = tokens[i];
+    var resolved = app.resolveReportReference(token);
+    if (!resolved || !resolved.sheetId) continue;
+    var targetCellIds = [];
+    if (resolved.cellId) {
+      targetCellIds = [String(resolved.cellId || '').toUpperCase()];
+    } else if (resolved.startCellId && resolved.endCellId) {
+      targetCellIds = enumerateRangeCellIds(
+        app,
+        resolved.startCellId,
+        resolved.endCellId,
+      );
+    }
+    for (var c = 0; c < targetCellIds.length; c++) {
+      var cellId = targetCellIds[c];
+      var payloadField = getPreferredCellPayloadField(app, resolved.sheetId, cellId);
+      if (!payloadField) continue;
+      var requestKey = [resolved.sheetId, cellId, payloadField].join(':');
+      if (requestKeys[requestKey]) continue;
+      requestKeys[requestKey] = true;
+      requests.push(
+        loadHydratedCellText(app, resolved.sheetId, cellId, '', payloadField).then(
+          function () {
+            return true;
+          },
+          function () {
+            return false;
+          },
+        ),
+      );
+    }
+  }
+
+  if (!requests.length) return Promise.resolve(false);
+  return Promise.all(requests).then(function (results) {
+    var hydrated = results.some(Boolean);
+    if (
+      hydrated &&
+      app.reportMode === 'view' &&
+      typeof app.renderReportLiveValues === 'function'
+    ) {
+      app.renderReportLiveValues(true);
+    }
+    return hydrated;
+  });
+}
+
 export function renderReportLiveValues(app, forceRender) {
   if (!app.reportEditor || !app.reportLive) return;
   if (app.reportMode !== 'view' && !forceRender) return;
+  var sourceText = String(app.reportEditor.textContent || '');
   var root = document.createElement('div');
   root.innerHTML = app.reportEditor.innerHTML || '';
   app.renderReportMarkdownNodes(root);
@@ -45,4 +157,5 @@ export function renderReportLiveValues(app, forceRender) {
   if (isReportLiveContentEmpty(app.reportLive)) {
     app.reportLive.innerHTML = getEmptyReportStateHtml();
   }
+  hydrateReportMentionTargets(app, sourceText).catch(function () {});
 }

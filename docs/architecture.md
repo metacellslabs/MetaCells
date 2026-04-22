@@ -6,6 +6,8 @@ Implementation note: the current `app/` runtime uses an Express server with SQLi
 
 For the current automation-runtime direction around virtual formulas, mobile runs, schedules, and durable execution ownership, see [automation-runtime-architecture-direction.md](/Users/zentelechia/projects/MetaCells/app/docs/automation-runtime-architecture-direction.md).
 
+For the current formula syntax, mention semantics, autocomplete boundaries, and editing-surface split across cell editor, formula bar, and overlay flows, see [formula-syntax-and-editing-architecture.md](./formula-syntax-and-editing-architecture.md).
+
 Instead of writing traditional programs, users build workflows using **cells**, **worksheets**, and **workbooks**.
 
 Each layer builds on the previous one and allows complex systems to emerge from many small components.

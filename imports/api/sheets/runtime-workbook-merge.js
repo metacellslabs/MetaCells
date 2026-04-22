@@ -1,5 +1,6 @@
 import { decodeWorkbookDocument } from './workbook-codec.js';
 import {
+  getCellStateText,
   getWorkbookCellRecord,
 } from './cell-record-helpers.js';
 import {
@@ -45,6 +46,10 @@ export function mergeRuntimeWorkbookIntoDocumentWorkbook(
         };
         if (!String(runtimeCellWithoutSource.generatedBy || '').toUpperCase()) {
           delete runtimeCellWithoutSource.source;
+          delete runtimeCellWithoutSource.sourceType;
+          delete runtimeCellWithoutSource.meta;
+          delete runtimeCellWithoutSource.channelBinding;
+          delete runtimeCellWithoutSource.version;
         }
         const previousCell =
           getWorkbookCellRecord(mergedWorkbook, sheetId, cellId) || {};
@@ -72,6 +77,13 @@ export function mergeRuntimeWorkbookIntoDocumentWorkbook(
             ...runtimeCellWithoutSource,
           },
         };
+        const effectiveState = getCellStateText(mergedCell);
+        if (effectiveState) {
+          mergedCell.state = effectiveState;
+          if (mergedCell.runtime && typeof mergedCell.runtime === 'object') {
+            mergedCell.runtime.state = effectiveState;
+          }
+        }
         setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, mergedCell);
       },
     );

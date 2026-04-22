@@ -13,7 +13,6 @@ import {
 } from '../auth.jsx';
 import { Link, useNavigate, useParams } from '../router.jsx';
 import {
-  normalizeSheetPayload,
   preserveMoreCompleteLocalAttachments,
 } from './sheetPageWorkbookHelpers.js';
 import { useSheetDocumentLoader } from './useSheetDocumentLoader.js';
@@ -24,6 +23,11 @@ import { SheetApprovalsSidebar } from '../components/workbook/SheetApprovalsSide
 const SheetFormulaBarMainRow = lazy(() =>
   import('../components/workbook/SheetFormulaBarMainRow.jsx').then((module) => ({
     default: module.SheetFormulaBarMainRow,
+  })),
+);
+const SheetFormulaBarGridInputRow = lazy(() =>
+  import('../components/workbook/SheetFormulaBarMainRow.jsx').then((module) => ({
+    default: module.SheetFormulaBarGridInputRow,
   })),
 );
 const SheetFormulaBarFormatRow = lazy(() =>
@@ -152,6 +156,11 @@ export function SheetPage({
       appRef.current.serverWorkbookRevision = String(revisionInfo.runtimeRevision || '');
     }
     storageRef.current.replaceAll(nextWorkbook);
+    if (
+      typeof storageRef.current.setPersistedClientWorkbookSnapshot === 'function'
+    ) {
+      storageRef.current.setPersistedClientWorkbookSnapshot(nextWorkbook);
+    }
     if (typeof appRef.current.renderCurrentSheetFromStorage === 'function') {
       appRef.current.renderCurrentSheetFromStorage();
     } else {
@@ -181,7 +190,7 @@ export function SheetPage({
   };
 
   const applyRemoteSheetDataToRuntime = (sheetData) => {
-    const nextSheet = normalizeSheetPayload(sheetData);
+    const nextSheet = sheetData && typeof sheetData === 'object' ? sheetData : null;
     if (!nextSheet) return false;
     const nextWorkbookDocument =
       nextSheet.workbook && typeof nextSheet.workbook === 'object'
@@ -1088,6 +1097,7 @@ export function SheetPage({
               onOpenApprovals={approvals.handleToggleApprovalSidebar}
               approvalsCount={approvals.approvalRequests.length}
               approvalsPulseKey={approvals.approvalBadgePulseKey}
+              showAccountMenu={!publishedMode}
             />
             <SheetFormulaBarFormatRow
               workbookUiState={workbookUiState}
@@ -1125,6 +1135,11 @@ export function SheetPage({
               onClearChannelBindingSelection={handleClearChannelBindingSelection}
               onHandleRegionRecording={handleRegionRecording}
               onDownloadRegionRecording={handleDownloadRegionRecording}
+            />
+            <SheetFormulaBarGridInputRow
+              workbookUiState={workbookUiState}
+              onToggleNamedCellJumpPicker={handleToggleNamedCellJumpPicker}
+              onNavigateToNamedCell={handleNavigateToNamedCell}
             />
           </div>
         </header>

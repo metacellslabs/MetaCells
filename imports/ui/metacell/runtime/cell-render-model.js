@@ -1,5 +1,9 @@
 import { describeCellSchedule } from '../../../lib/cell-schedule.js';
 import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../../lib/cell-reference.js';
+import {
   getAIResultMode,
   isAIFormula,
   isGeneratedAIResultSource,
@@ -7,6 +11,15 @@ import {
 import { parseChannelSendCommand } from '../../../api/channels/commands.js';
 import { getAttachmentDisplayLabel } from './attachment-render-runtime.js';
 import { inferAttachmentFromFormulaRaw } from './attachment-formula-runtime.js';
+
+var SHEET_MENTION_REFERENCE_PATTERN = new RegExp(
+  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_MENTION_REFERENCE_PATTERN = new RegExp(
+  `@(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
 
 var dateFormatterCache = {};
 var numberFormatterCache = {};
@@ -318,7 +331,7 @@ function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
   var seen = Object.create(null);
   var addCell = function (targetSheetId, cellId) {
     var normalizedTargetSheetId = String(targetSheetId || '');
-    var normalizedCellId = String(cellId || '').toUpperCase();
+    var normalizedCellId = normalizeCellReference(cellId);
     if (!normalizedTargetSheetId || !normalizedCellId) return;
     var key = normalizedTargetSheetId + ':' + normalizedCellId;
     if (seen[key]) return;
@@ -329,7 +342,7 @@ function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
     });
   };
   raw.replace(
-    /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+    SHEET_MENTION_REFERENCE_PATTERN,
     function (_, quoted, plain, cellId) {
       var targetSheetId =
         app && typeof app.findSheetIdByName === 'function'
@@ -339,7 +352,7 @@ function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
       return _;
     },
   );
-  raw.replace(/@([A-Za-z]+[0-9]+)/g, function (_, cellId) {
+  raw.replace(LOCAL_MENTION_REFERENCE_PATTERN, function (_, cellId) {
     addCell(normalizedSheetId, cellId);
     return _;
   });

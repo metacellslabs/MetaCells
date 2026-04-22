@@ -182,8 +182,35 @@ export function createWorkbookSyncController(input) {
       });
       return;
     }
-    const documentSnapshot = buildClientWorkbookSnapshot(storage.snapshot());
-    documentSnapshot.caches = {};
+    const patchResult =
+      storage && typeof storage.getPendingClientWorkbookPatch === 'function'
+        ? storage.getPendingClientWorkbookPatch()
+        : null;
+    if (patchResult && patchResult.hasChanges !== true) {
+      if (
+        storage &&
+        typeof storage.markClientWorkbookPersisted === 'function'
+      ) {
+        storage.markClientWorkbookPersisted();
+      }
+      dispatch({
+        type: 'SAVE_SUCCEEDED',
+        documentRevision:
+          storage && typeof storage.getDocumentRevision === 'function'
+            ? String(storage.getDocumentRevision() || '')
+            : '',
+        runtimeRevision: '',
+        acknowledgedClientMutationId: Number(effect.clientMutationId || 0),
+        targetRevision: Number(effect.targetRevision || 0),
+        fetchRemoteSnapshot: false,
+      });
+      return;
+    }
+    const documentSnapshot =
+      patchResult == null ? buildClientWorkbookSnapshot(storage.snapshot()) : {};
+    if (documentSnapshot && typeof documentSnapshot === 'object') {
+      documentSnapshot.caches = {};
+    }
     rpc(
       'sheets.saveWorkbook',
       sheetId,
@@ -194,6 +221,9 @@ export function createWorkbookSyncController(input) {
             ? storage.getDocumentRevision()
             : '',
         clientMutationId: Number(effect.clientMutationId || 0),
+        ...(patchResult && patchResult.hasChanges === true
+          ? { clientWorkbookPatch: patchResult.patch }
+          : {}),
       },
     )
       .then((result) => {
@@ -206,6 +236,12 @@ export function createWorkbookSyncController(input) {
           typeof storage.setDocumentRevision === 'function'
         ) {
           storage.setDocumentRevision(documentRevision);
+        }
+        if (
+          storage &&
+          typeof storage.markClientWorkbookPersisted === 'function'
+        ) {
+          storage.markClientWorkbookPersisted();
         }
         dispatch({
           type: 'SAVE_SUCCEEDED',

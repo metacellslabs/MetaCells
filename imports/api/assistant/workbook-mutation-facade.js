@@ -1,4 +1,5 @@
 import { buildAttachmentSourceValue } from '../artifacts/index.js';
+import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -6,6 +7,7 @@ function isPlainObject(value) {
 
 export function buildAttachmentSourceFromUpload(upload) {
   if (!upload) throw new Error('Assistant upload not found');
+  const thumbnails = normalizeAttachmentThumbnails(upload.thumbnails);
   return buildAttachmentSourceValue({
     name: String(upload.name || 'Attached file'),
     type: String(upload.type || ''),
@@ -14,6 +16,7 @@ export function buildAttachmentSourceFromUpload(upload) {
     binaryArtifactId: String(upload.binaryArtifactId || ''),
     downloadUrl: String(upload.downloadUrl || ''),
     previewUrl: String(upload.previewUrl || ''),
+    ...(thumbnails ? { thumbnails } : {}),
     pending: false,
   });
 }

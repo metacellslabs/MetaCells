@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { registerMethods, getMethodHandler } from '../lib/rpc.js';
+import { refreshLinkedReportInputValue } from '../imports/ui/metacell/runtime/report-linked-input-runtime.js';
+
+function tick() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function createReportApp(overrides = {}) {
+  return {
+    sheetDocumentId: 'sheet-doc-1',
+    storage: {
+      getCellValue() {
+        return '=AI("prompt")';
+      },
+      getCellMeta() {
+        return null;
+      },
+      storage: {
+        getCellRecord() {
+          return null;
+        },
+      },
+    },
+    readCellComputedValue() {
+      return 'Short preview...';
+    },
+    ...overrides,
+  };
+}
+
+test('report linked input refresh prefers payload hydration when the local cell has a payload ref', async () => {
+  const originalCellPayload = getMethodHandler('sheets.cellPayload');
+  const originalCellContent = getMethodHandler('sheets.cellContent');
+  let payloadCalls = 0;
+  let contentCalls = 0;
+
+  registerMethods({
+    'sheets.cellPayload': async function () {
+      payloadCalls += 1;
+      return { value: 'Hydrated report input from payload ref' };
+    },
+    'sheets.cellContent': async function () {
+      contentCalls += 1;
+      return { value: 'Hydrated report input from cell content' };
+    },
+  });
+
+  try {
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return '=AI("prompt")';
+        },
+        getCellMeta() {
+          return null;
+        },
+        storage: {
+          getCellRecord() {
+            return {
+              displayValue: 'Short preview...',
+              displayShort: 'Short preview...',
+              displayTruncated: true,
+              displayValuePayloadRef: { entryId: 'payload-ref-1' },
+            };
+          },
+        },
+      },
+      readCellComputedValue() {
+        return 'Short preview...';
+      },
+    });
+    const input = {
+      dataset: {
+        sheetId: 'sheet-1',
+        cellId: 'A1',
+      },
+      value: '',
+    };
+
+    refreshLinkedReportInputValue(app, input);
+    await tick();
+
+    assert.equal(payloadCalls, 1);
+    assert.equal(contentCalls, 0);
+    assert.equal(input.value, 'Hydrated report input from payload ref');
+  } finally {
+    registerMethods({
+      'sheets.cellPayload': originalCellPayload || undefined,
+      'sheets.cellContent': originalCellContent || undefined,
+    });
+  }
+});
+
+test('report linked input refresh falls back to cell content when no payload ref is present', async () => {
+  const originalCellPayload = getMethodHandler('sheets.cellPayload');
+  const originalCellContent = getMethodHandler('sheets.cellContent');
+  let payloadCalls = 0;
+  let contentCalls = 0;
+
+  registerMethods({
+    'sheets.cellPayload': async function () {
+      payloadCalls += 1;
+      return { value: 'Hydrated report input from payload ref' };
+    },
+    'sheets.cellContent': async function () {
+      contentCalls += 1;
+      return { value: 'Hydrated report input from cell content' };
+    },
+  });
+
+  try {
+    const app = createReportApp();
+    const input = {
+      dataset: {
+        sheetId: 'sheet-1',
+        cellId: 'A1',
+      },
+      value: '',
+    };
+
+    refreshLinkedReportInputValue(app, input);
+    await tick();
+
+    assert.equal(payloadCalls, 0);
+    assert.equal(contentCalls, 1);
+    assert.equal(input.value, 'Hydrated report input from cell content');
+  } finally {
+    registerMethods({
+      'sheets.cellPayload': originalCellPayload || undefined,
+      'sheets.cellContent': originalCellContent || undefined,
+    });
+  }
+});

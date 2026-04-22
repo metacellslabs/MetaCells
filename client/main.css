@@ -1275,6 +1275,15 @@ body.report-active .formula-bar {
   min-height: 36px;
 }
 
+.formula-bar-row-grid-input {
+  align-items: stretch;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+}
+
 .formula-bar-zone {
   display: flex;
   align-items: center;
@@ -1383,6 +1392,19 @@ body.report-active .formula-bar {
   align-items: center;
   gap: 8px;
   min-width: 320px;
+  width: 100%;
+}
+
+.formula-bar-row-grid-input .formula-cluster-address {
+  flex: 0 0 auto;
+}
+
+.formula-bar-row-grid-input .formula-cluster-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.formula-bar-row-grid-input .formula-input-combo {
   width: 100%;
 }
 
@@ -9035,12 +9057,18 @@ body.route-sheet .formula-bar {
   }
 
   .formula-bar-row-main {
-    grid-template-columns: minmax(0, 84px) minmax(0, 1fr) auto;
-    grid-template-areas:
-      'brand brand actions'
-      'address center center';
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'brand actions';
     row-gap: 6px;
     column-gap: 8px;
+  }
+
+  .formula-bar-row-grid-input {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    align-items: stretch;
+    column-gap: 8px;
+    row-gap: 6px;
   }
 
   .formula-cluster-brand,
@@ -9057,10 +9085,14 @@ body.route-sheet .formula-bar {
     display: flex;
   }
 
-  .formula-cluster-address {
-    grid-area: address;
+  .formula-bar-row-grid-input .formula-cluster-address {
     width: 100%;
     justify-content: stretch;
+  }
+
+  .formula-bar-row-main .formula-bar-zone-right {
+    justify-content: flex-end;
+    flex-wrap: wrap;
   }
 
   .workbook-brand-group {
@@ -9088,7 +9120,7 @@ body.route-sheet .formula-bar {
     padding-right: 8px;
   }
 
-  .formula-cluster-editor {
+  .formula-bar-row-grid-input .formula-cluster-editor {
     display: flex;
     align-items: stretch;
     gap: 8px;
@@ -9150,7 +9182,8 @@ body.route-sheet .formula-bar {
   }
 
   .surface-status-indicator {
-    min-width: 0;
+    min-width: 108px;
+    justify-content: flex-start;
     padding: 0 8px;
   }
 
@@ -9207,9 +9240,14 @@ body.route-sheet .formula-bar {
   }
 
   .formula-bar-row-main {
-    grid-template-columns: minmax(0, 74px) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 6px;
     row-gap: 5px;
+  }
+
+  .formula-bar-row-grid-input {
+    grid-template-columns: 74px minmax(0, 1fr);
+    column-gap: 6px;
   }
 
   .workbook-brand-group {
@@ -9262,7 +9300,7 @@ body.route-sheet .formula-bar {
     font-size: 12px;
   }
 
-  .formula-cluster-editor {
+  .formula-bar-row-grid-input .formula-cluster-editor {
     gap: 6px;
   }
 
@@ -9275,7 +9313,8 @@ body.route-sheet .formula-bar {
   #display-mode,
   #update-ai,
   .formula-bar .help-button,
-  #assistant-chat-button {
+  #assistant-chat-button,
+  .workbook-account-trigger {
     min-height: 32px;
   }
 
@@ -9297,6 +9336,7 @@ body.route-sheet .formula-bar {
   }
 
   .surface-status-indicator {
+    min-width: 102px;
     padding: 0 6px;
     font-size: 11px;
     gap: 5px;
@@ -9552,6 +9592,90 @@ body.route-sheet .tabs-bar {
 .approvals-toolbar-button.is-bumping .approvals-toolbar-button__badge {
   transform-origin: center;
   animation: approvals-toolbar-badge-bump 620ms cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+.workbook-account-dropdown {
+  min-width: 0;
+}
+
+.workbook-account-trigger {
+  width: auto;
+  min-width: 0;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 8px 0 3px;
+  gap: 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--control-fg);
+}
+
+.workbook-account-trigger:hover {
+  background: var(--panel-2);
+}
+
+.workbook-account-avatar {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.workbook-account-trigger-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.workbook-account-trigger-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.workbook-account-popover {
+  left: auto;
+  right: 0;
+  min-width: 220px;
+}
+
+.workbook-account-menu-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 6px 8px;
+  border-bottom: 1px solid var(--ink-alpha-1);
+  margin-bottom: 2px;
+}
+
+.workbook-account-name,
+.workbook-account-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbook-account-name {
+  font-size: var(--type-sm);
+  font-weight: 700;
+}
+
+.workbook-account-email {
+  color: var(--text-muted);
+  font-size: var(--type-xs);
 }
 
 @keyframes approvals-toolbar-button-bump {

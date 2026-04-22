@@ -1476,6 +1476,7 @@ describe('metacells', function () {
       }
     });
 
+
     it('uses raw values directly in formula bar display and edits', async function () {
       const {
         getFormulaBarDisplayValue,
@@ -9222,6 +9223,32 @@ describe('metacells', function () {
       assert.strictEqual(adapter.getCellSource('sheet-1', 'B1'), '');
     });
 
+    it('drops empty dependency entries instead of storing no-op byCell records', async function () {
+      const { WorkbookStorageAdapter, createEmptyWorkbook } =
+        await import('../imports/engine/workbook-storage-adapter.js');
+
+      const adapter = new WorkbookStorageAdapter(createEmptyWorkbook());
+      adapter.setTabs([{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }]);
+      adapter.setActiveTabId('sheet-1');
+      adapter.setCellSource('sheet-1', 'B1', '=1+1');
+
+      adapter.setCellDependencies('sheet-1', 'B1', {
+        cells: [],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      });
+
+      const graph = adapter.getDependencyGraph();
+      assert.strictEqual(graph.byCell['sheet-1:B1'], undefined);
+      assert.deepStrictEqual(adapter.getCellDependencies('sheet-1', 'B1'), {
+        cells: [],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      });
+    });
+
     it('persists #REF! and hint for missing sheet dependencies', async function () {
       const { Sheets } = await import('../imports/api/sheets/index.js');
       const { computeSheetSnapshot } =
@@ -10412,6 +10439,9 @@ describe('metacells', function () {
               C1: {
                 source: '=IMAGE(@A1)',
               },
+              D1: {
+                source: '=1+1',
+              },
             },
             columnWidths: {},
             rowHeights: {},
@@ -10435,6 +10465,7 @@ describe('metacells', function () {
       assert.deepStrictEqual(graph['sheet-1:C1'].cells, [
         { sheetId: 'sheet-1', cellId: 'A1' },
       ]);
+      assert.strictEqual(graph['sheet-1:D1'], undefined);
     });
 
     it('detects channel mentions inside workbook formulas', async function () {

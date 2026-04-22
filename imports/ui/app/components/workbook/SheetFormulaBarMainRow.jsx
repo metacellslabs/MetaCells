@@ -1,6 +1,8 @@
 import { LucideIcon } from '../icons/LucideIcon.jsx';
 import { MetaCellsLogo } from '../MetaCellsLogo.jsx';
+import { AccountDropdown } from '../AccountDropdown.jsx';
 import { Link, useNavigate } from '../../router.jsx';
+import { useAuth } from '../../auth.jsx';
 import { rpc } from '../../../../../lib/rpc-client.js';
 import {
   ToolbarDropdownOption,
@@ -151,8 +153,6 @@ export function SheetFormulaBarMainRow({
   workbookUiState,
   onUpdateAI,
   onOpenHelp,
-  onToggleNamedCellJumpPicker,
-  onNavigateToNamedCell,
   onToggleAIModePicker,
   onApplyAIMode,
   onToggleDisplayModePicker,
@@ -161,9 +161,10 @@ export function SheetFormulaBarMainRow({
   onOpenApprovals,
   approvalsCount = 0,
   approvalsPulseKey = 0,
+  showAccountMenu = true,
 }) {
+  const auth = useAuth();
   const navigate = useNavigate();
-  const namedCellJumpRef = useRef(null);
   const aiModePickerRef = useRef(null);
   const displayModePickerRef = useRef(null);
   const workbookPickerRef = useRef(null);
@@ -187,12 +188,6 @@ export function SheetFormulaBarMainRow({
     )}`;
   const toolbarUi =
     ui.toolbarUi && typeof ui.toolbarUi === 'object' ? ui.toolbarUi : {};
-  const namedCellJumpUi =
-    toolbarUi.namedCellJumpUi && typeof toolbarUi.namedCellJumpUi === 'object'
-      ? toolbarUi.namedCellJumpUi
-      : ui.namedCellJumpUi && typeof ui.namedCellJumpUi === 'object'
-        ? ui.namedCellJumpUi
-        : {};
   const aiModeUi =
     toolbarUi.aiModeUi && typeof toolbarUi.aiModeUi === 'object'
       ? toolbarUi.aiModeUi
@@ -204,12 +199,6 @@ export function SheetFormulaBarMainRow({
     toolbarUi.displayModeUi && typeof toolbarUi.displayModeUi === 'object'
       ? toolbarUi.displayModeUi
       : {};
-  const formulaBarUi =
-    toolbarUi.formulaBarUi && typeof toolbarUi.formulaBarUi === 'object'
-      ? toolbarUi.formulaBarUi
-      : ui.formulaBarUi && typeof ui.formulaBarUi === 'object'
-        ? ui.formulaBarUi
-        : {};
   const surfaceStatusUi =
     ui.surfaceStatusUi && typeof ui.surfaceStatusUi === 'object'
       ? ui.surfaceStatusUi
@@ -219,18 +208,17 @@ export function SheetFormulaBarMainRow({
     surfaceStatusUi.scope || (ui.isReportActive ? 'report' : 'sheet'),
   );
   const surfaceStatusLabel = String(
-    surfaceStatusUi.label || (surfaceStatus === 'processing' ? 'Processing' : 'Ready'),
+    surfaceStatusUi.label || (surfaceStatus === 'processing' ? 'Busy' : 'Idle'),
   );
   const surfaceStatusDetail = String(surfaceStatusUi.detail || '');
   const showBrandZone = isVisible('home') || isVisible('workbookName');
-  const showAddressZone = isVisible('namedCellInput');
-  const showEditorZone = isVisible('formulaInput');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
   const showActionsZone =
     isVisible('updateAi') ||
     isVisible('assistant') ||
     isVisible('help') ||
-    typeof onOpenApprovals === 'function';
+    typeof onOpenApprovals === 'function' ||
+    (showAccountMenu && auth.enabled === true && auth.authenticated === true);
 
   const clearWorkbookPickerCloseTimer = () => {
     if (workbookPickerCloseTimerRef.current != null) {
@@ -298,17 +286,6 @@ export function SheetFormulaBarMainRow({
     }, 140);
   };
 
-  const handleNamedCellJumpPopoverClick = (event) => {
-    const option =
-      event.target && typeof event.target.closest === 'function'
-        ? event.target.closest('.named-cell-jump-option')
-        : null;
-    if (!option) return;
-    const name = String(option.getAttribute('data-name') || '');
-    if (!name) return;
-    onNavigateToNamedCell(name);
-  };
-
   const handleAIModePopoverClick = (event) => {
     const option =
       event.target && typeof event.target.closest === 'function'
@@ -370,9 +347,6 @@ export function SheetFormulaBarMainRow({
         event && event.detail && event.detail.source
           ? String(event.detail.source)
           : '';
-      if (namedCellJumpUi.pickerOpen && source !== 'namedCellJump') {
-        onToggleNamedCellJumpPicker();
-      }
       if (aiModeUi.pickerOpen && source !== 'aiMode') {
         onToggleAIModePicker();
       }
@@ -389,30 +363,17 @@ export function SheetFormulaBarMainRow({
   }, [
     aiModeUi.pickerOpen,
     displayModeUi.pickerOpen,
-    namedCellJumpUi.pickerOpen,
     workbookPickerOpen,
     onToggleAIModePicker,
     onToggleDisplayModePicker,
-    onToggleNamedCellJumpPicker,
   ]);
 
   useEffect(() => {
-    if (
-      !namedCellJumpUi.pickerOpen &&
-      !aiModeUi.pickerOpen &&
-      !displayModeUi.pickerOpen
-    ) {
+    if (!aiModeUi.pickerOpen && !displayModeUi.pickerOpen && !workbookPickerOpen) {
       return undefined;
     }
     const handlePointerDown = (event) => {
       const target = event.target;
-      if (
-        namedCellJumpUi.pickerOpen &&
-        namedCellJumpRef.current &&
-        !namedCellJumpRef.current.contains(target)
-      ) {
-        onToggleNamedCellJumpPicker();
-      }
       if (
         aiModeUi.pickerOpen &&
         aiModePickerRef.current &&
@@ -440,16 +401,14 @@ export function SheetFormulaBarMainRow({
   }, [
     aiModeUi.pickerOpen,
     displayModeUi.pickerOpen,
-    namedCellJumpUi.pickerOpen,
     workbookPickerOpen,
     onToggleAIModePicker,
     onToggleDisplayModePicker,
-    onToggleNamedCellJumpPicker,
   ]);
 
   return (
     <div className="formula-bar-row formula-bar-row-main">
-      {showBrandZone || showAddressZone ? (
+      {showBrandZone ? (
         <div className={getZoneClassName('brand')}>
           {showBrandZone ? (
             <div className="formula-cluster formula-cluster-brand">
@@ -566,129 +525,6 @@ export function SheetFormulaBarMainRow({
               </div>
             </div>
           ) : null}
-          {showAddressZone ? (
-            <div className="formula-cluster formula-cluster-address">
-              <div className="cell-name-combo">
-                <input
-                  id="cell-name-input"
-                  type="text"
-                  data-testid="named-cell-input"
-                  placeholder="A1 or @name"
-                  defaultValue={String(ui.activeInputId || '')}
-                />
-                <div
-                  className="named-cell-jump-picker"
-                  ref={namedCellJumpRef}
-                  onMouseLeave={(event) => {
-                    if (
-                      !namedCellJumpUi.pickerOpen ||
-                      shouldIgnoreToolbarMouseLeave(event)
-                    ) {
-                      return;
-                    }
-                    onToggleNamedCellJumpPicker();
-                  }}
-                >
-                  <button
-                    id="named-cell-jump"
-                    type="button"
-                    data-testid="named-cell-jump-button"
-                    aria-label="Jump to named cell"
-                    title="Jump to named cell"
-                    aria-haspopup="menu"
-                    aria-expanded={namedCellJumpUi.pickerOpen ? 'true' : 'false'}
-                    disabled={namedCellJumpUi.disabled === true}
-                    onMouseDown={preventToolbarFocusSteal}
-                    onClick={() => {
-                      if (!namedCellJumpUi.pickerOpen) {
-                        announceToolbarMenuOpen('namedCellJump');
-                      }
-                      onToggleNamedCellJumpPicker();
-                    }}
-                  >
-                    <LucideIcon size={14}>
-                      <path d="M6 9l6 6 6-6" />
-                    </LucideIcon>
-                  </button>
-                  <ToolbarDropdownPopover
-                    id="named-cell-jump-popover"
-                    className="named-cell-jump-popover"
-                    hidden={!namedCellJumpUi.pickerOpen}
-                    onClick={handleNamedCellJumpPopoverClick}
-                  >
-                    {Array.isArray(namedCellJumpUi.items) &&
-                    namedCellJumpUi.items.length ? (
-                      namedCellJumpUi.items.map((item, index) => {
-                        const location =
-                          item.cellId ||
-                          (item.startCellId && item.endCellId
-                            ? `${item.startCellId}:${item.endCellId}`
-                            : '');
-                        return (
-                          <ToolbarDropdownOption
-                            key={`${item.name}:${item.sheetId}:${location}:${index}`}
-                            data-testid="named-cell-jump-option"
-                            className="named-cell-jump-option"
-                            isActive={namedCellJumpUi.activeIndex === index}
-                            data-name={item.name}
-                            data-sheet-id={String(item.sheetId || '')}
-                            data-location={String(location || '')}
-                            data-index={index}
-                          >
-                            <span className="named-cell-jump-name">{item.name}</span>
-                            <span className="named-cell-jump-location">
-                              {item.sheetName}
-                              {'!'}
-                              {location}
-                            </span>
-                          </ToolbarDropdownOption>
-                        );
-                      })
-                    ) : (
-                      <span className="named-cell-jump-empty">No named cells</span>
-                    )}
-                  </ToolbarDropdownPopover>
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {showEditorZone ? (
-        <div className={getZoneClassName('editor')}>
-          <div className="formula-cluster formula-cluster-editor">
-            <div className="formula-input-combo">
-              <span className="formula-input-prefix" aria-hidden="true">
-                Fx
-              </span>
-              <input
-                id="formula-input"
-                type="text"
-                data-testid="formula-input"
-                placeholder={
-                  formulaBarUi.locked === true
-                    ? 'locked cell or region'
-                    : 'edit active cell formula/value'
-                }
-                defaultValue={String(ui.formulaValue || '')}
-                readOnly={formulaBarUi.locked === true}
-                aria-readonly={formulaBarUi.locked === true ? 'true' : 'false'}
-                title={
-                  formulaBarUi.locked === true
-                    ? 'Locked cells cannot be changed'
-                    : undefined
-                }
-              />
-            </div>
-            {isVisible('calcProgress') ? (
-              <span
-                id="calc-progress"
-                data-testid="calc-progress"
-                className="calc-progress"
-                aria-live="polite"
-              ></span>
-            ) : null}
-          </div>
         </div>
       ) : null}
       <input
@@ -935,7 +771,233 @@ export function SheetFormulaBarMainRow({
                   ?
                 </button>
               ) : null}
+              {showAccountMenu && auth.enabled === true && auth.authenticated === true ? (
+                <AccountDropdown
+                  className="workbook-account-dropdown"
+                  triggerClassName="workbook-account-trigger"
+                  popoverClassName="workbook-account-popover"
+                  avatarClassName="workbook-account-avatar"
+                  triggerIconClassName="workbook-account-trigger-icon"
+                  menuCopyClassName="workbook-account-menu-copy"
+                  nameClassName="workbook-account-name"
+                  emailClassName="workbook-account-email"
+                />
+              ) : null}
             </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function SheetFormulaBarGridInputRow({
+  workbookUiState,
+  onToggleNamedCellJumpPicker,
+  onNavigateToNamedCell,
+}) {
+  const namedCellJumpRef = useRef(null);
+  const ui =
+    workbookUiState && typeof workbookUiState === 'object'
+      ? workbookUiState
+      : {};
+  const toolbarSurface = getWorkbookToolbarSurface(ui);
+  const toolbarUi =
+    ui.toolbarUi && typeof ui.toolbarUi === 'object' ? ui.toolbarUi : {};
+  const namedCellJumpUi =
+    toolbarUi.namedCellJumpUi && typeof toolbarUi.namedCellJumpUi === 'object'
+      ? toolbarUi.namedCellJumpUi
+      : ui.namedCellJumpUi && typeof ui.namedCellJumpUi === 'object'
+        ? ui.namedCellJumpUi
+        : {};
+  const formulaBarUi =
+    toolbarUi.formulaBarUi && typeof toolbarUi.formulaBarUi === 'object'
+      ? toolbarUi.formulaBarUi
+      : ui.formulaBarUi && typeof ui.formulaBarUi === 'object'
+        ? ui.formulaBarUi
+        : {};
+  const showAddressZone = isWorkbookToolbarControlVisible(
+    'main',
+    'namedCellInput',
+    toolbarSurface,
+  );
+  const showEditorZone = isWorkbookToolbarControlVisible(
+    'main',
+    'formulaInput',
+    toolbarSurface,
+  );
+  const showCalcProgress = isWorkbookToolbarControlVisible(
+    'main',
+    'calcProgress',
+    toolbarSurface,
+  );
+
+  const handleNamedCellJumpPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.named-cell-jump-option')
+        : null;
+    if (!option) return;
+    const name = String(option.getAttribute('data-name') || '');
+    if (!name) return;
+    onNavigateToNamedCell(name);
+  };
+
+  useEffect(() => {
+    if (!namedCellJumpUi.pickerOpen) return undefined;
+    const handleToolbarMenuOpen = (event) => {
+      const source =
+        event && event.detail && event.detail.source
+          ? String(event.detail.source)
+          : '';
+      if (source !== 'namedCellJump') {
+        onToggleNamedCellJumpPicker();
+      }
+    };
+    window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
+    return () =>
+      window.removeEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
+  }, [namedCellJumpUi.pickerOpen, onToggleNamedCellJumpPicker]);
+
+  useEffect(() => {
+    if (!namedCellJumpUi.pickerOpen) return undefined;
+    const handlePointerDown = (event) => {
+      const target = event.target;
+      if (
+        namedCellJumpRef.current &&
+        !namedCellJumpRef.current.contains(target)
+      ) {
+        onToggleNamedCellJumpPicker();
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [namedCellJumpUi.pickerOpen, onToggleNamedCellJumpPicker]);
+
+  if (!showAddressZone && !showEditorZone) {
+    return null;
+  }
+
+  return (
+    <div className="formula-bar-row formula-bar-row-grid-input">
+      {showAddressZone ? (
+        <div className="formula-cluster formula-cluster-address">
+          <div className="cell-name-combo">
+            <input
+              id="cell-name-input"
+              type="text"
+              data-testid="named-cell-input"
+              placeholder="A1 or @name"
+              defaultValue={String(ui.activeInputId || '')}
+            />
+            <div
+              className="named-cell-jump-picker"
+              ref={namedCellJumpRef}
+              onMouseLeave={(event) => {
+                if (
+                  !namedCellJumpUi.pickerOpen ||
+                  shouldIgnoreToolbarMouseLeave(event)
+                ) {
+                  return;
+                }
+                onToggleNamedCellJumpPicker();
+              }}
+            >
+              <button
+                id="named-cell-jump"
+                type="button"
+                data-testid="named-cell-jump-button"
+                aria-label="Jump to named cell"
+                title="Jump to named cell"
+                aria-haspopup="menu"
+                aria-expanded={namedCellJumpUi.pickerOpen ? 'true' : 'false'}
+                disabled={namedCellJumpUi.disabled === true}
+                onMouseDown={preventToolbarFocusSteal}
+                onClick={() => {
+                  if (!namedCellJumpUi.pickerOpen) {
+                    announceToolbarMenuOpen('namedCellJump');
+                  }
+                  onToggleNamedCellJumpPicker();
+                }}
+              >
+                <LucideIcon size={14}>
+                  <path d="M6 9l6 6 6-6" />
+                </LucideIcon>
+              </button>
+              <ToolbarDropdownPopover
+                id="named-cell-jump-popover"
+                className="named-cell-jump-popover"
+                hidden={!namedCellJumpUi.pickerOpen}
+                onClick={handleNamedCellJumpPopoverClick}
+              >
+                {Array.isArray(namedCellJumpUi.items) &&
+                namedCellJumpUi.items.length ? (
+                  namedCellJumpUi.items.map((item, index) => {
+                    const location =
+                      item.cellId ||
+                      (item.startCellId && item.endCellId
+                        ? `${item.startCellId}:${item.endCellId}`
+                        : '');
+                    return (
+                      <ToolbarDropdownOption
+                        key={`${item.name}:${item.sheetId}:${location}:${index}`}
+                        data-testid="named-cell-jump-option"
+                        className="named-cell-jump-option"
+                        isActive={namedCellJumpUi.activeIndex === index}
+                        data-name={item.name}
+                        data-sheet-id={String(item.sheetId || '')}
+                        data-location={String(location || '')}
+                        data-index={index}
+                      >
+                        <span className="named-cell-jump-name">{item.name}</span>
+                        <span className="named-cell-jump-location">
+                          {item.sheetName}
+                          {'!'}
+                          {location}
+                        </span>
+                      </ToolbarDropdownOption>
+                    );
+                  })
+                ) : (
+                  <span className="named-cell-jump-empty">No named cells</span>
+                )}
+              </ToolbarDropdownPopover>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {showEditorZone ? (
+        <div className="formula-cluster formula-cluster-editor">
+          <div className="formula-input-combo">
+            <span className="formula-input-prefix" aria-hidden="true">
+              Fx
+            </span>
+            <input
+              id="formula-input"
+              type="text"
+              data-testid="formula-input"
+              placeholder={
+                formulaBarUi.locked === true
+                  ? 'locked cell or region'
+                  : 'edit active cell formula/value'
+              }
+              defaultValue={String(ui.formulaValue || '')}
+              readOnly={formulaBarUi.locked === true}
+              aria-readonly={formulaBarUi.locked === true ? 'true' : 'false'}
+              title={
+                formulaBarUi.locked === true
+                  ? 'Locked cells cannot be changed'
+                  : undefined
+              }
+            />
+          </div>
+          {showCalcProgress ? (
+            <span
+              id="calc-progress"
+              data-testid="calc-progress"
+              className="calc-progress"
+              aria-live="polite"
+            ></span>
           ) : null}
         </div>
       ) : null}

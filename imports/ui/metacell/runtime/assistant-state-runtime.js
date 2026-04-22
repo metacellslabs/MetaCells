@@ -43,6 +43,26 @@ export function loadAssistantConversation(app) {
     });
 }
 
+function ensureAssistantBootstrap(app) {
+  if (!app) return Promise.resolve(null);
+  if (app.assistantBootstrapLoaded) return Promise.resolve(app.assistantManifest || null);
+  if (app.assistantBootstrapRequest) {
+    return app.assistantBootstrapRequest;
+  }
+  app.assistantBootstrapRequest = Promise.all([
+    loadAssistantConversation(app),
+    refreshAssistantManifest(app),
+  ])
+    .then(function (result) {
+      app.assistantBootstrapLoaded = true;
+      return result[1] || null;
+    })
+    .finally(function () {
+      app.assistantBootstrapRequest = null;
+    });
+  return app.assistantBootstrapRequest;
+}
+
 function getAssistantStatusText(app) {
   if (app.assistantBusy) return 'Working on your request';
   return '';
@@ -232,8 +252,8 @@ export function setupAssistantPanel(app) {
   app.assistantUploads = [];
   app.assistantBusy = false;
   app.assistantDraft = loadAssistantDraft(app);
-  loadAssistantConversation(app);
-  refreshAssistantManifest(app);
+  app.assistantBootstrapLoaded = false;
+  app.assistantBootstrapRequest = null;
 }
 
 export function toggleAssistantPanel(app) {
@@ -242,6 +262,7 @@ export function toggleAssistantPanel(app) {
   if (!app.assistantPanelOpen) {
     app.assistantPanelOpen = true;
     renderAssistantPanel(app);
+    ensureAssistantBootstrap(app);
     return;
   }
   hideAssistantPanel(app);

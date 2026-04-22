@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   applyWorkbookEventRuntimePatch,
   mergeWorkbookEventRenderCellIds,
+  shouldTreatSocketStatusAsReconnect,
   shouldSkipWorkbookRuntimeEvent,
   shouldLogWorkbookEventDiagnostics,
 } from '../imports/ui/metacell/runtime/sheet-events-runtime.js';
@@ -93,6 +94,46 @@ test('empty runtime update without patch or changed cells is skipped', () => {
   );
 });
 
+test('empty runtime update is skipped when revision is already known locally', () => {
+  const app = {
+    storage: {
+      storage: {
+        getDocumentRevision() {
+          return '2026-04-22T18:49:20.054Z';
+        },
+      },
+    },
+  };
+
+  assert.equal(
+    shouldSkipWorkbookRuntimeEvent('workbook.runtime.updated', {}, [], [], {
+      app,
+      eventRevision: '2026-04-22T18:49:20.054Z',
+    }),
+    true,
+  );
+});
+
+test('empty runtime update is not skipped when revision is newer than local state', () => {
+  const app = {
+    storage: {
+      storage: {
+        getDocumentRevision() {
+          return '2026-04-22T18:49:10.000Z';
+        },
+      },
+    },
+  };
+
+  assert.equal(
+    shouldSkipWorkbookRuntimeEvent('workbook.runtime.updated', {}, [], [], {
+      app,
+      eventRevision: '2026-04-22T18:49:20.054Z',
+    }),
+    false,
+  );
+});
+
 test('runtime update with visible targets is not skipped', () => {
   assert.equal(
     shouldSkipWorkbookRuntimeEvent(
@@ -102,6 +143,20 @@ test('runtime update with visible targets is not skipped', () => {
       ['D4'],
     ),
     false,
+  );
+});
+
+test('initial socket connect is not treated as reconnect', () => {
+  assert.equal(
+    shouldTreatSocketStatusAsReconnect(false, false, true),
+    false,
+  );
+});
+
+test('socket connect after a disconnect is treated as reconnect', () => {
+  assert.equal(
+    shouldTreatSocketStatusAsReconnect(true, false, true),
+    true,
   );
 });
 

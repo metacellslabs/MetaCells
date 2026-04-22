@@ -1,4 +1,5 @@
 import { rpc } from '../../../../lib/rpc-client.js';
+import { normalizeAttachmentThumbnails } from '../../../lib/attachment-thumbnails.js';
 import {
   buildSelectiveTargetCellIds,
   requestRecompute,
@@ -405,6 +406,9 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         binaryArtifactId: extracted && extracted.binaryArtifactId,
         downloadUrl: extracted && extracted.downloadUrl,
         previewUrl: extracted && extracted.previewUrl,
+        ...(normalizeAttachmentThumbnails(extracted && extracted.thumbnails)
+          ? { thumbnails: normalizeAttachmentThumbnails(extracted && extracted.thumbnails) }
+          : {}),
         info: extracted && extracted.info,
         statusText: '',
         error: '',
@@ -463,6 +467,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
 
 async function applyAttachmentResultToCell(app, ctx, result) {
   if (!app || !ctx || !result) return false;
+  var thumbnails = normalizeAttachmentThumbnails(result && result.thumbnails);
   setResolvedAttachmentCell(app, {
     sheetId: ctx.sheetId,
     cellId: ctx.cellId,
@@ -474,6 +479,7 @@ async function applyAttachmentResultToCell(app, ctx, result) {
       binaryArtifactId: result && result.binaryArtifactId,
       downloadUrl: result && result.downloadUrl,
       previewUrl: result && result.previewUrl,
+      ...(thumbnails ? { thumbnails: thumbnails } : {}),
       info: result && result.info,
       statusText: '',
       error: '',
@@ -649,6 +655,7 @@ export function readAttachedFileContent(app, file, preparedBase64, ctx) {
         binaryArtifactId: String((result && result.binaryArtifactId) || ''),
         downloadUrl: String((result && result.downloadUrl) || ''),
         previewUrl: String((result && result.previewUrl) || ''),
+        thumbnails: normalizeAttachmentThumbnails(result && result.thumbnails),
         info: String((result && result.info) || ''),
       };
     });

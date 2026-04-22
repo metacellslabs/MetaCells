@@ -61,6 +61,124 @@ function normalizeAttachmentRuntimeFields(cellValue) {
   };
 }
 
+function hasOwnKeys(value) {
+  return isPlainObject(value) && Object.keys(value).length > 0;
+}
+
+function isFormulaCell(cellValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : null;
+  if (!cell) return false;
+  const source = getCellSourceText(cell);
+  return !!(source && (getAIResultMode(source, cell.meta) || /^=/.test(source)));
+}
+
+function shouldTreatLegacyStaleFormulaAsResolved(cellValue, runtimeFieldsValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : null;
+  if (!cell || !isFormulaCell(cell)) return false;
+  if (normalizeCellState(cell.state, '') !== 'stale') return false;
+  if (String(getCellErrorText(cell) || '').trim()) return false;
+
+  const runtimeFields =
+    runtimeFieldsValue && typeof runtimeFieldsValue === 'object'
+      ? runtimeFieldsValue
+      : normalizeAttachmentRuntimeFields(cell);
+  const dependencySignature = String(
+    cell.runtime && cell.runtime.dependencySignature != null
+      ? cell.runtime.dependencySignature
+      : cell.dependencySignature || '',
+  ).trim();
+  if (dependencySignature) return false;
+
+  const sourceVersion = Number(cell.sourceVersion || cell.version || 0);
+  const computedVersion = Number(
+    cell.runtime && cell.runtime.computedVersion != null
+      ? cell.runtime.computedVersion
+      : cell.computedVersion || 0,
+  );
+  const dependencyVersion = Number(
+    cell.runtime && cell.runtime.dependencyVersion != null
+      ? cell.runtime.dependencyVersion
+      : cell.dependencyVersion || 0,
+  );
+  if (!sourceVersion || !computedVersion || !dependencyVersion) return false;
+  if (computedVersion !== sourceVersion || dependencyVersion !== sourceVersion) {
+    return false;
+  }
+
+  return !!(
+    String(runtimeFields.value || '').trim() ||
+    String(runtimeFields.displayValue || '').trim() ||
+    String(cell.generatedBy || '').trim()
+  );
+}
+
+function hasPendingAttachmentRuntime(cellValue) {
+  const attachment = parseAttachmentValue(getCellSourceText(cellValue));
+  if (!attachment) return false;
+  return (
+    attachment.pending === true ||
+    attachment.converting === true ||
+    String(attachment.error || '').trim() !== ''
+  );
+}
+
+function shouldDropDerivableRawRuntimeSnapshot(cellValue, snapshot, runtimeFields) {
+  const cell = isPlainObject(cellValue) ? cellValue : null;
+  if (!cell || !hasOwnKeys(snapshot)) return false;
+  if (getCellGeneratedByText(cell) || isFormulaCell(cell)) return false;
+  if (hasPendingAttachmentRuntime(cell)) return false;
+  if (hasConsistentTextPayloadRef(cell, 'value')) return false;
+  if (hasConsistentTextPayloadRef(cell, 'displayValue')) return false;
+  if (hasOwnKeys(cell.lastProcessedChannelEventIds)) return false;
+  if (hasOwnKeys(cell.channelFeedMeta)) return false;
+  if (String(getCellErrorText(cell) || '')) return false;
+  if (String(cell.dependencySignature || '')) return false;
+
+  const sourceVersion = Number(cell.sourceVersion || cell.version || 0);
+  const expectedKeys = Object.keys(snapshot);
+  const hasOnlyVersionKeys = expectedKeys.every((key) =>
+    ['sourceVersion', 'computedVersion', 'dependencyVersion'].includes(key),
+  );
+  if (hasOnlyVersionKeys) {
+    return (
+      Number(snapshot.sourceVersion || 0) === sourceVersion &&
+      Number(
+        Object.prototype.hasOwnProperty.call(snapshot, 'computedVersion')
+          ? snapshot.computedVersion || 0
+          : sourceVersion,
+      ) === sourceVersion &&
+      Number(
+        Object.prototype.hasOwnProperty.call(snapshot, 'dependencyVersion')
+          ? snapshot.dependencyVersion || 0
+          : sourceVersion,
+      ) === sourceVersion
+    );
+  }
+  if (
+    expectedKeys.some((key) =>
+      ![
+        'value',
+        'displayValue',
+        'state',
+        'sourceVersion',
+        'computedVersion',
+        'dependencyVersion',
+      ].includes(key),
+    )
+  ) {
+    return false;
+  }
+
+  return (
+    String(snapshot.value || '') === String(runtimeFields.value || '') &&
+    String(snapshot.displayValue || '') === String(runtimeFields.displayValue || '') &&
+    String(snapshot.state || '') === 'resolved' &&
+    Number(snapshot.sourceVersion || 0) === sourceVersion &&
+    Number(snapshot.computedVersion || 0) === sourceVersion &&
+    Number(snapshot.dependencyVersion || 0) === sourceVersion
+  );
+}
+
 function normalizeChannelBinding(bindingValue) {
   const binding = isPlainObject(bindingValue) ? bindingValue : null;
   if (!binding) return null;
@@ -179,7 +297,11 @@ export function getCellSourceText(cellValue) {
 
 export function getCellRuntimeValueText(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
-  return cell ? String(cell.value || '') : '';
+  if (!cell) return '';
+  if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'value')) {
+    return String(cell.runtime.value || '');
+  }
+  return String(cell.value || '');
 }
 
 export function getCellDisplayValueText(cellValue) {
@@ -201,12 +323,33 @@ export function getCellDisplayValueText(cellValue) {
 
 export function getCellGeneratedByText(cellValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
-  return cell ? String(cell.generatedBy || '').toUpperCase() : '';
+  if (!cell) return '';
+  if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'generatedBy')) {
+    return String(cell.runtime.generatedBy || '').toUpperCase();
+  }
+  return String(cell.generatedBy || '').toUpperCase();
 }
 
-export function getCellStateText(cellValue) {
+export function getCellStateText(cellValue, runtimeFieldsValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
-  return cell ? normalizeCellState(cell.state, '') : '';
+  if (!cell) return '';
+  const runtimeFields =
+    runtimeFieldsValue && typeof runtimeFieldsValue === 'object'
+      ? runtimeFieldsValue
+      : normalizeAttachmentRuntimeFields(cell);
+  const state = normalizeCellState(
+    cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'state')
+      ? cell.runtime.state
+      : cell.state,
+    '',
+  );
+  if (
+    state === 'stale' &&
+    shouldTreatLegacyStaleFormulaAsResolved(cell, runtimeFields)
+  ) {
+    return 'resolved';
+  }
+  return state;
 }
 
 export function getCellErrorText(cellValue) {
@@ -253,7 +396,7 @@ export function buildWorkbookCellPatchRecordFromCell(cellValue) {
     ...(includeDisplayValuePayloadRef
       ? { displayValuePayloadRef: cell.displayValuePayloadRef }
       : {}),
-    state: getCellStateText(cell),
+    state: getCellStateText(cell, runtimeFields),
     error: getCellErrorText(cell),
     channelBinding: normalizeChannelBinding(cell.channelBinding),
     sourceVersion: Number(cell.sourceVersion || cell.version || 0),
@@ -298,7 +441,7 @@ export function normalizeRuntimeCellForDiffRecord(cellValue) {
     ...(includeDisplayValuePayloadRef
       ? { displayValuePayloadRef: cell.displayValuePayloadRef }
       : {}),
-    state: getCellStateText(cell),
+    state: getCellStateText(cell, runtimeFields),
     error: getCellErrorText(cell),
     channelBinding: normalizeChannelBinding(cell.channelBinding),
   };
@@ -314,7 +457,7 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
     'displayValue',
   );
 
-  const generatedBy = String(cell.generatedBy || '').toUpperCase();
+  const generatedBy = getCellGeneratedByText(cell);
   const snapshot = {};
 
   if (generatedBy && Object.prototype.hasOwnProperty.call(cell, 'source')) {
@@ -333,132 +476,150 @@ export function buildRuntimeCellSnapshotFromRecord(cellValue) {
   ) {
     snapshot.displayValue = runtimeFields.displayValue;
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'displayShort')) {
+  const displayShort = String(cell.displayShort || '');
+  if (
+    displayShort &&
+    (includeDisplayValuePayloadRef || displayShort !== String(runtimeFields.displayValue || ''))
+  ) {
     snapshot.displayShort = includeDisplayValuePayloadRef
-      ? String(cell.displayShort || '')
+      ? displayShort
       : String(runtimeFields.displayValue || '');
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'displayTruncated')) {
-    snapshot.displayTruncated =
-      includeDisplayValuePayloadRef && cell.displayTruncated === true;
+  if (includeDisplayValuePayloadRef && cell.displayTruncated === true) {
+    snapshot.displayTruncated = true;
   }
   if (includeDisplayValuePayloadRef) {
     snapshot.displayValuePayloadRef = { ...cell.displayValuePayloadRef };
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'state')) {
-    snapshot.state = String(cell.state || '');
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'state')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'state')
+  ) {
+    snapshot.state = getCellStateText(cell, runtimeFields);
   }
   if (
     (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'error')) ||
     Object.prototype.hasOwnProperty.call(cell, 'error')
   ) {
-    snapshot.error = getCellErrorText(cell);
+    const errorText = getCellErrorText(cell);
+    if (errorText) {
+      snapshot.error = errorText;
+    }
   }
-  if (
-    cell.lastProcessedChannelEventIds &&
-    typeof cell.lastProcessedChannelEventIds === 'object'
-  ) {
+  const lastProcessedChannelEventIds = hasOwnKeys(
+    cell.runtime && cell.runtime.lastProcessedChannelEventIds,
+  )
+    ? cell.runtime.lastProcessedChannelEventIds
+    : cell.lastProcessedChannelEventIds;
+  if (hasOwnKeys(lastProcessedChannelEventIds)) {
     snapshot.lastProcessedChannelEventIds = {
-      ...cell.lastProcessedChannelEventIds,
+      ...lastProcessedChannelEventIds,
     };
   }
-  if (cell.channelFeedMeta && typeof cell.channelFeedMeta === 'object') {
+  const channelFeedMeta = hasOwnKeys(cell.runtime && cell.runtime.channelFeedMeta)
+    ? cell.runtime.channelFeedMeta
+    : cell.channelFeedMeta;
+  if (hasOwnKeys(channelFeedMeta)) {
     snapshot.channelFeedMeta = {
-      ...cell.channelFeedMeta,
+      ...channelFeedMeta,
     };
   }
   if (cell.channelBinding && typeof cell.channelBinding === 'object') {
     snapshot.channelBinding = normalizeChannelBinding(cell.channelBinding);
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'computedVersion')) {
-    snapshot.computedVersion = Number(cell.computedVersion || 0);
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'computedVersion')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'computedVersion')
+  ) {
+    snapshot.computedVersion = Number(
+      cell.runtime && cell.runtime.computedVersion != null
+        ? cell.runtime.computedVersion
+        : cell.computedVersion || 0,
+    );
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'sourceVersion')) {
-    snapshot.sourceVersion = Number(cell.sourceVersion || 0);
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'sourceVersion')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'sourceVersion')
+  ) {
+    snapshot.sourceVersion = Number(
+      cell.runtime && cell.runtime.sourceVersion != null
+        ? cell.runtime.sourceVersion
+        : cell.sourceVersion || 0,
+    );
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'dependencyVersion')) {
-    snapshot.dependencyVersion = Number(cell.dependencyVersion || 0);
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'dependencyVersion')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'dependencyVersion')
+  ) {
+    snapshot.dependencyVersion = Number(
+      cell.runtime && cell.runtime.dependencyVersion != null
+        ? cell.runtime.dependencyVersion
+        : cell.dependencyVersion || 0,
+    );
   }
-  if (Object.prototype.hasOwnProperty.call(cell, 'dependencySignature')) {
-    snapshot.dependencySignature = String(cell.dependencySignature || '');
+  if (
+    (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'dependencySignature')) ||
+    Object.prototype.hasOwnProperty.call(cell, 'dependencySignature')
+  ) {
+    const dependencySignature = String(
+      cell.runtime && cell.runtime.dependencySignature != null
+        ? cell.runtime.dependencySignature
+        : cell.dependencySignature || '',
+    );
+    if (dependencySignature) {
+      snapshot.dependencySignature = dependencySignature;
+    }
   }
 
+  if (shouldDropDerivableRawRuntimeSnapshot(cell, snapshot, runtimeFields)) {
+    return null;
+  }
   return Object.keys(snapshot).length ? snapshot : null;
 }
 
 export function hasRuntimeCellFields(cellValue) {
-  const cell = isPlainObject(cellValue) ? cellValue : null;
-  if (!cell) return false;
-  return !!(
-    String(cell.generatedBy || '').toUpperCase() ||
-    String(cell.state || '') ||
-    String(cell.error || '') ||
-    String(cell.displayValue || '') ||
-    String(cell.displayShort || '') ||
-    String(cell.value || '') ||
-    cell.valuePayloadRef ||
-    cell.displayValuePayloadRef ||
-    cell.channelBinding ||
-    cell.channelFeedMeta ||
-    (cell.lastProcessedChannelEventIds &&
-      typeof cell.lastProcessedChannelEventIds === 'object' &&
-      Object.keys(cell.lastProcessedChannelEventIds).length) ||
-    Number(cell.computedVersion || 0) ||
-    Number(cell.dependencyVersion || 0) ||
-    String(cell.dependencySignature || '')
-  );
+  return !!buildRuntimeCellSnapshotFromRecord(cellValue);
 }
 
 export function normalizeDocumentPersistCellRecord(cellValue) {
   const cell = isPlainObject(cellValue) ? { ...cellValue } : null;
   if (!cell) return null;
   delete cell.runtime;
+  delete cell.value;
+  delete cell.valuePayloadRef;
+  delete cell.displayValue;
+  delete cell.displayShort;
+  delete cell.displayTruncated;
+  delete cell.displayValuePayloadRef;
+  delete cell.state;
+  delete cell.error;
+  delete cell.generatedBy;
+  delete cell.lastProcessedChannelEventIds;
+  delete cell.channelFeedMeta;
+  delete cell.computedVersion;
+  delete cell.dependencyVersion;
+  delete cell.dependencySignature;
 
   const source = String(cell.source || '');
-  const generatedBy = String(cell.generatedBy || '').toUpperCase();
-  const isFormula =
-    !!source && (getAIResultMode(source, cell.meta) || /^=/.test(source));
   const channelBinding = normalizeChannelBinding(cell.channelBinding);
+  const meta = isPlainObject(cell.meta) ? cell.meta : null;
+  const hasPresentation = hasMeaningfulCellPresentation(cell);
 
-  if (!source && generatedBy) {
+  if (!source && !channelBinding && !meta && !hasPresentation) {
     return null;
   }
 
-  if (
-    !source &&
-    !generatedBy &&
-    !channelBinding &&
-    !hasMeaningfulCellPresentation(cell)
-  ) {
-    return null;
-  }
-
-  if (isFormula) {
-    return {
-      ...cell,
-      value: '',
-      displayValue: '',
-      error: '',
-      state: 'stale',
-      lastProcessedChannelEventIds: {},
-      channelFeedMeta: null,
-      channelBinding: channelBinding,
-      computedVersion: 0,
-      dependencyVersion: 0,
-      dependencySignature: '',
-    };
-  }
-
-  const nextVersion = Number(cell.sourceVersion || cell.version || 1) || 1;
-  return {
+  const nextCell = {
     ...cell,
-    value: source,
-    state: source ? 'resolved' : '',
-    lastProcessedChannelEventIds: {},
-    channelFeedMeta: null,
-    channelBinding: channelBinding,
-    computedVersion: nextVersion,
-    dependencyVersion: nextVersion,
-    dependencySignature: '',
+    channelBinding,
   };
+
+  if (!channelBinding) {
+    delete nextCell.channelBinding;
+  }
+  if (!meta) {
+    delete nextCell.meta;
+  }
+
+  return nextCell;
 }

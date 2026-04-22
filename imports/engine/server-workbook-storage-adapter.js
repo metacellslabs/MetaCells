@@ -3,6 +3,7 @@ import {
   createEmptyWorkbook,
 } from './workbook-storage-adapter.js';
 import {
+  getWorkbookCacheValueSync,
   removeWorkbookCacheValueSync,
   resolveWorkbookCacheRefValueSync,
   setWorkbookCacheValueSync,
@@ -17,6 +18,20 @@ function buildServerWorkbookStorageOptions(options = {}) {
         ? source.resolveCacheRefSync
         : (refValue, cacheKey) =>
             resolveWorkbookCacheRefValueSync(refValue, cacheKey),
+    resolveCacheValueByKeySync:
+      typeof source.resolveCacheValueByKeySync === 'function'
+        ? source.resolveCacheValueByKeySync
+        : (cacheKey, storageOptions) =>
+            getWorkbookCacheValueSync(cacheKey, {
+              ownerId: String(
+                (storageOptions && storageOptions.cacheOwnerId) ||
+                  (storageOptions && storageOptions.sheetDocumentId) ||
+                  '',
+              ),
+              sheetDocumentId: String(
+                (storageOptions && storageOptions.sheetDocumentId) || '',
+              ),
+            }),
     externalizeCacheValueSync:
       typeof source.externalizeCacheValueSync === 'function'
         ? source.externalizeCacheValueSync

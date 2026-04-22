@@ -203,7 +203,7 @@ function collectSurfaceStatusUiState(app) {
   return {
     scope: scope,
     status: processing ? 'processing' : 'ready',
-    label: processing ? 'Processing' : 'Ready',
+    label: processing ? 'Busy' : 'Idle',
     detail: processing
       ? calcProgressText || (aiUpdating ? 'Updating AI' : aiInFlight ? 'Waiting for AI' : '')
       : '',

@@ -1,3 +1,60 @@
+import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../lib/cell-reference.js';
+
+var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
+  `^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
+);
+var SHEET_REGION_REFERENCE_PATTERN = new RegExp(
+  `(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_REGION_REFERENCE_PATTERN = new RegExp(
+  `(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var RAW_SHEET_REGION_MENTION_PATTERN = new RegExp(
+  `_@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var SHEET_REGION_MENTION_PATTERN = new RegExp(
+  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var RAW_LOCAL_REGION_MENTION_PATTERN = new RegExp(
+  `_@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_REGION_MENTION_PATTERN = new RegExp(
+  `@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var SHEET_REFERENCE_PATTERN = new RegExp(
+  `(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var RAW_SHEET_MENTION_PATTERN = new RegExp(
+  `_@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var SHEET_MENTION_PATTERN = new RegExp(
+  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var PLAIN_MENTION_PATTERN = new RegExp(
+  `(_)?@(${CELL_REFERENCE_SOURCE})|(_)?@([A-Za-z_][A-Za-z0-9_]*)`,
+  'g',
+);
+var STRING_MENTION_PATTERN = new RegExp(
+  `(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE})|(_)?@([A-Za-z_][A-Za-z0-9_]*)`,
+  'g',
+);
+var QUOTED_LOCAL_CELL_REFERENCE_PATTERN = new RegExp(
+  `^["'](${CELL_REFERENCE_SOURCE})["']$`,
+);
+var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(`^(${CELL_REFERENCE_SOURCE})$`);
+
 // Description: parser methods extracted from FormulaEngine for smaller logical modules.
 export const parserMethods = {
   buildConfirmMediaRawArgument(argumentText) {
@@ -408,121 +465,121 @@ export const parserMethods = {
       sourceCellId,
     );
     var withRawAtSheetRegionRefs = withRecalcTargets.replace(
-      /_@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      RAW_SHEET_REGION_MENTION_PATTERN,
       (_, quoted, plain, startCellId, endCellId) => {
         var sheetName = quoted || plain || '';
         return (
           'mentionRawSheetRegionRef("' +
           this.escapeForDoubleQuotedString(sheetName) +
           '","' +
-          startCellId.toUpperCase() +
+          normalizeCellReference(startCellId) +
           '","' +
-          endCellId.toUpperCase() +
+          normalizeCellReference(endCellId) +
           '")'
         );
       },
     );
     var withAtSheetRegionRefs = withRawAtSheetRegionRefs.replace(
-      /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      SHEET_REGION_MENTION_PATTERN,
       (_, quoted, plain, startCellId, endCellId) => {
         var sheetName = quoted || plain || '';
         return (
           'mentionSheetRegionRef("' +
           this.escapeForDoubleQuotedString(sheetName) +
           '","' +
-          startCellId.toUpperCase() +
+          normalizeCellReference(startCellId) +
           '","' +
-          endCellId.toUpperCase() +
+          normalizeCellReference(endCellId) +
           '")'
         );
       },
     );
     var withRawAtRegionRefs = withAtSheetRegionRefs.replace(
-      /_@([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      RAW_LOCAL_REGION_MENTION_PATTERN,
       (_, startCellId, endCellId) => {
         return (
           'mentionRawRegionRef("' +
-          startCellId.toUpperCase() +
+          normalizeCellReference(startCellId) +
           '","' +
-          endCellId.toUpperCase() +
+          normalizeCellReference(endCellId) +
           '")'
         );
       },
     );
     var withAtRegionRefs = withRawAtRegionRefs.replace(
-      /@([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      LOCAL_REGION_MENTION_PATTERN,
       (_, startCellId, endCellId) => {
         return (
           'mentionRegionRef("' +
-          startCellId.toUpperCase() +
+          normalizeCellReference(startCellId) +
           '","' +
-          endCellId.toUpperCase() +
+          normalizeCellReference(endCellId) +
           '")'
         );
       },
     );
     var withRawAtSheetRefs = withAtRegionRefs.replace(
-      /_@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+      RAW_SHEET_MENTION_PATTERN,
       (_, quoted, plain, cellId) => {
         var sheetName = quoted || plain || '';
         return (
           'mentionRawSheetRef("' +
           this.escapeForDoubleQuotedString(sheetName) +
           '","' +
-          cellId.toUpperCase() +
+          normalizeCellReference(cellId) +
           '")'
         );
       },
     );
     var withAtSheetRefs = withRawAtSheetRefs.replace(
-      /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+      SHEET_MENTION_PATTERN,
       (_, quoted, plain, cellId) => {
         var sheetName = quoted || plain || '';
         return (
           'mentionSheetRef("' +
           this.escapeForDoubleQuotedString(sheetName) +
           '","' +
-          cellId.toUpperCase() +
+          normalizeCellReference(cellId) +
           '")'
         );
       },
     );
     var withSheetRegionRefs = withAtSheetRefs.replace(
-      /(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      SHEET_REGION_REFERENCE_PATTERN,
       (_, quoted, plain, startCellId, endCellId) => {
         var sheetName = quoted || plain || '';
         return (
           'sheetRegionRef("' +
           this.escapeForDoubleQuotedString(sheetName) +
           '","' +
-          startCellId.toUpperCase() +
+          normalizeCellReference(startCellId) +
           '","' +
-          endCellId.toUpperCase() +
+          normalizeCellReference(endCellId) +
           '")'
         );
       },
     );
     var withRegionRefs = withSheetRegionRefs.replace(
-      /([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      LOCAL_REGION_REFERENCE_PATTERN,
       (_, startCellId, endCellId) => {
         return (
           'regionRef("' +
-          startCellId.toUpperCase() +
+          normalizeCellReference(startCellId) +
           '","' +
-          endCellId.toUpperCase() +
+          normalizeCellReference(endCellId) +
           '")'
         );
       },
     );
     var withSheetRefs = withRegionRefs.replace(
-      /(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+      SHEET_REFERENCE_PATTERN,
       (_, quoted, plain, cellId) => {
         var sheetName = quoted || plain || '';
         return (
           'sheetRef("' +
           this.escapeForDoubleQuotedString(sheetName) +
           '","' +
-          cellId.toUpperCase() +
+          normalizeCellReference(cellId) +
           '")'
         );
       },
@@ -530,13 +587,20 @@ export const parserMethods = {
     var withStringMentions =
       this.interpolateMentionsInStringLiterals(withSheetRefs);
     var withPlainMentions = withStringMentions.replace(
-      /(_)?@([A-Za-z_][A-Za-z0-9_]*)/g,
-      (_, rawPrefix, token) => {
-        var rawMode = rawPrefix === '_';
+      PLAIN_MENTION_PATTERN,
+      (_, cellRawPrefix, cellToken, nameRawPrefix, nameToken) => {
+        if (cellToken) {
+          var normalizedCellToken = normalizeCellReference(cellToken);
+          return cellRawPrefix === '_'
+            ? 'mentionRawRef("' + normalizedCellToken + '")'
+            : 'mentionRef("' + normalizedCellToken + '")';
+        }
+        var rawMode = nameRawPrefix === '_';
+        var token = String(nameToken || '').trim();
         if (this.isExistingCellId(token)) {
           return rawMode
-            ? 'mentionRawRef("' + token.toUpperCase() + '")'
-            : 'mentionRef("' + token.toUpperCase() + '")';
+            ? 'mentionRawRef("' + normalizeCellReference(token) + '")'
+            : 'mentionRef("' + normalizeCellReference(token) + '")';
         }
         return rawMode
           ? 'mentionRawNamedRef("' +
@@ -831,8 +895,7 @@ export const parserMethods = {
 
   interpolateMentionsInStringContent(content) {
     var text = String(content || '');
-    var pattern =
-      /(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)|(_)?@([A-Za-z_][A-Za-z0-9_]*)/g;
+    var pattern = STRING_MENTION_PATTERN;
     var parts = [];
     var cursor = 0;
     var m;
@@ -850,8 +913,10 @@ export const parserMethods = {
       var sheetQuoted = m[2];
       var sheetPlain = m[3];
       var sheetCell = m[4];
-      var plainRawPrefix = m[5];
-      var plainToken = m[6];
+      var localCellRawPrefix = m[5];
+      var localCell = m[6];
+      var plainRawPrefix = m[7];
+      var plainToken = m[8];
 
       if (sheetCell) {
         var sheetName = sheetQuoted || sheetPlain || '';
@@ -862,13 +927,22 @@ export const parserMethods = {
               ? 'mentionRawSheetRef("' +
                 this.escapeForDoubleQuotedString(sheetName) +
                 '","' +
-                sheetCell.toUpperCase() +
+                normalizeCellReference(sheetCell) +
                 '")'
               : 'mentionSheetRef("' +
                 this.escapeForDoubleQuotedString(sheetName) +
                 '","' +
-                sheetCell.toUpperCase() +
+                normalizeCellReference(sheetCell) +
                 '")',
+        });
+      } else if (localCell) {
+        var normalizedLocalCell = normalizeCellReference(localCell);
+        parts.push({
+          kind: 'expr',
+          value:
+            localCellRawPrefix === '_'
+              ? 'mentionRawRef("' + normalizedLocalCell + '")'
+              : 'mentionRef("' + normalizedLocalCell + '")',
         });
       } else if (plainToken) {
         var rawMode = plainRawPrefix === '_';
@@ -876,8 +950,8 @@ export const parserMethods = {
           parts.push({
             kind: 'expr',
             value: rawMode
-              ? 'mentionRawRef("' + plainToken.toUpperCase() + '")'
-              : 'mentionRef("' + plainToken.toUpperCase() + '")',
+              ? 'mentionRawRef("' + normalizeCellReference(plainToken) + '")'
+              : 'mentionRef("' + normalizeCellReference(plainToken) + '")',
           });
         } else {
           parts.push({
@@ -996,19 +1070,20 @@ export const parserMethods = {
     var plain = value.charAt(0) === '@' ? value.substring(1).trim() : value;
 
     var quotedCell =
-      /^["']((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)![A-Za-z]+[0-9]+)["']$/.exec(
+      new RegExp(
+        `^["']((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!${CELL_REFERENCE_SOURCE})["']$`,
+      ).exec(
         value,
       );
     if (quotedCell) return quotedCell[1];
 
-    var quotedLocal = /^["']([A-Za-z]+[0-9]+)["']$/.exec(value);
-    if (quotedLocal) return quotedLocal[1].toUpperCase();
+    var quotedLocal = QUOTED_LOCAL_CELL_REFERENCE_PATTERN.exec(value);
+    if (quotedLocal) return normalizeCellReference(quotedLocal[1]);
 
-    var sheetCell =
-      /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/.exec(plain);
+    var sheetCell = SHEET_CELL_REFERENCE_PATTERN.exec(plain);
     if (sheetCell) {
       var sheetName = sheetCell[1] || sheetCell[2] || '';
-      var cellId = sheetCell[3].toUpperCase();
+      var cellId = normalizeCellReference(sheetCell[3]);
       var shouldQuoteSheetName =
         !!sheetCell[1] || /[^A-Za-z0-9_-]/.test(sheetName);
       return shouldQuoteSheetName
@@ -1016,8 +1091,8 @@ export const parserMethods = {
         : sheetName + '!' + cellId;
     }
 
-    var localCell = /^([A-Za-z]+[0-9]+)$/.exec(plain);
-    if (localCell) return localCell[1].toUpperCase();
+    var localCell = LOCAL_CELL_REFERENCE_PATTERN.exec(plain);
+    if (localCell) return normalizeCellReference(localCell[1]);
 
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(plain)) return plain;
     return '';
@@ -1119,14 +1194,14 @@ export const parserMethods = {
       return '"' + sourceCellId + '"';
     }
 
-    var quotedMatch = /^["']([A-Za-z]+[0-9]+)["']$/.exec(value);
+    var quotedMatch = QUOTED_LOCAL_CELL_REFERENCE_PATTERN.exec(value);
     if (quotedMatch) {
-      return '"' + quotedMatch[1].toUpperCase() + '"';
+      return '"' + normalizeCellReference(quotedMatch[1]) + '"';
     }
 
-    var cellMatch = /^([A-Za-z]+[0-9]+)$/.exec(value);
+    var cellMatch = LOCAL_CELL_REFERENCE_PATTERN.exec(value);
     if (cellMatch) {
-      return '"' + cellMatch[1].toUpperCase() + '"';
+      return '"' + normalizeCellReference(cellMatch[1]) + '"';
     }
 
     return rawArg;

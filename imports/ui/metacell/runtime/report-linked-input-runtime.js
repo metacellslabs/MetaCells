@@ -20,6 +20,7 @@ import {
   openAttachmentContentPreview,
   openAttachmentFilePreview,
 } from './attachment-preview-runtime.js';
+import { loadHydratedCellText } from './cell-text-payload-runtime.js';
 
 function triggerAttachmentDownload(name, href) {
   var link = document.createElement('a');
@@ -33,6 +34,10 @@ function triggerAttachmentDownload(name, href) {
   } finally {
     if (link.parentNode) link.parentNode.removeChild(link);
   }
+}
+
+function loadLinkedReportInputValue(app, sheetId, cellId, fallbackValue) {
+  return loadHydratedCellText(app, sheetId, cellId, fallbackValue);
 }
 
 export function injectLinkedInputsFromPlaceholders(app, root) {
@@ -209,5 +214,22 @@ export function applyLinkedReportInput(app, input) {
 }
 
 export function refreshLinkedReportInputValue(app, input) {
+  if (!input) return;
+  var sheetId = String(input.dataset.sheetId || '');
+  var cellId = String(input.dataset.cellId || '').toUpperCase();
+  var fallbackValue = readLinkedInputValue(app, sheetId, cellId);
   refreshLinkedReportInputElementValue(app, input);
+  if (!sheetId || !cellId) return;
+  loadLinkedReportInputValue(app, sheetId, cellId, fallbackValue)
+    .then(function (value) {
+      if (
+        !input ||
+        String(input.dataset.sheetId || '') !== sheetId ||
+        String(input.dataset.cellId || '').toUpperCase() !== cellId
+      ) {
+        return;
+      }
+      input.value = String(value == null ? '' : value);
+    })
+    .catch(function () {});
 }

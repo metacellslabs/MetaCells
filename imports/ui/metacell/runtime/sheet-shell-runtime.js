@@ -1,5 +1,19 @@
 import { runCommandRecompute } from './command-recompute-facade.js';
 
+function clearAttachmentOverlayState(app) {
+  if (!app) return;
+  if (app.attachmentPreviewTimer) {
+    clearTimeout(app.attachmentPreviewTimer);
+    app.attachmentPreviewTimer = null;
+  }
+  if (typeof app.hideFloatingAttachmentPreview === 'function') {
+    app.hideFloatingAttachmentPreview();
+  }
+  if (typeof app.hideAttachmentContentOverlay === 'function') {
+    app.hideAttachmentContentOverlay();
+  }
+}
+
 function createLucideIconMarkup(paths) {
   return (
     "<svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" +
@@ -335,6 +349,7 @@ export function switchToSheet(app, sheetId) {
     !app.isReportTab(sheetId)
   );
 
+  clearAttachmentOverlayState(app);
   app.clearActiveInput();
   app.tabs = app.storage.readTabs();
   app.activeSheetId = sheetId;

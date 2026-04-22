@@ -1,4 +1,25 @@
 import { getAIResultMode } from '../../lib/ai-formula.js';
+import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../lib/cell-reference.js';
+
+var SHEET_REGION_REFERENCE_PATTERN = new RegExp(
+  `(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_REGION_REFERENCE_PATTERN = new RegExp(
+  `(^|[^A-Za-z0-9_])(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})(?=$|[^A-Za-z0-9_])`,
+  'g',
+);
+var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
+  `(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(
+  `(^|[^A-Za-z0-9_])(${CELL_REFERENCE_SOURCE})(?=$|[^A-Za-z0-9_])`,
+  'g',
+);
 
 export const schedulerMethods = {
   getSheetEvaluationCellIds(sheetId) {
@@ -106,54 +127,54 @@ export const schedulerMethods = {
     }
 
     source.replace(
-      /(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+      SHEET_REGION_REFERENCE_PATTERN,
       (_, quoted, plain, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(quoted || plain || '');
         if (!refSheetId) return _;
         pushDependency({
           kind: 'region',
           sheetId: refSheetId,
-          startCellId: String(startCellId).toUpperCase(),
-          endCellId: String(endCellId).toUpperCase(),
+          startCellId: normalizeCellReference(startCellId),
+          endCellId: normalizeCellReference(endCellId),
         });
         return _;
       },
     );
 
     source.replace(
-      /\b([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)\b/g,
-      (_, startCellId, endCellId) => {
+      LOCAL_REGION_REFERENCE_PATTERN,
+      (_, prefix, startCellId, endCellId) => {
         pushDependency({
           kind: 'region',
           sheetId: sheetId,
-          startCellId: String(startCellId).toUpperCase(),
-          endCellId: String(endCellId).toUpperCase(),
+          startCellId: normalizeCellReference(startCellId),
+          endCellId: normalizeCellReference(endCellId),
         });
-        return _;
+        return String(prefix || '') + startCellId + ':' + endCellId;
       },
     );
 
     source.replace(
-      /(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+      SHEET_CELL_REFERENCE_PATTERN,
       (_, quoted, plain, cellId) => {
         var refSheetId = this.findSheetIdByName(quoted || plain || '');
         if (!refSheetId) return _;
         pushDependency({
           kind: 'cell',
           sheetId: refSheetId,
-          cellId: String(cellId).toUpperCase(),
+          cellId: normalizeCellReference(cellId),
         });
         return _;
       },
     );
 
-    source.replace(/\b([A-Za-z]+[0-9]+)\b/g, (_, cellId) => {
+    source.replace(LOCAL_CELL_REFERENCE_PATTERN, (_, prefix, cellId) => {
       pushDependency({
         kind: 'cell',
         sheetId: sheetId,
-        cellId: String(cellId).toUpperCase(),
+        cellId: normalizeCellReference(cellId),
       });
-      return _;
+      return String(prefix || '') + cellId;
     });
 
     return results;

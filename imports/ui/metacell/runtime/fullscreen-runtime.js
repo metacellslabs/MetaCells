@@ -1,7 +1,9 @@
 import { AI_MODE } from './constants.js';
 import { isAIFormula } from '../../../lib/ai-formula.js';
-import { rpc } from '../../../../lib/rpc-client.js';
 import { requestRecompute } from './command-recompute-facade.js';
+import {
+  loadHydratedCellText,
+} from './cell-text-payload-runtime.js';
 import {
   getWindowOrigin,
   openExternalWindow,
@@ -140,6 +142,40 @@ function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
       ? String(app.storage.getCellComputedValue(sheetId, cellId) || '')
       : '';
   return String(storedComputed || raw || storedDisplay || renderedValue || '');
+}
+
+function applyFullscreenHydratedValue(app, requestCellId, fullValue) {
+  if (String(app.fullscreenCellId || '') !== requestCellId) {
+    return;
+  }
+  if (app.fullscreenIsEditing) return;
+  var nextValue = String(fullValue || '');
+  app.fullscreenValueDraft = nextValue;
+  if (app.fullscreenEditMode === 'value' && app.fullscreenEditor) {
+    app.fullscreenEditor.value = nextValue;
+    syncFullscreenPreview(app);
+  }
+  publishFullscreenUi(app);
+}
+
+function loadHydratedCellValue(app, sheetId, cellId, initialValue, raw) {
+  return loadHydratedCellText(
+    app,
+    sheetId,
+    cellId,
+    String(initialValue || raw || ''),
+  );
+}
+
+function requestFullscreenHydratedValue(app, sheetId, cellId, initialValue, raw) {
+  if (!app || !app.sheetDocumentId || !sheetId || !cellId) return;
+  var requestCellId = String(cellId || '').toUpperCase();
+  loadHydratedCellValue(app, sheetId, requestCellId, initialValue, raw)
+    .then(function (fullValue) {
+      if (!fullValue) return;
+      applyFullscreenHydratedValue(app, requestCellId, fullValue);
+    })
+    .catch(function () {});
 }
 
 function setFullscreenEditMode(app, mode) {
@@ -344,16 +380,28 @@ export function setupFullscreenOverlay(app) {
 }
 
 export function copyCellValue(app, input) {
-  var value = input.parentElement.dataset.computedValue || '';
-  writeClipboardText(value).then(function (copied) {
-    if (copied) return;
-    var fallback = document.createElement('textarea');
-    fallback.value = value;
-    document.body.appendChild(fallback);
-    fallback.select();
-    document.execCommand('copy');
-    fallback.remove();
-  });
+  if (!input) return;
+  var cellId = String(input.id || '').toUpperCase();
+  var sheetId = getFullscreenTargetSheetId(app);
+  var raw =
+    app && typeof app.getRawCellValue === 'function'
+      ? String(app.getRawCellValue(cellId) || '')
+      : '';
+  var initialValue = resolveFullscreenInitialValue(app, sheetId, cellId, input, raw);
+  loadHydratedCellValue(app, sheetId, cellId, initialValue, raw)
+    .then(function (value) {
+      var nextValue = String(value || initialValue || raw || '');
+      return writeClipboardText(nextValue).then(function (copied) {
+        if (copied) return;
+        var fallback = document.createElement('textarea');
+        fallback.value = nextValue;
+        document.body.appendChild(fallback);
+        fallback.select();
+        document.execCommand('copy');
+        fallback.remove();
+      });
+    })
+    .catch(function () {});
 }
 
 export function runFormulaForCell(app, input) {
@@ -409,26 +457,7 @@ export function openFullscreenCell(app, input) {
   syncFullscreenEditingUi(app);
   publishFullscreenUi(app);
 
-  if (app && app.sheetDocumentId && sheetId && cellId) {
-    var requestCellId = cellId;
-    rpc('sheets.cellContent', app.sheetDocumentId, sheetId, requestCellId)
-      .then(function (cellContent) {
-        if (!cellContent || String(app.fullscreenCellId || '') !== requestCellId) {
-          return;
-        }
-        if (app.fullscreenIsEditing) return;
-        var fullValue = String(
-          cellContent.value || cellContent.displayValue || initialValue || raw || '',
-        );
-        app.fullscreenValueDraft = fullValue;
-        if (app.fullscreenEditMode === 'value' && app.fullscreenEditor) {
-          app.fullscreenEditor.value = fullValue;
-          syncFullscreenPreview(app);
-        }
-        publishFullscreenUi(app);
-      })
-      .catch(function () {});
-  }
+  requestFullscreenHydratedValue(app, sheetId, cellId, initialValue, raw);
 }
 
 export function closeFullscreenCell(app) {

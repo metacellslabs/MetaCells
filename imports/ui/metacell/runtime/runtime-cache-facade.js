@@ -8,6 +8,8 @@ function buildDefaultRuntimeCache() {
     },
     autocomplete: {
       installedFormulaItems: [],
+      installedFormulaItemsLoaded: false,
+      installedFormulaItemsRequest: null,
     },
   };
 }

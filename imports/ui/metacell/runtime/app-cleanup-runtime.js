@@ -23,6 +23,10 @@ export function destroySpreadsheetAppRuntime(app) {
     clearTimeout(app.attachmentPreviewTimer);
     app.attachmentPreviewTimer = null;
   }
+  if (app.startupRecomputeTimerId) {
+    clearTimeout(app.startupRecomputeTimerId);
+    app.startupRecomputeTimerId = null;
+  }
   if (app.handleAttachmentPreviewMouseOver) {
     document.removeEventListener(
       'mouseover',

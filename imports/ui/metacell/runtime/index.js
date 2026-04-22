@@ -1,5 +1,7 @@
 // Description: Application controller that wires UI, storage, grid rendering, tabs, formulas, and AI updates.
 import { rpc } from '../../../../lib/rpc-client.js';
+import { normalizeAttachmentThumbnails } from '../../../lib/attachment-thumbnails.js';
+import { parseCellReferenceParts } from '../../../lib/cell-reference.js';
 import { collectAppUiStateSnapshot as collectAppUiStateSnapshotRuntime } from './ui-snapshot-runtime.js';
 import {
   initializeSpreadsheetAppState as initializeSpreadsheetAppRuntimeRuntime,
@@ -62,6 +64,7 @@ import {
   insertColumnsAtContext as insertColumnsAtContextRuntime,
   insertRowsAtContext as insertRowsAtContextRuntime,
 } from './structure-runtime.js';
+import { getAnyCachedHydratedCellText } from './cell-text-payload-runtime.js';
 
 function cacheSpreadsheetAppDomRefsRuntime(app) {
   cacheSpreadsheetGridDomRefsRuntime(app);
@@ -304,6 +307,9 @@ export class SpreadsheetApp {
   }
 
   buildAttachmentSource(payload) {
+    var normalizedThumbnails = normalizeAttachmentThumbnails(
+      payload && payload.thumbnails,
+    );
     return (
       '__ATTACHMENT__:' +
       JSON.stringify({
@@ -314,6 +320,8 @@ export class SpreadsheetApp {
         binaryArtifactId: String((payload && payload.binaryArtifactId) || ''),
         downloadUrl: String((payload && payload.downloadUrl) || ''),
         previewUrl: String((payload && payload.previewUrl) || ''),
+        info: String((payload && payload.info) || ''),
+        ...(normalizedThumbnails ? { thumbnails: normalizedThumbnails } : {}),
         statusText: String((payload && payload.statusText) || ''),
         error: String((payload && payload.error) || ''),
         startedAt: String((payload && payload.startedAt) || ''),
@@ -854,11 +862,11 @@ export class SpreadsheetApp {
   }
 
   parseCellId(cellId) {
-    var match = /^([A-Za-z]+)([0-9]+)$/.exec(String(cellId || ''));
-    if (!match) return null;
+    var parts = parseCellReferenceParts(cellId);
+    if (!parts) return null;
     return {
-      col: this.columnLabelToIndex(match[1].toUpperCase()),
-      row: parseInt(match[2], 10),
+      col: this.columnLabelToIndex(parts.colLabel),
+      row: parseInt(parts.rowLabel, 10),
     };
   }
 
@@ -947,6 +955,10 @@ export class SpreadsheetApp {
     if (raw && !getAIResultMode(raw, meta) && raw.charAt(0) !== '=') {
       return String(raw);
     }
+    var hydratedValue = getAnyCachedHydratedCellText(this, sheetId, normalizedId);
+    if (typeof hydratedValue !== 'undefined') {
+      return String(hydratedValue == null ? '' : hydratedValue);
+    }
     var storedComputed = this.storage.getCellComputedValue(sheetId, normalizedId);
     if (String(storedComputed == null ? '' : storedComputed) !== '') {
       return String(storedComputed == null ? '' : storedComputed);
@@ -962,10 +974,15 @@ export class SpreadsheetApp {
   }
 
   readCellMentionValue(sheetId, cellId) {
+    var normalizedId = String(cellId).toUpperCase();
+    var hydratedValue = getAnyCachedHydratedCellText(this, sheetId, normalizedId);
+    if (typeof hydratedValue !== 'undefined') {
+      return String(hydratedValue == null ? '' : hydratedValue);
+    }
     try {
       var value = this.formulaEngine.getMentionValue(
         sheetId,
-        String(cellId).toUpperCase(),
+        normalizedId,
         {},
       );
       return String(value == null ? '' : value);

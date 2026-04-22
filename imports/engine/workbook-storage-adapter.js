@@ -40,8 +40,59 @@ function shouldPreferTopLevelResolvedCell(cell, runtime) {
   );
 }
 
+function shouldHealLegacyStaleFormulaState(cell, runtime) {
+  if (!isPlainObject(cell)) return false;
+  var raw = String(cell.source || '');
+  var meta = isPlainObject(cell.meta) ? cell.meta : null;
+  if (!raw || !(getAIResultMode(raw, meta) || raw.charAt(0) === '=')) return false;
+  if (normalizeCellState(cell.state, '') !== 'stale') return false;
+  if (String((runtime && runtime.error) || cell.error || '').trim()) return false;
+  var dependencySignature = String(
+    runtime && runtime.dependencySignature != null
+      ? runtime.dependencySignature
+      : cell.dependencySignature || '',
+  ).trim();
+  if (dependencySignature) return false;
+
+  var sourceVersion = Number(cell.sourceVersion) || Number(cell.version) || 0;
+  var computedVersion = Number(
+    runtime && runtime.computedVersion != null
+      ? runtime.computedVersion
+      : cell.computedVersion,
+  ) || 0;
+  var dependencyVersion = Number(
+    runtime && runtime.dependencyVersion != null
+      ? runtime.dependencyVersion
+      : cell.dependencyVersion,
+  ) || 0;
+  if (!sourceVersion || !computedVersion || !dependencyVersion) return false;
+  if (computedVersion !== sourceVersion || dependencyVersion !== sourceVersion) {
+    return false;
+  }
+
+  return !!(
+    hasMeaningfulText(runtime && runtime.value) ||
+    hasMeaningfulText(runtime && runtime.displayValue) ||
+    hasMeaningfulText(cell.value) ||
+    hasMeaningfulText(cell.displayValue) ||
+    hasMeaningfulText(cell.generatedBy) ||
+    hasMeaningfulText(runtime && runtime.generatedBy)
+  );
+}
+
 function stableSerialize(value) {
   return JSON.stringify(value == null ? null : value);
+}
+
+function hasDependencyEntryContent(entry) {
+  return !!(
+    entry &&
+    typeof entry === 'object' &&
+    ((Array.isArray(entry.cells) && entry.cells.length) ||
+      (Array.isArray(entry.namedRefs) && entry.namedRefs.length) ||
+      (Array.isArray(entry.channelLabels) && entry.channelLabels.length) ||
+      (Array.isArray(entry.attachments) && entry.attachments.length))
+  );
 }
 
 function isGeneratedResultMode(mode) {
@@ -808,11 +859,15 @@ export class WorkbookStorageAdapter {
   getCellState(sheetId, cellId) {
     var cell = this.getCellRecord(sheetId, cellId);
     if (!cell) return '';
+    var runtime = isPlainObject(cell.runtime) ? cell.runtime : null;
     if (shouldPreferTopLevelResolvedCell(cell, cell.runtime)) {
       return getTextValue(cell.state);
     }
-    if (cell.runtime && Object.prototype.hasOwnProperty.call(cell.runtime, 'state')) {
-      return String(cell.runtime.state || '');
+    if (shouldHealLegacyStaleFormulaState(cell, runtime)) {
+      return 'resolved';
+    }
+    if (runtime && Object.prototype.hasOwnProperty.call(runtime, 'state')) {
+      return String(runtime.state || '');
     }
     return String(cell.state || '');
   }
@@ -1586,6 +1641,15 @@ export class WorkbookStorageAdapter {
       attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
     };
     var currentEntry = isPlainObject(graph.byCell[key]) ? graph.byCell[key] : null;
+    if (!hasDependencyEntryContent(nextEntry)) {
+      if (!currentEntry) {
+        return;
+      }
+      delete graph.byCell[key];
+      this.rebuildReverseDependencyGraph();
+      this.markDependencyGraphAuthoritative(false, 'source-changed');
+      return;
+    }
     if (stableSerialize(currentEntry || null) === stableSerialize(nextEntry)) {
       return;
     }
@@ -1767,6 +1831,9 @@ export class WorkbookStorageAdapter {
 
   getCacheValue(key) {
     if (!Object.prototype.hasOwnProperty.call(this.workbook.caches, key)) {
+      if (typeof this.options.resolveCacheValueByKeySync === 'function') {
+        return this.options.resolveCacheValueByKeySync(key, this.options);
+      }
       return undefined;
     }
     var storedValue = this.workbook.caches[key];

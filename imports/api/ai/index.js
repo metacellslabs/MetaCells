@@ -54,6 +54,7 @@ import {
   getArtifactBinary,
   parseAttachmentSourceValue,
 } from '../artifacts/index.js';
+import { createImageAttachmentThumbnails } from '../files/image-thumbnail-pipeline.js';
 
 const URL_MARKDOWN_MAX_CHARS = 50000;
 const URL_FETCH_TIMEOUT_MS = 60_000;
@@ -3782,6 +3783,12 @@ async function runAIImageJob(job) {
       fileName,
       owner,
     });
+    const thumbnails = await createImageAttachmentThumbnails({
+      buffer: Buffer.from(base64Data, 'base64'),
+      mimeType,
+      fileName,
+      owner,
+    });
     const promptArtifact = await createTextArtifact({
       text: prompt,
       mimeType: 'text/plain; charset=utf-8',
@@ -3796,6 +3803,7 @@ async function runAIImageJob(job) {
       binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
       downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
       previewUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+      ...(thumbnails ? { thumbnails } : {}),
       generated: true,
     });
 
@@ -4254,6 +4262,12 @@ async function runAIVideoJob(job) {
     fileName,
     owner,
   });
+  const thumbnails = await createImageAttachmentThumbnails({
+    buffer: Buffer.from(base64Data, 'base64'),
+    mimeType,
+    fileName,
+    owner,
+  });
   const promptArtifact = await createTextArtifact({
     text: prompt,
     mimeType: 'text/plain; charset=utf-8',
@@ -4268,6 +4282,7 @@ async function runAIVideoJob(job) {
     binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
     downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
     previewUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+    ...(thumbnails ? { thumbnails } : {}),
     generated: true,
   });
 

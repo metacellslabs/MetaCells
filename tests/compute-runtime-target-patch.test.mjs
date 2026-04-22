@@ -129,6 +129,54 @@ test('computeGrid returns runtime patch for explicit target cells even when unch
   }
 });
 
+test('computeGrid runtime patch externalizes long text payloads for explicit target cells', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Target runtime patch payload refs',
+  );
+  const longDisplay = 'Large file content '.repeat(24);
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        B2: {
+          source: longDisplay,
+          sourceType: 'raw',
+          value: longDisplay,
+          displayValue: longDisplay,
+          state: 'resolved',
+        },
+      },
+    },
+  };
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const result = await invokeMethod(
+      'sheets.computeGrid',
+      sheetDocumentId,
+      'sheet-1',
+      { targetCellIds: ['B2'] },
+    );
+
+    const patch = result.runtimePatchBySheet?.['sheet-1']?.B2;
+    assert.ok(patch);
+    assert.equal(patch.displayTruncated, true);
+    assert.ok(patch.valuePayloadRef);
+    assert.ok(patch.displayValuePayloadRef);
+    assert.equal(patch.displayValue, patch.displayShort);
+    assert.notEqual(patch.value, longDisplay);
+    assert.notEqual(patch.displayValue, longDisplay);
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
 test('compute refresh render targets include patch keys and hinted targets', () => {
   assert.deepStrictEqual(
     mergeComputeResultRenderCellIds(['C3'], { F22: { value: '132' } }, ['F22']),

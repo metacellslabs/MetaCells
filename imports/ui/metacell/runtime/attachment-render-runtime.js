@@ -1,5 +1,6 @@
 import { buildSimplePdfBase64 } from '../../../engine/pdf-utils.js';
 import { buildAppAuthAssetUrl } from '../../../../lib/auth-client.js';
+import { getAttachmentThumbnailUrl } from '../../../lib/attachment-thumbnails.js';
 
 function isAttachmentPlaceholder(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
@@ -86,8 +87,19 @@ function getAttachmentDirectUrl(meta, preferPreview) {
   return authorizeAttachmentHref(href);
 }
 
-export function buildAttachmentPreviewHref(grid, attachment) {
+function getAttachmentThumbnailHref(attachment, variantName) {
+  var href = getAttachmentThumbnailUrl(attachment, variantName);
+  if (!String(href || '').trim()) return '';
+  return authorizeAttachmentHref(href);
+}
+
+export function buildAttachmentPreviewHref(grid, attachment, variantName) {
   void grid;
+  var thumbnailHref = getAttachmentThumbnailHref(
+    attachment,
+    String(variantName || 'preview'),
+  );
+  if (thumbnailHref) return thumbnailHref;
   var directUrl = getAttachmentDirectUrl(attachment, true);
   if (directUrl) return directUrl;
   return buildAttachmentHref(grid, attachment);
@@ -102,7 +114,8 @@ export function renderAttachmentValue(grid, attachment) {
   var label = getAttachmentDisplayLabel(meta);
   var status = getAttachmentStatusLabel(meta);
   var name = grid.escapeHtml(String(label || ''));
-  var previewUrl = buildAttachmentPreviewHref(grid, meta);
+  var previewUrl = buildAttachmentPreviewHref(grid, meta, 'preview');
+  var cellPreviewUrl = buildAttachmentPreviewHref(grid, meta, 'cell');
   var downloadUrl = buildAttachmentHref(grid, meta);
   var hasDirectFileUrl = !!String(
     meta.downloadUrl || meta.previewUrl || meta.url || '',
@@ -141,6 +154,7 @@ export function renderAttachmentValue(grid, attachment) {
       grid,
       meta,
       name,
+      cellPreviewUrl,
       previewUrl,
       downloadUrl,
       hasDirectFileUrl,
@@ -151,6 +165,7 @@ export function renderAttachmentValue(grid, attachment) {
     grid,
     meta,
     name,
+    cellPreviewUrl,
     previewUrl,
     downloadUrl,
     hasDirectFileUrl,
@@ -162,18 +177,23 @@ function renderStandardAttachmentChip(
   grid,
   meta,
   name,
+  cellPreviewUrl,
   previewUrl,
   downloadUrl,
   hasDirectFileUrl,
   isImage,
 ) {
   var previewKind = getAttachmentPreviewKind(meta);
+  var previewDisplayUrl = previewKind === 'image' ? previewUrl : downloadUrl;
+  var previewSourceUrl = downloadUrl || previewUrl;
   var previewAttrs =
-    previewKind && downloadUrl
+    previewKind && (previewDisplayUrl || previewSourceUrl)
       ? " data-preview-kind='" +
         grid.escapeHtml(previewKind) +
         "' data-preview-url='" +
-        grid.escapeHtml(downloadUrl) +
+        grid.escapeHtml(previewDisplayUrl || previewSourceUrl) +
+        "' data-preview-source-url='" +
+        grid.escapeHtml(previewSourceUrl || previewDisplayUrl) +
         "' data-preview-name='" +
         (name || 'Attached file') +
         "'"
@@ -190,7 +210,7 @@ function renderStandardAttachmentChip(
     previewAttrs +
     (isImage
       ? " style=\"background-image:url('" +
-        grid.escapeHtml(previewUrl) +
+        grid.escapeHtml(cellPreviewUrl || previewUrl) +
         "')\""
       : '') +
     '>' +

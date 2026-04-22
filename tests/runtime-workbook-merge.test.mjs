@@ -1,17 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 
 import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../imports/api/sheets/runtime-workbook-merge.js';
 import {
+  applyRuntimeWorkbookMutation,
   checkAsyncCellRunCurrentForWorkbook,
   mergeWorkbookDocument,
+  Sheets,
 } from '../imports/api/sheets/index.js';
 import {
   buildRuntimeCellSnapshotFromRecord,
   buildWorkbookCellPatchRecordFromCell,
+  hasRuntimeCellFields,
 } from '../imports/api/sheets/cell-record-helpers.js';
+import { encodeWorkbookForDocument } from '../imports/api/sheets/workbook-codec.js';
+import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
+import { connectToDatabase } from '../lib/db.js';
 import { WorkbookStorageAdapter } from '../imports/engine/workbook-storage-adapter.js';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
+
+const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+
+async function connectTestDb() {
+  await connectToDatabase({
+    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
+    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
+    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
+  });
+}
 
 test('mergeRuntimeWorkbookIntoDocumentWorkbook keeps runtime state but hides runtime source for non-generated cells', () => {
   const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
@@ -64,16 +81,64 @@ test('mergeRuntimeWorkbookIntoDocumentWorkbook keeps runtime state but hides run
   assert.equal(cell.value, 'runtime value');
   assert.equal(cell.displayValue, 'runtime display');
   assert.equal(cell.state, 'resolved');
-  assert.deepEqual(cell.runtime, {
-    value: 'runtime value',
-    displayValue: 'runtime display',
-    state: 'resolved',
-    error: '',
-  });
+  assert.equal(cell.runtime?.value, 'runtime value');
+  assert.equal(cell.runtime?.displayValue, 'runtime display');
+  assert.equal(cell.runtime?.state, 'resolved');
+  assert.equal(cell.runtime?.error, '');
+  assert.equal(Object.prototype.hasOwnProperty.call(cell.runtime || {}, 'source'), false);
   assert.equal(merged.caches.DOC_CACHE, 'doc-cache');
   assert.equal(merged.caches.RUNTIME_CACHE, 'runtime-cache');
   assert.equal(merged.globals.DOC_GLOBAL, 'doc-global');
   assert.equal(merged.globals.RUNTIME_GLOBAL, 'runtime-global');
+});
+
+test('mergeRuntimeWorkbookIntoDocumentWorkbook preserves durable formula metadata when runtime source is hidden', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D6: {
+              source: 'hello',
+              sourceType: 'formula',
+              meta: {
+                ai: {
+                  resultMode: 'value',
+                },
+              },
+              sourceVersion: 1,
+              version: 1,
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D6: {
+              value: '',
+              displayValue: '',
+              state: 'stale',
+              sourceVersion: 1,
+              computedVersion: 1,
+              dependencyVersion: 1,
+              sourceType: 'raw',
+              meta: null,
+              version: 1,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.D6;
+  assert.equal(cell?.source, 'hello');
+  assert.equal(cell?.sourceType, 'formula');
+  assert.equal(cell?.meta?.ai?.resultMode, 'value');
+  assert.equal(cell?.runtime?.state, 'stale');
 });
 
 test('mergeRuntimeWorkbookIntoDocumentWorkbook drops stale document text refs when runtime has inline value', () => {
@@ -255,6 +320,48 @@ test('mergeRuntimeWorkbookIntoDocumentWorkbook ignores stale runtime for newer s
   assert.equal(cell.value, '');
 });
 
+test('mergeRuntimeWorkbookIntoDocumentWorkbook heals legacy stale runtime snapshots with resolved output', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B7: {
+              source: '=@C$7',
+              sourceVersion: 2,
+              version: 2,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B7: {
+              value: '',
+              displayValue: '4',
+              state: 'stale',
+              sourceVersion: 2,
+              computedVersion: 2,
+              dependencyVersion: 2,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.B7;
+  assert.equal(cell?.displayValue, '4');
+  assert.equal(cell?.state, 'resolved');
+  assert.equal(cell?.runtime?.state, 'resolved');
+});
+
 test('buildRuntimeCellSnapshotFromRecord carries sourceVersion for runtime/source alignment', () => {
   const snapshot = buildRuntimeCellSnapshotFromRecord({
     source: 'prompt',
@@ -266,6 +373,240 @@ test('buildRuntimeCellSnapshotFromRecord carries sourceVersion for runtime/sourc
   });
 
   assert.equal(snapshot.sourceVersion, 7);
+});
+
+test('buildRuntimeCellSnapshotFromRecord heals legacy stale result snapshots', () => {
+  const snapshot = buildRuntimeCellSnapshotFromRecord({
+    source: '=@C$7',
+    sourceVersion: 2,
+    value: '',
+    displayValue: '4',
+    state: 'stale',
+    computedVersion: 2,
+    dependencyVersion: 2,
+    dependencySignature: '',
+  });
+
+  assert.equal(snapshot.state, 'resolved');
+  assert.equal(snapshot.displayValue, '4');
+});
+
+test('applyRuntimeWorkbookMutation does not publish stale patches for unchanged legacy runtime formulas', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = `runtime-mutation-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const workbook = {
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    activeTabId: 'sheet-1',
+    sheets: {
+      'sheet-1': {
+        cells: {
+          A1: {
+            source: '111',
+            value: '111',
+            displayValue: '111',
+            state: 'resolved',
+            sourceVersion: 1,
+            computedVersion: 1,
+            dependencyVersion: 1,
+          },
+          D5: {
+            source: '=video("red dragon flying over the forest.")',
+            value: '',
+            displayValue: '',
+            state: 'stale',
+            sourceVersion: 3,
+            computedVersion: 0,
+            dependencyVersion: 0,
+            dependencySignature: '',
+          },
+        },
+      },
+    },
+  };
+  const runtimeWorkbook = {
+    tabs: workbook.tabs,
+    activeTabId: workbook.activeTabId,
+    sheets: {
+      'sheet-1': {
+        cells: {
+          D5: {
+            value:
+              '__ATTACHMENT__:{"name":"d5.mp4","type":"video/mp4","content":"","contentArtifactId":"art-1","binaryArtifactId":"bin-1","downloadUrl":"/artifacts/bin-1","previewUrl":"/artifacts/bin-1","generated":true}',
+            displayValue: 'd5.mp4',
+            state: 'resolved',
+            sourceVersion: 3,
+            computedVersion: 4,
+            dependencyVersion: 4,
+            dependencySignature: '{"cells":[],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+          },
+        },
+      },
+    },
+  };
+
+  await Sheets.insertAsync({
+    _id: sheetDocumentId,
+    name: 'Runtime mutation legacy stale patch regression',
+    workbook: encodeWorkbookForDocument(workbook),
+    runtimeWorkbook: encodeWorkbookForDocument(runtimeWorkbook),
+    createdAt: new Date('2026-04-23T00:00:00.000Z'),
+    updatedAt: new Date('2026-04-23T00:00:00.000Z'),
+    runtimeUpdatedAt: new Date('2026-04-23T00:00:00.000Z'),
+  });
+
+  const previousWorkbook = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    workbook,
+    runtimeWorkbook,
+  );
+  const nextWorkbook = JSON.parse(JSON.stringify(previousWorkbook));
+  nextWorkbook.sheets['sheet-1'].cells.A1 = {
+    ...nextWorkbook.sheets['sheet-1'].cells.A1,
+    source: '333',
+    value: '333',
+    displayValue: '333',
+    state: 'resolved',
+    sourceVersion: 2,
+    computedVersion: 2,
+    dependencyVersion: 2,
+  };
+  nextWorkbook.sheets['sheet-1'].cells.D5 = {
+    ...nextWorkbook.sheets['sheet-1'].cells.D5,
+    value: '',
+    displayValue: '',
+    state: 'stale',
+  };
+
+  const events = [];
+  const unsubscribe = subscribeWorkbookEvents((event) => {
+    events.push(event);
+  });
+
+  try {
+    const mutation = await applyRuntimeWorkbookMutation({
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      previousWorkbook,
+      nextWorkbook,
+    });
+
+    assert.deepStrictEqual(mutation.changedCellIds, ['A1']);
+    assert.equal(
+      mutation.workbook?.sheets?.['sheet-1']?.cells?.D5?.state,
+      'resolved',
+    );
+    assert.equal(
+      mutation.workbook?.sheets?.['sheet-1']?.cells?.D5?.displayValue,
+      'd5.mp4',
+    );
+
+    const runtimeEvent = events.find((event) => event.type === 'workbook.runtime.updated');
+    assert.ok(runtimeEvent);
+    assert.deepStrictEqual(runtimeEvent.changedCellIds, ['A1']);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(
+        runtimeEvent.cellPatchBySheet?.['sheet-1'] || {},
+        'D5',
+      ),
+      false,
+    );
+  } finally {
+    unsubscribe();
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('buildRuntimeCellSnapshotFromRecord omits default runtime noise', () => {
+  const snapshot = buildRuntimeCellSnapshotFromRecord({
+    source: '=ASK("prompt")',
+    sourceVersion: 2,
+    value: 'answer',
+    displayValue: 'answer',
+    displayShort: 'answer',
+    displayTruncated: false,
+    state: 'resolved',
+    error: '',
+    lastProcessedChannelEventIds: {},
+    channelFeedMeta: null,
+    computedVersion: 3,
+    dependencyVersion: 2,
+    dependencySignature: '',
+  });
+
+  assert.equal(snapshot.value, 'answer');
+  assert.equal(snapshot.displayValue, 'answer');
+  assert.equal(snapshot.state, 'resolved');
+  assert.equal(snapshot.sourceVersion, 2);
+  assert.equal(snapshot.computedVersion, 3);
+  assert.equal(snapshot.dependencyVersion, 2);
+  assert.equal(Object.prototype.hasOwnProperty.call(snapshot, 'displayShort'), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(snapshot, 'displayTruncated'),
+    false,
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(snapshot, 'error'), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(snapshot, 'lastProcessedChannelEventIds'),
+    false,
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(snapshot, 'channelFeedMeta'),
+    false,
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(snapshot, 'dependencySignature'),
+    false,
+  );
+});
+
+test('buildRuntimeCellSnapshotFromRecord drops derivable empty raw runtime cells', () => {
+  const cell = {
+    source: '',
+    sourceType: 'raw',
+    value: '',
+    displayValue: '',
+    state: 'resolved',
+    error: '',
+    sourceVersion: 1,
+    computedVersion: 1,
+    dependencyVersion: 1,
+    dependencySignature: '',
+    lastProcessedChannelEventIds: {},
+  };
+
+  assert.equal(buildRuntimeCellSnapshotFromRecord(cell), null);
+  assert.equal(hasRuntimeCellFields(cell), false);
+});
+
+test('buildRuntimeCellSnapshotFromRecord drops source-version-only raw attachment runtime cells', () => {
+  const cell = {
+    source:
+      '__ATTACHMENT__:{"name":"image.jpg","type":"image/jpeg","content":"","contentArtifactId":"art-1","binaryArtifactId":"bin-1","downloadUrl":"/artifacts/bin-1","previewUrl":"/artifacts/bin-1","pending":false,"converting":false}',
+    sourceType: 'raw',
+    sourceVersion: 1,
+    version: 1,
+  };
+
+  assert.equal(buildRuntimeCellSnapshotFromRecord(cell), null);
+  assert.equal(hasRuntimeCellFields(cell), false);
+});
+
+test('buildRuntimeCellSnapshotFromRecord keeps pending raw attachment runtime', () => {
+  const snapshot = buildRuntimeCellSnapshotFromRecord({
+    source:
+      '__ATTACHMENT__:{"name":"brief.txt","content":"","pending":true}',
+    value:
+      '__ATTACHMENT__:{"name":"brief.txt","content":"","pending":true}',
+    displayValue: 'brief.txt',
+    state: 'pending',
+    sourceVersion: 1,
+    computedVersion: 1,
+    dependencyVersion: 1,
+  });
+
+  assert.equal(snapshot.state, 'pending');
+  assert.equal(snapshot.displayValue, 'brief.txt');
+  assert.equal(hasRuntimeCellFields(snapshot), true);
 });
 
 test('checkAsyncCellRunCurrentForWorkbook rejects stale sourceVersion results', () => {
@@ -530,6 +871,37 @@ test('mergeWorkbookDocument preserves generated cells omitted by client snapshot
 
   assert.equal(merged.sheets['sheet-1'].cells.D21.generatedBy, 'D20');
   assert.equal(merged.sheets['sheet-1'].cells.D21.value, 'file-id');
+});
+
+test('mergeWorkbookDocument ignores client cache mutations', () => {
+  const merged = mergeWorkbookDocument(
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {},
+        },
+      },
+      caches: {
+        SERVER_CACHE: 'server-cache',
+      },
+    },
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {},
+        },
+      },
+      caches: {
+        CLIENT_CACHE: 'client-cache',
+      },
+    },
+  );
+
+  assert.deepStrictEqual(merged.caches, {
+    SERVER_CACHE: 'server-cache',
+  });
 });
 
 test('mergeWorkbookDocument drops generated AI spill cells after source mode changes to value', () => {

@@ -21,6 +21,9 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
       ? workbookUiState.floatingAttachmentPreviewUi
       : null;
   const previewUrl = buildAppAuthAssetUrl(String((previewUi && previewUi.previewUrl) || ''));
+  const previewSourceUrl = buildAppAuthAssetUrl(
+    String((previewUi && (previewUi.sourceUrl || previewUi.previewUrl)) || ''),
+  );
 
   useEffect(() => {
     if (!contentUi || contentUi.open !== true) return;
@@ -127,7 +130,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
             <div className="floating-attachment-preview-actions">
               <a
                 className="floating-attachment-preview-fullscreen"
-                href={previewUrl}
+                href={previewSourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Open fullscreen"
@@ -146,7 +149,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
               </a>
               <a
                 className="embedded-attachment-open"
-                href={previewUrl}
+                href={previewSourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -154,7 +157,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
               </a>
               <a
                 className="embedded-attachment-download"
-                href={previewUrl}
+                href={previewSourceUrl}
                 download={String(previewUi.previewName || 'attachment')}
               >
                 Download

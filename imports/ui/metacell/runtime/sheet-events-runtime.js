@@ -9,12 +9,11 @@ import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
 
 export function shouldLogWorkbookEventDiagnostics() {
-  if (typeof window === 'undefined' || !window) return false;
-  if (window.__METACELLS_DEBUG_WS__ === true) return true;
-  if (window.__METACELLS_DEBUG_WS__ === false) return false;
-  return typeof process !== 'undefined'
-    ? process.env.NODE_ENV !== 'production'
-    : true;
+  return !!(
+    typeof window !== 'undefined' &&
+    window &&
+    window.__METACELLS_DEBUG_WS__ === true
+  );
 }
 
 function logWorkbookEventDiagnostics(payload) {
@@ -47,6 +46,17 @@ function isRevisionOlderThan(nextRevision, currentRevision) {
   var currentTime = parseRevisionTime(current);
   if (nextTime && currentTime) return nextTime < currentTime;
   return next < current;
+}
+
+function pickNewerRevision(currentRevision, nextRevision) {
+  var current = String(currentRevision || '').trim();
+  var next = String(nextRevision || '').trim();
+  if (!next) return current;
+  if (!current || next === current) return next || current;
+  var currentTime = parseRevisionTime(current);
+  var nextTime = parseRevisionTime(next);
+  if (currentTime && nextTime) return nextTime >= currentTime ? next : current;
+  return next >= current ? next : current;
 }
 
 function getStoredCellSource(app, sheetId, cellId) {
@@ -162,17 +172,80 @@ export function mergeWorkbookEventRenderCellIds(event, visibleSheetId, changedCe
   return merged;
 }
 
-export function shouldSkipWorkbookRuntimeEvent(eventType, eventPatchBySheet, changedCellIds, renderCellIds) {
+function getKnownWorkbookRevision(app, fallbackRevision) {
+  var knownRevision = String(fallbackRevision || '').trim();
+  try {
+    if (
+      app &&
+      app.storage &&
+      app.storage.storage &&
+      typeof app.storage.storage.getDocumentRevision === 'function'
+    ) {
+      knownRevision = pickNewerRevision(
+        knownRevision,
+        app.storage.storage.getDocumentRevision(),
+      );
+    }
+  } catch (_error) {}
+  try {
+    if (
+      app &&
+      app.syncController &&
+      typeof app.syncController.getState === 'function'
+    ) {
+      var syncState = app.syncController.getState();
+      knownRevision = pickNewerRevision(
+        knownRevision,
+        syncState && syncState.runtimeRevision,
+      );
+      knownRevision = pickNewerRevision(
+        knownRevision,
+        syncState && syncState.documentRevision,
+      );
+    }
+  } catch (_error) {}
+  if (app) {
+    knownRevision = pickNewerRevision(
+      knownRevision,
+      String(app.serverWorkbookRevision || '').trim(),
+    );
+  }
+  return knownRevision;
+}
+
+export function shouldSkipWorkbookRuntimeEvent(
+  eventType,
+  eventPatchBySheet,
+  changedCellIds,
+  renderCellIds,
+  options,
+) {
   var patchSheetIds =
     eventPatchBySheet && typeof eventPatchBySheet === 'object'
       ? Object.keys(eventPatchBySheet)
       : [];
-  return !!(
-    String(eventType || '') === 'workbook.runtime.updated' &&
-    patchSheetIds.length === 0 &&
-    (!Array.isArray(changedCellIds) || changedCellIds.length === 0) &&
-    (!Array.isArray(renderCellIds) || renderCellIds.length === 0)
-  );
+  if (
+    String(eventType || '') !== 'workbook.runtime.updated' ||
+    patchSheetIds.length !== 0 ||
+    (Array.isArray(changedCellIds) && changedCellIds.length > 0) ||
+    (Array.isArray(renderCellIds) && renderCellIds.length > 0)
+  ) {
+    return false;
+  }
+  var opts = options && typeof options === 'object' ? options : {};
+  var eventRevision = String(opts.eventRevision || '').trim();
+  if (!eventRevision) return true;
+  var knownRevision = getKnownWorkbookRevision(opts.app, opts.knownRevision || '');
+  if (!knownRevision) return false;
+  return !isRevisionOlderThan(knownRevision, eventRevision);
+}
+
+export function shouldTreatSocketStatusAsReconnect(
+  hasSeenSocketStatus,
+  lastSocketConnected,
+  nextConnected,
+) {
+  return !!hasSeenSocketStatus && !!nextConnected && !lastSocketConnected;
 }
 
 export function applyWorkbookEventRuntimePatch(
@@ -462,6 +535,7 @@ export function attachSheetEventSubscription(app) {
   let lastSeenRevision = String(app.serverWorkbookRevision || '');
   let lastSeenSequence = 0;
   let lastSocketConnected = false;
+  let hasSeenSocketStatus = false;
   const clearRefreshTimer = () => {
     if (refreshTimer && typeof window !== 'undefined') {
       window.clearTimeout(refreshTimer);
@@ -664,10 +738,22 @@ export function attachSheetEventSubscription(app) {
 
   const unsubscribeStatus = subscribeWorkbookSocketStatus((status) => {
     const nextConnected = !!(status && status.connected);
-    const didReconnect = nextConnected && !lastSocketConnected;
+    const didReconnect = shouldTreatSocketStatusAsReconnect(
+      hasSeenSocketStatus,
+      lastSocketConnected,
+      nextConnected,
+    );
+    hasSeenSocketStatus = true;
     lastSocketConnected = nextConnected;
     app.serverPushEventsEnabled = nextConnected;
     app.serverPushConnectionState = status && status.state ? String(status.state) : 'disconnected';
+    if (
+      nextConnected &&
+      app.startupRecomputeTimerId &&
+      typeof app.scheduleStartupRecompute === 'function'
+    ) {
+      app.scheduleStartupRecompute();
+    }
     if (app.syncController && typeof app.syncController.dispatch === 'function') {
       app.syncController.dispatch({
         type: nextConnected ? 'WS_CONNECTED' : 'WS_DISCONNECTED',
@@ -741,17 +827,41 @@ export function attachSheetEventSubscription(app) {
       typeof app.getVisibleSheetId === 'function'
         ? String(app.getVisibleSheetId() || '')
         : String(app.activeSheetId || '');
+    const previousKnownRevision = String(
+      app.serverWorkbookRevision || lastSeenRevision || '',
+    );
     const eventRenderCellIds = mergeWorkbookEventRenderCellIds(
       event,
       visibleSheetId,
       changedCellIds,
     );
     if (
+      app.startupRecomputeTimerId &&
+      typeof app.scheduleStartupRecompute === 'function' &&
+      (
+        eventType === 'workbook.runtime.updated' ||
+        eventType === 'workbook.ai.completed' ||
+        eventType === 'workbook.ai.failed'
+      ) &&
+      (
+        !eventSheetId ||
+        !visibleSheetId ||
+        eventSheetId === visibleSheetId
+      )
+    ) {
+      app.scheduleStartupRecompute();
+    }
+    if (
       shouldSkipWorkbookRuntimeEvent(
         eventType,
         eventPatchBySheet,
         changedCellIds,
         eventRenderCellIds,
+        {
+          app: app,
+          eventRevision: eventRevision,
+          knownRevision: previousKnownRevision,
+        },
       )
     ) {
       logPatchDecision({
@@ -760,12 +870,9 @@ export function attachSheetEventSubscription(app) {
         eventType: eventType,
         visibleSheetId: visibleSheetId,
         eventRevision: eventRevision,
-      });
+        });
       return;
     }
-    const previousKnownRevision = String(
-      app.serverWorkbookRevision || lastSeenRevision || '',
-    );
     if (app.syncController && typeof app.syncController.dispatch === 'function') {
       app.syncController.dispatch({
         type: 'REMOTE_PATCH_RECEIVED',

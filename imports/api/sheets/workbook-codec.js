@@ -15,6 +15,15 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function cloneJsonValue(value) {
+  if (value == null) return value;
+  return JSON.parse(JSON.stringify(value));
+}
+
+function stableSerialize(value) {
+  return JSON.stringify(value == null ? null : value);
+}
+
 function normalizeCellMeta(metaValue) {
   const resultMode = getAIResultModeFromMeta(metaValue);
   const controls = getAISpillPromptControlsFromMeta(metaValue);
@@ -187,6 +196,37 @@ function hasMeaningfulPresentation(cellValue) {
   );
 }
 
+function hasPersistedCellEnvelope(cellValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : {};
+  if (String(cell.source || '')) return true;
+  if (String(cell.generatedBy || '')) return true;
+  if (normalizeChannelBinding(cell.channelBinding)) return true;
+  if (normalizeCellMeta(cell.meta)) return true;
+  if (hasMeaningfulPresentation(cell)) return true;
+  if (isPlainObject(cell.schedule) && Object.keys(cell.schedule).length) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'value')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'valuePayloadRef')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'displayValue')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'displayValuePayloadRef')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'displayShort')) return true;
+  if (cell.displayTruncated === true) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'state')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'error')) return true;
+  if (
+    isPlainObject(cell.lastProcessedChannelEventIds) &&
+    Object.keys(cell.lastProcessedChannelEventIds).length
+  ) {
+    return true;
+  }
+  if (normalizeChannelFeedMeta(cell.channelFeedMeta)) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'sourceVersion')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'computedVersion')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'dependencyVersion')) return true;
+  if (String(cell.dependencySignature || '')) return true;
+  if (Object.prototype.hasOwnProperty.call(cell, 'runtime')) return true;
+  return false;
+}
+
 function createEmptySheetEntry() {
   return {
     cells: {},
@@ -298,6 +338,16 @@ function buildReverseDependencyIndexes(byCell) {
   };
 }
 
+function hasDependencyEntryContent(entry) {
+  if (!isPlainObject(entry)) return false;
+  return !!(
+    (Array.isArray(entry.cells) && entry.cells.length) ||
+    (Array.isArray(entry.namedRefs) && entry.namedRefs.length) ||
+    (Array.isArray(entry.channelLabels) && entry.channelLabels.length) ||
+    (Array.isArray(entry.attachments) && entry.attachments.length)
+  );
+}
+
 function normalizeDependencyGraph(graphValue) {
   const source = isPlainObject(graphValue) ? graphValue : {};
   const byCellSource = isPlainObject(source.byCell) ? source.byCell : {};
@@ -307,12 +357,14 @@ function normalizeDependencyGraph(graphValue) {
     const entry = isPlainObject(byCellSource[cellKey])
       ? byCellSource[cellKey]
       : {};
-    byCell[String(cellKey)] = {
+    const normalizedEntry = {
       cells: normalizeDependencyRefList(entry.cells),
       namedRefs: normalizeStringList(entry.namedRefs),
       channelLabels: normalizeStringList(entry.channelLabels),
       attachments: normalizeDependencyRefList(entry.attachments, 'attachment'),
     };
+    if (!hasDependencyEntryContent(normalizedEntry)) return;
+    byCell[String(cellKey)] = normalizedEntry;
   });
 
   const reverse = buildReverseDependencyIndexes(byCell);
@@ -404,7 +456,156 @@ function normalizeWorkbookSheetsShape(workbookValue) {
     }
   }
 
+  Object.keys(sheets).forEach((sheetId) => {
+    const sheetEntry = isPlainObject(sheets[sheetId])
+      ? { ...sheets[sheetId] }
+      : createEmptySheetEntry();
+    const sourceCells = isPlainObject(sheetEntry.cells) ? sheetEntry.cells : {};
+    const nextCells = {};
+
+    Object.keys(sourceCells).forEach((cellId) => {
+      const cell = isPlainObject(sourceCells[cellId]) ? sourceCells[cellId] : null;
+      if (!cell) return;
+      if (!hasPersistedCellEnvelope(cell)) return;
+      const sourceValue = String(cell.source || '');
+      const meta = normalizeCellMeta(cell.meta);
+      const generatedBy = String(cell.generatedBy || '');
+      const channelBinding = normalizeChannelBinding(cell.channelBinding);
+      const sourceType = isFormulaSource(sourceValue, meta) ? 'formula' : 'raw';
+      const fallbackValue = sourceValue
+        ? String(sourceType === 'formula' ? '' : sourceValue)
+        : '';
+      const persistedValue = String(cell.value ?? fallbackValue);
+      const persistedDisplayValue = String(
+        Object.prototype.hasOwnProperty.call(cell, 'displayValue')
+          ? cell.displayValue == null
+            ? persistedValue
+            : cell.displayValue
+          : persistedValue,
+      );
+      const sourceVersion = Number(cell.sourceVersion) || Number(cell.version) || 1;
+      const computedVersion =
+        sourceType === 'formula'
+          ? Number(cell.computedVersion) || 0
+          : Object.prototype.hasOwnProperty.call(cell, 'computedVersion')
+            ? Number(cell.computedVersion) || sourceVersion
+            : sourceVersion;
+      const dependencyVersion =
+        sourceType === 'formula'
+          ? Number(cell.dependencyVersion) || 0
+          : Object.prototype.hasOwnProperty.call(cell, 'dependencyVersion')
+            ? Number(cell.dependencyVersion) || sourceVersion
+            : sourceVersion;
+
+      nextCells[cellId] = {
+        ...cell,
+        source: sourceValue,
+        sourceType,
+        meta,
+        value: persistedValue,
+        displayValue: persistedDisplayValue,
+        state: String(
+          cell.state || (sourceType === 'formula' ? 'stale' : 'resolved'),
+        ),
+        generatedBy,
+        lastProcessedChannelEventIds: isPlainObject(
+          cell.lastProcessedChannelEventIds,
+        )
+          ? { ...cell.lastProcessedChannelEventIds }
+          : {},
+        channelFeedMeta: normalizeChannelFeedMeta(cell.channelFeedMeta),
+        channelBinding,
+        sourceVersion,
+        computedVersion,
+        dependencyVersion,
+        dependencySignature: String(cell.dependencySignature || ''),
+        version: Number(cell.version) || 1,
+      };
+    });
+
+    sheetEntry.cells = nextCells;
+    if (!isPlainObject(sheetEntry.columnWidths)) sheetEntry.columnWidths = {};
+    if (!isPlainObject(sheetEntry.rowHeights)) sheetEntry.rowHeights = {};
+    if (typeof sheetEntry.reportContent !== 'string') {
+      sheetEntry.reportContent = String(sheetEntry.reportContent || '');
+    }
+    sheets[sheetId] = sheetEntry;
+  });
+
   return sheets;
+}
+
+function normalizeWorkbookSheetsForEncoding(workbookValue) {
+  const workbook = isPlainObject(workbookValue) ? workbookValue : {};
+  const tabs = cloneTabs(workbook.tabs);
+  const sheets = isPlainObject(workbook.sheets) ? { ...workbook.sheets } : {};
+
+  if (isPlainObject(workbook.report) && !isPlainObject(sheets.report)) {
+    sheets.report = { ...workbook.report };
+  }
+
+  const sheetTabIds = tabs
+    .filter((tab) => tab && tab.type !== 'report')
+    .map((tab) => String(tab.id || ''))
+    .filter(Boolean);
+
+  if (sheetTabIds.length === 1) {
+    const primarySheetId = sheetTabIds[0];
+    const primarySheet = isPlainObject(sheets[primarySheetId])
+      ? { ...sheets[primarySheetId] }
+      : null;
+    if (primarySheet) {
+      if (
+        isPlainObject(sheets.columnWidths) &&
+        !isPlainObject(primarySheet.columnWidths)
+      ) {
+        primarySheet.columnWidths = { ...sheets.columnWidths };
+        delete sheets.columnWidths;
+      }
+      if (
+        isPlainObject(sheets.rowHeights) &&
+        !isPlainObject(primarySheet.rowHeights)
+      ) {
+        primarySheet.rowHeights = { ...sheets.rowHeights };
+        delete sheets.rowHeights;
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(sheets, 'reportContent') &&
+        typeof primarySheet.reportContent !== 'string'
+      ) {
+        primarySheet.reportContent = String(sheets.reportContent || '');
+        delete sheets.reportContent;
+      }
+      sheets[primarySheetId] = primarySheet;
+    }
+  }
+
+  const nextSheets = {};
+  Object.keys(sheets).forEach((sheetId) => {
+    const sheetEntry = isPlainObject(sheets[sheetId]) ? sheets[sheetId] : null;
+    if (!sheetEntry) return;
+    const nextCells = {};
+    Object.keys(sheetEntry.cells || {}).forEach((cellId) => {
+      const cell = isPlainObject(sheetEntry.cells[cellId])
+        ? sheetEntry.cells[cellId]
+        : null;
+      if (!cell) return;
+      nextCells[String(cellId).toUpperCase()] = { ...cell };
+    });
+    nextSheets[sheetId] = {
+      ...sheetEntry,
+      cells: nextCells,
+      columnWidths: isPlainObject(sheetEntry.columnWidths)
+        ? { ...sheetEntry.columnWidths }
+        : {},
+      rowHeights: isPlainObject(sheetEntry.rowHeights)
+        ? { ...sheetEntry.rowHeights }
+        : {},
+      reportContent: String(sheetEntry.reportContent || ''),
+    };
+  });
+
+  return nextSheets;
 }
 
 function inferTabsFromFlatStorage(flatStorage, namedCells) {
@@ -714,6 +915,19 @@ export function buildWorkbookFromFlatStorage(
             : cell.displayValue
           : persistedValue,
       );
+      const sourceVersion = Number(cell.sourceVersion) || Number(cell.version) || 1;
+      const computedVersion =
+        sourceType === 'formula'
+          ? Number(cell.computedVersion) || 0
+          : Object.prototype.hasOwnProperty.call(cell, 'computedVersion')
+            ? Number(cell.computedVersion) || sourceVersion
+            : sourceVersion;
+      const dependencyVersion =
+        sourceType === 'formula'
+          ? Number(cell.dependencyVersion) || 0
+          : Object.prototype.hasOwnProperty.call(cell, 'dependencyVersion')
+            ? Number(cell.dependencyVersion) || sourceVersion
+            : sourceVersion;
       nextCells[cellId] = {
         source: sourceValue,
         sourceType,
@@ -731,9 +945,9 @@ export function buildWorkbookFromFlatStorage(
           : {},
         channelFeedMeta: normalizeChannelFeedMeta(cell.channelFeedMeta),
         channelBinding,
-        sourceVersion: Number(cell.sourceVersion) || Number(cell.version) || 1,
-        computedVersion: Number(cell.computedVersion) || 0,
-        dependencyVersion: Number(cell.dependencyVersion) || 0,
+        sourceVersion,
+        computedVersion,
+        dependencyVersion,
         dependencySignature: String(cell.dependencySignature || ''),
         version: Number(cell.version) || 1,
       };
@@ -830,18 +1044,29 @@ export function flattenWorkbook(workbookValue) {
 }
 
 export function encodeWorkbookForDocument(workbookValue) {
-  const workbook = decodeWorkbookDocument(workbookValue);
+  const workbook = isPlainObject(workbookValue) ? workbookValue : {};
+  const tabs = cloneTabs(workbook.tabs);
+  const activeTabId =
+    typeof workbook.activeTabId === 'string' ? workbook.activeTabId : '';
+  const aiMode = workbook.aiMode === AI_MODE.auto ? AI_MODE.auto : AI_MODE.manual;
+  const namedCells = isPlainObject(workbook.namedCells)
+    ? { ...workbook.namedCells }
+    : {};
 
   return {
-    version: workbook.version,
-    tabs: cloneTabs(workbook.tabs),
-    activeTabId: workbook.activeTabId,
-    aiMode: workbook.aiMode,
-    namedCells: { ...workbook.namedCells },
-    sheets: { ...workbook.sheets },
+    version: 1,
+    tabs,
+    activeTabId,
+    aiMode,
+    namedCells,
+    sheets: normalizeWorkbookSheetsForEncoding(workbook),
     dependencyGraph: normalizeDependencyGraph(workbook.dependencyGraph),
-    caches: encodeDynamicMapKeys(workbook.caches),
-    globals: encodeDynamicMapKeys(workbook.globals),
+    caches: encodeDynamicMapKeys(
+      isPlainObject(workbook.caches) ? workbook.caches : {},
+    ),
+    globals: encodeDynamicMapKeys(
+      isPlainObject(workbook.globals) ? workbook.globals : {},
+    ),
   };
 }
 
@@ -855,7 +1080,7 @@ export function buildClientWorkbookSnapshot(workbookValue) {
     namedCells: { ...workbook.namedCells },
     sheets: {},
     dependencyGraph: normalizeDependencyGraph({}),
-    caches: decodeDynamicMapKeys(workbook.caches),
+    caches: {},
     globals: decodeDynamicMapKeys(workbook.globals),
   };
 
@@ -885,7 +1110,12 @@ export function buildClientWorkbookSnapshot(workbookValue) {
       const nextCell = {
         source,
         sourceType: isFormulaSource(source, meta) ? 'formula' : 'raw',
+        sourceVersion: Math.max(
+          1,
+          Number(cell.sourceVersion) || Number(cell.version) || 1,
+        ),
       };
+      nextCell.version = nextCell.sourceVersion;
       if (meta) {
         nextCell.meta = meta;
       }
@@ -930,6 +1160,263 @@ export function buildClientWorkbookSnapshot(workbookValue) {
   });
 
   return nextWorkbook;
+}
+
+export function buildClientWorkbookPatch(workbookValue, previousWorkbookValue) {
+  const previousWorkbook = buildClientWorkbookSnapshot(previousWorkbookValue);
+  const nextWorkbook = buildClientWorkbookSnapshot(workbookValue);
+  const patch = {};
+  let hasChanges = false;
+
+  if (stableSerialize(nextWorkbook.tabs) !== stableSerialize(previousWorkbook.tabs)) {
+    patch.tabs = cloneTabs(nextWorkbook.tabs);
+    hasChanges = true;
+  }
+
+  if (
+    String(nextWorkbook.activeTabId || '') !==
+    String(previousWorkbook.activeTabId || '')
+  ) {
+    patch.activeTabId = String(nextWorkbook.activeTabId || '');
+    hasChanges = true;
+  }
+
+  if (String(nextWorkbook.aiMode || '') !== String(previousWorkbook.aiMode || '')) {
+    patch.aiMode = String(nextWorkbook.aiMode || '');
+    hasChanges = true;
+  }
+
+  if (
+    stableSerialize(nextWorkbook.namedCells) !==
+    stableSerialize(previousWorkbook.namedCells)
+  ) {
+    patch.namedCells = cloneJsonValue(nextWorkbook.namedCells || {});
+    hasChanges = true;
+  }
+
+  const sheetPatchById = {};
+  const sheetIds = new Set([
+    ...Object.keys(previousWorkbook.sheets || {}),
+    ...Object.keys(nextWorkbook.sheets || {}),
+  ]);
+  sheetIds.forEach((sheetId) => {
+    const previousSheet =
+      previousWorkbook.sheets && isPlainObject(previousWorkbook.sheets[sheetId])
+        ? previousWorkbook.sheets[sheetId]
+        : null;
+    const nextSheet =
+      nextWorkbook.sheets && isPlainObject(nextWorkbook.sheets[sheetId])
+        ? nextWorkbook.sheets[sheetId]
+        : null;
+
+    if (!nextSheet && previousSheet) {
+      sheetPatchById[sheetId] = { delete: true };
+      hasChanges = true;
+      return;
+    }
+
+    if (nextSheet && !previousSheet) {
+      sheetPatchById[sheetId] = cloneJsonValue(nextSheet);
+      hasChanges = true;
+      return;
+    }
+
+    if (!nextSheet || !previousSheet) return;
+
+    const sheetPatch = {};
+    if (
+      stableSerialize(nextSheet.columnWidths || {}) !==
+      stableSerialize(previousSheet.columnWidths || {})
+    ) {
+      sheetPatch.columnWidths = cloneJsonValue(nextSheet.columnWidths || {});
+      hasChanges = true;
+    }
+    if (
+      stableSerialize(nextSheet.rowHeights || {}) !==
+      stableSerialize(previousSheet.rowHeights || {})
+    ) {
+      sheetPatch.rowHeights = cloneJsonValue(nextSheet.rowHeights || {});
+      hasChanges = true;
+    }
+    if (
+      String(nextSheet.reportContent || '') !==
+      String(previousSheet.reportContent || '')
+    ) {
+      sheetPatch.reportContent = String(nextSheet.reportContent || '');
+      hasChanges = true;
+    }
+
+    const cellPatchById = {};
+    const cellIds = new Set([
+      ...Object.keys(previousSheet.cells || {}),
+      ...Object.keys(nextSheet.cells || {}),
+    ]);
+    cellIds.forEach((cellId) => {
+      const previousCell =
+        previousSheet.cells && isPlainObject(previousSheet.cells[cellId])
+          ? previousSheet.cells[cellId]
+          : null;
+      const nextCell =
+        nextSheet.cells && isPlainObject(nextSheet.cells[cellId])
+          ? nextSheet.cells[cellId]
+          : null;
+      if (!nextCell && previousCell) {
+        cellPatchById[String(cellId || '').toUpperCase()] = null;
+        hasChanges = true;
+        return;
+      }
+      if (!nextCell) return;
+      if (
+        stableSerialize(nextCell) !== stableSerialize(previousCell)
+      ) {
+        cellPatchById[String(cellId || '').toUpperCase()] = cloneJsonValue(nextCell);
+        hasChanges = true;
+      }
+    });
+    if (Object.keys(cellPatchById).length) {
+      sheetPatch.cells = cellPatchById;
+    }
+    if (Object.keys(sheetPatch).length) {
+      sheetPatchById[sheetId] = sheetPatch;
+    }
+  });
+  if (Object.keys(sheetPatchById).length) {
+    patch.sheets = sheetPatchById;
+  }
+
+  const globalsPatch = {};
+  const globalKeys = new Set([
+    ...Object.keys(previousWorkbook.globals || {}),
+    ...Object.keys(nextWorkbook.globals || {}),
+  ]);
+  globalKeys.forEach((key) => {
+    const hasNext = Object.prototype.hasOwnProperty.call(
+      nextWorkbook.globals || {},
+      key,
+    );
+    const hasPrevious = Object.prototype.hasOwnProperty.call(
+      previousWorkbook.globals || {},
+      key,
+    );
+    if (!hasNext && hasPrevious) {
+      globalsPatch[key] = null;
+      hasChanges = true;
+      return;
+    }
+    if (
+      hasNext &&
+      String(nextWorkbook.globals[key] ?? '') !==
+        String((previousWorkbook.globals || {})[key] ?? '')
+    ) {
+      globalsPatch[key] = String(nextWorkbook.globals[key] ?? '');
+      hasChanges = true;
+    }
+  });
+  if (Object.keys(globalsPatch).length) {
+    patch.globals = globalsPatch;
+  }
+
+  return {
+    patch,
+    hasChanges,
+    nextWorkbook,
+  };
+}
+
+export function applyClientWorkbookPatch(previousWorkbookValue, patchValue) {
+  const previousWorkbook = buildClientWorkbookSnapshot(previousWorkbookValue);
+  const patch = isPlainObject(patchValue) ? patchValue : {};
+  const nextWorkbook = cloneJsonValue(previousWorkbook) || {};
+
+  if (Array.isArray(patch.tabs)) {
+    nextWorkbook.tabs = cloneTabs(patch.tabs);
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'activeTabId')) {
+    nextWorkbook.activeTabId = String(patch.activeTabId || '');
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'aiMode')) {
+    nextWorkbook.aiMode =
+      String(patch.aiMode || '') === AI_MODE.auto ? AI_MODE.auto : AI_MODE.manual;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'namedCells')) {
+    nextWorkbook.namedCells = isPlainObject(patch.namedCells)
+      ? cloneJsonValue(patch.namedCells)
+      : {};
+  }
+
+  if (!isPlainObject(nextWorkbook.sheets)) {
+    nextWorkbook.sheets = {};
+  }
+  const sheetPatchById = isPlainObject(patch.sheets) ? patch.sheets : {};
+  Object.keys(sheetPatchById).forEach((sheetId) => {
+    const sheetPatch = isPlainObject(sheetPatchById[sheetId])
+      ? sheetPatchById[sheetId]
+      : null;
+    if (!sheetPatch) return;
+    if (sheetPatch.delete === true) {
+      delete nextWorkbook.sheets[sheetId];
+      return;
+    }
+    const previousSheet = isPlainObject(nextWorkbook.sheets[sheetId])
+      ? nextWorkbook.sheets[sheetId]
+      : createEmptySheetEntry();
+    const nextSheet = {
+      ...cloneJsonValue(previousSheet),
+      cells: isPlainObject(previousSheet.cells)
+        ? cloneJsonValue(previousSheet.cells)
+        : {},
+      columnWidths: isPlainObject(previousSheet.columnWidths)
+        ? cloneJsonValue(previousSheet.columnWidths)
+        : {},
+      rowHeights: isPlainObject(previousSheet.rowHeights)
+        ? cloneJsonValue(previousSheet.rowHeights)
+        : {},
+      reportContent: String(previousSheet.reportContent || ''),
+    };
+    if (Object.prototype.hasOwnProperty.call(sheetPatch, 'columnWidths')) {
+      nextSheet.columnWidths = isPlainObject(sheetPatch.columnWidths)
+        ? cloneJsonValue(sheetPatch.columnWidths)
+        : {};
+    }
+    if (Object.prototype.hasOwnProperty.call(sheetPatch, 'rowHeights')) {
+      nextSheet.rowHeights = isPlainObject(sheetPatch.rowHeights)
+        ? cloneJsonValue(sheetPatch.rowHeights)
+        : {};
+    }
+    if (Object.prototype.hasOwnProperty.call(sheetPatch, 'reportContent')) {
+      nextSheet.reportContent = String(sheetPatch.reportContent || '');
+    }
+    if (isPlainObject(sheetPatch.cells)) {
+      Object.keys(sheetPatch.cells).forEach((cellId) => {
+        const normalizedCellId = String(cellId || '').toUpperCase();
+        const cellPatch = sheetPatch.cells[cellId];
+        if (cellPatch == null) {
+          delete nextSheet.cells[normalizedCellId];
+          return;
+        }
+        if (!isPlainObject(cellPatch)) return;
+        nextSheet.cells[normalizedCellId] = cloneJsonValue(cellPatch);
+      });
+    }
+    nextWorkbook.sheets[sheetId] = nextSheet;
+  });
+
+  nextWorkbook.caches = {};
+
+  if (!isPlainObject(nextWorkbook.globals)) {
+    nextWorkbook.globals = {};
+  }
+  if (isPlainObject(patch.globals)) {
+    Object.keys(patch.globals).forEach((key) => {
+      if (patch.globals[key] == null) {
+        delete nextWorkbook.globals[key];
+        return;
+      }
+      nextWorkbook.globals[key] = String(patch.globals[key] ?? '');
+    });
+  }
+
+  return buildClientWorkbookSnapshot(nextWorkbook);
 }
 
 export function decodeSheetDocumentStorage(sheetDocument) {

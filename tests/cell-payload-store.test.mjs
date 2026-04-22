@@ -13,6 +13,7 @@ import {
 } from '../imports/api/artifacts/index.js';
 import {
   compactWorkbookCellRecordPayload,
+  getWorkbookCellTextFieldHydrated,
   hydrateWorkbookCellRecordPayload,
   getWorkbookCellRecordHydrated,
   setWorkbookCellSourceCompact,
@@ -165,6 +166,47 @@ test('compactWorkbookCellRecordPayload drops stale text refs when short inline v
     Object.prototype.hasOwnProperty.call(replacedCell, 'displayValuePayloadRef'),
     false,
   );
+});
+
+test('getWorkbookCellTextFieldHydrated hydrates only the requested display field', async () => {
+  await connectTestDb();
+
+  const longDisplay = 'Answer '.repeat(20);
+  const compactCell = await compactWorkbookCellRecordPayload(
+    {
+      source: '=ASK("long")',
+      value: longDisplay,
+      displayValue: longDisplay,
+      state: 'resolved',
+    },
+    {
+      sheetDocumentId: 'sheet-doc-field-hydration',
+      sheetId: 'sheet-1',
+      cellId: 'C9',
+      scope: 'runtime-workbook',
+    },
+  );
+
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        C9: compactCell,
+      },
+    },
+  };
+
+  const hydratedDisplayValue = await getWorkbookCellTextFieldHydrated(
+    workbook,
+    'sheet-1',
+    'C9',
+    'displayValue',
+  );
+
+  assert.equal(hydratedDisplayValue, longDisplay);
 });
 
 test('applyServerCellPatch clears stale text refs when patch carries inline value only', () => {

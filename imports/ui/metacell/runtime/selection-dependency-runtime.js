@@ -1,3 +1,25 @@
+import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../../lib/cell-reference.js';
+
+var SHEET_REGION_MENTION_PATTERN = new RegExp(
+  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_REGION_MENTION_PATTERN = new RegExp(
+  `@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var SHEET_CELL_MENTION_PATTERN = new RegExp(
+  `_?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_CELL_MENTION_PATTERN = new RegExp(
+  `_?@(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+
 export function clearDependencyHighlight(app) {
   app.inputs.forEach((input) => {
     input.parentElement.classList.remove('dependency-ref');
@@ -35,7 +57,7 @@ export function applyDependencyHighlight(app) {
   var seen = {};
   var addCell = (sheetId, cellId) => {
     var targetSheetId = String(sheetId || '');
-    var targetCellId = String(cellId || '').toUpperCase();
+    var targetCellId = normalizeCellReference(cellId);
     if (!targetSheetId || !targetCellId || targetSheetId !== app.activeSheetId)
       return;
     var key = targetSheetId + ':' + targetCellId;
@@ -107,7 +129,7 @@ export function collectDependencyHintsFromRaw(app, rawValue) {
   var seenNames = {};
   var addCell = (sheetId, cellId) => {
     var targetSheetId = String(sheetId || '');
-    var targetCellId = String(cellId || '').toUpperCase();
+    var targetCellId = normalizeCellReference(cellId);
     if (!targetSheetId || !targetCellId) return;
     var key = targetSheetId + ':' + targetCellId;
     if (seenCells[key]) return;
@@ -122,7 +144,7 @@ export function collectDependencyHintsFromRaw(app, rawValue) {
   };
 
   raw.replace(
-    /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+    SHEET_REGION_MENTION_PATTERN,
     (_, quoted, plain, startCellId, endCellId) => {
       var sheetId = app.findSheetIdByName(quoted || plain || '');
       if (!sheetId) return _;
@@ -147,7 +169,7 @@ export function collectDependencyHintsFromRaw(app, rawValue) {
   );
 
   raw.replace(
-    /@([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)/g,
+    LOCAL_REGION_MENTION_PATTERN,
     (_, startCellId, endCellId) => {
       var start = app.parseCellId(startCellId);
       var end = app.parseCellId(endCellId);
@@ -170,7 +192,7 @@ export function collectDependencyHintsFromRaw(app, rawValue) {
   );
 
   raw.replace(
-    /(?:_?@)?(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+    SHEET_CELL_MENTION_PATTERN,
     (_, quoted, plain, cellId) => {
       var sheetId = app.findSheetIdByName(quoted || plain || '');
       if (sheetId) addCell(sheetId, cellId);
@@ -178,17 +200,17 @@ export function collectDependencyHintsFromRaw(app, rawValue) {
     },
   );
 
-  raw.replace(/(?:_?@)?([A-Za-z]+[0-9]+)/g, (_, cellId) => {
+  raw.replace(LOCAL_CELL_MENTION_PATTERN, (_, cellId) => {
     addCell(app.activeSheetId, cellId);
     return _;
   });
 
-  raw.replace(/_?@([A-Za-z_][A-Za-z0-9_]*)/g, (_, name) => {
+  raw.replace(/_?@([A-Za-z_][A-Za-z0-9_]*)(?![$A-Za-z0-9_])/g, (_, name) => {
     var isCellId =
       app.formulaEngine &&
       typeof app.formulaEngine.isExistingCellId === 'function'
         ? app.formulaEngine.isExistingCellId(name)
-        : /^[A-Za-z]+[0-9]+$/.test(String(name || ''));
+        : new RegExp(`^${CELL_REFERENCE_SOURCE}$`).test(String(name || ''));
     if (!isCellId) addName(name);
     return _;
   });

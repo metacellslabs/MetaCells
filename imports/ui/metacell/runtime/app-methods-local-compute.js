@@ -1,4 +1,8 @@
 import { traceCellUpdateClient } from '../../../lib/cell-update-profile.js';
+import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../../lib/cell-reference.js';
 import { applyComputedCellRender } from './compute-render-runtime.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import {
@@ -17,6 +21,15 @@ import {
 } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
+
+var SHEET_MENTION_REFERENCE_PATTERN = new RegExp(
+  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
+var LOCAL_MENTION_REFERENCE_PATTERN = new RegExp(
+  `@(${CELL_REFERENCE_SOURCE})`,
+  'g',
+);
 
 export function installLocalComputeMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
@@ -81,7 +94,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     var seen = Object.create(null);
     var addCell = function (targetSheetId, cellId) {
       var normalizedTargetSheetId = String(targetSheetId || '');
-      var normalizedCellId = String(cellId || '').toUpperCase();
+      var normalizedCellId = normalizeCellReference(cellId);
       if (!normalizedTargetSheetId || !normalizedCellId) return;
       var key = normalizedTargetSheetId + ':' + normalizedCellId;
       if (seen[key]) return;
@@ -92,7 +105,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
       });
     };
     raw.replace(
-      /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)/g,
+      SHEET_MENTION_REFERENCE_PATTERN,
       function (_, quoted, plain, cellId) {
         var targetSheetId =
           app && typeof app.findSheetIdByName === 'function'
@@ -102,7 +115,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
         return _;
       },
     );
-    raw.replace(/@([A-Za-z]+[0-9]+)/g, function (_, cellId) {
+    raw.replace(LOCAL_MENTION_REFERENCE_PATTERN, function (_, cellId) {
       addCell(normalizedSheetId, cellId);
       return _;
     });
@@ -136,7 +149,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
         app.storage.getCellState(ref.sheetId, ref.cellId) || '',
       ).toLowerCase();
       if (dependencyState !== 'pending' && dependencyState !== 'stale') continue;
-      waitingRefs.push('@' + String(ref.cellId || '').toUpperCase());
+      waitingRefs.push('@' + normalizeCellReference(ref.cellId));
     }
     return waitingRefs;
   }

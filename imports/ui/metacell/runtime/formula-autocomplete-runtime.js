@@ -143,7 +143,10 @@ function buildInstalledFormulaAutocompleteItems(definitions, installations) {
 export function refreshInstalledFormulaAutocompleteItems(app) {
   if (!app) return Promise.resolve([]);
   var autocompleteCache = getAutocompleteRuntimeCache(app);
-  return Promise.all([
+  if (autocompleteCache.installedFormulaItemsRequest) {
+    return autocompleteCache.installedFormulaItemsRequest;
+  }
+  autocompleteCache.installedFormulaItemsRequest = Promise.all([
     rpc('virtualFormulas.listDefinitions'),
     rpc('virtualFormulas.listInstallations', 'local-runtime'),
   ])
@@ -181,6 +184,7 @@ export function refreshInstalledFormulaAutocompleteItems(app) {
         };
       });
       autocompleteCache.installedFormulaItems = items;
+      autocompleteCache.installedFormulaItemsLoaded = true;
       if (app.formulaEngine && typeof app.formulaEngine === 'object') {
         app.formulaEngine.installedVirtualFormulaDefinitions = installedByName;
       }
@@ -192,8 +196,13 @@ export function refreshInstalledFormulaAutocompleteItems(app) {
     .catch(function (error) {
       console.warn('Failed to load installed formula autocomplete items', error);
       autocompleteCache.installedFormulaItems = [];
+      autocompleteCache.installedFormulaItemsLoaded = true;
       return [];
+    })
+    .finally(function () {
+      autocompleteCache.installedFormulaItemsRequest = null;
     });
+  return autocompleteCache.installedFormulaItemsRequest;
 }
 
 function getAvailableFormulaAutocompleteItems(app) {
@@ -233,7 +242,6 @@ function restoreFormulaEditorValue(input, value, start, end) {
 }
 
 export function setupFormulaAutocomplete(app) {
-  refreshInstalledFormulaAutocompleteItems(app);
   document.addEventListener('mousedown', function (e) {
     if (!app.formulaAutocompleteState) return;
     var target = e.target;
@@ -347,6 +355,19 @@ export function updateFormulaAutocomplete(app, input) {
   if (mentionState) return hideFormulaAutocomplete(app);
   var ctx = getFormulaAutocompleteContext(app, input);
   if (!ctx) return hideFormulaAutocomplete(app);
+  var autocompleteCache = getAutocompleteRuntimeCache(app);
+  if (!autocompleteCache.installedFormulaItemsLoaded) {
+    refreshInstalledFormulaAutocompleteItems(app).then(function () {
+      var currentInput =
+        app.formulaAutocompleteState && app.formulaAutocompleteState.input
+          ? app.formulaAutocompleteState.input
+          : null;
+      var activeInput = currentInput || input;
+      if (activeInput) {
+        updateFormulaAutocomplete(app, activeInput);
+      }
+    });
+  }
   var items = getFormulaAutocompleteItems(app, ctx.query);
   if (!items.length) return hideFormulaAutocomplete(app);
 

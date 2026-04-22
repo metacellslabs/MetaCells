@@ -114,6 +114,7 @@ import {
 import { compactWorkbookCellRecordPayload } from './imports/api/sheets/cell-payload-store.js';
 import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
 import { debugLog } from './imports/lib/debug-log.js';
+import { normalizeAttachmentThumbnails } from './imports/lib/attachment-thumbnails.js';
 import {
   logOperationalError,
   logOperationalEvent,
@@ -976,6 +977,7 @@ async function extractMobileFilePayload(fileInput) {
     contentArtifactId: normalizeMobileText(extracted.contentArtifactId),
     downloadUrl: normalizeMobileText(extracted.downloadUrl),
     previewUrl: normalizeMobileText(extracted.previewUrl),
+    thumbnails: normalizeAttachmentThumbnails(extracted.thumbnails),
   };
 }
 
@@ -1206,6 +1208,9 @@ function buildAttachmentSourceValueForMobileFile(file) {
     binaryArtifactId: normalizeMobileText(source.binaryArtifactId),
     downloadUrl: normalizeMobileText(source.downloadUrl),
     previewUrl: normalizeMobileText(source.previewUrl),
+    ...(normalizeAttachmentThumbnails(source.thumbnails)
+      ? { thumbnails: normalizeAttachmentThumbnails(source.thumbnails) }
+      : {}),
     pending: false,
     converting: false,
   })}`;
@@ -1222,6 +1227,9 @@ function buildInvocationAttachmentCellRecord(file) {
     contentArtifactId: normalizeMobileText(source.contentArtifactId),
     downloadUrl: normalizeMobileText(source.downloadUrl),
     previewUrl: normalizeMobileText(source.previewUrl),
+    ...(normalizeAttachmentThumbnails(source.thumbnails)
+      ? { thumbnails: normalizeAttachmentThumbnails(source.thumbnails) }
+      : {}),
   };
 
   return {

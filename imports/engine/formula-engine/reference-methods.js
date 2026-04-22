@@ -1,3 +1,8 @@
+import {
+  normalizeCellReference,
+  parseCellReferenceParts,
+} from '../../lib/cell-reference.js';
+
 // Description: reference methods extracted from FormulaEngine for smaller logical modules.
 export const referenceMethods = {
   regionToRawCsv(sheetId, startCellId, endCellId, options) {
@@ -49,11 +54,11 @@ export const referenceMethods = {
   },
 
   parseCellId(cellId) {
-    var match = /^\$?([A-Za-z]+)\$?([0-9]+)$/.exec(String(cellId || ''));
-    if (!match) return null;
+    var parts = parseCellReferenceParts(cellId);
+    if (!parts) return null;
     return {
-      col: this.columnLabelToIndex(match[1].toUpperCase()),
-      row: parseInt(match[2], 10),
+      col: this.columnLabelToIndex(parts.colLabel),
+      row: parseInt(parts.rowLabel, 10),
     };
   },
 
@@ -86,7 +91,7 @@ export const referenceMethods = {
   fillUnderneathCells(sheetId, sourceCellId, options, startFromIndex) {
     var source = this.parseCellId(sourceCellId);
     if (!source) return;
-    var sourceKey = String(sourceCellId || '').toUpperCase();
+    var sourceKey = normalizeCellReference(sourceCellId);
 
     var values = Array.isArray(options) ? options : [];
     var colLabel = this.columnIndexToLabel(source.col);

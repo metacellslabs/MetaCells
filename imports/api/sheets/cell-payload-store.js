@@ -11,6 +11,8 @@ import {
 import { defineModel } from '../../../lib/orm.js';
 import {
   cloneCellRecordWithSource,
+  getCellDisplayValueText,
+  getCellRuntimeValueText,
   getWorkbookCellRecord,
   listWorkbookCellEntries,
 } from './cell-record-helpers.js';
@@ -284,6 +286,28 @@ export async function getWorkbookCellRecordHydrated(
   const cell = getWorkbookCellRecord(workbookValue, sheetId, cellId);
   if (!cell) return null;
   return hydrateWorkbookCellRecordPayload(cell);
+}
+
+export async function getWorkbookCellTextFieldHydrated(
+  workbookValue,
+  sheetId,
+  cellId,
+  fieldKey,
+) {
+  const normalizedFieldKey =
+    String(fieldKey || '') === 'displayValue' ? 'displayValue' : 'value';
+  const cell = getWorkbookCellRecord(workbookValue, sheetId, cellId);
+  if (!cell) return '';
+  if (normalizedFieldKey === 'displayValue') {
+    if (Object.prototype.hasOwnProperty.call(cell, 'displayValuePayloadRef')) {
+      return String(await hydrateCellTextField(cell, 'displayValue'));
+    }
+    return getCellDisplayValueText(cell);
+  }
+  if (Object.prototype.hasOwnProperty.call(cell, 'valuePayloadRef')) {
+    return String(await hydrateCellTextField(cell, 'value'));
+  }
+  return getCellRuntimeValueText(cell);
 }
 
 export async function compactWorkbookCellTextPayloads(

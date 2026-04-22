@@ -1,4 +1,8 @@
 import { WorkbookStorageAdapter } from './runtime/workbook-storage-adapter.js';
+import {
+  buildClientWorkbookPatch,
+  buildClientWorkbookSnapshot,
+} from '../../api/sheets/workbook-codec.js';
 
 class SheetDocStorageCore extends WorkbookStorageAdapter {
   constructor(sheetId, initialWorkbook, options) {
@@ -18,6 +22,9 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
       typeof opts.hasPendingPersistence === 'function'
         ? opts.hasPendingPersistence
         : null;
+    this.persistedClientWorkbookSnapshot = buildClientWorkbookSnapshot(
+      initialWorkbook,
+    );
   }
 
   getDocumentRevision() {
@@ -49,6 +56,27 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
 
   replaceAll(nextWorkbook) {
     super.replaceAll(nextWorkbook);
+  }
+
+  getPendingClientWorkbookPatch() {
+    return buildClientWorkbookPatch(
+      this.snapshot(),
+      this.persistedClientWorkbookSnapshot,
+    );
+  }
+
+  markClientWorkbookPersisted() {
+    this.persistedClientWorkbookSnapshot = buildClientWorkbookSnapshot(
+      this.snapshot(),
+    );
+    return this.persistedClientWorkbookSnapshot;
+  }
+
+  setPersistedClientWorkbookSnapshot(workbookValue) {
+    this.persistedClientWorkbookSnapshot = buildClientWorkbookSnapshot(
+      workbookValue || this.snapshot(),
+    );
+    return this.persistedClientWorkbookSnapshot;
   }
 
   hasPendingPersistence() {

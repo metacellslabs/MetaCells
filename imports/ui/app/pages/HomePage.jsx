@@ -5,6 +5,7 @@ import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link, useNavigate } from '../router.jsx';
 import {
   buildVirtualFormulaDefinitionMap,
+  fetchSettingsCached,
   fetchVirtualFormulasCached,
 } from './ui-data-cache.js';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
@@ -423,7 +424,7 @@ export function HomePage({ mode = 'run' }) {
   }, [loadAutomations]);
 
   useEffect(() => {
-    rpc('settings.get')
+    fetchSettingsCached()
       .then((settings) => {
         const channels = Array.isArray(settings && settings.communicationChannels)
           ? settings.communicationChannels

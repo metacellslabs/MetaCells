@@ -1,4 +1,13 @@
 import { getAIResultMode } from '../../lib/ai-formula.js';
+import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../lib/cell-reference.js';
+
+var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
+  `^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
+);
+var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(`^(${CELL_REFERENCE_SOURCE})$`);
 
 // Description: recalc methods extracted from FormulaEngine for smaller logical modules.
 export const recalcMethods = {
@@ -141,19 +150,19 @@ export const recalcMethods = {
   },
 
   normalizeRecalcTarget(sourceCellId, targetCellRef) {
-    if (targetCellRef == null) return String(sourceCellId).toUpperCase();
+    if (targetCellRef == null) return normalizeCellReference(sourceCellId);
 
     var normalized = String(targetCellRef).trim();
-    if (!normalized) return String(sourceCellId).toUpperCase();
-    if (/^cell$/i.test(normalized)) return String(sourceCellId).toUpperCase();
+    if (!normalized) return normalizeCellReference(sourceCellId);
+    if (/^cell$/i.test(normalized)) return normalizeCellReference(sourceCellId);
 
-    var match = /^([A-Za-z]+[0-9]+)$/.exec(normalized);
+    var match = LOCAL_CELL_REFERENCE_PATTERN.exec(normalized);
     if (!match) return null;
-    return match[1].toUpperCase();
+    return normalizeCellReference(match[1]);
   },
 
   normalizeUpdateTarget(sourceSheetId, sourceCellId, targetCellRef) {
-    var sourceCell = String(sourceCellId || '').toUpperCase();
+    var sourceCell = normalizeCellReference(sourceCellId);
     if (targetCellRef == null)
       return { sheetId: sourceSheetId, cellId: sourceCell };
 
@@ -162,18 +171,17 @@ export const recalcMethods = {
       return { sheetId: sourceSheetId, cellId: sourceCell };
     if (token.charAt(0) === '@') token = token.substring(1).trim();
 
-    var sheetCell =
-      /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/.exec(token);
+    var sheetCell = SHEET_CELL_REFERENCE_PATTERN.exec(token);
     if (sheetCell) {
       var sheetName = sheetCell[1] || sheetCell[2] || '';
       var refSheetId = this.findSheetIdByName(sheetName);
       if (!refSheetId) return null;
-      return { sheetId: refSheetId, cellId: sheetCell[3].toUpperCase() };
+      return { sheetId: refSheetId, cellId: normalizeCellReference(sheetCell[3]) };
     }
 
-    var localCell = /^([A-Za-z]+[0-9]+)$/.exec(token);
+    var localCell = LOCAL_CELL_REFERENCE_PATTERN.exec(token);
     if (localCell)
-      return { sheetId: sourceSheetId, cellId: localCell[1].toUpperCase() };
+      return { sheetId: sourceSheetId, cellId: normalizeCellReference(localCell[1]) };
 
     var named = this.storageService.resolveNamedCell(token);
     if (named && named.sheetId && named.cellId) {

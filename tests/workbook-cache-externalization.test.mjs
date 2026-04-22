@@ -5,8 +5,14 @@ import path from 'node:path';
 import { connectToDatabase } from '../lib/db.js';
 import { invokeMethod } from '../lib/rpc.js';
 import { Sheets } from '../imports/api/sheets/index.js';
-import { decodeWorkbookDocument } from '../imports/api/sheets/workbook-codec.js';
-import { createEmptyWorkbook, WorkbookStorageAdapter } from '../imports/engine/server-workbook-storage-adapter.js';
+import {
+  decodeWorkbookDocument,
+  encodeWorkbookForDocument,
+} from '../imports/api/sheets/workbook-codec.js';
+import {
+  createEmptyWorkbook,
+  WorkbookStorageAdapter,
+} from '../imports/engine/server-workbook-storage-adapter.js';
 import {
   getWorkbookCacheValueSync,
   parseWorkbookCacheRef,
@@ -53,7 +59,23 @@ test('WorkbookStorageAdapter stores cache values out of workbook and resolves th
   );
 });
 
-test('sheets.saveWorkbook externalizes workbook caches into cache refs', async () => {
+test('WorkbookStorageAdapter resolves cache values by key when workbook snapshot has no caches', async () => {
+  await connectTestDb();
+
+  setWorkbookCacheValueSync('AI_CACHE_TEST', 'fallback-value', {
+    ownerId: 'cache-fallback-test',
+    sheetDocumentId: 'cache-fallback-test',
+  });
+
+  const adapter = new WorkbookStorageAdapter(createEmptyWorkbook(), {
+    sheetDocumentId: 'cache-fallback-test',
+    cacheOwnerId: 'cache-fallback-test',
+  });
+
+  assert.equal(adapter.getCacheValue('AI_CACHE_TEST'), 'fallback-value');
+});
+
+test('sheets.saveWorkbook ignores client-provided workbook caches and sheets.one hides persisted caches', async () => {
   await connectTestDb();
 
   const sheetDocumentId = await invokeMethod('sheets.create', 'Workbook cache externalization');
@@ -75,18 +97,169 @@ test('sheets.saveWorkbook externalizes workbook caches into cache refs', async (
 
     const rawSheetDocument = await Sheets.findOneAsync({ _id: sheetDocumentId });
     const decodedWorkbook = decodeWorkbookDocument(rawSheetDocument?.workbook || {});
-    const rawCacheRef = decodedWorkbook?.caches?.AI_CACHE_TEST || '';
-    const parsedRef = parseWorkbookCacheRef(rawCacheRef);
-    assert.ok(parsedRef);
-    assert.equal(String(rawCacheRef || '').includes('cached-value-'), false);
+    const decodedRuntimeWorkbook = decodeWorkbookDocument(
+      rawSheetDocument?.runtimeWorkbook || {},
+    );
+    assert.deepStrictEqual(decodedWorkbook?.caches || {}, {});
+    assert.deepStrictEqual(decodedRuntimeWorkbook?.caches || {}, {});
 
     const saved = await invokeMethod('sheets.one', sheetDocumentId, {
       hydrateCaches: true,
     });
-    const adapter = new WorkbookStorageAdapter(
-      decodeWorkbookDocument(saved?.workbook || {}),
+    const responseWorkbook = decodeWorkbookDocument(saved?.workbook || {});
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(saved || {}, 'runtimeWorkbook'),
+      false,
     );
-    assert.equal(adapter.getCacheValue('AI_CACHE_TEST'), 'cached-value-'.repeat(500));
+    assert.deepStrictEqual(responseWorkbook.caches || {}, {});
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('sheets.one omits persisted workbook and runtime caches from client responses', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod('sheets.create', 'Workbook cache client omission');
+  try {
+    const cacheRef = setWorkbookCacheValueSync(
+      'AI_CACHE_TEST',
+      'cached-value-'.repeat(200),
+      {
+        ownerId: sheetDocumentId,
+        sheetDocumentId,
+      },
+    );
+    const workbook = createEmptyWorkbook();
+    workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+    workbook.activeTabId = 'sheet-1';
+    workbook.sheets = {
+      'sheet-1': {
+        name: 'Sheet 1',
+        cells: {},
+      },
+    };
+    workbook.caches = {
+      AI_CACHE_TEST: cacheRef,
+    };
+
+    await Sheets.updateAsync(
+      { _id: sheetDocumentId },
+      {
+        $set: {
+          workbook: encodeWorkbookForDocument(workbook),
+          runtimeWorkbook: encodeWorkbookForDocument(workbook),
+          updatedAt: new Date(),
+          runtimeUpdatedAt: new Date(),
+        },
+      },
+    );
+
+    const saved = await invokeMethod('sheets.one', sheetDocumentId, {
+      hydrateCaches: true,
+    });
+    const responseWorkbook = decodeWorkbookDocument(saved?.workbook || {});
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(saved || {}, 'runtimeWorkbook'),
+      false,
+    );
+
+    assert.deepStrictEqual(responseWorkbook.caches || {}, {});
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('sheets.one compacts duplicated runtime cell fields in client responses', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod('sheets.create', 'Workbook response compaction');
+  try {
+    const workbook = createEmptyWorkbook();
+    workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+    workbook.activeTabId = 'sheet-1';
+    workbook.sheets = {
+      'sheet-1': {
+        name: 'Sheet 1',
+        cells: {
+          G12: {
+            source: '=@A8',
+            sourceType: 'formula',
+            sourceVersion: 1,
+            version: 1,
+          },
+        },
+      },
+    };
+
+    const runtimeWorkbook = createEmptyWorkbook();
+    runtimeWorkbook.tabs = workbook.tabs;
+    runtimeWorkbook.activeTabId = workbook.activeTabId;
+    runtimeWorkbook.sheets = {
+      'sheet-1': {
+        name: 'Sheet 1',
+        cells: {
+          G12: {
+            value: '',
+            displayValue: '',
+            state: 'stale',
+            computedVersion: 1,
+            dependencyVersion: 1,
+            generatedBy: '',
+            lastProcessedChannelEventIds: {},
+            channelFeedMeta: null,
+            dependencySignature: '',
+            displayShort: '',
+            displayTruncated: false,
+            sourceVersion: 1,
+          },
+        },
+      },
+    };
+
+    await Sheets.updateAsync(
+      { _id: sheetDocumentId },
+      {
+        $set: {
+          workbook: encodeWorkbookForDocument(workbook),
+          runtimeWorkbook: encodeWorkbookForDocument(runtimeWorkbook),
+          updatedAt: new Date(),
+          runtimeUpdatedAt: new Date(),
+        },
+      },
+    );
+
+    const saved = await invokeMethod('sheets.one', sheetDocumentId);
+    const cell = saved?.workbook?.sheets?.['sheet-1']?.cells?.G12 || null;
+    const rawWorkbook = saved?.workbook || {};
+    const rawSheet = rawWorkbook?.sheets?.['sheet-1'] || null;
+
+    assert.ok(cell);
+    assert.equal(cell.source, '=@A8');
+    assert.equal(cell.value, '');
+    assert.equal(cell.displayValue, '');
+    assert.equal(cell.state, 'stale');
+    assert.equal(cell.computedVersion, 1);
+    assert.equal(cell.dependencyVersion, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'runtime'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'meta'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'channelBinding'), false);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(cell, 'lastProcessedChannelEventIds'),
+      false,
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'channelFeedMeta'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'generatedBy'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'dependencySignature'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'displayShort'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cell, 'displayTruncated'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawSheet || {}, 'columnWidths'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawSheet || {}, 'rowHeights'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawSheet || {}, 'reportContent'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawWorkbook, 'namedCells'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawWorkbook, 'caches'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawWorkbook, 'globals'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawWorkbook, 'dependencyGraph'), false);
   } finally {
     await Sheets.removeAsync({ _id: sheetDocumentId });
   }

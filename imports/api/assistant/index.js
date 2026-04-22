@@ -21,6 +21,7 @@ import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-ada
 import { StorageService } from '../../engine/storage-service.js';
 import { getRegisteredFormulas } from '../../engine/formulas/index.js';
 import { shouldPreferAttachmentArtifactContent } from '../../lib/attachment-text-placeholder.js';
+import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 import {
   getRegisteredChannelConnectors,
 } from '../channels/connectors/index.js';
@@ -231,6 +232,7 @@ async function saveAssistantConversationMessages(
 
 function serializeAssistantUpload(upload, includeContent) {
   const source = isPlainObject(upload) ? upload : {};
+  const thumbnails = normalizeAttachmentThumbnails(source.thumbnails);
   const next = {
     id: String(source.id || ''),
     name: String(source.name || ''),
@@ -239,6 +241,7 @@ function serializeAssistantUpload(upload, includeContent) {
     binaryArtifactId: String(source.binaryArtifactId || ''),
     downloadUrl: String(source.downloadUrl || ''),
     previewUrl: String(source.previewUrl || ''),
+    ...(thumbnails ? { thumbnails } : {}),
     createdAt: String(source.createdAt || ''),
   };
   if (includeContent) {
@@ -309,6 +312,7 @@ async function appendAssistantConversationUpload(sheetDocumentId, upload) {
       Date.now() +
       '-' +
       Math.random().toString(36).slice(2, 10);
+  const thumbnails = normalizeAttachmentThumbnails(source.thumbnails);
   const nextUpload = {
     id: uploadId,
     name: String(source.name || ''),
@@ -317,6 +321,7 @@ async function appendAssistantConversationUpload(sheetDocumentId, upload) {
     binaryArtifactId: String(source.binaryArtifactId || ''),
     downloadUrl: String(source.downloadUrl || ''),
     previewUrl: String(source.previewUrl || ''),
+    ...(thumbnails ? { thumbnails } : {}),
     createdAt: String(source.createdAt || new Date().toISOString()),
   };
   const deduped = current.filter((item) => String(item && item.id) !== uploadId);
@@ -1791,6 +1796,9 @@ registerMethods({
       ),
       downloadUrl: String((extracted && extracted.downloadUrl) || ''),
       previewUrl: String((extracted && extracted.previewUrl) || ''),
+      ...(normalizeAttachmentThumbnails(extracted && extracted.thumbnails)
+        ? { thumbnails: normalizeAttachmentThumbnails(extracted && extracted.thumbnails) }
+        : {}),
       createdAt: new Date().toISOString(),
     });
     return serializeAssistantUpload(upload, false);

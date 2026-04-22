@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
-import { applyWorkbookThemeFromSettings } from './ui-data-cache.js';
-import { normalizeSheetPayload } from './sheetPageWorkbookHelpers.js';
+import { fetchSettingsCached } from './ui-data-cache.js';
 
 export function useSheetDocumentLoader(sheetId) {
   const [isLoading, setIsLoading] = useState(true);
@@ -14,11 +13,11 @@ export function useSheetDocumentLoader(sheetId) {
     setLoadErrorText('');
     Promise.allSettled([
       rpc('sheets.one', sheetId),
-      rpc('settings.get'),
+      fetchSettingsCached(),
     ])
       .then(([sheetResult, settingsResult]) => {
         if (sheetResult.status === 'fulfilled') {
-          setSheet(normalizeSheetPayload(sheetResult.value));
+          setSheet(sheetResult.value);
         } else {
           console.error('Failed to load sheet data', sheetResult.reason);
           setSheet(null);
@@ -32,7 +31,6 @@ export function useSheetDocumentLoader(sheetId) {
 
         if (settingsResult.status === 'fulfilled') {
           setSettings(settingsResult.value);
-          applyWorkbookThemeFromSettings(settingsResult.value);
         } else {
           console.error('Failed to load settings for sheet page', settingsResult.reason);
         }

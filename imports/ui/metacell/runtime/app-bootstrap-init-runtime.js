@@ -94,9 +94,14 @@ export function initializeSpreadsheetAppState(app, opts) {
   installAttachmentArtifactTextResolver(app);
   app.uncomputedMonitorMs = 2000;
   app.uncomputedMonitorId = null;
+  app.startupRecomputeDelayMs = 800;
+  app.startupRecomputeConnectedDelayMs = 2000;
+  app.startupRecomputeTimerId = null;
   app.backgroundComputeEnabled = false;
   app.fullscreenOverlay = null;
   app.fullscreenOverlayContent = null;
+  app.hydratedCellTextByKey = Object.create(null);
+  app.pendingHydratedCellTextByKey = Object.create(null);
   app.reportMode = 'edit';
   app.calcProgressHideTimer = null;
   app.lastReportLiveHtml = '';

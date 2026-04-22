@@ -6,6 +6,23 @@ import {
   normalizeChannelLabel,
 } from '../../api/channels/mentioning.js';
 import { getAIResultMode } from '../../lib/ai-formula.js';
+import {
+  CELL_REFERENCE_SOURCE,
+  normalizeCellReference,
+} from '../../lib/cell-reference.js';
+
+var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
+  `^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
+);
+var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(`^(${CELL_REFERENCE_SOURCE})$`);
+var AI_PROMPT_MENTION_PATTERN = new RegExp(
+  `@@?(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|@@?(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|@@?(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})|@@?(${CELL_REFERENCE_SOURCE})|@@?([A-Za-z_][A-Za-z0-9_]*)`,
+  'g',
+);
+var AI_TEXT_MENTION_PATTERN = new RegExp(
+  `(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE})|(_)?@([A-Za-z_][A-Za-z0-9_]*)`,
+  'g',
+);
 
 // Description: ai methods extracted from FormulaEngine for smaller logical modules.
 export const aiMethods = {
@@ -241,26 +258,23 @@ export const aiMethods = {
     var rawToken = String(token || '').trim();
     if (!rawToken) return null;
 
-    var sheetCellMatch =
-      /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/.exec(
-        rawToken,
-      );
+    var sheetCellMatch = SHEET_CELL_REFERENCE_PATTERN.exec(rawToken);
     if (sheetCellMatch) {
       var sheetName = sheetCellMatch[1] || sheetCellMatch[2] || '';
       var refSheetId = this.findSheetIdByName(sheetName);
       if (!refSheetId) return null;
       return this.getImageAttachmentForCell(
         refSheetId,
-        sheetCellMatch[3],
+        normalizeCellReference(sheetCellMatch[3]),
         options,
       );
     }
 
-    var localCellMatch = /^([A-Za-z]+[0-9]+)$/.exec(rawToken);
+    var localCellMatch = LOCAL_CELL_REFERENCE_PATTERN.exec(rawToken);
     if (localCellMatch) {
       return this.getImageAttachmentForCell(
         sourceSheetId,
-        localCellMatch[1],
+        normalizeCellReference(localCellMatch[1]),
         options,
       );
     }
@@ -281,26 +295,23 @@ export const aiMethods = {
     var rawToken = String(token || '').trim();
     if (!rawToken) return null;
 
-    var sheetCellMatch =
-      /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/.exec(
-        rawToken,
-      );
+    var sheetCellMatch = SHEET_CELL_REFERENCE_PATTERN.exec(rawToken);
     if (sheetCellMatch) {
       var sheetName = sheetCellMatch[1] || sheetCellMatch[2] || '';
       var refSheetId = this.findSheetIdByName(sheetName);
       if (!refSheetId) return null;
       return this.getTextAttachmentForCell(
         refSheetId,
-        sheetCellMatch[3],
+        normalizeCellReference(sheetCellMatch[3]),
         options,
       );
     }
 
-    var localCellMatch = /^([A-Za-z]+[0-9]+)$/.exec(rawToken);
+    var localCellMatch = LOCAL_CELL_REFERENCE_PATTERN.exec(rawToken);
     if (localCellMatch) {
       return this.getTextAttachmentForCell(
         sourceSheetId,
-        localCellMatch[1],
+        normalizeCellReference(localCellMatch[1]),
         options,
       );
     }
@@ -627,8 +638,7 @@ export const aiMethods = {
   collectAIPromptDependencies(sheetId, text) {
     var source = String(text == null ? '' : text);
     if (!source) return [];
-    var pattern =
-      /@@?(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|@@?([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|@@?(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)|@@?([A-Za-z_][A-Za-z0-9_]*)/g;
+    var pattern = AI_PROMPT_MENTION_PATTERN;
     var results = [];
     var seen = {};
     var m;
@@ -643,16 +653,16 @@ export const aiMethods = {
           dependency = {
             kind: 'region',
             sheetId: rangeSheetId,
-            startCellId: String(m[3]).toUpperCase(),
-            endCellId: String(m[4]).toUpperCase(),
+            startCellId: normalizeCellReference(m[3]),
+            endCellId: normalizeCellReference(m[4]),
           };
         }
       } else if (m[5] && m[6]) {
         dependency = {
           kind: 'region',
           sheetId: sheetId,
-          startCellId: String(m[5]).toUpperCase(),
-          endCellId: String(m[6]).toUpperCase(),
+          startCellId: normalizeCellReference(m[5]),
+          endCellId: normalizeCellReference(m[6]),
         };
       } else if (m[9]) {
         var refSheetName = m[7] || m[8] || '';
@@ -661,16 +671,22 @@ export const aiMethods = {
           dependency = {
             kind: 'cell',
             sheetId: refSheetId,
-            cellId: String(m[9]).toUpperCase(),
+            cellId: normalizeCellReference(m[9]),
           };
         }
       } else if (m[10]) {
-        var token = String(m[10] || '').trim();
+        dependency = {
+          kind: 'cell',
+          sheetId: sheetId,
+          cellId: normalizeCellReference(m[10]),
+        };
+      } else if (m[11]) {
+        var token = String(m[11] || '').trim();
         if (this.isExistingCellId(token)) {
           dependency = {
             kind: 'cell',
             sheetId: sheetId,
-            cellId: token.toUpperCase(),
+            cellId: normalizeCellReference(token),
           };
         } else {
           var named = this.storageService.resolveNamedCell(token);
@@ -740,8 +756,7 @@ export const aiMethods = {
   wrapResolvedMentionsForAI(sheetId, text, stack, options) {
     var source = String(text == null ? '' : text);
     if (!source) return '';
-    var pattern =
-      /(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|(_)?@([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)|(_)?@([A-Za-z_][A-Za-z0-9_]*)/g;
+    var pattern = AI_TEXT_MENTION_PATTERN;
 
     return source.replace(
       pattern,
@@ -759,6 +774,8 @@ export const aiMethods = {
         qSheetCell,
         pSheetCell,
         sheetCellId,
+        localCellRawPrefix,
+        localCellId,
         plainRawPrefix,
         plainToken,
       ) => {
@@ -772,16 +789,16 @@ export const aiMethods = {
             if (!rangeSheetId) return '';
             resolved = this.regionToCsv(
               rangeSheetId,
-              rangeStart.toUpperCase(),
-              rangeEnd.toUpperCase(),
+              normalizeCellReference(rangeStart),
+              normalizeCellReference(rangeEnd),
               stack || {},
               options,
             );
           } else if (localRangeStart && localRangeEnd) {
             resolved = this.regionToCsv(
               sheetId,
-              localRangeStart.toUpperCase(),
-              localRangeEnd.toUpperCase(),
+              normalizeCellReference(localRangeStart),
+              normalizeCellReference(localRangeEnd),
               stack || {},
               options,
             );
@@ -790,25 +807,51 @@ export const aiMethods = {
             var refSheetId = this.findSheetIdByName(sheetName);
             if (!refSheetId) return '';
             var rawMode = !!sheetRawPrefix;
+            var normalizedSheetCellId = normalizeCellReference(sheetCellId);
             if (!rawMode) {
               imageAttachment = this.getImageAttachmentForCell(
                 refSheetId,
-                sheetCellId.toUpperCase(),
+                normalizedSheetCellId,
                 options,
               );
               if (!imageAttachment) {
                 textAttachment = this.getTextAttachmentForCell(
                   refSheetId,
-                  sheetCellId.toUpperCase(),
+                  normalizedSheetCellId,
                   options,
                 );
               }
             }
             resolved = rawMode
-              ? this.getMentionRawValue(refSheetId, sheetCellId.toUpperCase())
+              ? this.getMentionRawValue(refSheetId, normalizedSheetCellId)
               : this.getMentionValue(
                   refSheetId,
-                  sheetCellId.toUpperCase(),
+                  normalizedSheetCellId,
+                  stack,
+                  options,
+                );
+          } else if (localCellId) {
+            var localRawMode = !!localCellRawPrefix;
+            var normalizedLocalCellId = normalizeCellReference(localCellId);
+            if (!localRawMode) {
+              imageAttachment = this.getImageAttachmentForCell(
+                sheetId,
+                normalizedLocalCellId,
+                options,
+              );
+              if (!imageAttachment) {
+                textAttachment = this.getTextAttachmentForCell(
+                  sheetId,
+                  normalizedLocalCellId,
+                  options,
+                );
+              }
+            }
+            resolved = localRawMode
+              ? this.getMentionRawValue(sheetId, normalizedLocalCellId)
+              : this.getMentionValue(
+                  sheetId,
+                  normalizedLocalCellId,
                   stack,
                   options,
                 );
@@ -864,8 +907,7 @@ export const aiMethods = {
   expandMentionsInPromptText(sheetId, text, stack, options) {
     var source = String(text == null ? '' : text);
     if (!source) return '';
-    var pattern =
-      /(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|(_)?@([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)|(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)|(_)?@([A-Za-z_][A-Za-z0-9_]*)/g;
+    var pattern = AI_TEXT_MENTION_PATTERN;
 
     return source.replace(
       pattern,
@@ -883,6 +925,8 @@ export const aiMethods = {
         qSheetCell,
         pSheetCell,
         sheetCellId,
+        localCellRawPrefix,
+        localCellId,
         plainRawPrefix,
         plainToken,
       ) => {
@@ -893,8 +937,8 @@ export const aiMethods = {
             if (!rangeSheetId) return '';
             return this.regionToCsv(
               rangeSheetId,
-              rangeStart.toUpperCase(),
-              rangeEnd.toUpperCase(),
+              normalizeCellReference(rangeStart),
+              normalizeCellReference(rangeEnd),
               stack || {},
               options,
             );
@@ -903,8 +947,8 @@ export const aiMethods = {
           if (localRangeStart && localRangeEnd) {
             return this.regionToCsv(
               sheetId,
-              localRangeStart.toUpperCase(),
-              localRangeEnd.toUpperCase(),
+              normalizeCellReference(localRangeStart),
+              normalizeCellReference(localRangeEnd),
               stack || {},
               options,
             );
@@ -915,15 +959,28 @@ export const aiMethods = {
             var refSheetId = this.findSheetIdByName(sheetName);
             if (!refSheetId) return '';
             var rawMode = !!sheetRawPrefix;
+            var normalizedSheetCellId = normalizeCellReference(sheetCellId);
             var sheetValue = rawMode
-              ? this.getMentionRawValue(refSheetId, sheetCellId.toUpperCase())
+              ? this.getMentionRawValue(refSheetId, normalizedSheetCellId)
               : this.getMentionValue(
                   refSheetId,
-                  sheetCellId.toUpperCase(),
+                  normalizedSheetCellId,
                   stack,
                   options,
                 );
             return String(sheetValue == null ? '' : sheetValue);
+          }
+
+          if (localCellId) {
+            var localValue = !!localCellRawPrefix
+              ? this.getMentionRawValue(sheetId, normalizeCellReference(localCellId))
+              : this.getMentionValue(
+                  sheetId,
+                  normalizeCellReference(localCellId),
+                  stack,
+                  options,
+                );
+            return String(localValue == null ? '' : localValue);
           }
 
           if (plainToken) {
@@ -1059,18 +1116,23 @@ export const aiMethods = {
     var token = body.substring(1).trim();
     if (!token) return null;
 
-    var sheetCellMatch =
-      /^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/.exec(token);
+    var sheetCellMatch = SHEET_CELL_REFERENCE_PATTERN.exec(token);
     if (sheetCellMatch) {
       var sheetName = sheetCellMatch[1] || sheetCellMatch[2] || '';
       var refSheetId = this.findSheetIdByName(sheetName);
       if (!refSheetId) return null;
-      return { sheetId: refSheetId, cellId: sheetCellMatch[3].toUpperCase() };
+      return {
+        sheetId: refSheetId,
+        cellId: normalizeCellReference(sheetCellMatch[3]),
+      };
     }
 
-    var localCellMatch = /^([A-Za-z]+[0-9]+)$/.exec(token);
+    var localCellMatch = LOCAL_CELL_REFERENCE_PATTERN.exec(token);
     if (localCellMatch) {
-      return { sheetId: sheetId, cellId: localCellMatch[1].toUpperCase() };
+      return {
+        sheetId: sheetId,
+        cellId: normalizeCellReference(localCellMatch[1]),
+      };
     }
 
     var named = this.storageService.resolveNamedCell(token);

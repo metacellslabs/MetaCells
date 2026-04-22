@@ -1,6 +1,9 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 import { shouldPreferAttachmentArtifactContent } from '../../../lib/attachment-text-placeholder.js';
-import { buildAttachmentHref } from './attachment-render-runtime.js';
+import {
+  buildAttachmentHref,
+  buildAttachmentPreviewHref,
+} from './attachment-render-runtime.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
 
 function getVisibleSheetId(app) {
@@ -141,7 +144,11 @@ export function openAttachmentFilePreview(app, sheetId, cellId, anchor) {
   if (!attachment) return;
   var previewKind = getAttachmentPreviewKind(attachment);
   if (!previewKind) return;
-  var previewUrl = buildAttachmentHref(app && app.grid, attachment);
+  var previewUrl =
+    previewKind === 'image'
+      ? buildAttachmentPreviewHref(app && app.grid, attachment, 'preview')
+      : buildAttachmentHref(app && app.grid, attachment);
+  var sourceUrl = buildAttachmentHref(app && app.grid, attachment);
   if (!String(previewUrl || '').trim()) return;
 
   var left = 24;
@@ -169,6 +176,7 @@ export function openAttachmentFilePreview(app, sheetId, cellId, anchor) {
     left: Math.round(left),
     top: Math.round(top),
     previewUrl: String(previewUrl || ''),
+    sourceUrl: String(sourceUrl || previewUrl || ''),
     previewKind: previewKind,
     previewName: String(attachment.name || 'attachment'),
   };
@@ -250,10 +258,12 @@ export function showFloatingAttachmentPreview(app, anchor) {
   var previewName = String(
     anchor.getAttribute('data-preview-name') || 'attachment',
   );
+  var sourceUrl = String(anchor.getAttribute('data-preview-source-url') || '');
   if (!previewUrl || !previewKind) return;
 
   ensureFloatingAttachmentPreview(app);
   app.attachmentPreviewAnchor = anchor;
+  app.attachmentPreviewSourceUrl = sourceUrl;
   positionFloatingAttachmentPreview(app, anchor);
 }
 
@@ -280,6 +290,11 @@ export function positionFloatingAttachmentPreview(app, anchor) {
     left: Math.round(left),
     top: Math.round(top),
     previewUrl: String(anchor.getAttribute('data-preview-url') || ''),
+    sourceUrl: String(
+      anchor.getAttribute('data-preview-source-url') ||
+        anchor.getAttribute('data-preview-url') ||
+        '',
+    ),
     previewKind: String(anchor.getAttribute('data-preview-kind') || ''),
     previewName: String(
       anchor.getAttribute('data-preview-name') || 'attachment',
@@ -290,6 +305,7 @@ export function positionFloatingAttachmentPreview(app, anchor) {
 
 export function hideFloatingAttachmentPreview(app) {
   app.attachmentPreviewAnchor = null;
+  app.attachmentPreviewSourceUrl = '';
   if (!app) return;
   app.floatingAttachmentPreviewUiState = null;
   publishAttachmentUiState(app);

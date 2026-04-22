@@ -22,6 +22,8 @@ import {
 } from '../artifacts/index.js';
 import { describeImageWithAI } from '../ai/index.js';
 import { debugLog } from '../../lib/debug-log.js';
+import { createImageAttachmentThumbnails } from './image-thumbnail-pipeline.js';
+import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 
 const execFile = util.promisify(execFileCallback);
 const APP_ROOT =
@@ -150,7 +152,63 @@ function isImageLikeMime(type) {
   return String(type || '').trim().toLowerCase().indexOf('image/') === 0;
 }
 
-function buildImageAttachmentInfoResult(fileName, mimeType, binaryArtifactId, message) {
+function buildAttachmentArtifactOwner(queueMeta, binaryArtifactId) {
+  if (
+    queueMeta &&
+    queueMeta.sheetDocumentId &&
+    queueMeta.activeSheetId &&
+    queueMeta.sourceCellId
+  ) {
+    return {
+      ownerType: 'workbook-cell',
+      ownerId: [
+        String(queueMeta.sheetDocumentId || ''),
+        String(queueMeta.activeSheetId || ''),
+        String(queueMeta.sourceCellId || '').toUpperCase(),
+      ].join(':'),
+    };
+  }
+  if (!String(binaryArtifactId || '').trim()) return null;
+  return {
+    ownerType: 'attachment-artifact',
+    ownerId: String(binaryArtifactId || '').trim(),
+  };
+}
+
+async function maybeCreateImageAttachmentThumbnails({
+  fileName,
+  mimeType,
+  buffer,
+  queueMeta,
+  binaryArtifactId,
+}) {
+  if (!isImageLikeMime(mimeType)) return null;
+  try {
+    return await createImageAttachmentThumbnails({
+      buffer,
+      mimeType,
+      fileName,
+      owner: buildAttachmentArtifactOwner(queueMeta, binaryArtifactId),
+    });
+  } catch (error) {
+    logFilesExtract('extract.thumbnail_error', {
+      fileName: String(fileName || ''),
+      mimeType: String(mimeType || ''),
+      binaryArtifactId: String(binaryArtifactId || '').trim(),
+      message: error && error.message ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+function buildImageAttachmentInfoResult(
+  fileName,
+  mimeType,
+  binaryArtifactId,
+  message,
+  thumbnails = null,
+) {
+  const normalizedThumbnails = normalizeAttachmentThumbnails(thumbnails);
   return {
     name: String(fileName || 'Attached image'),
     type: String(mimeType || '').trim(),
@@ -160,6 +218,7 @@ function buildImageAttachmentInfoResult(fileName, mimeType, binaryArtifactId, me
     downloadUrl: buildArtifactPath(binaryArtifactId),
     previewUrl: buildArtifactPath(binaryArtifactId),
     info: String(message || '').trim(),
+    ...(normalizedThumbnails ? { thumbnails: normalizedThumbnails } : {}),
   };
 }
 
@@ -171,6 +230,13 @@ async function extractAttachmentContent({
   binaryArtifactId,
 }) {
   if (isImageLikeMime(mimeType)) {
+    const thumbnails = await maybeCreateImageAttachmentThumbnails({
+      fileName,
+      mimeType,
+      buffer,
+      queueMeta,
+      binaryArtifactId,
+    });
     const description = await describeImageWithAI(
       {
         fileName,
@@ -190,11 +256,13 @@ async function extractAttachmentContent({
         description && description.message
           ? description.message
           : 'Choose a visual model to describe this image.',
+        thumbnails,
       );
     }
     return {
       content: String(description.content || '').trim(),
       info: '',
+      ...(thumbnails ? { thumbnails } : {}),
     };
   }
 
@@ -460,6 +528,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
         : { content: String(extracted == null ? '' : extracted), info: '' };
     const content = String(extractedPayload.content || '');
     const info = String(extractedPayload.info || '').trim();
+    const thumbnails = normalizeAttachmentThumbnails(extractedPayload.thumbnails);
     logFilesExtract('extract.job_complete', {
       fileName: String(fileName || ''),
       mimeType: String(mimeType || ''),
@@ -489,6 +558,7 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
           ? buildArtifactPath(binaryArtifact && binaryArtifact._id)
           : '',
       info,
+      ...(thumbnails ? { thumbnails } : {}),
     };
 
     if (queueMeta && typeof applyQueuedAttachmentResultHook === 'function') {
@@ -646,6 +716,7 @@ registerMethods({
           : { content: String(extracted == null ? '' : extracted), info: '' };
       const content = String(extractedPayload.content || '').trim();
       const info = String(extractedPayload.info || '').trim();
+      const thumbnails = normalizeAttachmentThumbnails(extractedPayload.thumbnails);
       let contentArtifactId = '';
       if (content) {
         const contentArtifact = await createTextArtifact({
@@ -679,6 +750,7 @@ registerMethods({
           ? buildArtifactPath(normalizedBinaryArtifactId)
           : '',
         info,
+        ...(thumbnails ? { thumbnails } : {}),
       };
     },
     async 'files.extractContent'(fileName, mimeType, base64Data, options) {

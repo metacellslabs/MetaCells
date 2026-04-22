@@ -149,7 +149,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
       if (dirty) {
         effects.push({ type: 'SCHEDULE_SAVE_FLUSH' });
       }
-      if (event && event.fetchRemoteSnapshot === true) {
+      if (event && event.fetchRemoteSnapshot === true && state.socketConnected !== true) {
         effects.push({ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-succeeded' });
       }
       return withEffects(
