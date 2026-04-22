@@ -1,0 +1,16 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.local
+.data
+.desktop-cache
+.desktop-runtime
+.desktop-tools
+metacells-runtime.db
+metacells-state.db
+metacells-state.db-shm
+metacells-state.db-wal
+output.gif
+testing

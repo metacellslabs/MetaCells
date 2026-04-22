@@ -2,6 +2,8 @@
 
 Runtime patch and client render rules that keep compact payload refs consistent are documented in `docs/workbook-runtime-patch-contract.md`.
 
+Runtime metadata density and workbook/runtimeWorkbook duplication are tracked separately in `docs/workbook-runtime-state-compaction.md`.
+
 ## Target Contract
 
 - `workbook` and `runtimeWorkbook` keep only compact cell metadata, display fields, formula state, and lightweight refs.
@@ -110,6 +112,11 @@ Planned follow-ups:
    - keep artifact metadata in `artifacts`
    - move large text bodies to artifact storage/blob table via the same adapter boundary
    - hydrate only for preview, fullscreen, download, explicit formula dependency, or channel normalization
+7. Compact persisted runtime cell state:
+   - make `runtimeWorkbook` sparse instead of storing derivable raw-cell runtime
+   - stop persisting nested `cell.runtime` and other runtime mirrors in document `workbook`
+   - drop empty/default runtime fields and duplicated presentation fields
+   - track the detailed rollout in `docs/workbook-runtime-state-compaction-implementation-plan.md`
 
 ## Latest Runtime Compaction
 

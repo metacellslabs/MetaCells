@@ -1,4 +1,5 @@
 import { getArtifactBinary, getArtifactById } from './index.js';
+import { authenticateAppRequest } from '../auth/server.js';
 
 function contentDisposition(fileName) {
   const raw = String(fileName || 'artifact')
@@ -25,6 +26,16 @@ export function createArtifactMiddleware() {
     }
 
     try {
+      try {
+        await authenticateAppRequest(req, { allowQueryToken: true });
+      } catch (_error) {
+        res.statusCode = 401;
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Unauthorized');
+        return;
+      }
+
       const artifactId = decodeURIComponent(match[1]);
       const artifact = await getArtifactById(artifactId);
       if (!artifact) {

@@ -13,6 +13,7 @@ import {
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
 import { focusGridCellInput } from './grid-cell-runtime.js';
+import { buildCellRenderModel } from './cell-render-model.js';
 
 function publishFullscreenUi(app) {
   if (app && typeof app.publishUiState === 'function') {
@@ -116,6 +117,45 @@ function updateFullscreenDraftValue(app, value) {
   }
   syncFullscreenPreview(app);
   publishFullscreenUi(app);
+}
+
+function getFullscreenTargetSheetId(app) {
+  if (app && typeof app.getVisibleSheetId === 'function') {
+    return String(app.getVisibleSheetId() || app.activeSheetId || '');
+  }
+  return String((app && app.activeSheetId) || '');
+}
+
+function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
+  var renderedValue = String(
+    input && input.parentElement
+      ? input.parentElement.dataset.computedValue || ''
+      : '',
+  );
+  var storedDisplay =
+    app && app.storage && typeof app.storage.getCellDisplayValue === 'function'
+      ? String(app.storage.getCellDisplayValue(sheetId, cellId) || '')
+      : '';
+  var storedComputed =
+    app && app.storage && typeof app.storage.getCellComputedValue === 'function'
+      ? String(app.storage.getCellComputedValue(sheetId, cellId) || '')
+      : '';
+  var fallbackValue = renderedValue || storedDisplay || storedComputed || raw || '';
+  if (!app || !sheetId || !cellId) return String(fallbackValue);
+
+  var model = buildCellRenderModel(app, sheetId, cellId, {
+    raw: raw,
+    isEditing: false,
+    showFormulas: false,
+    storedDisplay: storedDisplay,
+    storedComputed: storedComputed,
+  });
+  var resolvedDisplayValue = String(
+    model && Object.prototype.hasOwnProperty.call(model, 'displayValue')
+      ? model.displayValue
+      : '',
+  );
+  return String(resolvedDisplayValue || fallbackValue);
 }
 
 function setFullscreenEditMode(app, mode) {
@@ -368,9 +408,15 @@ export function openFullscreenCell(app, input) {
     return;
   }
   var cellId = String(input.id || '').toUpperCase();
+  var sheetId = getFullscreenTargetSheetId(app);
   var raw = app.getRawCellValue(cellId);
-  var renderedValue = String(input.parentElement.dataset.computedValue || '');
-  var storedDisplay = app.storage.getCellDisplayValue(app.activeSheetId, cellId);
+  var initialValue = resolveFullscreenInitialValue(
+    app,
+    sheetId,
+    cellId,
+    input,
+    raw,
+  );
   app.fullscreenCellId = cellId;
   app.fullscreenEditMode = 'value';
   app.fullscreenIsEditing = false;
@@ -379,16 +425,14 @@ export function openFullscreenCell(app, input) {
     String(raw == null ? '' : raw),
     cellId,
   );
-  app.fullscreenValueDraft = String(
-    renderedValue || storedDisplay || (raw == null ? '' : raw),
-  );
+  app.fullscreenValueDraft = initialValue;
   syncFullscreenEditorFromMode(app);
   syncFullscreenEditingUi(app);
   publishFullscreenUi(app);
 
   var cellRecord =
     app && app.storage && typeof app.storage.getCellRecord === 'function'
-      ? app.storage.getCellRecord(app.activeSheetId, cellId)
+      ? app.storage.getCellRecord(sheetId, cellId)
       : null;
   if (
     cellRecord &&
@@ -397,14 +441,14 @@ export function openFullscreenCell(app, input) {
       cellRecord.valuePayloadRef)
   ) {
     var requestCellId = cellId;
-    rpc('sheets.cellContent', app.sheetDocumentId, app.activeSheetId, requestCellId)
+    rpc('sheets.cellContent', app.sheetDocumentId, sheetId, requestCellId)
       .then(function (cellContent) {
         if (!cellContent || String(app.fullscreenCellId || '') !== requestCellId) {
           return;
         }
         if (app.fullscreenIsEditing) return;
         var fullValue = String(
-          cellContent.displayValue || cellContent.value || storedDisplay || raw || '',
+          cellContent.displayValue || cellContent.value || initialValue || raw || '',
         );
         app.fullscreenValueDraft = fullValue;
         if (app.fullscreenEditMode === 'value' && app.fullscreenEditor) {

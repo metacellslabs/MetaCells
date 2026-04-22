@@ -11,7 +11,10 @@ import {
   startAttachmentSelectionFromSource,
 } from './attachment-selection-facade.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
-import { buildAttachmentHref } from './attachment-render-runtime.js';
+import {
+  buildAttachmentHref,
+  buildAttachmentPreviewHref,
+} from './attachment-render-runtime.js';
 import {
   canPreviewAttachmentFile,
   openAttachmentContentPreview,
@@ -121,7 +124,7 @@ export function createLinkedReportFileElement(app, inputResolved) {
 
     var preview = document.createElement('img');
     preview.className = 'report-file-image';
-    preview.src = String(attachment.previewUrl || '');
+    preview.src = buildAttachmentPreviewHref(app && app.grid, attachment);
     preview.alt = String(attachment.name || 'Attached image');
     imageFrame.appendChild(preview);
     shell.appendChild(imageFrame);

@@ -1,0 +1,63 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: metacells-app:server
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "3400:3400"
+    volumes:
+      - metacells_app_data:/app/.data
+    depends_on:
+      - nats
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:' + (process.env.PORT || 3400) + '/api/auth/config').then((res)=>process.exit(res.ok?0:1)).catch(()=>process.exit(1))
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    cpus: 3
+    mem_limit: 4g
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: metacells-app:server
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      METACELLS_ROLE: worker
+    command: ["node", "worker.js"]
+    volumes:
+      - metacells_app_data:/app/.data
+    depends_on:
+      - nats
+    cpus: 4
+    mem_limit: 8g
+
+  nats:
+    image: nats:2.10-alpine
+    restart: unless-stopped
+    command:
+      - --jetstream
+      - --store_dir=/data
+      - --http_port=8222
+    volumes:
+      - metacells_nats_data:/data
+    cpus: 1
+    mem_limit: 1g
+
+volumes:
+  metacells_app_data:
+  metacells_nats_data:

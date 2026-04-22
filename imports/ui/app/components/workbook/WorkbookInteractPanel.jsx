@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rpc } from '../../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../../lib/transport/ws-client.js';
+import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
 
 const DEFAULT_ACTOR_ID = 'local-user';
 
@@ -40,7 +41,7 @@ function buildPreviewMedia(preview) {
   ];
   for (let index = 0; index < candidates.length; index += 1) {
     const value = String(candidates[index] || '').trim();
-    if (value) return value;
+    if (value) return buildAppAuthAssetUrl(value);
   }
   return '';
 }
@@ -149,12 +150,13 @@ function buildAttachmentMedia(attachment) {
   const url = String(
     source.previewUrl || source.url || source.downloadUrl || '',
   ).trim();
-  if (!url) return null;
+  const authorizedUrl = buildAppAuthAssetUrl(url);
+  if (!authorizedUrl) return null;
   if (type.startsWith('image/')) {
-    return { kind: 'image', url };
+    return { kind: 'image', url: authorizedUrl };
   }
   if (type.startsWith('video/')) {
-    return { kind: 'video', url };
+    return { kind: 'video', url: authorizedUrl };
   }
   return null;
 }

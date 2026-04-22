@@ -98,8 +98,8 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/test" element={<TestPage />} />
       <Route path="/run" element={<HomePage key="home-run" mode="run" />} />
       <Route path="/sandbox" element={<HomePage key="home-sandbox" mode="sandbox" />} />
-      <Route path="/" element={<HomePage key="home-root" mode="run" />} />
-      <Route path="/home" element={<HomePage key="home-home" mode="run" />} />
+      <Route path="/" element={<HomePage key="home-root" mode="sandbox" />} />
+      <Route path="/home" element={<HomePage key="home-home" mode="sandbox" />} />
       <Route path="*" element={<NotFoundPage />} />
     </>
   );

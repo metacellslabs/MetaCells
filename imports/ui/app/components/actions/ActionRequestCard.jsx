@@ -1,4 +1,5 @@
 import './action-request-card.css';
+import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
 
 function buildRequestTitle(request) {
   const payload =
@@ -40,16 +41,17 @@ function buildRequestMediaPreview(request) {
   const url = String(
     media.previewUrl || media.url || media.downloadUrl || '',
   ).trim();
+  const authorizedUrl = buildAppAuthAssetUrl(url);
   const type = String(media.type || '').trim().toLowerCase();
   const name = String(media.name || '').trim();
   const label = buildRequestMediaLabel(request);
-  if (!url) {
+  if (!authorizedUrl) {
     return label ? { kind: 'label', label } : null;
   }
   if (type.startsWith('image/')) {
     return {
       kind: 'image',
-      url,
+      url: authorizedUrl,
       alt: name || label || 'Approval attachment',
       label,
     };
@@ -57,7 +59,7 @@ function buildRequestMediaPreview(request) {
   if (type.startsWith('video/')) {
     return {
       kind: 'video',
-      url,
+      url: authorizedUrl,
       type,
       label,
     };
@@ -65,13 +67,13 @@ function buildRequestMediaPreview(request) {
   if (type === 'application/pdf') {
     return {
       kind: 'link',
-      url,
+      url: authorizedUrl,
       label: label || name || 'Open PDF',
     };
   }
   return {
     kind: 'link',
-    url,
+    url: authorizedUrl,
     label: label || name || 'Open attachment',
   };
 }

@@ -6,6 +6,7 @@ import {
   getHubPublishSettings,
   getSettingsDoc,
 } from '../settings/index.js';
+import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import '../channel-packages/index.js';
 import '../provider-packages/index.js';
@@ -594,6 +595,155 @@ async function ensureRequiredFormulaChannelsInstalled(requirements, context = nu
   };
 }
 
+function normalizeRequiredChannelPackageInput(entry) {
+  const source = entry && typeof entry === 'object' ? entry : {};
+  return {
+    id: String(source.id || source.blueprintId || '').trim(),
+    blueprintId: String(source.blueprintId || source.id || '').trim(),
+    connectorId: String(source.connectorId || '').trim(),
+    providerTemplate: String(source.providerTemplate || 'channel').trim(),
+    provider: String(source.provider || '').trim(),
+    label: String(source.label || source.connectorId || '').trim(),
+    oauth:
+      source.oauth === true ||
+      String(source.authKind || '').trim().toLowerCase() === 'oauth',
+    authKind: String(source.authKind || '').trim(),
+    summary: String(source.summary || '').trim(),
+  };
+}
+
+function listUniqueRequiredChannelPackages(value) {
+  const seen = new Set();
+  return (Array.isArray(value) ? value : [])
+    .map(normalizeRequiredChannelPackageInput)
+    .filter((entry) => {
+      if (!entry.blueprintId || !entry.connectorId) return false;
+      const key = `${entry.blueprintId}::${entry.connectorId}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+function buildRequiredChannelStatusMessage(status, { connector, channel, oauth }) {
+  const connectorName = String(
+    (connector && connector.name) || (connector && connector.id) || 'channel',
+  ).trim();
+  if (status === 'ready') {
+    return `${connectorName} is connected.`;
+  }
+  if (status === 'unsupported') {
+    return `${connectorName} is not available in this app build.`;
+  }
+  if (!channel) {
+    return oauth
+      ? `Connect ${connectorName} to finish setup.`
+      : `Finish ${connectorName} setup on web before the first run.`;
+  }
+  if (channel.enabled === false) {
+    return `Enable ${connectorName} before the first run.`;
+  }
+  if (status === 'needs-oauth') {
+    return `Connect ${connectorName} to finish setup.`;
+  }
+  return `Finish ${connectorName} setup on web before the first run.`;
+}
+
+function pickConfiguredChannelForRequirement(channels, required, activatedChannels = []) {
+  const requiredConnectorId = String(required && required.connectorId || '').trim();
+  if (!requiredConnectorId) return null;
+  const activatedMatch = (Array.isArray(activatedChannels) ? activatedChannels : []).find(
+    (entry) =>
+      entry &&
+      String(entry.connectorId || '').trim() === requiredConnectorId &&
+      String(entry.channelId || '').trim(),
+  );
+  const activatedChannelId = String(activatedMatch && activatedMatch.channelId || '').trim();
+  const configuredChannels = Array.isArray(channels) ? channels : [];
+  if (activatedChannelId) {
+    const exactActivated = configuredChannels.find(
+      (entry) => entry && String(entry.id || '').trim() === activatedChannelId,
+    );
+    if (exactActivated) return exactActivated;
+  }
+  return (
+    configuredChannels.find(
+      (entry) =>
+        entry &&
+        String(entry.connectorId || '').trim() === requiredConnectorId &&
+        entry.enabled !== false,
+    ) ||
+    configuredChannels.find(
+      (entry) =>
+        entry &&
+        String(entry.connectorId || '').trim() === requiredConnectorId,
+    ) ||
+    null
+  );
+}
+
+function buildResolvedRequiredChannelState(required, channel, connector) {
+  const supportsOauth = !!(
+    (connector && connector.capabilities && connector.capabilities.oauth) ||
+    required.oauth
+  );
+  const normalizedAuthState = String(channel && channel.authState || '').trim().toLowerCase();
+  const normalizedStatus = String(channel && channel.status || '').trim().toLowerCase();
+  const hasOauthGrant = String(channel && channel.oauthGrantId || '').trim().length > 0;
+  const isEnabled = !!(channel && channel.enabled !== false);
+  let status = 'missing';
+  if (!connector) {
+    status = 'unsupported';
+  } else if (!channel) {
+    status = supportsOauth ? 'needs-oauth' : 'needs-manual-config';
+  } else if (!isEnabled) {
+    status = 'needs-manual-config';
+  } else if (supportsOauth) {
+    status =
+      normalizedAuthState === 'connected' || normalizedStatus === 'connected' || hasOauthGrant
+        ? 'ready'
+        : 'needs-oauth';
+  } else {
+    status =
+      normalizedAuthState === 'connected' || normalizedStatus === 'connected'
+        ? 'ready'
+        : 'needs-manual-config';
+  }
+  return {
+    status,
+    oauth: supportsOauth,
+    message: buildRequiredChannelStatusMessage(status, {
+      connector,
+      channel,
+      oauth: supportsOauth,
+    }),
+  };
+}
+
+async function buildRequiredChannelConnectUrl(required, channel, resolved, context) {
+  if (!channel || !resolved || resolved.status !== 'needs-oauth' || !resolved.oauth) {
+    return '';
+  }
+  const connectorId = String(required && required.connectorId ? required.connectorId : '').trim();
+  if (!connectorId) return '';
+  try {
+    const payload = await invokeMethodWithContext(
+      context,
+      'channels.oauth.getConnectUrl',
+      {
+        channelId: String(channel.id || '').trim(),
+        clientType: 'mobile',
+        returnTo: `metacells-mobile-app://oauth?provider=${connectorId}`,
+      },
+    );
+    return String(
+      (payload && (payload.authUrl || payload.url)) || '',
+    ).trim();
+  } catch (_error) {
+    return '';
+  }
+}
+
 async function publishChannelPackageToHub(apiBaseUrl, token, pkg, publishInput) {
   const title = String(publishInput.title || '').trim();
   const description = String(publishInput.description || '').trim();
@@ -1107,6 +1257,82 @@ registerMethods({
     });
     return {
       ...installed,
+      channelSetup,
+    };
+  },
+
+  async 'hub.resolveInstallRequiredChannels'(input) {
+    check(input, {
+      requiredChannelPackages: Match.Maybe([Object]),
+    });
+
+    if (!getAppMethodUserId(this)) {
+      throw new AppError('forbidden', 'Sign in required');
+    }
+
+    const requiredChannelPackages = listUniqueRequiredChannelPackages(
+      input && input.requiredChannelPackages,
+    );
+    if (!requiredChannelPackages.length) {
+      return {
+        ok: true,
+        requiredChannels: [],
+        dependenciesReady: true,
+        channelSetup: { packages: [], activatedChannels: [] },
+      };
+    }
+
+    const channelSetup = await ensureRequiredFormulaChannelsInstalled(
+      { requiredChannelPackages },
+      this,
+    );
+    const settingsDoc = await getSettingsDoc(this);
+    const configuredChannels = Array.isArray(settingsDoc && settingsDoc.communicationChannels)
+      ? settingsDoc.communicationChannels
+      : [];
+    const requiredChannels = await Promise.all(requiredChannelPackages.map(async (required) => {
+      const connector = getRegisteredChannelConnectorById(required.connectorId);
+      const channel = pickConfiguredChannelForRequirement(
+        configuredChannels,
+        required,
+        channelSetup && channelSetup.activatedChannels,
+      );
+      const resolved = buildResolvedRequiredChannelState(required, channel, connector);
+      const connectUrl = await buildRequiredChannelConnectUrl(
+        required,
+        channel,
+        resolved,
+        this,
+      );
+      return {
+        connectorId: required.connectorId,
+        label: required.label || String(connector && connector.name || required.connectorId),
+        oauth: resolved.oauth,
+        authKind: required.authKind,
+        summary: required.summary,
+        providerTemplate: required.providerTemplate,
+        provider: required.provider,
+        blueprintId: required.blueprintId,
+        channelId: String(channel && channel.id || '').trim(),
+        channelLabel: String(channel && channel.label || '').trim(),
+        packageId: String(channel && channel.packageId || '').trim(),
+        enabled: !!(channel && channel.enabled !== false),
+        status: resolved.status,
+        message: resolved.message,
+        authState: String(channel && channel.authState || '').trim(),
+        accountLabel: String(channel && channel.accountLabel || '').trim(),
+        externalAccountId: String(channel && channel.externalAccountId || '').trim(),
+        oauthGrantId: String(channel && channel.oauthGrantId || '').trim(),
+        connectUrl,
+      };
+    }));
+
+    return {
+      ok: true,
+      requiredChannels,
+      dependenciesReady: requiredChannels.every(
+        (entry) => String(entry && entry.status || '') === 'ready',
+      ),
       channelSetup,
     };
   },

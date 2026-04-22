@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   requestFloatingCellActionsHover,
+  resolveFloatingCellActionsEventInput,
   showFloatingCellActions,
   syncFloatingCellActionsPosition,
 } from '../imports/ui/metacell/runtime/cell-actions-runtime.js';
@@ -129,4 +130,32 @@ test('syncFloatingCellActionsPosition repositions visible floating actions to th
   assert.equal(app.floatingCellActionsRoot.style.left, '236px');
   assert.equal(app.floatingCellActionsRoot.style.width, '22px');
   assert.equal(app.floatingCellActionsRoot.style.height, '22px');
+});
+
+test('floating menu actions stay bound to the anchored cell instead of the cell under the popup', () => {
+  const anchoredInput = createMockInput();
+  const event = {
+    clientX: 48,
+    clientY: 60,
+    target: {
+      closest(selector) {
+        if (
+          selector === '.floating-cell-actions' ||
+          selector === '.cell-action-menu-item'
+        ) {
+          return {};
+        }
+        return null;
+      },
+    },
+  };
+
+  const resolved = resolveFloatingCellActionsEventInput(
+    {
+      floatingCellActionsInput: anchoredInput,
+    },
+    event,
+  );
+
+  assert.equal(resolved, anchoredInput);
 });

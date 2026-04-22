@@ -187,9 +187,18 @@ export class FormulaEngine {
       typeof this.storageService.getCellVersionInfo === 'function'
         ? this.storageService.getCellVersionInfo(sheetId, normalizedCellId)
         : null;
+    var sourceText = '';
+    if (
+      typeof this.getCellSourceValue === 'function' &&
+      this.storageService &&
+      typeof this.storageService.getCellValue === 'function'
+    ) {
+      sourceText = this.getCellSourceValue(sheetId, normalizedCellId);
+    }
     return {
       ...(extra && typeof extra === 'object' ? extra : {}),
       sourceCellId: normalizedCellId,
+      sourceText: String(sourceText == null ? '' : sourceText),
       sourceVersion:
         Number(versionInfo && versionInfo.sourceVersion) ||
         Number(versionInfo && versionInfo.version) ||

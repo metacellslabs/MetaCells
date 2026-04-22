@@ -1,9 +1,43 @@
-FROM node:20-bookworm
+FROM node:24-bookworm-slim AS base
 
+ENV NODE_ENV=production
 ENV METACELLS_CONTAINER_HOST_ALIAS=host.docker.internal
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends curl ca-certificates python3 build-essential \
+  && apt-get install -y --no-install-recommends ca-certificates curl python3 build-essential \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+FROM base AS deps
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM deps AS build
+
+COPY . .
+RUN npm run build
+
+FROM base AS runtime
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/client ./client
+COPY --from=build /app/imports ./imports
+COPY --from=build /app/lib ./lib
+COPY --from=build /app/public ./public
+COPY --from=build /app/scripts ./scripts
+COPY --from=build /app/server ./server
+COPY --from=build /app/server.js ./server.js
+COPY --from=build /app/worker.js ./worker.js
+COPY --from=build /app/index.html ./index.html
+COPY --from=build /app/vite.config.js ./vite.config.js
+
+RUN mkdir -p /app/.data/artifacts/binary /app/.data/sqlite
+
+EXPOSE 3400
+
+CMD ["node", "server.js"]

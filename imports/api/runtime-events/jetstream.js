@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import {
+import nats from 'nats';
+import { debugLog } from '../../lib/debug-log.js';
+import { getDefaultNatsUrl } from '../../../lib/service-defaults.js';
+
+const {
   AckPolicy,
   DeliverPolicy,
   ReplayPolicy,
@@ -7,9 +11,7 @@ import {
   StorageType,
   connect,
   nanos,
-} from 'nats';
-import { debugLog } from '../../lib/debug-log.js';
-import { getDefaultNatsUrl } from '../../../lib/service-defaults.js';
+} = nats;
 
 const DEFAULT_STREAM = 'METACELLS_EVENTS';
 const DEFAULT_SUBJECT_PREFIX = 'metacells.events';

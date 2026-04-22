@@ -1,4 +1,5 @@
 import { buildSimplePdfBase64 } from '../../../engine/pdf-utils.js';
+import { buildAppAuthAssetUrl } from '../../../../lib/auth-client.js';
 
 function isAttachmentPlaceholder(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
@@ -66,7 +67,30 @@ function buildGeneratedAttachmentServerHref(meta) {
   var payload = JSON.stringify(meta || {});
   var encoded = base64EncodeUtf8(payload);
   if (!encoded) return '';
-  return '/api/generated-attachments/download?payload=' + encodeURIComponent(encoded);
+  return buildAppAuthAssetUrl(
+    '/api/generated-attachments/download?payload=' + encodeURIComponent(encoded),
+  );
+}
+
+function authorizeAttachmentHref(href) {
+  return buildAppAuthAssetUrl(String(href || '').trim());
+}
+
+function getAttachmentDirectUrl(meta, preferPreview) {
+  var source = meta || {};
+  var href = String(
+    preferPreview
+      ? source.previewUrl || source.downloadUrl || source.url || ''
+      : source.downloadUrl || source.previewUrl || source.url || '',
+  ).trim();
+  return authorizeAttachmentHref(href);
+}
+
+export function buildAttachmentPreviewHref(grid, attachment) {
+  void grid;
+  var directUrl = getAttachmentDirectUrl(attachment, true);
+  if (directUrl) return directUrl;
+  return buildAttachmentHref(grid, attachment);
 }
 
 export function renderAttachmentValue(grid, attachment) {
@@ -78,7 +102,7 @@ export function renderAttachmentValue(grid, attachment) {
   var label = getAttachmentDisplayLabel(meta);
   var status = getAttachmentStatusLabel(meta);
   var name = grid.escapeHtml(String(label || ''));
-  var previewUrl = String(meta.previewUrl || '');
+  var previewUrl = buildAttachmentPreviewHref(grid, meta);
   var downloadUrl = buildAttachmentHref(grid, meta);
   var hasDirectFileUrl = !!String(
     meta.downloadUrl || meta.previewUrl || meta.url || '',
@@ -208,9 +232,7 @@ export function renderDownloadAttachmentLink(grid, label, href) {
 export function buildAttachmentHref(grid, attachment) {
   void grid;
   var meta = attachment || {};
-  var directUrl = String(
-    meta.downloadUrl || meta.previewUrl || meta.url || '',
-  ).trim();
+  var directUrl = getAttachmentDirectUrl(meta, false);
   if (directUrl) return directUrl;
 
   var mimeType = String(meta.type || 'application/octet-stream').trim();

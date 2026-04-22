@@ -10,6 +10,7 @@ The goal is to deliver real system notifications on:
 for events such as:
 
 - new action requests that need approval
+- formula-driven passive notifications such as `=NOTIFICATION(message, media)`
 - optional job-completion notifications later
 
 The existing websocket channel should stay in place as an additional fallback path while the app is already open.
@@ -36,7 +37,7 @@ That means push can live inside the existing runtime:
 
 - mobile app registers a device token with `app/`
 - `app/` stores the token
-- `app/` sends an FCM message when a new approval request is created
+- `app/` sends an FCM message when a new approval request or passive notification request is created
 
 No extra public service is required for the first production rollout.
 
@@ -178,29 +179,40 @@ Optional:
 
 Keep credentials only in `app/.env` or production secret storage. Never ship them to the mobile app.
 
-### 4. Approval-trigger integration
+### 4. Action-request trigger integration
 
-Integrate push sending where new approval requests are created.
+Integrate push sending where new approval requests or notification requests are created.
 
 Current approval logic already lives in:
 
 - `app/imports/api/actions/index.js`
 
-The push trigger should happen when a new pending request becomes visible to a mobile user.
+The push trigger should happen when:
+
+- a new pending approval request becomes visible to a mobile user
+- a new `NOTIFICATION()` request is created for the workbook owner
 
 Message payload should include enough data for deep-link navigation:
 
 ```json
 {
-  "type": "approval_request",
+  "type": "notification",
   "requestId": "<request-id>",
-  "title": "Approval required",
-  "body": "Publish this post?",
+  "title": "Workbook notification",
+  "body": "Build finished successfully",
   "screen": "approvals"
 }
 ```
 
 Do not embed sensitive workbook content that should not appear on the lock screen.
+
+`NOTIFICATION()` design decisions:
+
+- formula shape: `=NOTIFICATION(message, media)`
+- target: workbook owner by default
+- dedupe: only emit a new push when the effective formula inputs actually change
+- desktop surface: archive/history entry, not a long-lived pending approval
+- lifecycle: auto-archive after push handoff instead of waiting for `Confirm` / `Cancel`
 
 ### 5. Delivery hygiene
 
@@ -260,7 +272,9 @@ Also handle token refresh:
 When a notification is tapped, the mobile app should open:
 
 - the approvals screen
-- optionally the specific approval request if `requestId` is included
+- optionally the specific request if `requestId` is included
+
+For `NOTIFICATION()` this should open the same inbox/history surface used for archived action requests, so the push target has a stable place to inspect what was sent.
 
 That requires:
 
@@ -353,6 +367,7 @@ Add:
 - token cleanup
 - minimal delivery logs
 - rate limiting if approvals can fan out heavily
+- dedupe validation for `NOTIFICATION()` so unchanged recomputes do not create new push sends
 
 Recommended server-side logging fields:
 

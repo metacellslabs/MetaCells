@@ -1,4 +1,12 @@
+import nats from 'nats';
+import { debugLog } from '../../../lib/debug-log.js';
 import {
+  createDeliveryHandle,
+  createJobsBackendCapabilities,
+} from './contract.js';
+import { getDefaultNatsUrl } from '../../../../lib/service-defaults.js';
+
+const {
   AckPolicy,
   DeliverPolicy,
   ReplayPolicy,
@@ -6,13 +14,7 @@ import {
   StorageType,
   connect,
   nanos,
-} from 'nats';
-import { debugLog } from '../../../lib/debug-log.js';
-import {
-  createDeliveryHandle,
-  createJobsBackendCapabilities,
-} from './contract.js';
-import { getDefaultNatsUrl } from '../../../../lib/service-defaults.js';
+} = nats;
 
 const DEFAULT_STREAM = 'METACELLS_JOBS';
 const DEFAULT_SUBJECT_PREFIX = 'metacells.jobs.execute';

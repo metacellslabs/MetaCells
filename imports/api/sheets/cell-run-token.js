@@ -51,6 +51,9 @@ export function buildCellRunToken(input = {}) {
       : 0);
   const sourceHash =
     String(source.sourceHash || '').trim() ||
+    (Object.prototype.hasOwnProperty.call(source, 'sourceText')
+      ? hashSourceText(source.sourceText)
+      : '') ||
     (workbook && activeSheetId && sourceCellId
       ? getWorkbookCellSourceHash(workbook, activeSheetId, sourceCellId)
       : '');
@@ -99,6 +102,22 @@ export function checkCellRunTokenForWorkbook(workbook, token, options = {}) {
     expected.sourceVersion &&
     currentSourceVersion !== expected.sourceVersion
   ) {
+    if (
+      expected.sourceHash &&
+      currentSourceHash &&
+      currentSourceHash === expected.sourceHash
+    ) {
+      return {
+        current: true,
+        reason: 'source-hash-match-after-version-mismatch',
+        expectedSourceVersion: expected.sourceVersion,
+        currentSourceVersion,
+        expectedSourceHash: expected.sourceHash,
+        currentSourceHash,
+        sourceSheetId: expected.activeSheetId,
+        sourceCellId: expected.sourceCellId,
+      };
+    }
     return {
       current: false,
       reason: 'source-version-mismatch',

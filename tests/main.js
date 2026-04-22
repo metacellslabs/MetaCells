@@ -1128,6 +1128,7 @@ describe('metacells', function () {
     it('keeps floating cell actions anchored while the menu is open', async function () {
       const {
         ensureFloatingCellActions,
+        performCellActionMenuItem,
         showFloatingCellActions,
         toggleCellActionMenu,
       } = await import('../imports/ui/metacell/runtime/cell-actions-runtime.js');
@@ -1174,6 +1175,7 @@ describe('metacells', function () {
         activeSheetId: 'sheet-1',
         tableWrap: wrap,
         table,
+        openFullscreenCellCalls: [],
         aiService: {
           getMode() {
             return 'auto';
@@ -1192,6 +1194,9 @@ describe('metacells', function () {
           getCellComputedValue() {
             return '';
           },
+        },
+        openFullscreenCell(input) {
+          this.openFullscreenCellCalls.push(input);
         },
       };
 
@@ -1215,6 +1220,22 @@ describe('metacells', function () {
 
         assert.strictEqual(app.floatingCellActionsInput, inputA);
         assert.strictEqual(actions.classList.contains('is-open'), true);
+
+        performCellActionMenuItem(app, inputA, 'fullscreen');
+        assert.deepStrictEqual(app.openFullscreenCellCalls, [inputA]);
+
+        const menuItem = actions.querySelector("[data-menu-action='fullscreen']");
+        assert.ok(menuItem);
+
+        menuItem.dispatchEvent(
+          new window.MouseEvent('click', {
+            bubbles: true,
+            clientX: 48,
+            clientY: 60,
+          }),
+        );
+
+        assert.deepStrictEqual(app.openFullscreenCellCalls, [inputA, inputA]);
       } finally {
         document.elementFromPoint = originalElementFromPoint;
         if (app.floatingCellActionsRoot && app.floatingCellActionsRoot.remove) {
@@ -12141,6 +12162,100 @@ describe('app auth and artifact storage seams', function () {
           },
         },
       );
+    }
+  });
+
+  it('resolves required install channels for a user-scoped mobile setup flow', async function () {
+    const {
+      AppSettings,
+      buildSettingsDocumentId,
+      ensureSettingsForUser,
+    } = await import('../imports/api/settings/index.js');
+    const { invokeMethodWithContext } = await import('../lib/rpc.js');
+
+    const userId = `mobile-install-channel-${Date.now()}`;
+    const settingsId = buildSettingsDocumentId(userId);
+    const context = { userId, user: { id: userId } };
+
+    await AppSettings.removeAsync({ _id: settingsId });
+    await ensureSettingsForUser(userId);
+
+    try {
+      const firstResult = await invokeMethodWithContext(
+        context,
+        'hub.resolveInstallRequiredChannels',
+        {
+          requiredChannelPackages: [
+            {
+              blueprintId: 'instagram-business',
+              connectorId: 'instagram',
+              label: 'Instagram',
+              oauth: true,
+              authKind: 'oauth',
+            },
+          ],
+        },
+      );
+
+      assert.strictEqual(firstResult.ok, true);
+      assert.strictEqual(firstResult.dependenciesReady, false);
+      assert.ok(Array.isArray(firstResult.requiredChannels));
+      assert.strictEqual(firstResult.requiredChannels.length, 1);
+      assert.strictEqual(firstResult.requiredChannels[0].connectorId, 'instagram');
+      assert.strictEqual(firstResult.requiredChannels[0].status, 'needs-oauth');
+      assert.ok(String(firstResult.requiredChannels[0].channelId || '').trim());
+
+      const current = await AppSettings.findOneAsync(settingsId);
+      const channels = Array.isArray(current && current.communicationChannels)
+        ? structuredClone(current.communicationChannels)
+        : [];
+      const instagramChannelIndex = channels.findIndex(
+        (entry) => entry && String(entry.connectorId || '') === 'instagram',
+      );
+      assert.ok(instagramChannelIndex >= 0, 'expected instagram channel to be activated');
+      channels[instagramChannelIndex] = {
+        ...channels[instagramChannelIndex],
+        enabled: true,
+        status: 'connected',
+        authState: 'connected',
+        oauthGrantId: 'oauth-grant-mobile-install-test',
+        accountLabel: 'mobile_install_user',
+      };
+      await AppSettings.updateAsync(
+        { _id: settingsId },
+        {
+          $set: {
+            communicationChannels: channels,
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      const secondResult = await invokeMethodWithContext(
+        context,
+        'hub.resolveInstallRequiredChannels',
+        {
+          requiredChannelPackages: [
+            {
+              blueprintId: 'instagram-business',
+              connectorId: 'instagram',
+              label: 'Instagram',
+              oauth: true,
+              authKind: 'oauth',
+            },
+          ],
+        },
+      );
+
+      assert.strictEqual(secondResult.ok, true);
+      assert.strictEqual(secondResult.dependenciesReady, true);
+      assert.strictEqual(secondResult.requiredChannels[0].status, 'ready');
+      assert.strictEqual(
+        String(secondResult.requiredChannels[0].accountLabel || ''),
+        'mobile_install_user',
+      );
+    } finally {
+      await AppSettings.removeAsync({ _id: settingsId });
     }
   });
 

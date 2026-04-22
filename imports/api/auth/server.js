@@ -25,10 +25,53 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
-function readBearerToken(req) {
+export function readBearerToken(req) {
   const header = normalizeText(req && req.headers && req.headers.authorization);
   const match = /^Bearer\s+(.+)$/i.exec(header);
   return match ? normalizeText(match[1]) : '';
+}
+
+function readQueryAccessToken(req) {
+  const explicitQuery =
+    req && req.query && typeof req.query === 'object' ? req.query : null;
+  const candidate =
+    normalizeText(explicitQuery && (explicitQuery.access_token || explicitQuery.accessToken));
+  if (candidate) return candidate;
+
+  const requestUrl = normalizeText(req && req.url);
+  if (!requestUrl) return '';
+  try {
+    const parsed = new URL(requestUrl, 'http://localhost');
+    return normalizeText(
+      parsed.searchParams.get('access_token') || parsed.searchParams.get('accessToken'),
+    );
+  } catch (_error) {
+    return '';
+  }
+}
+
+export function readAccessTokenFromRequest(req, options = {}) {
+  const allowQueryToken = options && options.allowQueryToken === true;
+  return readBearerToken(req) || (allowQueryToken ? readQueryAccessToken(req) : '');
+}
+
+export async function authenticateAppRequest(req, options = {}) {
+  if (!isAppAuthEnabled()) {
+    return null;
+  }
+  if (req && req.auth && typeof req.auth === 'object' && req.auth.user) {
+    return req.auth;
+  }
+  const accessToken = readAccessTokenFromRequest(req, options);
+  if (!accessToken) {
+    throw new Error('Access token is required');
+  }
+  const authenticated = await authenticateAccessToken(accessToken);
+  if (req && typeof req === 'object') {
+    req.auth = authenticated;
+    req.user = authenticated.user;
+  }
+  return authenticated;
 }
 
 function sendUnauthorized(res, message = 'Unauthorized') {
@@ -165,16 +208,8 @@ export function createAppAuthMiddleware() {
       return;
     }
 
-    const accessToken = readBearerToken(req);
-    if (!accessToken) {
-      sendUnauthorized(res);
-      return;
-    }
-
     try {
-      const authenticated = await authenticateAccessToken(accessToken);
-      req.auth = authenticated;
-      req.user = authenticated.user;
+      await authenticateAppRequest(req);
       next();
     } catch (error) {
       sendUnauthorized(

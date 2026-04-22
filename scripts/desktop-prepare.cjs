@@ -43,6 +43,11 @@ const NODE_MODULES_PRUNE_FILE_PATTERNS = [
   /\.md$/i,
   /\.markdown$/i,
   /\.pdf$/i,
+  /(?:^|\/)\.ds_store$/i,
+  /(?:^|\/)\.gitignore$/i,
+  /(?:^|\/)\.npmignore$/i,
+  /(?:^|\/)\.package-lock\.json$/i,
+  /(?:^|\/)(?:bower|component)\.json$/i,
   /(?:^|\/)tsconfig(?:\.[^/]+)?$/i,
   /(?:^|\/)(?:readme|changelog|changes|history|contributing|security)(?:\.[^/]+)?$/i,
 ];
@@ -63,8 +68,13 @@ const BUNDLE_PRUNE_FILE_PATTERNS = [
   /\.md$/i,
   /\.markdown$/i,
   /\.pdf$/i,
+  /(?:^|\/)\.ds_store$/i,
+  /(?:^|\/)\.gitignore$/i,
+  /(?:^|\/)\.npmignore$/i,
   /(?:^|\/)tsconfig(?:\.[^/]+)?$/i,
+  /(?:^|\/)\.package-lock\.json$/i,
   /(?:^|\/)package-lock\.json$/i,
+  /(?:^|\/)(?:bower|component)\.json$/i,
   /(?:^|\/)(?:readme|changelog|changes|history|contributing|security)(?:\.[^/]+)?$/i,
 ];
 const CHANNEL_RUNTIME_SOURCE_RELATIVE_PATHS = [
@@ -74,7 +84,6 @@ const CHANNEL_RUNTIME_SOURCE_RELATIVE_PATHS = [
 const BASE_BUNDLE_CHANNEL_STRIP_RELATIVE_PATHS = [
   'imports/api/channels/connectors',
   'imports/api/channels/server/handlers',
-  'imports/api/channels/extensions',
   'imports/api/channel-packages',
 ];
 

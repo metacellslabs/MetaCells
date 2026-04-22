@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { createRequire } from 'node:module';
 import fs from 'fs';
 import os from 'os';
 import http from 'http';
@@ -39,8 +40,18 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const runtimeRequire = createRequire(import.meta.url);
 const execFile = util.promisify(execFileCallback);
 const PANDOC_CLI = process.env.PANDOC_PATH || 'pandoc';
+
+function hasOptionalRuntimeModule(specifier) {
+  try {
+    runtimeRequire.resolve(specifier);
+    return true;
+  } catch (_error) {
+    return false;
+  }
+}
 
 // --- Import all API modules (triggers registerMethods calls) ---
 import './imports/api/settings/index.js';
@@ -69,6 +80,7 @@ import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
 import { createChannelExtensionMiddleware } from './imports/api/channels/server/web-middleware.js';
 import {
+  authenticateAppRequest,
   createAppAuthMiddleware,
   registerAppAuthRoutes,
 } from './imports/api/auth/server.js';
@@ -340,8 +352,13 @@ function decodeBase64Utf8(value) {
 
 async function buildServerUnicodePdfBase64(content) {
   const normalizedContent = String(content == null ? '' : content);
+  if (!hasOptionalRuntimeModule('puppeteer')) {
+    return buildSimplePdfBase64(normalizedContent);
+  }
   try {
-    const puppeteerModule = await import('puppeteer');
+    const puppeteerModule = await import(
+      pathToFileURL(runtimeRequire.resolve('puppeteer')).href,
+    );
     const puppeteer = puppeteerModule.default || puppeteerModule;
     const browser = await puppeteer.launch({
       headless: true,
@@ -2020,6 +2037,69 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
   };
 }
 
+function buildRequiredChannelSetupError(requiredChannels) {
+  const blockingChannels = (Array.isArray(requiredChannels) ? requiredChannels : []).filter(
+    (entry) => normalizeMobileText(entry && entry.status).toLowerCase() !== 'ready',
+  );
+  const primaryLabel = normalizeMobileText(
+    blockingChannels[0] &&
+      (blockingChannels[0].label || blockingChannels[0].connectorId),
+  );
+  const message =
+    blockingChannels.length <= 1
+      ? `${primaryLabel || 'A required channel'} must be connected before this automation can run.`
+      : 'Required channels must be connected before this automation can run.';
+  const error = new Error(message);
+  error.statusCode = 409;
+  error.error = 'mobile-automation-channel-setup-required';
+  error.reason = message;
+  error.details = {
+    dependenciesReady: false,
+    requiredChannels,
+    blockingRequiredChannels: blockingChannels,
+  };
+  return error;
+}
+
+async function ensureAutomationChannelDependenciesReady(
+  requirements,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
+  const source = requirements && typeof requirements === 'object' ? requirements : {};
+  const requiredChannelPackages = Array.isArray(source.requiredChannelPackages)
+    ? source.requiredChannelPackages
+    : [];
+  if (!requiredChannelPackages.length) {
+    return {
+      dependenciesReady: true,
+      requiredChannels: [],
+    };
+  }
+  const resolved = await invokeMethodWithContext(
+    rpcContext,
+    'hub.resolveInstallRequiredChannels',
+    {
+      requiredChannelPackages,
+    },
+  );
+  const requiredChannels =
+    resolved && Array.isArray(resolved.requiredChannels) ? resolved.requiredChannels : [];
+  const dependenciesReady =
+    resolved && typeof resolved.dependenciesReady === 'boolean'
+      ? resolved.dependenciesReady
+      : requiredChannels.every(
+          (entry) => normalizeMobileText(entry && entry.status).toLowerCase() === 'ready',
+        );
+  if (!dependenciesReady) {
+    throw buildRequiredChannelSetupError(requiredChannels);
+  }
+  return {
+    ...asPlainObject(resolved),
+    requiredChannels,
+    dependenciesReady,
+  };
+}
+
 async function buildMobileAutomationResult(
   payload,
   rpcContext = SYSTEM_METHOD_CONTEXT,
@@ -2031,44 +2111,50 @@ async function buildMobileAutomationResult(
       'Mobile Automation Run',
     rpcContext,
   );
-  const installResult = await ensureMobileVirtualFormulaInstallation(request, {
-    sheetDocumentId: tempSheetDocumentId,
-    extractedFiles,
-    rpcContext,
-  });
-  const definitionRecord = installResult.definition;
-  const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
-  const runtimeAvailability = needsRuntimeWorkbook
-    ? await resolveRuntimeWorkbookAvailability(definitionRecord, rpcContext)
-    : {
-        sourceWorkbookPresent: true,
-        hasRunnableOutputTarget: true,
-        reason: '',
-      };
-
-  if (runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget) {
-    return runVirtualFormulaForMobile(request, {
-      ...installResult,
-      invocationSheetDocumentId: tempSheetDocumentId,
+  let shouldCleanupTempSheet = true;
+  try {
+    const installResult = await ensureMobileVirtualFormulaInstallation(request, {
+      sheetDocumentId: tempSheetDocumentId,
+      extractedFiles,
+      rpcContext,
     });
-  }
+    await ensureAutomationChannelDependenciesReady(installResult.requirements, rpcContext);
+    const definitionRecord = installResult.definition;
+    const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
+    const runtimeAvailability = needsRuntimeWorkbook
+      ? await resolveRuntimeWorkbookAvailability(definitionRecord, rpcContext)
+      : {
+          sourceWorkbookPresent: true,
+          hasRunnableOutputTarget: true,
+          reason: '',
+        };
 
-  const portableResult = await runPortableExecutionForMobile(
-    request,
-    installResult,
-    rpcContext,
-  );
-  if (portableResult) {
-    await cleanupMobileRunSheetById(tempSheetDocumentId);
-    return portableResult;
-  }
+    if (runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget) {
+      shouldCleanupTempSheet = false;
+      return runVirtualFormulaForMobile(request, {
+        ...installResult,
+        invocationSheetDocumentId: tempSheetDocumentId,
+      });
+    }
 
-  const fallbackReason =
-    runtimeAvailability.reason ||
-    'Virtual formula runtime workbook is not directly runnable on this backend';
-  const promptResult = await runMobileAutomationViaPrompt(request, installResult, fallbackReason);
-  await cleanupMobileRunSheetById(tempSheetDocumentId);
-  return promptResult;
+    const portableResult = await runPortableExecutionForMobile(
+      request,
+      installResult,
+      rpcContext,
+    );
+    if (portableResult) {
+      return portableResult;
+    }
+
+    const fallbackReason =
+      runtimeAvailability.reason ||
+      'Virtual formula runtime workbook is not directly runnable on this backend';
+    return runMobileAutomationViaPrompt(request, installResult, fallbackReason);
+  } finally {
+    if (shouldCleanupTempSheet) {
+      await cleanupMobileRunSheetById(tempSheetDocumentId);
+    }
+  }
 }
 
 async function buildInstalledAutomationRunResult(
@@ -2095,6 +2181,8 @@ async function buildInstalledAutomationRunResult(
   }
 
   const normalizedDefinition = normalizeMobileRuntimeDefinitionRecord(definitionRecord);
+  const requirements = buildInstallRequirements(normalizedDefinition);
+  await ensureAutomationChannelDependenciesReady(requirements, rpcContext);
   const { extractedFiles } = await extractMobileFiles(request);
   const tempSheetDocumentId = await createMobileInvocationSheet(
     normalizeMobileText(request.automationTitle) ||
@@ -2112,7 +2200,6 @@ async function buildInstalledAutomationRunResult(
     normalizedDefinition,
     rpcContext,
   );
-  const requirements = buildInstallRequirements(normalizedDefinition);
   if (
     Array.isArray(requirements.requiredResourceRoles) &&
     requirements.requiredResourceRoles.length &&
@@ -2228,13 +2315,17 @@ app.post('/api/mobile/automations/run', requireAppAuth, async (req, res) => {
           ? normalizeMobileText(req.body.automation.slug)
           : '',
     });
-    res.status(500).json({
-      error: err && err.message ? err.message : 'Failed to run mobile automation',
-      errorType: 'mobile-automation-run-failed',
+    const statusCode =
+      (err && Number(err.statusCode)) || (err && err.error ? 400 : 500);
+    res.status(statusCode).json({
+      error: err && (err.reason || err.message) ? err.reason || err.message : 'Failed to run mobile automation',
+      errorType:
+        (err && (err.error || err.errorType)) || 'mobile-automation-run-failed',
       details:
         err && err.details && typeof err.details === 'object'
           ? err.details
           : undefined,
+      statusCode,
     });
   }
 });
@@ -2254,13 +2345,20 @@ app.post('/api/automations/installed/run', requireAppAuth, async (req, res) => {
       installationId:
         req && req.body ? normalizeMobileText(req.body.installationId) : '',
     });
-    res.status(500).json({
-      error: err && err.message ? err.message : 'Failed to run installed automation',
-      errorType: 'web-automation-run-failed',
+    const statusCode =
+      (err && Number(err.statusCode)) || (err && err.error ? 400 : 500);
+    res.status(statusCode).json({
+      error:
+        err && (err.reason || err.message)
+          ? err.reason || err.message
+          : 'Failed to run installed automation',
+      errorType:
+        (err && (err.error || err.errorType)) || 'web-automation-run-failed',
       details:
         err && err.details && typeof err.details === 'object'
           ? err.details
           : undefined,
+      statusCode,
     });
   }
 });
@@ -2353,6 +2451,17 @@ app.get('/api/mobile/automations/runs/:runId', requireAppAuth, async (req, res) 
 
 app.get('/api/generated-attachments/download', async (req, res) => {
   try {
+    try {
+      await authenticateAppRequest(req, { allowQueryToken: true });
+    } catch (_error) {
+      res.status(401).set('WWW-Authenticate', 'Bearer').json({
+        error: 'Unauthorized',
+        errorType: 'unauthorized',
+        statusCode: 401,
+      });
+      return;
+    }
+
     const encodedPayload =
       req && req.query ? String(req.query.payload || '').trim() : '';
     if (!encodedPayload) {
@@ -2395,6 +2504,7 @@ async function setupFrontend() {
 // --- Start server ---
 const DEFAULT_PORT = '3400';
 const PORT = parseInt(process.env.PORT || DEFAULT_PORT, 10);
+const BIND_IP = String(process.env.BIND_IP || '').trim() || '0.0.0.0';
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
 function getDatabasePaths() {
@@ -2418,6 +2528,7 @@ async function main() {
     marker: SERVER_STARTUP_MARKER,
     role: getRuntimeRole(),
     port: PORT,
+    bindIp: BIND_IP,
     searchApiUrl: String(process.env.METACELLS_SEARCH_API_URL || ''),
   });
   const databasePaths = getDatabasePaths();
@@ -2483,9 +2594,9 @@ async function main() {
     console.error('[server] listen error', error);
     process.exit(1);
   });
-  server.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, BIND_IP, () => {
     workbookWss = setupWorkbookWebSocketServer(server);
-    debugLog('serverStartup', `[server] listening on http://0.0.0.0:${PORT}`);
+    debugLog('serverStartup', `[server] listening on http://${BIND_IP}:${PORT}`);
     startSheetsStartupSelfHealBackground(15000);
   });
 }

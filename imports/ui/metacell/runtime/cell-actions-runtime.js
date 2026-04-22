@@ -403,6 +403,30 @@ function resolveCellInputFromPoint(app, clientX, clientY) {
   return cell.querySelector('.cell-anchor-input');
 }
 
+export function resolveFloatingCellActionsEventInput(app, event) {
+  if (!app) return null;
+  var target = event && event.target && event.target.closest ? event.target : null;
+  var isFloatingMenuInteraction = !!(
+    target &&
+    target.closest('.floating-cell-actions') &&
+    (
+      target.closest('.cell-action-menu-item') ||
+      target.closest('.cell-action-trigger') ||
+      target.closest('.cell-action-menu')
+    )
+  );
+  if (isFloatingMenuInteraction && app.floatingCellActionsInput) {
+    return app.floatingCellActionsInput;
+  }
+  return (
+    resolveCellInputFromPoint(
+      app,
+      event && typeof event.clientX === 'number' ? event.clientX : NaN,
+      event && typeof event.clientY === 'number' ? event.clientY : NaN,
+    ) || app.floatingCellActionsInput
+  );
+}
+
 function shouldDelayFloatingCellActionsHover() {
   if (
     typeof window === 'undefined' ||
@@ -501,9 +525,7 @@ export function ensureFloatingCellActions(app) {
     e.stopPropagation();
   });
   actions.addEventListener('click', function (e) {
-    var input =
-      resolveCellInputFromPoint(app, e.clientX, e.clientY) ||
-      app.floatingCellActionsInput;
+    var input = resolveFloatingCellActionsEventInput(app, e);
     if (!input) return;
     if (input !== app.floatingCellActionsInput) {
       showFloatingCellActions(app, input);

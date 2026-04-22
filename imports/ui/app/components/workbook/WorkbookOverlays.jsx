@@ -1,5 +1,7 @@
+import { useEffect, useRef } from 'react';
 import { getFormulaBarDisplayValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 import { OverlayDropdown } from './WorkbookOverlayDropdown.jsx';
+import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
 
 export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
   const contentUi =
@@ -17,6 +19,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
     workbookUiState && workbookUiState.floatingAttachmentPreviewUi
       ? workbookUiState.floatingAttachmentPreviewUi
       : null;
+  const previewUrl = buildAppAuthAssetUrl(String((previewUi && previewUi.previewUrl) || ''));
 
   return (
     <>
@@ -84,13 +87,13 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
             <div className="floating-attachment-preview-media">
               {previewUi.previewKind === 'pdf' ? (
                 <iframe
-                  src={String(previewUi.previewUrl || '')}
+                  src={previewUrl}
                   title={String(previewUi.previewName || 'attachment')}
                   loading="lazy"
                 />
               ) : previewUi.previewKind === 'video' ? (
                 <video
-                  src={String(previewUi.previewUrl || '')}
+                  src={previewUrl}
                   title={String(previewUi.previewName || 'attachment')}
                   controls
                   playsInline
@@ -98,7 +101,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
                 />
               ) : (
                 <img
-                  src={String(previewUi.previewUrl || '')}
+                  src={previewUrl}
                   alt={String(previewUi.previewName || 'attachment')}
                 />
               )}
@@ -106,7 +109,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
             <div className="floating-attachment-preview-actions">
               <a
                 className="floating-attachment-preview-fullscreen"
-                href={String(previewUi.previewUrl || '')}
+                href={previewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Open fullscreen"
@@ -125,7 +128,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
               </a>
               <a
                 className="embedded-attachment-open"
-                href={String(previewUi.previewUrl || '')}
+                href={previewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -133,7 +136,7 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
               </a>
               <a
                 className="embedded-attachment-download"
-                href={String(previewUi.previewUrl || '')}
+                href={previewUrl}
                 download={String(previewUi.previewName || 'attachment')}
               >
                 Download
@@ -167,6 +170,44 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
   const draftValue = fullscreenUi ? String(fullscreenUi.draft || '') : '';
   const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
   const aiResultModeDisabled = !!(formulaBarUi && formulaBarUi.aiResultModeDisabled);
+  const overlayRef = useRef(null);
+  const editorRef = useRef(null);
+  const previewRef = useRef(null);
+
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    const editor = editorRef.current;
+    const preview = previewRef.current;
+    const app = appRef?.current;
+
+    if (app) {
+      app.fullscreenOverlay = overlay;
+      app.fullscreenOverlayContent =
+        overlay && typeof overlay.querySelector === 'function'
+          ? overlay.querySelector('.fullscreen-content')
+          : null;
+      app.fullscreenCellLabel =
+        overlay && typeof overlay.querySelector === 'function'
+          ? overlay.querySelector('.fullscreen-cell-label')
+          : null;
+      app.fullscreenModeButtons =
+        overlay && typeof overlay.querySelectorAll === 'function'
+          ? Array.from(overlay.querySelectorAll('.fullscreen-mode-button'))
+          : [];
+      app.fullscreenEditor = editor;
+      app.fullscreenPreview = preview;
+    }
+
+    if (editor && String(editor.value || '') !== draftValue) {
+      editor.value = draftValue;
+    }
+    if (preview) {
+      preview.innerHTML =
+        app && typeof app.renderMarkdown === 'function'
+          ? app.renderMarkdown(draftValue || '')
+          : String(draftValue || '');
+    }
+  }, [appRef, draftValue, isActive, isEditing, editMode, cellId]);
 
   const syncFullscreenDraftFromRaw = () => {
     const app = appRef?.current;
@@ -226,6 +267,7 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
 
   return (
     <div
+      ref={overlayRef}
       className={`fullscreen-overlay${isEditing ? ' fullscreen-is-editing' : ''}`}
       hidden={!isActive}
       style={{ display: isActive ? 'flex' : 'none' }}
@@ -330,14 +372,35 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
           <div className="fullscreen-pane fullscreen-pane-editor">
             <div className="fullscreen-pane-title">Markdown</div>
             <textarea
+              ref={editorRef}
               className="fullscreen-editor"
               spellCheck={false}
               defaultValue={draftValue}
+              onInput={(event) => {
+                const app = appRef?.current;
+                const nextValue = String(event.currentTarget.value || '');
+                if (app && typeof app.setFullscreenDraft === 'function') {
+                  app.setFullscreenDraft(nextValue);
+                }
+                if (
+                  app &&
+                  app.fullscreenIsEditing === true &&
+                  typeof app.updateMentionAutocomplete === 'function'
+                ) {
+                  app.updateMentionAutocomplete(event.currentTarget);
+                }
+              }}
+              onBlur={() => {
+                const app = appRef?.current;
+                if (app && typeof app.hideMentionAutocompleteSoon === 'function') {
+                  app.hideMentionAutocompleteSoon();
+                }
+              }}
             />
           </div>
           <div className="fullscreen-pane fullscreen-pane-preview">
             <div className="fullscreen-pane-title">Preview</div>
-            <div className="fullscreen-preview" />
+            <div ref={previewRef} className="fullscreen-preview" />
           </div>
         </div>
       </div>

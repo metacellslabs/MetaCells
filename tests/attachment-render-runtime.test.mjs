@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { buildAttachmentHref } from '../imports/ui/metacell/runtime/attachment-render-runtime.js';
+import { writeStoredAuthSession } from '../lib/auth-client.js';
 
 function decodeGeneratedPayload(href) {
   const url = new URL(String(href || ''), 'http://localhost');
@@ -72,6 +73,42 @@ test('buildAttachmentHref uses server download route for compact generated PDF a
       generated: true,
       generatedAs: 'PDF',
     });
+  } finally {
+    delete global.window;
+  }
+});
+
+test('buildAttachmentHref appends the auth token for protected artifact URLs', () => {
+  const storage = new Map();
+  global.window = {
+    location: {
+      origin: 'https://app.metacells.test',
+    },
+    localStorage: {
+      getItem(key) {
+        return storage.has(key) ? storage.get(key) : null;
+      },
+      setItem(key, value) {
+        storage.set(key, String(value));
+      },
+      removeItem(key) {
+        storage.delete(key);
+      },
+    },
+  };
+  try {
+    writeStoredAuthSession({
+      accessToken: 'user-access-token',
+      refreshToken: 'refresh-token',
+    });
+    assert.strictEqual(
+      buildAttachmentHref(null, {
+        name: 'poster.png',
+        type: 'image/png',
+        downloadUrl: '/artifacts/art-123',
+      }),
+      '/artifacts/art-123?access_token=user-access-token',
+    );
   } finally {
     delete global.window;
   }

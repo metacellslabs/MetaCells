@@ -13,6 +13,7 @@ The first consumer is:
 
 - `=CONFIRM(@Text, @mediafile)`
 - `=CONFIRM(message, media, channel_action)`
+- planned next: `=NOTIFICATION(message, media)`
 
 The runtime must work across:
 
@@ -41,6 +42,7 @@ Implemented now:
 - targeted recompute after resolution
 - desktop approvals inbox
 - mobile approvals inbox through the same backend RPC contract
+- server-side mobile push delivery for action requests
 - shared attachment resolution for workbook/runtime-backed channel media references
 
 Current delivery surface:
@@ -49,13 +51,14 @@ Current delivery surface:
 - mobile in-app list with confirm/cancel
 - client-side local notification when a new request appears
 - server-side delivery records with `inapp` transport materialized per actor
+- server-side mobile push delivery to targeted user devices when configured
 
 Still pending:
 
-- push delivery for mobile
 - external channel adapters such as email and Telegram
 - policy configuration surface for `eligibleActors`, `requiredApprovals`, `rejectionPolicy`
 - richer `n-of-m` actor-level UI and admin tooling
+- passive notification producer formula built on the same action-request model
 
 ## Product Direction
 
@@ -71,6 +74,13 @@ Model it as:
 
 This keeps formula semantics stable while allowing many delivery surfaces.
 
+The same model should also support passive delivery producers such as `NOTIFICATION()`:
+
+- formula evaluation emits an owner-targeted request with `kind = notification`
+- backend sends mobile push immediately
+- the request is archived after push handoff instead of waiting for `Confirm` / `Cancel`
+- desktop can still surface it in history/archive as a delivery record
+
 ## MVP Formula Contract
 
 Supported formulas:
@@ -83,6 +93,12 @@ Supported formulas:
 =CONFIRM(message, media, channel_action)
 ```
 
+Planned next formula:
+
+```text
+=NOTIFICATION(message, media)
+```
+
 Arguments:
 
 1. `message`: text shown to the user
@@ -93,6 +109,9 @@ Notes:
 
 - Deferred channel actions are executed once per confirmed request and are not retried automatically from the same confirmed record.
 - `INSTAGRAM_POST(@media, ...)` requires a publishable photo/video attachment. Workbook PNG images should be converted to JPEG before the Instagram publish request or normalized by the channel runtime.
+- `NOTIFICATION()` should reuse the same request identity and fingerprinting model as `CONFIRM()`, so unchanged recomputes do not emit duplicate mobile pushes.
+- `NOTIFICATION()` should target the workbook owner by default, not the currently active workbook actor.
+- `NOTIFICATION()` is a passive delivery event, not an approval gate. It should not stay in the pending approvals list after push handoff.
 
 Current deferred-action examples:
 
@@ -104,14 +123,20 @@ Current deferred-action examples:
 =CONFIRM("Reply to this post?", @B5, INSTAGRAM_COMMENT(@A5, C5))
 ```
 
-Return value:
+Planned passive notification example:
+
+```text
+=NOTIFICATION("Build finished successfully", @B2)
+```
+
+`CONFIRM()` return value:
 
 - `true` after `Confirm` when no deferred action is supplied
 - deferred action result after `Confirm` when `channel_action` is supplied
 - `false` after `Cancel`
 - `false` while waiting for a response
 
-Cell state:
+`CONFIRM()` cell state:
 
 - `pending` while request is unresolved
 - `resolved` after `true`, `false`, or deferred action result
@@ -123,6 +148,14 @@ UI behavior:
 - if `channel_action` exists, `Confirm` resolves the request first and then runs the deferred channel formula once
 - `Cancel` resolves to `false`
 - dismissing or closing the prompt without a choice leaves the request `pending`
+
+Planned `NOTIFICATION()` behavior:
+
+- create an action request with `kind = notification`
+- deliver mobile push to the workbook owner
+- auto-archive the request after push handoff
+- show the record in desktop archive/history instead of the pending approvals list
+- if desktop exposes inline controls, they should be dismiss-only rather than `Confirm` / `Cancel`
 
 ## Why This Fits The Current Runtime
 
@@ -150,7 +183,7 @@ The central entity is `ActionRequest`.
 Suggested fields:
 
 - `_id`
-- `kind` (`confirm`, later `approve`, `choose`, `review`, `sign`)
+- `kind` (`confirm`, `notification`, later `approve`, `choose`, `review`, `sign`)
 - `scope` (`cell-evaluation`, later `workflow-step`)
 - `sheetDocumentId`
 - `sheetId`
@@ -238,6 +271,11 @@ If the fingerprint changes:
 
 This is the correct state reset mechanism.
 
+For `NOTIFICATION()` this fingerprint rule is the dedupe rule:
+
+- no new notification is emitted when the effective inputs are unchanged
+- changing the message text or media identity/content creates a fresh notification request
+
 ## Actor Scope
 
 `CONFIRM()` must be user-scoped, not globally shared.
@@ -254,6 +292,12 @@ Later, actor scope can support:
 - workspace roles
 - teams
 - service principals
+
+Planned `NOTIFICATION()` targeting:
+
+- default target is the workbook owner user id
+- mobile push fanout should use `ownerUserId` / `targetUserIds`, not `eligibleActors`
+- this keeps passive delivery stable even when a non-owner collaborator triggers recompute
 
 ## Request Status
 
@@ -272,6 +316,13 @@ MVP needs only:
 - `confirmed`
 - `cancelled`
 - `superseded`
+
+Planned notification lifecycle:
+
+- create request as `notification`
+- send push immediately
+- once delivery is handed off, archive it using the resolved/history path rather than leaving it pending
+- if delivery cannot be attempted because no mobile target exists, store the request as historical with delivery failure metadata instead of leaving it in approvals
 
 ## Resolution Policy
 

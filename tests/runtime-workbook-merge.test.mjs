@@ -308,6 +308,33 @@ test('checkAsyncCellRunCurrentForWorkbook rejects stale sourceVersion results', 
   assert.equal(current.current, true);
 });
 
+test('checkAsyncCellRunCurrentForWorkbook accepts version drift when source text is unchanged', () => {
+  const workbook = {
+    sheets: {
+      'sheet-1': {
+        cells: {
+          D7: {
+            source: '=VIDEO("green dragon flying through the forest")',
+            sourceVersion: 2,
+            version: 2,
+          },
+        },
+      },
+    },
+  };
+
+  const current = checkAsyncCellRunCurrentForWorkbook(workbook, {
+    activeSheetId: 'sheet-1',
+    sourceCellId: 'D7',
+    sourceVersion: 1,
+    sourceText: '=VIDEO("green dragon flying through the forest")',
+  });
+
+  assert.equal(current.current, true);
+  assert.equal(current.reason, 'source-hash-match-after-version-mismatch');
+  assert.equal(current.currentSourceVersion, 2);
+});
+
 test('stale async answer for prompt A cannot overwrite prompt B', () => {
   const documentWorkbook = {
     sheets: {
