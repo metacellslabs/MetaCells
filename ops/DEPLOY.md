@@ -126,6 +126,7 @@ Follow logs:
 
 ```bash
 docker compose -f docker-compose.server.yml logs -f caddy
+docker compose -f docker-compose.server.yml logs -f fallback
 docker compose -f docker-compose.server.yml logs -f search
 docker compose -f docker-compose.server.yml logs -f web
 docker compose -f docker-compose.server.yml logs -f worker
@@ -136,6 +137,7 @@ Or:
 
 ```bash
 ./ops/deploy.sh logs caddy
+./ops/deploy.sh logs fallback
 ./ops/deploy.sh logs search
 ./ops/deploy.sh logs web
 ./ops/deploy.sh logs worker
@@ -202,6 +204,9 @@ The current stack runs:
 - `caddy`
   - TLS termination
   - reverse proxy for the public app hostname
+  - automatic failover to the static fallback service when `web` is unavailable
+- `fallback`
+  - static emergency page served when the main app container is down
 - `search`
   - local E5 embedding service used by vector formulas
   - downloads the configured model on first boot if the cache volume is empty
@@ -213,6 +218,12 @@ The current stack runs:
   - channel polling
 - `nats`
   - JetStream broker
+
+Failover behavior:
+
+- `caddy` sends traffic to `web` first
+- if `web` fails health checks or cannot be reached, traffic is routed to `fallback`
+- the fallback service returns a static `503 Service Unavailable` page until `web` becomes healthy again
 
 Persistent Docker volumes:
 
