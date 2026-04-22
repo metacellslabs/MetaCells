@@ -1,5 +1,5 @@
 import { rpc } from '../../../../lib/rpc-client.js';
-import { isAttachmentTextPlaceholder } from '../../../lib/attachment-text-placeholder.js';
+import { shouldPreferAttachmentArtifactContent } from '../../../lib/attachment-text-placeholder.js';
 import { buildAttachmentHref } from './attachment-render-runtime.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
 
@@ -80,7 +80,7 @@ async function loadAttachmentContentText(attachment) {
   var inlineContent = String(source.content || '');
   var artifactId = String(source.contentArtifactId || '').trim();
   var shouldPreferArtifactContent =
-    !!artifactId && isAttachmentTextPlaceholder(inlineContent);
+    !!artifactId && shouldPreferAttachmentArtifactContent(inlineContent);
   if (
     inlineContent &&
     String(source.encoding || 'utf8').toLowerCase() !== 'base64' &&

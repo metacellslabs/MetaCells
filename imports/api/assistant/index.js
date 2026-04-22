@@ -20,7 +20,7 @@ import {
 import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { getRegisteredFormulas } from '../../engine/formulas/index.js';
-import { isAttachmentTextPlaceholder } from '../../lib/attachment-text-placeholder.js';
+import { shouldPreferAttachmentArtifactContent } from '../../lib/attachment-text-placeholder.js';
 import {
   getRegisteredChannelConnectors,
 } from '../channels/connectors/index.js';
@@ -256,7 +256,7 @@ async function hydrateAssistantUploadsForPrompt(uploads) {
     const inlineContent = String(upload.content || '');
     const shouldPreferArtifactContent =
       String(upload.contentArtifactId || '').trim() &&
-      isAttachmentTextPlaceholder(inlineContent);
+      shouldPreferAttachmentArtifactContent(inlineContent);
     const content =
       upload.contentArtifactId && (!inlineContent || shouldPreferArtifactContent)
         ? await getArtifactText(String(upload.contentArtifactId || ''))

@@ -6,7 +6,7 @@ import { parserMethods } from './formula-engine/parser-methods.js';
 import { referenceMethods } from './formula-engine/reference-methods.js';
 import { schedulerMethods } from './formula-engine/scheduler-methods.js';
 import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
-import { isAttachmentTextPlaceholder } from '../lib/attachment-text-placeholder.js';
+import { shouldPreferAttachmentArtifactContent } from '../lib/attachment-text-placeholder.js';
 import { getAIResultMode } from '../lib/ai-formula.js';
 
 function isPendingDependencyMessage(message) {
@@ -542,7 +542,7 @@ export class FormulaEngine {
     var trimmedContent = content.trim();
     var contentArtifactId = String(source.contentArtifactId || '').trim();
     var shouldPreferArtifactContent =
-      !!contentArtifactId && isAttachmentTextPlaceholder(trimmedContent);
+      !!contentArtifactId && shouldPreferAttachmentArtifactContent(content);
     if (
       source.pending ||
       (!trimmedContent &&

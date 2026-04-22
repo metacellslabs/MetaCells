@@ -132,3 +132,51 @@ test('attachment content preview prefers artifact text over inline attachment pl
     registerMethods(previousMethods);
   }
 });
+
+test('attachment content preview prefers artifact text over binary-like inline content', async () => {
+  const previousMethods = getRegisteredMethods();
+  registerMethods({
+    'artifacts.get'(artifactId) {
+      assert.equal(artifactId, 'art-docx-1');
+      return {
+        kind: 'text',
+        text: '# SLA\n\nPurpose section',
+      };
+    },
+  });
+
+  try {
+    const app = buildStubApp();
+    app.publishUiState = function () {};
+    app.storage = {
+      getCellValue(sheetId, cellId) {
+        assert.equal(sheetId, 'sheet-1');
+        assert.equal(cellId, 'C7');
+        return '__ATTACHMENT__:{"name":"Delivery Service Level Agreement (SLA).docx","type":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","content":"PK\\u0003\\u0004\\u0014\\u0000\\u0006\\u0000\\b\\u0000word/document.xml","contentArtifactId":"art-docx-1"}';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return 'Delivery Service Level Agreement (SLA).docx';
+      },
+    };
+    app.parseAttachmentSource = function (value) {
+      var raw = String(value || '');
+      if (!raw.startsWith('__ATTACHMENT__:')) return null;
+      return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    };
+
+    await openAttachmentContentPreview(app, 'sheet-1', 'C7');
+
+    assert.equal(getAttachmentContentOverlayBody(app), '# SLA\n\nPurpose section');
+    assert.deepEqual(app.attachmentContentUiState, {
+      open: true,
+      title: 'Delivery Service Level Agreement (SLA).docx',
+      status: 'ready',
+      bodyVersion: 2,
+    });
+  } finally {
+    registerMethods(previousMethods);
+  }
+});

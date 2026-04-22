@@ -78,7 +78,7 @@ import { validateDiscoveredChannelConnectorsOnServer } from './imports/startup/s
 // --- Import route handlers ---
 import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
-import { isAttachmentTextPlaceholder } from './imports/lib/attachment-text-placeholder.js';
+import { shouldPreferAttachmentArtifactContent } from './imports/lib/attachment-text-placeholder.js';
 import { createChannelExtensionMiddleware } from './imports/api/channels/server/web-middleware.js';
 import {
   authenticateAppRequest,
@@ -546,7 +546,7 @@ async function resolveServerAttachmentTextContent(attachmentPayload) {
   const inlineContent = String(attachment.content || '');
   const contentArtifactId = normalizeMobileText(attachment.contentArtifactId);
   const shouldPreferArtifactContent =
-    !!contentArtifactId && isAttachmentTextPlaceholder(inlineContent);
+    !!contentArtifactId && shouldPreferAttachmentArtifactContent(inlineContent);
   if (inlineContent && !shouldPreferArtifactContent) return inlineContent;
   if (!contentArtifactId) return inlineContent;
   return String((await getArtifactText(contentArtifactId)) || inlineContent);
