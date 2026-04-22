@@ -18,6 +18,45 @@ if [[ ! -f ".env" ]]; then
   exit 1
 fi
 
+read_env_value() {
+  local key="$1"
+  local line
+
+  line="$(grep -E "^${key}=" .env | tail -n 1 || true)"
+  if [[ -z "$line" ]]; then
+    return 1
+  fi
+
+  line="${line#*=}"
+  line="${line%\"}"
+  line="${line#\"}"
+  line="${line%\'}"
+  line="${line#\'}"
+
+  printf '%s\n' "$line"
+}
+
+require_env_var() {
+  local key="$1"
+  local value
+
+  value="$(read_env_value "$key" || true)"
+  if [[ -z "$value" ]]; then
+    echo "Missing required .env value: $key" >&2
+    echo "Edit $ROOT_DIR/.env and set $key before deploy." >&2
+    exit 1
+  fi
+}
+
+validate_env() {
+  require_env_var "APP_DOMAIN"
+  require_env_var "ROOT_URL"
+  require_env_var "METACELLS_PUBLIC_APP_URL"
+  require_env_var "METACELLS_AUTH_SECRET"
+  require_env_var "METACELLS_GOOGLE_CLIENT_ID"
+  require_env_var "METACELLS_GOOGLE_CLIENT_SECRET"
+}
+
 compose() {
   docker compose -f "$COMPOSE_FILE" "$@"
 }
@@ -51,16 +90,19 @@ arg="${2:-}"
 
 case "$cmd" in
   up)
+    validate_env
     compose up -d --build
     compose ps
     ;;
   build)
+    validate_env
     compose build
     ;;
   pull)
     compose pull
     ;;
   restart)
+    validate_env
     compose restart
     compose ps
     ;;
@@ -78,6 +120,7 @@ case "$cmd" in
     compose ps
     ;;
   config)
+    validate_env
     compose config
     ;;
   help|-h|--help)

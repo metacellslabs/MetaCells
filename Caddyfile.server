@@ -2,7 +2,7 @@
 	admin off
 }
 
-{$APP_DOMAIN} {
+{$APP_DOMAIN:localhost} {
 	encode zstd gzip
 
 	header {

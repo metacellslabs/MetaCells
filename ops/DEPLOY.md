@@ -62,6 +62,12 @@ Create the server env file:
 cp .env.server.example .env
 ```
 
+Important:
+
+- create and edit `.env` inside `apps/app`
+- do not edit a repo-root `.env` and expect this deploy to use it
+- `APP_DOMAIN` must be a bare hostname like `app.example.com`, without `https://`
+
 Fill at least:
 
 - `APP_DOMAIN`
@@ -101,6 +107,8 @@ Or use the helper script:
 ```bash
 ./ops/deploy.sh up
 ```
+
+`ops/deploy.sh` validates required `.env` values before it runs Compose.
 
 Check status:
 
