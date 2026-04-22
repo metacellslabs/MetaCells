@@ -21,6 +21,7 @@
     "db:migrate-attachments": "node scripts/migrate-sheet-attachments-to-artifacts.mjs",
     "db:migrate-workbook-payloads": "node scripts/migrate-workbook-payloads.mjs",
     "db:migrate-caches": "node scripts/migrate-workbook-caches-to-store.mjs",
+    "db:compact-runtime-workbook": "node scripts/migrate-runtime-workbook-compaction.mjs",
     "test:client:dsl": "node scripts/run-workbook-client-e2e.mjs",
     "test:client:profile:ai": "node scripts/run-workbook-client-e2e.mjs --script tests/e2e-profile/ai-request-profile.dsl --keep-auto-created-workbook",
     "typecheck:cell-state": "node node_modules/typescript/bin/tsc -p tsconfig.cell-state.json --pretty false",
