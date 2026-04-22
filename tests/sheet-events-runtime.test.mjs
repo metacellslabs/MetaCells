@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   applyWorkbookEventRuntimePatch,
   mergeWorkbookEventRenderCellIds,
+  shouldSkipWorkbookRuntimeEvent,
   shouldLogWorkbookEventDiagnostics,
 } from '../imports/ui/metacell/runtime/sheet-events-runtime.js';
 
@@ -83,6 +84,25 @@ test('AI terminal event render targets include source cell without a patch', () 
   );
 
   assert.deepStrictEqual(renderCellIds, ['F13']);
+});
+
+test('empty runtime update without patch or changed cells is skipped', () => {
+  assert.equal(
+    shouldSkipWorkbookRuntimeEvent('workbook.runtime.updated', {}, [], []),
+    true,
+  );
+});
+
+test('runtime update with visible targets is not skipped', () => {
+  assert.equal(
+    shouldSkipWorkbookRuntimeEvent(
+      'workbook.runtime.updated',
+      { 'sheet-1': { D4: { value: '1', displayValue: '1', state: 'resolved' } } },
+      ['D4'],
+      ['D4'],
+    ),
+    false,
+  );
 });
 
 test('workbook event diagnostics are disabled by default in production', () => {

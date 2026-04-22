@@ -162,6 +162,19 @@ export function mergeWorkbookEventRenderCellIds(event, visibleSheetId, changedCe
   return merged;
 }
 
+export function shouldSkipWorkbookRuntimeEvent(eventType, eventPatchBySheet, changedCellIds, renderCellIds) {
+  var patchSheetIds =
+    eventPatchBySheet && typeof eventPatchBySheet === 'object'
+      ? Object.keys(eventPatchBySheet)
+      : [];
+  return !!(
+    String(eventType || '') === 'workbook.runtime.updated' &&
+    patchSheetIds.length === 0 &&
+    (!Array.isArray(changedCellIds) || changedCellIds.length === 0) &&
+    (!Array.isArray(renderCellIds) || renderCellIds.length === 0)
+  );
+}
+
 export function applyWorkbookEventRuntimePatch(
   app,
   visibleSheetId,
@@ -733,6 +746,23 @@ export function attachSheetEventSubscription(app) {
       visibleSheetId,
       changedCellIds,
     );
+    if (
+      shouldSkipWorkbookRuntimeEvent(
+        eventType,
+        eventPatchBySheet,
+        changedCellIds,
+        eventRenderCellIds,
+      )
+    ) {
+      logPatchDecision({
+        step: 'event.skipped',
+        reason: 'empty_runtime_event',
+        eventType: eventType,
+        visibleSheetId: visibleSheetId,
+        eventRevision: eventRevision,
+      });
+      return;
+    }
     const previousKnownRevision = String(
       app.serverWorkbookRevision || lastSeenRevision || '',
     );
