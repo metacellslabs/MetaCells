@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  applyWorkbookEventRuntimePatch,
   mergeWorkbookEventRenderCellIds,
   shouldLogWorkbookEventDiagnostics,
 } from '../imports/ui/metacell/runtime/sheet-events-runtime.js';
@@ -106,4 +107,92 @@ test('workbook event diagnostics can be explicitly re-enabled in production', ()
   });
 
   assert.equal(shouldLogWorkbookEventDiagnostics(), true);
+});
+
+test('runtime patch accepts attachment lifecycle transition for the same cell', () => {
+  const currentSource =
+    '__ATTACHMENT__:{"name":"IMG_9658.png","type":"image/png","content":"","statusText":"Converting file...","startedAt":"2026-04-22T15:49:44.529Z","sheetDocumentId":"doc-1","sheetId":"sheet-1","cellId":"F17","attachmentRequestId":"req-1","pending":true,"converting":true}';
+  const patchSource =
+    '__ATTACHMENT__:{"name":"IMG_9658.png","type":"image/png","content":"","statusText":"","error":"File conversion timed out or worker stopped before completion","startedAt":"2026-04-22T15:49:44.529Z","sheetDocumentId":"doc-1","sheetId":"sheet-1","cellId":"F17","attachmentRequestId":"","pending":false,"converting":false}';
+  const appliedPatches = [];
+  const app = {
+    storage: {
+      storage: {
+        getCellSource() {
+          return currentSource;
+        },
+      },
+      getCellVersionInfo() {
+        return { sourceVersion: 1 };
+      },
+      applyServerCellPatch(_sheetId, _cellId, patch) {
+        appliedPatches.push(patch);
+        return true;
+      },
+    },
+  };
+
+  const result = applyWorkbookEventRuntimePatch(
+    app,
+    'sheet-1',
+    {
+      F17: {
+        source: patchSource,
+        value: patchSource,
+        displayValue: 'IMG_9658.png',
+        state: 'resolved',
+        sourceVersion: 1,
+      },
+    },
+    { sequence: 4105, eventType: 'workbook.runtime.updated' },
+  );
+
+  assert.deepStrictEqual(result, {
+    applied: true,
+    requiresSnapshotFallback: false,
+  });
+  assert.equal(appliedPatches.length, 1);
+  assert.equal(appliedPatches[0].source, patchSource);
+});
+
+test('runtime patch still rejects attachment source mismatch for a different lifecycle run', () => {
+  const currentSource =
+    '__ATTACHMENT__:{"name":"IMG_9658.png","type":"image/png","content":"","statusText":"Converting file...","startedAt":"2026-04-22T15:49:44.529Z","sheetDocumentId":"doc-1","sheetId":"sheet-1","cellId":"F17","attachmentRequestId":"req-1","pending":true,"converting":true}';
+  const patchSource =
+    '__ATTACHMENT__:{"name":"IMG_9658.png","type":"image/png","content":"","statusText":"","error":"File conversion timed out or worker stopped before completion","startedAt":"2026-04-22T16:00:00.000Z","sheetDocumentId":"doc-1","sheetId":"sheet-1","cellId":"F17","attachmentRequestId":"","pending":false,"converting":false}';
+  const app = {
+    storage: {
+      storage: {
+        getCellSource() {
+          return currentSource;
+        },
+      },
+      getCellVersionInfo() {
+        return { sourceVersion: 1 };
+      },
+      applyServerCellPatch() {
+        return true;
+      },
+    },
+  };
+
+  const result = applyWorkbookEventRuntimePatch(
+    app,
+    'sheet-1',
+    {
+      F17: {
+        source: patchSource,
+        value: patchSource,
+        displayValue: 'IMG_9658.png',
+        state: 'resolved',
+        sourceVersion: 1,
+      },
+    },
+    { sequence: 4105, eventType: 'workbook.runtime.updated' },
+  );
+
+  assert.deepStrictEqual(result, {
+    applied: false,
+    requiresSnapshotFallback: true,
+  });
 });

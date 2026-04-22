@@ -79,6 +79,40 @@ function getStoredCellSourceVersion(app, sheetId, cellId) {
   return 0;
 }
 
+function parseAttachmentSource(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  var prefix = raw.indexOf('__ATTACHMENT__:') === 0
+    ? '__ATTACHMENT__:'
+    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
+  if (!prefix) return null;
+  try {
+    var parsed = JSON.parse(raw.substring(prefix.length));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function buildAttachmentIdentity(rawValue) {
+  var attachment = parseAttachmentSource(rawValue);
+  if (!attachment) return '';
+  return JSON.stringify({
+    generated: attachment.generated === true,
+    name: String(attachment.name || '').trim(),
+    type: String(attachment.type || '').trim().toLowerCase(),
+    startedAt: String(attachment.startedAt || '').trim(),
+    sheetDocumentId: String(attachment.sheetDocumentId || '').trim(),
+    sheetId: String(attachment.sheetId || '').trim(),
+    cellId: String(attachment.cellId || '').trim().toUpperCase(),
+  });
+}
+
+function isEquivalentAttachmentSourceTransition(currentSource, patchSource) {
+  var currentIdentity = buildAttachmentIdentity(currentSource);
+  if (!currentIdentity) return false;
+  return currentIdentity === buildAttachmentIdentity(patchSource);
+}
+
 function pushUniqueCellId(target, cellId) {
   var normalized = String(cellId || '').trim().toUpperCase();
   if (!normalized) return;
@@ -128,7 +162,12 @@ export function mergeWorkbookEventRenderCellIds(event, visibleSheetId, changedCe
   return merged;
 }
 
-function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch, eventMeta) {
+export function applyWorkbookEventRuntimePatch(
+  app,
+  visibleSheetId,
+  sheetPatch,
+  eventMeta,
+) {
   if (!app || !visibleSheetId || !sheetPatch || typeof sheetPatch !== 'object') {
     logPatchDecision({
       step: 'runtime_patch.skipped',
@@ -180,7 +219,12 @@ function applyWorkbookEventRuntimePatch(app, visibleSheetId, sheetPatch, eventMe
       normalizedCellId,
     );
 
-    if (patchSourceProvided && currentSource && patchSource !== currentSource) {
+    if (
+      patchSourceProvided &&
+      currentSource &&
+      patchSource !== currentSource &&
+      !isEquivalentAttachmentSourceTransition(currentSource, patchSource)
+    ) {
       logPatchDecision({
         step: 'runtime_patch.rejected',
         reason: 'source_mismatch',
