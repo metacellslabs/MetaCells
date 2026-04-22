@@ -300,13 +300,6 @@ export function getFormulaAutocompleteContext(app, input) {
     }
     return null;
   }
-  if (/(?:^|[=,(+\-*/^&<>:])\s*$/.test(left)) {
-    return {
-      query: '',
-      start: start,
-      end: start,
-    };
-  }
   return null;
 }
 

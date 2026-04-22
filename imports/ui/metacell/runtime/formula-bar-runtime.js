@@ -3,6 +3,7 @@ import {
   getFormulaBarDisplayValue,
   getFormulaBarRawValue,
 } from './formula-bar-display-runtime.js';
+import { shouldStartFormulaMentionNavigation } from './formula-mention-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -16,19 +17,9 @@ function getEditingOwnerSheetId(app) {
     : getVisibleSheetId(app);
 }
 
-function hasFormulaMentionPreview(app, input) {
-  return !!(
-    app &&
-    input &&
-    app.formulaMentionPreview &&
-    String(app.formulaMentionPreview.inputId || '') === String(input.id || '')
-  );
-}
-
 function shouldHandleFormulaMentionArrow(app, input, raw, event) {
-  void raw;
   void event;
-  return hasFormulaMentionPreview(app, input);
+  return shouldStartFormulaMentionNavigation(app, input, raw);
 }
 
 function shouldKeepFormulaBarDraftOnBlur(app, event) {

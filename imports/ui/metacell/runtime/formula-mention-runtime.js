@@ -7,6 +7,59 @@ export function canInsertFormulaMention(app, raw) {
   return text.charAt(0) === '=' || isAIFormula(text, null);
 }
 
+function hasFormulaMentionPreview(app, input) {
+  return !!(
+    app &&
+    input &&
+    app.formulaMentionPreview &&
+    String(app.formulaMentionPreview.inputId || '') === String(input.id || '')
+  );
+}
+
+function getInputSelectionRange(input) {
+  if (!input) return null;
+  if (
+    typeof input.selectionStart !== 'number' ||
+    typeof input.selectionEnd !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    start: input.selectionStart,
+    end: input.selectionEnd,
+  };
+}
+
+function isExplicitFormulaReferenceBoundary(value, caret) {
+  var source = String(value == null ? '' : value);
+  var cursor = Number.isFinite(caret) ? Number(caret) : source.length;
+  if (!/^\s*=/.test(source)) return false;
+  if (cursor < 0 || cursor > source.length) return false;
+  var left = source.slice(0, cursor).replace(/\s+$/, '');
+  if (!left) return false;
+  var previous = left.charAt(left.length - 1);
+  if (!previous) return false;
+  if (/[=,(+\-*/^&:<>]/.test(previous)) return true;
+  return false;
+}
+
+export function shouldStartFormulaMentionNavigation(app, input, raw) {
+  if (hasFormulaMentionPreview(app, input)) return true;
+  if (!input || !canInsertFormulaMention(app, raw)) return false;
+  var selection = getInputSelectionRange(input);
+  if (!selection || selection.start !== selection.end) return false;
+
+  var value = String(input.value == null ? '' : input.value);
+  var caret = selection.start;
+  var trimmedRaw = String(raw == null ? '' : raw).trim();
+  if (!trimmedRaw) return false;
+
+  if (trimmedRaw.charAt(0) === '=') {
+    return isExplicitFormulaReferenceBoundary(value, caret);
+  }
+  return caret === value.length;
+}
+
 export function findSheetIdByName(app, sheetName) {
   var target = String(sheetName || '');
   for (var i = 0; i < app.tabs.length; i++) {

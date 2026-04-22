@@ -1,6 +1,7 @@
 import { moveAfterCellEditingEnter } from './editor-controller-runtime.js';
 
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
+import { shouldStartFormulaMentionNavigation } from './formula-mention-runtime.js';
 
 function getCurrentEditingRaw(app, input) {
   if (!app || !input) return '';
@@ -37,19 +38,9 @@ function getOverlayDraftRaw(app, sourceInput, overlayInput) {
   });
 }
 
-function hasFormulaMentionPreview(app, input) {
-  return !!(
-    app &&
-    input &&
-    app.formulaMentionPreview &&
-    String(app.formulaMentionPreview.inputId || '') === String(input.id || '')
-  );
-}
-
 function shouldHandleFormulaMentionArrow(app, input, raw, event) {
-  void raw;
   void event;
-  return hasFormulaMentionPreview(app, input);
+  return shouldStartFormulaMentionNavigation(app, input, raw);
 }
 
 function getClipboardText(clipboardData) {
@@ -353,6 +344,21 @@ export function bindOverlayEditingInputEvents(app) {
       if (typeof e.stopImmediatePropagation === 'function') {
         e.stopImmediatePropagation();
       }
+      return;
+    }
+    if (
+      (e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight') &&
+      shouldHandleFormulaMentionArrow(app, overlayInput, overlayRaw, e)
+    ) {
+      e.preventDefault();
+      app.handleCellMentionNavigation(sourceInput, e.key, {
+        jump: !!(e.metaKey || e.ctrlKey),
+        extendRange: !!e.shiftKey,
+        origin: 'cell',
+      });
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {
