@@ -16,6 +16,19 @@ function restoreMentionEditorValue(input, value, start, end) {
   }
 }
 
+function getMentionAutocompleteInsertToken(item, mode) {
+  var source = item && typeof item === 'object' ? item : null;
+  if (!source) return '';
+  if (
+    mode !== 'report' &&
+    typeof source.formulaToken === 'string' &&
+    source.formulaToken
+  ) {
+    return source.formulaToken;
+  }
+  return typeof source.token === 'string' ? source.token : '';
+}
+
 function applyReportEditorMentionSelection(app, state, item) {
   var editor = state && state.input ? state.input : null;
   var textNode = state && state.textNode ? state.textNode : null;
@@ -23,8 +36,7 @@ function applyReportEditorMentionSelection(app, state, item) {
     !editor ||
     !textNode ||
     textNode.nodeType !== Node.TEXT_NODE ||
-    !item ||
-    typeof item.token !== 'string'
+    !item
   ) {
     hideMentionAutocomplete(app);
     return;
@@ -33,7 +45,12 @@ function applyReportEditorMentionSelection(app, state, item) {
   var source = String(textNode.nodeValue || '');
   var start = Number.isInteger(state.startOffset) ? state.startOffset : 0;
   var end = Number.isInteger(state.endOffset) ? state.endOffset : start;
-  var insertedToken = String(item.token || '') + ' ';
+  var insertedToken = getMentionAutocompleteInsertToken(item, 'report');
+  if (!insertedToken) {
+    hideMentionAutocomplete(app);
+    return;
+  }
+  insertedToken = String(insertedToken) + ' ';
   var nextValue = source.slice(0, start) + insertedToken + source.slice(end);
   textNode.nodeValue = nextValue;
 
@@ -207,7 +224,7 @@ export function getMentionAutocompleteItems(app, query, marker) {
   var target = String(query == null ? '' : query).toLowerCase();
   var items = [];
   var seen = {};
-  var addItem = function (kind, label, token, search) {
+  var addItem = function (kind, label, token, search, extra) {
     var key = token.toLowerCase();
     if (seen[key]) return;
     var hay = (
@@ -219,12 +236,16 @@ export function getMentionAutocompleteItems(app, query, marker) {
     ).toLowerCase();
     if (target && hay.indexOf(target) === -1) return;
     seen[key] = true;
-    items.push({
+    var entry = {
       kind: kind,
       label: label,
       token: token,
       search: search || '',
-    });
+    };
+    if (extra && typeof extra === 'object') {
+      Object.assign(entry, extra);
+    }
+    items.push(entry);
   };
   var formatSheetCellToken = function (sheetName, cellId) {
     var normalizedSheet = String(sheetName || '');
@@ -244,6 +265,14 @@ export function getMentionAutocompleteItems(app, query, marker) {
         : '';
     if (namedRef) return 'File:@' + namedRef;
     return 'File:' + formatSheetCellToken(sheetName, cellId);
+  };
+  var formatAttachmentFormulaToken = function (sheetId, sheetName, cellId) {
+    var namedRef =
+      app.storage && typeof app.storage.getCellNameFor === 'function'
+        ? String(app.storage.getCellNameFor(sheetId, cellId) || '').trim()
+        : '';
+    if (namedRef) return marker + namedRef;
+    return formatSheetCellToken(sheetName, cellId);
   };
 
   if (marker === '/') {
@@ -310,6 +339,13 @@ export function getMentionAutocompleteItems(app, query, marker) {
       'File: ' + fileLabel + '  ' + location,
       formatAttachmentToken(entry.sheetId, tab.name, entry.cellId),
       fileLabel + ' file attachment ' + location,
+      {
+        formulaToken: formatAttachmentFormulaToken(
+          entry.sheetId,
+          tab.name,
+          entry.cellId,
+        ),
+      },
     );
   }
 
@@ -484,10 +520,13 @@ export function applyMentionAutocompleteSelection(app, index) {
     return;
   }
 
+  var insertedToken = getMentionAutocompleteInsertToken(item, 'default');
+  if (!insertedToken) return hideMentionAutocomplete(app);
   var value = String(input.value == null ? '' : input.value);
-  var next = value.slice(0, state.start) + item.token + value.slice(state.end);
+  var next =
+    value.slice(0, state.start) + insertedToken + value.slice(state.end);
   input.value = next;
-  var caret = state.start + item.token.length;
+  var caret = state.start + insertedToken.length;
   if (app && typeof app.setEditorSelectionRange === 'function') {
     app.setEditorSelectionRange(caret, caret, input);
   } else if (typeof input.setSelectionRange === 'function') {
