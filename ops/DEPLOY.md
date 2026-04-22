@@ -126,6 +126,7 @@ Follow logs:
 
 ```bash
 docker compose -f docker-compose.server.yml logs -f caddy
+docker compose -f docker-compose.server.yml logs -f search
 docker compose -f docker-compose.server.yml logs -f web
 docker compose -f docker-compose.server.yml logs -f worker
 docker compose -f docker-compose.server.yml logs -f nats
@@ -135,6 +136,7 @@ Or:
 
 ```bash
 ./ops/deploy.sh logs caddy
+./ops/deploy.sh logs search
 ./ops/deploy.sh logs web
 ./ops/deploy.sh logs worker
 ./ops/deploy.sh logs nats
@@ -200,6 +202,9 @@ The current stack runs:
 - `caddy`
   - TLS termination
   - reverse proxy for the public app hostname
+- `search`
+  - local E5 embedding service used by vector formulas
+  - downloads the configured model on first boot if the cache volume is empty
 - `web`
   - Express app
   - websocket server
@@ -220,6 +225,17 @@ Persistent Docker volumes:
   - artifacts under `/app/.data/artifacts`
 - `metacells_nats_data`
   - JetStream storage under `/data`
+- `metacells_search_model_cache`
+  - cached Hugging Face model snapshots for the `search` service
+
+The default server env example already points `METACELLS_SEARCH_API_URL` at
+`http://search:8000`, so the bundled `web` and `worker` containers talk to the
+internal Docker service without extra host-level port exposure.
+
+On the first deploy, `search` may take a while to become healthy because it
+checks the local cache and downloads the model if it is missing. The cache is
+stored in the dedicated Docker volume so later restarts do not have to download
+the model again.
 
 ## Health Checks
 

@@ -1,4 +1,29 @@
 services:
+  search:
+    build:
+      context: ./services/search
+      dockerfile: Dockerfile
+    image: metacells-search:server
+    init: true
+    restart: unless-stopped
+    environment:
+      SEARCH_E5_MODEL: ${SEARCH_E5_MODEL:-intfloat/multilingual-e5-base}
+      SEARCH_MODEL_CACHE_DIR: /app/.cache/search-models
+    volumes:
+      - metacells_search_model_cache:/app/.cache/search-models
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status == 200 else 1)
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10m
+    cpus: 2
+    mem_limit: 4g
+
   caddy:
     image: caddy:2.10-alpine
     init: true
@@ -25,10 +50,14 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      METACELLS_SEARCH_API_URL: ${METACELLS_SEARCH_API_URL:-http://search:8000}
     volumes:
       - metacells_app_data:/app/.data
     depends_on:
       nats:
+        condition: service_healthy
+      search:
         condition: service_healthy
     healthcheck:
       test:
@@ -56,11 +85,14 @@ services:
       - .env
     environment:
       METACELLS_ROLE: worker
+      METACELLS_SEARCH_API_URL: ${METACELLS_SEARCH_API_URL:-http://search:8000}
     command: ["node", "worker.js"]
     volumes:
       - metacells_app_data:/app/.data
     depends_on:
       nats:
+        condition: service_healthy
+      search:
         condition: service_healthy
     cpus: 4
     mem_limit: 8g
@@ -105,3 +137,4 @@ volumes:
   caddy_config:
   metacells_app_data:
   metacells_nats_data:
+  metacells_search_model_cache:

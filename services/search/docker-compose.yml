@@ -1,0 +1,15 @@
+services:
+  search:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      SEARCH_E5_MODEL: intfloat/multilingual-e5-base
+      SEARCH_MODEL_CACHE_DIR: /app/.cache/search-models
+    volumes:
+      - search_model_cache:/app/.cache/search-models
+
+volumes:
+  search_model_cache:

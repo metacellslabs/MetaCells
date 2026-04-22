@@ -10,6 +10,9 @@ _build/
 .desktop-runtime/
 .desktop-cache/
 .desktop-tools/
+services/search/.venv/
+services/search/.cache/
+services/search/__pycache__/
 
 # Meteor Modern-Tools build context directories
 _build
