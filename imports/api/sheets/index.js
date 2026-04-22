@@ -3,6 +3,7 @@ import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { getDb } from '../../../lib/db.js';
+import { logOperationalEvent } from '../../../lib/operational-log.js';
 import {
   buildExplicitTargetCellMap,
   buildTargetCellMap,
@@ -346,7 +347,50 @@ async function resolveRequiredChannelsForFormula(sheetDocument, activeSheetId, c
 
 export const Sheets = defineModel('sheets');
 const runtimeMutationQueueBySheetId = new Map();
+const attachmentRecoveryJobQueryCache = new Map();
+const ATTACHMENT_RECOVERY_JOB_QUERY_HIT_TTL_MS = 500;
+const ATTACHMENT_RECOVERY_JOB_QUERY_MISS_TTL_MS = 10000;
+const PENDING_ATTACHMENT_MISSING_JOB_GRACE_MS = 5000;
 export { RecomputeTraces };
+
+function withAttachmentRecoveryJobQueryCache(key, ttlMs, load, ttlResolver = null) {
+  const normalizedKey = String(key || '').trim();
+  if (!normalizedKey) {
+    return Promise.resolve().then(load);
+  }
+  const now = Date.now();
+  const current = attachmentRecoveryJobQueryCache.get(normalizedKey);
+  if (current && current.expiresAt > now && current.data !== undefined) {
+    return Promise.resolve({ value: current.data, cacheHit: true });
+  }
+  if (current && current.promise) {
+    return current.promise.then((value) => ({ value, cacheHit: true }));
+  }
+  const promise = Promise.resolve()
+    .then(load)
+    .then((value) => {
+      const resolvedTtlMs =
+        typeof ttlResolver === 'function'
+          ? ttlResolver(value, ttlMs)
+          : ttlMs;
+      attachmentRecoveryJobQueryCache.set(normalizedKey, {
+        data: value,
+        promise: null,
+        expiresAt: Date.now() + Math.max(50, Number(resolvedTtlMs) || 250),
+      });
+      return value;
+    })
+    .catch((error) => {
+      attachmentRecoveryJobQueryCache.delete(normalizedKey);
+      throw error;
+    });
+  attachmentRecoveryJobQueryCache.set(normalizedKey, {
+    data: undefined,
+    promise,
+    expiresAt: now + Math.max(50, Number(ttlMs) || 250),
+  });
+  return promise.then((value) => ({ value, cacheHit: false }));
+}
 
 function collectChangedSignalKinds(signals) {
   const result = {};
@@ -1217,13 +1261,6 @@ function parseAttachmentStartedAt(attachment, sheetDocument) {
     const startedAt = new Date(startedAtText);
     if (!Number.isNaN(startedAt.getTime())) return startedAt;
   }
-  const runtimeUpdatedAt =
-    sheetDocument && sheetDocument.runtimeUpdatedAt
-      ? new Date(sheetDocument.runtimeUpdatedAt)
-      : null;
-  if (runtimeUpdatedAt && !Number.isNaN(runtimeUpdatedAt.getTime())) {
-    return runtimeUpdatedAt;
-  }
   const updatedAt =
     sheetDocument && sheetDocument.updatedAt
       ? new Date(sheetDocument.updatedAt)
@@ -1256,32 +1293,39 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
 ) {
   const source = attachment && typeof attachment === 'object' ? attachment : {};
   const payload = job && job.payload && typeof job.payload === 'object' ? job.payload : {};
-  const binaryArtifactId = String(payload.binaryArtifactId || '').trim();
+  const result = job && job.result && typeof job.result === 'object' ? job.result : {};
+  const binaryArtifactId = String(
+    result.binaryArtifactId || payload.binaryArtifactId || '',
+  ).trim();
   if (!binaryArtifactId) return null;
-  const binaryArtifact = await getArtifactById(binaryArtifactId);
-  if (!binaryArtifact) return null;
   const extractedContent =
     job && Object.prototype.hasOwnProperty.call(job, 'result')
       ? typeof job.result === 'object' && job.result
         ? String(job.result.content || '')
         : String(job.result == null ? '' : job.result)
       : '';
+  let contentArtifactId = String(result.contentArtifactId || '').trim();
+  let binaryArtifact = null;
+  if (!contentArtifactId || !String(result.downloadUrl || '').trim()) {
+    binaryArtifact = await getArtifactById(binaryArtifactId);
+    if (!binaryArtifact) return null;
+  }
   const infoMessage =
-    job &&
-    job.result &&
-    typeof job.result === 'object' &&
-    String(job.result.info || '').trim()
-      ? String(job.result.info || '').trim()
+    String(result.info || '').trim()
+      ? String(result.info || '').trim()
       : '';
   const thumbnails =
-    job && job.result && typeof job.result === 'object'
-      ? normalizeAttachmentThumbnails(job.result.thumbnails)
-      : null;
-  const textArtifact = extractedContent
-    ? await createTextArtifact({
+    normalizeAttachmentThumbnails(result.thumbnails);
+  if (!contentArtifactId && extractedContent) {
+    const textArtifact = await createTextArtifact({
         text: extractedContent,
         mimeType: 'text/plain; charset=utf-8',
-        fileName: `${String(binaryArtifact.fileName || source.name || 'attachment')}.txt`,
+        fileName: `${String(
+          result.name ||
+            (binaryArtifact && binaryArtifact.fileName) ||
+            source.name ||
+            'attachment',
+        )}.txt`,
         owner: {
           ownerType: 'workbook-cell',
           ownerId: [
@@ -1290,22 +1334,28 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
             String(cellId || '').trim().toUpperCase(),
           ].join(':'),
         },
-      })
-    : null;
-  const mimeType = String(binaryArtifact.mimeType || source.type || '').trim();
+      });
+    contentArtifactId = String((textArtifact && textArtifact._id) || '').trim();
+  }
+  const mimeType = String(
+    result.type || (binaryArtifact && binaryArtifact.mimeType) || source.type || '',
+  ).trim();
   return externalizeAttachmentPayloadContent(
     {
     ...source,
-    name: String(source.name || binaryArtifact.fileName || '').trim(),
+    name: String(
+      source.name || result.name || (binaryArtifact && binaryArtifact.fileName) || '',
+    ).trim(),
     type: mimeType,
     content: extractedContent,
-    contentArtifactId: String((textArtifact && textArtifact._id) || '').trim(),
+    contentArtifactId,
     binaryArtifactId,
-    downloadUrl: buildArtifactPath(binaryArtifactId),
+    downloadUrl: String(result.downloadUrl || '').trim() || buildArtifactPath(binaryArtifactId),
     previewUrl:
-      mimeType.toLowerCase().indexOf('image/') === 0
+      String(result.previewUrl || '').trim() ||
+      (mimeType.toLowerCase().indexOf('image/') === 0
         ? buildArtifactPath(binaryArtifactId)
-        : '',
+        : ''),
     ...(thumbnails ? { thumbnails } : {}),
     statusText: '',
     error: '',
@@ -1365,6 +1415,111 @@ async function findLatestAttachmentJob(
   );
 }
 
+async function findLatestAttachmentJobsForRecovery(
+  sheetDocumentId,
+  sheetId,
+  cellId,
+  attachmentRequestIdInput = '',
+) {
+  const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  if (!normalizedSheetDocumentId || !normalizedSheetId || !normalizedCellId) {
+    return {
+      activeJob: null,
+      completedJob: null,
+      failedJob: null,
+      matchedJobCount: 0,
+    };
+  }
+  const selector = {
+    type: 'files.extract_content',
+    'payload.queueMeta.sheetDocumentId': normalizedSheetDocumentId,
+    'payload.queueMeta.activeSheetId': normalizedSheetId,
+    'payload.queueMeta.sourceCellId': normalizedCellId,
+    status: {
+      $in: [
+        JOB_STATUS.QUEUED,
+        JOB_STATUS.LEASED,
+        JOB_STATUS.RUNNING,
+        JOB_STATUS.RETRYING,
+        JOB_STATUS.COMPLETED,
+        JOB_STATUS.FAILED,
+        JOB_STATUS.CANCELLED,
+      ],
+    },
+  };
+  const attachmentRequestId = String(attachmentRequestIdInput || '').trim();
+  if (attachmentRequestId) {
+    selector['payload.queueMeta.attachmentRequestId'] = attachmentRequestId;
+  }
+  const cacheKey = [
+    normalizedSheetDocumentId,
+    normalizedSheetId,
+    normalizedCellId,
+    attachmentRequestId,
+  ].join(':');
+  const cachedLookup = await withAttachmentRecoveryJobQueryCache(
+    cacheKey,
+    ATTACHMENT_RECOVERY_JOB_QUERY_HIT_TTL_MS,
+    () =>
+      Jobs.find(selector, {
+        sort: { updatedAt: -1, completedAt: -1, createdAt: -1 },
+        fields: {
+          _id: 1,
+          status: 1,
+          payload: 1,
+          result: 1,
+          lastError: 1,
+          updatedAt: 1,
+          completedAt: 1,
+          createdAt: 1,
+        },
+      }).fetchAsync(),
+    (jobs) =>
+      Array.isArray(jobs) && jobs.length
+        ? ATTACHMENT_RECOVERY_JOB_QUERY_HIT_TTL_MS
+        : ATTACHMENT_RECOVERY_JOB_QUERY_MISS_TTL_MS,
+  );
+  const jobs = Array.isArray(cachedLookup.value) ? cachedLookup.value : [];
+  let activeJob = null;
+  let completedJob = null;
+  let failedJob = null;
+  for (let index = 0; index < jobs.length; index += 1) {
+    const job = jobs[index];
+    const status = String((job && job.status) || '').trim();
+    if (
+      !activeJob &&
+      (
+        status === JOB_STATUS.QUEUED ||
+        status === JOB_STATUS.LEASED ||
+        status === JOB_STATUS.RUNNING ||
+        status === JOB_STATUS.RETRYING
+      )
+    ) {
+      activeJob = job;
+      break;
+    }
+    if (!completedJob && status === JOB_STATUS.COMPLETED) {
+      completedJob = job;
+      continue;
+    }
+    if (
+      !failedJob &&
+      (status === JOB_STATUS.FAILED || status === JOB_STATUS.CANCELLED)
+    ) {
+      failedJob = job;
+    }
+  }
+  return {
+    activeJob,
+    completedJob,
+    failedJob,
+    matchedJobCount: jobs.length,
+    cacheHit: cachedLookup.cacheHit === true,
+  };
+}
+
 async function reconcilePendingAttachmentJobsForSheetDocument(
   sheetDocumentId,
   sheetDocument,
@@ -1394,6 +1549,16 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
   let recoveredSheets = 0;
   let recoveredCells = 0;
   const changedSheetIds = {};
+  let jobLookupMs = 0;
+  let payloadBuildMs = 0;
+  let cellWriteMs = 0;
+  let persistMutationMs = 0;
+  let matchedJobCount = 0;
+  let jobQueryCount = 0;
+  let jobCacheHitCount = 0;
+  let candidateWithStartedAtCount = 0;
+  let candidateWithAttachmentRequestIdCount = 0;
+  let missingStartedAtNoJobCount = 0;
 
   for (let index = 0; index < candidateEntries.length; index += 1) {
     const entry = candidateEntries[index];
@@ -1415,30 +1580,34 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
     const attachmentRequestId = String(
       attachment.attachmentRequestId || '',
     ).trim();
+    const attachmentStartedAt = parseAttachmentStartedAt(attachment, null);
+    if (attachmentStartedAt) {
+      candidateWithStartedAtCount += 1;
+    }
+    if (attachmentRequestId) {
+      candidateWithAttachmentRequestIdCount += 1;
+    }
 
-    const activeJob = await findLatestAttachmentJob(
+    const lookupStartedAt = Date.now();
+    const jobMatches = await findLatestAttachmentJobsForRecovery(
       queueWorkbookId,
       queueSheetId,
       queueCellId,
-      [
-        JOB_STATUS.QUEUED,
-        JOB_STATUS.LEASED,
-        JOB_STATUS.RUNNING,
-        JOB_STATUS.RETRYING,
-      ],
       attachmentRequestId,
     );
+    jobLookupMs += Date.now() - lookupStartedAt;
+    matchedJobCount += Number(jobMatches && jobMatches.matchedJobCount) || 0;
+    jobQueryCount += 1;
+    if (jobMatches && jobMatches.cacheHit === true) {
+      jobCacheHitCount += 1;
+    }
+    const activeJob = jobMatches ? jobMatches.activeJob : null;
     if (activeJob && activeJob._id) continue;
 
     let nextAttachment = null;
-    const completedJob = await findLatestAttachmentJob(
-      queueWorkbookId,
-      queueSheetId,
-      queueCellId,
-      [JOB_STATUS.COMPLETED],
-      attachmentRequestId,
-    );
+    const completedJob = jobMatches ? jobMatches.completedJob : null;
     if (completedJob && completedJob._id) {
+      const payloadStartedAt = Date.now();
       nextAttachment = await buildResolvedAttachmentPayloadFromCompletedJob(
         attachment,
         completedJob,
@@ -1446,16 +1615,11 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
         currentSheetId,
         currentCellId,
       );
+      payloadBuildMs += Date.now() - payloadStartedAt;
     }
 
     if (!nextAttachment) {
-      const failedJob = await findLatestAttachmentJob(
-        queueWorkbookId,
-        queueSheetId,
-        queueCellId,
-        [JOB_STATUS.FAILED, JOB_STATUS.CANCELLED],
-        attachmentRequestId,
-      );
+      const failedJob = jobMatches ? jobMatches.failedJob : null;
       if (failedJob && failedJob._id) {
         nextAttachment = cloneAttachmentFailurePayload(
           attachment,
@@ -1468,8 +1632,41 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
     }
 
     if (!nextAttachment) {
-      const startedAt = parseAttachmentStartedAt(attachment, sheetDocument);
-      const ageMs = startedAt ? Date.now() - startedAt.getTime() : timeoutMs + 1;
+      const ageMs = attachmentStartedAt ? Date.now() - attachmentStartedAt.getTime() : null;
+      if (
+        !(jobMatches && jobMatches.matchedJobCount) &&
+        !attachmentStartedAt
+      ) {
+        missingStartedAtNoJobCount += 1;
+        nextAttachment = cloneAttachmentFailurePayload(
+          attachment,
+          'File conversion state is stale. Try attaching the file again.',
+          normalizedSheetDocumentId,
+          currentSheetId,
+          currentCellId,
+        );
+      }
+    }
+
+    if (!nextAttachment) {
+      const ageMs = attachmentStartedAt ? Date.now() - attachmentStartedAt.getTime() : null;
+      if (
+        !(jobMatches && jobMatches.matchedJobCount) &&
+        ageMs != null &&
+        ageMs > PENDING_ATTACHMENT_MISSING_JOB_GRACE_MS
+      ) {
+        nextAttachment = cloneAttachmentFailurePayload(
+          attachment,
+          'File conversion job was not found. Try attaching the file again.',
+          normalizedSheetDocumentId,
+          currentSheetId,
+          currentCellId,
+        );
+      }
+    }
+
+    if (!nextAttachment) {
+      const ageMs = attachmentStartedAt ? Date.now() - attachmentStartedAt.getTime() : timeoutMs + 1;
       if (!(ageMs > timeoutMs)) continue;
       nextAttachment = cloneAttachmentFailurePayload(
         attachment,
@@ -1483,6 +1680,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
     if (!nextWorkbook.sheets[currentSheetId] || !nextWorkbook.sheets[currentSheetId].cells) {
       continue;
     }
+    const cellWriteStartedAt = Date.now();
     await setWorkbookCellSourceCompact(
       nextWorkbook,
       currentSheetId,
@@ -1493,6 +1691,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
         scope: 'runtime-workbook',
       },
     );
+    cellWriteMs += Date.now() - cellWriteStartedAt;
     if (!changedSheetIds[currentSheetId]) {
       changedSheetIds[currentSheetId] = true;
       recoveredSheets += 1;
@@ -1501,17 +1700,53 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
   }
 
   if (!recoveredCells) {
-    return { recoveredSheets: 0, recoveredCells: 0, workbook: mergedWorkbook };
+    return {
+      recoveredSheets: 0,
+      recoveredCells: 0,
+      workbook: mergedWorkbook,
+      candidateCellCount: candidateEntries.length,
+      jobQueryCount,
+      matchedJobCount,
+      jobCacheHitCount,
+      candidateWithStartedAtCount,
+      candidateWithAttachmentRequestIdCount,
+      missingStartedAtNoJobCount,
+      timings: {
+        jobLookupMs,
+        payloadBuildMs,
+        cellWriteMs,
+        persistMutationMs,
+      },
+    };
   }
 
+  const persistStartedAt = Date.now();
   await applyRuntimeWorkbookMutation({
     sheetDocumentId: normalizedSheetDocumentId,
     activeSheetId: String(Object.keys(changedSheetIds)[0] || '').trim(),
     previousWorkbook: workbook,
     nextWorkbook,
   });
+  persistMutationMs += Date.now() - persistStartedAt;
 
-  return { recoveredSheets, recoveredCells, workbook: nextWorkbook };
+  return {
+    recoveredSheets,
+    recoveredCells,
+    workbook: nextWorkbook,
+    candidateCellCount: candidateEntries.length,
+    jobQueryCount,
+    matchedJobCount,
+    jobCacheHitCount,
+    candidateWithStartedAtCount,
+    candidateWithAttachmentRequestIdCount,
+    missingStartedAtNoJobCount,
+    timings: {
+      jobLookupMs,
+      payloadBuildMs,
+      cellWriteMs,
+      persistMutationMs,
+    },
+  };
 }
 
 function publishSheetsEvent(type, payload = {}) {
@@ -4089,6 +4324,17 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
     }
     return true;
   };
+  const hasMeaningfulPersistedCell = (cellValue) =>
+    !!normalizeDocumentPersistCellRecord(cellValue);
+  const isBrokenPendingAttachmentCell = (cellValue) => {
+    const attachment = parseAttachmentSourceValue(getCellSourceText(cellValue));
+    if (!attachment) return false;
+    if (attachment.pending !== true && attachment.converting !== true) {
+      return false;
+    }
+    return !String(attachment.startedAt || '').trim() &&
+      !String(attachment.attachmentRequestId || '').trim();
+  };
   const pruneStaleGeneratedCells = () => {
     let changed = true;
     while (changed) {
@@ -4259,13 +4505,24 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
         }
         const previousCell =
           getWorkbookCellRecord(persistedWorkbook, sheetId, cellId) || {};
+        const mergedCandidateCell = {
+          ...previousCell,
+          ...normalizedClientCell,
+        };
+        if (isBrokenPendingAttachmentCell(mergedCandidateCell)) {
+          if (hasMeaningfulPersistedCell(previousCell)) {
+            setWorkbookCellRecord(mergedWorkbook, sheetId, cellId, {
+              ...previousCell,
+            });
+          }
+          return;
+        }
         setWorkbookCellRecord(
           mergedWorkbook,
           sheetId,
           cellId,
           normalizeMergedDocumentCell(previousCell, {
-            ...previousCell,
-            ...normalizedClientCell,
+            ...mergedCandidateCell,
           }),
         );
       },
@@ -6312,8 +6569,16 @@ function roundTimingMs(value) {
 
 function logStructuredSlowWorkbookMethod(method, startedAt, meta = {}) {
   const durationMs = Date.now() - startedAt;
-  if (durationMs < 1000) return;
   const payload = meta && typeof meta === 'object' ? meta : {};
+  const thresholdMs = Math.max(
+    0,
+    Number(
+      payload.thresholdMs == null
+        ? 1000
+        : payload.thresholdMs,
+    ) || 0,
+  );
+  if (durationMs < thresholdMs) return;
   const phases = Array.isArray(payload.phases) ? payload.phases : [];
   const normalizedPhases = phases
     .filter((phase) => phase && phase.name)
@@ -6334,7 +6599,9 @@ function logStructuredSlowWorkbookMethod(method, startedAt, meta = {}) {
       if (
         key === 'phases' ||
         key === 'computeMetrics' ||
-        key === 'phaseStartedAt'
+        key === 'phaseStartedAt' ||
+        key === 'thresholdMs' ||
+        key === 'request'
       ) {
         return result;
       }
@@ -6377,10 +6644,66 @@ function logStructuredSlowWorkbookMethod(method, startedAt, meta = {}) {
         }
       : {}),
   };
-  try {
-    console.warn('[rpc] slow detail', JSON.stringify(slowDetailPayload, null, 2));
-  } catch (_error) {
-    console.warn('[rpc] slow detail', slowDetailPayload);
+  const compactSlowDetailPayload = {
+    method: slowDetailPayload.method,
+    durationMs: slowDetailPayload.durationMs,
+    ...(Object.prototype.hasOwnProperty.call(slowDetailPayload, 'sheetId')
+      ? { sheetId: slowDetailPayload.sheetId }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(slowDetailPayload, 'activeSheetId')
+      ? { activeSheetId: slowDetailPayload.activeSheetId }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(slowDetailPayload, 'changeCount')
+      ? { changeCount: slowDetailPayload.changeCount }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(slowDetailPayload, 'changedSignalCount')
+      ? { changedSignalCount: slowDetailPayload.changedSignalCount }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(slowDetailPayload, 'targetCellCount')
+      ? { targetCellCount: slowDetailPayload.targetCellCount }
+      : {}),
+    ...(normalizedPhases.length
+      ? {
+          topPhases: normalizedPhases.slice(0, 3),
+        }
+      : {}),
+    ...(computeMetrics &&
+    ((computeMetrics.durations &&
+      Object.keys(computeMetrics.durations).length) ||
+      (computeMetrics.counts && Object.keys(computeMetrics.counts).length))
+      ? {
+          compute: {
+            ...(computeMetrics.durations &&
+            Object.keys(computeMetrics.durations).length
+              ? {
+                  durations: Object.keys(computeMetrics.durations).reduce(
+                    (result, key) => {
+                      result[key] = roundTimingMs(computeMetrics.durations[key]);
+                      return result;
+                    },
+                    {},
+                  ),
+                }
+              : {}),
+            ...(computeMetrics.counts &&
+            Object.keys(computeMetrics.counts).length
+              ? {
+                  counts: computeMetrics.counts,
+                }
+              : {}),
+          },
+        }
+      : {}),
+  };
+  const request =
+    payload.request && typeof payload.request === 'object'
+      ? payload.request
+      : null;
+  if (request) {
+    if (!request._metacellsRpcLog || typeof request._metacellsRpcLog !== 'object') {
+      request._metacellsRpcLog = {};
+    }
+    request._metacellsRpcLog.rpcSlowDetail = compactSlowDetailPayload;
   }
 }
 
@@ -7382,6 +7705,7 @@ registerMethods({
       sheetId,
       changeCount: changes.length,
       changedFormulaSignalCount: changedFormulaSignals.length,
+      request: this && this.request ? this.request : null,
       phases,
       computeMetrics,
     });
@@ -7454,6 +7778,11 @@ registerMethods({
       typeof options === 'object' &&
       options.includeWorkbookSnapshot
     );
+    const includeValues = !(
+      options &&
+      typeof options === 'object' &&
+      options.includeValues === false
+    );
 
     const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
     recordPhase('requireAccessibleSheetDocument');
@@ -7513,6 +7842,65 @@ registerMethods({
         recoveredPendingAttachments &&
         recoveredPendingAttachments.recoveredCells
           ? recoveredPendingAttachments.recoveredCells
+          : 0,
+      candidateCellCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.candidateCellCount
+          ? recoveredPendingAttachments.candidateCellCount
+          : 0,
+      jobQueryCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.jobQueryCount
+          ? recoveredPendingAttachments.jobQueryCount
+          : 0,
+      matchedJobCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.matchedJobCount
+          ? recoveredPendingAttachments.matchedJobCount
+          : 0,
+      jobCacheHitCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.jobCacheHitCount
+          ? recoveredPendingAttachments.jobCacheHitCount
+          : 0,
+      candidateWithStartedAtCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.candidateWithStartedAtCount
+          ? recoveredPendingAttachments.candidateWithStartedAtCount
+          : 0,
+      candidateWithAttachmentRequestIdCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.candidateWithAttachmentRequestIdCount
+          ? recoveredPendingAttachments.candidateWithAttachmentRequestIdCount
+          : 0,
+      missingStartedAtNoJobCount:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.missingStartedAtNoJobCount
+          ? recoveredPendingAttachments.missingStartedAtNoJobCount
+          : 0,
+      jobLookupMs:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.timings &&
+        recoveredPendingAttachments.timings.jobLookupMs
+          ? recoveredPendingAttachments.timings.jobLookupMs
+          : 0,
+      payloadBuildMs:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.timings &&
+        recoveredPendingAttachments.timings.payloadBuildMs
+          ? recoveredPendingAttachments.timings.payloadBuildMs
+          : 0,
+      cellWriteMs:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.timings &&
+        recoveredPendingAttachments.timings.cellWriteMs
+          ? recoveredPendingAttachments.timings.cellWriteMs
+          : 0,
+      persistMutationMs:
+        recoveredPendingAttachments &&
+        recoveredPendingAttachments.timings &&
+        recoveredPendingAttachments.timings.persistMutationMs
+          ? recoveredPendingAttachments.timings.persistMutationMs
           : 0,
     });
     if (
@@ -7746,63 +8134,6 @@ registerMethods({
             ? Object.keys(computeExplicitTargetCellMap[activeSheetId]).length
             : 0,
       });
-      const nextWorkbookAfterChannelHistory =
-      result && result.workbook
-        ? await (async () => {
-            const mentionedLabels = [
-              ...new Set(
-                listWorkbookCellEntries(
-                  decodeWorkbookDocument(result.workbook || {}),
-                )
-                  .flatMap(({ cell }) =>
-                    extractChannelMentionLabels(getCellSourceText(cell)),
-                  )
-                  .map((label) => normalizeChannelLabel(label))
-                  .filter(Boolean),
-              ),
-            ];
-            let nextWorkbook = result.workbook;
-            for (let i = 0; i < mentionedLabels.length; i += 1) {
-              nextWorkbook = await runChannelBatchForWorkbook({
-                sheetDocumentId: sheetId,
-                workbook: nextWorkbook,
-                channelLabel: mentionedLabels[i],
-                channelPayloads,
-                historyOnly: true,
-              });
-            }
-            return nextWorkbook;
-          })()
-        : result && result.workbook;
-      recordPhase('runChannelHistory');
-      if (nextWorkbookAfterChannelHistory && result) {
-        const previousWorkbookBeforeChannelHistory = decodeWorkbookDocument(
-          result.workbook || {},
-        );
-        result.workbook = nextWorkbookAfterChannelHistory;
-        const mutationResult = await applyRuntimeWorkbookMutation({
-          sheetDocumentId: sheetId,
-          activeSheetId,
-          previousWorkbook: previousWorkbookBeforeChannelHistory,
-          nextWorkbook: result.workbook,
-          suppressEvents: bulkRecomputeMode,
-        });
-        runtimeRevision = String(
-          (mutationResult && mutationResult.runtimeRevision) || runtimeRevision || '',
-        );
-        if (mutationResult && mutationResult.workbook) {
-          result.workbook = mutationResult.workbook;
-        }
-        await syncWorkbookSchedulesAfterPersist(
-          {
-            sheetDocumentId: sheetId,
-            previousWorkbook: previousWorkbookBeforeChannelHistory,
-            nextWorkbook: result.workbook,
-          },
-          'Failed to sync workbook schedules after channel history persist',
-        );
-      }
-      recordPhase('persistChannelHistoryRuntime');
       if (profiler)
         profiler.step('compute.done', {
           values:
@@ -7829,13 +8160,6 @@ registerMethods({
       mergedResultWorkbook
         ? stripWorkbookAttachmentInlineData(mergedResultWorkbook)
         : null;
-    const workbookChangeSignals =
-      resultWorkbookForRuntimeDiff
-        ? collectChangedDependencySignals(
-            sourceWorkbookForRuntimeDiff,
-            resultWorkbookForRuntimeDiff,
-          )
-        : [];
     const changedCellIds =
       resultWorkbookForRuntimeDiff
         ? collectChangedRuntimeCellIdsForSheet(
@@ -7848,6 +8172,9 @@ registerMethods({
               .map((cellId) => String(cellId || '').toUpperCase())
               .filter(Boolean)
           : [];
+    recordPhase('collectChangedRuntimeCellIds', {
+      changedCellCount: changedCellIds.length,
+    });
     const runtimePatchCellIds = mergeCellIdLists(changedCellIds, bulkTargetCellIds);
     const runtimePatchBySheet =
       resultWorkbookForRuntimeDiff && runtimePatchCellIds.length
@@ -7861,6 +8188,9 @@ registerMethods({
             },
           )
         : null;
+      recordPhase('buildRuntimePatchBySheet', {
+        runtimePatchCellCount: runtimePatchCellIds.length,
+      });
 
       if (result && result.values && changedCellIds.length && !bulkRecomputeMode) {
         const pendingCellIds = changedCellIds.filter((cellId) => {
@@ -7899,6 +8229,9 @@ registerMethods({
         );
       }
       if (result && typeof result === 'object') {
+        if (!includeValues && Object.prototype.hasOwnProperty.call(result, 'values')) {
+          delete result.values;
+        }
         result.revision = String(runtimeRevision || documentRevision || '');
         result.documentRevision = documentRevision;
         result.runtimeRevision = String(runtimeRevision || '');
@@ -7908,6 +8241,11 @@ registerMethods({
           delete result.workbook;
         }
       }
+      recordPhase('finalizeResponsePayload', {
+        returnedValueCount:
+          result && result.values ? Object.keys(result.values).length : 0,
+        responseIncludesWorkbookSnapshot: includeWorkbookSnapshot,
+      });
       if (profiler) profiler.step('computeGrid.done');
       logComputePhase('sheets.computeGrid.method.done', {
         changedCellIds:
@@ -7920,8 +8258,10 @@ registerMethods({
         activeSheetId,
         changedSignalCount: changedSignals.length,
         targetCellCount: bulkTargetCellIds.length,
+        thresholdMs: 50,
         phases,
         computeMetrics,
+        request: this && this.request ? this.request : null,
       });
 
       return result;

@@ -75,6 +75,37 @@ function cacheSpreadsheetAppDomRefsRuntime(app) {
 
 var REPORT_TAB_ID = 'report';
 
+export function serializeAttachmentSource(payload) {
+  var normalizedThumbnails = normalizeAttachmentThumbnails(
+    payload && payload.thumbnails,
+  );
+  return (
+    '__ATTACHMENT__:' +
+    JSON.stringify({
+      name: String((payload && payload.name) || ''),
+      type: String((payload && payload.type) || ''),
+      content: String((payload && payload.content) || ''),
+      contentArtifactId: String((payload && payload.contentArtifactId) || ''),
+      binaryArtifactId: String((payload && payload.binaryArtifactId) || ''),
+      downloadUrl: String((payload && payload.downloadUrl) || ''),
+      previewUrl: String((payload && payload.previewUrl) || ''),
+      info: String((payload && payload.info) || ''),
+      ...(normalizedThumbnails ? { thumbnails: normalizedThumbnails } : {}),
+      statusText: String((payload && payload.statusText) || ''),
+      error: String((payload && payload.error) || ''),
+      startedAt: String((payload && payload.startedAt) || ''),
+      sheetDocumentId: String((payload && payload.sheetDocumentId) || ''),
+      sheetId: String((payload && payload.sheetId) || ''),
+      cellId: String((payload && payload.cellId) || '').toUpperCase(),
+      attachmentRequestId: String(
+        (payload && payload.attachmentRequestId) || '',
+      ),
+      pending: !!(payload && payload.pending),
+      converting: !!(payload && payload.converting),
+    })
+  );
+}
+
 function normalizeChannelSendRecipients(value) {
   if (Array.isArray(value)) {
     return value
@@ -307,31 +338,7 @@ export class SpreadsheetApp {
   }
 
   buildAttachmentSource(payload) {
-    var normalizedThumbnails = normalizeAttachmentThumbnails(
-      payload && payload.thumbnails,
-    );
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String((payload && payload.name) || ''),
-        type: String((payload && payload.type) || ''),
-        content: String((payload && payload.content) || ''),
-        contentArtifactId: String((payload && payload.contentArtifactId) || ''),
-        binaryArtifactId: String((payload && payload.binaryArtifactId) || ''),
-        downloadUrl: String((payload && payload.downloadUrl) || ''),
-        previewUrl: String((payload && payload.previewUrl) || ''),
-        info: String((payload && payload.info) || ''),
-        ...(normalizedThumbnails ? { thumbnails: normalizedThumbnails } : {}),
-        statusText: String((payload && payload.statusText) || ''),
-        error: String((payload && payload.error) || ''),
-        startedAt: String((payload && payload.startedAt) || ''),
-        sheetDocumentId: String((payload && payload.sheetDocumentId) || ''),
-        sheetId: String((payload && payload.sheetId) || ''),
-        cellId: String((payload && payload.cellId) || '').toUpperCase(),
-        pending: !!(payload && payload.pending),
-        converting: !!(payload && payload.converting),
-      })
-    );
+    return serializeAttachmentSource(payload);
   }
 
   initializeActiveSheetId() {

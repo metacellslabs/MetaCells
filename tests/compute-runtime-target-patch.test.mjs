@@ -7,6 +7,7 @@ import { invokeMethod } from '../lib/rpc.js';
 import { Sheets } from '../imports/api/sheets/index.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 import {
+  hasUncomputedCells,
   mergeComputeResultRenderCellIds,
   startUncomputedMonitor,
 } from '../imports/ui/metacell/runtime/compute-runtime.js';
@@ -177,6 +178,49 @@ test('computeGrid runtime patch externalizes long text payloads for explicit tar
   }
 });
 
+test('computeGrid can omit values while keeping runtime patch response hints', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Target runtime patch compact response',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        B2: {
+          source: 'hello',
+          sourceType: 'raw',
+          value: 'hello',
+          displayValue: 'hello',
+          displayShort: 'hello',
+          state: 'resolved',
+        },
+      },
+    },
+  };
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const result = await invokeMethod(
+      'sheets.computeGrid',
+      sheetDocumentId,
+      'sheet-1',
+      { targetCellIds: ['B2'], includeValues: false },
+    );
+
+    assert.equal(Object.prototype.hasOwnProperty.call(result, 'values'), false);
+    assert.deepStrictEqual(result.changedCellIds, []);
+    assert.equal(result.runtimePatchBySheet?.['sheet-1']?.B2?.displayValue, 'hello');
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
 test('compute refresh render targets include patch keys and hinted targets', () => {
   assert.deepStrictEqual(
     mergeComputeResultRenderCellIds(['C3'], { F22: { value: '132' } }, ['F22']),
@@ -252,6 +296,116 @@ test('uncomputed monitor keeps polling until background compute is enabled', () 
   } finally {
     globalThis.window = previousWindow;
   }
+});
+
+test('uncomputed monitor backs off after unauthorized refresh failures', async () => {
+  const previousWindow = globalThis.window;
+  const timers = [];
+  globalThis.window = {
+    setTimeout(callback, delay) {
+      timers.push({
+        callback,
+        delay: Number(delay) || 0,
+      });
+      return timers.length;
+    },
+    clearTimeout() {},
+  };
+
+  const app = {
+    uncomputedMonitorMs: 250,
+    uncomputedMonitorUnauthorizedBackoffMs: 5000,
+    uncomputedMonitorId: null,
+    backgroundComputeEnabled: true,
+    bulkRecomputeActive: false,
+    serverPushEventsEnabled: true,
+    activeSheetId: 'sheet-1',
+    inputs: [{ id: 'E8' }],
+    storage: {
+      getCellState() {
+        return 'stale';
+      },
+    },
+    aiService: {
+      hasInFlightWork() {
+        return false;
+      },
+    },
+    isReportActive() {
+      return false;
+    },
+    hasActiveEditSession() {
+      return false;
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    getRawCellValue() {
+      return '=IMAGE("poster")';
+    },
+    getCellMeta() {
+      return null;
+    },
+    isExplicitAsyncFormulaRaw() {
+      return true;
+    },
+    refreshVisibleSheetFromServer() {
+      return Promise.reject({
+        statusCode: 401,
+        error: 'unauthorized',
+        message: 'Unauthorized',
+      });
+    },
+  };
+
+  try {
+    startUncomputedMonitor(app);
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].delay, 250);
+
+    timers.shift().callback();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].delay, 5000);
+    assert.ok(Number(app.uncomputedMonitorBlockedUntil || 0) > Date.now());
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+test('resolved formulas with empty display are not treated as uncomputed', () => {
+  const app = {
+    serverPushEventsEnabled: true,
+    activeSheetId: 'sheet-1',
+    inputs: [{ id: 'E8' }],
+    storage: {
+      getCellState() {
+        return 'resolved';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+    },
+    isReportActive() {
+      return false;
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    getRawCellValue() {
+      return '=INSTAGRAM_POST()';
+    },
+    getCellMeta() {
+      return null;
+    },
+    isExplicitAsyncFormulaRaw() {
+      return true;
+    },
+  };
+
+  assert.equal(hasUncomputedCells(app), false);
 });
 
 test('editing render may replace stale progress placeholder with resolved value', () => {

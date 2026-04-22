@@ -342,6 +342,10 @@ function readClipboardFileFallback() {
 async function applyAttachmentFileToCell(app, ctx, file) {
   if (!app || !ctx || !file) return false;
   try {
+    var startedAt = String(
+      ctx.startedAt || new Date().toISOString(),
+    ).trim();
+    ctx.startedAt = startedAt;
     var attachmentRequestId = String(
       ctx.attachmentRequestId || createAttachmentRequestId(),
     ).trim();
@@ -354,7 +358,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         type: file.type || '',
         statusText: 'Converting file...',
         error: '',
-        startedAt: new Date().toISOString(),
+        startedAt: startedAt,
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
         sheetId: String((ctx && ctx.sheetId) || ''),
         cellId: String((ctx && ctx.cellId) || '').toUpperCase(),

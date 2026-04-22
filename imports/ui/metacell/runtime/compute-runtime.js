@@ -129,6 +129,46 @@ function isRevisionOlderThan(nextRevision, currentRevision) {
   return next < current;
 }
 
+function isUnauthorizedRpcError(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (Number(error.statusCode || 0) === 401) return true;
+  return String(error.error || '').trim().toLowerCase() === 'unauthorized';
+}
+
+function clearUncomputedMonitorFailure(app) {
+  if (!app || typeof app !== 'object') return;
+  app.uncomputedMonitorFailureCount = 0;
+  app.uncomputedMonitorBlockedUntil = 0;
+  app.uncomputedMonitorLastError = '';
+}
+
+function recordUncomputedMonitorFailure(app, error) {
+  if (!app || typeof app !== 'object') return;
+  var failureCount = Number(app.uncomputedMonitorFailureCount || 0) + 1;
+  var now = Date.now();
+  var blockedUntil = 0;
+  if (isUnauthorizedRpcError(error)) {
+    blockedUntil =
+      now + Math.max(1000, Number(app.uncomputedMonitorUnauthorizedBackoffMs) || 60000);
+  } else {
+    var baseDelayMs = Math.max(
+      250,
+      Number(app.uncomputedMonitorFailureBackoffMs) || 5000,
+    );
+    var maxDelayMs = Math.max(
+      baseDelayMs,
+      Number(app.uncomputedMonitorFailureMaxBackoffMs) || 60000,
+    );
+    blockedUntil =
+      now + Math.min(maxDelayMs, baseDelayMs * Math.pow(2, failureCount - 1));
+  }
+  app.uncomputedMonitorFailureCount = failureCount;
+  app.uncomputedMonitorBlockedUntil = blockedUntil;
+  app.uncomputedMonitorLastError = String(
+    error && error.message ? error.message : error || '',
+  );
+}
+
 function getStoredCellSourceVersion(app, sheetId, cellId) {
   try {
     if (
@@ -331,9 +371,11 @@ export function fetchAndApplyFullWorkbookSnapshot(app) {
       if (sheetData && sheetData.runtimeRevision) {
         app.serverWorkbookRevision = String(sheetData.runtimeRevision || '');
       }
+      clearUncomputedMonitorFailure(app);
       return applyFullWorkbookSnapshot(app, workbook);
     })
-    .catch(function () {
+    .catch(function (error) {
+      recordUncomputedMonitorFailure(app, error);
       return false;
     });
 }
@@ -543,6 +585,7 @@ export function computeAll(app) {
   rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
+    includeValues: false,
     traceId: trace && trace.id ? trace.id : '',
     computeReason: String(options.computeReason || options.computeReasonAI || ''),
     computeDispatchStrategy: String(options.computeDispatchStrategy || 'computeAll'),
@@ -586,6 +629,7 @@ export function computeAll(app) {
       if (result && result.runtimeRevision) {
         app.serverWorkbookRevision = String(result.runtimeRevision || '');
       }
+      clearUncomputedMonitorFailure(app);
       if (result && result.documentRevision) {
         if (
           app.storage &&
@@ -688,6 +732,7 @@ export function computeAll(app) {
     })
     .catch(function (error) {
       console.error('[sheet] computeAll failed', error);
+      recordUncomputedMonitorFailure(app, error);
       if (error && String(error.error || '').toLowerCase() === 'conflict') {
         handleComputeConflict(app, options);
       }
@@ -754,6 +799,7 @@ export function refreshVisibleSheetFromServer(app) {
   var requestPromise = rpc('sheets.computeGrid', app.sheetDocumentId, activeSheetId, {
     forceRefreshAI: forceRefreshAI,
     manualTriggerAI: false,
+    includeValues: false,
     computeReason: String(options.computeReason || options.computeReasonAI || ''),
     computeDispatchStrategy: String(
       options.computeDispatchStrategy || 'refreshVisibleSheetFromServer'
@@ -785,6 +831,7 @@ export function refreshVisibleSheetFromServer(app) {
       if (result && result.runtimeRevision) {
         app.serverWorkbookRevision = String(result.runtimeRevision || '');
       }
+      clearUncomputedMonitorFailure(app);
       if (result && result.documentRevision) {
         if (
           app.storage &&
@@ -877,6 +924,7 @@ export function refreshVisibleSheetFromServer(app) {
     })
     .catch(function (error) {
       console.error('[sheet] refreshVisibleSheetFromServer failed', error);
+      recordUncomputedMonitorFailure(app, error);
       if (error && String(error.error || '').toLowerCase() === 'conflict') {
         return handleComputeConflict(app, {
           forceRefreshAI: forceRefreshAI,
@@ -925,6 +973,7 @@ function needsFormulaRecompute(app, sheetId, input, options) {
     return false;
   }
   if (state === 'pending' || state === 'stale') return true;
+  if (state === 'resolved') return false;
   var display = String(app.storage.getCellDisplayValue(sheetId, input.id) || '');
   if (opts.ignoreAsyncPending && isExplicitAsync && display === '...') {
     return false;
@@ -997,7 +1046,12 @@ function scheduleUncomputedCheck(app) {
     window.clearTimeout(app.uncomputedMonitorId);
     app.uncomputedMonitorId = null;
   }
-  var delayMs = Math.max(250, Number(app.uncomputedMonitorMs) || 2000);
+  var baseDelayMs = Math.max(250, Number(app.uncomputedMonitorMs) || 2000);
+  var blockedUntil = Number(app.uncomputedMonitorBlockedUntil || 0);
+  var delayMs = baseDelayMs;
+  if (blockedUntil > Date.now()) {
+    delayMs = Math.max(baseDelayMs, blockedUntil - Date.now());
+  }
   app.uncomputedMonitorId = window.setTimeout(function () {
     app.uncomputedMonitorId = null;
     if (!app.backgroundComputeEnabled) {
@@ -1017,6 +1071,7 @@ function scheduleUncomputedCheck(app) {
       return;
     }
     if (!hasUncomputedCells(app)) {
+      clearUncomputedMonitorFailure(app);
       scheduleUncomputedCheck(app);
       return;
     }
@@ -1049,9 +1104,14 @@ function scheduleUncomputedCheck(app) {
         },
       });
     }
-    Promise.resolve(refreshPromise).finally(function () {
-      scheduleUncomputedCheck(app);
-    });
+    Promise.resolve(refreshPromise)
+      .catch(function (error) {
+        recordUncomputedMonitorFailure(app, error);
+        return null;
+      })
+      .finally(function () {
+        scheduleUncomputedCheck(app);
+      });
   }, delayMs);
 }
 

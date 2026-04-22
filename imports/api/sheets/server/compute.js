@@ -114,6 +114,59 @@ function isConflictError(error) {
   );
 }
 
+function stableSerialize(value) {
+  if (value == null) return 'null';
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableSerialize(entry)).join(',')}]`;
+  }
+  if (typeof value === 'object') {
+    const keys = Object.keys(value).sort();
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${stableSerialize(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function buildActionFormulaInvocationCacheKey({
+  sheetDocumentId = '',
+  sheetId = '',
+  cellId = '',
+  invocation = null,
+} = {}) {
+  const payload =
+    invocation && typeof invocation === 'object' ? invocation : {};
+  const normalizedMedia =
+    payload.media && typeof payload.media === 'object'
+      ? payload.media
+      : String(payload.media || '');
+  const normalizedDeferredAction =
+    payload.deferredAction && typeof payload.deferredAction === 'object'
+      ? payload.deferredAction
+      : null;
+  const normalizedInteractionSpec =
+    payload.interactionSpec && typeof payload.interactionSpec === 'object'
+      ? payload.interactionSpec
+      : null;
+  return stableSerialize({
+    sheetDocumentId: String(sheetDocumentId || '').trim(),
+    sheetId: String(sheetId || '').trim(),
+    cellId: String(cellId || '').trim().toUpperCase(),
+    kind: String(payload.kind || '').trim(),
+    formulaName: String(payload.formulaName || '').trim(),
+    actorId: String(payload.actorId || '').trim(),
+    statusText: String(payload.statusText || '').trim(),
+    originLabel: String(payload.originLabel || '').trim(),
+    actionRequestId: String(payload.actionRequestId || '').trim(),
+    requestKey: String(payload.requestKey || '').trim(),
+    inputFingerprint: String(payload.inputFingerprint || '').trim(),
+    message: String(payload.message || '').trim(),
+    media: normalizedMedia,
+    deferredAction: normalizedDeferredAction,
+    interactionSpec: normalizedInteractionSpec,
+  });
+}
+
 function buildChangedCellKeySet(changedSignals) {
   const result = {};
   const signals = Array.isArray(changedSignals) ? changedSignals : [];
@@ -1690,6 +1743,7 @@ export async function computeSheetSnapshot({
     .join(':');
   const channelPayloadSignature = buildChannelPayloadSignature(channelPayloads);
   const rebuiltWorkbookCache = new WeakMap();
+  const actionFormulaInvocationCache = new Map();
   const getRebuiltWorkbook = (sourceWorkbook) => {
     const normalizedSource =
       sourceWorkbook && typeof sourceWorkbook === 'object' ? sourceWorkbook : {};
@@ -1702,6 +1756,39 @@ export async function computeSheetSnapshot({
     );
     rebuiltWorkbookCache.set(normalizedSource, rebuilt);
     return rebuilt;
+  };
+  const resolveActionFormulaInvocationCached = async ({
+    invocation,
+    sheetId,
+    cellId,
+  }) => {
+    const cacheKey = buildActionFormulaInvocationCacheKey({
+      sheetDocumentId,
+      sheetId,
+      cellId,
+      invocation,
+    });
+    incrementMetric('actionFormulaCount');
+    if (actionFormulaInvocationCache.has(cacheKey)) {
+      incrementMetric('actionFormulaCacheHitCount');
+      return actionFormulaInvocationCache.get(cacheKey);
+    }
+    const promise = measureAsync('actionFormulaMs', async () =>
+      resolveActionFormulaInvocation({
+        ...(invocation && typeof invocation === 'object' ? invocation : {}),
+        sheetDocumentId,
+        sheetId,
+        cellId,
+        ensureRequest: buildActionEnsureRequest,
+      }),
+    );
+    actionFormulaInvocationCache.set(cacheKey, promise);
+    try {
+      return await promise;
+    } catch (error) {
+      actionFormulaInvocationCache.delete(cacheKey);
+      throw error;
+    }
   };
   const invalidatedWorkbook = invalidateWorkbookDependencies(
     workbookData,
@@ -1861,12 +1948,10 @@ export async function computeSheetSnapshot({
             sourceRuntimeMeta.actionFormulaInvocation &&
             sourceRuntimeMeta.actionFormulaInvocation.pending
           ) {
-            sourceActionResult = await resolveActionFormulaInvocation({
-              ...sourceRuntimeMeta.actionFormulaInvocation,
-              sheetDocumentId,
+            sourceActionResult = await resolveActionFormulaInvocationCached({
+              invocation: sourceRuntimeMeta.actionFormulaInvocation,
               sheetId: sourceSheetId,
               cellId: sourceCellId,
-              ensureRequest: buildActionEnsureRequest,
             });
             applyActionFormulaRuntimeMeta(sourceActionResult, sourceRuntimeMeta);
             if (Object.prototype.hasOwnProperty.call(sourceActionResult, 'computedValue')) {
@@ -2139,12 +2224,10 @@ export async function computeSheetSnapshot({
               runtimeMeta.actionFormulaInvocation &&
               runtimeMeta.actionFormulaInvocation.pending
             ) {
-              actionResult = await resolveActionFormulaInvocation({
-                ...runtimeMeta.actionFormulaInvocation,
-                sheetDocumentId,
+              actionResult = await resolveActionFormulaInvocationCached({
+                invocation: runtimeMeta.actionFormulaInvocation,
                 sheetId,
                 cellId,
-                ensureRequest: buildActionEnsureRequest,
               });
               applyActionFormulaRuntimeMeta(actionResult, runtimeMeta);
               if (Object.prototype.hasOwnProperty.call(actionResult, 'computedValue')) {
@@ -2645,16 +2728,11 @@ export async function computeSheetSnapshot({
             runtimeMeta.actionFormulaInvocation &&
             runtimeMeta.actionFormulaInvocation.pending
           ) {
-            incrementMetric('actionFormulaCount');
-            actionResult = await measureAsync('actionFormulaMs', async () =>
-              resolveActionFormulaInvocation({
-                ...runtimeMeta.actionFormulaInvocation,
-                sheetDocumentId,
-                sheetId,
-                cellId,
-                ensureRequest: buildActionEnsureRequest,
-              }),
-            );
+            actionResult = await resolveActionFormulaInvocationCached({
+              invocation: runtimeMeta.actionFormulaInvocation,
+              sheetId,
+              cellId,
+            });
             applyActionFormulaRuntimeMeta(actionResult, runtimeMeta);
             if (Object.prototype.hasOwnProperty.call(actionResult, 'computedValue')) {
               computedValue = actionResult.computedValue;

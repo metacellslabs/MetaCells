@@ -14,6 +14,7 @@ import {
   buildWorkbookCellPatchRecordFromCell,
   hasRuntimeCellFields,
 } from '../imports/api/sheets/cell-record-helpers.js';
+import { buildAttachmentSourceValue, parseAttachmentSourceValue } from '../imports/api/artifacts/index.js';
 import { encodeWorkbookForDocument } from '../imports/api/sheets/workbook-codec.js';
 import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
 import { connectToDatabase } from '../lib/db.js';
@@ -902,6 +903,86 @@ test('mergeWorkbookDocument ignores client cache mutations', () => {
   assert.deepStrictEqual(merged.caches, {
     SERVER_CACHE: 'server-cache',
   });
+});
+
+test('mergeWorkbookDocument ignores broken pending attachment cells from client snapshots', () => {
+  const persistedSource = buildAttachmentSourceValue({
+    name: 'brief.txt',
+    type: 'text/plain',
+    contentArtifactId: 'artifact-1',
+    pending: false,
+    converting: false,
+  });
+  const brokenPendingSource = buildAttachmentSourceValue({
+    name: 'brief.txt',
+    type: 'text/plain',
+    statusText: 'Converting file...',
+    pending: true,
+    converting: true,
+  });
+
+  const mergedWithPersistedAttachment = mergeWorkbookDocument(
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B7: {
+              source: persistedSource,
+            },
+          },
+        },
+      },
+    },
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B7: {
+              source: brokenPendingSource,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  assert.equal(
+    mergedWithPersistedAttachment.sheets['sheet-1'].cells.B7.source,
+    persistedSource,
+  );
+  assert.equal(
+    parseAttachmentSourceValue(
+      mergedWithPersistedAttachment.sheets['sheet-1'].cells.B7.source,
+    )?.pending,
+    false,
+  );
+
+  const mergedWithoutPersistedAttachment = mergeWorkbookDocument(
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {},
+        },
+      },
+    },
+    {
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B7: {
+              source: brokenPendingSource,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  assert.equal(mergedWithoutPersistedAttachment.sheets['sheet-1'].cells.B7, undefined);
 });
 
 test('mergeWorkbookDocument drops generated AI spill cells after source mode changes to value', () => {

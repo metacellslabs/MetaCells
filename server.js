@@ -135,6 +135,13 @@ const ENABLE_ACCESS_LOGS = !/^(0|false|no|off)$/i.test(
 const SKIP_HEALTH_ACCESS_LOGS = !/^(0|false|no|off)$/i.test(
   String(process.env.METACELLS_ACCESS_LOG_SKIP_HEALTH || 'true'),
 );
+const ACCESS_LOG_NOISY_RPC_METHODS = new Set([
+  'ai.setSourceEditLock',
+  'actions.listPending',
+  'settings.get',
+  'sheets.getSyncState',
+  'sheets.one',
+]);
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -181,6 +188,21 @@ function shouldSkipAccessLog(req, res) {
   ) {
     return true;
   }
+  const rpcLog =
+    req && req._metacellsRpcLog && typeof req._metacellsRpcLog === 'object'
+      ? req._metacellsRpcLog
+      : null;
+  const rpcMethod = String((rpcLog && rpcLog.rpcMethod) || '').trim();
+  const rpcDurationMs = Number(rpcLog && rpcLog.rpcDurationMs) || 0;
+  const rpcSlow = rpcLog && rpcLog.rpcSlow === true;
+  if (
+    Number(res.statusCode || 0) < 400 &&
+    !rpcSlow &&
+    ACCESS_LOG_NOISY_RPC_METHODS.has(rpcMethod) &&
+    rpcDurationMs < 50
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -197,6 +219,30 @@ function createAccessLogMiddleware() {
       const userId = String(
         req?.auth?.user?.id || req?.user?.id || req?.auth?.user?._id || req?.user?._id || '',
       ).trim();
+      const rpcLog =
+        req && req._metacellsRpcLog && typeof req._metacellsRpcLog === 'object'
+          ? req._metacellsRpcLog
+          : null;
+      const safeRpcLog = rpcLog
+        ? {
+            ...(Object.prototype.hasOwnProperty.call(rpcLog, 'rpcMethod')
+              ? { method: String(rpcLog.rpcMethod || '') }
+              : {}),
+            ...(Object.prototype.hasOwnProperty.call(rpcLog, 'rpcDurationMs')
+              ? { durationMs: Number(rpcLog.rpcDurationMs || 0) || 0 }
+              : {}),
+            ...(Object.prototype.hasOwnProperty.call(rpcLog, 'rpcSlow')
+              ? { slow: rpcLog.rpcSlow === true }
+              : {}),
+            ...(rpcLog.rpcSlowDetail &&
+            typeof rpcLog.rpcSlowDetail === 'object' &&
+            !Array.isArray(rpcLog.rpcSlowDetail)
+              ? {
+                  detail: rpcLog.rpcSlowDetail,
+                }
+              : {}),
+          }
+        : null;
       logOperationalEvent(
         Number(res.statusCode || 0) >= 500
           ? 'error'
@@ -214,6 +260,9 @@ function createAccessLogMiddleware() {
           userId,
           requestContentLength: Number(req.headers['content-length'] || 0) || 0,
           responseContentLength: Number(res.getHeader('content-length') || 0) || 0,
+          ...(safeRpcLog && Object.keys(safeRpcLog).length
+            ? { rpc: safeRpcLog }
+            : {}),
         },
       );
     });
@@ -2343,17 +2392,17 @@ app.post('/api/rpc', requireAppAuth, async (req, res) => {
 
   try {
     const startedAt = Date.now();
+    if (!req._metacellsRpcLog || typeof req._metacellsRpcLog !== 'object') {
+      req._metacellsRpcLog = {};
+    }
+    req._metacellsRpcLog.rpcMethod = String(method || '');
     const result = await handler.apply(
       buildRpcContextFromRequest(req),
       Array.isArray(params) ? params : [],
     );
     const durationMs = Date.now() - startedAt;
-    if (durationMs >= 250) {
-      console.warn('[rpc] slow', {
-        method,
-        durationMs,
-      });
-    }
+    req._metacellsRpcLog.rpcDurationMs = durationMs;
+    req._metacellsRpcLog.rpcSlow = durationMs >= 50;
     res.json({ result: result !== undefined ? result : null });
   } catch (err) {
     const statusCode = err.statusCode || (err.error ? 400 : 500);

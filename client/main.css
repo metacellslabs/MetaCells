@@ -1291,6 +1291,12 @@ body.report-active .formula-bar {
   min-width: 0;
 }
 
+.formula-bar-row-main .formula-bar-zone-right {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
 .formula-bar-row-format {
   padding: 0;
   border: 0;
@@ -1352,8 +1358,8 @@ body.report-active .formula-bar {
   min-width: 0;
 }
 
-.formula-cluster-actions {
-  margin-left: 0;
+.formula-bar-row-main .formula-cluster-actions {
+  margin-left: auto;
 }
 
 .formula-toolbar-action {
@@ -9596,6 +9602,7 @@ body.route-sheet .tabs-bar {
 
 .workbook-account-dropdown {
   min-width: 0;
+  margin-left: auto;
 }
 
 .workbook-account-trigger {

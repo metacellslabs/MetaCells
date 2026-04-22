@@ -223,5 +223,6 @@ When a cell is stuck or toggling:
 ## Related Docs
 
 - `docs/workbook-payload-externalization-plan.md`
+- `docs/workbook-compute-performance-findings-2026-04.md`
 - `docs/runtime-queue-formulas-topic.md`
 - `docs/runtime-conversation-contract.md`

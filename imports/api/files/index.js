@@ -222,6 +222,54 @@ function buildImageAttachmentInfoResult(
   };
 }
 
+async function buildMaterializedAttachmentExtractionResult({
+  fileName,
+  mimeType,
+  extractedPayload,
+  binaryArtifact,
+  owner = null,
+}) {
+  const payload =
+    extractedPayload && typeof extractedPayload === 'object'
+      ? extractedPayload
+      : { content: String(extractedPayload == null ? '' : extractedPayload), info: '' };
+  const content = String(payload.content || '');
+  const info = String(payload.info || '').trim();
+  const thumbnails = normalizeAttachmentThumbnails(payload.thumbnails);
+  const normalizedBinaryArtifactId = String(
+    (binaryArtifact && binaryArtifact._id) || '',
+  ).trim();
+  const normalizedFileName = String(
+    fileName || (binaryArtifact && binaryArtifact.fileName) || 'attachment',
+  ).trim();
+  const normalizedMimeType = String(
+    mimeType || (binaryArtifact && binaryArtifact.mimeType) || '',
+  ).trim();
+  const contentArtifact = content
+    ? await createTextArtifact({
+        text: content,
+        mimeType: 'text/plain; charset=utf-8',
+        fileName: `${normalizedFileName || 'attachment'}.txt`,
+        owner,
+      })
+    : null;
+
+  return {
+    name: normalizedFileName,
+    type: normalizedMimeType,
+    content,
+    binaryArtifactId: normalizedBinaryArtifactId,
+    contentArtifactId: String((contentArtifact && contentArtifact._id) || '').trim(),
+    downloadUrl: buildArtifactPath(normalizedBinaryArtifactId),
+    previewUrl:
+      normalizedMimeType.toLowerCase().indexOf('image/') === 0
+        ? buildArtifactPath(normalizedBinaryArtifactId)
+        : '',
+    info,
+    ...(thumbnails ? { thumbnails } : {}),
+  };
+}
+
 async function extractAttachmentContent({
   fileName,
   mimeType,
@@ -440,7 +488,20 @@ registerJobHandler('files.extract_content', {
       queueMeta: normalizeQueueMeta(payload.queueMeta),
       binaryArtifactId: String(payload.binaryArtifactId || '').trim(),
     });
-    return extracted;
+    return buildMaterializedAttachmentExtractionResult({
+      fileName: String(binary.fileName || ''),
+      mimeType: String(binary.mimeType || ''),
+      extractedPayload: extracted,
+      binaryArtifact: {
+        _id: String(payload.binaryArtifactId || '').trim(),
+        fileName: String(binary.fileName || ''),
+        mimeType: String(binary.mimeType || ''),
+      },
+      owner: buildAttachmentArtifactOwner(
+        normalizeQueueMeta(payload.queueMeta),
+        String(payload.binaryArtifactId || '').trim(),
+      ),
+    });
   },
 });
 
@@ -522,44 +583,20 @@ async function extractContentFromBase64(fileName, mimeType, base64Data, options 
         binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
       });
     }
-    const extractedPayload =
-      extracted && typeof extracted === 'object'
-        ? extracted
-        : { content: String(extracted == null ? '' : extracted), info: '' };
-    const content = String(extractedPayload.content || '');
-    const info = String(extractedPayload.info || '').trim();
-    const thumbnails = normalizeAttachmentThumbnails(extractedPayload.thumbnails);
     logFilesExtract('extract.job_complete', {
       fileName: String(fileName || ''),
       mimeType: String(mimeType || ''),
-      contentLength: String(content || '').length,
+      contentLength: String(
+        extracted && extracted.content != null ? extracted.content : '',
+      ).length,
     });
-
-    const contentArtifact = content
-      ? await createTextArtifact({
-          text: String(content || ''),
-          mimeType: 'text/plain; charset=utf-8',
-          fileName: `${String(fileName || 'attachment')}.txt`,
-          owner,
-        })
-      : null;
-
-    const result = {
-      name: fileName,
-      type: mimeType,
-      content,
-      binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
-      contentArtifactId: String((contentArtifact && contentArtifact._id) || ''),
-      downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
-      previewUrl:
-        String(mimeType || '')
-          .toLowerCase()
-          .indexOf('image/') === 0
-          ? buildArtifactPath(binaryArtifact && binaryArtifact._id)
-          : '',
-      info,
-      ...(thumbnails ? { thumbnails } : {}),
-    };
+    const result = await buildMaterializedAttachmentExtractionResult({
+      fileName,
+      mimeType,
+      extractedPayload: extracted,
+      binaryArtifact,
+      owner,
+    });
 
     if (queueMeta && typeof applyQueuedAttachmentResultHook === 'function') {
       try {

@@ -9,6 +9,23 @@ function normalizeRenderMode(renderMode) {
   return mode === 'report' ? 'report' : 'sheet';
 }
 
+function createPendingAttachmentRequestId() {
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis.crypto &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
+    return String(globalThis.crypto.randomUUID());
+  }
+  return (
+    String(Date.now()) +
+    ':' +
+    Math.random().toString(36).slice(2) +
+    ':' +
+    Math.random().toString(36).slice(2)
+  );
+}
+
 export function clearAttachmentToPlaceholder(app, options) {
   var opts = options && typeof options === 'object' ? options : {};
   if (!app) return false;
@@ -54,6 +71,10 @@ export function startAttachmentSelectionFromSource(app, options) {
       ? opts.previousValue
       : app.storage.getCellValue(sheetId, cellId) || '',
   );
+  var startedAt = new Date().toISOString();
+  var attachmentRequestId = String(
+    opts.attachmentRequestId || createPendingAttachmentRequestId(),
+  ).trim();
 
   var pickerToken = String(Date.now()) + ':' + Math.random().toString(36).slice(2);
   app.pendingAttachmentContext = {
@@ -61,6 +82,8 @@ export function startAttachmentSelectionFromSource(app, options) {
     cellId: cellId,
     previousValue: previousValue,
     renderMode: renderMode,
+    startedAt: startedAt,
+    attachmentRequestId: attachmentRequestId,
     pickerToken: pickerToken,
   };
   app.pendingAttachmentPickerState = {
@@ -72,7 +95,15 @@ export function startAttachmentSelectionFromSource(app, options) {
     setPendingAttachmentCell(app, {
       sheetId: sheetId,
       cellId: cellId,
-      payload: { pending: true },
+      payload: {
+        statusText: 'Choose file',
+        startedAt: startedAt,
+        sheetDocumentId: String((app && app.sheetDocumentId) || ''),
+        sheetId: sheetId,
+        cellId: cellId,
+        attachmentRequestId: attachmentRequestId,
+        pending: true,
+      },
       renderMode: renderMode,
       withHistory: opts.withHistory === true,
       clearComputed: opts.clearComputed === true,
