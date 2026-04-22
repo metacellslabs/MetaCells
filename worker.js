@@ -17,6 +17,10 @@ import {
 } from './imports/api/jobs/index.js';
 import { startChannelPollingWorker } from './imports/api/channels/server/index.js';
 import { debugLog } from './imports/lib/debug-log.js';
+import {
+  logOperationalError,
+  logOperationalEvent,
+} from './lib/operational-log.js';
 import './imports/api/artifacts/index.js';
 import './imports/api/ai/index.js';
 import './imports/api/automations/index.js';
@@ -81,6 +85,14 @@ function getDatabasePaths() {
 function shutdownWorker(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  logOperationalEvent('warn', 'worker', 'shutdown.begin', {
+    signal: String(signal || 'unknown'),
+    pid: process.pid,
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
+    marker: WORKER_STARTUP_MARKER,
+  });
   debugLog('workerStartup', '[worker] shutdown.begin', {
     signal: String(signal || 'unknown'),
     pid: process.pid,
@@ -115,6 +127,15 @@ function keepWorkerAlive() {
 }
 
 async function main() {
+  logOperationalEvent('info', 'worker', 'startup.begin', {
+    pid: process.pid,
+    marker: WORKER_STARTUP_MARKER,
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
+    role: getRuntimeRole(),
+    backend: getJobsBackendKind(),
+  });
   debugLog('workerStartup', '[worker] startup.begin', {
     pid: process.pid,
     marker: WORKER_STARTUP_MARKER,
@@ -158,6 +179,14 @@ async function main() {
     workerCount: WORKER_COUNT,
     backend: getJobsBackendKind(),
   });
+  logOperationalEvent('info', 'worker', 'startup.ready', {
+    pid: process.pid,
+    marker: WORKER_STARTUP_MARKER,
+    workerInstanceId: WORKER_INSTANCE_ID,
+    workerIndex: WORKER_INDEX,
+    workerCount: WORKER_COUNT,
+    backend: getJobsBackendKind(),
+  });
 
   // Dedicated worker runtimes do not own an HTTP listener. Keep the process
   // alive explicitly so background consumers remain attached until shutdown.
@@ -166,8 +195,25 @@ async function main() {
 
 process.on('SIGINT', () => shutdownWorker('SIGINT'));
 process.on('SIGTERM', () => shutdownWorker('SIGTERM'));
+process.on('uncaughtException', (error) => {
+  logOperationalError('worker', 'process.uncaught_exception', error, {
+    pid: process.pid,
+    workerInstanceId: WORKER_INSTANCE_ID,
+  });
+});
+process.on('unhandledRejection', (reason) => {
+  logOperationalError('worker', 'process.unhandled_rejection', reason, {
+    pid: process.pid,
+    workerInstanceId: WORKER_INSTANCE_ID,
+  });
+});
 
 main().catch((error) => {
+  logOperationalError('worker', 'startup.failed', error, {
+    pid: process.pid,
+    marker: WORKER_STARTUP_MARKER,
+    workerInstanceId: WORKER_INSTANCE_ID,
+  });
   console.error('[worker] startup.failed', error);
   process.exit(1);
 });

@@ -113,6 +113,10 @@ import {
 import { compactWorkbookCellRecordPayload } from './imports/api/sheets/cell-payload-store.js';
 import { buildSimplePdfBase64 } from './imports/engine/pdf-utils.js';
 import { debugLog } from './imports/lib/debug-log.js';
+import {
+  logOperationalError,
+  logOperationalEvent,
+} from './lib/operational-log.js';
 
 // --- Build Express app ---
 const app = express();
@@ -123,6 +127,12 @@ let shuttingDown = false;
 const activeSockets = new Set();
 const SERVER_STARTUP_TIMEOUT_MS = 30_000;
 const REQUEST_BODY_LIMIT = '500mb';
+const ENABLE_ACCESS_LOGS = !/^(0|false|no|off)$/i.test(
+  String(process.env.METACELLS_ACCESS_LOGS || 'true'),
+);
+const SKIP_HEALTH_ACCESS_LOGS = !/^(0|false|no|off)$/i.test(
+  String(process.env.METACELLS_ACCESS_LOG_SKIP_HEALTH || 'true'),
+);
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -151,6 +161,64 @@ function captureRawBody(req, _res, buffer) {
   req.rawBody = Buffer.from(buffer);
 }
 
+function getRequestIp(req) {
+  const forwarded = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '')
+    .split(',')[0]
+    .trim();
+  if (forwarded) return forwarded;
+  return String(req.socket?.remoteAddress || req.ip || '').trim();
+}
+
+function shouldSkipAccessLog(req, res) {
+  const path = String(req.originalUrl || req.url || '');
+  if (!path.startsWith('/api')) return true;
+  if (
+    SKIP_HEALTH_ACCESS_LOGS &&
+    path === '/api/auth/config' &&
+    Number(res.statusCode || 0) < 400
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function createAccessLogMiddleware() {
+  return function accessLogMiddleware(req, res, next) {
+    if (!ENABLE_ACCESS_LOGS) {
+      next();
+      return;
+    }
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      if (shouldSkipAccessLog(req, res)) return;
+      const durationMs = Date.now() - startedAt;
+      const userId = String(
+        req?.auth?.user?.id || req?.user?.id || req?.auth?.user?._id || req?.user?._id || '',
+      ).trim();
+      logOperationalEvent(
+        Number(res.statusCode || 0) >= 500
+          ? 'error'
+          : Number(res.statusCode || 0) >= 400
+            ? 'warn'
+            : 'info',
+        'web',
+        'http.request',
+        {
+          method: String(req.method || ''),
+          path: String(req.originalUrl || req.url || ''),
+          statusCode: Number(res.statusCode || 0),
+          durationMs,
+          ip: getRequestIp(req),
+          userId,
+          requestContentLength: Number(req.headers['content-length'] || 0) || 0,
+          responseContentLength: Number(res.getHeader('content-length') || 0) || 0,
+        },
+      );
+    });
+    next();
+  };
+}
+
 server.on('connection', (socket) => {
   activeSockets.add(socket);
   socket.on('close', () => {
@@ -160,6 +228,7 @@ server.on('connection', (socket) => {
 
 app.use(express.json({ limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
+app.use(createAccessLogMiddleware());
 registerAppAuthRoutes(app);
 registerMobilePushRoutes(app, requireAppAuth);
 app.post(
@@ -2564,6 +2633,14 @@ function getDatabasePaths() {
 }
 
 async function main() {
+  logOperationalEvent('info', 'web', 'startup.begin', {
+    pid: process.pid,
+    marker: SERVER_STARTUP_MARKER,
+    role: getRuntimeRole(),
+    port: PORT,
+    bindIp: BIND_IP,
+    jobsBackend: getJobsBackendKind(),
+  });
   debugLog('serverStartup', '[server] startup.begin', {
     pid: process.pid,
     marker: SERVER_STARTUP_MARKER,
@@ -2626,17 +2703,32 @@ async function main() {
   // 7. Start listening
   server.once('error', (error) => {
     if (error && error.code === 'EADDRINUSE') {
+      logOperationalError('web', 'listen.error', error, {
+        port: PORT,
+        bindIp: BIND_IP,
+      });
       console.error(
         `[server] port ${PORT} is already in use; stop the existing process before starting a new server`,
       );
       process.exit(1);
       return;
     }
+    logOperationalError('web', 'listen.error', error, {
+      port: PORT,
+      bindIp: BIND_IP,
+    });
     console.error('[server] listen error', error);
     process.exit(1);
   });
   server.listen(PORT, BIND_IP, () => {
     workbookWss = setupWorkbookWebSocketServer(server);
+    logOperationalEvent('info', 'web', 'startup.ready', {
+      pid: process.pid,
+      marker: SERVER_STARTUP_MARKER,
+      port: PORT,
+      bindIp: BIND_IP,
+      publicBaseUrl: getPublicAppBaseUrl(),
+    });
     debugLog('serverStartup', `[server] listening on http://${BIND_IP}:${PORT}`);
     startSheetsStartupSelfHealBackground(15000);
   });
@@ -2646,6 +2738,12 @@ function shutdownServer(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   const normalizedSignal = String(signal || 'unknown');
+  logOperationalEvent('warn', 'web', 'shutdown.begin', {
+    signal: normalizedSignal,
+    pid: process.pid,
+    ppid: process.ppid,
+    activeSockets: activeSockets.size,
+  });
   console.error('[server] shutdown.begin', {
     signal: normalizedSignal,
     pid: process.pid,
@@ -2672,6 +2770,9 @@ function shutdownServer(signal) {
     pending -= 1;
     if (pending > 0) return;
     clearTimeout(forceTimer);
+    logOperationalEvent('info', 'web', 'shutdown.complete', {
+      signal: normalizedSignal,
+    });
     console.error('[server] shutdown.complete', {
       signal: normalizedSignal,
     });
@@ -2717,8 +2818,22 @@ process.on('SIGINT', () => {
 process.on('SIGHUP', () => {
   shutdownServer('SIGHUP');
 });
+process.on('uncaughtException', (error) => {
+  logOperationalError('web', 'process.uncaught_exception', error, {
+    pid: process.pid,
+  });
+});
+process.on('unhandledRejection', (reason) => {
+  logOperationalError('web', 'process.unhandled_rejection', reason, {
+    pid: process.pid,
+  });
+});
 
 main().catch((err) => {
+  logOperationalError('web', 'startup.failed', err, {
+    pid: process.pid,
+    marker: SERVER_STARTUP_MARKER,
+  });
   console.error('[server] fatal startup error', err);
   process.exit(1);
 });

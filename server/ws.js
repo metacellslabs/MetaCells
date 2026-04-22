@@ -4,6 +4,7 @@ import { subscribeServerEvents } from './ws-events.js';
 import { authenticateAccessToken, isAppAuthEnabled } from '../imports/api/auth/index.js';
 import { getPublicAppBaseUrl } from '../lib/service-defaults.js';
 import { canUserAccessSheetDocument } from '../imports/api/sheets/index.js';
+import { logOperationalEvent } from '../lib/operational-log.js';
 
 const workbookDeliverySequenceByDocument = new Map();
 
@@ -55,6 +56,16 @@ function buildServerEventEnvelope(event) {
 
 function normalizeUserId(value) {
   return String(value || '').trim();
+}
+
+function getSocketIp(request, socket) {
+  const forwarded = String(
+    request?.headers?.['cf-connecting-ip'] || request?.headers?.['x-forwarded-for'] || '',
+  )
+    .split(',')[0]
+    .trim();
+  if (forwarded) return forwarded;
+  return String(socket?._socket?.remoteAddress || socket?.remoteAddress || '').trim();
 }
 
 export function setupWorkbookWebSocketServer(server) {
@@ -125,6 +136,10 @@ export function setupWorkbookWebSocketServer(server) {
           requestUrl.searchParams.get('access_token') || '',
         ).trim();
         if (!accessToken) {
+          logOperationalEvent('warn', 'websocket', 'auth.rejected', {
+            reason: 'missing_access_token',
+            ip: getSocketIp(request, socket),
+          });
           socket.close(4401, 'Unauthorized');
           return;
         }
@@ -134,6 +149,10 @@ export function setupWorkbookWebSocketServer(server) {
           authenticated && authenticated.user ? authenticated.user.id : '',
         );
       } catch (_error) {
+        logOperationalEvent('warn', 'websocket', 'auth.rejected', {
+          reason: 'invalid_access_token',
+          ip: getSocketIp(request, socket),
+        });
         socket.close(4401, 'Unauthorized');
         return;
       }
@@ -148,6 +167,12 @@ export function setupWorkbookWebSocketServer(server) {
         }),
       );
     } catch (error) {}
+    logOperationalEvent('info', 'websocket', 'connected', {
+      ip: getSocketIp(request, socket),
+      clientCount: Number(wss.clients?.size || 0),
+      authenticated: isAppAuthEnabled() ? true : false,
+      userId: normalizeUserId(socket.__metacellsAuthUserId),
+    });
 
     socket.on('message', (message) => {
       const payload = safeJsonParse(message);
@@ -188,6 +213,15 @@ export function setupWorkbookWebSocketServer(server) {
       if (action === 'workbook.unsubscribe') {
         socket.__metacellsSubscriptions.delete(sheetDocumentId);
       }
+    });
+    socket.on('close', (code, reason) => {
+      logOperationalEvent('info', 'websocket', 'disconnected', {
+        code: Number(code || 0),
+        reason: String(reason || ''),
+        userId: normalizeUserId(socket.__metacellsAuthUserId),
+        subscriptions: Number(socket.__metacellsSubscriptions?.size || 0),
+        clientCount: Math.max(0, Number(wss.clients?.size || 1) - 1),
+      });
     });
   });
 
