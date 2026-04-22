@@ -1,6 +1,7 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 import { getVisibleAIFormulaPrompt } from './cell-render-model.js';
 import { getAIResultMode } from '../../../lib/ai-formula.js';
+import { writeClipboardText } from './browser-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -1030,11 +1031,9 @@ export async function copySelectedRangeDebugToClipboard(app, copyTextFallback) {
   var text = await getSelectedRangeDebugBundleText(app);
   if (!text) return;
   var focusedElement = document.activeElement;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).catch(() => {
+  writeClipboardText(text).then(function (copied) {
+    if (!copied) {
       copyTextFallback(app, text, focusedElement);
-    });
-    return;
-  }
-  copyTextFallback(app, text, focusedElement);
+    }
+  });
 }

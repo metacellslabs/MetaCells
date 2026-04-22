@@ -4691,6 +4691,7 @@ td.display-border-left {
 }
 
 .cell-editor-overlay-modal {
+  position: absolute;
   width: min(520px, calc(100vw - 40px));
   display: grid;
   gap: 14px;
@@ -8021,6 +8022,39 @@ body.route-sheet .formula-bar {
   width: min(520px, 100%);
 }
 
+.home-page--auth {
+  place-items: center;
+  align-content: center;
+}
+
+.auth-card {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.auth-card__brand {
+  display: grid;
+  gap: var(--space-sm);
+  justify-items: start;
+}
+
+.auth-card__logo {
+  --logo-bleed-inline: 0.76em;
+  font-size: clamp(42px, 6vw, 56px);
+}
+
+.auth-card__motto {
+  margin: 0;
+  max-width: 30ch;
+  color: var(--text-soft);
+  font-size: var(--type-md);
+  line-height: var(--line-lg);
+}
+
+.auth-card__head {
+  margin-bottom: 0;
+}
+
 .auth-card__loading {
   display: grid;
   gap: var(--space-sm);
@@ -9317,6 +9351,34 @@ body.route-sheet .formula-bar {
   border: 1px solid var(--border);
 }
 
+.workbook-live-indicator-info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-strong);
+}
+
+.workbook-live-indicator-success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-strong);
+}
+
+.workbook-live-indicator-warn {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-strong);
+}
+
+.workbook-live-indicator-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-strong);
+}
+
+.workbook-live-indicator-actionable {
+  pointer-events: auto;
+}
+
 .workbook-live-indicator-title {
   font-size: var(--type-md);
   font-weight: 800;
@@ -9328,6 +9390,23 @@ body.route-sheet .formula-bar {
   font-size: var(--type-md);
   line-height: var(--line-md);
   color: var(--overlay-ink);
+}
+
+.workbook-live-indicator-info .workbook-live-indicator-text,
+.workbook-live-indicator-success .workbook-live-indicator-text,
+.workbook-live-indicator-warn .workbook-live-indicator-text,
+.workbook-live-indicator-error .workbook-live-indicator-text {
+  color: inherit;
+}
+
+.workbook-live-indicator-link {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 8px;
+  color: inherit;
+  font-size: var(--type-sm);
+  font-weight: var(--font-weight-bold);
+  text-decoration: underline;
 }
 
 
@@ -9757,6 +9836,13 @@ body.route-published-report .report-live {
     gap: 14px;
   }
 
+  .home-page--auth {
+    min-height: 100vh;
+    padding: 24px 12px;
+    place-items: stretch;
+    align-content: center;
+  }
+
   .home-page--dashboard {
     padding: 10px 10px 14px;
   }
@@ -10029,7 +10115,8 @@ body.route-published-report .report-live {
   z-index: var(--z-popover);
   display: grid;
   gap: 8px;
-  min-width: 252px;
+  min-width: 320px;
+  max-width: 360px;
   padding: 10px;
   border: 1px solid var(--ink-alpha-1);
   border-radius: var(--radius-md);
@@ -10039,21 +10126,27 @@ body.route-published-report .report-live {
 }
 
 .toolbar-ai-result-option {
-  display: flex;
-  align-items: center;
+  display: block;
   text-align: left;
 }
 
-.toolbar-ai-result-option-inline {
-  display: block;
+.toolbar-ai-result-option-content {
+  width: 100%;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.toolbar-ai-result-option-copy-block {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 
 .toolbar-ai-result-option-title {
-  display: inline;
+  display: block;
   margin: 0;
   line-height: var(--line-sm);
   font-size: var(--type-md);
@@ -10061,17 +10154,28 @@ body.route-published-report .report-live {
   letter-spacing: -0.01em;
 }
 
-.toolbar-ai-result-option-separator {
-  color: var(--text-faint);
-  font-size: var(--type-sm);
-}
-
 .toolbar-ai-result-option-copy {
-  display: inline;
+  display: block;
   margin: 0;
   color: var(--text-soft);
   font-size: var(--type-sm);
   line-height: var(--line-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.toolbar-ai-result-option-shortcut {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 

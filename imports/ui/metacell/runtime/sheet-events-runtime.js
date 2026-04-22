@@ -8,16 +8,28 @@ import { renderChangedCellIds } from './compute-runtime.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
 
-function logPatchDecision(payload) {
+export function shouldLogWorkbookEventDiagnostics() {
+  if (typeof window === 'undefined' || !window) return false;
+  if (window.__METACELLS_DEBUG_WS__ === true) return true;
+  if (window.__METACELLS_DEBUG_WS__ === false) return false;
+  return typeof process !== 'undefined'
+    ? process.env.NODE_ENV !== 'production'
+    : true;
+}
+
+function logWorkbookEventDiagnostics(payload) {
+  if (!shouldLogWorkbookEventDiagnostics()) return;
   try {
-    console.log(
-      JSON.stringify({
-        scope: 'ws-client',
-        event: 'patch.decision',
-        ...payload,
-      }),
-    );
+    console.log(JSON.stringify(payload));
   } catch (_error) {}
+}
+
+function logPatchDecision(payload) {
+  logWorkbookEventDiagnostics({
+    scope: 'ws-client',
+    event: 'patch.decision',
+    ...payload,
+  });
 }
 
 function parseRevisionTime(value) {
@@ -627,20 +639,18 @@ export function attachSheetEventSubscription(app) {
         ? event.cellPatchBySheet
         : null;
     if (eventPatchBySheet) {
-      console.log(
-        JSON.stringify({
-          scope: 'ws-client',
-          event: 'patch.received',
-          eventType,
-          sheetDocumentId: String(message.sheetDocumentId || ''),
-          activeSheetId: String(event.activeSheetId || ''),
-          sequence: Number(event.sequence || message.sequence || 0),
-          changedCellIds: Array.isArray(event.changedCellIds)
-            ? event.changedCellIds.map((cellId) => String(cellId || '').toUpperCase())
-            : [],
-          patchedSheetIds: Object.keys(eventPatchBySheet),
-        }),
-      );
+      logWorkbookEventDiagnostics({
+        scope: 'ws-client',
+        event: 'patch.received',
+        eventType,
+        sheetDocumentId: String(message.sheetDocumentId || ''),
+        activeSheetId: String(event.activeSheetId || ''),
+        sequence: Number(event.sequence || message.sequence || 0),
+        changedCellIds: Array.isArray(event.changedCellIds)
+          ? event.changedCellIds.map((cellId) => String(cellId || '').toUpperCase())
+          : [],
+        patchedSheetIds: Object.keys(eventPatchBySheet),
+      });
     }
     if (eventType === 'workbook.recompute.started') {
       app.bulkRecomputeActive = true;

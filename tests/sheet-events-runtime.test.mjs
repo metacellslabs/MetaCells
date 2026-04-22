@@ -1,7 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mergeWorkbookEventRenderCellIds } from '../imports/ui/metacell/runtime/sheet-events-runtime.js';
+import {
+  mergeWorkbookEventRenderCellIds,
+  shouldLogWorkbookEventDiagnostics,
+} from '../imports/ui/metacell/runtime/sheet-events-runtime.js';
+
+const originalWindow = globalThis.window;
+const originalNodeEnv = process.env.NODE_ENV;
+
+function restoreWindow() {
+  if (originalWindow === undefined) {
+    delete globalThis.window;
+    return;
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: originalWindow,
+  });
+}
+
+test.afterEach(() => {
+  restoreWindow();
+  process.env.NODE_ENV = originalNodeEnv;
+});
 
 test('workbook event render targets include visible patch cells', () => {
   const renderCellIds = mergeWorkbookEventRenderCellIds(
@@ -59,4 +82,28 @@ test('AI terminal event render targets include source cell without a patch', () 
   );
 
   assert.deepStrictEqual(renderCellIds, ['F13']);
+});
+
+test('workbook event diagnostics are disabled by default in production', () => {
+  process.env.NODE_ENV = 'production';
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {},
+  });
+
+  assert.equal(shouldLogWorkbookEventDiagnostics(), false);
+});
+
+test('workbook event diagnostics can be explicitly re-enabled in production', () => {
+  process.env.NODE_ENV = 'production';
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      __METACELLS_DEBUG_WS__: true,
+    },
+  });
+
+  assert.equal(shouldLogWorkbookEventDiagnostics(), true);
 });

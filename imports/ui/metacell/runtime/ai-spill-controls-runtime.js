@@ -984,19 +984,7 @@ function renderControlsForSource(app, sourceCellId) {
   if (mode !== 'list' && mode !== 'table') return;
   var generatedIds = app.storage.listGeneratedCellsBySource(sheetId, sourceCellId) || [];
   if (!generatedIds.length) return;
-  var presentation = buildPresentation(app, generatedIds, mode);
-  var controls = getPromptControls(app, sourceCellId);
-  var state = hydrateBaseRows(
-    app,
-    sourceCellId,
-    presentation,
-    getSourceVersionToken(app, sourceCellId, generatedIds),
-    controls,
-  );
   renderSourcePromptCell(app, sourceCellId);
-  renderSearchRow(app, sourceCellId, presentation, state);
-  renderControlRow(app, sourceCellId, presentation, controls, state);
-  applyLiveView(app, sourceCellId, presentation);
 }
 
 export function syncAISpillControls(app) {

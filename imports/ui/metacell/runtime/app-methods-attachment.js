@@ -3,6 +3,37 @@ import { setAvailableChannels as setAvailableChannelsRuntime } from './mention-r
 let attachmentRuntimePromise = null;
 let attachmentRuntimeLoaded = null;
 
+function hasAttachmentClipboardSignal(clipboardData) {
+  if (!clipboardData) return false;
+  var items = clipboardData.items;
+  if (items && typeof items.length === 'number') {
+    for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
+      var item = items[itemIndex];
+      if (item && item.kind === 'file') return true;
+    }
+  }
+  if (
+    clipboardData.files &&
+    typeof clipboardData.files.length === 'number' &&
+    clipboardData.files.length > 0
+  ) {
+    return true;
+  }
+  var types = clipboardData.types;
+  if (!types || typeof types.length !== 'number') return false;
+  for (var typeIndex = 0; typeIndex < types.length; typeIndex++) {
+    var type = String(types[typeIndex] || '').toLowerCase();
+    if (
+      type === 'files' ||
+      type === 'text/uri-list' ||
+      type === 'public.file-url'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function loadAttachmentRuntime() {
   if (!attachmentRuntimePromise) {
     attachmentRuntimePromise = Promise.all([
@@ -57,9 +88,24 @@ export function installAttachmentMethods(SpreadsheetApp) {
   };
 
   SpreadsheetApp.prototype.handleAttachmentPaste = function (input, clipboardData) {
-    return loadAttachmentRuntime().then(({ upload }) =>
+    if (
+      attachmentRuntimeLoaded &&
+      attachmentRuntimeLoaded.upload &&
+      typeof attachmentRuntimeLoaded.upload.handleAttachmentPaste === 'function'
+    ) {
+      return attachmentRuntimeLoaded.upload.handleAttachmentPaste(
+        this,
+        input,
+        clipboardData,
+      );
+    }
+    if (!hasAttachmentClipboardSignal(clipboardData)) {
+      return false;
+    }
+    void loadAttachmentRuntime().then(({ upload }) =>
       upload.handleAttachmentPaste(this, input, clipboardData),
     );
+    return true;
   };
 
   SpreadsheetApp.prototype.prepareActiveCellAttachmentSelection = function () {

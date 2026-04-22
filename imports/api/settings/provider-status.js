@@ -44,6 +44,38 @@ function isLocalHostname(hostname) {
   );
 }
 
+function hashProviderTestValue(value) {
+  const input = String(value || '');
+  let hash = 5381;
+  for (let index = 0; index < input.length; index += 1) {
+    hash = ((hash << 5) + hash + input.charCodeAt(index)) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+function normalizeProviderTestBaseUrl(baseUrl) {
+  return String(baseUrl || '').trim().replace(/\/+$/, '');
+}
+
+export function buildProviderTestSignature(provider) {
+  const source = provider && typeof provider === 'object' ? provider : {};
+  return JSON.stringify({
+    type: String(source.type || '').trim().toLowerCase(),
+    baseUrl: normalizeProviderTestBaseUrl(source.baseUrl),
+    model: String(source.model || source.defaultModelId || '').trim(),
+    apiKeyHash: hashProviderTestValue(source.apiKey),
+  });
+}
+
+export function providerHasMatchingTest(provider) {
+  const source = provider && typeof provider === 'object' ? provider : null;
+  if (!source) return false;
+  const lastTestAt = source.lastTestAt || null;
+  const lastTestConfigSignature = String(source.lastTestConfigSignature || '').trim();
+  if (!lastTestAt || !lastTestConfigSignature) return false;
+  return lastTestConfigSignature === buildProviderTestSignature(source);
+}
+
 export function providerLooksConfigured(provider) {
   const source = provider && typeof provider === 'object' ? provider : null;
   if (!source) return false;

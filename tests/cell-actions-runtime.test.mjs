@@ -107,7 +107,7 @@ test('non-desktop hover shows floating cell actions immediately', () => {
   }
 });
 
-test('syncFloatingCellActionsPosition repositions visible floating actions to the latest cell rect', () => {
+test('syncFloatingCellActionsPosition keeps the trigger inside the active cell while tracking its rect', () => {
   const app = {
     tableWrap: {
       getBoundingClientRect() {
@@ -142,13 +142,13 @@ test('syncFloatingCellActionsPosition repositions visible floating actions to th
   syncFloatingCellActionsPosition(app);
 
   assert.equal(app.floatingCellActionsRoot.style.top, '142px');
-  assert.equal(app.floatingCellActionsRoot.style.left, '266px');
+  assert.equal(app.floatingCellActionsRoot.style.left, '236px');
   assert.equal(app.floatingCellActionsRoot.style.width, '22px');
   assert.equal(app.floatingCellActionsRoot.style.height, '22px');
   assert.equal(app.floatingCellActionsRoot.dataset.side, 'right');
 });
 
-test('floating cell actions move to the left side for cells near the right edge', () => {
+test('floating cell actions keep the trigger inside the cell even when menus should open left', () => {
   const app = {
     tableWrap: {
       getBoundingClientRect() {
@@ -175,7 +175,7 @@ test('floating cell actions move to the left side for cells near the right edge'
   );
 
   assert.equal(app.floatingCellActionsRoot.style.top, '66px');
-  assert.equal(app.floatingCellActionsRoot.style.left, '332px');
+  assert.equal(app.floatingCellActionsRoot.style.left, '432px');
   assert.equal(app.floatingCellActionsRoot.dataset.side, 'left');
 });
 

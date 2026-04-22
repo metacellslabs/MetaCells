@@ -32,8 +32,147 @@ struct RuntimeManifest {
   nats_server: String,
 }
 
+fn clipboard_command_error(program: &str, error: impl std::fmt::Display) -> String {
+  format!("Clipboard command `{program}` failed: {error}")
+}
+
+fn clipboard_status_error(program: &str, stderr: &[u8]) -> String {
+  let detail = String::from_utf8_lossy(stderr).trim().to_string();
+  if detail.is_empty() {
+    format!("Clipboard command `{program}` exited with an error")
+  } else {
+    format!("Clipboard command `{program}` exited with an error: {detail}")
+  }
+}
+
+fn run_clipboard_write_command(program: &str, args: &[&str], text: &str) -> Result<(), String> {
+  let mut child = Command::new(program)
+    .args(args)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|error| clipboard_command_error(program, error))?;
+
+  let mut stdin = child
+    .stdin
+    .take()
+    .ok_or_else(|| format!("Clipboard command `{program}` did not expose stdin"))?;
+  stdin
+    .write_all(text.as_bytes())
+    .map_err(|error| clipboard_command_error(program, error))?;
+  drop(stdin);
+
+  let output = child
+    .wait_with_output()
+    .map_err(|error| clipboard_command_error(program, error))?;
+  if output.status.success() {
+    Ok(())
+  } else {
+    Err(clipboard_status_error(program, &output.stderr))
+  }
+}
+
+fn run_clipboard_read_command(program: &str, args: &[&str]) -> Result<String, String> {
+  let output = Command::new(program)
+    .args(args)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .output()
+    .map_err(|error| clipboard_command_error(program, error))?;
+  if !output.status.success() {
+    return Err(clipboard_status_error(program, &output.stderr));
+  }
+  String::from_utf8(output.stdout)
+    .map_err(|error| format!("Clipboard command `{program}` returned invalid UTF-8: {error}"))
+}
+
+#[cfg(target_os = "macos")]
+fn write_system_clipboard_text(text: &str) -> Result<(), String> {
+  run_clipboard_write_command("pbcopy", &[], text)
+}
+
+#[cfg(target_os = "macos")]
+fn read_system_clipboard_text() -> Result<String, String> {
+  run_clipboard_read_command("pbpaste", &[])
+}
+
+#[cfg(target_os = "windows")]
+fn write_system_clipboard_text(text: &str) -> Result<(), String> {
+  run_clipboard_write_command("cmd", &["/C", "clip"], text)
+}
+
+#[cfg(target_os = "windows")]
+fn read_system_clipboard_text() -> Result<String, String> {
+  run_clipboard_read_command("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"])
+}
+
+#[cfg(target_os = "linux")]
+fn write_system_clipboard_text(text: &str) -> Result<(), String> {
+  if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    if run_clipboard_write_command("wl-copy", &[], text).is_ok() {
+      return Ok(());
+    }
+  }
+  if run_clipboard_write_command("xclip", &["-selection", "clipboard"], text).is_ok() {
+    return Ok(());
+  }
+  if run_clipboard_write_command("xsel", &["--clipboard", "--input"], text).is_ok() {
+    return Ok(());
+  }
+  Err(String::from(
+    "Unable to write clipboard text: no supported clipboard tool was available",
+  ))
+}
+
+#[cfg(target_os = "linux")]
+fn read_system_clipboard_text() -> Result<String, String> {
+  if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    if let Ok(text) = run_clipboard_read_command("wl-paste", &["--no-newline"]) {
+      return Ok(text);
+    }
+  }
+  if let Ok(text) = run_clipboard_read_command("xclip", &["-o", "-selection", "clipboard"]) {
+    return Ok(text);
+  }
+  if let Ok(text) = run_clipboard_read_command("xsel", &["--clipboard", "--output"]) {
+    return Ok(text);
+  }
+  Err(String::from(
+    "Unable to read clipboard text: no supported clipboard tool was available",
+  ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn write_system_clipboard_text(_text: &str) -> Result<(), String> {
+  Err(String::from(
+    "Clipboard write is not supported on this desktop platform",
+  ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn read_system_clipboard_text() -> Result<String, String> {
+  Err(String::from(
+    "Clipboard read is not supported on this desktop platform",
+  ))
+}
+
+#[tauri::command]
+fn clipboard_write_text(text: String) -> Result<(), String> {
+  write_system_clipboard_text(&text)
+}
+
+#[tauri::command]
+fn clipboard_read_text() -> Result<String, String> {
+  read_system_clipboard_text()
+}
+
 fn main() {
   let app = tauri::Builder::default()
+    .invoke_handler(tauri::generate_handler![
+      clipboard_read_text,
+      clipboard_write_text
+    ])
     .manage(Arc::new(RuntimeState::default()))
     .setup(|app| {
       let window = app

@@ -1160,6 +1160,12 @@ select.settings-input {
   font-size: var(--type-md);
 }
 
+.settings-capability-empty-link {
+  display: inline-flex;
+  justify-self: center;
+  margin-top: 12px;
+}
+
 .settings-save-activate-button {
   min-width: 156px;
   height: 42px;

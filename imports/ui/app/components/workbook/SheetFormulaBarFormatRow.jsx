@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LucideIcon } from '../icons/LucideIcon.jsx';
 import {
-  ToolbarDropdown,
   ToolbarDropdownOption,
   ToolbarDropdownPopover,
 } from './ToolbarDropdownMenu.jsx';
@@ -55,6 +54,33 @@ const BORDER_PRESETS = [
   ['bottom', <><path d="M5 17h14" /><rect x="5" y="5" width="14" height="14" rx="1.5" opacity="0.18" /></>],
   ['left', <><path d="M7 5v14" /><rect x="5" y="5" width="14" height="14" rx="1.5" opacity="0.18" /></>],
   ['right', <><path d="M17 5v14" /><rect x="5" y="5" width="14" height="14" rx="1.5" opacity="0.18" /></>],
+];
+
+const AI_RESULT_MODE_OPTIONS = [
+  {
+    mode: 'none',
+    label: 'None',
+    description: 'Treat the cell as regular text with no prompt shortcut',
+    shortcut: 'Cmd+1',
+  },
+  {
+    mode: 'value',
+    label: 'Value',
+    description: 'One generated value in the current cell',
+    shortcut: 'Cmd+2',
+  },
+  {
+    mode: 'list',
+    label: 'List',
+    description: 'Generated list spilling downward',
+    shortcut: 'Cmd+3',
+  },
+  {
+    mode: 'table',
+    label: 'Table',
+    description: 'Generated table spilling into a grid',
+    shortcut: 'Cmd+4',
+  },
 ];
 
 function renderCellFormatButtonContent(format) {
@@ -884,23 +910,22 @@ export function SheetFormulaBarFormatRow({
               className="toolbar-ai-result-popover"
               onClick={handleAiResultPopoverClick}
             >
-              {[
-                ['none', 'None', 'Treat the cell as regular text with no prompt shortcut'],
-                ['value', 'Value', 'One generated value in the current cell'],
-                ['list', 'List', 'Generated list spilling downward'],
-                ['table', 'Table', 'Generated table spilling into a grid'],
-              ].map(([mode, label, description]) => (
+              {AI_RESULT_MODE_OPTIONS.map(({ mode, label, description, shortcut }) => (
                 <ToolbarDropdownOption
                   key={mode}
                   className="toolbar-ai-result-option"
                   isActive={formulaBarUi.aiResultMode === mode}
                   data-ai-result-mode={mode}
                 >
-                  <span className="toolbar-ai-result-option-inline">
-                    <span className="toolbar-ai-result-option-title">{label}</span>
-                    <span className="toolbar-ai-result-option-separator"> - </span>
-                    <span className="toolbar-ai-result-option-copy">
-                      {description}
+                  <span className="toolbar-ai-result-option-content">
+                    <span className="toolbar-ai-result-option-copy-block">
+                      <span className="toolbar-ai-result-option-title">{label}</span>
+                      <span className="toolbar-ai-result-option-copy">
+                        {description}
+                      </span>
+                    </span>
+                    <span className="toolbar-ai-result-option-shortcut">
+                      {shortcut}
                     </span>
                   </span>
                 </ToolbarDropdownOption>

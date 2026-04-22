@@ -12,6 +12,10 @@ import {
   DEFAULT_JOB_SETTINGS,
 } from '../../../api/settings/client-defaults.js';
 import {
+  buildProviderTestSignature,
+  providerHasMatchingTest,
+} from '../../../api/settings/provider-status.js';
+import {
   SettingsAIProvidersSection,
   SettingsCapabilitiesSection,
   SettingsChannelsSection,
@@ -64,6 +68,12 @@ const CHANNEL_OAUTH_PROVIDERS = [
   { id: 'twitter', label: 'X' },
   { id: 'reddit', label: 'Reddit' },
 ];
+const PROVIDER_TEST_DEPENDENT_FIELDS = new Set([
+  'baseUrl',
+  'apiKey',
+  'model',
+  'type',
+]);
 
 function normalizeCapabilityDefaults(value) {
   const source = value && typeof value === 'object' ? value : {};
@@ -102,6 +112,8 @@ function normalizeProviderDraft(value) {
     inferVideoParamsFromPrompt:
       value && value.inferVideoParamsFromPrompt === true,
     enabled: value && value.enabled !== false,
+    lastTestAt: (value && value.lastTestAt) || null,
+    lastTestConfigSignature: String((value && value.lastTestConfigSignature) || '').trim(),
   };
 }
 
@@ -193,6 +205,7 @@ export function SettingsPage() {
   });
   const [workbookUiDraft, setWorkbookUiDraft] = useState({
     theme: DEFAULT_WORKBOOK_THEME,
+    showTechnicalNotifications: false,
   });
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
   const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
@@ -690,6 +703,10 @@ export function SettingsPage() {
         (settings && settings.workbookUi && settings.workbookUi.theme) ||
           DEFAULT_WORKBOOK_THEME,
       ),
+      showTechnicalNotifications:
+        settings &&
+        settings.workbookUi &&
+        settings.workbookUi.showTechnicalNotifications === true,
     });
     setCapabilityDefaultsDraft(
       normalizeCapabilityDefaults(settings && settings.defaultAIProviders),
@@ -706,13 +723,24 @@ export function SettingsPage() {
   }, [communicationChannels, registeredChannelConnectors]);
 
   const handleProviderDraftChange = (providerId, fieldKey, value) => {
-    setProviderDrafts((current) => ({
-      ...current,
-      [providerId]: {
-        ...(current[providerId] || {}),
+    setProviderDrafts((current) => {
+      const existingDraft = current[providerId] || {};
+      const nextDraft = {
+        ...existingDraft,
         [fieldKey]: value,
-      },
-    }));
+      };
+      if (
+        PROVIDER_TEST_DEPENDENT_FIELDS.has(String(fieldKey || '')) &&
+        existingDraft[fieldKey] !== value
+      ) {
+        nextDraft.lastTestAt = null;
+        nextDraft.lastTestConfigSignature = '';
+      }
+      return {
+        ...current,
+        [providerId]: nextDraft,
+      };
+    });
   };
 
   const handleFetchModels = (providerId) => {
@@ -757,6 +785,16 @@ export function SettingsPage() {
       String(draft.model || '').trim() || null,
     )
       .then(() => {
+        const lastTestAt = new Date().toISOString();
+        const lastTestConfigSignature = buildProviderTestSignature(draft);
+        setProviderDrafts((current) => ({
+          ...current,
+          [providerId]: {
+            ...(current[providerId] || {}),
+            lastTestAt,
+            lastTestConfigSignature,
+          },
+        }));
         setTestingProviderId('');
         window.alert('Provider connection OK');
       })
@@ -773,6 +811,10 @@ export function SettingsPage() {
     const draft = providerDrafts[providerId];
     if (!draft) return;
     const nextProvider = normalizeProviderDraft(draft);
+    if (!providerHasMatchingTest(nextProvider)) {
+      window.alert('Run Test successfully before saving this provider.');
+      return;
+    }
     setSavingProviderId(providerId);
     rpc('settings.upsertAIProvider', nextProvider)
       .then(() => rpc('settings.setActiveAIProvider', providerId))
@@ -800,6 +842,10 @@ export function SettingsPage() {
     const draft = providerDrafts[providerId];
     if (!draft) return;
     const nextProvider = normalizeProviderDraft(draft);
+    if (!providerHasMatchingTest(nextProvider)) {
+      window.alert('Run Test successfully before saving this provider.');
+      return;
+    }
     setSavingProviderId(providerId);
     rpc('settings.upsertAIProvider', nextProvider)
       .then(() => {
@@ -837,6 +883,11 @@ export function SettingsPage() {
       ];
     }),
   );
+  const configuredCapabilityProviders = Array.isArray(settings && settings.aiProviders)
+    ? settings.aiProviders.filter(
+        (provider) => provider && provider.enabled !== false && providerHasMatchingTest(provider),
+      )
+    : [];
 
   const handleAddChannel = (connectorId) => {
     if (addingChannel) return;
@@ -1131,6 +1182,8 @@ export function SettingsPage() {
     setSavingWorkbookUiSettings(true);
     rpc('settings.updateWorkbookUiSettings', {
       theme: String(workbookUiDraft.theme || DEFAULT_WORKBOOK_THEME),
+      showTechnicalNotifications:
+        workbookUiDraft.showTechnicalNotifications === true,
     })
       .then((nextWorkbookUi) => {
         invalidateSettingsCache();
@@ -1424,6 +1477,10 @@ export function SettingsPage() {
       (settings && settings.workbookUi && settings.workbookUi.theme) ||
         DEFAULT_WORKBOOK_THEME,
     ),
+    showTechnicalNotifications:
+      settings &&
+      settings.workbookUi &&
+      settings.workbookUi.showTechnicalNotifications === true,
   };
   const workbookUiDirty =
     JSON.stringify(savedWorkbookUi) !== JSON.stringify(workbookUiDraft);
@@ -1523,7 +1580,7 @@ export function SettingsPage() {
     if (activeSettingsTab === 'capabilities') {
       return (
         <SettingsCapabilitiesSection
-          registeredProviders={registeredProviders}
+          configuredProviders={configuredCapabilityProviders}
           capabilityDefaultsDraft={capabilityDefaultsDraft}
           capabilityDefaultsDirty={capabilityDefaultsDirty}
           savingCapabilityDefaults={savingCapabilityDefaults}

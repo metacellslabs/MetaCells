@@ -21,6 +21,24 @@ export function focusActiveEditor(app) {
     typeof app.getActiveCellInput === 'function'
       ? app.getActiveCellInput()
       : app.activeInput;
+  var shouldPreferOverlay =
+    !!(
+      activeInput &&
+      app.isEditingCell(activeInput) &&
+      app.editorOverlayInput &&
+      ((app.editorOverlayUiState && app.editorOverlayUiState.visible === true) ||
+        app.editorOverlayPendingFocus === true ||
+        (app.editorOverlay &&
+          app.editorOverlay.style &&
+          app.editorOverlay.style.display !== 'none'))
+    );
+  if (shouldPreferOverlay) {
+    app.editorOverlayPendingFocus = true;
+    if (typeof app.focusEditorOverlayInput === 'function') {
+      app.focusEditorOverlayInput();
+      return true;
+    }
+  }
   if (
     activeInput &&
     app.isEditingCell(activeInput) &&
@@ -28,20 +46,6 @@ export function focusActiveEditor(app) {
   ) {
     activeInput.focus();
     return true;
-  }
-  if (
-    activeInput &&
-    app.isEditingCell(activeInput) &&
-    app.editorOverlayInput &&
-    app.editorOverlay &&
-    app.editorOverlay.style.display !== 'none'
-  ) {
-    app.editorOverlayPendingFocus = true;
-    if (typeof app.focusEditorOverlayInput === 'function') {
-      app.focusEditorOverlayInput();
-      return true;
-    }
-    return false;
   }
   if (activeInput) {
     return focusCellProxy(app, activeInput);

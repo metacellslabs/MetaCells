@@ -1,6 +1,44 @@
 import { applyPresentationToSelection } from './toolbar-actions-runtime.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 
+function shouldLogWorkbookPasteDiagnostics() {
+  if (typeof window === 'undefined' || !window) return false;
+  if (window.__METACELLS_DEBUG_PASTE__ === true) return true;
+  if (window.__METACELLS_DEBUG_PASTE__ === false) return false;
+  return typeof process !== 'undefined'
+    ? process.env.NODE_ENV !== 'production'
+    : true;
+}
+
+function describePasteElement(element) {
+  if (!element) return null;
+  return {
+    id: String(element.id || ''),
+    tagName: String(element.tagName || ''),
+    className:
+      typeof element.className === 'string'
+        ? element.className
+        : String(element.className || ''),
+    isContentEditable: element.isContentEditable === true,
+    readOnly: element.readOnly === true,
+    disabled: element.disabled === true,
+  };
+}
+
+function logWorkbookPasteDiagnostics(payload) {
+  if (!shouldLogWorkbookPasteDiagnostics()) return;
+  try {
+    console.log(
+      JSON.stringify({
+        scope: 'workbook',
+        event: 'global.paste',
+        ts: Date.now(),
+        ...payload,
+      }),
+    );
+  } catch (_error) {}
+}
+
 function canUseWorkbookActiveCellShortcut(app, activeEl, isEditableTarget) {
   if (!app || app.isReportActive() || !app.activeInput) return false;
   if (!isEditableTarget) return true;
@@ -38,11 +76,31 @@ export function handleWorkbookGlobalPaste(app, e) {
         activeEl !== app.cellNameInput) ||
       activeEl.isContentEditable)
   );
+  logWorkbookPasteDiagnostics({
+    phase: 'enter',
+    isEditableTarget: isEditableTarget,
+    isReportActive: !!(app && typeof app.isReportActive === 'function' && app.isReportActive()),
+    hasActiveInput: !!(app && app.activeInput),
+    activeElement: describePasteElement(activeEl),
+    activeInput: describePasteElement(app && app.activeInput),
+    formulaInput: describePasteElement(app && app.formulaInput),
+    clipboardTypes:
+      e && e.clipboardData && typeof e.clipboardData.types !== 'undefined'
+        ? Array.from(e.clipboardData.types || [])
+        : [],
+    defaultPrevented: !!(e && e.defaultPrevented),
+  });
   if (isEditableTarget || app.isReportActive() || !app.activeInput) return false;
   var clipboardData = e.clipboardData || null;
   if (typeof app.handleAttachmentPaste === 'function') {
     var handledAttachment = app.handleAttachmentPaste(app.activeInput, clipboardData);
     if (handledAttachment) {
+      logWorkbookPasteDiagnostics({
+        phase: 'exit',
+        result: 'attachment',
+        activeElement: describePasteElement(activeEl),
+        activeInput: describePasteElement(app.activeInput),
+      });
       e.preventDefault();
       return true;
     }
@@ -51,8 +109,24 @@ export function handleWorkbookGlobalPaste(app, e) {
     clipboardData && typeof clipboardData.getData === 'function'
       ? String(clipboardData.getData('text/plain') || '')
       : '';
-  if (!text) return false;
+  if (!text) {
+    logWorkbookPasteDiagnostics({
+      phase: 'exit',
+      result: 'empty_clipboard',
+      activeElement: describePasteElement(activeEl),
+      activeInput: describePasteElement(app.activeInput),
+    });
+    return false;
+  }
   e.preventDefault();
+  logWorkbookPasteDiagnostics({
+    phase: 'exit',
+    result: 'apply_text',
+    textLength: text.length,
+    textPreview: text.slice(0, 120),
+    activeElement: describePasteElement(activeEl),
+    activeInput: describePasteElement(app.activeInput),
+  });
   app.applyPastedText(text);
   return true;
 }

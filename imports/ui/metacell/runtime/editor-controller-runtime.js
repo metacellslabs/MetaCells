@@ -54,6 +54,25 @@ function notifyLocalEditFinished(app, input) {
   });
 }
 
+function focusEnteredEditor(app, fallbackInput) {
+  if (typeof app.focusActiveEditor === 'function') {
+    app.focusActiveEditor();
+  } else if (fallbackInput && typeof fallbackInput.focus === 'function') {
+    fallbackInput.focus();
+  }
+  var editor =
+    app && typeof app.getActiveEditorInput === 'function'
+      ? app.getActiveEditorInput()
+      : fallbackInput;
+  if (
+    editor &&
+    typeof app.setEditorSelectionRange === 'function'
+  ) {
+    var caret = String(editor.value == null ? '' : editor.value).length;
+    app.setEditorSelectionRange(caret, caret, editor);
+  }
+}
+
 export function restoreFocusAfterEditingExit(app, options) {
   if (!app || typeof app.focusActiveEditor !== 'function') return;
   var opts = options || {};
@@ -127,6 +146,13 @@ export function enterCellEditing(app, input, options) {
   }
   syncDraftCellPrefixStrip(app, input, draftRaw);
   app.syncAIDraftLock();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(function () {
+      focusEnteredEditor(app, input);
+    });
+  } else {
+    focusEnteredEditor(app, input);
+  }
   if (typeof app.publishUiState === 'function') app.publishUiState();
   return { status: 'started', draftRaw: draftRaw };
 }

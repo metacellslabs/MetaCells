@@ -9,12 +9,14 @@ import {
 import {
   clearStoredAuthSession,
   ensureFreshAuthSession,
+  fetchAppAuthConfig,
   fetchWithAppAuth,
   readStoredAuthSession,
   writeStoredAuthSession,
 } from '../../../lib/auth-client.js';
 import { closeWorkbookEventSocket } from '../../../lib/transport/ws-client.js';
 import { useLocation, useNavigate } from './router.jsx';
+import { MetaCellsLogo } from './components/MetaCellsLogo.jsx';
 
 const AuthContext = createContext(null);
 
@@ -28,11 +30,7 @@ function buildCurrentRelativeUrl(location) {
 }
 
 async function fetchAuthConfig() {
-  const response = await fetch('/api/auth/config');
-  if (!response.ok) {
-    throw new Error('Failed to load auth configuration');
-  }
-  return response.json();
+  return fetchAppAuthConfig();
 }
 
 async function fetchCurrentUser() {
@@ -50,9 +48,13 @@ async function fetchCurrentUser() {
 
 function AuthScreen({ loading, misconfigured, onLogin }) {
   return (
-    <main className="home-page">
+    <main className="home-page home-page--auth">
       <section className="home-card auth-card">
-        <div className="home-section-head">
+        <div className="auth-card__brand">
+          <MetaCellsLogo className="auth-card__logo" decorative />
+          <p className="auth-card__motto">Build intelligent workbooks without leaving MetaCells.</p>
+        </div>
+        <div className="home-section-head auth-card__head">
           <h2>Sign in</h2>
         </div>
         {loading ? (

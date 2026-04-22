@@ -23,6 +23,7 @@ import {
   requestRecompute,
 } from './command-recompute-facade.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
+import { readClipboardText, writeClipboardText } from './browser-runtime.js';
 
 export {
   clearFillRangeHighlight,
@@ -80,13 +81,11 @@ export function copySelectedRangeToClipboard(app) {
     sourceStartCellId: String(getSelectionStartCellId(app) || '').toUpperCase(),
   };
   var focusedElement = document.activeElement;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).catch(() => {
+  writeClipboardText(text).then(function (copied) {
+    if (!copied) {
       copyTextFallback(app, text, focusedElement);
-    });
-    return;
-  }
-  copyTextFallback(app, text, focusedElement);
+    }
+  });
 }
 
 export function getSelectedRangeDebugText(app) {
@@ -103,11 +102,9 @@ export function pasteFromClipboard(app) {
       ? app.getActiveCellInput()
       : app.activeInput || null;
   var tryTextPaste = function () {
-    if (!navigator.clipboard || !navigator.clipboard.readText) return;
-    navigator.clipboard
-      .readText()
-      .then((text) => applyPastedText(app, String(text || '')))
-      .catch(() => {});
+    readClipboardText().then(function (text) {
+      applyPastedText(app, String(text || ''));
+    });
   };
   if (
     activeInput &&

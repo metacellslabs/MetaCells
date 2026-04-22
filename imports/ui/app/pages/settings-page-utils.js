@@ -37,6 +37,8 @@ export function buildProviderDrafts(providers, savedProviders) {
         ? persisted.inferVideoParamsFromPrompt === true
         : provider.inferVideoParamsFromPrompt === true,
       enabled: persisted.enabled !== false,
+      lastTestAt: persisted.lastTestAt || null,
+      lastTestConfigSignature: String(persisted.lastTestConfigSignature || ''),
       availableModels: Array.isArray(provider.availableModels)
         ? provider.availableModels.slice()
         : [],

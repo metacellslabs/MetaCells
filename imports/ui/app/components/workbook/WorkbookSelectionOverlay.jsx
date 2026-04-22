@@ -7,6 +7,8 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef: _appRef }) {
     selectionUi && selectionUi.activeRect ? selectionUi.activeRect : null;
   const rangeRect =
     selectionUi && selectionUi.rangeRect ? selectionUi.rangeRect : null;
+  const fillRangeRect =
+    selectionUi && selectionUi.fillRangeRect ? selectionUi.fillRangeRect : null;
   const surfaceRect =
     selectionUi && selectionUi.surfaceRect ? selectionUi.surfaceRect : null;
   const fillHandleRect =
@@ -68,7 +70,25 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef: _appRef }) {
             height: `${Math.max(0, Number(rangeRect.height || 0))}px`,
             boxSizing: 'border-box',
             border: '1px solid rgba(15, 106, 78, 0.45)',
-            background: 'transparent',
+            background:
+              'color-mix(in srgb, var(--selection-accent) 10%, transparent)',
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
+      {fillRangeRect ? (
+        <div
+          className="selection-overlay-fill-range"
+          style={{
+            position: 'absolute',
+            left: `${Number(fillRangeRect.left || 0)}px`,
+            top: `${Number(fillRangeRect.top || 0)}px`,
+            width: `${Math.max(0, Number(fillRangeRect.width || 0))}px`,
+            height: `${Math.max(0, Number(fillRangeRect.height || 0))}px`,
+            boxSizing: 'border-box',
+            border: '1px dashed rgba(15, 106, 78, 0.55)',
+            background:
+              'color-mix(in srgb, var(--selection-accent) 16%, transparent)',
             pointerEvents: 'none',
           }}
         />

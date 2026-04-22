@@ -54,10 +54,15 @@ function buildLiveIndicatorFromEvent(event) {
   return null;
 }
 
-export function WorkbookLiveIndicators() {
+export function WorkbookLiveIndicators({
+  showTechnicalNotifications = false,
+  showMissingAIProviderNotice = false,
+}) {
   const [items, setItems] = useState([]);
 
   useEffect(() => {
+    if (!showTechnicalNotifications) return undefined;
+
     const unsubscribe = subscribeServerEvents((message) => {
       const event =
         message &&
@@ -80,13 +85,27 @@ export function WorkbookLiveIndicators() {
       }, indicator.tone === 'error' ? 6000 : 3600);
     });
     return unsubscribe;
-  }, []);
+  }, [showTechnicalNotifications]);
 
-  if (!items.length) return null;
+  const visibleItems = showTechnicalNotifications ? items : [];
+
+  if (!visibleItems.length && !showMissingAIProviderNotice) return null;
 
   return (
     <div className="workbook-live-indicators" aria-live="polite" aria-atomic="false">
-      {items.map((item) => (
+      {showMissingAIProviderNotice ? (
+        <div className="workbook-live-indicator workbook-live-indicator-warn workbook-live-indicator-actionable">
+          <div className="workbook-live-indicator-title">Connect an AI provider</div>
+          <div className="workbook-live-indicator-text">
+            AI formulas and assistant actions are unavailable because no text provider is
+            configured yet.
+          </div>
+          <a className="workbook-live-indicator-link" href="/settings?tab=ai">
+            Open AI settings
+          </a>
+        </div>
+      ) : null}
+      {visibleItems.map((item) => (
         <div
           key={item.id}
           className={`workbook-live-indicator workbook-live-indicator-${item.tone}`}

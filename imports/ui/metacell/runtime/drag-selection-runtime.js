@@ -368,6 +368,7 @@ export function finishFillDrag(app) {
   var source = app.parseCellId(app.fillDrag.sourceId);
   var target = app.parseCellId(app.fillDrag.targetId);
   var sourceRaw = app.fillDrag.sourceRaw;
+  var changed = {};
 
   if (source && target && sourceRaw !== '') {
     var minCol = Math.min(source.col, target.col);
@@ -385,10 +386,12 @@ export function finishFillDrag(app) {
           sourceRaw.charAt(0) === '=' || isAIFormula(sourceRaw, null)
             ? app.shiftFormulaReferences(sourceRaw, dRow, dCol)
             : sourceRaw;
-        applyActiveSourceCellEdit(app, {
+        var didApply = applyActiveSourceCellEdit(app, {
           cellId: cellId,
           rawValue: nextValue,
+          alert: false,
         });
+        if (didApply) changed[cellId] = true;
       }
     }
   }

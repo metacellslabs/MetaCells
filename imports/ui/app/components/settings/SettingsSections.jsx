@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { providerLooksConfigured } from '../../../../api/settings/provider-status.js';
+import {
+  providerHasMatchingTest,
+  providerLooksConfigured,
+} from '../../../../api/settings/provider-status.js';
 import {
   getDefaultHubPublishApiBaseUrl,
   getDefaultShortenerApiBaseUrl,
@@ -346,6 +349,13 @@ export function SettingsAIProvidersSection(props) {
     providerDraftDirtyById &&
     providerDraftDirtyById[selectedProvider.id]
   );
+  const hasMatchingTest = !!(draft && providerHasMatchingTest(draft));
+  const canSaveProvider = !!(
+    selectedProvider &&
+    !savingProviderId &&
+    hasMatchingTest &&
+    (isActive ? isDirty : true)
+  );
   const suggestedModels =
     selectedProvider && Array.isArray(selectedProvider.availableModels)
       ? selectedProvider.availableModels
@@ -404,7 +414,10 @@ export function SettingsAIProvidersSection(props) {
                   providerDrafts && providerDrafts[provider.id]
                     ? providerDrafts[provider.id]
                     : provider;
-                const isConfigured = providerLooksConfigured(providerDraft);
+                const isConfigured =
+                  providerHasMatchingTest(providerDraft) &&
+                  !(providerDraftDirtyById && providerDraftDirtyById[provider.id]);
+                const looksConfigured = providerLooksConfigured(providerDraft);
                 return (
                   <button
                     key={provider.id}
@@ -420,6 +433,11 @@ export function SettingsAIProvidersSection(props) {
                         {isConfigured && !isProviderActive ? (
                           <span className="settings-provider-browser-badge settings-provider-browser-badge-muted">
                             Configured
+                          </span>
+                        ) : null}
+                        {!isConfigured && looksConfigured ? (
+                          <span className="settings-provider-browser-badge settings-provider-browser-badge-muted">
+                            Draft
                           </span>
                         ) : null}
                       </div>
@@ -650,15 +668,24 @@ export function SettingsAIProvidersSection(props) {
                       ? handleSaveProvider(selectedProvider.id)
                       : handleSaveAndActivate(selectedProvider.id)
                   }
-                  disabled={!!savingProviderId || (isActive ? !isDirty : false)}
+                  disabled={!canSaveProvider}
                 >
                   {savingProviderId === selectedProvider.id
                     ? 'Saving…'
                     : isActive
                       ? 'Save'
-                      : 'Set active'}
+                      : isDirty
+                        ? 'Save and activate'
+                        : 'Set active'}
                 </button>
               </div>
+              <p className="settings-provider-note">
+                {hasMatchingTest
+                  ? isDirty
+                    ? 'Test OK. Save to make this provider available in Capabilities.'
+                    : 'Saved test OK. This provider is available in Capabilities.'
+                  : 'Run Test successfully before saving this provider.'}
+              </p>
 
               <details className="settings-advanced-block">
                 <summary>Advanced</summary>
@@ -726,7 +753,7 @@ export function SettingsAIProvidersSection(props) {
 
 export function SettingsCapabilitiesSection(props) {
   const {
-    registeredProviders,
+    configuredProviders,
     capabilityDefaultsDraft,
     capabilityDefaultsDirty,
     savingCapabilityDefaults,
@@ -735,7 +762,7 @@ export function SettingsCapabilitiesSection(props) {
   } = props;
 
   const capabilityDefaultRows = CAPABILITY_DEFAULT_ROWS.map((row) => {
-    const supportedProviders = registeredProviders.filter((provider) =>
+    const supportedProviders = configuredProviders.filter((provider) =>
       providerSupportsCapability(provider, row.key),
     );
     const selection =
@@ -743,14 +770,13 @@ export function SettingsCapabilitiesSection(props) {
         ? capabilityDefaultsDraft[row.key]
         : { providerId: '', modelId: '' };
     const selectedCapabilityProvider =
-      supportedProviders.find((provider) => provider.id === selection.providerId) ||
-      supportedProviders[0] ||
-      null;
+      supportedProviders.find((provider) => provider.id === selection.providerId) || null;
     const modelOptions = getProviderModelsForCapability(selectedCapabilityProvider, row.key);
     const selectedModelId =
-      String(selection.modelId || '').trim() ||
-      modelOptions[0] ||
-      '';
+      String(selection.modelId || '').trim() &&
+      modelOptions.includes(String(selection.modelId || '').trim())
+        ? String(selection.modelId || '').trim()
+        : '';
     return {
       ...row,
       selection,
@@ -766,68 +792,75 @@ export function SettingsCapabilitiesSection(props) {
       <div className="home-section-head">
         <h2>Capabilities</h2>
       </div>
-      <div className="settings-provider-config">
-        <div className="settings-provider-config-head">
-          <div className="settings-provider-title-copy settings-provider-title-compact">
-            <strong>AI provider active per capability</strong>
-            <span className="settings-provider-subtitle">
-              Pick provider and model for Text, Vision, Image, Video, and Speak.
-            </span>
-          </div>
-          <button
-            type="button"
-            className="settings-fetch-models-button"
-            onClick={onSaveCapabilityDefaults}
-            disabled={!capabilityDefaultsDirty || savingCapabilityDefaults}
-          >
-            {savingCapabilityDefaults ? 'Saving…' : 'Save defaults'}
-          </button>
-        </div>
-        <div className="settings-capability-default-list">
-          {capabilityDefaultRows.map((row) => (
-            <div key={row.key} className="settings-capability-default-row">
-              <div className="settings-capability-default-copy">
-                <strong>{row.label}</strong>
-                <span>{row.hint}</span>
-              </div>
-              <select
-                className="settings-input"
-                value={row.selectedCapabilityProvider?.id || ''}
-                onChange={(event) =>
-                  onCapabilityDefaultChange(row.key, 'providerId', event.target.value)
-                }
-                disabled={!row.supportedProviders.length}
-              >
-                {row.supportedProviders.length ? null : (
-                  <option value="">No provider</option>
-                )}
-                {row.supportedProviders.map((provider) => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="settings-input"
-                value={row.selectedModelId}
-                onChange={(event) =>
-                  onCapabilityDefaultChange(row.key, 'modelId', event.target.value)
-                }
-                disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}
-              >
-                {row.modelOptions.length ? null : (
-                  <option value="">Default model</option>
-                )}
-                {row.modelOptions.map((modelId) => (
-                  <option key={modelId} value={modelId}>
-                    {modelId}
-                  </option>
-                ))}
-              </select>
+      {configuredProviders.length ? (
+        <div className="settings-provider-config">
+          <div className="settings-provider-config-head">
+            <div className="settings-provider-title-copy settings-provider-title-compact">
+              <strong>AI provider active per capability</strong>
+              <span className="settings-provider-subtitle">
+                Pick provider and model for Text, Vision, Image, Video, and Speak.
+              </span>
             </div>
-          ))}
+            <button
+              type="button"
+              className="settings-fetch-models-button"
+              onClick={onSaveCapabilityDefaults}
+              disabled={!capabilityDefaultsDirty || savingCapabilityDefaults}
+            >
+              {savingCapabilityDefaults ? 'Saving…' : 'Save defaults'}
+            </button>
+          </div>
+          <div className="settings-capability-default-list">
+            {capabilityDefaultRows.map((row) => (
+              <div key={row.key} className="settings-capability-default-row">
+                <div className="settings-capability-default-copy">
+                  <strong>{row.label}</strong>
+                  <span>{row.hint}</span>
+                </div>
+                <select
+                  className="settings-input"
+                  value={row.selectedCapabilityProvider?.id || ''}
+                  onChange={(event) =>
+                    onCapabilityDefaultChange(row.key, 'providerId', event.target.value)
+                  }
+                  disabled={!row.supportedProviders.length}
+                >
+                  <option value="">
+                    {row.supportedProviders.length ? 'Select provider' : 'No provider'}
+                  </option>
+                  {row.supportedProviders.map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {provider.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="settings-input"
+                  value={row.selectedModelId}
+                  onChange={(event) =>
+                    onCapabilityDefaultChange(row.key, 'modelId', event.target.value)
+                  }
+                  disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}
+                >
+                  <option value="">Default model</option>
+                  {row.modelOptions.map((modelId) => (
+                    <option key={modelId} value={modelId}>
+                      {modelId}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="settings-provider-config settings-provider-config-empty">
+          <p>There are no active AI providers yet.</p>
+          <a className="settings-help-link settings-capability-empty-link" href="/settings?tab=ai">
+            Open AI provider setup
+          </a>
+        </div>
+      )}
     </>
   );
 }
@@ -2115,6 +2148,28 @@ export function SettingsGeneralSection({
             </select>
           </div>
         </div>
+        <div className="settings-checkbox-row">
+          <label
+            className="settings-checkbox-label"
+            htmlFor="workbook-ui-show-technical-notifications"
+          >
+            <input
+              id="workbook-ui-show-technical-notifications"
+              type="checkbox"
+              checked={workbookUiDraft?.showTechnicalNotifications === true}
+              onChange={(event) =>
+                onWorkbookUiDraftChange(
+                  'showTechnicalNotifications',
+                  event.target.checked,
+                )
+              }
+            />
+            <span>Show technical notifications</span>
+          </label>
+        </div>
+        <p className="settings-provider-note">
+          Shows workbook websocket notifications for background jobs and channel events.
+        </p>
         <div className="settings-actions">
           <button
             type="button"

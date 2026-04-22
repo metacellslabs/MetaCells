@@ -13,7 +13,6 @@ import {
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
 import { focusGridCellInput } from './grid-cell-runtime.js';
-import { buildCellRenderModel } from './cell-render-model.js';
 
 function publishFullscreenUi(app) {
   if (app && typeof app.publishUiState === 'function') {
@@ -140,22 +139,7 @@ function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
     app && app.storage && typeof app.storage.getCellComputedValue === 'function'
       ? String(app.storage.getCellComputedValue(sheetId, cellId) || '')
       : '';
-  var fallbackValue = storedComputed || storedDisplay || renderedValue || raw || '';
-  if (!app || !sheetId || !cellId) return String(fallbackValue);
-
-  var model = buildCellRenderModel(app, sheetId, cellId, {
-    raw: raw,
-    isEditing: false,
-    showFormulas: false,
-    storedDisplay: storedDisplay,
-    storedComputed: storedComputed,
-  });
-  var resolvedDisplayValue = String(
-    model && Object.prototype.hasOwnProperty.call(model, 'displayValue')
-      ? model.displayValue
-      : '',
-  );
-  return String(resolvedDisplayValue || fallbackValue);
+  return String(storedComputed || raw || storedDisplay || renderedValue || '');
 }
 
 function setFullscreenEditMode(app, mode) {
@@ -361,20 +345,15 @@ export function setupFullscreenOverlay(app) {
 
 export function copyCellValue(app, input) {
   var value = input.parentElement.dataset.computedValue || '';
-  if (
-    typeof navigator !== 'undefined' &&
-    navigator.clipboard &&
-    navigator.clipboard.writeText
-  ) {
-    writeClipboardText(value);
-    return;
-  }
-  var fallback = document.createElement('textarea');
-  fallback.value = value;
-  document.body.appendChild(fallback);
-  fallback.select();
-  document.execCommand('copy');
-  fallback.remove();
+  writeClipboardText(value).then(function (copied) {
+    if (copied) return;
+    var fallback = document.createElement('textarea');
+    fallback.value = value;
+    document.body.appendChild(fallback);
+    fallback.select();
+    document.execCommand('copy');
+    fallback.remove();
+  });
 }
 
 export function runFormulaForCell(app, input) {
@@ -430,16 +409,7 @@ export function openFullscreenCell(app, input) {
   syncFullscreenEditingUi(app);
   publishFullscreenUi(app);
 
-  var cellRecord =
-    app && app.storage && typeof app.storage.getCellRecord === 'function'
-      ? app.storage.getCellRecord(sheetId, cellId)
-      : null;
-  if (
-    cellRecord &&
-    (cellRecord.displayTruncated === true ||
-      cellRecord.displayValuePayloadRef ||
-      cellRecord.valuePayloadRef)
-  ) {
+  if (app && app.sheetDocumentId && sheetId && cellId) {
     var requestCellId = cellId;
     rpc('sheets.cellContent', app.sheetDocumentId, sheetId, requestCellId)
       .then(function (cellContent) {

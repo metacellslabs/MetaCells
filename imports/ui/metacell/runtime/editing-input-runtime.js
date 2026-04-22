@@ -2,6 +2,10 @@ import { moveAfterCellEditingEnter } from './editor-controller-runtime.js';
 
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import { shouldStartFormulaMentionNavigation } from './formula-mention-runtime.js';
+import {
+  canReadClipboardText,
+  readClipboardText,
+} from './browser-runtime.js';
 
 function getCurrentEditingRaw(app, input) {
   if (!app || !input) return '';
@@ -87,6 +91,118 @@ function handleStructuredGridPaste(app, input, clipboardData) {
   return true;
 }
 
+function isPasteShortcut(event) {
+  if (!event) return false;
+  if (event.altKey) return false;
+  if (!(event.metaKey || event.ctrlKey)) return false;
+  return String(event.key || '').toLowerCase() === 'v';
+}
+
+function dispatchSyntheticInputEvent(input) {
+  if (!input || typeof input.dispatchEvent !== 'function') return;
+  var syntheticEvent = null;
+  if (typeof Event === 'function') {
+    syntheticEvent = new Event('input', { bubbles: true });
+  } else {
+    syntheticEvent = {
+      type: 'input',
+      bubbles: true,
+      defaultPrevented: false,
+    };
+  }
+  input.dispatchEvent(syntheticEvent);
+}
+
+function insertTextIntoEditor(input, text) {
+  if (!input) return false;
+  var currentValue = String(input.value == null ? '' : input.value);
+  var start =
+    typeof input.selectionStart === 'number'
+      ? input.selectionStart
+      : currentValue.length;
+  var end =
+    typeof input.selectionEnd === 'number'
+      ? input.selectionEnd
+      : start;
+  var insertedText = String(text == null ? '' : text);
+  var nextValue =
+    currentValue.slice(0, start) + insertedText + currentValue.slice(end);
+  input.value = nextValue;
+  if (typeof input.setSelectionRange === 'function') {
+    var caret = start + insertedText.length;
+    input.setSelectionRange(caret, caret);
+  } else {
+    input.selectionStart = start + insertedText.length;
+    input.selectionEnd = start + insertedText.length;
+  }
+  dispatchSyntheticInputEvent(input);
+  return true;
+}
+
+function clearPendingPasteFallback(app, token) {
+  if (!app || !app._pendingEditablePasteFallback) return;
+  if (token && app._pendingEditablePasteFallback.token !== token) return;
+  var pending = app._pendingEditablePasteFallback;
+  if (pending.timerId) {
+    clearTimeout(pending.timerId);
+  }
+  app._pendingEditablePasteFallback = null;
+}
+
+function schedulePendingPasteFallback(app, task) {
+  if (!app || !task || typeof task.run !== 'function') return false;
+  clearPendingPasteFallback(app);
+  var token = 'paste-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  var pending = {
+    token: token,
+    timerId: setTimeout(function () {
+      if (
+        !app._pendingEditablePasteFallback ||
+        app._pendingEditablePasteFallback.token !== token
+      ) {
+        return;
+      }
+      app._pendingEditablePasteFallback = null;
+      task.run();
+    }, 0),
+  };
+  app._pendingEditablePasteFallback = pending;
+  return true;
+}
+
+function maybeHandleCellPasteShortcut(app, input, event) {
+  if (!canReadClipboardText() || !isPasteShortcut(event)) return false;
+  schedulePendingPasteFallback(app, {
+    run: function () {
+      readClipboardText().then(function (text) {
+        var normalized = String(text == null ? '' : text);
+        if (isStructuredGridPasteText(normalized)) {
+          endCellEditingForStructuredPaste(app, input);
+          if (typeof app.applyPastedText === 'function') {
+            app.applyPastedText(normalized);
+          }
+          return;
+        }
+        insertTextIntoEditor(input, normalized);
+      });
+    },
+  });
+  return true;
+}
+
+function maybeHandleOverlayPasteShortcut(app, overlayInput, sourceInput, event) {
+  if (!canReadClipboardText() || !isPasteShortcut(event)) return false;
+  if (!sourceInput || !app.isEditingCell(sourceInput)) return false;
+  schedulePendingPasteFallback(app, {
+    run: function () {
+      readClipboardText().then(function (text) {
+        insertTextIntoEditor(overlayInput, String(text == null ? '' : text));
+      });
+    },
+  });
+  return true;
+}
+
 export function bindCellInputEditingEvents(app, input) {
   if (!input || input.dataset.boundEditing === 'true') return;
   input.dataset.boundEditing = 'true';
@@ -128,6 +244,9 @@ export function bindCellInputEditingEvents(app, input) {
       if (typeof e.stopImmediatePropagation === 'function') {
         e.stopImmediatePropagation();
       }
+      return;
+    }
+    if (maybeHandleCellPasteShortcut(app, input, e)) {
       return;
     }
     if (
@@ -197,6 +316,7 @@ export function bindCellInputEditingEvents(app, input) {
   });
 
   input.addEventListener('paste', function (e) {
+    clearPendingPasteFallback(app);
     if (!app.isEditingCell(input)) return;
     if (typeof app.handleAttachmentPaste === 'function') {
       var handledAttachmentPaste = app.handleAttachmentPaste(
@@ -346,6 +466,9 @@ export function bindOverlayEditingInputEvents(app) {
       }
       return;
     }
+    if (maybeHandleOverlayPasteShortcut(app, overlayInput, sourceInput, e)) {
+      return;
+    }
     if (
       (e.key === 'ArrowUp' ||
         e.key === 'ArrowDown' ||
@@ -386,6 +509,7 @@ export function bindOverlayEditingInputEvents(app) {
   });
 
   overlayInput.addEventListener('paste', function (e) {
+    clearPendingPasteFallback(app);
     var sourceInput = getSourceInput();
     if (!sourceInput || !app.isEditingCell(sourceInput)) return;
     if (typeof app.handleAttachmentPaste === 'function') {

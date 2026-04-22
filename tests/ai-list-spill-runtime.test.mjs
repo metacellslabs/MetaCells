@@ -45,9 +45,6 @@ test('AI list cache hit keeps data rows in runtime spill matrix', () => {
 
   assert.equal(value, 'one\ntwo\nthree\nfour\nfive');
   assert.deepEqual(runtimeMeta.spillMatrix, [
-    [''],
-    ['Value'],
-    [''],
     ['one'],
     ['two'],
     ['three'],

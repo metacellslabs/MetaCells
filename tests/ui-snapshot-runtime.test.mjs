@@ -124,3 +124,99 @@ test('selection UI is anchored to the table surface instead of the wrap origin',
     },
   ]);
 });
+
+test('selection UI exposes fill drag preview relative to the table surface', () => {
+  const wrapRect = makeRect(20, 40, 800, 600);
+  const tableRect = makeRect(32, 88, 640, 480);
+  const a1Rect = makeRect(112, 160, 96, 24);
+  const b2Rect = makeRect(208, 184, 96, 24);
+
+  const app = {
+    activeSheetId: 'sheet-1',
+    fillRange: {
+      startCol: 1,
+      endCol: 2,
+      startRow: 1,
+      endRow: 2,
+      sourceId: 'A1',
+      targetId: 'B2',
+    },
+    tableWrap: {
+      scrollLeft: 14,
+      scrollTop: 22,
+      getBoundingClientRect() {
+        return wrapRect;
+      },
+    },
+    table: {
+      rows: [
+        {
+          cells: [
+            { getBoundingClientRect: () => makeRect(32, 88, 28, 24) },
+            { getBoundingClientRect: () => makeRect(112, 88, 96, 24) },
+            { getBoundingClientRect: () => makeRect(208, 88, 96, 24) },
+          ],
+        },
+        {
+          cells: [
+            { getBoundingClientRect: () => makeRect(32, 160, 28, 24) },
+            { getBoundingClientRect: () => a1Rect },
+            { getBoundingClientRect: () => makeRect(208, 160, 96, 24) },
+          ],
+        },
+        {
+          cells: [
+            { getBoundingClientRect: () => makeRect(32, 184, 28, 24) },
+            { getBoundingClientRect: () => makeRect(112, 184, 96, 24) },
+            { getBoundingClientRect: () => b2Rect },
+          ],
+        },
+      ],
+      getBoundingClientRect() {
+        return tableRect;
+      },
+    },
+    inputById: {
+      A1: { id: 'A1', parentElement: { getBoundingClientRect: () => a1Rect } },
+    },
+    getSelectionActiveCellId() {
+      return 'A1';
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    getRawCellValue() {
+      return '';
+    },
+    parseAttachmentSource() {
+      return null;
+    },
+    getCellInput(cellId) {
+      return this.inputById[cellId] || null;
+    },
+    parseCellId(cellId) {
+      if (cellId === 'A1') return { col: 1, row: 1 };
+      return null;
+    },
+    columnIndexToLabel(index) {
+      return index === 1 ? 'A' : index === 2 ? 'B' : '';
+    },
+    storage: {
+      getCellDependencies() {
+        return {};
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    },
+  };
+
+  const snapshot = collectAppUiStateSnapshot(app);
+
+  assert.deepEqual(snapshot.selectionUi.fillRangeRect, {
+    left: 80,
+    top: 72,
+    width: 192,
+    height: 48,
+  });
+});

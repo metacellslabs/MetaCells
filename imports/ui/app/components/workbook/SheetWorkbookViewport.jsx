@@ -19,6 +19,42 @@ import {
   WorkbookScheduleRunsDialog,
 } from './WorkbookPanels.jsx';
 import { WorkbookReportShell } from './WorkbookReportShell.jsx';
+import { providerLooksConfigured } from '../../../../api/settings/provider-status.js';
+
+function providerSupportsTextCapability(provider) {
+  const source = provider && typeof provider === 'object' ? provider : null;
+  if (!source || source.enabled === false) return false;
+  const capabilities =
+    source.capabilities && typeof source.capabilities === 'object'
+      ? source.capabilities
+      : {};
+  const textCapability =
+    capabilities.text2text && typeof capabilities.text2text === 'object'
+      ? capabilities.text2text
+      : capabilities.chat && typeof capabilities.chat === 'object'
+        ? capabilities.chat
+        : capabilities.textGeneration && typeof capabilities.textGeneration === 'object'
+          ? capabilities.textGeneration
+          : null;
+  if (textCapability) {
+    return textCapability.enabled === true;
+  }
+  const providerType = String(source.type || '').trim().toLowerCase();
+  return (
+    providerType !== 'image_generator' &&
+    providerType !== 'ltx_video_generator' &&
+    providerType !== 'local_search'
+  );
+}
+
+function hasConfiguredTextProvider(settings) {
+  if (!settings || typeof settings !== 'object') return true;
+  const providers = Array.isArray(settings.aiProviders) ? settings.aiProviders : [];
+  return providers.some(
+    (provider) =>
+      providerSupportsTextCapability(provider) && providerLooksConfigured(provider),
+  );
+}
 
 export function SheetWorkbookViewport({
   workbookUiState,
@@ -31,6 +67,14 @@ export function SheetWorkbookViewport({
   onExportPdf,
   children,
 }) {
+  const workbookUi =
+    settings && settings.workbookUi && typeof settings.workbookUi === 'object'
+      ? settings.workbookUi
+      : {};
+  const showTechnicalNotifications =
+    workbookUi.showTechnicalNotifications === true;
+  const showMissingAIProviderNotice = !hasConfiguredTextProvider(settings);
+
   return (
     <>
       <div className="table-wrap">
@@ -78,7 +122,10 @@ export function SheetWorkbookViewport({
         onPublishReport={onPublishReport}
         onExportPdf={onExportPdf}
       />
-      <WorkbookLiveIndicators />
+      <WorkbookLiveIndicators
+        showTechnicalNotifications={showTechnicalNotifications}
+        showMissingAIProviderNotice={showMissingAIProviderNotice}
+      />
       {children}
     </>
   );

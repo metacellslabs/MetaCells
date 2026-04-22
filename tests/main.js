@@ -1332,6 +1332,150 @@ describe('metacells', function () {
       assert.strictEqual(app.mentionAutocompleteState, null);
     });
 
+    it('opens fullscreen with the full computed value instead of the shortened display value', async function () {
+      const { openFullscreenCell } = await import(
+        '../imports/ui/metacell/runtime/fullscreen-runtime.js'
+      );
+
+      const fullscreenEditor = {
+        value: '',
+        focus() {},
+        setSelectionRange() {},
+      };
+      const fullscreenPreview = { innerHTML: '' };
+      const app = {
+        fullscreenOverlay: {},
+        fullscreenOverlayContent: {},
+        fullscreenEditor,
+        fullscreenPreview,
+        fullscreenCellId: '',
+        fullscreenEditMode: 'value',
+        fullscreenIsEditing: false,
+        fullscreenFormulaDraft: '',
+        fullscreenValueDraft: '',
+        renderMarkdown(value) {
+          return String(value || '');
+        },
+        publishUiState() {},
+        getVisibleSheetId() {
+          return 'sheet-1';
+        },
+        getRawCellValue() {
+          return '=AI(\"prompt\")';
+        },
+        storage: {
+          getCellDisplayValue() {
+            return 'Short display...';
+          },
+          getCellComputedValue() {
+            return 'Full computed value that should appear in fullscreen';
+          },
+          getCellRecord() {
+            return null;
+          },
+        },
+      };
+      const input = {
+        id: 'A1',
+        parentElement: {
+          dataset: {
+            computedValue: 'Rendered short value...',
+          },
+        },
+      };
+
+      openFullscreenCell(app, input);
+
+      assert.strictEqual(
+        app.fullscreenValueDraft,
+        'Full computed value that should appear in fullscreen',
+      );
+      assert.strictEqual(
+        fullscreenEditor.value,
+        'Full computed value that should appear in fullscreen',
+      );
+    });
+
+    it('refreshes fullscreen with hydrated cell content even when local storage only has a shortened value', async function () {
+      const { registerMethods, getMethodHandler } = await import('../lib/rpc.js');
+      const { openFullscreenCell } = await import(
+        '../imports/ui/metacell/runtime/fullscreen-runtime.js'
+      );
+
+      const originalCellContent = getMethodHandler('sheets.cellContent');
+      registerMethods({
+        'sheets.cellContent': async function () {
+          return {
+            value: 'Write prompts as a single flowing paragraph of four sentences.',
+            displayValue: 'Write prompts as a single flowing paragraph of fou...',
+          };
+        },
+      });
+
+      try {
+        const fullscreenEditor = {
+          value: '',
+          focus() {},
+          setSelectionRange() {},
+        };
+        const fullscreenPreview = { innerHTML: '' };
+        const app = {
+          sheetDocumentId: 'sheet-doc-1',
+          fullscreenOverlay: {},
+          fullscreenOverlayContent: {},
+          fullscreenEditor,
+          fullscreenPreview,
+          fullscreenCellId: '',
+          fullscreenEditMode: 'value',
+          fullscreenIsEditing: false,
+          fullscreenFormulaDraft: '',
+          fullscreenValueDraft: '',
+          renderMarkdown(value) {
+            return String(value || '');
+          },
+          publishUiState() {},
+          getVisibleSheetId() {
+            return 'sheet-1';
+          },
+          getRawCellValue() {
+            return '=AI("prompt")';
+          },
+          storage: {
+            getCellDisplayValue() {
+              return 'Write prompts as a single flowing paragraph of fou...';
+            },
+            getCellComputedValue() {
+              return 'Write prompts as a single flowing paragraph of fou...';
+            },
+          },
+        };
+        const input = {
+          id: 'A1',
+          parentElement: {
+            dataset: {
+              computedValue: 'Write prompts as a single flowing paragraph of fou...',
+            },
+          },
+        };
+
+        openFullscreenCell(app, input);
+        await tick();
+
+        assert.strictEqual(
+          app.fullscreenValueDraft,
+          'Write prompts as a single flowing paragraph of four sentences.',
+        );
+        assert.strictEqual(
+          fullscreenEditor.value,
+          'Write prompts as a single flowing paragraph of four sentences.',
+        );
+      } finally {
+        registerMethods({
+          'sheets.cellContent': originalCellContent || undefined,
+        });
+      }
+    });
+
     it('uses raw values directly in formula bar display and edits', async function () {
       const {
         getFormulaBarDisplayValue,
@@ -7064,6 +7208,105 @@ describe('metacells', function () {
         }),
         true,
       );
+    });
+
+    it('keeps saved AI provider test state only for the matching configuration', async function () {
+      const { buildProviderTestSignature, providerHasMatchingTest } =
+        await import('../imports/api/settings/provider-status.js');
+      const settingsBefore = await invokeRpc('settings.get');
+      const openaiBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'openai',
+      );
+      const testedProvider = {
+        id: 'openai',
+        name: openaiBefore?.name || 'OpenAI',
+        type: openaiBefore?.type || 'openai',
+        baseUrl: 'http://127.0.0.1:9100',
+        model: 'gpt-4.1-mini',
+        apiKey: 'test_openai_key',
+        enabled: true,
+      };
+      const lastTestConfigSignature = buildProviderTestSignature(testedProvider);
+
+      try {
+        await invokeRpc('settings.upsertAIProvider', {
+          ...testedProvider,
+          lastTestAt: '2026-04-22T10:00:00.000Z',
+          lastTestConfigSignature,
+        });
+
+        let settingsAfter = await invokeRpc('settings.get');
+        let openaiAfter = settingsAfter.aiProviders.find(
+          (item) => item && item.id === 'openai',
+        );
+
+        assert.strictEqual(providerHasMatchingTest(openaiAfter), true);
+        assert.strictEqual(
+          openaiAfter.lastTestConfigSignature,
+          lastTestConfigSignature,
+        );
+
+        await invokeRpc('settings.upsertAIProvider', {
+          ...testedProvider,
+          baseUrl: 'http://127.0.0.1:9200',
+        });
+
+        settingsAfter = await invokeRpc('settings.get');
+        openaiAfter = settingsAfter.aiProviders.find(
+          (item) => item && item.id === 'openai',
+        );
+
+        assert.strictEqual(providerHasMatchingTest(openaiAfter), false);
+        assert.strictEqual(openaiAfter.lastTestConfigSignature, '');
+        assert.strictEqual(openaiAfter.lastTestAt, null);
+      } finally {
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'openai',
+          name: openaiBefore?.name || 'OpenAI',
+          type: openaiBefore?.type || 'openai',
+          baseUrl: openaiBefore?.baseUrl || 'https://api.openai.com/v1',
+          model: openaiBefore?.model || 'gpt-4.1-mini',
+          apiKey: openaiBefore?.apiKey || '',
+          inferVideoParamsFromPrompt:
+            openaiBefore?.inferVideoParamsFromPrompt === true,
+          lastTestAt: openaiBefore?.lastTestAt || null,
+          lastTestConfigSignature: String(
+            openaiBefore?.lastTestConfigSignature || '',
+          ),
+          enabled: openaiBefore?.enabled !== false,
+        });
+      }
+    });
+
+    it('stores workbook UI technical notifications separately from theme', async function () {
+      const settingsBefore = await invokeRpc('settings.get');
+      const previousWorkbookUi =
+        settingsBefore && settingsBefore.workbookUi && typeof settingsBefore.workbookUi === 'object'
+          ? { ...settingsBefore.workbookUi }
+          : { theme: 'minimal', showTechnicalNotifications: false };
+
+      try {
+        const updated = await invokeRpc('settings.updateWorkbookUiSettings', {
+          theme: 'dark',
+          showTechnicalNotifications: true,
+        });
+
+        assert.strictEqual(updated.theme, 'dark');
+        assert.strictEqual(updated.showTechnicalNotifications, true);
+
+        const settingsAfter = await invokeRpc('settings.get');
+        assert.strictEqual(settingsAfter.workbookUi.theme, 'dark');
+        assert.strictEqual(
+          settingsAfter.workbookUi.showTechnicalNotifications,
+          true,
+        );
+      } finally {
+        await invokeRpc('settings.updateWorkbookUiSettings', {
+          theme: String(previousWorkbookUi.theme || 'minimal'),
+          showTechnicalNotifications:
+            previousWorkbookUi.showTechnicalNotifications === true,
+        });
+      }
     });
 
     it('tests local video generator providers via GET /status with bearer auth when configured', async function () {

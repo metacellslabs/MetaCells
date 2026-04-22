@@ -509,7 +509,7 @@ function resolveFloatingCellActionsPosition(app, input) {
         : 'left';
   }
 
-  var left = side === 'right' ? rightCandidate : leftCandidate;
+  var left = Number(cellRect.right || 0) - width - 2;
   left = Math.min(Math.max(left, leftBoundary), Math.max(leftBoundary, rightBoundary - width));
   return {
     top: cellRect.top + 2,

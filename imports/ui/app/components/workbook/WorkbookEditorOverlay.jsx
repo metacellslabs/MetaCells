@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { buildFormulaBarRawValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 import { resolveEditorSelectionRange } from '../../../metacell/runtime/editor-selection-runtime.js';
 import { OverlayDropdown } from './WorkbookOverlayDropdown.jsx';
+import { resolveEditorOverlayModalPosition } from './editorOverlayPosition.js';
 
 function createOverlayActionHandlers(action) {
   return {
@@ -58,12 +59,26 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     showEmbeddedMention && Array.isArray(mentionUi.items)
       ? mentionUi.items
       : [];
+  const rootStyle = frameStyle;
   const modalStyle =
-    dragOffset.x || dragOffset.y
-      ? {
-          transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)`,
-        }
-      : undefined;
+    overlayUi && overlayUi.visible && typeof window !== 'undefined'
+      ? (() => {
+          const toolbarOffsetRaw =
+            typeof window.getComputedStyle === 'function'
+              ? window.getComputedStyle(document.documentElement).getPropertyValue(
+                  '--toolbar-offset',
+                )
+              : '';
+          const toolbarOffset = Number.parseFloat(toolbarOffsetRaw) || 112;
+          return resolveEditorOverlayModalPosition({
+            overlayUi,
+            dragOffset,
+            viewportWidth: window.innerWidth || 0,
+            viewportHeight: window.innerHeight || 0,
+            toolbarOffset,
+          });
+        })()
+      : { position: 'absolute', left: '20px', top: '128px', transform: 'translate(0, 0)' };
   const overlayCellId = overlayUi ? String(overlayUi.cellId || '') : '';
   const overlaySaving = !!(overlayUi && overlayUi.saving);
   const aiResultMode = formulaBarUi ? String(formulaBarUi.aiResultMode || 'none') : 'none';
@@ -219,7 +234,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   return (
     <div
       className={`cell-editor-overlay${overlayMentionMode ? ' is-mention-mode' : ''}`}
-      style={frameStyle}
+      style={rootStyle}
       aria-hidden={overlayUi && overlayUi.visible ? 'false' : 'true'}
       data-cell-id={overlayCellId}
     >

@@ -210,6 +210,7 @@ export function getMentionAutocompleteContext(app, input) {
   if (!match) return null;
   var marker = match[2];
   var query = match[3] || '';
+  if (marker !== '/' && !query) return null;
   var markerStart = start - (marker.length + query.length);
   if (markerStart < 0) return null;
   return {
@@ -224,6 +225,7 @@ export function getMentionAutocompleteItems(app, query, marker) {
   var target = String(query == null ? '' : query).toLowerCase();
   var items = [];
   var seen = {};
+  var isReferenceMention = marker === '@' || marker === '@@';
   var addItem = function (kind, label, token, search, extra) {
     var key = token.toLowerCase();
     if (seen[key]) return;
@@ -294,12 +296,19 @@ export function getMentionAutocompleteItems(app, query, marker) {
     return items.slice(0, 16);
   }
 
+  if (isReferenceMention && !target) {
+    return [];
+  }
+
   var named = app.storage.readNamedCells();
   var namedKeys = Object.keys(named || {}).sort(function (a, b) {
     return a.localeCompare(b, undefined, { sensitivity: 'base' });
   });
   for (var i = 0; i < namedKeys.length; i++) {
     var name = namedKeys[i];
+    if (isReferenceMention && name.toLowerCase().indexOf(target) === -1) {
+      continue;
+    }
     var ref = named[name] || {};
     var location =
       ref.cellId ||
@@ -312,6 +321,20 @@ export function getMentionAutocompleteItems(app, query, marker) {
       marker + name,
       name + ' ' + location,
     );
+  }
+
+  if (isReferenceMention) {
+    items.sort(function (a, b) {
+      var aName = String(a.token || '').slice(marker.length).toLowerCase();
+      var bName = String(b.token || '').slice(marker.length).toLowerCase();
+      var aw = aName.indexOf(target) === 0 ? 0 : 1;
+      var bw = bName.indexOf(target) === 0 ? 0 : 1;
+      if (aw !== bw) return aw - bw;
+      return a.label.localeCompare(b.label, undefined, {
+        sensitivity: 'base',
+      });
+    });
+    return items.slice(0, 16);
   }
 
   var allCells =

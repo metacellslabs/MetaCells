@@ -214,6 +214,7 @@ function collectSurfaceStatusUiState(app) {
 function collectSelectionUiState(app, activeCellId) {
   if (!app.tableWrap || !app.table) return null;
   var selectionRange = getSelectionRangeState(app);
+  var selectionFillRange = getSelectionFillRangeState(app);
   var selectionSheetId =
     typeof app.getVisibleSheetId === 'function'
       ? String(app.getVisibleSheetId() || '')
@@ -408,6 +409,33 @@ function collectSelectionUiState(app, activeCellId) {
       height: 7,
     };
   }
+  var fillRangeRect = null;
+  if (
+    selectionFillRange &&
+    Number.isFinite(selectionFillRange.startRow) &&
+    Number.isFinite(selectionFillRange.endRow) &&
+    Number.isFinite(selectionFillRange.startCol) &&
+    Number.isFinite(selectionFillRange.endCol)
+  ) {
+    var fillStartCell = getCellByCoords(
+      selectionFillRange.startRow,
+      selectionFillRange.startCol,
+    );
+    var fillEndCell = getCellByCoords(
+      selectionFillRange.endRow,
+      selectionFillRange.endCol,
+    );
+    if (fillStartCell && fillEndCell) {
+      var fillStartRect = fillStartCell.getBoundingClientRect();
+      var fillEndRect = fillEndCell.getBoundingClientRect();
+      fillRangeRect = {
+        left: fillStartRect.left - surfaceRectRaw.left,
+        top: fillStartRect.top - surfaceRectRaw.top,
+        width: fillEndRect.right - fillStartRect.left,
+        height: fillEndRect.bottom - fillStartRect.top,
+      };
+    }
+  }
   var computeHeaderRects = function () {
     var bounds =
       typeof app.getGridBounds === 'function'
@@ -508,6 +536,7 @@ function collectSelectionUiState(app, activeCellId) {
     surfaceRect: surfaceRect,
     activeRect: activeRect,
     rangeRect: rangeRect,
+    fillRangeRect: fillRangeRect,
     fillHandleRect: fillHandleRect,
     headerRects: computeHeaderRects(),
     dependencyRects: dependencyCellIds

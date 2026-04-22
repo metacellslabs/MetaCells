@@ -12,19 +12,11 @@ export const aiMethods = {
   buildAISpillPresentationMatrix(mode, matrix) {
     var normalizedMode = String(mode || '').trim().toLowerCase();
     var rows = Array.isArray(matrix) ? matrix : [];
-    if (normalizedMode === 'table') {
-      if (!rows.length) return [];
-      var headerRow = Array.isArray(rows[0]) ? rows[0].slice() : [rows[0]];
-      var searchRow = new Array(headerRow.length).fill('');
-      var controlRow = new Array(headerRow.length).fill('');
-      return [searchRow, headerRow, controlRow].concat(rows.slice(1));
-    }
+    if (normalizedMode === 'table') return rows;
     if (normalizedMode === 'list') {
-      return [[''], ['Value'], ['']].concat(
-        rows.map(function (row) {
-          return Array.isArray(row) ? row : [row];
-        }),
-      );
+      return rows.map(function (row) {
+        return Array.isArray(row) ? row : [row];
+      });
     }
     return rows;
   },
@@ -32,24 +24,8 @@ export const aiMethods = {
   stripAISpillPresentationMatrix(mode, matrix) {
     var normalizedMode = String(mode || '').trim().toLowerCase();
     var rows = Array.isArray(matrix) ? matrix : [];
-    if (normalizedMode === 'table') {
-      if (rows.length >= 3 && Array.isArray(rows[0]) && Array.isArray(rows[2])) {
-        var isBlankSearch = rows[0].every(function (value) {
-          return String(value == null ? '' : value).trim() === '';
-        });
-        var isBlankControls = rows[2].every(function (value) {
-          return String(value == null ? '' : value).trim() === '';
-        });
-        if (isBlankSearch && isBlankControls) return [rows[1]].concat(rows.slice(3));
-      }
-      return rows;
-    }
-    if (normalizedMode === 'list') {
-      if (rows.length >= 3) {
-        return rows.slice(3);
-      }
-      return [];
-    }
+    if (normalizedMode === 'table') return rows;
+    if (normalizedMode === 'list') return rows;
     return rows;
   },
 
@@ -1161,7 +1137,7 @@ export const aiMethods = {
     if (isNaN(total) || total < 1) total = 5;
     if (total > 50) total = 50;
     var startIndex =
-      typeof fillStartFromIndex === 'number' ? fillStartFromIndex : 1;
+      typeof fillStartFromIndex === 'number' ? fillStartFromIndex : 0;
 
     var resolvedItems = null;
     var immediateResult = this.aiService.list(
@@ -1430,7 +1406,6 @@ export const aiMethods = {
         });
       if (generatedValues.length) {
         return generatedValues
-          .slice(3)
           .filter((value) => value.trim() !== '')
           .join('\n');
       }
@@ -1438,7 +1413,7 @@ export const aiMethods = {
     var bounds = this.getGridBounds();
     var maxRow = bounds.maxRow;
     var values = [];
-    for (var row = source.row + 4; row <= maxRow; row++) {
+    for (var row = source.row + 1; row <= maxRow; row++) {
       var cellId = this.columnIndexToLabel(source.col) + row;
       var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
       if (raw.trim() === '') break;

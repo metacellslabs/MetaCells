@@ -16,7 +16,11 @@ import {
   DEFAULT_JOB_SETTINGS,
 } from './client-defaults.js';
 import { fetchProviderModelCatalog } from './provider-model-catalog.js';
-import { providerLooksConfigured } from './provider-status.js';
+import {
+  buildProviderTestSignature,
+  providerLooksConfigured,
+  providerHasMatchingTest,
+} from './provider-status.js';
 import { debugLog } from '../../lib/debug-log.js';
 import {
   INTERNAL_URL_PARSE_BASE,
@@ -48,6 +52,7 @@ export const DEFAULT_SHORTENER_SETTINGS = {
 };
 export const DEFAULT_WORKBOOK_UI_SETTINGS = {
   theme: 'minimal',
+  showTechnicalNotifications: false,
 };
 export const DEFAULT_AI_PROVIDER_DEFAULTS = {
   text2text: {
@@ -600,7 +605,7 @@ function normalizeProvider(provider, fallback, liveCatalog) {
       : '') ||
     availableModels[0] ||
     '';
-  return {
+  const nextProvider = {
     id: String(source.id || base.id || '').trim(),
     name: String(source.name || base.name || '').trim(),
     type: String(source.type || base.type || '').trim(),
@@ -648,7 +653,18 @@ function normalizeProvider(provider, fallback, liveCatalog) {
         : base.runtimeState && typeof base.runtimeState === 'object'
           ? cloneObject(base.runtimeState)
           : null,
+    lastTestAt: source.lastTestAt || base.lastTestAt || null,
+    lastTestConfigSignature: String(
+      source.lastTestConfigSignature || base.lastTestConfigSignature || '',
+    ).trim(),
   };
+  if (!providerHasMatchingTest(nextProvider)) {
+    nextProvider.lastTestAt = null;
+    nextProvider.lastTestConfigSignature = '';
+  } else {
+    nextProvider.lastTestConfigSignature = buildProviderTestSignature(nextProvider);
+  }
+  return nextProvider;
 }
 
 function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS, liveCatalogs) {
@@ -1300,6 +1316,7 @@ function normalizeWorkbookUiSettings(workbookUi) {
       theme === 'dark' || theme === 'minimal' || theme === 'productive'
         ? theme
         : DEFAULT_WORKBOOK_UI_SETTINGS.theme,
+    showTechnicalNotifications: source.showTechnicalNotifications === true,
   };
 }
 
@@ -1704,6 +1721,8 @@ registerMethods({
       model: Match.Maybe(String),
       apiKey: Match.Maybe(String),
       inferVideoParamsFromPrompt: Match.Maybe(Boolean),
+      lastTestAt: Match.Maybe(Match.OneOf(String, Date, null)),
+      lastTestConfigSignature: Match.Maybe(String),
       enabled: Boolean,
     }));
 
@@ -1860,6 +1879,7 @@ registerMethods({
   async 'settings.updateWorkbookUiSettings'(workbookUi) {
     check(workbookUi, {
       theme: String,
+      showTechnicalNotifications: Match.Maybe(Boolean),
     });
 
     const current = await getSettingsDoc(this);

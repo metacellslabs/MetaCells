@@ -4,6 +4,10 @@ import {
   getFormulaBarRawValue,
 } from './formula-bar-display-runtime.js';
 import { shouldStartFormulaMentionNavigation } from './formula-mention-runtime.js';
+import {
+  canReadClipboardText,
+  readClipboardText,
+} from './browser-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -50,6 +54,82 @@ function shouldKeepFormulaBarDraftOnBlur(app, event) {
     return !!related.closest('.mention-autocomplete, .formula-autocomplete');
   }
   return false;
+}
+
+function isPasteShortcut(event) {
+  if (!event) return false;
+  if (event.altKey) return false;
+  if (!(event.metaKey || event.ctrlKey)) return false;
+  return String(event.key || '').toLowerCase() === 'v';
+}
+
+function dispatchSyntheticInputEvent(input) {
+  if (!input || typeof input.dispatchEvent !== 'function') return;
+  var syntheticEvent = null;
+  if (typeof Event === 'function') {
+    syntheticEvent = new Event('input', { bubbles: true });
+  } else {
+    syntheticEvent = {
+      type: 'input',
+      bubbles: true,
+      defaultPrevented: false,
+    };
+  }
+  input.dispatchEvent(syntheticEvent);
+}
+
+function insertTextIntoFormulaBar(input, text) {
+  if (!input) return;
+  var currentValue = String(input.value == null ? '' : input.value);
+  var start =
+    typeof input.selectionStart === 'number'
+      ? input.selectionStart
+      : currentValue.length;
+  var end =
+    typeof input.selectionEnd === 'number'
+      ? input.selectionEnd
+      : start;
+  var insertedText = String(text == null ? '' : text);
+  var nextValue =
+    currentValue.slice(0, start) + insertedText + currentValue.slice(end);
+  input.value = nextValue;
+  if (typeof input.setSelectionRange === 'function') {
+    var caret = start + insertedText.length;
+    input.setSelectionRange(caret, caret);
+  }
+  dispatchSyntheticInputEvent(input);
+}
+
+function clearPendingFormulaBarPasteFallback(app, token) {
+  if (!app || !app._pendingFormulaBarPasteFallback) return;
+  if (token && app._pendingFormulaBarPasteFallback.token !== token) return;
+  var pending = app._pendingFormulaBarPasteFallback;
+  if (pending.timerId) {
+    clearTimeout(pending.timerId);
+  }
+  app._pendingFormulaBarPasteFallback = null;
+}
+
+function scheduleFormulaBarPasteFallback(app) {
+  if (!app || !canReadClipboardText()) return false;
+  clearPendingFormulaBarPasteFallback(app);
+  var token = 'formula-paste-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  app._pendingFormulaBarPasteFallback = {
+    token: token,
+    timerId: setTimeout(function () {
+      if (
+        !app._pendingFormulaBarPasteFallback ||
+        app._pendingFormulaBarPasteFallback.token !== token
+      ) {
+        return;
+      }
+      app._pendingFormulaBarPasteFallback = null;
+      readClipboardText().then(function (text) {
+        insertTextIntoFormulaBar(app.formulaInput, String(text == null ? '' : text));
+      });
+    }, 0),
+  };
+  return true;
 }
 
 export function commitFormulaBarValue(app, options) {
@@ -182,6 +262,9 @@ export function bindFormulaBarEvents(app) {
       }
       return;
     }
+    if (isPasteShortcut(e) && scheduleFormulaBarPasteFallback(app)) {
+      return;
+    }
     if (
       (e.key === 'ArrowUp' ||
         e.key === 'ArrowDown' ||
@@ -224,6 +307,7 @@ export function bindFormulaBarEvents(app) {
   });
 
   app.formulaInput.addEventListener('blur', function (event) {
+    clearPendingFormulaBarPasteFallback(app);
     var suppressCommit = app.suppressFormulaBarBlurCommitOnce;
     app.suppressFormulaBarBlurCommitOnce = false;
     var activeInput = app.getActiveCellInput ? app.getActiveCellInput() : null;
@@ -241,5 +325,9 @@ export function bindFormulaBarEvents(app) {
     if (typeof app.hideFormulaAutocompleteSoon === 'function') {
       app.hideFormulaAutocompleteSoon();
     }
+  });
+
+  app.formulaInput.addEventListener('paste', function () {
+    clearPendingFormulaBarPasteFallback(app);
   });
 }
