@@ -65,7 +65,6 @@ cp .env.server.example .env
 Fill at least:
 
 - `APP_DOMAIN`
-- `CADDY_ACME_EMAIL`
 - `ROOT_URL`
 - `METACELLS_PUBLIC_APP_URL`
 - `METACELLS_AUTH_SECRET`
@@ -428,7 +427,6 @@ HTTPS does not come up:
 - `APP_DOMAIN` does not resolve to the server
 - `80` or `443` is blocked by firewall
 - Cloudflare SSL mode is wrong
-- `CADDY_ACME_EMAIL` is missing or invalid
 - Cloudflare DNS records are not proxied or point to the wrong IP
 
 `worker` runs but jobs do not move:

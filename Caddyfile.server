@@ -1,6 +1,5 @@
 {
 	admin off
-	email {$CADDY_ACME_EMAIL}
 }
 
 {$APP_DOMAIN} {
