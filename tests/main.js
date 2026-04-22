@@ -8306,6 +8306,50 @@ describe('metacells', function () {
       );
     });
 
+    it('hydrates attachment mentions from content artifacts when inline content is externalized', async function () {
+      const { FormulaEngine } =
+        await import('../imports/engine/formula-engine.js');
+
+      const storageService = {
+        getCellValue(sheetId, cellId) {
+          if (cellId === 'A1') {
+            return '__ATTACHMENT__:{"name":"policy.pdf","type":"application/pdf","content":"","contentArtifactId":"txt-artifact"}';
+          }
+          if (cellId === 'B1') {
+            return '=A1';
+          }
+          return '';
+        },
+        getCellComputedValue() {
+          return '';
+        },
+        getCellState() {
+          return 'resolved';
+        },
+        getCellDisplayValue(sheetId, cellId) {
+          if (cellId === 'A1') return 'policy.pdf';
+          return '';
+        },
+        resolveNamedCell() {
+          return null;
+        },
+      };
+      const formulaEngine = new FormulaEngine(
+        storageService,
+        {},
+        () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        ['A1', 'B1'],
+      );
+      formulaEngine.resolveAttachmentArtifactText = function (artifactId) {
+        return artifactId === 'txt-artifact' ? 'Policy body' : '';
+      };
+
+      assert.strictEqual(
+        formulaEngine.evaluateCell('sheet-1', 'A1', {}),
+        'Policy body',
+      );
+    });
+
     it('strips attached image placeholders from AI text parts while preserving image content parts', async function () {
       const { AIService } =
         await import('../imports/ui/metacell/runtime/ai-service.js');

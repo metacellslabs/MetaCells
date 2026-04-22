@@ -4681,7 +4681,7 @@ td.display-border-left {
 .cell-editor-overlay {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-high) + 20);
+  z-index: calc(var(--z-dialog) + 10);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -5924,7 +5924,7 @@ td:focus-within .cell-action-trigger,
 
 .cell-action-menu {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% - 1px);
   right: 0;
   min-width: 156px;
   display: flex;
@@ -5940,6 +5940,11 @@ td:focus-within .cell-action-trigger,
 .cell-action-menu[data-align='right'] {
   left: 0;
   right: auto;
+}
+
+.cell-action-menu[data-align='left'] .cell-action-submenu {
+  left: auto;
+  right: calc(100% - 4px);
 }
 
 .cell-action-menu[hidden] {
@@ -5992,7 +5997,7 @@ td:focus-within .cell-action-trigger,
 .cell-action-submenu {
   position: absolute;
   top: -4px;
-  left: 100%;
+  left: calc(100% - 4px);
   min-width: 156px;
   display: none;
   flex-direction: column;

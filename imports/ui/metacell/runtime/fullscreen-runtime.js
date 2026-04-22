@@ -140,7 +140,7 @@ function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
     app && app.storage && typeof app.storage.getCellComputedValue === 'function'
       ? String(app.storage.getCellComputedValue(sheetId, cellId) || '')
       : '';
-  var fallbackValue = renderedValue || storedDisplay || storedComputed || raw || '';
+  var fallbackValue = storedComputed || storedDisplay || renderedValue || raw || '';
   if (!app || !sheetId || !cellId) return String(fallbackValue);
 
   var model = buildCellRenderModel(app, sheetId, cellId, {
@@ -448,12 +448,12 @@ export function openFullscreenCell(app, input) {
         }
         if (app.fullscreenIsEditing) return;
         var fullValue = String(
-          cellContent.displayValue || cellContent.value || initialValue || raw || '',
+          cellContent.value || cellContent.displayValue || initialValue || raw || '',
         );
         app.fullscreenValueDraft = fullValue;
         if (app.fullscreenEditMode === 'value' && app.fullscreenEditor) {
           app.fullscreenEditor.value = fullValue;
-          updateFullscreenPreview(app);
+          syncFullscreenPreview(app);
         }
         publishFullscreenUi(app);
       })

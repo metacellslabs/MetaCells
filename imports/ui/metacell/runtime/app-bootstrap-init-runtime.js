@@ -12,6 +12,7 @@ import { requestRecompute } from './command-recompute-facade.js';
 import { ensureEditingSession } from './editing-session-runtime.js';
 import { ensureRuntimeCache } from './runtime-cache-facade.js';
 import { ensureSelectionModel } from './selection-model.js';
+import { installAttachmentArtifactTextResolver } from './attachment-artifact-hydration-runtime.js';
 
 export function initializeSpreadsheetAppState(app, opts) {
   app.useReactShellControls = true;
@@ -90,6 +91,7 @@ export function initializeSpreadsheetAppState(app, opts) {
     },
     app.cellIds,
   );
+  installAttachmentArtifactTextResolver(app);
   app.uncomputedMonitorMs = 2000;
   app.uncomputedMonitorId = null;
   app.backgroundComputeEnabled = false;

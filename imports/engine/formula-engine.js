@@ -537,16 +537,35 @@ export class FormulaEngine {
     var source =
       attachment && typeof attachment === 'object' ? attachment : null;
     if (!source) return '';
+    var content = String(source.content == null ? '' : source.content);
+    var contentArtifactId = String(source.contentArtifactId || '').trim();
     if (
       source.pending ||
-      (!source.content &&
-        !source.contentArtifactId &&
+      (!content &&
+        !contentArtifactId &&
         !source.previewUrl &&
         !source.name)
     ) {
       throw new Error('#SELECT_FILE');
     }
-    if (source.content == null || source.content === '') {
+    if (content) return content;
+    if (
+      contentArtifactId &&
+      typeof this.resolveAttachmentArtifactText === 'function'
+    ) {
+      var hydratedContent = this.resolveAttachmentArtifactText(
+        contentArtifactId,
+        {
+          sheetId: String(sheetId || ''),
+          cellId: String(cellId || '').toUpperCase(),
+          attachment: source,
+        },
+      );
+      if (hydratedContent != null && hydratedContent !== '') {
+        return String(hydratedContent);
+      }
+    }
+    if (content === '') {
       var storedDisplay =
         this.storageService &&
         typeof this.storageService.getCellDisplayValue === 'function'
@@ -554,7 +573,7 @@ export class FormulaEngine {
           : '';
       if (storedDisplay) return String(storedDisplay);
     }
-    return String(source.content == null ? '' : source.content);
+    return content;
   }
 
   getDependencyCollector(options) {

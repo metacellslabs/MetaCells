@@ -13,6 +13,8 @@ import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.j
 import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
 
 var FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS = 180;
+var FLOATING_CELL_ACTIONS_SIZE_PX = 22;
+var FLOATING_CELL_ACTIONS_GAP_PX = 6;
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -329,6 +331,19 @@ function positionCellActionMenu(app, input, actions, menu, anchorElement) {
   menu.style.left = '';
   menu.style.right = '';
   menu.dataset.align = 'left';
+  if (actions.classList && actions.classList.contains('floating-cell-actions')) {
+    var floatingSide = String(actions.dataset && actions.dataset.side ? actions.dataset.side : '');
+    if (floatingSide === 'right') {
+      menu.style.left = '0';
+      menu.style.right = 'auto';
+      menu.dataset.align = 'right';
+      return;
+    }
+    menu.style.right = '0';
+    menu.style.left = 'auto';
+    menu.dataset.align = 'left';
+    return;
+  }
   var wrap =
     app && app.tableWrap && app.tableWrap.getBoundingClientRect
       ? app.tableWrap
@@ -456,13 +471,52 @@ function resolveFloatingCellActionsPosition(app, input) {
   var cell = input.parentElement;
   if (!cell.getBoundingClientRect) return null;
   var cellRect = cell.getBoundingClientRect();
-  var width = 22;
-  var height = 22;
+  var width = FLOATING_CELL_ACTIONS_SIZE_PX;
+  var height = FLOATING_CELL_ACTIONS_SIZE_PX;
+  var wrapRect =
+    app.tableWrap && typeof app.tableWrap.getBoundingClientRect === 'function'
+      ? app.tableWrap.getBoundingClientRect()
+      : null;
+  var viewportWidth =
+    typeof window !== 'undefined' && window && Number(window.innerWidth)
+      ? Number(window.innerWidth)
+      : wrapRect
+        ? Math.ceil(Number(wrapRect.right || 0))
+        : Math.ceil(Number(cellRect.right || 0) + width + FLOATING_CELL_ACTIONS_GAP_PX + 8);
+  var leftBoundary = Math.max(8, wrapRect ? Math.floor(Number(wrapRect.left || 0)) + 2 : 8);
+  var rightBoundary = wrapRect
+    ? Math.max(leftBoundary + width, Math.ceil(Number(wrapRect.right || 0)) - 2)
+    : Math.max(leftBoundary + width, viewportWidth - 8);
+  var preferredCenter = wrapRect
+    ? Number(wrapRect.left || 0) + Number(wrapRect.width || 0) / 2
+    : viewportWidth / 2;
+  var cellCenter = Number(cellRect.left || 0) + Number(cellRect.width || 0) / 2;
+  var preferredSide = cellCenter <= preferredCenter ? 'right' : 'left';
+  var rightCandidate = Number(cellRect.right || 0) + FLOATING_CELL_ACTIONS_GAP_PX;
+  var leftCandidate = Number(cellRect.left || 0) - width - FLOATING_CELL_ACTIONS_GAP_PX;
+  var fitsRight = rightCandidate + width <= rightBoundary;
+  var fitsLeft = leftCandidate >= leftBoundary;
+  var side = preferredSide;
+
+  if (preferredSide === 'right' && !fitsRight && fitsLeft) {
+    side = 'left';
+  } else if (preferredSide === 'left' && !fitsLeft && fitsRight) {
+    side = 'right';
+  } else if (!fitsLeft && !fitsRight) {
+    side =
+      rightBoundary - Number(cellRect.right || 0) >= Number(cellRect.left || 0) - leftBoundary
+        ? 'right'
+        : 'left';
+  }
+
+  var left = side === 'right' ? rightCandidate : leftCandidate;
+  left = Math.min(Math.max(left, leftBoundary), Math.max(leftBoundary, rightBoundary - width));
   return {
     top: cellRect.top + 2,
-    left: cellRect.right - width - 2,
+    left: left,
     width: width,
     height: height,
+    side: side,
   };
 }
 
@@ -518,8 +572,11 @@ export function ensureFloatingCellActions(app) {
   actions.addEventListener('mouseenter', function () {
     clearFloatingCellActionsHideTimer(app);
   });
+  actions.addEventListener('mouseover', function () {
+    clearFloatingCellActionsHideTimer(app);
+  });
   actions.addEventListener('mouseleave', function () {
-    scheduleFloatingCellActionsHide(app, 140);
+    scheduleFloatingCellActionsHide(app, 240);
   });
   actions.addEventListener('mousedown', function (e) {
     e.stopPropagation();
@@ -602,6 +659,7 @@ export function showFloatingCellActions(app, input, options) {
   actions.style.left = position.left + 'px';
   actions.style.width = position.width + 'px';
   actions.style.height = position.height + 'px';
+  actions.dataset.side = String(position.side || 'right');
   actions.classList.add('is-visible');
 }
 
@@ -629,6 +687,7 @@ export function syncFloatingCellActionsPosition(app) {
   actions.style.left = position.left + 'px';
   actions.style.width = position.width + 'px';
   actions.style.height = position.height + 'px';
+  actions.dataset.side = String(position.side || 'right');
 }
 
 export function scheduleFloatingCellActionsHide(app, delay) {
@@ -651,6 +710,9 @@ export function hideFloatingCellActions(app, options) {
   }
   if (!opts.force && actions.classList.contains('is-open')) return;
   actions.classList.remove('is-visible');
+  if (actions.dataset) {
+    delete actions.dataset.side;
+  }
   closeFloatingCellActionMenu(app);
   if (opts.force) {
     app.floatingCellActionsInput = null;
