@@ -7,7 +7,7 @@ test('attachment references prefer artifact text over inline attachment placehol
   const storageService = {
     getCellValue(sheetId, cellId) {
       if (sheetId === 'sheet-1' && cellId === 'A1') {
-        return '__ATTACHMENT__:{"name":"policy.pdf","type":"application/pdf","content":"[Attached file: policy.pdf]","contentArtifactId":"txt-artifact"}';
+        return '__ATTACHMENT__:{"name":"policy.pdf","type":"application/pdf","content":"- [Attached file: policy.pdf]","contentArtifactId":"txt-artifact"}';
       }
       return '';
     },

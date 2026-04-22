@@ -6,6 +6,7 @@ import {
   bindCellInputEditingEvents,
   bindOverlayEditingInputEvents,
 } from '../imports/ui/metacell/runtime/editing-input-runtime.js';
+import { applyFormulaMentionPreview } from '../imports/ui/metacell/runtime/formula-mention-runtime.js';
 import {
   getFormulaAutocompleteContext,
 } from '../imports/ui/metacell/runtime/formula-autocomplete-runtime.js';
@@ -178,6 +179,30 @@ test('cell editor arrows start formula mention navigation at an operator boundar
       options: { jump: false, extendRange: false, origin: 'cell' },
     },
   ]);
+});
+
+test('formula mention preview after equals does not insert a leading space', () => {
+  const input = createMockInput('C3', '=');
+  input.setSelectionRange(1, 1);
+
+  const app = {
+    formulaMentionPreview: null,
+    setEditorSelectionRange(start, end, target) {
+      target.setSelectionRange(start, end);
+    },
+    updateEditingSessionDraft() {},
+  };
+
+  applyFormulaMentionPreview(app, input, '@B3');
+
+  assert.equal(input.value, '=@B3');
+  assert.deepEqual(app.formulaMentionPreview, {
+    inputId: 'C3',
+    start: 1,
+    end: 4,
+  });
+  assert.equal(input.selectionStart, 4);
+  assert.equal(input.selectionEnd, 4);
 });
 
 test('cell editor arrows commit plain text and move active cell', () => {

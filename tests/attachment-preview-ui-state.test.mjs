@@ -104,7 +104,7 @@ test('attachment content preview prefers artifact text over inline attachment pl
       getCellValue(sheetId, cellId) {
         assert.equal(sheetId, 'sheet-1');
         assert.equal(cellId, 'B4');
-        return '__ATTACHMENT__:{"name":"Delivery Report.pdf","type":"application/pdf","content":"[Attached file: Delivery Report.pdf]","contentArtifactId":"art-1"}';
+        return '__ATTACHMENT__:{"name":"Delivery Report.pdf","type":"application/pdf","content":"- [Attached file: Delivery Report.pdf]","contentArtifactId":"art-1"}';
       },
       getCellComputedValue() {
         return '';

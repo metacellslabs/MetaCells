@@ -74,7 +74,12 @@ test('desktop hover delays floating cell actions visibility', async () => {
     assert.equal(app.floatingCellActionsInput, null);
     assert.equal(app.floatingCellActionsRoot.classList.contains('is-visible'), false);
 
-    await new Promise((resolve) => setTimeout(resolve, 220));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    assert.equal(app.floatingCellActionsInput, null);
+    assert.equal(app.floatingCellActionsRoot.classList.contains('is-visible'), false);
+
+    await new Promise((resolve) => setTimeout(resolve, 260));
 
     assert.equal(app.floatingCellActionsInput, input);
     assert.equal(app.floatingCellActionsRoot.classList.contains('is-visible'), true);

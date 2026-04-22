@@ -16,6 +16,13 @@ function restoreMentionEditorValue(input, value, start, end) {
   }
 }
 
+function shouldPrefixMentionWithSpace(value, start) {
+  if (start <= 0) return false;
+  return !/\s|\(|,|=|\+|-|\*|\/|:|\^|&|<|>/.test(
+    String(value || '').charAt(start - 1),
+  );
+}
+
 function getMentionAutocompleteInsertToken(item, mode) {
   var source = item && typeof item === 'object' ? item : null;
   if (!source) return '';
@@ -738,8 +745,7 @@ export function insertTextIntoInputAtCursor(app, input, text) {
       : typeof input.selectionEnd === 'number'
         ? input.selectionEnd
         : value.length;
-  var needsSpace =
-    start > 0 && !/\s|\(|,|\+|-|\*|\/|:/.test(value.charAt(start - 1));
+  var needsSpace = shouldPrefixMentionWithSpace(value, start);
   var prefix = needsSpace ? ' ' : '';
   var nextValue = value.slice(0, start) + prefix + insertion + value.slice(end);
   input.value = nextValue;
@@ -815,8 +821,7 @@ export function applyFormulaMentionPreview(app, input, token) {
 
   var startPos = caretStart;
   var endPos = caretEnd;
-  var needsSpace =
-    startPos > 0 && !/\s|\(|,|\+|-|\*|\/|:/.test(value.charAt(startPos - 1));
+  var needsSpace = shouldPrefixMentionWithSpace(value, startPos);
   var prefix = needsSpace ? ' ' : '';
   var inserted = prefix + text;
   var nextValue = value.slice(0, startPos) + inserted + value.slice(endPos);

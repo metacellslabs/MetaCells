@@ -12,7 +12,7 @@ import { clearAttachmentToPlaceholder } from './attachment-selection-facade.js';
 import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.js';
 import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
 
-var FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS = 180;
+var FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS = 500;
 var FLOATING_CELL_ACTIONS_SIZE_PX = 22;
 var FLOATING_CELL_ACTIONS_GAP_PX = 6;
 
