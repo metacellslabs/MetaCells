@@ -3,7 +3,7 @@
 	email {$CADDY_ACME_EMAIL}
 }
 
-{$APP_DOMAIN}, {$API_DOMAIN} {
+{$APP_DOMAIN} {
 	encode zstd gzip
 
 	header {

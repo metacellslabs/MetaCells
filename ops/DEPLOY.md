@@ -65,7 +65,6 @@ cp .env.server.example .env
 Fill at least:
 
 - `APP_DOMAIN`
-- `API_DOMAIN`
 - `CADDY_ACME_EMAIL`
 - `ROOT_URL`
 - `METACELLS_PUBLIC_APP_URL`
@@ -141,9 +140,6 @@ Recommended DNS records:
 - `app.example.com`
   - `A` record to the Hetzner server IP
   - `Proxied`
-- `api.example.com`
-  - `A` record to the same Hetzner server IP
-  - `Proxied`
 
 Recommended SSL/TLS mode:
 
@@ -158,7 +154,7 @@ Recommended browser origin:
 
 - use `https://app.example.com` for the web app
 
-The `api` subdomain can point to the same backend for API-style access if needed.
+Use the same origin for UI, API, and websocket traffic.
 
 Do not add Cloudflare cache rules for:
 
@@ -196,7 +192,7 @@ The current stack runs:
 
 - `caddy`
   - TLS termination
-  - reverse proxy for `app` and `api` hostnames
+  - reverse proxy for the public app hostname
 - `web`
   - Express app
   - websocket server
@@ -239,7 +235,7 @@ Public ingress check:
 
 ```bash
 curl -I https://app.example.com
-curl -I https://api.example.com/api/auth/config
+curl -I https://app.example.com/api/auth/config
 ```
 
 ## Updating
@@ -429,7 +425,7 @@ curl -I https://127.0.0.1 -k
 
 HTTPS does not come up:
 
-- `APP_DOMAIN` or `API_DOMAIN` does not resolve to the server
+- `APP_DOMAIN` does not resolve to the server
 - `80` or `443` is blocked by firewall
 - Cloudflare SSL mode is wrong
 - `CADDY_ACME_EMAIL` is missing or invalid
