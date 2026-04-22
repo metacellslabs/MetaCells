@@ -191,7 +191,9 @@ fn start_bundled_backend(
   app: &tauri::AppHandle,
   window: &WebviewWindow,
 ) -> Result<LaunchTarget, String> {
-  let runtime_root = resource_runtime_root(app)?;
+  let source_runtime_root = resource_runtime_root(app)?;
+  set_startup_detail(window, "Refreshing bundled runtime...");
+  let runtime_root = stage_runtime_root(app, &source_runtime_root)?;
   let manifest = read_runtime_manifest(&runtime_root)?;
   let server_entry = runtime_root.join(&manifest.backend_main);
   let node_binary = runtime_root.join(&manifest.node_binary);
@@ -252,7 +254,9 @@ fn start_bundled_backend(
   write_bootstrap_log(
     app,
     &format!(
-      "start_bundled_backend node={} server={} worker={} nats={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} nats_url={} nats_store={} log={} worker_log={} nats_log={}",
+      "start_bundled_backend source_runtime={} staged_runtime={} node={} server={} worker={} nats={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} nats_url={} nats_store={} log={} worker_log={} nats_log={}",
+      source_runtime_root.display(),
+      runtime_root.display(),
       node_binary.display(),
       server_entry.display(),
       worker_entry.display(),
@@ -396,6 +400,204 @@ fn resource_runtime_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     "Failed to locate bundled desktop runtime under {}",
     resource_dir.display()
   ))
+}
+
+fn stage_runtime_root(app: &tauri::AppHandle, source_root: &Path) -> Result<PathBuf, String> {
+  let data_root = app_data_root(app)?;
+  let staged_root = data_root.join("bundled-runtime");
+  let staging_root = data_root.join("bundled-runtime.next");
+  let manifest = read_runtime_manifest(source_root)?;
+  let source_manifest_path = source_root.join("manifest.json");
+  let source_manifest_text = fs::read_to_string(&source_manifest_path).map_err(|error| {
+    format!(
+      "Failed to read bundled runtime manifest {}: {error}",
+      source_manifest_path.display()
+    )
+  })?;
+
+  if staged_runtime_matches(&staged_root, &manifest, &source_manifest_text) {
+    return Ok(staged_root);
+  }
+
+  if staging_root.exists() {
+    fs::remove_dir_all(&staging_root).map_err(|error| {
+      format!(
+        "Failed to clear staged runtime temp dir {}: {error}",
+        staging_root.display()
+      )
+    })?;
+  }
+
+  copy_directory_recursive(source_root, &staging_root)?;
+
+  if staged_root.exists() {
+    fs::remove_dir_all(&staged_root).map_err(|error| {
+      format!(
+        "Failed to replace existing staged runtime {}: {error}",
+        staged_root.display()
+      )
+    })?;
+  }
+
+  fs::rename(&staging_root, &staged_root).map_err(|error| {
+    format!(
+      "Failed to finalize staged runtime {} -> {}: {error}",
+      staging_root.display(),
+      staged_root.display()
+    )
+  })?;
+
+  Ok(staged_root)
+}
+
+fn staged_runtime_matches(
+  staged_root: &Path,
+  manifest: &RuntimeManifest,
+  manifest_text: &str,
+) -> bool {
+  let staged_manifest_path = staged_root.join("manifest.json");
+  let staged_manifest_text = match fs::read_to_string(&staged_manifest_path) {
+    Ok(value) => value,
+    Err(_) => return false,
+  };
+  if staged_manifest_text != manifest_text {
+    return false;
+  }
+
+  let required_paths = [
+    staged_root.join(&manifest.backend_main),
+    staged_root.join(&manifest.node_binary),
+  ];
+  if required_paths.iter().any(|path| !path.exists()) {
+    return false;
+  }
+  if !manifest.worker_main.is_empty() && !staged_root.join(&manifest.worker_main).exists() {
+    return false;
+  }
+  if !manifest.nats_server.is_empty() && !staged_root.join(&manifest.nats_server).exists() {
+    return false;
+  }
+  true
+}
+
+fn copy_directory_recursive(source_root: &Path, target_root: &Path) -> Result<(), String> {
+  fs::create_dir_all(target_root).map_err(|error| {
+    format!(
+      "Failed to create staged runtime directory {}: {error}",
+      target_root.display()
+    )
+  })?;
+
+  for entry_result in fs::read_dir(source_root).map_err(|error| {
+    format!(
+      "Failed to read bundled runtime directory {}: {error}",
+      source_root.display()
+    )
+  })? {
+    let entry = entry_result.map_err(|error| {
+      format!(
+        "Failed to inspect bundled runtime entry under {}: {error}",
+        source_root.display()
+      )
+    })?;
+    let source_path = entry.path();
+    let target_path = target_root.join(entry.file_name());
+    let file_type = entry.file_type().map_err(|error| {
+      format!(
+        "Failed to read bundled runtime entry type {}: {error}",
+        source_path.display()
+      )
+    })?;
+
+    if file_type.is_dir() {
+      copy_directory_recursive(&source_path, &target_path)?;
+      continue;
+    }
+
+    if file_type.is_symlink() {
+      copy_symlink(&source_path, &target_path)?;
+      continue;
+    }
+
+    fs::copy(&source_path, &target_path).map_err(|error| {
+      format!(
+        "Failed to copy bundled runtime file {} -> {}: {error}",
+        source_path.display(),
+        target_path.display()
+      )
+    })?;
+
+    let permissions = fs::metadata(&source_path)
+      .map_err(|error| {
+        format!(
+          "Failed to read bundled runtime metadata {}: {error}",
+          source_path.display()
+        )
+      })?
+      .permissions();
+    fs::set_permissions(&target_path, permissions).map_err(|error| {
+      format!(
+        "Failed to set bundled runtime permissions {}: {error}",
+        target_path.display()
+      )
+    })?;
+  }
+
+  Ok(())
+}
+
+#[cfg(unix)]
+fn copy_symlink(source_path: &Path, target_path: &Path) -> Result<(), String> {
+  use std::os::unix::fs::symlink;
+
+  let link_target = fs::read_link(source_path).map_err(|error| {
+    format!(
+      "Failed to read bundled runtime symlink {}: {error}",
+      source_path.display()
+    )
+  })?;
+  symlink(&link_target, target_path).map_err(|error| {
+    format!(
+      "Failed to copy bundled runtime symlink {} -> {}: {error}",
+      source_path.display(),
+      target_path.display()
+    )
+  })
+}
+
+#[cfg(windows)]
+fn copy_symlink(source_path: &Path, target_path: &Path) -> Result<(), String> {
+  use std::os::windows::fs::{symlink_dir, symlink_file};
+
+  let link_target = fs::read_link(source_path).map_err(|error| {
+    format!(
+      "Failed to read bundled runtime symlink {}: {error}",
+      source_path.display()
+    )
+  })?;
+  let source_metadata = fs::metadata(source_path).map_err(|error| {
+    format!(
+      "Failed to stat bundled runtime symlink target {}: {error}",
+      source_path.display()
+    )
+  })?;
+  if source_metadata.is_dir() {
+    symlink_dir(&link_target, target_path).map_err(|error| {
+      format!(
+        "Failed to copy bundled runtime symlink {} -> {}: {error}",
+        source_path.display(),
+        target_path.display()
+      )
+    })
+  } else {
+    symlink_file(&link_target, target_path).map_err(|error| {
+      format!(
+        "Failed to copy bundled runtime symlink {} -> {}: {error}",
+        source_path.display(),
+        target_path.display()
+      )
+    })
+  }
 }
 
 fn read_runtime_manifest(runtime_root: &Path) -> Result<RuntimeManifest, String> {

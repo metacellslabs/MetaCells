@@ -2493,11 +2493,52 @@ app.use(createChannelEventAttachmentMiddleware());
 app.use(createChannelExtensionMiddleware());
 
 // --- Serve frontend (Vite dev middleware or production static files) ---
+function resolveFrontendClientDir() {
+  const candidates = [
+    path.join(__dirname, 'dist', 'client'),
+    path.join(process.cwd(), 'dist', 'client'),
+    path.join(path.dirname(__dirname), 'dist', 'client'),
+  ];
+  const checkedPaths = [];
+  const seen = new Set();
+
+  for (const candidate of candidates) {
+    const normalizedPath = path.resolve(candidate);
+    if (seen.has(normalizedPath)) continue;
+    seen.add(normalizedPath);
+    checkedPaths.push(normalizedPath);
+    if (fs.existsSync(path.join(normalizedPath, 'index.html'))) {
+      return normalizedPath;
+    }
+  }
+
+  throw new Error(`Frontend dist/client not found. Checked: ${checkedPaths.join(', ')}`);
+}
+
 async function setupFrontend() {
-  const clientDir = path.join(__dirname, 'dist', 'client');
+  const clientDir = resolveFrontendClientDir();
+  const indexPath = path.join(clientDir, 'index.html');
+  debugLog('serverStartup', '[frontend] serving static client', {
+    clientDir,
+    indexPath,
+  });
   app.use(express.static(clientDir));
   app.get('/{*path}', (req, res) => {
-    res.sendFile(path.join(clientDir, 'index.html'));
+    res.sendFile(indexPath, (error) => {
+      if (!error) return;
+      console.error('[frontend] send_index_failed', {
+        requestPath: req.originalUrl || req.url || '',
+        indexPath,
+        code: error.code || '',
+        statusCode: error.statusCode || error.status || 500,
+        message: error.message || String(error),
+      });
+      if (res.headersSent) return;
+      res
+        .status(error.statusCode || error.status || 500)
+        .type('text/plain; charset=utf-8')
+        .send('Frontend unavailable');
+    });
   });
 }
 
