@@ -27,6 +27,7 @@ function createMockFloatingRoot() {
   return {
     parentNode: {},
     style: {},
+    dataset: {},
     classList: createClassList(),
     querySelector() {
       return null;
@@ -34,13 +35,16 @@ function createMockFloatingRoot() {
   };
 }
 
-function createMockInput() {
+function createMockInput(rect = {}) {
   const cell = {
     classList: createClassList(),
     getBoundingClientRect() {
       return {
-        top: 20,
-        right: 140,
+        top: Number(rect.top ?? 20),
+        left: Number(rect.left ?? 20),
+        right: Number(rect.right ?? 140),
+        width: Number(rect.width ?? Math.max(0, Number(rect.right ?? 140) - Number(rect.left ?? 20))),
+        height: Number(rect.height ?? 24),
       };
     },
   };
@@ -105,7 +109,15 @@ test('non-desktop hover shows floating cell actions immediately', () => {
 
 test('syncFloatingCellActionsPosition repositions visible floating actions to the latest cell rect', () => {
   const app = {
-    tableWrap: {},
+    tableWrap: {
+      getBoundingClientRect() {
+        return {
+          left: 0,
+          right: 480,
+          width: 480,
+        };
+      },
+    },
     floatingCellActionsRoot: createMockFloatingRoot(),
     floatingCellActionsInput: {
       isConnected: true,
@@ -114,7 +126,10 @@ test('syncFloatingCellActionsPosition repositions visible floating actions to th
         getBoundingClientRect() {
           return {
             top: 140,
+            left: 140,
             right: 260,
+            width: 120,
+            height: 24,
           };
         },
       },
@@ -127,9 +142,41 @@ test('syncFloatingCellActionsPosition repositions visible floating actions to th
   syncFloatingCellActionsPosition(app);
 
   assert.equal(app.floatingCellActionsRoot.style.top, '142px');
-  assert.equal(app.floatingCellActionsRoot.style.left, '236px');
+  assert.equal(app.floatingCellActionsRoot.style.left, '266px');
   assert.equal(app.floatingCellActionsRoot.style.width, '22px');
   assert.equal(app.floatingCellActionsRoot.style.height, '22px');
+  assert.equal(app.floatingCellActionsRoot.dataset.side, 'right');
+});
+
+test('floating cell actions move to the left side for cells near the right edge', () => {
+  const app = {
+    tableWrap: {
+      getBoundingClientRect() {
+        return {
+          left: 0,
+          right: 480,
+          width: 480,
+        };
+      },
+    },
+    floatingCellActionsRoot: createMockFloatingRoot(),
+    floatingCellActionsInput: null,
+  };
+
+  showFloatingCellActions(
+    app,
+    createMockInput({
+      top: 64,
+      left: 360,
+      right: 456,
+      width: 96,
+      height: 24,
+    }),
+  );
+
+  assert.equal(app.floatingCellActionsRoot.style.top, '66px');
+  assert.equal(app.floatingCellActionsRoot.style.left, '332px');
+  assert.equal(app.floatingCellActionsRoot.dataset.side, 'left');
 });
 
 test('floating menu actions stay bound to the anchored cell instead of the cell under the popup', () => {
