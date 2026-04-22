@@ -8,9 +8,16 @@ dist
 .desktop-cache
 .desktop-runtime
 .desktop-tools
+src-tauri
+docs
+tests
+testing
+templates
+ops
+.tmp-orm-smoke.db
+.tmp-server-smoke.db
 metacells-runtime.db
 metacells-state.db
 metacells-state.db-shm
 metacells-state.db-wal
 output.gif
-testing

@@ -1,6 +1,5 @@
 FROM node:24-bookworm-slim AS base
 
-ENV NODE_ENV=production
 ENV METACELLS_CONTAINER_HOST_ALIAS=host.docker.internal
 
 RUN apt-get update \
@@ -20,6 +19,8 @@ COPY . .
 RUN npm run build
 
 FROM base AS runtime
+
+ENV NODE_ENV=production
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev

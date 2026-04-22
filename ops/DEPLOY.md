@@ -94,10 +94,22 @@ Build and start:
 docker compose -f docker-compose.server.yml up -d --build
 ```
 
+Or use the helper script:
+
+```bash
+./ops/deploy.sh up
+```
+
 Check status:
 
 ```bash
 docker compose -f docker-compose.server.yml ps
+```
+
+Or:
+
+```bash
+./ops/deploy.sh ps
 ```
 
 Follow logs:
@@ -106,6 +118,14 @@ Follow logs:
 docker compose -f docker-compose.server.yml logs -f web
 docker compose -f docker-compose.server.yml logs -f worker
 docker compose -f docker-compose.server.yml logs -f nats
+```
+
+Or:
+
+```bash
+./ops/deploy.sh logs web
+./ops/deploy.sh logs worker
+./ops/deploy.sh logs nats
 ```
 
 ## Exposed Port
@@ -163,6 +183,9 @@ Current compose healthcheck uses:
 GET /api/auth/config
 ```
 
+The `web` service is also labeled for `autoheal`, and the stack includes an `autoheal` container.
+If `web` becomes `unhealthy`, `autoheal` restarts it automatically.
+
 Manual check:
 
 ```bash
@@ -178,6 +201,13 @@ git pull
 docker compose -f docker-compose.server.yml up -d --build
 ```
 
+Or:
+
+```bash
+git pull
+./ops/deploy.sh up
+```
+
 If you want to rebuild from scratch:
 
 ```bash
@@ -191,6 +221,12 @@ Restart all:
 
 ```bash
 docker compose -f docker-compose.server.yml restart
+```
+
+Or:
+
+```bash
+./ops/deploy.sh restart
 ```
 
 Restart one service:
@@ -284,6 +320,18 @@ docker compose -f docker-compose.server.yml logs --tail=200 web
 docker compose -f docker-compose.server.yml logs --tail=200 worker
 docker compose -f docker-compose.server.yml logs --tail=200 nats
 ```
+
+`nats` now has a Compose healthcheck against:
+
+```text
+http://127.0.0.1:8222/healthz
+```
+
+Important:
+
+- Docker marks containers as `healthy` / `unhealthy`
+- Docker Compose alone does not restart a container just because it is `unhealthy`
+- this stack uses the `autoheal` sidecar to restart the `web` container when its healthcheck fails
 
 Inspect env inside the web container:
 
