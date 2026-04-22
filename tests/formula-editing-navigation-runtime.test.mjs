@@ -180,6 +180,55 @@ test('cell editor arrows start formula mention navigation at an operator boundar
   ]);
 });
 
+test('cell editor arrows commit plain text and move active cell', () => {
+  const input = createMockInput('C3', 'hello');
+  input.setSelectionRange(2, 2);
+
+  const arrowNavigationCalls = [];
+  const app = {
+    isEditingCell(target) {
+      return target === input;
+    },
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    handleCellMentionNavigation() {
+      assert.fail('formula mention navigation should not run for plain text');
+    },
+    handleCellEditingArrowNavigate(target, key, options) {
+      arrowNavigationCalls.push({ id: target.id, key, options });
+    },
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+    handleCellEditingEnter() {},
+    handleCellEditingEscape() {},
+    handleCellInputDraft() {},
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+    setActiveInput() {},
+    syncAIDraftLock() {},
+    handleCellEditingBlur() {},
+  };
+
+  bindCellInputEditingEvents(app, input);
+
+  const event = createKeyEvent('ArrowRight');
+  input.dispatchEvent(event);
+
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(arrowNavigationCalls, [
+    {
+      id: 'C3',
+      key: 'ArrowRight',
+      options: { origin: 'cell' },
+    },
+  ]);
+});
+
 test('overlay editor arrows start formula mention navigation at an operator boundary', () => {
   const sourceInput = createMockInput('D4', '');
   const overlayInput = createMockInput('editor-overlay-input-D4', '=A1+');
@@ -241,6 +290,82 @@ test('overlay editor arrows start formula mention navigation at an operator boun
       id: 'D4',
       key: 'ArrowLeft',
       options: { jump: false, extendRange: false, origin: 'cell' },
+    },
+  ]);
+});
+
+test('overlay editor arrows commit plain text and move active cell', () => {
+  const sourceInput = createMockInput('D4', '');
+  const overlayInput = createMockInput('editor-overlay-input-D4', 'hello');
+  overlayInput.setSelectionRange(2, 2);
+
+  const arrowNavigationCalls = [];
+  let overlayHidden = false;
+  const app = {
+    activeInput: sourceInput,
+    editorOverlayInput: overlayInput,
+    editorOverlay: { contains() { return false; } },
+    editorOverlayInputBound: false,
+    editorOverlayClosing: false,
+    editorOverlayPendingFocus: false,
+    isEditingCell(target) {
+      return target === sourceInput;
+    },
+    getEditingSessionDraft() {
+      return 'hello';
+    },
+    getRawCellValue() {
+      return 'hello';
+    },
+    syncActiveEditorValue(value) {
+      sourceInput.value = value;
+    },
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    handleCellMentionNavigation() {
+      assert.fail('formula mention navigation should not run for plain text');
+    },
+    handleCellEditingArrowNavigate(target, key, options) {
+      arrowNavigationCalls.push({ id: target.id, key, options });
+    },
+    hideEditorOverlay() {
+      overlayHidden = true;
+    },
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+    syncAIDraftLock() {},
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+    handleAttachmentPaste() {
+      return false;
+    },
+    handleCellInputDraft() {},
+    updateFormulaAutocomplete() {},
+    clearSelectedCells() {},
+    getSelectedRangeText() {
+      return '';
+    },
+  };
+
+  bindCellInputEditingEvents(app, sourceInput);
+  bindOverlayEditingInputEvents(app);
+
+  const event = createKeyEvent('ArrowLeft');
+  overlayInput.dispatchEvent(event);
+
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(sourceInput.value, 'hello');
+  assert.equal(overlayHidden, true);
+  assert.deepEqual(arrowNavigationCalls, [
+    {
+      id: 'D4',
+      key: 'ArrowLeft',
+      options: { origin: 'cell' },
     },
   ]);
 });

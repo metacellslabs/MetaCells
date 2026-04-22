@@ -8556,7 +8556,7 @@ describe('metacells', function () {
       const storageService = {
         getCellValue(sheetId, cellId) {
           if (cellId === 'A1') {
-            return '__ATTACHMENT__:{"name":"policy.pdf","type":"application/pdf","content":"","contentArtifactId":"txt-artifact"}';
+            return '__ATTACHMENT__:{"name":"policy.pdf","type":"application/pdf","content":"[Attached file: policy.pdf]","contentArtifactId":"txt-artifact"}';
           }
           if (cellId === 'B1') {
             return '=A1';

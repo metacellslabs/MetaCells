@@ -47,6 +47,24 @@ function shouldHandleFormulaMentionArrow(app, input, raw, event) {
   return shouldStartFormulaMentionNavigation(app, input, raw);
 }
 
+function isArrowKey(key) {
+  return (
+    key === 'ArrowUp' ||
+    key === 'ArrowDown' ||
+    key === 'ArrowLeft' ||
+    key === 'ArrowRight'
+  );
+}
+
+function shouldCommitCellEditByArrow(raw, event) {
+  if (!event) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    return false;
+  }
+  if (!isArrowKey(event.key)) return false;
+  return String(raw == null ? '' : raw).charAt(0) !== '=';
+}
+
 function getClipboardText(clipboardData) {
   if (!clipboardData || typeof clipboardData.getData !== 'function') return '';
   return String(clipboardData.getData('text/plain') || '');
@@ -229,6 +247,7 @@ export function bindCellInputEditingEvents(app, input) {
 
   input.addEventListener('keydown', function (e) {
     if (!app.isEditingCell(input)) return;
+    var currentRaw = getCurrentEditingRaw(app, input);
     if (app.handleMentionAutocompleteKeydown(e, input)) {
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') {
@@ -250,16 +269,8 @@ export function bindCellInputEditingEvents(app, input) {
       return;
     }
     if (
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight') &&
-      shouldHandleFormulaMentionArrow(
-        app,
-        input,
-        getCurrentEditingRaw(app, input),
-        e,
-      )
+      isArrowKey(e.key) &&
+      shouldHandleFormulaMentionArrow(app, input, currentRaw, e)
     ) {
       e.preventDefault();
       app.handleCellMentionNavigation(input, e.key, {
@@ -267,6 +278,14 @@ export function bindCellInputEditingEvents(app, input) {
         extendRange: !!e.shiftKey,
         origin: 'cell',
       });
+      return;
+    }
+    if (
+      typeof app.handleCellEditingArrowNavigate === 'function' &&
+      shouldCommitCellEditByArrow(currentRaw, e)
+    ) {
+      e.preventDefault();
+      app.handleCellEditingArrowNavigate(input, e.key, { origin: 'cell' });
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {
@@ -470,10 +489,7 @@ export function bindOverlayEditingInputEvents(app) {
       return;
     }
     if (
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight') &&
+      isArrowKey(e.key) &&
       shouldHandleFormulaMentionArrow(app, overlayInput, overlayRaw, e)
     ) {
       e.preventDefault();
@@ -482,6 +498,19 @@ export function bindOverlayEditingInputEvents(app) {
         extendRange: !!e.shiftKey,
         origin: 'cell',
       });
+      return;
+    }
+    if (
+      typeof app.handleCellEditingArrowNavigate === 'function' &&
+      shouldCommitCellEditByArrow(overlayRaw, e)
+    ) {
+      e.preventDefault();
+      app.handleCellEditingArrowNavigate(sourceInput, e.key, {
+        origin: 'cell',
+      });
+      if (typeof app.hideEditorOverlay === 'function') {
+        app.hideEditorOverlay();
+      }
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {

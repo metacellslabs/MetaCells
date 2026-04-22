@@ -7,6 +7,7 @@ import {
   getDefaultHubPublishApiBaseUrl,
   getDefaultShortenerApiBaseUrl,
 } from '../../../../../lib/service-defaults.js';
+import { Link } from '../../router.jsx';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
 import { UniversalSearchBox } from '../UniversalSearchBox.jsx';
 
@@ -856,9 +857,9 @@ export function SettingsCapabilitiesSection(props) {
       ) : (
         <div className="settings-provider-config settings-provider-config-empty">
           <p>There are no active AI providers yet.</p>
-          <a className="settings-help-link settings-capability-empty-link" href="/settings?tab=ai">
+          <Link className="settings-help-link settings-capability-empty-link" to="/settings?tab=ai">
             Open AI provider setup
-          </a>
+          </Link>
         </div>
       )}
     </>

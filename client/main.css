@@ -10512,7 +10512,7 @@ body.route-published-report .report-live {
   justify-content: center;
   padding: 16px;
   background: var(--ink-alpha-3);
-  z-index: var(--z-high);
+  z-index: var(--z-dialog);
 }
 
 .attachment-content-panel {

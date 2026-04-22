@@ -6,6 +6,7 @@ import { parserMethods } from './formula-engine/parser-methods.js';
 import { referenceMethods } from './formula-engine/reference-methods.js';
 import { schedulerMethods } from './formula-engine/scheduler-methods.js';
 import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
+import { isAttachmentTextPlaceholder } from '../lib/attachment-text-placeholder.js';
 import { getAIResultMode } from '../lib/ai-formula.js';
 
 function isPendingDependencyMessage(message) {
@@ -538,20 +539,23 @@ export class FormulaEngine {
       attachment && typeof attachment === 'object' ? attachment : null;
     if (!source) return '';
     var content = String(source.content == null ? '' : source.content);
+    var trimmedContent = content.trim();
     var contentArtifactId = String(source.contentArtifactId || '').trim();
+    var shouldPreferArtifactContent =
+      !!contentArtifactId && isAttachmentTextPlaceholder(trimmedContent);
     if (
       source.pending ||
-      (!content &&
+      (!trimmedContent &&
         !contentArtifactId &&
         !source.previewUrl &&
         !source.name)
     ) {
       throw new Error('#SELECT_FILE');
     }
-    if (content) return content;
     if (
       contentArtifactId &&
-      typeof this.resolveAttachmentArtifactText === 'function'
+      typeof this.resolveAttachmentArtifactText === 'function' &&
+      (!trimmedContent || shouldPreferArtifactContent)
     ) {
       var hydratedContent = this.resolveAttachmentArtifactText(
         contentArtifactId,
@@ -565,6 +569,7 @@ export class FormulaEngine {
         return String(hydratedContent);
       }
     }
+    if (trimmedContent) return content;
     if (content === '') {
       var storedDisplay =
         this.storageService &&

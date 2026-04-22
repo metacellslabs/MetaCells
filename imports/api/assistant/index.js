@@ -20,6 +20,7 @@ import {
 import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { getRegisteredFormulas } from '../../engine/formulas/index.js';
+import { isAttachmentTextPlaceholder } from '../../lib/attachment-text-placeholder.js';
 import {
   getRegisteredChannelConnectors,
 } from '../channels/connectors/index.js';
@@ -252,10 +253,14 @@ async function hydrateAssistantUploadsForPrompt(uploads) {
   for (let i = 0; i < source.length; i += 1) {
     const upload = isPlainObject(source[i]) ? source[i] : null;
     if (!upload) continue;
+    const inlineContent = String(upload.content || '');
+    const shouldPreferArtifactContent =
+      String(upload.contentArtifactId || '').trim() &&
+      isAttachmentTextPlaceholder(inlineContent);
     const content =
-      upload.contentArtifactId && !upload.content
+      upload.contentArtifactId && (!inlineContent || shouldPreferArtifactContent)
         ? await getArtifactText(String(upload.contentArtifactId || ''))
-        : String(upload.content || '');
+        : inlineContent;
     hydrated.push(
       serializeAssistantUpload(
         {

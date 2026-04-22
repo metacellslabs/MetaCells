@@ -78,6 +78,7 @@ import { validateDiscoveredChannelConnectorsOnServer } from './imports/startup/s
 // --- Import route handlers ---
 import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
+import { isAttachmentTextPlaceholder } from './imports/lib/attachment-text-placeholder.js';
 import { createChannelExtensionMiddleware } from './imports/api/channels/server/web-middleware.js';
 import {
   authenticateAppRequest,
@@ -542,10 +543,12 @@ async function resolveServerAttachmentTextContent(attachmentPayload) {
       ? attachmentPayload
       : {};
   const inlineContent = String(attachment.content || '');
-  if (inlineContent) return inlineContent;
   const contentArtifactId = normalizeMobileText(attachment.contentArtifactId);
-  if (!contentArtifactId) return '';
-  return String((await getArtifactText(contentArtifactId)) || '');
+  const shouldPreferArtifactContent =
+    !!contentArtifactId && isAttachmentTextPlaceholder(inlineContent);
+  if (inlineContent && !shouldPreferArtifactContent) return inlineContent;
+  if (!contentArtifactId) return inlineContent;
+  return String((await getArtifactText(contentArtifactId)) || inlineContent);
 }
 
 async function buildMobileAttachmentResult(rawValue, output = {}) {

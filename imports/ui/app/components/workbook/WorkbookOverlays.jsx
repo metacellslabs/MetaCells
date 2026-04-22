@@ -4,6 +4,7 @@ import { OverlayDropdown } from './WorkbookOverlayDropdown.jsx';
 import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
 
 export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
+  const closeButtonRef = useRef(null);
   const contentUi =
     workbookUiState && workbookUiState.attachmentContentUi
       ? workbookUiState.attachmentContentUi
@@ -21,11 +22,26 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
       : null;
   const previewUrl = buildAppAuthAssetUrl(String((previewUi && previewUi.previewUrl) || ''));
 
+  useEffect(() => {
+    if (!contentUi || contentUi.open !== true) return;
+    if (closeButtonRef.current && typeof closeButtonRef.current.focus === 'function') {
+      closeButtonRef.current.focus();
+    }
+  }, [contentUi && contentUi.open, contentUi && contentUi.bodyVersion]);
+
   return (
     <>
       <div
         className="attachment-content-overlay"
         style={{ display: contentUi && contentUi.open ? 'flex' : 'none' }}
+        onKeyDownCapture={(event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (appRef?.current?.hideAttachmentContentOverlay) {
+            appRef.current.hideAttachmentContentOverlay();
+          }
+        }}
         onMouseDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (appRef?.current?.hideAttachmentContentOverlay) {
@@ -39,9 +55,11 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
               {contentUi ? contentUi.title : ''}
             </div>
             <button
+              ref={closeButtonRef}
               type="button"
               className="attachment-content-close"
               title="Close"
+              aria-label="Close content preview"
               onClick={() => {
                 if (appRef?.current?.hideAttachmentContentOverlay) {
                   appRef.current.hideAttachmentContentOverlay();

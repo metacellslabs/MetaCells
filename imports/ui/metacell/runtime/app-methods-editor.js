@@ -32,6 +32,7 @@ import {
   enterFormulaBarEditing as enterFormulaBarEditingRuntime,
   handleCellEditingBlur as handleCellEditingBlurRuntime,
   handleCellDirectType as handleCellDirectTypeRuntime,
+  handleCellEditingArrowNavigate as handleCellEditingArrowNavigateRuntime,
   handleCellEditingEnter as handleCellEditingEnterRuntime,
   handleCellEditingEscape as handleCellEditingEscapeRuntime,
   handleCellInputDraft as handleCellInputDraftRuntime,
@@ -180,6 +181,14 @@ export function installEditorMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.handleCellEditingEnter = function (input, options) {
     return handleCellEditingEnterRuntime(this, input, options);
+  };
+
+  SpreadsheetApp.prototype.handleCellEditingArrowNavigate = function (
+    input,
+    key,
+    options,
+  ) {
+    return handleCellEditingArrowNavigateRuntime(this, input, key, options);
   };
 
   SpreadsheetApp.prototype.handleCellEditingEscape = function (input, options) {

@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 
 import {
   getAttachmentContentOverlayBody,
+  openAttachmentContentPreview,
 } from '../imports/ui/metacell/runtime/attachment-preview-runtime.js';
 import { collectAppUiStateSnapshot } from '../imports/ui/metacell/runtime/ui-snapshot-runtime.js';
+import { getRegisteredMethods, registerMethods } from '../lib/rpc.js';
 
 function buildStubApp() {
   return {
@@ -81,4 +83,52 @@ test('attachment content overlay body is read from detached runtime state', () =
   app.attachmentContentBody = 'detached body';
 
   assert.equal(getAttachmentContentOverlayBody(app), 'detached body');
+});
+
+test('attachment content preview prefers artifact text over inline attachment placeholder', async () => {
+  const previousMethods = getRegisteredMethods();
+  registerMethods({
+    'artifacts.get'(artifactId) {
+      assert.equal(artifactId, 'art-1');
+      return {
+        kind: 'text',
+        text: 'Delivery body',
+      };
+    },
+  });
+
+  try {
+    const app = buildStubApp();
+    app.publishUiState = function () {};
+    app.storage = {
+      getCellValue(sheetId, cellId) {
+        assert.equal(sheetId, 'sheet-1');
+        assert.equal(cellId, 'B4');
+        return '__ATTACHMENT__:{"name":"Delivery Report.pdf","type":"application/pdf","content":"[Attached file: Delivery Report.pdf]","contentArtifactId":"art-1"}';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return 'Delivery Report.pdf';
+      },
+    };
+    app.parseAttachmentSource = function (value) {
+      var raw = String(value || '');
+      if (!raw.startsWith('__ATTACHMENT__:')) return null;
+      return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    };
+
+    await openAttachmentContentPreview(app, 'sheet-1', 'B4');
+
+    assert.equal(getAttachmentContentOverlayBody(app), 'Delivery body');
+    assert.deepEqual(app.attachmentContentUiState, {
+      open: true,
+      title: 'Delivery Report.pdf',
+      status: 'ready',
+      bodyVersion: 2,
+    });
+  } finally {
+    registerMethods(previousMethods);
+  }
 });

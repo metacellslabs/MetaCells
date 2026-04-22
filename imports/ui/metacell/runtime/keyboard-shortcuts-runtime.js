@@ -132,6 +132,19 @@ export function handleWorkbookGlobalPaste(app, e) {
 }
 
 export function handleWorkbookGlobalKeydown(app, e) {
+  if (
+    e &&
+    e.key === 'Escape' &&
+    app &&
+    app.attachmentContentUiState &&
+    app.attachmentContentUiState.open === true &&
+    typeof app.hideAttachmentContentOverlay === 'function'
+  ) {
+    e.preventDefault();
+    app.hideAttachmentContentOverlay();
+    return true;
+  }
+
   var activeEl = document.activeElement;
   if (
     app.mentionAutocompleteState &&

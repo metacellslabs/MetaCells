@@ -1,4 +1,5 @@
 import { rpc } from '../../../../lib/rpc-client.js';
+import { isAttachmentTextPlaceholder } from '../../../lib/attachment-text-placeholder.js';
 import { buildAttachmentHref } from './attachment-render-runtime.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
 
@@ -77,14 +78,22 @@ export function getAttachmentContentOverlayBody(app) {
 async function loadAttachmentContentText(attachment) {
   var source = attachment && typeof attachment === 'object' ? attachment : {};
   var inlineContent = String(source.content || '');
-  if (inlineContent && String(source.encoding || 'utf8').toLowerCase() !== 'base64') {
+  var artifactId = String(source.contentArtifactId || '').trim();
+  var shouldPreferArtifactContent =
+    !!artifactId && isAttachmentTextPlaceholder(inlineContent);
+  if (
+    inlineContent &&
+    String(source.encoding || 'utf8').toLowerCase() !== 'base64' &&
+    !shouldPreferArtifactContent
+  ) {
     return inlineContent;
   }
-  var artifactId = String(source.contentArtifactId || '').trim();
-  if (!artifactId) return '';
+  if (!artifactId) return inlineContent;
   var artifact = await rpc('artifacts.get', artifactId);
-  if (!artifact || String(artifact.kind || '') !== 'text') return '';
-  return String(artifact.text || '');
+  if (artifact && String(artifact.kind || '') === 'text') {
+    return String(artifact.text || '');
+  }
+  return inlineContent;
 }
 
 export async function openAttachmentContentPreview(app, sheetId, cellId) {
