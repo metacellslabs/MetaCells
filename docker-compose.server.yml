@@ -1,4 +1,21 @@
 services:
+  caddy:
+    image: caddy:2.10-alpine
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.server:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+
   web:
     build:
       context: .
@@ -8,8 +25,6 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    ports:
-      - "3400:3400"
     volumes:
       - metacells_app_data:/app/.data
     depends_on:
@@ -86,5 +101,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
+  caddy_data:
+  caddy_config:
   metacells_app_data:
   metacells_nats_data:

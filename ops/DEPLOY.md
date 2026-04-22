@@ -5,13 +5,14 @@ This runbook describes the current Docker Compose production deploy for `apps/ap
 Scope:
 
 - single server
-- no reverse proxy
-- public app port exposed directly
+- Caddy reverse proxy in front of the app
+- public HTTPS endpoint on the host
 - SQLite for app state
 - NATS JetStream for jobs and runtime events
 
 ## Files
 
+- `Caddyfile.server`
 - `Dockerfile`
 - `docker-compose.server.yml`
 - `.env.server.example`
@@ -63,6 +64,9 @@ cp .env.server.example .env
 
 Fill at least:
 
+- `APP_DOMAIN`
+- `API_DOMAIN`
+- `CADDY_ACME_EMAIL`
 - `ROOT_URL`
 - `METACELLS_PUBLIC_APP_URL`
 - `METACELLS_AUTH_SECRET`
@@ -115,6 +119,7 @@ Or:
 Follow logs:
 
 ```bash
+docker compose -f docker-compose.server.yml logs -f caddy
 docker compose -f docker-compose.server.yml logs -f web
 docker compose -f docker-compose.server.yml logs -f worker
 docker compose -f docker-compose.server.yml logs -f nats
@@ -123,41 +128,75 @@ docker compose -f docker-compose.server.yml logs -f nats
 Or:
 
 ```bash
+./ops/deploy.sh logs caddy
 ./ops/deploy.sh logs web
 ./ops/deploy.sh logs worker
 ./ops/deploy.sh logs nats
 ```
 
-## Exposed Port
+## Cloudflare
+
+Recommended DNS records:
+
+- `app.example.com`
+  - `A` record to the Hetzner server IP
+  - `Proxied`
+- `api.example.com`
+  - `A` record to the same Hetzner server IP
+  - `Proxied`
+
+Recommended SSL/TLS mode:
+
+- `Full (strict)`
+
+Recommended origin app settings:
+
+- `ROOT_URL=https://app.example.com`
+- `METACELLS_PUBLIC_APP_URL=https://app.example.com`
+
+Recommended browser origin:
+
+- use `https://app.example.com` for the web app
+
+The `api` subdomain can point to the same backend for API-style access if needed.
+
+Do not add Cloudflare cache rules for:
+
+- `/api*`
+- `/ws`
+- `/artifacts*`
+- `/channel-events*`
+
+## Exposed Ports
 
 The stack exposes:
 
-- `3400/tcp` from the `web` container
+- `80/tcp` on the host for ACME HTTP challenge and redirect traffic
+- `443/tcp` on the host for HTTPS
+- internal `web:3400` only inside Docker
 
 If the server firewall is enabled, allow it:
 
 ```bash
-sudo ufw allow 3400/tcp
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
 ```
 
 Then open:
 
 ```text
-https://your-domain-or-ip:3400
+https://app.example.com
 ```
 
-If you are not terminating TLS elsewhere, use:
-
-```text
-http://your-domain-or-ip:3400
-```
-
-And make sure `ROOT_URL` and `METACELLS_PUBLIC_APP_URL` match the real public URL scheme and host.
+Make sure `ROOT_URL` and `METACELLS_PUBLIC_APP_URL` match the real public URL scheme and host.
 
 ## Runtime Layout
 
 The current stack runs:
 
+- `caddy`
+  - TLS termination
+  - reverse proxy for `app` and `api` hostnames
 - `web`
   - Express app
   - websocket server
@@ -169,6 +208,10 @@ The current stack runs:
 
 Persistent Docker volumes:
 
+- `caddy_data`
+  - ACME account and issued certificates
+- `caddy_config`
+  - Caddy runtime state
 - `metacells_app_data`
   - SQLite files under `/app/.data/sqlite`
   - artifacts under `/app/.data/artifacts`
@@ -190,6 +233,13 @@ Manual check:
 
 ```bash
 curl -i http://127.0.0.1:3400/api/auth/config
+```
+
+Public ingress check:
+
+```bash
+curl -I https://app.example.com
+curl -I https://api.example.com/api/auth/config
 ```
 
 ## Updating
@@ -232,6 +282,7 @@ Or:
 Restart one service:
 
 ```bash
+docker compose -f docker-compose.server.yml restart caddy
 docker compose -f docker-compose.server.yml restart web
 docker compose -f docker-compose.server.yml restart worker
 docker compose -f docker-compose.server.yml restart nats
@@ -316,6 +367,7 @@ docker compose -f docker-compose.server.yml ps
 See recent logs:
 
 ```bash
+docker compose -f docker-compose.server.yml logs --tail=200 caddy
 docker compose -f docker-compose.server.yml logs --tail=200 web
 docker compose -f docker-compose.server.yml logs --tail=200 worker
 docker compose -f docker-compose.server.yml logs --tail=200 nats
@@ -360,6 +412,13 @@ docker compose -f docker-compose.server.yml exec web \
   ls -la /app/.data/artifacts
 ```
 
+Check Caddy from the host:
+
+```bash
+curl -I http://127.0.0.1
+curl -I https://127.0.0.1 -k
+```
+
 ## Common Problems
 
 `web` starts but auth fails:
@@ -367,6 +426,14 @@ docker compose -f docker-compose.server.yml exec web \
 - `ROOT_URL` or `METACELLS_PUBLIC_APP_URL` does not match the real public origin
 - Google OAuth callback settings do not match the deployed URL
 - `METACELLS_AUTH_SECRET` differs between containers
+
+HTTPS does not come up:
+
+- `APP_DOMAIN` or `API_DOMAIN` does not resolve to the server
+- `80` or `443` is blocked by firewall
+- Cloudflare SSL mode is wrong
+- `CADDY_ACME_EMAIL` is missing or invalid
+- Cloudflare DNS records are not proxied or point to the wrong IP
 
 `worker` runs but jobs do not move:
 
@@ -388,9 +455,7 @@ Push notifications fail:
 
 This runbook does not cover:
 
-- reverse proxy setup
-- TLS termination
 - Postgres migration
 - multi-node clustering
 
-The current deploy is a single-server operational model around SQLite plus JetStream.
+The current deploy is a single-server operational model around Caddy, SQLite, and JetStream.
