@@ -146,6 +146,14 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
             ? app.activeInput
             : null;
       const sourceFocused = !!sourceInput && document.activeElement === sourceInput;
+      const liveSelectionStart =
+        sourceFocused && sourceInput && typeof sourceInput.selectionStart === 'number'
+          ? Number(sourceInput.selectionStart)
+          : overlayUi.selectionStart;
+      const liveSelectionEnd =
+        sourceFocused && sourceInput && typeof sourceInput.selectionEnd === 'number'
+          ? Number(sourceInput.selectionEnd)
+          : overlayUi.selectionEnd;
       if (!overlaySaving && document.activeElement !== input) {
         input.focus();
       }
@@ -154,14 +162,14 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
         app && typeof app.resolveEditorSelectionRange === 'function'
           ? app.resolveEditorSelectionRange({
               valueLength,
-              selectionStart: overlayUi.selectionStart,
-              selectionEnd: overlayUi.selectionEnd,
+              selectionStart: liveSelectionStart,
+              selectionEnd: liveSelectionEnd,
               sourceFocused,
             })
           : resolveEditorSelectionRange({
               valueLength,
-              selectionStart: overlayUi.selectionStart,
-              selectionEnd: overlayUi.selectionEnd,
+              selectionStart: liveSelectionStart,
+              selectionEnd: liveSelectionEnd,
               sourceFocused,
             })
       );

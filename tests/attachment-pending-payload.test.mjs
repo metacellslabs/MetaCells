@@ -164,3 +164,46 @@ test('sheets.saveWorkbook preserves pending attachment startedAt and request id 
     await Sheets.removeAsync({ _id: sheetDocumentId });
   }
 });
+
+test('sheets.saveWorkbook drops broken pending attachment without startedAt and request id', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Broken pending attachment cleanup',
+  );
+
+  try {
+    const workbook = createEmptyWorkbook();
+    workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+    workbook.activeTabId = 'sheet-1';
+    workbook.sheets = {
+      'sheet-1': {
+        cells: {
+          A1: {
+            source: serializeAttachmentSource({
+              name: 'report.pdf',
+              type: 'application/pdf',
+              statusText: 'Converting file...',
+              pending: true,
+              converting: true,
+            }),
+          },
+        },
+        columnWidths: {},
+        rowHeights: {},
+        reportContent: '',
+      },
+    };
+
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+
+    const rawSheetDocument = await Sheets.findOneAsync({ _id: sheetDocumentId });
+    const persistedCell =
+      rawSheetDocument?.workbook?.sheets?.['sheet-1']?.cells?.A1 || null;
+
+    assert.equal(persistedCell, null);
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});

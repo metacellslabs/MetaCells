@@ -600,7 +600,17 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   delete cell.dependencyVersion;
   delete cell.dependencySignature;
 
-  const source = String(cell.source || '');
+  let source = String(cell.source || '');
+  const attachment = parseAttachmentValue(source);
+  if (
+    attachment &&
+    (attachment.pending === true || attachment.converting === true) &&
+    !String(attachment.startedAt || '').trim() &&
+    !String(attachment.attachmentRequestId || '').trim()
+  ) {
+    source = '';
+    delete cell.source;
+  }
   const channelBinding = normalizeChannelBinding(cell.channelBinding);
   const meta = isPlainObject(cell.meta) ? cell.meta : null;
   const hasPresentation = hasMeaningfulCellPresentation(cell);

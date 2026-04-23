@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { enterCellEditing } from '../imports/ui/metacell/runtime/editor-controller-runtime.js';
+import {
+  focusEditorOverlayInput,
+  syncEditorOverlay,
+} from '../imports/ui/metacell/runtime/editor-overlay-runtime.js';
 import { focusActiveEditor } from '../imports/ui/metacell/runtime/grid-focus-helpers-runtime.js';
 
 const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+const originalDocument = globalThis.document;
 
 function createMockInput(id, value) {
   return {
@@ -85,6 +90,15 @@ test.afterEach(() => {
       value: originalRequestAnimationFrame,
     });
   }
+  if (originalDocument === undefined) {
+    delete globalThis.document;
+  } else {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: originalDocument,
+    });
+  }
 });
 
 test('focusActiveEditor prefers the overlay editor when it is visible', () => {
@@ -108,4 +122,125 @@ test('focusActiveEditor prefers the overlay editor when it is visible', () => {
 
   assert.equal(focused, true);
   assert.deepEqual(focusCalls, ['overlay']);
+});
+
+test('focusEditorOverlayInput prefers the live source caret over a stale overlay snapshot', () => {
+  const activeInput = createMockInput('B2', 'what is t');
+  activeInput.selectionStart = 9;
+  activeInput.selectionEnd = 9;
+  const overlayInput = createMockInput('editor-overlay-input-B2', 'what is t');
+  overlayInput.setSelectionRange = function (start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  };
+  overlayInput.focus = function () {
+    globalThis.document.activeElement = this;
+  };
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      activeElement: activeInput,
+    },
+  });
+  const app = {
+    activeInput,
+    editorOverlayInput: overlayInput,
+    editorOverlayUiState: {
+      visible: true,
+      selectionStart: 7,
+      selectionEnd: 7,
+    },
+    isEditingCell(target) {
+      return target === activeInput;
+    },
+    setEditorSelectionRange(start, end, input) {
+      input.setSelectionRange(start, end);
+    },
+  };
+
+  focusEditorOverlayInput(app);
+
+  assert.equal(overlayInput.selectionStart, 9);
+  assert.equal(overlayInput.selectionEnd, 9);
+});
+
+test('syncEditorOverlay hands off cell typing to the formula bar before the overlay takes focus', () => {
+  const activeInput = createMockInput('B2', 'what is ');
+  activeInput.selectionStart = 8;
+  activeInput.selectionEnd = 8;
+  activeInput.classList = {
+    toggle() {},
+  };
+  activeInput.parentElement.getBoundingClientRect = () => ({
+    left: 10,
+    top: 20,
+    width: 120,
+    height: 24,
+  });
+  activeInput.parentElement.classList.add = function () {};
+  const formulaInput = createMockInput('formula', 'what is ');
+  formulaInput.focus = function () {
+    globalThis.document.activeElement = this;
+  };
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      activeElement: activeInput,
+    },
+  });
+  const selectionCalls = [];
+  const app = {
+    activeInput,
+    formulaInput,
+    editorOverlay: {
+      classList: {
+        toggle() {},
+      },
+    },
+    editorOverlayUiState: null,
+    tableWrap: {
+      scrollLeft: 0,
+      scrollTop: 0,
+      getBoundingClientRect() {
+        return {
+          left: 0,
+          top: 0,
+          width: 800,
+          height: 600,
+        };
+      },
+    },
+    isEditingCell(target) {
+      return target === activeInput;
+    },
+    isReportActive() {
+      return false;
+    },
+    getEditingSessionDraft() {
+      return 'what is ';
+    },
+    getActiveEditorInput() {
+      return globalThis.document.activeElement === formulaInput
+        ? formulaInput
+        : activeInput;
+    },
+    canInsertFormulaMention() {
+      return false;
+    },
+    setEditorSelectionRange(start, end, input) {
+      input.selectionStart = start;
+      input.selectionEnd = end;
+      selectionCalls.push({ start, end, id: input.id });
+    },
+    publishUiState() {},
+  };
+
+  syncEditorOverlay(app);
+
+  assert.equal(globalThis.document.activeElement, formulaInput);
+  assert.equal(app.editorOverlayReturnTarget, 'formula');
+  assert.equal(app.editorOverlayPendingFocus, true);
+  assert.deepEqual(selectionCalls, [{ start: 8, end: 8, id: 'formula' }]);
 });

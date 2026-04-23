@@ -138,6 +138,7 @@ export function focusEditorOverlayInput(app) {
       ? Number(app.editorOverlayUiState.selectionEnd)
       : null;
   var sourceInput = getEditorOverlaySourceInput(app);
+  var sourceFocused = !!sourceInput && document.activeElement === sourceInput;
   if (selectionStart == null || selectionEnd == null) {
     if (sourceInput) {
       if (typeof sourceInput.selectionStart === 'number') {
@@ -147,8 +148,14 @@ export function focusEditorOverlayInput(app) {
         selectionEnd = Number(sourceInput.selectionEnd);
       }
     }
+  } else if (sourceFocused && sourceInput) {
+    if (typeof sourceInput.selectionStart === 'number') {
+      selectionStart = Number(sourceInput.selectionStart);
+    }
+    if (typeof sourceInput.selectionEnd === 'number') {
+      selectionEnd = Number(sourceInput.selectionEnd);
+    }
   }
-  var sourceFocused = !!sourceInput && document.activeElement === sourceInput;
   app.editorOverlayInput.focus();
   if (
     typeof app.setEditorSelectionRange === 'function' &&
@@ -360,12 +367,70 @@ export function syncEditorOverlay(app) {
     typeof app.getActiveEditorInput === 'function'
       ? app.getActiveEditorInput()
       : null;
+  if (
+    !wasVisible &&
+    !overlayFocused &&
+    !savePendingForCell &&
+    !shouldForceShow &&
+    activeEditorInput === app.activeInput &&
+    app.formulaInput
+  ) {
+    app.editorOverlayPendingFocus = true;
+    app.editorOverlayReturnTarget = 'formula';
+    if (
+      app.activeInput &&
+      app.activeInput.parentElement &&
+      app.activeInput.parentElement.classList
+    ) {
+      app.activeInput.parentElement.classList.add('formula-bar-editing');
+    }
+    if (typeof app.formulaInput.focus === 'function') {
+      app.formulaInput.focus();
+    }
+    if (typeof app.setEditorSelectionRange === 'function') {
+      var handoffCaret =
+        activeEditorInput && typeof activeEditorInput.selectionEnd === 'number'
+          ? Number(activeEditorInput.selectionEnd)
+          : String(raw || '').length;
+      app.setEditorSelectionRange(
+        handoffCaret,
+        handoffCaret,
+        app.formulaInput,
+      );
+    }
+    activeEditorInput = app.formulaInput;
+  }
+  var activeEditorFocused =
+    !!activeEditorInput &&
+    typeof document !== 'undefined' &&
+    document.activeElement === activeEditorInput;
+  var selectionStart = null;
+  var selectionEnd = null;
+  if (
+    activeEditorInput &&
+    typeof activeEditorInput.selectionStart === 'number' &&
+    typeof activeEditorInput.selectionEnd === 'number'
+  ) {
+    selectionStart = Number(activeEditorInput.selectionStart);
+    selectionEnd = Number(activeEditorInput.selectionEnd);
+  }
+  if (!wasVisible && !overlayFocused && !activeEditorFocused) {
+    var editorValueLength = String(
+      activeEditorInput && activeEditorInput.value != null
+        ? activeEditorInput.value
+        : raw,
+    ).length;
+    selectionStart = editorValueLength;
+    selectionEnd = editorValueLength;
+  }
   if (!wasVisible && !overlayFocused && !savePendingForCell) {
     app.editorOverlayPendingFocus = true;
-    app.editorOverlayReturnTarget =
-      activeEditorInput && activeEditorInput === app.formulaInput
-        ? 'formula'
-        : 'cell';
+    if (!app.editorOverlayReturnTarget) {
+      app.editorOverlayReturnTarget =
+        activeEditorInput && activeEditorInput === app.formulaInput
+          ? 'formula'
+          : 'cell';
+    }
   }
 
   updateEditorOverlayUiState(app, {
@@ -379,14 +444,8 @@ export function syncEditorOverlay(app) {
     inputTop: Math.round(viewportRect.top),
     inputWidth: Math.max(0, Math.round(viewportRect.width)),
     inputHeight: Math.max(0, Math.round(viewportRect.height)),
-    selectionStart:
-      activeEditorInput && typeof activeEditorInput.selectionStart === 'number'
-        ? Number(activeEditorInput.selectionStart)
-        : null,
-    selectionEnd:
-      activeEditorInput && typeof activeEditorInput.selectionEnd === 'number'
-        ? Number(activeEditorInput.selectionEnd)
-        : null,
+    selectionStart: selectionStart,
+    selectionEnd: selectionEnd,
     saving: savePendingForCell && persistencePending,
   });
   app.editorOverlay.classList.toggle('is-mention-mode', isMentionMode);

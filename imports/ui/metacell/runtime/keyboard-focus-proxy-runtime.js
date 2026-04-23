@@ -53,16 +53,29 @@ export function bindCellFocusProxyEvents(app, input) {
           origin: 'cell',
         });
       }
-      if (app.formulaInput && typeof app.formulaInput.focus === 'function') {
-        app.formulaInput.focus();
-        if (typeof app.setEditorSelectionRange === 'function') {
-          var nextCaret = start + insertText.length;
-          app.setEditorSelectionRange(
-            nextCaret,
-            nextCaret,
-            app.formulaInput,
-          );
+      var nextCaret = start + insertText.length;
+      if (typeof app.focusActiveEditor === 'function') {
+        app.focusActiveEditor();
+      }
+      var nextEditor =
+        typeof app.getActiveEditorInput === 'function'
+          ? app.getActiveEditorInput()
+          : null;
+      if (!nextEditor) {
+        nextEditor = editorInput || targetInput;
+        if (nextEditor && typeof nextEditor.focus === 'function') {
+          nextEditor.focus();
         }
+      }
+      if (
+        nextEditor &&
+        typeof app.setEditorSelectionRange === 'function'
+      ) {
+        app.setEditorSelectionRange(
+          nextCaret,
+          nextCaret,
+          nextEditor,
+        );
       }
       return;
     }

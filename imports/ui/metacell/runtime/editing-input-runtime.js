@@ -233,6 +233,9 @@ export function bindCellInputEditingEvents(app, input) {
   input.addEventListener('blur', function (e) {
     if (
       app.editorOverlayPendingFocus ||
+      app.formulaInput &&
+      (e.relatedTarget === app.formulaInput ||
+        document.activeElement === app.formulaInput) ||
       app.editorOverlayInput &&
       (e.relatedTarget === app.editorOverlayInput ||
         document.activeElement === app.editorOverlayInput)
@@ -321,6 +324,12 @@ export function bindCellInputEditingEvents(app, input) {
   input.addEventListener('blur', function () {
     app.syncAIDraftLock();
     // Don't hide mention autocomplete if focus is moving to the editor overlay
+    if (
+      app.formulaInput &&
+      document.activeElement === app.formulaInput
+    ) {
+      return;
+    }
     if (
       app.editorOverlayInput &&
       (document.activeElement === app.editorOverlayInput ||

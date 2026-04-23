@@ -8,6 +8,7 @@ import {
 import { bindFormulaBarEvents } from '../imports/ui/metacell/runtime/formula-bar-runtime.js';
 
 const originalWindow = globalThis.window;
+const originalDocument = globalThis.document;
 
 function restoreWindow() {
   if (originalWindow === undefined) {
@@ -106,6 +107,63 @@ function createKeyEvent(key) {
 
 test.afterEach(() => {
   restoreWindow();
+  if (originalDocument === undefined) {
+    delete globalThis.document;
+  } else {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: originalDocument,
+    });
+  }
+});
+
+test('cell blur does not commit while focus moves to the formula bar', () => {
+  const input = createMockInput('A1', 'draft');
+  const formulaInput = createMockInput('formula', 'draft');
+  const blurCalls = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      activeElement: formulaInput,
+    },
+  });
+  const app = {
+    formulaInput,
+    isEditingCell(target) {
+      return target === input;
+    },
+    setActiveInput() {},
+    syncAIDraftLock() {},
+    handleCellEditingBlur(target, options) {
+      blurCalls.push({ id: target.id, options });
+    },
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+    handleCellEditingEnter() {},
+    handleCellEditingEscape() {},
+    handleCellInputDraft() {},
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+    updateFormulaAutocomplete() {},
+  };
+
+  bindCellInputEditingEvents(app, input);
+  input.dispatchEvent({
+    type: 'blur',
+    relatedTarget: formulaInput,
+    defaultPrevented: false,
+  });
+
+  assert.deepEqual(blurCalls, []);
 });
 
 test('desktop paste shortcut inserts plain text into an editing cell', async () => {
