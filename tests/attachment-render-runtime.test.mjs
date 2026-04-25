@@ -233,7 +233,7 @@ test('renderAttachmentValue uses cell thumbnails inline and preview thumbnails f
     assert.match(html, /background-image:url\('\/artifacts\/cell-art\?access_token=user-access-token'\)/);
     assert.match(html, /data-preview-url='\/artifacts\/preview-art\?access_token=user-access-token'/);
     assert.match(html, /data-preview-source-url='\/artifacts\/original-art\?access_token=user-access-token'/);
-    assert.match(html, /<img src='\/artifacts\/preview-art\?access_token=user-access-token'/);
+    assert.match(html, /<img src='\/artifacts\/cell-art\?access_token=user-access-token'/);
   } finally {
     delete global.window;
   }

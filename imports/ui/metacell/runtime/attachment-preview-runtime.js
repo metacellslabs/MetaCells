@@ -12,6 +12,35 @@ function getVisibleSheetId(app) {
     : String(app.activeSheetId || '');
 }
 
+function resolveAttachmentPreviewAnchor(target) {
+  return target && target.closest
+    ? target.closest(
+        '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url], .attachment-select[data-preview-url]',
+      )
+    : null;
+}
+
+function resolveFloatingAttachmentPreviewRoot(target) {
+  return target && target.closest
+    ? target.closest('.floating-attachment-preview')
+    : null;
+}
+
+function isWithinPreviewHoverSurface(app, target, anchor) {
+  if (!target) return false;
+  if (anchor && anchor.contains && anchor.contains(target)) return true;
+  var previewRoot = resolveFloatingAttachmentPreviewRoot(target);
+  if (!previewRoot) return false;
+  if (
+    app &&
+    app.floatingAttachmentPreviewUiState &&
+    app.floatingAttachmentPreviewUiState.open
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function publishAttachmentUiState(app) {
   if (app && typeof app.publishUiState === 'function') {
     app.publishUiState();
@@ -207,12 +236,7 @@ export function setupAttachmentLinkPreview(app) {
     document.addEventListener('keydown', app.handleAttachmentContentOverlayKeydown);
   }
   app.handleAttachmentPreviewMouseOver = function (event) {
-    var target =
-      event && event.target && event.target.closest
-        ? event.target.closest(
-            '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url], .attachment-select[data-preview-url]',
-          )
-        : null;
+    var target = resolveAttachmentPreviewAnchor(event && event.target);
     if (!target) return;
     if (app.attachmentPreviewTimer) clearTimeout(app.attachmentPreviewTimer);
     app.attachmentPreviewTimer = setTimeout(function () {
@@ -222,20 +246,23 @@ export function setupAttachmentLinkPreview(app) {
   };
 
   app.handleAttachmentPreviewMouseOut = function (event) {
-    var target =
-      event && event.target && event.target.closest
-        ? event.target.closest(
-            '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url], .attachment-select[data-preview-url]',
-          )
-        : null;
-    if (!target) return;
+    var target = resolveAttachmentPreviewAnchor(event && event.target);
+    var previewRoot = resolveFloatingAttachmentPreviewRoot(event && event.target);
+    if (!target && !previewRoot) return;
     var related = event.relatedTarget;
-    if (related && target.contains && target.contains(related)) return;
-    if (app.attachmentPreviewTimer) {
-      clearTimeout(app.attachmentPreviewTimer);
-      app.attachmentPreviewTimer = null;
+    if (target) {
+      if (isWithinPreviewHoverSurface(app, related, target)) return;
+      if (app.attachmentPreviewTimer) {
+        clearTimeout(app.attachmentPreviewTimer);
+        app.attachmentPreviewTimer = null;
+      }
+      if (app.attachmentPreviewAnchor === target) {
+        hideFloatingAttachmentPreview(app);
+      }
+      return;
     }
-    if (app.attachmentPreviewAnchor === target) {
+    if (isWithinPreviewHoverSurface(app, related, app.attachmentPreviewAnchor)) return;
+    if (app.floatingAttachmentPreviewUiState) {
       hideFloatingAttachmentPreview(app);
     }
   };

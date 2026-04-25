@@ -31,17 +31,21 @@ import {
 } from './settings-page-utils.js';
 import { Link, useNavigate, useSearchParam } from '../router.jsx';
 import {
+  buildInstalledFormulaRecords,
+  fetchVirtualFormulasCached,
+  invalidateVirtualFormulasCache,
+} from './ui-data-cache.js';
+import {
   DEFAULT_WORKBOOK_THEME,
   WORKBOOK_THEME_OPTIONS,
   applyWorkbookThemeFromSettings,
-  buildInstalledFormulaRecords,
   fetchSettingsCached,
-  fetchVirtualFormulasCached,
   invalidateSettingsCache,
-  invalidateVirtualFormulasCache,
-} from './ui-data-cache.js';
+} from './settings-data-cache.js';
+import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import './settings-page.css';
 
 const SETTINGS_TABS = [
@@ -1619,13 +1623,27 @@ export function SettingsPage() {
         contentClassName="app-page-shell-content settings-shell-content"
         header={
           <AppPageHeader
+            className="settings-page__header"
+            showLogo={false}
+            showAccountMenu={false}
+            top={
+              <div className="settings-page__topbar">
+                <Link className="app-page-header__brand settings-page__brand" to="/" aria-label="Go to home">
+                  <MetaCellsLogo
+                    className="app-page-header__logo settings-page__logo"
+                    decorative
+                  />
+                </Link>
+                <div className="settings-page__actions">
+                  <Link className="home-secondary-link app-page-back-link" to="/">
+                    ← Back
+                  </Link>
+                  <AccountDropdown />
+                </div>
+              </div>
+            }
             title="Settings"
             subtitle="Manage AI providers and communication channel connections."
-            aside={
-              <Link className="home-secondary-link app-page-back-link" to="/">
-                ← Back
-              </Link>
-            }
           />
         }
         sidebar={

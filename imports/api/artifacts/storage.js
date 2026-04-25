@@ -16,6 +16,8 @@ export function createLocalArtifactBinaryStorage(options = {}) {
   const baseDir = path.resolve(
     normalizeText(options.baseDir) || getDefaultBinaryDir(),
   );
+  const buildFallbackStoragePath = (storageKey) =>
+    path.join(baseDir, normalizeText(storageKey));
 
   return {
     kind: 'local-file',
@@ -37,11 +39,25 @@ export function createLocalArtifactBinaryStorage(options = {}) {
     async readBinary(location) {
       const { promises: fs } = await import('node:fs');
       const source = location && typeof location === 'object' ? location : {};
-      const storagePath = normalizeText(source.storagePath) || path.join(baseDir, normalizeText(source.storageKey));
-      if (!storagePath) {
+      const storagePath = normalizeText(source.storagePath);
+      const storageKey = normalizeText(source.storageKey);
+      const fallbackStoragePath = storageKey
+        ? buildFallbackStoragePath(storageKey)
+        : '';
+      const resolvedStoragePath = storagePath || fallbackStoragePath;
+      const canUseFallback =
+        !!fallbackStoragePath && fallbackStoragePath !== resolvedStoragePath;
+      if (!resolvedStoragePath) {
         throw new Error('Artifact storage path is required');
       }
-      return fs.readFile(storagePath);
+      try {
+        return await fs.readFile(resolvedStoragePath);
+      } catch (error) {
+        if (!canUseFallback || error?.code !== 'ENOENT') {
+          throw error;
+        }
+        return fs.readFile(fallbackStoragePath);
+      }
     },
   };
 }

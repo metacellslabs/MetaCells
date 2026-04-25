@@ -1,7 +1,9 @@
 import { setAvailableChannels as setAvailableChannelsRuntime } from './mention-runtime.js';
 
-let attachmentRuntimePromise = null;
-let attachmentRuntimeLoaded = null;
+let attachmentUploadRuntimePromise = null;
+let attachmentUploadRuntimeLoaded = null;
+let attachmentChannelBindingRuntimePromise = null;
+let attachmentChannelBindingRuntimeLoaded = null;
 
 function hasAttachmentClipboardSignal(clipboardData) {
   if (!clipboardData) return false;
@@ -34,66 +36,70 @@ function hasAttachmentClipboardSignal(clipboardData) {
   return false;
 }
 
-function loadAttachmentRuntime() {
-  if (!attachmentRuntimePromise) {
-    attachmentRuntimePromise = Promise.all([
-      import('./attachment-upload-runtime.js'),
-      import('./attachment-channel-binding-runtime.js'),
-    ]).then(([uploadModule, channelBindingModule]) => ({
-      upload: uploadModule,
-      channelBinding: channelBindingModule,
-    }));
+function loadAttachmentUploadRuntime() {
+  if (!attachmentUploadRuntimePromise) {
+    attachmentUploadRuntimePromise = import('./attachment-upload-runtime.js').then((module) => {
+      attachmentUploadRuntimeLoaded = module;
+      return module;
+    });
   }
-  return attachmentRuntimePromise.then((runtime) => {
-    attachmentRuntimeLoaded = runtime;
-    return runtime;
-  });
+  return attachmentUploadRuntimePromise;
+}
+
+function loadAttachmentChannelBindingRuntime() {
+  if (!attachmentChannelBindingRuntimePromise) {
+    attachmentChannelBindingRuntimePromise = import('./attachment-channel-binding-runtime.js').then(
+      (module) => {
+        attachmentChannelBindingRuntimeLoaded = module;
+        return module;
+      },
+    );
+  }
+  return attachmentChannelBindingRuntimePromise;
 }
 
 export function installAttachmentMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setupAttachmentControls = function () {
     if (this._attachmentControlsSetupRequested) return;
     this._attachmentControlsSetupRequested = true;
-    loadAttachmentRuntime().then(({ upload, channelBinding }) => {
-      upload.setupAttachmentUploadControls(this);
+    loadAttachmentChannelBindingRuntime().then((channelBinding) => {
       channelBinding.setupChannelBindingControls(this);
       if (typeof this.publishUiState === 'function') this.publishUiState();
     });
   };
 
   SpreadsheetApp.prototype.syncChannelBindingControl = function () {
-    if (!attachmentRuntimeLoaded) return;
-    attachmentRuntimeLoaded.channelBinding.syncChannelBindingControl(this);
+    if (!attachmentChannelBindingRuntimeLoaded) return;
+    attachmentChannelBindingRuntimeLoaded.syncChannelBindingControl(this);
   };
 
   SpreadsheetApp.prototype.applyChannelBindingSelection = function (
     channelLabel,
     mode,
   ) {
-    return loadAttachmentRuntime().then(({ channelBinding }) =>
+    return loadAttachmentChannelBindingRuntime().then((channelBinding) =>
       channelBinding.applyChannelBindingSelection(this, channelLabel, mode),
     );
   };
 
   SpreadsheetApp.prototype.clearChannelBindingSelection = function () {
-    return loadAttachmentRuntime().then(({ channelBinding }) =>
+    return loadAttachmentChannelBindingRuntime().then((channelBinding) =>
       channelBinding.clearChannelBindingSelection(this),
     );
   };
 
   SpreadsheetApp.prototype.readAttachedFileContent = function (file, preparedBase64) {
-    return loadAttachmentRuntime().then(({ upload }) =>
+    return loadAttachmentUploadRuntime().then((upload) =>
       upload.readAttachedFileContent(this, file, preparedBase64),
     );
   };
 
   SpreadsheetApp.prototype.handleAttachmentPaste = function (input, clipboardData) {
     if (
-      attachmentRuntimeLoaded &&
-      attachmentRuntimeLoaded.upload &&
-      typeof attachmentRuntimeLoaded.upload.handleAttachmentPaste === 'function'
+      attachmentUploadRuntimeLoaded &&
+      typeof attachmentUploadRuntimeLoaded.handleAttachmentPaste === 'function'
     ) {
-      return attachmentRuntimeLoaded.upload.handleAttachmentPaste(
+      return attachmentUploadRuntimeLoaded.handleAttachmentPaste(
         this,
         input,
         clipboardData,
@@ -102,32 +108,32 @@ export function installAttachmentMethods(SpreadsheetApp) {
     if (!hasAttachmentClipboardSignal(clipboardData)) {
       return false;
     }
-    void loadAttachmentRuntime().then(({ upload }) =>
+    void loadAttachmentUploadRuntime().then((upload) =>
       upload.handleAttachmentPaste(this, input, clipboardData),
     );
     return true;
   };
 
   SpreadsheetApp.prototype.prepareActiveCellAttachmentSelection = function () {
-    return loadAttachmentRuntime().then(({ upload }) =>
+    return loadAttachmentUploadRuntime().then((upload) =>
       upload.prepareActiveCellAttachmentSelection(this),
     );
   };
 
   SpreadsheetApp.prototype.commitPendingAttachmentSelection = function (file) {
-    return loadAttachmentRuntime().then(({ upload }) =>
+    return loadAttachmentUploadRuntime().then((upload) =>
       upload.commitPendingAttachmentSelection(this, file),
     );
   };
 
   SpreadsheetApp.prototype.pasteAttachmentFromSystemClipboard = function (input) {
-    return loadAttachmentRuntime().then(({ upload }) =>
+    return loadAttachmentUploadRuntime().then((upload) =>
       upload.pasteAttachmentFromSystemClipboard(this, input),
     );
   };
 
   SpreadsheetApp.prototype.arrayBufferToBase64 = function (buffer) {
-    return loadAttachmentRuntime().then(({ upload }) =>
+    return loadAttachmentUploadRuntime().then((upload) =>
       upload.arrayBufferToBase64(this, buffer),
     );
   };

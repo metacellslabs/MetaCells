@@ -5,7 +5,7 @@
 It opens the target URL in Puppeteer and returns:
 
 - DOM state for the requested cell
-- client debug state from `window.__debugApp.getClientCellDebugSnapshot(...)`
+- client debug state from `await window.__debugApp.getClientCellDebugSnapshotAsync(...)`
 - server debug state from `rpc("sheets.debugCellState", ...)`
 
 ## Secret

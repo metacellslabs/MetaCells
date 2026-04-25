@@ -1,0 +1,354 @@
+.service-badge {
+  flex: 0 0 auto;
+  --ui-badge-radius: var(--radius-md);
+  --ui-badge-bg: var(--service-badge-bg, var(--info-bg));
+  --ui-badge-fg: var(--service-badge-fg, var(--text-muted));
+  box-shadow: inset 0 0 0 1px var(--surface-alpha-2);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.service-badge-md {
+  width: 30px;
+  height: 30px;
+}
+
+.service-badge-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-md);
+}
+
+.service-badge-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  font-size: var(--type-sm);
+  line-height: var(--line-sm);
+  white-space: nowrap;
+}
+
+.service-badge-md .service-badge-glyph {
+  font-size: var(--type-sm);
+}
+
+.toolbar-channel-menu {
+  position: relative;
+}
+
+.toolbar-ai-result-menu {
+  position: relative;
+}
+
+.toolbar-provider-menu {
+  position: relative;
+}
+
+.toolbar-ai-result-button {
+  --ui-icon-button-size: var(--control-height-md);
+  --ui-icon-button-radius: var(--radius-none);
+  --ui-icon-button-border: transparent;
+  --ui-icon-button-bg: transparent;
+  --ui-icon-button-bg-hover: var(--ui-accent-alpha-1);
+  --ui-icon-button-fg: var(--toolbar-icon-color, var(--control-fg));
+  --ui-icon-button-fg-hover: var(--toolbar-icon-color-hover, var(--control-fg-strong));
+  gap: 0;
+  min-width: 0;
+  width: var(--control-height-md);
+}
+
+.toolbar-ai-result-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.toolbar-ai-result-button-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar-ai-result-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 8px;
+  min-width: 320px;
+  max-width: 360px;
+  padding: 10px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-3);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(var(--blur-lg));
+}
+
+.toolbar-ai-result-option {
+  display: block;
+  text-align: left;
+}
+
+.toolbar-ai-result-option-content {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.toolbar-ai-result-option-copy-block {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.toolbar-ai-result-option-title {
+  display: block;
+  margin: 0;
+  line-height: var(--line-sm);
+  font-size: var(--type-md);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.toolbar-ai-result-option-copy {
+  display: block;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--type-sm);
+  line-height: var(--line-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.toolbar-ai-result-option-shortcut {
+  align-self: start;
+  --ui-pill-bg: color-mix(in srgb, var(--surface) 70%, transparent);
+  --ui-pill-fg: var(--text-muted);
+  --ui-pill-size: 11px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.toolbar-channel-button {
+  --ui-dropdown-gap: 8px;
+  --ui-dropdown-height: var(--control-height-md);
+  --ui-dropdown-padding: 0 var(--control-padding-x);
+  --ui-dropdown-border: var(--control-border);
+  --ui-dropdown-radius: var(--control-radius-lg);
+  --ui-dropdown-bg: var(--control-bg);
+  --ui-dropdown-bg-hover: var(--control-bg-hover);
+  --ui-dropdown-border-hover: var(--control-border-hover);
+  --ui-dropdown-fg: var(--toolbar-icon-color, var(--control-fg));
+  --ui-dropdown-fg-hover: var(--toolbar-icon-color-hover, var(--control-fg-strong));
+  min-width: 120px;
+  max-width: 180px;
+  font-size: var(--type-md);
+  font-weight: 700;
+}
+
+.toolbar-provider-button {
+  --ui-dropdown-gap: 8px;
+  --ui-dropdown-height: var(--control-height-md);
+  --ui-dropdown-padding: 0 var(--control-padding-x);
+  --ui-dropdown-border: var(--control-border);
+  --ui-dropdown-radius: var(--radius-none);
+  --ui-dropdown-bg: var(--control-bg);
+  --ui-dropdown-bg-hover: var(--control-bg-hover);
+  --ui-dropdown-border-hover: var(--control-border-hover);
+  --ui-dropdown-fg: var(--toolbar-icon-color, var(--control-fg));
+  --ui-dropdown-fg-hover: var(--toolbar-icon-color-hover, var(--control-fg-strong));
+  min-width: 148px;
+  max-width: 220px;
+  font-size: var(--type-md);
+  font-weight: 700;
+}
+
+.toolbar-provider-button-icon-only {
+  min-width: 34px;
+  width: 34px;
+  max-width: 34px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+}
+
+.toolbar-provider-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.toolbar-provider-button-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar-provider-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 8px;
+  min-width: 272px;
+  max-width: 320px;
+  padding: 10px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-3);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(var(--blur-lg));
+}
+
+.toolbar-provider-option {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+}
+
+.toolbar-provider-option:hover {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-accent-soft) 82%, var(--panel) 18%) 0%,
+    color-mix(in srgb, var(--ui-accent-soft) 56%, var(--bg-soft) 44%) 100%
+  );
+  color: var(--text-ink);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
+}
+
+.toolbar-provider-option.is-active {
+  background: var(--gradient-accent-wash);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
+}
+
+.toolbar-provider-option-title {
+  font-size: var(--type-md);
+  font-weight: 700;
+  line-height: var(--line-sm);
+}
+
+.toolbar-provider-option-copy,
+.toolbar-provider-empty,
+.toolbar-provider-model-label {
+  color: var(--text-soft);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
+.toolbar-provider-model-field {
+  display: grid;
+  gap: 6px;
+}
+
+.toolbar-provider-model-select {
+  width: 100%;
+  height: var(--control-height-md);
+  padding: 0 calc(var(--control-padding-x) + 10px) 0 var(--control-padding-x);
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius-lg);
+  background: var(--control-bg);
+  color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
+  font-size: var(--type-md);
+  font-weight: 600;
+}
+
+.toolbar-channel-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.toolbar-channel-button-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar-channel-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 8px;
+  min-width: 272px;
+  max-width: 308px;
+  padding: 10px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-3);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(var(--blur-lg));
+}
+
+.toolbar-channel-popover-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-md);
+  background: var(--gradient-panel-soft);
+}
+
+.toolbar-channel-popover-item.is-active {
+  background: var(--gradient-accent-wash);
+  border-color: var(--ui-accent-alpha-3);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-alpha-3);
+}
+
+.toolbar-channel-popover-copy {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--type-md);
+  line-height: var(--line-md);
+}
+
+.toolbar-channel-popover-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.toolbar-channel-popover-actions button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ink-alpha-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-3);
+  color: var(--control-fg);
+  font-size: var(--type-sm);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-base) ease,
+    background-color var(--motion-base) ease,
+    color var(--motion-base) ease;
+}
+
+.toolbar-channel-popover-actions button:hover {
+  border-color: var(--ink-alpha-3);
+  background: var(--panel-muted);
+  color: var(--text);
+}
+
+.toolbar-channel-popover-actions button.is-active {
+  border-color: var(--ui-accent-alpha-3);
+  background: var(--info-surface);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
+}
+
+.toolbar-channel-popover-empty {
+  color: var(--text-soft);
+  font-size: var(--type-md);
+  line-height: var(--line-md);
+}

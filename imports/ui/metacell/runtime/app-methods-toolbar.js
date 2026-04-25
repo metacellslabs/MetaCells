@@ -17,30 +17,6 @@ import {
   syncCellPresentationControls as syncCellPresentationControlsRuntime,
 } from './toolbar-sync-runtime.js';
 import {
-  applyAIResultMode as applyAIResultModeRuntime,
-  applyAIMode as applyAIModeRuntime,
-  applyDisplayMode as applyDisplayModeRuntime,
-  setupAIModeControls as setupAIModeControlsRuntime,
-  setupDisplayModeControls as setupDisplayModeControlsRuntime,
-  toggleAIModePicker as toggleAIModePickerRuntime,
-  toggleDisplayModePicker as toggleDisplayModePickerRuntime,
-} from './toolbar-mode-runtime.js';
-import {
-  applyCellAlign as applyCellAlignRuntime,
-  applyCellBgColor as applyCellBgColorRuntime,
-  applyCellFontFamily as applyCellFontFamilyRuntime,
-  applyCellFormat as applyCellFormatRuntime,
-  setupCellFormatControls as setupCellFormatControlsRuntime,
-  setupCellPresentationControls as setupCellPresentationControlsRuntime,
-  toggleBgColorPicker as toggleBgColorPickerRuntime,
-  toggleCellBold as toggleCellBoldRuntime,
-  toggleCellBordersPicker as toggleCellBordersPickerRuntime,
-  toggleCellFontFamilyPicker as toggleCellFontFamilyPickerRuntime,
-  toggleCellFormatPicker as toggleCellFormatPickerRuntime,
-  toggleCellItalic as toggleCellItalicRuntime,
-  toggleCellWrap as toggleCellWrapRuntime,
-} from './toolbar-picker-runtime.js';
-import {
   adjustDecimalPlaces as adjustDecimalPlacesRuntime,
   applyLockStateToSelection as applyLockStateToSelectionRuntime,
   adjustFontSize as adjustFontSizeRuntime,
@@ -55,73 +31,138 @@ import {
   setAvailableAIProviders as setAvailableAIProvidersRuntime,
 } from './attachment-provider-runtime.js';
 
+let toolbarModeRuntimePromise = null;
+let toolbarPickerRuntimePromise = null;
+
+function loadToolbarModeRuntime() {
+  if (!toolbarModeRuntimePromise) {
+    toolbarModeRuntimePromise = import('./toolbar-mode-runtime.js');
+  }
+  return toolbarModeRuntimePromise;
+}
+
+function loadToolbarPickerRuntime() {
+  if (!toolbarPickerRuntimePromise) {
+    toolbarPickerRuntimePromise = import('./toolbar-picker-runtime.js');
+  }
+  return toolbarPickerRuntimePromise;
+}
+
 export function installToolbarMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setupDisplayModeControls = function () {
-    setupDisplayModeControlsRuntime(this);
+    if (this.useReactShellControls) {
+      if (typeof this.publishUiState === 'function') this.publishUiState();
+      return;
+    }
+    if (this._displayModeControlsSetupRequested) return;
+    this._displayModeControlsSetupRequested = true;
+    loadToolbarModeRuntime().then((runtime) => {
+      runtime.setupDisplayModeControls(this);
+    });
   };
 
   SpreadsheetApp.prototype.toggleDisplayModePicker = function () {
-    toggleDisplayModePickerRuntime(this);
+    return loadToolbarModeRuntime().then((runtime) => {
+      runtime.toggleDisplayModePicker(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyDisplayMode = function (mode) {
-    applyDisplayModeRuntime(this, mode);
+    return loadToolbarModeRuntime().then((runtime) => {
+      runtime.applyDisplayMode(this, mode);
+    });
   };
 
   SpreadsheetApp.prototype.applyAIResultMode = function (mode) {
-    applyAIResultModeRuntime(this, mode);
+    return loadToolbarModeRuntime().then((runtime) => {
+      runtime.applyAIResultMode(this, mode);
+    });
   };
 
   SpreadsheetApp.prototype.setupCellFormatControls = function () {
-    setupCellFormatControlsRuntime(this);
+    syncCellFormatControlRuntime(this);
+    if (this.useReactShellControls) return;
+    if (this._cellFormatControlsSetupRequested) return;
+    this._cellFormatControlsSetupRequested = true;
+    loadToolbarPickerRuntime().then((runtime) => {
+      runtime.setupCellFormatControls(this);
+    });
   };
 
   SpreadsheetApp.prototype.toggleCellFormatPicker = function () {
-    toggleCellFormatPickerRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleCellFormatPicker(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyCellFormat = function (format) {
-    applyCellFormatRuntime(this, format);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.applyCellFormat(this, format);
+    });
   };
 
   SpreadsheetApp.prototype.setupCellPresentationControls = function () {
-    setupCellPresentationControlsRuntime(this);
+    syncCellPresentationControlsRuntime(this);
+    if (this.useReactShellControls) return;
+    if (this._cellPresentationControlsSetupRequested) return;
+    this._cellPresentationControlsSetupRequested = true;
+    loadToolbarPickerRuntime().then((runtime) => {
+      runtime.setupCellPresentationControls(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyCellAlign = function (align) {
-    applyCellAlignRuntime(this, align);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.applyCellAlign(this, align);
+    });
   };
 
   SpreadsheetApp.prototype.toggleCellBold = function () {
-    toggleCellBoldRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleCellBold(this);
+    });
   };
 
   SpreadsheetApp.prototype.toggleCellItalic = function () {
-    toggleCellItalicRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleCellItalic(this);
+    });
   };
 
   SpreadsheetApp.prototype.toggleCellWrap = function () {
-    toggleCellWrapRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleCellWrap(this);
+    });
   };
 
   SpreadsheetApp.prototype.toggleBgColorPicker = function () {
-    toggleBgColorPickerRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleBgColorPicker(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyCellBgColor = function (color) {
-    applyCellBgColorRuntime(this, color);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.applyCellBgColor(this, color);
+    });
   };
 
   SpreadsheetApp.prototype.toggleCellFontFamilyPicker = function () {
-    toggleCellFontFamilyPickerRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleCellFontFamilyPicker(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyCellFontFamily = function (fontFamily) {
-    applyCellFontFamilyRuntime(this, fontFamily);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.applyCellFontFamily(this, fontFamily);
+    });
   };
 
   SpreadsheetApp.prototype.toggleCellBordersPicker = function () {
-    toggleCellBordersPickerRuntime(this);
+    return loadToolbarPickerRuntime().then((runtime) => {
+      runtime.toggleCellBordersPicker(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyCellBordersPreset = function (preset) {
@@ -153,15 +194,33 @@ export function installToolbarMethods(SpreadsheetApp) {
   };
 
   SpreadsheetApp.prototype.setupAIModeControls = function () {
-    setupAIModeControlsRuntime(this);
+    if (
+      this.aiService &&
+      this.storage &&
+      typeof this.storage.getAIMode === 'function' &&
+      typeof this.aiService.setMode === 'function'
+    ) {
+      this.aiService.setMode(this.storage.getAIMode());
+    }
+    syncAIModeUIRuntime(this);
+    if (this.useReactShellControls) return;
+    if (this._aiModeControlsSetupRequested) return;
+    this._aiModeControlsSetupRequested = true;
+    loadToolbarModeRuntime().then((runtime) => {
+      runtime.setupAIModeControls(this);
+    });
   };
 
   SpreadsheetApp.prototype.toggleAIModePicker = function () {
-    toggleAIModePickerRuntime(this);
+    return loadToolbarModeRuntime().then((runtime) => {
+      runtime.toggleAIModePicker(this);
+    });
   };
 
   SpreadsheetApp.prototype.applyAIMode = function (mode) {
-    applyAIModeRuntime(this, mode);
+    return loadToolbarModeRuntime().then((runtime) => {
+      runtime.applyAIMode(this, mode);
+    });
   };
 
   SpreadsheetApp.prototype.syncAIModeUI = function () {

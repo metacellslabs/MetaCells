@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import './workbook-shell-bits.css';
 
 function TabDocIcon() {
   return (

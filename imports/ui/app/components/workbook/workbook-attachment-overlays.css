@@ -1,0 +1,167 @@
+.attachment-content-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--ink-alpha-3);
+  z-index: var(--z-dialog);
+}
+
+.attachment-content-panel {
+  width: min(1100px, 100%);
+  height: min(90vh, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.attachment-content-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.attachment-content-title {
+  min-width: 0;
+  font-size: var(--type-md);
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachment-content-close {
+  --ui-icon-button-size: 32px;
+}
+
+.attachment-content-body {
+  min-height: 0;
+  flex: 1;
+  margin: 0;
+  padding: 18px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 13px/1.55 "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  color: var(--text);
+  background: var(--surface-ghost);
+}
+
+.floating-attachment-preview {
+  position: absolute;
+  width: 320px;
+  max-width: min(420px, 72vw);
+  padding: 8px;
+  border: 1px solid var(--ink-alpha-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-3);
+  box-shadow: 0 12px 28px var(--ink-alpha-2);
+  z-index: var(--z-high);
+  box-sizing: border-box;
+}
+
+.floating-attachment-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.floating-attachment-preview-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+  line-height: var(--line-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-attachment-preview-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--ink-alpha-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.floating-attachment-preview-close:hover {
+  background: var(--surface-alpha-1);
+}
+
+.floating-attachment-preview-media {
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ink-alpha-1);
+  background: var(--surface-alpha-1);
+}
+
+.floating-attachment-preview-media img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  height: auto;
+  object-fit: contain;
+}
+
+.floating-attachment-preview-media video {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  height: auto;
+  background: var(--panel);
+}
+
+.floating-attachment-preview-media iframe {
+  display: block;
+  width: 100%;
+  height: 280px;
+  border: none;
+  background: var(--panel);
+}
+
+.floating-attachment-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.floating-attachment-preview-fullscreen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ink-alpha-2);
+  background: var(--panel);
+  color: var(--accent);
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.floating-attachment-preview-fullscreen:hover {
+  background: var(--surface-alpha-1);
+}
+
+.floating-attachment-preview-fullscreen svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}

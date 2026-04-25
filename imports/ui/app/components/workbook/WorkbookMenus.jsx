@@ -1,3 +1,5 @@
+import './workbook-menus.css';
+
 export function WorkbookAddTabMenu({ workbookUiState, appRef }) {
   const menuUi =
     workbookUiState && workbookUiState.addTabMenuUi

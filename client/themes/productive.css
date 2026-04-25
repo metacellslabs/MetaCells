@@ -1,0 +1,29 @@
+:root[data-theme='productive'] {
+  color-scheme: light;
+  --bg: #eff2e8;
+  --panel: #fbfbf4;
+  --text: #39443d;
+  --accent: #667a60;
+  --success: #2a7b5d;
+  --warning: #8c6418;
+  --danger: #ad4545;
+  --info: #557ed4;
+  --overlay-ink: #202d3a;
+  --overlay-fg: #f5f8fb;
+  --sheet-grid-divider: color-mix(in srgb, var(--selection-accent) 18%, var(--bg) 82%);
+  --grid-line: var(--sheet-grid-divider);
+  --ui-accent-soft: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  --ui-accent-strong: color-mix(in srgb, var(--accent) 24%, var(--text) 76%);
+  --data-accent: color-mix(in srgb, var(--accent) 78%, var(--success) 22%);
+  --data-accent-soft: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  --data-accent-strong: color-mix(in srgb, var(--accent) 74%, var(--text) 26%);
+  --ui-accent-alpha-1: color-mix(in srgb, var(--accent) 5%, transparent);
+  --ui-accent-alpha-2: color-mix(in srgb, var(--accent) 10%, transparent);
+  --ui-accent-alpha-3: color-mix(in srgb, var(--accent) 16%, transparent);
+  --data-accent-alpha-1: color-mix(in srgb, var(--data-accent) 10%, transparent);
+  --data-accent-alpha-2: color-mix(in srgb, var(--data-accent) 18%, transparent);
+  --data-accent-alpha-3: color-mix(in srgb, var(--data-accent) 26%, transparent);
+  --selection-accent: var(--info);
+  --selection-accent-soft: var(--info-accent);
+  --selection-accent-strong: var(--info-accent-strong);
+}

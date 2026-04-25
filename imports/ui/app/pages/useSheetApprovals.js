@@ -39,7 +39,12 @@ function mergePendingActionRequest(currentRequests, request) {
   return nextRequests;
 }
 
-export function useSheetApprovals({ sheetId, workbookUiState, appRef }) {
+export function useSheetApprovals({
+  sheetId,
+  workbookUiState,
+  appRef,
+  deferInitialLoad = false,
+}) {
   const approvalListRef = useRef(null);
   const approvalCardRefs = useRef({});
   const previousApprovalRequestIdsRef = useRef(null);
@@ -153,8 +158,41 @@ export function useSheetApprovals({ sheetId, workbookUiState, appRef }) {
   );
 
   useEffect(() => {
-    loadApprovalRequests();
-  }, [loadApprovalRequests]);
+    var cancelled = false;
+    var timeoutId = null;
+    var idleCallbackId = null;
+    var startLoad = function () {
+      if (cancelled) return;
+      loadApprovalRequests();
+    };
+    if (deferInitialLoad) {
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.requestIdleCallback === 'function'
+      ) {
+        idleCallbackId = window.requestIdleCallback(startLoad, { timeout: 400 });
+      } else if (typeof window !== 'undefined') {
+        timeoutId = window.setTimeout(startLoad, 120);
+      } else {
+        startLoad();
+      }
+    } else {
+      startLoad();
+    }
+    return () => {
+      cancelled = true;
+      if (
+        idleCallbackId != null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelIdleCallback === 'function'
+      ) {
+        window.cancelIdleCallback(idleCallbackId);
+      }
+      if (timeoutId != null && typeof window !== 'undefined') {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [deferInitialLoad, loadApprovalRequests]);
 
   useEffect(() => {
     setApprovalArchiveRequests([]);
@@ -435,8 +473,24 @@ export function useSheetApprovals({ sheetId, workbookUiState, appRef }) {
   ]);
 
   const handleToggleApprovalSidebar = useCallback(() => {
-    setIsApprovalSidebarOpen((current) => !current);
-  }, []);
+    setIsApprovalSidebarOpen((current) => {
+      const nextOpen = !current;
+      if (
+        nextOpen &&
+        !approvalRequests.length &&
+        !isLoadingApprovalRequests &&
+        !approvalPendingErrorText
+      ) {
+        loadApprovalRequests();
+      }
+      return nextOpen;
+    });
+  }, [
+    approvalPendingErrorText,
+    approvalRequests.length,
+    isLoadingApprovalRequests,
+    loadApprovalRequests,
+  ]);
 
   const handleCloseApprovalSidebar = useCallback(() => {
     setIsApprovalSidebarOpen(false);

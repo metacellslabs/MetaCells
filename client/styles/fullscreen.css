@@ -1,0 +1,214 @@
+.report-region-table {
+  border-collapse: collapse;
+  margin: 2px 0;
+  background: var(--panel);
+}
+
+.report-region-table td {
+  border: 1px solid var(--border-strong);
+  padding: 3px 6px;
+  text-align: left;
+  min-width: 56px;
+}
+
+@media (max-width: 900px) {
+  body {
+    padding: 0;
+  }
+
+  .help-overlay {
+    padding: 12px;
+  }
+
+  .help-modal {
+    padding: 18px;
+  }
+
+  .help-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .help-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .help-tab {
+    justify-content: center;
+    text-align: center;
+  }
+
+  .formula-bar,
+  .tabs-bar {
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .formula-bar {
+    gap: 8px;
+    overflow: visible;
+  }
+
+  .formula-bar-row-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'left right'
+      'center center';
+    align-items: center;
+    row-gap: 8px;
+    column-gap: 8px;
+    flex-wrap: initial;
+  }
+
+  .formula-cluster {
+    gap: 6px;
+  }
+
+  .formula-cluster-editor {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .formula-cluster-modes {
+    padding-left: 0;
+    margin-left: 0;
+  }
+
+  .formula-cluster-actions {
+    margin-left: 0;
+    padding-left: 0;
+  }
+
+  .formula-cluster-actions::before,
+  .formula-cluster-modes::before {
+    display: none;
+  }
+
+  .formula-cluster-format {
+    width: max-content;
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+  }
+
+  #formula-input,
+  #cell-name-input,
+  #named-cell-jump {
+    min-width: 0;
+  }
+
+  .tabs-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    overflow: visible;
+  }
+
+  .formula-bar-row-format {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: visible;
+    align-items: center;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 6px;
+  }
+
+  .formula-bar-row-format::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tabs-bar #tabs {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .tabs-bar #tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tabs-bar #add-tab,
+  .tabs-bar #delete-tab {
+    flex: 0 0 auto;
+  }
+
+  .tab-button {
+    min-height: 24px;
+    padding: 0 14px;
+    white-space: nowrap;
+  }
+
+  #cell-name-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #workbook-name-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #named-cell-jump {
+    width: 34px;
+    min-width: 34px;
+    max-width: 34px;
+  }
+
+  .workbook-name-combo,
+  .cell-name-combo,
+  .formula-input-combo {
+    width: 100%;
+  }
+
+  .workbook-brand-group {
+    width: 100%;
+  }
+
+  #ai-mode,
+  #display-mode,
+  #cell-format,
+  #cell-borders,
+  #cell-font-family,
+  #cell-bg-color,
+  #named-cell-jump {
+    min-width: 0;
+    min-height: 36px;
+    touch-action: manipulation;
+  }
+
+  #ai-mode,
+  #display-mode,
+  #cell-format,
+  #cell-borders,
+  #cell-bg-color {
+    min-width: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #ai-mode,
+  #display-mode {
+    min-width: 0;
+    justify-content: flex-start;
+  }
+
+  #cell-font-family {
+    min-width: 96px;
+  }
+
+  #update-ai {
+    white-space: nowrap;
+  }
+
+  .formula-bar .help-button {
+    grid-area: help;
+    justify-self: end;
+  }
+}

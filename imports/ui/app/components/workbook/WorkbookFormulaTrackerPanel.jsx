@@ -6,6 +6,7 @@ import {
   useAuth,
 } from '../../auth.jsx';
 import { VirtualFormulaPublishDialog } from './VirtualFormulaPublishDialog.jsx';
+import './workbook-formula-tracker-panel.css';
 
 function getAppInstance(appRef) {
   return appRef && appRef.current ? appRef.current : null;

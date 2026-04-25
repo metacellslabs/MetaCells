@@ -30,6 +30,12 @@ These are good starting points.
 - keep changes small and focused
 - write clear commit messages
 - update documentation when needed
+- keep new CSS close to the owner:
+  - page and route styles should be imported by that page or route
+  - component-specific styles should live in a colocated CSS file imported by that component
+- do not add new feature-specific styles to global app stylesheets unless the rule is truly shared across unrelated parts of the app
+- use existing tokens and primitives before introducing new raw colors, spacing, or one-off control styling
+- for the app-specific CSS ownership rules and examples, see `apps/app/docs/frontend-css-guidelines.md`
 
 ## Pull requests
 

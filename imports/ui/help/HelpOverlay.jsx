@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { fetchSettingsCached } from '../app/pages/ui-data-cache.js';
+import { fetchSettingsCachedLazy } from '../app/pages/load-ui-data-cache.js';
 import { buildHelpSections } from './helpContent.js';
 
 function renderHelpItem(text) {
@@ -74,7 +74,7 @@ export function HelpOverlay({ isOpen, onClose }) {
   useEffect(() => {
     if (!isOpen) return undefined;
     let cancelled = false;
-    fetchSettingsCached()
+    fetchSettingsCachedLazy()
       .then((data) => {
         if (!cancelled) setSettings(data || null);
       })

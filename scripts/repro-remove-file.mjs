@@ -144,7 +144,7 @@ async function main() {
       await new Promise((resolve) => window.setTimeout(resolve, 300));
     });
 
-    const after = await page.evaluate(() => {
+    const after = await page.evaluate(async () => {
       const app = window.__debugApp;
       const storage = app.storage;
       const sheetId =
@@ -164,9 +164,11 @@ async function main() {
         outputHtml: output ? String(output.innerHTML || '') : '',
         outputText: output ? String(output.textContent || '') : '',
         client:
-          typeof app.getClientCellDebugSnapshot === 'function'
-            ? app.getClientCellDebugSnapshot(['D8'])
-            : null,
+          typeof app.getClientCellDebugSnapshotAsync === 'function'
+            ? await app.getClientCellDebugSnapshotAsync(['D8'])
+            : (typeof app.getClientCellDebugSnapshot === 'function'
+                ? app.getClientCellDebugSnapshot(['D8'])
+                : null),
         trace: Array.isArray(window.__removeFileTrace)
           ? window.__removeFileTrace.slice()
           : [],

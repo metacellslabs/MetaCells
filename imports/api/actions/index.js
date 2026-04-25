@@ -39,6 +39,8 @@ import {
   buildInteractSpec,
 } from '../../engine/formulas/INTERACT.js';
 import { buildAttachmentSourceValue } from '../artifacts/index.js';
+import { describeImageAttachmentArtifact } from '../files/index.js';
+import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 import { sendMobilePushForActionRequest } from '../push/index.js';
 
 export const ActionRequests = defineModel('action_requests');
@@ -422,14 +424,17 @@ function normalizeMediaPayload(value) {
   const raw = value == null ? '' : value;
   const attachment = parseAttachmentSource(raw);
   if (attachment) {
+    const thumbnails = normalizeAttachmentThumbnails(attachment.thumbnails);
     return {
       kind: 'attachment',
       name: normalizeText(attachment.name),
       type: normalizeText(attachment.type),
       contentArtifactId: normalizeText(attachment.contentArtifactId),
       binaryArtifactId: normalizeText(attachment.binaryArtifactId),
+      downloadUrl: normalizeText(attachment.downloadUrl || attachment.url),
       previewUrl: normalizeText(attachment.previewUrl),
       url: normalizeText(attachment.url || attachment.downloadUrl),
+      ...(thumbnails ? { thumbnails } : {}),
       generatedAs: normalizeText(attachment.generatedAs),
       contentHash: sha1(
         JSON.stringify({
@@ -594,6 +599,57 @@ function normalizeStoredPayload(source) {
         : null,
     deferredAction: normalizeDeferredActionPayload(input.deferredAction),
   };
+}
+
+function shouldBackfillActionRequestMediaThumbnails(request) {
+  const source = asPlainObject(request);
+  const payload = asPlainObject(source.payload);
+  const media = asPlainObject(payload.media);
+  const kind = normalizeText(media.kind).toLowerCase();
+  const type = normalizeText(media.type).toLowerCase();
+  if (kind !== 'attachment') return false;
+  if (!type.startsWith('image/')) return false;
+  if (normalizeAttachmentThumbnails(media.thumbnails)) return false;
+  return !!normalizeId(media.binaryArtifactId);
+}
+
+async function backfillActionRequestMediaThumbnails(request) {
+  const source = asPlainObject(request);
+  if (!shouldBackfillActionRequestMediaThumbnails(source)) return source;
+
+  const payload = asPlainObject(source.payload);
+  const media = asPlainObject(payload.media);
+  try {
+    const described = await describeImageAttachmentArtifact(
+      normalizeId(media.binaryArtifactId),
+    );
+    const thumbnails = normalizeAttachmentThumbnails(described && described.thumbnails);
+    if (!thumbnails) return source;
+
+    const nextPayload = cloneJsonValue(payload) || {};
+    nextPayload.media = {
+      ...media,
+      downloadUrl:
+        normalizeText(media.downloadUrl || media.url) ||
+        normalizeText(described && described.downloadUrl),
+      previewUrl:
+        normalizeText(media.previewUrl) ||
+        normalizeText(described && described.previewUrl),
+      thumbnails,
+    };
+
+    await ActionRequests.updateAsync(
+      { _id: normalizeId(source._id) },
+      { $set: { payload: nextPayload, updatedAt: new Date() } },
+    );
+    return {
+      ...source,
+      payload: nextPayload,
+      updatedAt: new Date(),
+    };
+  } catch (_error) {
+    return source;
+  }
 }
 
 const INTERACT_INTENT_SYSTEM_PROMPT = [
@@ -1102,6 +1158,7 @@ function buildDeferredActionMediaOverrideMap(request, deferredAction, mediaAttac
     mediaAttachment && typeof mediaAttachment === 'object'
       ? mediaAttachment
       : null;
+  const thumbnails = normalizeAttachmentThumbnails(media && media.thumbnails);
   if (!action || !action.source || !media) return {};
   const localMentionCellIds = extractDeferredActionLocalMentionCellIds(action);
   if (localMentionCellIds.length !== 1) return {};
@@ -1118,6 +1175,7 @@ function buildDeferredActionMediaOverrideMap(request, deferredAction, mediaAttac
         binaryArtifactId: normalizeId(media.binaryArtifactId),
         downloadUrl: normalizeText(media.downloadUrl || media.url),
         previewUrl: normalizeText(media.previewUrl || media.url),
+        ...(thumbnails ? { thumbnails } : {}),
         generated: media.generated === true,
         generatedAs: normalizeText(media.generatedAs),
       }),
@@ -2997,7 +3055,10 @@ export async function listPendingActionRequestsForActor(actorId, options = {}) {
       limit: Math.max(limit * 4, 50),
     }).fetchAsync()).filter(matchesActor);
   }
-  return rows.slice(0, limit).map((row) => normalizeRequestForClient(row));
+  const hydratedRows = await Promise.all(
+    rows.slice(0, limit).map((row) => backfillActionRequestMediaThumbnails(row)),
+  );
+  return hydratedRows.map((row) => normalizeRequestForClient(row));
 }
 
 export async function listHistoricalActionRequestsForActor(actorId, options = {}) {

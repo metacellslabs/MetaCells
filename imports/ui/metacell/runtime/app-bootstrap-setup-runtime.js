@@ -63,17 +63,30 @@ export function scheduleStartupRecompute(app) {
   return true;
 }
 
-export function setupSpreadsheetAppBehavior(app) {
+export function setupSpreadsheetAppBootstrap(app) {
+  app.setupAIModeControls();
+  app.setupDisplayModeControls();
+  app.setupCellFormatControls();
+  app.setupCellPresentationControls();
+  app.applyViewMode();
+  if (app.isReportActive()) {
+    app.setupReportControls();
+  }
+  app.applyActiveSheetLayout();
+  app.renderCurrentSheetFromStorage();
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState({ immediate: true });
+  }
+}
+
+export function setupSpreadsheetAppInteractive(app) {
+  if (!app) return;
   app.scheduleStartupRecompute = function () {
     return scheduleStartupRecompute(app);
   };
   app.setupColumnSort();
   app.setupGridResizing();
   app.setupButtons();
-  app.setupAIModeControls();
-  app.setupDisplayModeControls();
-  app.setupCellFormatControls();
-  app.setupCellPresentationControls();
   app.setupRegionRecordingControls();
   app.setupCellNameControls();
   app.setupAttachmentControls();
@@ -96,15 +109,19 @@ export function setupSpreadsheetAppBehavior(app) {
   setupViewportRenderingRuntime(app);
   app.startUncomputedMonitor();
   app.renderTabs();
-  app.applyViewMode();
   if (app.isReportActive()) {
     app.setupReportControls();
   }
-  app.applyActiveSheetLayout();
-  app.renderCurrentSheetFromStorage();
-  app.ensureActiveCell();
+  if (typeof app.ensureActiveCell === 'function') {
+    app.ensureActiveCell();
+  }
   if (typeof app.publishUiState === 'function') {
-    app.publishUiState();
+    app.publishUiState({ immediate: true });
   }
   scheduleStartupRecompute(app);
+}
+
+export function setupSpreadsheetAppBehavior(app) {
+  setupSpreadsheetAppBootstrap(app);
+  setupSpreadsheetAppInteractive(app);
 }

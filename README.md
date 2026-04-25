@@ -475,7 +475,7 @@ expect D8 outputText contains "Select file"
 - `expect C2 formula equals "foo"`
 - `expect C2 shownOutput contains "bar"`
 - `expect active activeCellId equals "C2"`
-  Reads current client state through `getClientCellDebugSnapshot(...)` and DOM output.
+  Reads current client state through `getClientCellDebugSnapshotAsync(...)` and DOM output.
 
 ### Expect fields
 
@@ -727,7 +727,7 @@ Useful calls:
   - returns the recent transition/effect log for the sync machine
 - `window.__debugSyncController.clearDebugLog()`
   - clears the in-memory sync transition log
-- `window.__debugApp.getClientCellDebugSnapshot(["D1", "D7"])`
+- `await window.__debugApp.getClientCellDebugSnapshotAsync(["D1", "D7"])`
   - returns client-side cell/runtime state for selected cells
 - `window.__debugApp.getWebSocketDebugSnapshot()`
   - returns current websocket state, subscriptions, reconnect flags, and last seen sequences
@@ -785,7 +785,7 @@ Examples:
    - `SAVE_CONFLICT`
    - `REMOTE_SNAPSHOT_APPLIED`
 4. Compare client and server cell state:
-   - `window.__debugApp.getClientCellDebugSnapshot([...])`
+   - `await window.__debugApp.getClientCellDebugSnapshotAsync([...])`
    - `rpc("sheets.debugCellState", ...)`
 5. If recompute timing looks suspicious, enable `window.__METACELLS_DEBUG_RECOMPUTE__ = true` and reproduce again.
 

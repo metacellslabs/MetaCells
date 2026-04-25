@@ -495,11 +495,17 @@ export function renderCurrentSheetFromStorage(app) {
   updateWrappedRowHeights(app, layoutOptions);
   applyRightOverflowText(app, layoutOptions);
   rerenderAttachmentTargets(app, mountedInputs);
-  app.applyDependencyHighlight();
+  if (typeof app.applyDependencyHighlight === 'function') {
+    app.applyDependencyHighlight();
+  }
   syncFormulaBarWithActiveCell(app);
   if (typeof app.syncEditorOverlay === 'function') app.syncEditorOverlay();
-  app.syncAIModeUI();
-  app.renderReportLiveValues(true);
+  if (typeof app.syncAIModeUI === 'function') {
+    app.syncAIModeUI();
+  }
+  if (typeof app.renderReportLiveValues === 'function') {
+    app.renderReportLiveValues(true);
+  }
   app.finishCalcProgress(formulaCount);
   syncAISpillControls(app);
 }

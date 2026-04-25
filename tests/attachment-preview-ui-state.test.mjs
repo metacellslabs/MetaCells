@@ -4,9 +4,99 @@ import assert from 'node:assert/strict';
 import {
   getAttachmentContentOverlayBody,
   openAttachmentContentPreview,
+  setupAttachmentLinkPreview,
 } from '../imports/ui/metacell/runtime/attachment-preview-runtime.js';
 import { collectAppUiStateSnapshot } from '../imports/ui/metacell/runtime/ui-snapshot-runtime.js';
 import { getRegisteredMethods, registerMethods } from '../lib/rpc.js';
+
+const originalDocument = globalThis.document;
+const originalWindow = globalThis.window;
+
+function restoreDomGlobals() {
+  if (originalDocument === undefined) {
+    delete globalThis.document;
+  } else {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: originalDocument,
+    });
+  }
+  if (originalWindow === undefined) {
+    delete globalThis.window;
+  } else {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: originalWindow,
+    });
+  }
+}
+
+function installDomGlobals() {
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout,
+      clearTimeout,
+      scrollX: 0,
+      scrollY: 0,
+      innerWidth: 1280,
+      innerHeight: 720,
+    },
+  });
+}
+
+function createAnchorElement() {
+  return {
+    contains(node) {
+      return node === this;
+    },
+    closest(selector) {
+      if (
+        selector ===
+        '.embedded-attachment-link.has-preview .embedded-attachment-open[data-preview-url], .attachment-select[data-preview-url]'
+      ) {
+        return this;
+      }
+      return null;
+    },
+    getAttribute(name) {
+      if (name === 'data-preview-url') return '/preview.png';
+      if (name === 'data-preview-kind') return 'image';
+      if (name === 'data-preview-name') return 'Preview.png';
+      if (name === 'data-preview-source-url') return '/source.png';
+      return '';
+    },
+    getBoundingClientRect() {
+      return {
+        left: 100,
+        top: 100,
+        bottom: 140,
+      };
+    },
+  };
+}
+
+function createFloatingPreviewChild(previewRoot) {
+  return {
+    closest(selector) {
+      if (selector === '.floating-attachment-preview') return previewRoot;
+      return null;
+    },
+  };
+}
 
 function buildStubApp() {
   return {
@@ -52,6 +142,10 @@ function buildStubApp() {
     },
   };
 }
+
+test.afterEach(() => {
+  restoreDomGlobals();
+});
 
 test('attachment content body stays outside UI snapshot', () => {
   const app = buildStubApp();
@@ -179,4 +273,85 @@ test('attachment content preview prefers artifact text over binary-like inline c
   } finally {
     registerMethods(previousMethods);
   }
+});
+
+test('attachment hover preview stays open when pointer moves from anchor into preview surface', () => {
+  installDomGlobals();
+  const app = buildStubApp();
+  app.publishUiState = function () {};
+  const anchor = createAnchorElement();
+  const previewRoot = {
+    contains(node) {
+      return node === this;
+    },
+    closest(selector) {
+      if (selector === '.floating-attachment-preview') return this;
+      return null;
+    },
+  };
+  const previewChild = createFloatingPreviewChild(previewRoot);
+
+  setupAttachmentLinkPreview(app);
+  app.attachmentPreviewAnchor = anchor;
+  app.floatingAttachmentPreviewUiState = {
+    open: true,
+    left: 80,
+    top: 40,
+    previewUrl: '/preview.png',
+    sourceUrl: '/source.png',
+    previewKind: 'image',
+    previewName: 'Preview.png',
+  };
+
+  app.handleAttachmentPreviewMouseOut({
+    target: anchor,
+    relatedTarget: previewChild,
+  });
+
+  assert.deepEqual(app.floatingAttachmentPreviewUiState, {
+    open: true,
+    left: 80,
+    top: 40,
+    previewUrl: '/preview.png',
+    sourceUrl: '/source.png',
+    previewKind: 'image',
+    previewName: 'Preview.png',
+  });
+});
+
+test('attachment hover preview closes when pointer leaves preview surface entirely', () => {
+  installDomGlobals();
+  const app = buildStubApp();
+  app.publishUiState = function () {};
+  const anchor = createAnchorElement();
+  const previewRoot = {
+    contains(node) {
+      return node === this;
+    },
+    closest(selector) {
+      if (selector === '.floating-attachment-preview') return this;
+      return null;
+    },
+  };
+  const previewChild = createFloatingPreviewChild(previewRoot);
+
+  setupAttachmentLinkPreview(app);
+  app.attachmentPreviewAnchor = anchor;
+  app.floatingAttachmentPreviewUiState = {
+    open: true,
+    left: 80,
+    top: 40,
+    previewUrl: '/preview.png',
+    sourceUrl: '/source.png',
+    previewKind: 'image',
+    previewName: 'Preview.png',
+  };
+
+  app.handleAttachmentPreviewMouseOut({
+    target: previewChild,
+    relatedTarget: null,
+  });
+
+  assert.equal(app.floatingAttachmentPreviewUiState, null);
+  assert.equal(app.attachmentPreviewAnchor, null);
 });

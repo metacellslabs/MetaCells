@@ -1,0 +1,551 @@
+.help-button {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--help-button-radius);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  box-shadow: var(--shadow-none);
+}
+
+.help-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-high);
+  background: var(--ink-alpha-2);
+  backdrop-filter: blur(var(--blur-sm));
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.help-modal {
+  width: min(980px, 100%);
+  max-height: min(84vh, 920px);
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--help-modal-radius);
+  box-shadow: var(--shadow-lg);
+  padding: 24px;
+}
+
+.help-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.help-modal-head h2 {
+  margin: 0;
+  font-size: var(--type-lg);
+  color: var(--text);
+}
+
+.help-modal-head p {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+}
+
+.app-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--ink-alpha-3);
+  backdrop-filter: blur(var(--blur-sm));
+}
+
+.app-dialog-modal {
+  width: min(460px, 100%);
+  display: grid;
+  gap: 18px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(180deg, var(--surface-alpha-3), var(--surface-alpha-3));
+  box-shadow: var(--shadow-lg);
+}
+
+.app-dialog-header {
+  display: grid;
+  gap: 8px;
+}
+
+.app-dialog-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--type-lg);
+  line-height: var(--line-sm);
+}
+
+.app-dialog-description {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-md);
+  line-height: var(--line-lg);
+}
+
+.app-dialog-body {
+  display: grid;
+  gap: 16px;
+}
+
+.app-dialog-input {
+  --ui-field-border: var(--border-strong);
+  --ui-field-border-focus: var(--ink-alpha-3);
+  --ui-field-bg: var(--surface-alpha-3);
+  height: 42px;
+  padding: 0 14px;
+  font-size: var(--type-md);
+}
+
+.workbook-publish-dialog {
+  width: min(980px, 100%);
+}
+
+.workbook-publish-result-dialog {
+  width: min(500px, 100%);
+}
+
+.workbook-publish-result-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-alpha-2);
+  color: var(--success);
+  font-size: var(--type-sm);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.workbook-publish-result-body {
+  display: grid;
+  gap: 12px;
+}
+
+.workbook-publish-result-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--accent-alpha-2);
+  border-radius: var(--radius-md);
+  background: var(--gradient-success);
+  color: var(--panel);
+  font-size: var(--type-md);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.workbook-publish-result-link:hover {
+  background: var(--gradient-success-strong);
+  color: var(--panel);
+}
+
+.workbook-publish-field {
+  display: grid;
+  gap: 6px;
+}
+
+.workbook-publish-field > span {
+  font-size: var(--type-md);
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.workbook-publish-textarea {
+  min-height: 120px;
+  padding: 12px 14px;
+  resize: vertical;
+}
+
+.virtual-formula-publish-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.virtual-formula-publish-column {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.virtual-formula-schema-list {
+  display: grid;
+  gap: 10px;
+}
+
+.virtual-formula-schema-card {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.virtual-formula-schema-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-2);
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 800;
+}
+
+.virtual-formula-schema-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.virtual-formula-schema-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-height: 20px;
+}
+
+.virtual-formula-schema-kind,
+.virtual-formula-schema-cell,
+.virtual-formula-schema-mime {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-alpha-2);
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 700;
+}
+
+.virtual-formula-schema-textarea {
+  min-height: 72px;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.virtual-formula-empty-note {
+  color: var(--text-muted);
+  font-size: var(--type-md);
+}
+
+.workbook-publish-image-list {
+  display: grid;
+  gap: 8px;
+}
+
+.workbook-publish-image-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-1);
+  font-size: var(--type-md);
+}
+
+.workbook-publish-remove {
+  min-width: 72px;
+}
+
+.virtual-formula-file-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.virtual-formula-file-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--accent-alpha-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-alpha-2);
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+}
+
+.virtual-formula-file-mode input {
+  margin: 0;
+}
+
+.app-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.app-dialog-button {
+  --ui-button-height: 38px;
+  --ui-button-padding: 0 14px;
+  --ui-button-radius: var(--radius-pill);
+  --ui-button-border: var(--accent-alpha-3);
+  --ui-button-bg: var(--surface-alpha-2);
+  --ui-button-bg-hover: var(--panel);
+  --ui-button-size: var(--type-md);
+  --ui-button-weight: 700;
+  min-width: 96px;
+}
+
+.app-dialog-button:disabled,
+.app-dialog-button:disabled:hover {
+  background: var(--surface-alpha-2);
+  border-color: var(--accent-alpha-3);
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.app-dialog-button-primary {
+  --ui-button-border: var(--accent-alpha-2);
+  --ui-button-bg: var(--gradient-success);
+  --ui-button-bg-hover: var(--gradient-success-strong);
+  --ui-button-border-hover: var(--accent-alpha-2);
+  --ui-button-fg: var(--panel);
+}
+
+.app-dialog-button-primary:disabled,
+.app-dialog-button-primary:disabled:hover {
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--border) 100%);
+  border-color: var(--accent-alpha-3);
+  color: var(--text-faint);
+}
+
+.app-dialog-button-quiet {
+  --ui-button-border: transparent;
+  --ui-button-bg: transparent;
+  --ui-button-bg-hover: var(--surface-alpha-2);
+  --ui-button-border-hover: var(--ink-alpha-1);
+}
+
+.app-dialog-button-quiet:disabled,
+.app-dialog-button-quiet:disabled:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-faint);
+}
+
+.app-dialog-button.is-danger {
+  --ui-button-border: var(--accent-alpha-2);
+  --ui-button-bg: var(--gradient-danger);
+  --ui-button-bg-hover: var(--gradient-danger);
+  --ui-button-border-hover: var(--accent-alpha-2);
+  --ui-button-fg: var(--panel);
+}
+
+.help-close {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--help-button-radius);
+  font-size: var(--type-lg);
+  line-height: var(--line-sm);
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+.help-sidebar {
+  min-width: 0;
+}
+
+.help-tabs {
+  display: grid;
+  gap: 8px;
+}
+
+.help-tab {
+  width: 100%;
+  min-height: 42px;
+  justify-content: flex-start;
+  padding: 0 14px;
+  border-radius: var(--help-control-radius);
+  border: 1px solid var(--accent-alpha-3);
+  background: var(--surface-ghost);
+  color: var(--text);
+  text-align: left;
+  font-weight: 700;
+  box-shadow: var(--shadow-none);
+}
+
+.help-tab:hover {
+  background: var(--panel);
+  border-color: var(--ink-alpha-3);
+}
+
+.help-tab.active {
+  background: var(--surface-alpha-1);
+  border-color: var(--ink-alpha-3);
+  color: var(--text-link);
+}
+
+.help-search-row {
+  margin-bottom: 16px;
+}
+
+.help-search-input {
+  width: 100%;
+  height: 42px;
+  border: 1px solid var(--border);
+  border-radius: var(--help-control-radius);
+  padding: 0 14px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-ghost);
+}
+
+.help-search-input:focus {
+  outline: 2px solid var(--ink-alpha-2);
+  border-color: var(--border-strong);
+}
+
+.help-card {
+  padding: 18px;
+  border: 1px solid var(--accent-alpha-3);
+  border-radius: var(--help-control-radius);
+  background: var(--surface-ghost);
+}
+
+.help-panel {
+  min-width: 0;
+}
+
+.help-card h3 {
+  margin: 0 0 10px;
+  font-size: var(--type-lg);
+  color: var(--text);
+}
+
+.help-card ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text);
+}
+
+.help-card li + li {
+  margin-top: 8px;
+}
+
+.help-line {
+  display: block;
+}
+
+.help-line + .help-line {
+  margin-top: 4px;
+}
+
+.help-card-examples {
+  border-color: var(--accent-alpha-3);
+  background: var(--surface-ghost);
+}
+
+.help-card-examples h3 {
+  color: var(--text);
+}
+
+.help-card-examples ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+.help-card-examples li {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.help-example-cell {
+  border: 1px solid var(--accent-alpha-3);
+  border-radius: var(--help-control-radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.help-example-title {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--accent-alpha-3);
+  background: var(--gradient-control-soft);
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.help-example-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 42px;
+}
+
+.help-example-row + .help-example-row {
+  border-top: 1px solid var(--accent-alpha-3);
+}
+
+.help-example-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 10px;
+  font-size: var(--type-sm);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--panel-muted);
+  border-right: 1px solid var(--accent-alpha-3);
+}
+
+.help-example-value {
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.help-example-formula .help-example-value {
+  color: var(--text-quiet);
+  background: var(--surface-ghost);
+}
+
+.help-example-result .help-example-value {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.help-card-meaning {
+  background: var(--panel-muted);
+}
+
+.help-card-empty p {
+  margin: 0;
+  color: var(--text-muted);
+}

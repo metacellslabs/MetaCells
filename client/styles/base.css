@@ -1,0 +1,31 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(1100px 320px at 0% 0%, var(--bg-soft) 0%, transparent 65%),
+    radial-gradient(900px 240px at 100% 0%, var(--surface-subtle) 0%, transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font-family-ui);
+}
+
+body.is-desktop-app * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+body.route-logo-icon {
+  background: transparent !important;
+}
+
+body.route-logo-icon #react-target {
+  background: transparent !important;
+}

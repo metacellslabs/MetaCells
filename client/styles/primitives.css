@@ -1,0 +1,191 @@
+.ui-panel,
+.attachment-content-panel,
+.interact-panel,
+.fullscreen-panel,
+.fullscreen-pane {
+  background: var(--ui-panel-bg, var(--panel));
+  border: 1px solid var(--ui-panel-border, var(--border));
+  border-radius: var(--ui-panel-radius, var(--radius-md));
+}
+
+.ui-field,
+.app-dialog-input,
+.interact-panel__input {
+  width: 100%;
+  border: 1px solid var(--ui-field-border, var(--border));
+  border-radius: var(--ui-field-radius, var(--radius-md));
+  background: var(--ui-field-bg, var(--panel));
+  color: var(--ui-field-fg, var(--text));
+  box-sizing: border-box;
+  font: var(--ui-field-font, inherit);
+}
+
+.ui-field:focus,
+.app-dialog-input:focus,
+.interact-panel__input:focus {
+  outline: 2px solid var(--ui-field-ring, var(--ink-alpha-2));
+  outline-offset: 1px;
+  border-color: var(--ui-field-border-focus, var(--border-strong));
+}
+
+.ui-button,
+.app-dialog-button,
+.interact-panel__button,
+.fullscreen-md-button,
+.fullscreen-save,
+.fullscreen-close {
+  height: var(--ui-button-height, var(--control-height-md));
+  min-height: var(--ui-button-height, var(--control-height-md));
+  padding: var(--ui-button-padding, 0 var(--control-padding-x));
+  border: 1px solid var(--ui-button-border, var(--border));
+  border-radius: var(--ui-button-radius, var(--radius-md));
+  background: var(--ui-button-bg, var(--panel));
+  color: var(--ui-button-fg, var(--text));
+  font-size: var(--ui-button-size, var(--type-md));
+  font-weight: var(--ui-button-weight, 600);
+  box-shadow: var(--ui-button-shadow, var(--shadow-none));
+}
+
+.ui-button:hover:not(:disabled),
+.app-dialog-button:hover:not(:disabled),
+.interact-panel__button:hover:not(:disabled),
+.fullscreen-md-button:hover:not(:disabled),
+.fullscreen-save:hover:not(:disabled),
+.fullscreen-close:hover:not(:disabled) {
+  background: var(--ui-button-bg-hover, var(--bg-soft));
+  border-color: var(--ui-button-border-hover, var(--border-strong));
+  color: var(--ui-button-fg-hover, var(--ui-button-fg, var(--text)));
+}
+
+.ui-button:disabled,
+.app-dialog-button:disabled,
+.interact-panel__button:disabled,
+.fullscreen-md-button:disabled,
+.fullscreen-save:disabled,
+.fullscreen-close:disabled {
+  background: var(--ui-button-bg-disabled, var(--ui-button-bg, var(--panel)));
+  border-color: var(
+    --ui-button-border-disabled,
+    var(--ui-button-border, var(--border))
+  );
+  color: var(--ui-button-fg-disabled, var(--text-faint));
+  cursor: default;
+  opacity: var(--ui-button-opacity-disabled, 1);
+}
+
+.ui-icon-button,
+.attachment-content-close,
+.sheet-approvals-sidebar__close,
+.approvals-toolbar-button,
+.toolbar-ai-result-button,
+.fullscreen-edit-toggle,
+.formula-tracker-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-icon-button-size, 32px);
+  min-width: var(--ui-icon-button-size, 32px);
+  height: var(--ui-icon-button-size, 32px);
+  min-height: var(--ui-icon-button-size, 32px);
+  padding: var(--ui-icon-button-padding, 0);
+  border: 1px solid var(--ui-icon-button-border, var(--border));
+  border-radius: var(--ui-icon-button-radius, var(--radius-md));
+  background: var(--ui-icon-button-bg, var(--panel));
+  color: var(--ui-icon-button-fg, var(--text));
+  box-shadow: var(--ui-icon-button-shadow, var(--shadow-none));
+}
+
+.ui-icon-button:hover:not(:disabled),
+.attachment-content-close:hover:not(:disabled),
+.sheet-approvals-sidebar__close:hover:not(:disabled),
+.approvals-toolbar-button:hover:not(:disabled),
+.toolbar-ai-result-button:hover:not(:disabled),
+.fullscreen-edit-toggle:hover:not(:disabled),
+.formula-tracker-close:hover:not(:disabled) {
+  background: var(--ui-icon-button-bg-hover, var(--bg-soft));
+  border-color: var(--ui-icon-button-border-hover, var(--border-strong));
+  color: var(--ui-icon-button-fg-hover, var(--ui-icon-button-fg, var(--text)));
+}
+
+.ui-icon-button:disabled,
+.attachment-content-close:disabled,
+.sheet-approvals-sidebar__close:disabled,
+.approvals-toolbar-button:disabled,
+.toolbar-ai-result-button:disabled,
+.fullscreen-edit-toggle:disabled,
+.formula-tracker-close:disabled {
+  opacity: var(--ui-icon-button-opacity-disabled, 0.55);
+  cursor: default;
+}
+
+.ui-pill,
+.workbook-publish-result-badge,
+.interact-panel__status,
+.interact-panel__request-kind,
+.toolbar-ai-result-option-shortcut,
+.formula-tracker-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ui-pill-height, 24px);
+  padding: var(--ui-pill-padding, 0 8px);
+  border-radius: var(--ui-pill-radius, var(--radius-pill));
+  background: var(--ui-pill-bg, var(--surface-alpha-2));
+  color: var(--ui-pill-fg, var(--text-muted));
+  font-size: var(--ui-pill-size, var(--type-sm));
+  font-weight: var(--ui-pill-weight, 700);
+}
+
+.ui-badge,
+.approvals-toolbar-button__badge,
+.service-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ui-badge-radius, var(--radius-md));
+  background: var(--ui-badge-bg, var(--info-bg));
+  color: var(--ui-badge-fg, var(--text-muted));
+}
+
+.ui-dropdown-trigger,
+.overlay-dropdown-trigger,
+.app-page-header__auth-trigger,
+.toolbar-channel-button,
+.toolbar-provider-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-dropdown-gap, 8px);
+  min-height: var(--ui-dropdown-height, var(--control-height-md));
+  padding: var(--ui-dropdown-padding, 0 var(--control-padding-x));
+  border: 1px solid var(--ui-dropdown-border, var(--control-border, var(--border)));
+  border-radius: var(--ui-dropdown-radius, var(--control-radius-lg));
+  background: var(--ui-dropdown-bg, var(--control-bg, var(--panel)));
+  color: var(--ui-dropdown-fg, var(--control-fg-strong, var(--text)));
+  font-size: var(--ui-dropdown-size, var(--type-md));
+  font-weight: var(--ui-dropdown-weight, 600);
+  box-shadow: var(--ui-dropdown-shadow, var(--shadow-none));
+}
+
+.ui-dropdown-trigger:hover:not(:disabled),
+.overlay-dropdown-trigger:hover:not(:disabled),
+.app-page-header__auth-trigger:hover:not(:disabled),
+.toolbar-channel-button:hover:not(:disabled),
+.toolbar-provider-button:hover:not(:disabled) {
+  background: var(--ui-dropdown-bg-hover, var(--control-bg-hover, var(--bg-soft)));
+  border-color: var(
+    --ui-dropdown-border-hover,
+    var(--control-border-hover, var(--border-strong))
+  );
+  color: var(--ui-dropdown-fg-hover, var(--ui-dropdown-fg, var(--text)));
+}
+
+.ui-dropdown-trigger:disabled,
+.overlay-dropdown-trigger:disabled,
+.app-page-header__auth-trigger:disabled,
+.toolbar-channel-button:disabled,
+.toolbar-provider-button:disabled,
+.overlay-dropdown.is-disabled .overlay-dropdown-trigger {
+  background: var(--ui-dropdown-bg-disabled, var(--surface-alpha-3));
+  color: var(--ui-dropdown-fg-disabled, var(--text-soft));
+  cursor: default;
+}

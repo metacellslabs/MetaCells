@@ -97,6 +97,10 @@ import {
 } from '../ai/index.js';
 import { registerFileQueueSheetRuntimeHooks } from '../files/index.js';
 import {
+  backfillImageAttachmentThumbnails,
+  backfillWorkbookImageAttachmentThumbnails,
+} from './attachment-thumbnail-backfill.js';
+import {
   ASYNC_CONTINUATION_KIND,
   registerAsyncContinuationHandler,
   continueAsyncContinuationSuccess,
@@ -2110,6 +2114,9 @@ async function normalizeSheetDocument(sheetId) {
     sheetDocumentId: sheetId,
     scope: 'document-workbook',
   });
+  workbook = await backfillWorkbookImageAttachmentThumbnails(workbook, {
+    sheetDocumentId: sheetId,
+  });
   workbook = externalizeWorkbookCacheEntries(workbook, {
     sheetDocumentId: sheetId,
   });
@@ -2120,8 +2127,12 @@ async function normalizeSheetDocument(sheetId) {
       scope: 'runtime-workbook',
     },
   );
+  const runtimeWorkbookWithThumbnails =
+    await backfillWorkbookImageAttachmentThumbnails(runtimeWorkbook, {
+      sheetDocumentId: sheetId,
+    });
   const textCompactedRuntimeWorkbook = await compactWorkbookCellTextPayloads(
-    runtimeWorkbook,
+    runtimeWorkbookWithThumbnails,
     {
       sheetDocumentId: sheetId,
       scope: 'runtime-workbook',
@@ -2195,7 +2206,9 @@ function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
 
 async function hydrateWorkbookRuntimePayloads(workbookValue) {
   return hydrateWorkbookCellTextPayloads(
-    await hydrateWorkbookAttachmentArtifacts(workbookValue),
+    await backfillWorkbookImageAttachmentThumbnails(
+      await hydrateWorkbookAttachmentArtifacts(workbookValue),
+    ),
   );
 }
 
@@ -6077,12 +6090,20 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
           },
           fileName: `${String(result.name || currentAttachment.name || 'attachment')}.txt`,
         });
+        const nextAttachmentSource = await backfillImageAttachmentThumbnails(
+          buildAttachmentSourceValue(nextAttachment),
+          {
+            sheetDocumentId: normalizedMeta.sheetDocumentId,
+            sheetId: sourceSheetId,
+            cellId: sourceCellId,
+          },
+        );
         const nextWorkbook = decodeWorkbookDocument(persistedWorkbook);
         await setWorkbookCellSourceCompact(
           nextWorkbook,
           sourceSheetId,
           sourceCellId,
-          buildAttachmentSourceValue(nextAttachment),
+          nextAttachmentSource,
           {
             sheetDocumentId: normalizedMeta.sheetDocumentId,
             scope: 'runtime-workbook',
@@ -6119,7 +6140,14 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
       })
     : null;
   const canonicalResultContent = normalizedResultAttachment
-    ? buildAttachmentSourceValue(normalizedResultAttachment)
+    ? await backfillImageAttachmentThumbnails(
+        buildAttachmentSourceValue(normalizedResultAttachment),
+        {
+          sheetDocumentId: normalizedMeta.sheetDocumentId,
+          sheetId: normalizedMeta.activeSheetId,
+          cellId: normalizedMeta.sourceCellId,
+        },
+      )
     : resultContent;
   if (resultAttachment && normalizedMeta.virtualFormula) {
     const sheetDocument = await normalizeSheetDocument(normalizedMeta.sheetDocumentId);

@@ -3,6 +3,13 @@ import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { createCellContentStore } from '../../metacell/runtime/cell-content-store.js';
 import { requestRecompute } from '../../metacell/runtime/command-recompute-facade.js';
+import '../../../../client/styles/shell.css';
+import '../../../../client/styles/toolbar.css';
+import '../../../../client/styles/workbook.css';
+import '../../../../client/styles/fullscreen.css';
+import '../../../../client/styles/pages/sheet-page.css';
+import '../../../../client/styles/pages/toolbar-integrations.css';
+import '../../../../client/styles/pages/approvals.css';
 import { WorkbookPublishDialog } from '../components/workbook/WorkbookPublishDialog.jsx';
 import { WorkbookPublishSuccessDialog } from '../components/workbook/WorkbookPublishSuccessDialog.jsx';
 import { VirtualFormulaPublishDialog } from '../components/workbook/VirtualFormulaPublishDialog.jsx';
@@ -46,23 +53,35 @@ const WorkbookTabBar = lazy(() =>
   })),
 );
 
-let workbookRuntimeDepsPromise = null;
+let workbookBootstrapDepsPromise = null;
+let workbookInteractiveDepsPromise = null;
 
-function loadWorkbookRuntimeDeps() {
-  if (!workbookRuntimeDepsPromise) {
-    workbookRuntimeDepsPromise = Promise.all([
+function loadWorkbookBootstrapDeps() {
+  if (!workbookBootstrapDepsPromise) {
+    workbookBootstrapDepsPromise = Promise.all([
       import('../../../api/sheets/workbook-codec.js'),
       import('../../metacell/sheetDocStorage.js'),
-      import('../../metacell/runtime/index.js'),
-      import('../../metacell/runtime/workbook-sync-controller.js'),
-    ]).then(([codecModule, storageModule, runtimeModule, syncModule]) => ({
+      import('../../metacell/runtime/bootstrap.js'),
+    ]).then(([codecModule, storageModule, runtimeModule]) => ({
       decodeWorkbookDocument: codecModule.decodeWorkbookDocument,
       createSheetDocStorage: storageModule.createSheetDocStorage,
-      mountSpreadsheetApp: runtimeModule.mountSpreadsheetApp,
+      mountSpreadsheetAppBootstrap: runtimeModule.mountSpreadsheetAppBootstrap,
+    }));
+  }
+  return workbookBootstrapDepsPromise;
+}
+
+function loadWorkbookInteractiveDeps() {
+  if (!workbookInteractiveDepsPromise) {
+    workbookInteractiveDepsPromise = Promise.all([
+      import('../../metacell/runtime/index.js'),
+      import('../../metacell/runtime/workbook-sync-controller.js'),
+    ]).then(([runtimeModule, syncModule]) => ({
+      enhanceSpreadsheetApp: runtimeModule.enhanceSpreadsheetApp,
       createWorkbookSyncController: syncModule.createWorkbookSyncController,
     }));
   }
-  return workbookRuntimeDepsPromise;
+  return workbookInteractiveDepsPromise;
 }
 
 function isWorkbookHostReady() {
@@ -252,6 +271,7 @@ export function SheetPage({
     sheetId,
     workbookUiState,
     appRef,
+    deferInitialLoad: true,
   });
   const publishFlow = useSheetPublishFlow({
     sheetId,
@@ -452,14 +472,14 @@ export function SheetPage({
     if (isLoading || !sheet || appRef.current) return;
     let cancelled = false;
     let mountRetryFrame = null;
+    let interactiveBootstrapFrame = null;
 
-    loadWorkbookRuntimeDeps()
+    loadWorkbookBootstrapDeps()
       .then(
         ({
           decodeWorkbookDocument,
           createSheetDocStorage,
-          mountSpreadsheetApp,
-          createWorkbookSyncController,
+          mountSpreadsheetAppBootstrap,
         }) => {
           if (cancelled || appRef.current) return;
           const tryMountRuntime = () => {
@@ -506,7 +526,7 @@ export function SheetPage({
             });
             storage.decodeWorkbookDocument = decodeWorkbookDocument;
             storageRef.current = storage;
-            appRef.current = mountSpreadsheetApp({
+            appRef.current = mountSpreadsheetAppBootstrap({
               storage: storageRef.current,
               cellContentStore: cellContentStoreRef.current,
               sheetDocumentId: sheetId,
@@ -525,44 +545,73 @@ export function SheetPage({
                     ? `/metacell/${encodeURIComponent(sheetId)}/${encodeURIComponent(nextTabId)}`
                     : `/metacell/${encodeURIComponent(sheetId)}`;
                 if (window.location.pathname !== nextPath) {
-                  navigate(nextPath, { replace: true });
+                    navigate(nextPath, { replace: true });
                 }
               },
             });
-            syncControllerRef.current = createWorkbookSyncController({
-              sheetId,
-              storage: storageRef.current,
-              app: appRef.current,
-              documentRevision: initialDocumentRevision,
-              runtimeRevision: initialRuntimeRevision,
-              appliedSyncKey: initialRuntimeRevision || initialDocumentRevision,
-              canApplyRemoteWorkbook: () => canApplyRemoteWorkbook(),
-              applyRemoteSheetData: (sheetData) =>
-                applyRemoteSheetDataToRuntime(sheetData),
-              fetchRemoteSheetData: () =>
-                rpc('sheets.one', sheetId),
-              onStateChange: () => {
-                if (!appRef.current) return;
-                if (typeof appRef.current.syncEditorOverlay === 'function') {
-                  appRef.current.syncEditorOverlay();
-                }
-                if (typeof appRef.current.publishUiState === 'function') {
-                  appRef.current.publishUiState({ immediate: true });
-                }
-              },
-            });
-            syncControllerRef.current.dispatch({
-              type: 'BOOTSTRAP_LOADED',
-              documentRevision: initialDocumentRevision,
-              runtimeRevision: initialRuntimeRevision,
-            });
-            appRef.current.syncController = syncControllerRef.current;
             window.__debugApp = appRef.current;
             window.__debugStorage = storageRef.current;
-            window.__debugSyncController = syncControllerRef.current;
+            window.__debugSyncController = null;
             if (typeof onAppReady === 'function') {
               onAppReady(appRef.current);
             }
+            interactiveBootstrapFrame = window.requestAnimationFrame(() => {
+              interactiveBootstrapFrame = null;
+              loadWorkbookInteractiveDeps()
+                .then(
+                  ({
+                    enhanceSpreadsheetApp,
+                    createWorkbookSyncController,
+                  }) => {
+                    if (
+                      cancelled ||
+                      !appRef.current ||
+                      !storageRef.current
+                    ) {
+                      return;
+                    }
+                    enhanceSpreadsheetApp(appRef.current);
+                    if (syncControllerRef.current) return;
+                    syncControllerRef.current = createWorkbookSyncController({
+                      sheetId,
+                      storage: storageRef.current,
+                      app: appRef.current,
+                      documentRevision: initialDocumentRevision,
+                      runtimeRevision: initialRuntimeRevision,
+                      appliedSyncKey:
+                        initialRuntimeRevision || initialDocumentRevision,
+                      canApplyRemoteWorkbook: () => canApplyRemoteWorkbook(),
+                      applyRemoteSheetData: (sheetData) =>
+                        applyRemoteSheetDataToRuntime(sheetData),
+                      fetchRemoteSheetData: () =>
+                        rpc('sheets.one', sheetId),
+                      onStateChange: () => {
+                        if (!appRef.current) return;
+                        if (
+                          typeof appRef.current.syncEditorOverlay === 'function'
+                        ) {
+                          appRef.current.syncEditorOverlay();
+                        }
+                        if (typeof appRef.current.publishUiState === 'function') {
+                          appRef.current.publishUiState({ immediate: true });
+                        }
+                      },
+                    });
+                    syncControllerRef.current.dispatch({
+                      type: 'BOOTSTRAP_LOADED',
+                      documentRevision: initialDocumentRevision,
+                      runtimeRevision: initialRuntimeRevision,
+                    });
+                    appRef.current.syncController = syncControllerRef.current;
+                    window.__debugSyncController = syncControllerRef.current;
+                  },
+                )
+                .catch((error) => {
+                  if (!cancelled) {
+                    console.error('Failed to load workbook interactive runtime', error);
+                  }
+                });
+            });
           };
 
           tryMountRuntime();
@@ -579,6 +628,10 @@ export function SheetPage({
       if (mountRetryFrame) {
         window.cancelAnimationFrame(mountRetryFrame);
         mountRetryFrame = null;
+      }
+      if (interactiveBootstrapFrame) {
+        window.cancelAnimationFrame(interactiveBootstrapFrame);
+        interactiveBootstrapFrame = null;
       }
       if (appRef.current && typeof appRef.current.destroy === 'function') {
         appRef.current.destroy();

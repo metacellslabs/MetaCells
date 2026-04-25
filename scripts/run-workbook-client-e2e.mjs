@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { debugLog } from '../imports/lib/debug-log.js';
 import { getDefaultDebugBaseUrl } from '../lib/service-defaults.js';
 
@@ -24,6 +25,9 @@ function parseArgs(argv) {
     headless: true,
     createTestSheet: true,
     keepAutoCreatedWorkbook: false,
+    media: {
+      files: [],
+    },
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = String(argv[i] || '');
@@ -126,7 +130,16 @@ function printUsage() {
       '  wait 1500',
       '  attach D8 ./fixtures/file.pdf',
       '  remove_file D8',
+      '  type_cell C2 "hello" delay 35',
       '  seed_embedding "professional" query [1,0]',
+      '  media_start ../website/generated-media/confirm.webm',
+      '  media_screenshot ../website/generated-media/confirm.png selector .sheet-workbook-shell',
+      '  media_start ../website/generated-media/grid-region.gif selector .table-wrap',
+      '  media_stop',
+      '  page_open phone http://localhost:5173 mobile',
+      '  page_use phone',
+      '  page_click ".action-request-card"',
+      '  page_type "textarea" "Looks good" delay 35',
       '  profile_update E8 within 45000',
       '  expect D8 formula equals ""',
       '  expect D8 shownOutput contains "Select file"',
@@ -266,14 +279,22 @@ async function listE2EWorkbooks(baseUrl) {
   const normalizedBaseUrl = String(baseUrl || '').replace(/\/+$/, '');
   if (!normalizedBaseUrl) return [];
 
-  const response = await fetch(`${normalizedBaseUrl}/api/rpc`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      method: 'sheets.list',
-      params: [],
-    }),
-  });
+  let response = null;
+  try {
+    response = await fetch(`${normalizedBaseUrl}/api/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'sheets.list',
+        params: [],
+      }),
+    });
+  } catch (error) {
+    const cause = error && error.cause ? `; cause=${String(error.cause.message || error.cause)}` : '';
+    throw new Error(
+      `Failed to list workbooks via sheets.list at ${normalizedBaseUrl}/api/rpc: ${String(error && error.message ? error.message : error || '')}${cause}`,
+    );
+  }
 
   let payload = null;
   try {
@@ -340,9 +361,71 @@ function unquote(text) {
     (raw.startsWith('"') && raw.endsWith('"')) ||
     (raw.startsWith("'") && raw.endsWith("'"))
   ) {
-    return raw.slice(1, -1);
+    return raw
+      .slice(1, -1)
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, '\t')
+      .replace(/\\"/g, '"')
+      .replace(/\\'/g, "'")
+      .replace(/\\\\/g, '\\');
   }
   return raw;
+}
+
+function parseOptionalDelay(text) {
+  const raw = String(text == null ? '' : text).trim();
+  const match = /^(.*?)\s+delay\s+([0-9]+)$/i.exec(raw);
+  if (!match) {
+    return {
+      text: unquote(raw),
+      delayMs: 20,
+    };
+  }
+  return {
+    text: unquote(match[1]),
+    delayMs: Math.max(0, Number(match[2] || 0)),
+  };
+}
+
+function parseMediaTarget(text) {
+  const raw = String(text == null ? '' : text).trim();
+  const parts = {
+    outputPath: raw,
+    pageName: '',
+    selector: '',
+  };
+  let remaining = raw;
+  const selectorIndex = remaining.toLowerCase().indexOf(' selector ');
+  if (selectorIndex >= 0) {
+    parts.selector = unquote(remaining.slice(selectorIndex + 10).trim());
+    remaining = remaining.slice(0, selectorIndex).trim();
+  }
+  const pageMatch = /^(.*?)\s+page\s+([A-Za-z0-9_-]+)$/i.exec(remaining);
+  if (pageMatch) {
+    parts.outputPath = pageMatch[1];
+    parts.pageName = String(pageMatch[2] || '').trim();
+  } else {
+    parts.outputPath = remaining;
+  }
+  parts.outputPath = unquote(parts.outputPath);
+  return parts;
+}
+
+function parseMediaScreenshotArgs(text) {
+  return parseMediaTarget(text);
+}
+
+function parsePageOpenArgs(text, lineNumber) {
+  const raw = String(text == null ? '' : text).trim();
+  const match = /^([A-Za-z0-9_-]+)\s+(\S+)(?:\s+(mobile|desktop))?$/i.exec(raw);
+  if (!match) {
+    throw new Error(`Invalid page_open syntax on line ${lineNumber}`);
+  }
+  return {
+    name: String(match[1] || '').trim(),
+    url: unquote(match[2]),
+    profile: String(match[3] || 'desktop').trim().toLowerCase(),
+  };
 }
 
 function parseVectorLiteral(text, lineNumber) {
@@ -445,6 +528,19 @@ function parseScript(text) {
       continue;
     }
 
+    match = /^type_cell\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)$/i.exec(line);
+    if (match) {
+      const parsed = parseOptionalDelay(match[2]);
+      steps.push({
+        type: 'type_cell',
+        target: String(match[1] || 'active').toUpperCase(),
+        value: parsed.text,
+        delayMs: parsed.delayMs,
+        line: index + 1,
+      });
+      continue;
+    }
+
     match = /^attach\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)$/i.exec(line);
     if (match) {
       steps.push({
@@ -474,6 +570,112 @@ function parseScript(text) {
         text: unquote(match[1]),
         inputType: String(match[2] || '').trim().toLowerCase(),
         vector: parseVectorLiteral(match[3], index + 1),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^media_start\s+(.+)$/i.exec(line);
+    if (match) {
+      const parsed = parseMediaTarget(match[1]);
+      steps.push({
+        type: 'media_start',
+        outputPath: parsed.outputPath,
+        pageName: parsed.pageName,
+        selector: parsed.selector,
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^media_stop$/i.exec(line);
+    if (match) {
+      steps.push({ type: 'media_stop', line: index + 1 });
+      continue;
+    }
+
+    match = /^media_screenshot\s+(.+)$/i.exec(line);
+    if (match) {
+      const parsed = parseMediaScreenshotArgs(match[1]);
+      steps.push({
+        type: 'media_screenshot',
+        outputPath: parsed.outputPath,
+        pageName: parsed.pageName,
+        selector: parsed.selector,
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_open\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'page_open',
+        ...parsePageOpenArgs(match[1], index + 1),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_use\s+([A-Za-z0-9_-]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'page_use',
+        name: String(match[1] || '').trim(),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_goto\s+([A-Za-z0-9_-]+)\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'page_goto',
+        name: String(match[1] || '').trim(),
+        url: unquote(match[2]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_click\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'page_click',
+        selector: unquote(match[1]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_type\s+(.+?)\s+(.+)$/i.exec(line);
+    if (match) {
+      const parsed = parseOptionalDelay(match[2]);
+      steps.push({
+        type: 'page_type',
+        selector: unquote(match[1]),
+        value: parsed.text,
+        delayMs: parsed.delayMs,
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_wait_selector\s+(.+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'page_wait_selector',
+        selector: unquote(match[1]),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^page_wait\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'page_wait',
+        ms: Number(match[1] || 0),
         line: index + 1,
       });
       continue;
@@ -620,15 +822,20 @@ async function executeSingleScript(args) {
       deletedStaleWorkbooks: [],
       error: '',
     },
+    media: [],
     success: false,
     steps: [],
     profiles: [],
   };
 
   let executionError = null;
+  let activeRecorder = null;
+  let activeRecording = null;
 
   try {
     const page = await browser.newPage();
+    const pages = new Map([['workbook', page]]);
+    let activePageName = 'workbook';
     page.setDefaultTimeout(args.timeoutMs);
     const consoleMessages = [];
     page.on('console', (message) => {
@@ -685,6 +892,13 @@ async function executeSingleScript(args) {
           lastActiveCellId = cellId;
           entry.cellId = cellId;
           entry.value = step.value;
+        } else if (step.type === 'type_cell') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          await typeCellRaw(page, cellId, step.value, step.delayMs);
+          lastActiveCellId = cellId;
+          entry.cellId = cellId;
+          entry.value = step.value;
+          entry.delayMs = step.delayMs;
         } else if (step.type === 'clear') {
           const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
           await setCellRaw(page, cellId, '');
@@ -766,6 +980,127 @@ async function executeSingleScript(args) {
           entry.text = step.text;
           entry.inputType = step.inputType;
           entry.vector = step.vector;
+        } else if (step.type === 'media_start') {
+          if (activeRecorder) {
+            throw new Error(`Recording already active: ${activeRecording && activeRecording.outputPath ? activeRecording.outputPath : ''}`);
+          }
+          const targetPage = getNamedPage(pages, step.pageName || activePageName);
+          const outputPath = await ensureOutputParent(step.outputPath);
+          const selector = String(step.selector || '').trim();
+          const needsPostProcess = selector || isGifOutputPath(outputPath);
+          const recordPath = needsPostProcess ? await buildTemporaryRecordingPath(outputPath) : outputPath;
+          const region = selector ? await getSelectorCropRegion(targetPage, selector) : null;
+          activeRecorder = await targetPage.screencast({ path: recordPath });
+          activeRecording = {
+            outputPath,
+            recordPath,
+            pageName: step.pageName || activePageName,
+            selector,
+            region,
+          };
+          entry.outputPath = outputPath;
+          entry.recordPath = recordPath;
+          entry.pageName = step.pageName || activePageName;
+          entry.selector = selector;
+          result.media.push({
+            type: isGifOutputPath(outputPath) ? 'gif' : 'video',
+            status: 'recording',
+            outputPath,
+            recordPath,
+            pageName: entry.pageName,
+            selector,
+          });
+        } else if (step.type === 'media_stop') {
+          if (!activeRecorder) {
+            throw new Error('No recording is active.');
+          }
+          await activeRecorder.stop();
+          const savedRecording = activeRecording;
+          const finalized = await finalizeRecording(savedRecording);
+          entry.outputPath = finalized.outputPath;
+          entry.recordPath = finalized.recordPath;
+          entry.selector = finalized.selector;
+          result.media.push({
+            type: isGifOutputPath(finalized.outputPath) ? 'gif' : 'video',
+            status: 'saved',
+            outputPath: finalized.outputPath,
+            recordPath: finalized.recordPath,
+            selector: finalized.selector,
+            crop: finalized.crop || null,
+          });
+          activeRecorder = null;
+          activeRecording = null;
+        } else if (step.type === 'media_screenshot') {
+          const targetPage = getNamedPage(pages, step.pageName || activePageName);
+          const outputPath = await capturePageScreenshot(targetPage, {
+            outputPath: step.outputPath,
+            selector: step.selector,
+          });
+          entry.outputPath = outputPath;
+          entry.pageName = step.pageName || activePageName;
+          entry.selector = step.selector || '';
+          result.media.push({
+            type: 'screenshot',
+            outputPath,
+            pageName: entry.pageName,
+            selector: entry.selector,
+          });
+        } else if (step.type === 'page_open') {
+          if (pages.has(step.name)) {
+            throw new Error(`Page already exists: ${step.name}`);
+          }
+          const nextPage = await browser.newPage();
+          nextPage.setDefaultTimeout(args.timeoutMs);
+          await configurePageProfile(nextPage, step.profile);
+          await nextPage.goto(step.url, {
+            waitUntil: 'domcontentloaded',
+            timeout: args.timeoutMs,
+          });
+          pages.set(step.name, nextPage);
+          activePageName = step.name;
+          entry.name = step.name;
+          entry.url = step.url;
+          entry.profile = step.profile;
+        } else if (step.type === 'page_use') {
+          getNamedPage(pages, step.name);
+          activePageName = step.name;
+          entry.name = step.name;
+        } else if (step.type === 'page_goto') {
+          const targetPage = getNamedPage(pages, step.name);
+          await targetPage.goto(step.url, {
+            waitUntil: 'domcontentloaded',
+            timeout: args.timeoutMs,
+          });
+          activePageName = step.name;
+          entry.name = step.name;
+          entry.url = step.url;
+        } else if (step.type === 'page_click') {
+          const targetPage = getNamedPage(pages, activePageName);
+          await targetPage.waitForSelector(step.selector, { timeout: args.timeoutMs });
+          await targetPage.click(step.selector);
+          entry.pageName = activePageName;
+          entry.selector = step.selector;
+        } else if (step.type === 'page_type') {
+          const targetPage = getNamedPage(pages, activePageName);
+          await targetPage.waitForSelector(step.selector, { timeout: args.timeoutMs });
+          await targetPage.click(step.selector);
+          await targetPage.keyboard.type(step.value, { delay: step.delayMs });
+          entry.pageName = activePageName;
+          entry.selector = step.selector;
+          entry.value = step.value;
+          entry.delayMs = step.delayMs;
+        } else if (step.type === 'page_wait_selector') {
+          const targetPage = getNamedPage(pages, activePageName);
+          await targetPage.waitForSelector(step.selector, { timeout: args.timeoutMs });
+          entry.pageName = activePageName;
+          entry.selector = step.selector;
+        } else if (step.type === 'page_wait') {
+          const targetPage = getNamedPage(pages, activePageName);
+          await targetPage.evaluate(async (delayMs) => {
+            await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+          }, step.ms);
+          entry.pageName = activePageName;
+          entry.ms = step.ms;
         } else if (step.type === 'remove_file') {
           const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
           await removeFileFromCell(page, cellId, args.timeoutMs);
@@ -899,6 +1234,22 @@ async function executeSingleScript(args) {
     executionError = error;
     throw error;
   } finally {
+    if (activeRecorder) {
+      try {
+        await activeRecorder.stop();
+        const finalized = await finalizeRecording(activeRecording);
+        result.media.push({
+          type: isGifOutputPath(finalized.outputPath) ? 'gif' : 'video',
+          status: 'saved-after-error',
+          outputPath: finalized.outputPath,
+          recordPath: finalized.recordPath,
+          selector: finalized.selector,
+          crop: finalized.crop || null,
+        });
+      } catch (_error) {}
+      activeRecorder = null;
+      activeRecording = null;
+    }
     await browser.close();
     if (
       workbookInfo.created === true &&
@@ -961,10 +1312,24 @@ async function ensureDebugPage(page, args) {
     timeout: args.timeoutMs,
   });
   logProgress('page.goto.done');
-  await page.waitForFunction(
-    () => !!window.__debugApp && !!window.__debugStorage,
-    { timeout: args.timeoutMs },
-  );
+  try {
+    await page.waitForFunction(
+      () => !!window.__debugApp && !!window.__debugStorage,
+      { timeout: args.timeoutMs },
+    );
+  } catch (error) {
+    const diagnostics = await page.evaluate(() => ({
+      href: String(window.location.href || ''),
+      title: String(document.title || ''),
+      readyState: String(document.readyState || ''),
+      hasDebugApp: !!window.__debugApp,
+      hasDebugStorage: !!window.__debugStorage,
+      bodyText: String(document.body ? document.body.innerText || '' : '').slice(0, 1600),
+    }));
+    throw new Error(
+      `${String(error && error.message ? error.message : error || '')}\n${JSON.stringify(diagnostics, null, 2)}`,
+    );
+  }
   logProgress('debug.globals.ready');
   if (args.waitMs > 0) {
     await page.evaluate(async (waitMs) => {
@@ -1044,6 +1409,208 @@ async function setCellRaw(page, cellId, value) {
   }, { targetCellId: normalizedCellId, rawValue });
 }
 
+async function typeCellRaw(page, cellId, value, delayMs) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  const rawValue = String(value == null ? '' : value);
+  await activateCell(page, normalizedCellId);
+  const typedInFormulaBar = await page.evaluate((targetCellId) => {
+    const app = window.__debugApp;
+    if (!app) throw new Error('Missing debug app');
+    const input = app.inputById && app.inputById[targetCellId] ? app.inputById[targetCellId] : null;
+    if (!input) throw new Error(`Cell not mounted: ${targetCellId}`);
+    if (typeof app.setActiveInput === 'function') {
+      app.setActiveInput(input);
+    }
+    if (typeof app.enterCellEditing === 'function') {
+      app.enterCellEditing(input, { origin: 'cell' });
+    }
+    if (typeof input.focus === 'function') {
+      input.focus();
+    }
+    const formulaInput = document.querySelector('#formula-input');
+    if (formulaInput && 'value' in formulaInput) {
+      formulaInput.value = '';
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }));
+      if (typeof formulaInput.focus === 'function') {
+        formulaInput.focus();
+      }
+      return true;
+    }
+    return false;
+  }, normalizedCellId);
+  if (typedInFormulaBar) {
+    await page.keyboard.type(rawValue, { delay: Math.max(0, Number(delayMs) || 0) });
+    await waitMs(page, 150);
+  }
+  await setCellRaw(page, normalizedCellId, rawValue);
+}
+
+async function ensureOutputParent(outputPath) {
+  const resolved = path.resolve(process.cwd(), String(outputPath || '').trim());
+  if (!resolved) throw new Error('Missing media output path.');
+  await fs.mkdir(path.dirname(resolved), { recursive: true });
+  return resolved;
+}
+
+function isGifOutputPath(outputPath) {
+  return /\.gif$/i.test(String(outputPath || '').trim());
+}
+
+async function buildTemporaryRecordingPath(outputPath) {
+  const finalPath = await ensureOutputParent(outputPath);
+  const parsed = path.parse(finalPath);
+  const tempName = `${parsed.name}.raw-${Date.now()}-${Math.floor(Math.random() * 10000)}.webm`;
+  return path.join(parsed.dir, tempName);
+}
+
+function runExecFile(command, args) {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, (error, stdout, stderr) => {
+      if (error) {
+        const message = [
+          String(error && error.message ? error.message : error || ''),
+          stdout ? `stdout:\n${stdout}` : '',
+          stderr ? `stderr:\n${stderr}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        reject(new Error(message));
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+async function getSelectorCropRegion(page, selector) {
+  const normalizedSelector = String(selector || '').trim();
+  if (!normalizedSelector) return null;
+  return page.evaluate((targetSelector) => {
+    const element = document.querySelector(targetSelector);
+    if (!element) throw new Error(`Media region selector not found: ${targetSelector}`);
+    const rect = element.getBoundingClientRect();
+    const viewportWidth = Math.max(1, Number(window.innerWidth) || 1);
+    const viewportHeight = Math.max(1, Number(window.innerHeight) || 1);
+    const left = Math.max(0, Math.min(viewportWidth, Number(rect.left) || 0));
+    const top = Math.max(0, Math.min(viewportHeight, Number(rect.top) || 0));
+    const right = Math.max(left + 1, Math.min(viewportWidth, Number(rect.right) || 0));
+    const bottom = Math.max(top + 1, Math.min(viewportHeight, Number(rect.bottom) || 0));
+    return {
+      selector: targetSelector,
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+      viewportWidth,
+      viewportHeight,
+    };
+  }, normalizedSelector);
+}
+
+function buildCropFilter(region) {
+  const source = region && typeof region === 'object' ? region : null;
+  if (!source) return '';
+  const viewportWidth = Math.max(1, Number(source.viewportWidth) || 1);
+  const viewportHeight = Math.max(1, Number(source.viewportHeight) || 1);
+  const x = Math.max(0, Number(source.x) || 0);
+  const y = Math.max(0, Number(source.y) || 0);
+  const width = Math.max(1, Number(source.width) || 1);
+  const height = Math.max(1, Number(source.height) || 1);
+  return [
+    `crop=`,
+    `trunc((${width}*iw/${viewportWidth})/2)*2:`,
+    `trunc((${height}*ih/${viewportHeight})/2)*2:`,
+    `trunc((${x}*iw/${viewportWidth})/2)*2:`,
+    `trunc((${y}*ih/${viewportHeight})/2)*2`,
+  ].join('');
+}
+
+async function finalizeRecording(recording) {
+  const source = recording && typeof recording === 'object' ? recording : {};
+  const outputPath = await ensureOutputParent(source.outputPath);
+  const recordPath = String(source.recordPath || outputPath);
+  const selector = String(source.selector || '');
+  const cropFilter = buildCropFilter(source.region);
+  if (recordPath === outputPath && !cropFilter && !isGifOutputPath(outputPath)) {
+    return {
+      outputPath,
+      recordPath,
+      selector,
+      crop: null,
+    };
+  }
+
+  const filters = [];
+  if (cropFilter) filters.push(cropFilter);
+  if (isGifOutputPath(outputPath)) {
+    filters.push('fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos');
+  }
+
+  const args = ['-y', '-i', recordPath];
+  if (filters.length) {
+    args.push('-vf', filters.join(','));
+  }
+  if (isGifOutputPath(outputPath)) {
+    args.push('-loop', '0');
+  } else {
+    args.push('-c:v', 'libvpx-vp9', '-an');
+  }
+  args.push(outputPath);
+  await runExecFile('ffmpeg', args);
+
+  if (recordPath !== outputPath) {
+    await fs.rm(recordPath, { force: true });
+  }
+  return {
+    outputPath,
+    recordPath,
+    selector,
+    crop: source.region || null,
+  };
+}
+
+function getNamedPage(pages, name) {
+  const normalizedName = String(name || 'workbook').trim() || 'workbook';
+  const page = pages.get(normalizedName);
+  if (!page) {
+    throw new Error(`Unknown page: ${normalizedName}`);
+  }
+  return page;
+}
+
+async function configurePageProfile(page, profile) {
+  const normalizedProfile = String(profile || 'desktop').trim().toLowerCase();
+  if (normalizedProfile === 'mobile') {
+    await page.setViewport({
+      width: 430,
+      height: 932,
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+    });
+    return;
+  }
+  await page.setViewport({
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+  });
+}
+
+async function capturePageScreenshot(page, options = {}) {
+  const outputPath = await ensureOutputParent(options.outputPath);
+  const selector = String(options.selector || '').trim();
+  if (selector) {
+    await page.waitForSelector(selector);
+    const handle = await page.$(selector);
+    if (!handle) throw new Error(`Screenshot selector not found: ${selector}`);
+    await handle.screenshot({ path: outputPath });
+    return outputPath;
+  }
+  await page.screenshot({ path: outputPath, fullPage: false });
+  return outputPath;
+}
+
 async function attachFileToCell(page, cellId, filePath, timeoutMs) {
   const absolutePath = path.resolve(process.cwd(), filePath);
   await fs.access(absolutePath);
@@ -1054,6 +1621,9 @@ async function attachFileToCell(page, cellId, filePath, timeoutMs) {
     const input = app && app.inputById ? app.inputById[targetCellId] : null;
     if (!app || !input) throw new Error(`Cell not mounted: ${targetCellId}`);
     app.setActiveInput(input);
+    if (typeof app.loadDebugRuntime === 'function') {
+      await app.loadDebugRuntime();
+    }
     await app.prepareActiveCellAttachmentSelection();
   }, normalizedCellId);
   await page.waitForSelector('#attach-file-input', { timeout: timeoutMs });
@@ -1288,7 +1858,7 @@ async function createFreshTestSheet(page, timeoutMs) {
 
 async function getCellState(page, cellId) {
   const normalizedCellId = String(cellId || '').toUpperCase();
-  return page.evaluate((targetCellId) => {
+  return page.evaluate(async (targetCellId) => {
     const app = window.__debugApp;
     const storage = window.__debugStorage;
     if (!app) throw new Error('Missing debug app');
@@ -1297,9 +1867,15 @@ async function getCellState(page, cellId) {
         ? String(app.getVisibleSheetId() || '')
         : String(app.activeSheetId || '');
     const snapshot =
-      typeof app.getClientCellDebugSnapshot === 'function'
-        ? app.getClientCellDebugSnapshot([targetCellId], { includeSelection: true })
-        : null;
+      typeof app.getClientCellDebugSnapshotAsync === 'function'
+        ? await app.getClientCellDebugSnapshotAsync([targetCellId], {
+            includeSelection: true,
+          })
+        : (typeof app.getClientCellDebugSnapshot === 'function'
+            ? app.getClientCellDebugSnapshot([targetCellId], {
+                includeSelection: true,
+              })
+            : null);
     const cell =
       snapshot &&
       Array.isArray(snapshot.cells) &&
@@ -1663,6 +2239,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error && error.message ? error.message : String(error));
+  console.error(error && error.stack ? error.stack : error && error.message ? error.message : String(error));
   process.exit(1);
 });

@@ -28,6 +28,7 @@ const targets = [
   path.join(repoRoot, 'app', 'src-tauri', 'icons'),
   path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon.iconset'),
 ];
+const explicitPngTargets = [path.join(repoRoot, 'app', 'public', 'favicon.png')];
 const desktopIconSetDir = path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon.iconset');
 const desktopIcnsPath = path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon.icns');
 const opaqueAppleIconSetDir = path.join(
@@ -47,6 +48,7 @@ const explicitSizeOverrides = new Map([
     path.join(repoRoot, 'app', 'src-tauri', 'icons', 'icon-square.png'),
     { width: 1024, height: 1024 },
   ],
+  [path.join(repoRoot, 'app', 'public', 'favicon.png'), { width: 144, height: 144 }],
 ]);
 
 function ensureDir(dirPath) {
@@ -170,6 +172,9 @@ async function main() {
     listPngFiles(dirPath).forEach((targetPath) => {
       renderSizedIcon(masterIconPath, targetPath);
     });
+  });
+  explicitPngTargets.forEach((targetPath) => {
+    renderSizedIcon(masterIconPath, targetPath);
   });
   execFileSync('iconutil', ['-c', 'icns', desktopIconSetDir, '-o', desktopIcnsPath], {
     stdio: ['ignore', 'pipe', 'pipe'],

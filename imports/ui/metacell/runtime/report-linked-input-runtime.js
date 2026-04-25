@@ -129,7 +129,11 @@ export function createLinkedReportFileElement(app, inputResolved) {
 
     var preview = document.createElement('img');
     preview.className = 'report-file-image';
-    preview.src = buildAttachmentPreviewHref(app && app.grid, attachment);
+    preview.src = buildAttachmentPreviewHref(
+      app && app.grid,
+      attachment,
+      'cell',
+    );
     preview.alt = String(attachment.name || 'Attached image');
     imageFrame.appendChild(preview);
     shell.appendChild(imageFrame);

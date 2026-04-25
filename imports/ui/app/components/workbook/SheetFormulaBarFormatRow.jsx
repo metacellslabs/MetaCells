@@ -60,25 +60,25 @@ const AI_RESULT_MODE_OPTIONS = [
   {
     mode: 'none',
     label: 'None',
-    description: 'Treat the cell as regular text with no prompt shortcut',
+    description: 'Regular text, no AI result',
     shortcut: 'Cmd+1',
   },
   {
     mode: 'value',
     label: 'Value',
-    description: 'One generated value in the current cell',
+    description: 'AI returns a plain value',
     shortcut: 'Cmd+2',
   },
   {
     mode: 'list',
     label: 'List',
-    description: 'Generated list spilling downward',
+    description: 'AI returns a list',
     shortcut: 'Cmd+3',
   },
   {
     mode: 'table',
     label: 'Table',
-    description: 'Generated table spilling into a grid',
+    description: 'AI returns a table',
     shortcut: 'Cmd+4',
   },
 ];

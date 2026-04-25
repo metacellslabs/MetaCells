@@ -6,10 +6,25 @@
   backdrop-filter: none;
 }
 
-.actions-page__header .app-page-header__aside {
-  justify-content: flex-start;
-  align-items: flex-start;
-  align-self: flex-start;
+.actions-page__page-header .app-page-header__main,
+.actions-page__page-header .app-page-header__copy {
+  width: 100%;
+}
+
+.actions-page__topbar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm-md);
+}
+
+.actions-page__brand {
+  min-width: 0;
+}
+
+.actions-page__page-header .app-page-header__top {
+  width: 100%;
 }
 
 .actions-page__body {
@@ -28,11 +43,32 @@
   min-width: 0;
 }
 
-.actions-page__header-links {
+.actions-page__topbar-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-sm-md);
-  align-self: flex-start;
+  margin-left: auto;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--accent-alpha-2);
+  border-radius: calc(var(--control-radius-sm) + 6px);
+  background: var(--surface-alpha-1);
+  box-shadow: 0 1px 0 var(--ink-alpha-1);
+}
+
+.actions-page__topbar-actions .app-page-back-link,
+.actions-page__topbar-actions .app-page-header__auth-dropdown,
+.actions-page__topbar-actions .app-page-header__auth-trigger {
+  flex: 0 0 auto;
+}
+
+.actions-page__topbar-actions .app-page-header__auth-trigger {
+  --ui-dropdown-bg: transparent;
+  --ui-dropdown-bg-hover: var(--surface-alpha-2);
+  --ui-dropdown-border: transparent;
 }
 
 .actions-page__count {
@@ -60,4 +96,14 @@
 .actions-page__list .action-request-card {
   align-self: flex-start;
   width: min(100%, 350px);
+}
+
+@media (max-width: 720px) {
+  .actions-page__topbar {
+    align-items: flex-start;
+  }
+
+  .actions-page__topbar-actions {
+    gap: 8px;
+  }
 }

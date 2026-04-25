@@ -1,8 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildFormulaBarRawValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 import { resolveEditorSelectionRange } from '../../../metacell/runtime/editor-selection-runtime.js';
-import { OverlayDropdown } from './WorkbookOverlayDropdown.jsx';
 import { resolveEditorOverlayModalPosition } from './editorOverlayPosition.js';
+import { resolveEditorOverlayShortcutAction } from './editorOverlayShortcut.js';
+import './workbook-editor-overlay.css';
+
+const AI_RESULT_MODE_OPTIONS = [
+  {
+    value: 'none',
+    label: 'Plain',
+    shortcut: 'Cmd+1',
+    description: 'Keep the prompt as normal text with no structured AI result shape.',
+  },
+  {
+    value: 'value',
+    label: 'Value',
+    shortcut: 'Cmd+2',
+    description: 'Expect one final value in the current cell.',
+  },
+  {
+    value: 'list',
+    label: 'List',
+    shortcut: 'Cmd+3',
+    description: 'Return a vertical list that can spill into the rows below.',
+  },
+  {
+    value: 'table',
+    label: 'Table',
+    shortcut: 'Cmd+4',
+    description: 'Return a multi-column table that can spill into a grid.',
+  },
+];
 
 function createOverlayActionHandlers(action) {
   return {
@@ -87,9 +115,14 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     !!(overlayUi && overlayUi.visible) &&
     !overlaySaving &&
     String(draftValue || '') !== String(baselineValue || '');
-  const openFullscreenHandlers = createOverlayActionHandlers(() => {
+  const handleOpenFullscreen = () => {
     const app = appRef?.current;
-    if (!app || !overlayCellId || typeof app.openFullscreenCell !== 'function') {
+    if (
+      overlaySaving ||
+      !app ||
+      !overlayCellId ||
+      typeof app.openFullscreenCell !== 'function'
+    ) {
       return;
     }
     const input =
@@ -100,7 +133,8 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           : null;
     if (!input) return;
     app.openFullscreenCell(input);
-  });
+  };
+  const openFullscreenHandlers = createOverlayActionHandlers(handleOpenFullscreen);
   const commitOverlayHandlers = createOverlayActionHandlers(() => {
     if (appRef?.current?.commitEditorOverlay) {
       appRef.current.commitEditorOverlay();
@@ -269,15 +303,15 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
         >
           <div className="cell-editor-overlay-head-main">
             <div className="cell-editor-overlay-label">
-              {overlayCellId || 'Cell'}
+              {overlayCellId ? `Current cell: ${overlayCellId}` : 'Current cell'}
             </div>
           </div>
           <div className="cell-editor-overlay-head-actions">
             <button
               type="button"
               className="cell-editor-overlay-fullscreen"
-              title="Open fullscreen editor"
-              aria-label="Open fullscreen editor"
+              title="Fullscreen (Cmd+5)"
+              aria-label="Fullscreen (Cmd+5)"
               disabled={overlaySaving}
               {...openFullscreenHandlers}
             >
@@ -295,6 +329,9 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
                 <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
               </svg>
+              <span className="cell-editor-overlay-fullscreen-label">
+                Fullscreen
+              </span>
             </button>
             <button
               type="button"
@@ -317,23 +354,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           </div>
         </div>
         <div className="cell-editor-overlay-body">
-          <div className="cell-editor-overlay-controls">
-            <label className="cell-editor-overlay-field">
-              <span className="cell-editor-overlay-field-label">Prompt type</span>
-              <OverlayDropdown
-                className="cell-editor-overlay-dropdown"
-                value={aiResultMode}
-                disabled={aiResultModeDisabled || overlaySaving}
-                onChange={handleAIResultModeSelect}
-                options={[
-                  { value: 'none', label: 'Plain' },
-                  { value: 'value', label: 'Value' },
-                  { value: 'list', label: 'List' },
-                  { value: 'table', label: 'Table' },
-                ]}
-              />
-            </label>
-          </div>
           <textarea
             ref={inputRef}
             id={
@@ -359,7 +379,22 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               }
             }}
             onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              const shortcutAction = resolveEditorOverlayShortcutAction(event);
+              if (shortcutAction && shortcutAction.type === 'mode') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!overlaySaving && !aiResultModeDisabled) {
+                  handleAIResultModeSelect(shortcutAction.value);
+                }
+                return;
+              }
+              if (shortcutAction && shortcutAction.type === 'fullscreen') {
+                event.preventDefault();
+                event.stopPropagation();
+                handleOpenFullscreen();
+                return;
+              }
+              if (shortcutAction && shortcutAction.type === 'save') {
                 event.preventDefault();
                 event.stopPropagation();
                 if (!overlaySaving && appRef?.current?.commitEditorOverlay) {
@@ -410,6 +445,42 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               event.stopPropagation();
             }}
           />
+          <div className="cell-editor-overlay-controls">
+            <div className="cell-editor-overlay-field">
+              <span className="cell-editor-overlay-field-label">Prompt type</span>
+              <div
+                className="cell-editor-overlay-chip-row"
+                role="group"
+                aria-label="Prompt type"
+              >
+                {AI_RESULT_MODE_OPTIONS.map((option) => {
+                  const isActive = aiResultMode === option.value;
+                  const chipHint = `${option.label} (${option.shortcut})\n${option.description}`;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`cell-editor-overlay-mode-chip${
+                        isActive ? ' is-active' : ''
+                      }`}
+                      aria-pressed={isActive ? 'true' : 'false'}
+                      aria-label={chipHint}
+                      disabled={aiResultModeDisabled || overlaySaving}
+                      title={chipHint}
+                      onClick={() => handleAIResultModeSelect(option.value)}
+                    >
+                      <span className="cell-editor-overlay-mode-chip-label">
+                        {option.label}
+                      </span>
+                      <span className="cell-editor-overlay-mode-chip-shortcut">
+                        {option.shortcut}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
           {showEmbeddedMention ? (
             <div className="cell-editor-overlay-mention">
               <div className="cell-editor-overlay-mention-title">References</div>

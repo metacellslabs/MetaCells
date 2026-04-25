@@ -20,11 +20,9 @@ import {
 } from './formula-bar-display-runtime.js';
 import {
   beginEditingSession as beginEditingSessionRuntime,
-  clearEditingSession as clearEditingSessionRuntime,
-  getEditingSessionDraft as getEditingSessionDraftRuntime,
-  isEditingCell as isEditingCellRuntime,
   updateEditingSessionDraft as updateEditingSessionDraftRuntime,
 } from './editing-session-runtime.js';
+import { installEditorStateMethods } from './app-methods-editor-state.js';
 import {
   cancelCellEditing as cancelCellEditingRuntime,
   commitFormulaBarEditing as commitFormulaBarEditingRuntime,
@@ -52,17 +50,7 @@ import {
   startEditingCell as startEditingCellRuntime,
 } from './selection-runtime.js';
 export function installEditorMethods(SpreadsheetApp) {
-  SpreadsheetApp.prototype.getActiveCellInput = function () {
-    return this.activeInput || null;
-  };
-
-  SpreadsheetApp.prototype.getVisibleSheetId = function () {
-    return String(this.activeSheetId || '');
-  };
-
-  SpreadsheetApp.prototype.getEditingOwnerSheetId = function () {
-    return this.getVisibleSheetId();
-  };
+  installEditorStateMethods(SpreadsheetApp);
 
   SpreadsheetApp.prototype.getCrossSheetPickContext = function () {
     return this.crossTabMentionContext || null;
@@ -140,15 +128,6 @@ export function installEditorMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.updateEditingSessionDraft = function (value, options) {
     updateEditingSessionDraftRuntime(this, value, options);
     if (!options || options.publish !== false) this.publishUiState();
-  };
-
-  SpreadsheetApp.prototype.getEditingSessionDraft = function (cellId) {
-    return getEditingSessionDraftRuntime(this, cellId);
-  };
-
-  SpreadsheetApp.prototype.clearEditingSession = function (options) {
-    clearEditingSessionRuntime(this, options);
-    this.publishUiState();
   };
 
   SpreadsheetApp.prototype.enterCellEditing = function (input, options) {
@@ -289,10 +268,6 @@ export function installEditorMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.bindGridInputEvents = function () {
     bindGridInputEventsModernRuntime(this);
-  };
-
-  SpreadsheetApp.prototype.isEditingCell = function (input) {
-    return isEditingCellRuntime(this, input);
   };
 
   SpreadsheetApp.prototype.isDirectTypeKey = function (event) {

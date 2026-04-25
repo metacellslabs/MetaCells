@@ -1,5 +1,5 @@
 import './action-request-card.css';
-import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
+import { buildActionRequestMediaPreview } from './action-request-media.js';
 
 function buildRequestTitle(request) {
   const payload =
@@ -38,44 +38,8 @@ function buildRequestMediaPreview(request) {
       ? request.payload.media
       : null;
   if (!media) return null;
-  const url = String(
-    media.previewUrl || media.url || media.downloadUrl || '',
-  ).trim();
-  const authorizedUrl = buildAppAuthAssetUrl(url);
-  const type = String(media.type || '').trim().toLowerCase();
-  const name = String(media.name || '').trim();
   const label = buildRequestMediaLabel(request);
-  if (!authorizedUrl) {
-    return label ? { kind: 'label', label } : null;
-  }
-  if (type.startsWith('image/')) {
-    return {
-      kind: 'image',
-      url: authorizedUrl,
-      alt: name || label || 'Approval attachment',
-      label,
-    };
-  }
-  if (type.startsWith('video/')) {
-    return {
-      kind: 'video',
-      url: authorizedUrl,
-      type,
-      label,
-    };
-  }
-  if (type === 'application/pdf') {
-    return {
-      kind: 'link',
-      url: authorizedUrl,
-      label: label || name || 'Open PDF',
-    };
-  }
-  return {
-    kind: 'link',
-    url: authorizedUrl,
-    label: label || name || 'Open attachment',
-  };
+  return buildActionRequestMediaPreview(media, label);
 }
 
 function formatRequestTime(value) {
@@ -180,11 +144,18 @@ export function ActionRequestCard({
         <div className="action-request-card__media">
           {mediaPreview.kind === 'image' ? (
             <>
-              <img
-                className="action-request-card__media-image"
-                src={String(mediaPreview.url || '')}
-                alt={String(mediaPreview.alt || 'Approval attachment')}
-              />
+              <a
+                className="action-request-card__media-open"
+                href={String(mediaPreview.sourceUrl || mediaPreview.url || '')}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <img
+                  className="action-request-card__media-image"
+                  src={String(mediaPreview.url || '')}
+                  alt={String(mediaPreview.alt || 'Approval attachment')}
+                />
+              </a>
               {mediaPreview.label ? (
                 <div className="action-request-card__media-label">
                   {mediaPreview.label}

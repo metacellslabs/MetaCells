@@ -49,7 +49,7 @@ export function buildHelpSections(settings = {}) {
     {
       title: 'Debugging',
       items: [
-        '`app.getClientCellDebugSnapshot(["D1", "D7"])` returns the client-side internal state for selected cells from current workbook storage and rendered runtime',
+        '`await app.getClientCellDebugSnapshotAsync(["D1", "D7"])` returns the client-side internal state for selected cells from current workbook storage and rendered runtime',
         '`app.getWebSocketDebugSnapshot()` returns the current websocket state, subscriptions, listener counts, reconnect flags, and last seen event sequences',
         '`rpc("sheets.debugCellState", sheetDocumentId, activeSheetId, ["D1", "D7"])` returns the raw server runtime cell record, runtime snapshot, and effective state without relying on rendered UI output',
         '`Cmd/Ctrl+C` on a selection still copies the combined CLIENT SERVER DIFF debug bundle for quick comparison',

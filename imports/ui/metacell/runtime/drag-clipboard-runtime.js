@@ -10,14 +10,14 @@ import {
   syncMentionPreviewToUi,
 } from './drag-selection-runtime.js';
 import {
-  copySelectedRangeDebugToClipboard as copySelectedRangeDebugToClipboardRuntime,
-  getSelectedRangeDebugText as getSelectedRangeDebugTextRuntime,
-} from './drag-debug-runtime.js';
-import {
   resolveSelectionSourceCellId,
   resolveSelectionSourceCellIds,
 } from './selection-source-runtime.js';
 import { getSelectionRangeState } from './selection-range-facade.js';
+import {
+  getLoadedDebugRuntime,
+  loadDebugRuntime,
+} from './debug-runtime-loader.js';
 import {
   buildSelectiveTargetCellIds,
   requestRecompute,
@@ -89,11 +89,18 @@ export function copySelectedRangeToClipboard(app) {
 }
 
 export function getSelectedRangeDebugText(app) {
-  return getSelectedRangeDebugTextRuntime(app);
+  var runtime = getLoadedDebugRuntime();
+  if (!runtime) {
+    void loadDebugRuntime();
+    return '';
+  }
+  return runtime.getSelectedRangeDebugText(app);
 }
 
 export function copySelectedRangeDebugToClipboard(app) {
-  copySelectedRangeDebugToClipboardRuntime(app, copyTextFallback);
+  loadDebugRuntime().then(function (runtime) {
+    runtime.copySelectedRangeDebugToClipboard(app, copyTextFallback);
+  });
 }
 
 export function pasteFromClipboard(app) {

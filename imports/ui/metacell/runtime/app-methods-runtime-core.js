@@ -21,12 +21,14 @@ import {
 } from './compute-runtime.js';
 import { syncAISpillMatrixOutline as syncAISpillMatrixOutlineRuntime } from './ai-spill-controls-runtime.js';
 import { getWorkbookSocketDebugSnapshot } from '../../../../lib/transport/ws-client.js';
-import { getClientCellDebugSnapshot as getClientCellDebugSnapshotRuntime } from './drag-debug-runtime.js';
+import {
+  getLoadedDebugRuntime,
+  loadDebugRuntime,
+} from './debug-runtime-loader.js';
 import {
   clearActiveInput as clearActiveInputRuntime,
   setActiveInput as setActiveInputRuntime,
 } from './selection-runtime.js';
-import { readLinkedInputValue as readLinkedInputValueRuntime } from './report-runtime.js';
 import { findSheetIdByName as findSheetIdByNameRuntime } from './formula-mention-runtime.js';
 
 export function installRuntimeCoreMethods(SpreadsheetApp) {
@@ -81,10 +83,6 @@ export function installRuntimeCoreMethods(SpreadsheetApp) {
     return findSheetIdByNameRuntime(this, sheetName);
   };
 
-  SpreadsheetApp.prototype.readLinkedInputValue = function (sheetId, cellId) {
-    return readLinkedInputValueRuntime(this, sheetId, cellId);
-  };
-
   SpreadsheetApp.prototype.renderCurrentSheetFromStorage = function () {
     renderCurrentSheetFromStorageRuntime(this);
   };
@@ -131,11 +129,30 @@ export function installRuntimeCoreMethods(SpreadsheetApp) {
     startUncomputedMonitorRuntime(this);
   };
 
+  SpreadsheetApp.prototype.loadDebugRuntime = function () {
+    return loadDebugRuntime();
+  };
+
   SpreadsheetApp.prototype.getClientCellDebugSnapshot = function (cellIds) {
-    return getClientCellDebugSnapshotRuntime(
+    var runtime = getLoadedDebugRuntime();
+    if (!runtime) {
+      void loadDebugRuntime();
+      return null;
+    }
+    return runtime.getClientCellDebugSnapshot(
       this,
       Array.isArray(cellIds) ? cellIds : [],
       arguments.length > 1 ? arguments[1] : {},
+    );
+  };
+
+  SpreadsheetApp.prototype.getClientCellDebugSnapshotAsync = function (cellIds) {
+    return loadDebugRuntime().then((runtime) =>
+      runtime.getClientCellDebugSnapshot(
+        this,
+        Array.isArray(cellIds) ? cellIds : [],
+        arguments.length > 1 ? arguments[1] : {},
+      ),
     );
   };
 

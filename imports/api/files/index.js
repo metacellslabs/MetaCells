@@ -23,6 +23,10 @@ import {
 import { describeImageWithAI } from '../ai/index.js';
 import { debugLog } from '../../lib/debug-log.js';
 import { createImageAttachmentThumbnails } from './image-thumbnail-pipeline.js';
+import {
+  enqueueImageAttachmentThumbnailRepair,
+  IMAGE_THUMBNAIL_REPAIR_JOB_TYPE,
+} from './image-thumbnail-repair-queue.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 
 const execFile = util.promisify(execFileCallback);
@@ -201,6 +205,27 @@ async function maybeCreateImageAttachmentThumbnails({
   }
 }
 
+async function buildImageThumbnailRepairResult({
+  binaryArtifactId,
+  fileName,
+  mimeType,
+  buffer,
+  queueMeta,
+}) {
+  const normalizedBinaryArtifactId = String(binaryArtifactId || '').trim();
+  const thumbnails = await maybeCreateImageAttachmentThumbnails({
+    fileName,
+    mimeType,
+    buffer,
+    queueMeta,
+    binaryArtifactId: normalizedBinaryArtifactId,
+  });
+  return {
+    binaryArtifactId: normalizedBinaryArtifactId,
+    thumbnails: normalizeAttachmentThumbnails(thumbnails),
+  };
+}
+
 function buildImageAttachmentInfoResult(
   fileName,
   mimeType,
@@ -321,6 +346,67 @@ async function extractAttachmentContent({
       buffer,
     }),
     info: '',
+  };
+}
+
+export async function describeImageAttachmentArtifact(binaryArtifactId, options = {}) {
+  const normalizedBinaryArtifactId = String(binaryArtifactId || '').trim();
+  if (!normalizedBinaryArtifactId) {
+    throw new AppError('files-missing', 'Attached file artifact not found');
+  }
+  const binary = await getArtifactBinary(normalizedBinaryArtifactId);
+  if (!binary || !binary.buffer || !binary.buffer.length) {
+    throw new AppError('files-missing', 'Attached file artifact not found');
+  }
+  const queueMeta = normalizeQueueMeta(options && options.queueMeta);
+  const extracted = await extractAttachmentContent({
+    fileName: String(binary.fileName || 'Attached image'),
+    mimeType: String(binary.mimeType || ''),
+    buffer: binary.buffer,
+    queueMeta,
+    binaryArtifactId: normalizedBinaryArtifactId,
+  });
+  const extractedPayload =
+    extracted && typeof extracted === 'object'
+      ? extracted
+      : { content: String(extracted == null ? '' : extracted), info: '' };
+  const content = String(extractedPayload.content || '').trim();
+  const info = String(extractedPayload.info || '').trim();
+  const thumbnails = normalizeAttachmentThumbnails(extractedPayload.thumbnails);
+  let contentArtifactId = '';
+  if (content) {
+    const contentArtifact = await createTextArtifact({
+      text: content,
+      mimeType: 'text/plain; charset=utf-8',
+      fileName: `${String(binary.fileName || 'attachment')}.txt`,
+      owner: queueMeta
+        ? {
+            ownerType: 'workbook-cell',
+            ownerId: [
+              String(queueMeta.sheetDocumentId || ''),
+              String(queueMeta.activeSheetId || ''),
+              String(queueMeta.sourceCellId || '').toUpperCase(),
+            ].join(':'),
+          }
+        : {
+            ownerType: 'attachment-artifact',
+            ownerId: normalizedBinaryArtifactId,
+          },
+    });
+    contentArtifactId = String((contentArtifact && contentArtifact._id) || '').trim();
+  }
+  return {
+    name: String(binary.fileName || 'Attached image'),
+    type: String(binary.mimeType || '').trim(),
+    content,
+    contentArtifactId,
+    binaryArtifactId: normalizedBinaryArtifactId,
+    downloadUrl: buildArtifactPath(normalizedBinaryArtifactId),
+    previewUrl: isImageLikeMime(binary.mimeType)
+      ? buildArtifactPath(normalizedBinaryArtifactId)
+      : '',
+    info,
+    ...(thumbnails ? { thumbnails } : {}),
   };
 }
 
@@ -501,6 +587,44 @@ registerJobHandler('files.extract_content', {
         normalizeQueueMeta(payload.queueMeta),
         String(payload.binaryArtifactId || '').trim(),
       ),
+    });
+  },
+});
+
+registerJobHandler(IMAGE_THUMBNAIL_REPAIR_JOB_TYPE, {
+  description: 'Durable image thumbnail generation for attachment fallback repair',
+  concurrency: () => getJobSettingsSync().fileExtractConcurrency,
+  retryPolicy: {
+    maxAttempts: () => getJobSettingsSync().fileExtractMaxAttempts,
+    retryDelayMs: () => getJobSettingsSync().fileExtractRetryDelayMs,
+  },
+  timeoutMs: () => getJobSettingsSync().fileExtractTimeoutMs,
+  leaseTimeoutMs: () => getJobSettingsSync().fileExtractLeaseTimeoutMs,
+  heartbeatIntervalMs: () =>
+    getJobSettingsSync().fileExtractHeartbeatIntervalMs,
+  payloadSchema: {
+    binaryArtifactId: String,
+    queueMeta: queueMetaMatch,
+  },
+  payloadSchemaDescription:
+    'Object with binaryArtifactId and optional queueMeta for thumbnail repair',
+  idempotencyStrategy:
+    'dedupeKey is the workbook cell or binary artifact id for thumbnail repair',
+  run: async (job) => {
+    const payload = job && job.payload ? job.payload : {};
+    const normalizedBinaryArtifactId = String(
+      payload.binaryArtifactId || '',
+    ).trim();
+    const binary = await getArtifactBinary(normalizedBinaryArtifactId);
+    if (!binary || !binary.buffer || !binary.buffer.length) {
+      throw new AppError('files-missing', 'Attached file artifact not found');
+    }
+    return buildImageThumbnailRepairResult({
+      binaryArtifactId: normalizedBinaryArtifactId,
+      fileName: String(binary.fileName || 'Attached image'),
+      mimeType: String(binary.mimeType || ''),
+      buffer: binary.buffer,
+      queueMeta: normalizeQueueMeta(payload.queueMeta),
     });
   },
 });
@@ -731,64 +855,7 @@ registerMethods({
     async 'files.describeImageAttachment'(binaryArtifactId, options) {
       check(binaryArtifactId, String);
       check(options, extractOptionsMatch);
-      const normalizedBinaryArtifactId = String(binaryArtifactId || '').trim();
-      if (!normalizedBinaryArtifactId) {
-        throw new AppError('files-missing', 'Attached file artifact not found');
-      }
-      const binary = await getArtifactBinary(normalizedBinaryArtifactId);
-      if (!binary || !binary.buffer || !binary.buffer.length) {
-        throw new AppError('files-missing', 'Attached file artifact not found');
-      }
-      const queueMeta = normalizeQueueMeta(options && options.queueMeta);
-      const extracted = await extractAttachmentContent({
-        fileName: String(binary.fileName || 'Attached image'),
-        mimeType: String(binary.mimeType || ''),
-        buffer: binary.buffer,
-        queueMeta,
-        binaryArtifactId: normalizedBinaryArtifactId,
-      });
-      const extractedPayload =
-        extracted && typeof extracted === 'object'
-          ? extracted
-          : { content: String(extracted == null ? '' : extracted), info: '' };
-      const content = String(extractedPayload.content || '').trim();
-      const info = String(extractedPayload.info || '').trim();
-      const thumbnails = normalizeAttachmentThumbnails(extractedPayload.thumbnails);
-      let contentArtifactId = '';
-      if (content) {
-        const contentArtifact = await createTextArtifact({
-          text: content,
-          mimeType: 'text/plain; charset=utf-8',
-          fileName: `${String(binary.fileName || 'attachment')}.txt`,
-          owner: queueMeta
-            ? {
-                ownerType: 'workbook-cell',
-                ownerId: [
-                  String(queueMeta.sheetDocumentId || ''),
-                  String(queueMeta.activeSheetId || ''),
-                  String(queueMeta.sourceCellId || '').toUpperCase(),
-                ].join(':'),
-              }
-            : {
-                ownerType: 'attachment-artifact',
-                ownerId: normalizedBinaryArtifactId,
-              },
-        });
-        contentArtifactId = String((contentArtifact && contentArtifact._id) || '').trim();
-      }
-      return {
-        name: String(binary.fileName || 'Attached image'),
-        type: String(binary.mimeType || '').trim(),
-        content,
-        contentArtifactId,
-        binaryArtifactId: normalizedBinaryArtifactId,
-        downloadUrl: buildArtifactPath(normalizedBinaryArtifactId),
-        previewUrl: isImageLikeMime(binary.mimeType)
-          ? buildArtifactPath(normalizedBinaryArtifactId)
-          : '',
-        info,
-        ...(thumbnails ? { thumbnails } : {}),
-      };
+      return describeImageAttachmentArtifact(binaryArtifactId, options);
     },
     async 'files.extractContent'(fileName, mimeType, base64Data, options) {
       check(fileName, String);

@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { registerMethods, getMethodHandler } from '../lib/rpc.js';
-import { refreshLinkedReportInputValue } from '../imports/ui/metacell/runtime/report-linked-input-runtime.js';
+import {
+  createLinkedReportFileElement,
+  refreshLinkedReportInputValue,
+} from '../imports/ui/metacell/runtime/report-linked-input-runtime.js';
 
 function tick() {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -29,6 +32,41 @@ function createReportApp(overrides = {}) {
     },
     ...overrides,
   };
+}
+
+function createFakeElement(tagName) {
+  const element = {
+    tagName: String(tagName || '').toUpperCase(),
+    className: '',
+    dataset: {},
+    children: [],
+    style: {},
+    textContent: '',
+    title: '',
+    type: '',
+    src: '',
+    alt: '',
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+  };
+  element.classList = {
+    add(...tokens) {
+      const current = new Set(
+        String(element.className || '')
+          .split(/\s+/)
+          .map((token) => String(token || '').trim())
+          .filter(Boolean),
+      );
+      tokens.forEach((token) => {
+        const normalized = String(token || '').trim();
+        if (normalized) current.add(normalized);
+      });
+      element.className = Array.from(current).join(' ');
+    },
+  };
+  return element;
 }
 
 test('report linked input refresh prefers payload hydration when the local cell has a payload ref', async () => {
@@ -132,5 +170,55 @@ test('report linked input refresh falls back to cell content when no payload ref
       'sheets.cellPayload': originalCellPayload || undefined,
       'sheets.cellContent': originalCellContent || undefined,
     });
+  }
+});
+
+test('createLinkedReportFileElement uses the cell thumbnail for inline report image previews', () => {
+  const originalDocument = global.document;
+  global.document = {
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  try {
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return '__ATTACHMENT__:{"name":"poster.png","type":"image/png","downloadUrl":"/artifacts/original","previewUrl":"/artifacts/original","thumbnails":{"cell":{"url":"/artifacts/cell-thumb"},"preview":{"url":"/artifacts/preview-thumb"}}}';
+        },
+        getCellComputedValue() {
+          return '';
+        },
+        getCellDisplayValue() {
+          return '';
+        },
+        getCellMeta() {
+          return null;
+        },
+        storage: {
+          getCellRecord() {
+            return null;
+          },
+        },
+      },
+      parseAttachmentSource(raw) {
+        const value = String(raw || '');
+        if (!value.startsWith('__ATTACHMENT__:')) return null;
+        return JSON.parse(value.slice('__ATTACHMENT__:'.length));
+      },
+    });
+
+    const shell = createLinkedReportFileElement(app, {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      placeholder: '',
+    });
+    const imageFrame = shell.children[0];
+    const previewImage = imageFrame.children[0];
+
+    assert.equal(previewImage.src, '/artifacts/cell-thumb');
+  } finally {
+    global.document = originalDocument;
   }
 });

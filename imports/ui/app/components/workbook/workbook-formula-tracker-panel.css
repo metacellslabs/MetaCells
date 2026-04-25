@@ -1,0 +1,224 @@
+.formula-tracker-panel {
+  position: fixed;
+  top: calc(var(--toolbar-offset) + 12px);
+  right: 16px;
+  z-index: var(--z-mid);
+  width: min(320px, calc(100vw - 32px));
+  min-width: 280px;
+  max-width: 380px;
+  max-height: min(70vh, 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ink-alpha-2);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(180deg, var(--surface-alpha-3), var(--surface-alpha-3));
+  box-shadow: 0 16px 42px var(--ink-alpha-1);
+  backdrop-filter: blur(var(--blur-md));
+}
+
+.formula-tracker-panel.with-assistant-offset {
+  right: 452px;
+}
+
+.formula-tracker-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--ink-alpha-1);
+}
+
+.formula-tracker-title {
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+  line-height: var(--line-sm);
+}
+
+.formula-tracker-subtitle {
+  margin-top: 3px;
+  color: var(--text-softer);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
+.formula-tracker-close {
+  --ui-icon-button-size: 28px;
+  --ui-icon-button-border: var(--ink-alpha-1);
+  --ui-icon-button-radius: var(--radius-pill);
+  --ui-icon-button-bg: var(--surface-alpha-2);
+  --ui-icon-button-bg-hover: var(--surface-alpha-3);
+  --ui-icon-button-fg: var(--control-fg);
+  font-size: var(--type-lg);
+  line-height: var(--line-sm);
+}
+
+.formula-tracker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  overflow: auto;
+}
+
+.formula-tracker-item {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-1);
+  text-align: left;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.formula-tracker-item.active {
+  border-color: var(--ink-alpha-3);
+  background: var(--surface-alpha-3);
+}
+
+.formula-tracker-item:focus-visible {
+  outline: 2px solid var(--ink-alpha-2);
+  outline-offset: 1px;
+}
+
+.formula-tracker-item-title {
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+}
+
+.formula-tracker-item-subtitle {
+  color: var(--text-soft);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.formula-tracker-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.formula-tracker-tag {
+  --ui-pill-height: 20px;
+  --ui-pill-padding: 0 8px;
+  --ui-pill-bg: var(--surface-alpha-3);
+  --ui-pill-fg: var(--accent-strong);
+  font-size: var(--type-sm);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.formula-tracker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.formula-tracker-action {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-alpha-2);
+  color: var(--text-ink);
+  font-size: var(--type-sm);
+  font-weight: 600;
+}
+
+.formula-tracker-action:hover {
+  background: var(--surface-alpha-3);
+}
+
+.formula-tracker-item-meta {
+  color: var(--text-soft);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
+.formula-tracker-item-preview {
+  color: var(--accent-strong);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.formula-tracker-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--ink-alpha-1);
+  border-radius: var(--radius-md);
+  color: var(--text-soft);
+  font-size: var(--type-md);
+  text-align: center;
+  background: var(--surface-alpha-1);
+}
+
+.formula-tracker-import {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--ink-alpha-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-2);
+  text-align: left;
+}
+
+.formula-tracker-import-title {
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+}
+
+.formula-tracker-import-subtitle {
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
+.formula-tracker-notice {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
+.formula-tracker-notice.is-success {
+  background: var(--surface-alpha-3);
+  color: var(--accent-strong);
+}
+
+.formula-tracker-notice.is-error {
+  background: var(--surface-alpha-3);
+  color: var(--warning-strong);
+}
+
+.formula-tracker-notice.is-info {
+  background: var(--surface-alpha-3);
+  color: var(--overlay-ink);
+}
+
+@media (max-width: 900px) {
+  .formula-tracker-panel,
+  .formula-tracker-panel.with-assistant-offset {
+    top: auto;
+    right: 8px;
+    left: 8px;
+    bottom: 8px;
+    width: auto;
+    max-width: none;
+    max-height: min(52vh, 520px);
+  }
+}

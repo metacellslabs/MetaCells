@@ -6,8 +6,10 @@ import {
   getHubPublishBlockedReason,
   useAuth,
 } from '../auth.jsx';
+import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
 import './marketplace-page.css';
 import './settings-page.css';
@@ -604,24 +606,35 @@ export function MarketplacePage() {
         contentClassName="app-page-shell-content marketplace-content"
         header={
           <AppPageHeader
-            title="Marketplace"
-            subtitle="Browse and install."
-            aside={
-              <div className="marketplace-header-actions">
-                <Link className="home-secondary-link app-page-back-link" to="/run">
-                  ← Back
+            showLogo={false}
+            showAccountMenu={false}
+            top={
+              <div className="marketplace-topbar">
+                <Link className="app-page-header__brand marketplace-brand" to="/" aria-label="Go to home">
+                  <MetaCellsLogo
+                    className="app-page-header__logo marketplace-logo"
+                    decorative
+                  />
                 </Link>
-                {!hubPublishReady && auth.ready === true ? (
-                  <button
-                    type="button"
-                    className="settings-primary-button marketplace-signin-button"
-                    onClick={handleHubSignIn}
-                  >
-                    Continue with Google
-                  </button>
-                ) : null}
+                <div className="marketplace-header-actions">
+                  <Link className="home-secondary-link app-page-back-link" to="/run">
+                    ← Back
+                  </Link>
+                  {!hubPublishReady && auth.ready === true ? (
+                    <button
+                      type="button"
+                      className="settings-primary-button marketplace-signin-button"
+                      onClick={handleHubSignIn}
+                    >
+                      Continue with Google
+                    </button>
+                  ) : null}
+                  <AccountDropdown />
+                </div>
               </div>
             }
+            title="Marketplace"
+            subtitle="Browse and install."
           />
         }
         sidebar={null}

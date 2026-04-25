@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { getFormulaBarDisplayValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 import { OverlayDropdown } from './WorkbookOverlayDropdown.jsx';
 import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
+import './workbook-attachment-overlays.css';
+import './workbook-fullscreen-overlay.css';
 
 export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
   const closeButtonRef = useRef(null);

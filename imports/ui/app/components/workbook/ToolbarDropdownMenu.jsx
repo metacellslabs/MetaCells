@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import './toolbar-dropdown-menu.css';
 
 export function ToolbarDropdown({
   className = '',

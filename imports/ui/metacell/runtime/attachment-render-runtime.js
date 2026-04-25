@@ -186,6 +186,7 @@ function renderStandardAttachmentChip(
   var previewKind = getAttachmentPreviewKind(meta);
   var previewDisplayUrl = previewKind === 'image' ? previewUrl : downloadUrl;
   var previewSourceUrl = downloadUrl || previewUrl;
+  var inlinePreviewUrl = cellPreviewUrl || previewUrl;
   var previewAttrs =
     previewKind && (previewDisplayUrl || previewSourceUrl)
       ? " data-preview-kind='" +
@@ -210,7 +211,7 @@ function renderStandardAttachmentChip(
     previewAttrs +
     (isImage
       ? " style=\"background-image:url('" +
-        grid.escapeHtml(cellPreviewUrl || previewUrl) +
+        grid.escapeHtml(inlinePreviewUrl) +
         "')\""
       : '') +
     '>' +
@@ -225,7 +226,7 @@ function renderStandardAttachmentChip(
     '</button>' +
     (isImage
       ? "<div class='attachment-image-preview'><img src='" +
-        grid.escapeHtml(previewUrl) +
+        grid.escapeHtml(inlinePreviewUrl) +
         "' alt='" +
         (name || 'Attached image') +
         "' /></div>"

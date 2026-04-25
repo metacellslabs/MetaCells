@@ -836,6 +836,136 @@ describe('metacells', function () {
     );
   });
 
+  it('preserves attachment thumbnails in action request media payloads', async function () {
+    const {
+      ensureActionRequest,
+      ActionRequests,
+      ActionResponses,
+      ActionDeliveries,
+    } = await import('../imports/api/actions/index.js');
+    const { buildAttachmentSourceValue } = await import('../imports/api/artifacts/index.js');
+
+    await ActionRequests.removeAsync({});
+    await ActionResponses.removeAsync({});
+    await ActionDeliveries.removeAsync({});
+
+    const request = await ensureActionRequest({
+      actorId: 'local-user',
+      kind: 'confirm',
+      formulaName: 'CONFIRM',
+      scope: 'cell-evaluation',
+      sheetDocumentId: 'sheet-doc-media-thumbnails',
+      sheetId: 'sheet-1',
+      cellId: 'B7',
+      message: 'Review attachment',
+      media: buildAttachmentSourceValue({
+        name: 'poster.png',
+        type: 'image/png',
+        binaryArtifactId: 'binary-1',
+        downloadUrl: '/artifacts/original-art',
+        previewUrl: '/artifacts/original-art',
+        thumbnails: {
+          cell: {
+            url: '/artifacts/cell-art',
+          },
+          preview: {
+            url: '/artifacts/preview-art',
+          },
+        },
+      }),
+    });
+
+    assert.deepStrictEqual(request.payload.media.thumbnails, {
+      cell: {
+        binaryArtifactId: '',
+        url: '/artifacts/cell-art',
+        width: 0,
+        height: 0,
+        type: '',
+        name: '',
+      },
+      preview: {
+        binaryArtifactId: '',
+        url: '/artifacts/preview-art',
+        width: 0,
+        height: 0,
+        type: '',
+        name: '',
+      },
+    });
+  });
+
+  it('backfills thumbnails for legacy pending action request media during listPending', async function () {
+    const {
+      ActionRequests,
+      ActionResponses,
+      ActionDeliveries,
+      listPendingActionRequestsForActor,
+    } = await import('../imports/api/actions/index.js');
+    const {
+      createBinaryArtifact,
+      buildArtifactPath,
+    } = await import('../imports/api/artifacts/index.js');
+
+    await ActionRequests.removeAsync({});
+    await ActionResponses.removeAsync({});
+    await ActionDeliveries.removeAsync({});
+
+    const binaryArtifact = await createBinaryArtifact({
+      fileName: 'legacy-poster.png',
+      mimeType: 'image/png',
+      base64Data:
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5c8AAAAASUVORK5CYII=',
+    });
+
+    await ActionRequests.insertAsync({
+      _id: 'legacy-thumbless-request',
+      kind: 'confirm',
+      scope: 'cell-evaluation',
+      sheetDocumentId: 'sheet-doc-legacy-thumbs',
+      sheetId: 'sheet-1',
+      cellId: 'B7',
+      formulaName: 'CONFIRM',
+      status: 'pending',
+      statusText: 'Waiting for confirmation',
+      resolutionPolicy: {
+        mode: 'single',
+        requiredApprovals: 1,
+        eligibleActors: ['local-user'],
+        rejectionPolicy: 'single-cancel-fails',
+      },
+      payload: {
+        text: 'Legacy request',
+        media: {
+          kind: 'attachment',
+          name: 'legacy-poster.png',
+          type: 'image/png',
+          binaryArtifactId: binaryArtifact._id,
+          downloadUrl: buildArtifactPath(binaryArtifact._id),
+          previewUrl: buildArtifactPath(binaryArtifact._id),
+        },
+      },
+      aggregate: {
+        approvalsCount: 0,
+        rejectionsCount: 0,
+        pendingActorsCount: 1,
+        respondedActorsCount: 0,
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const items = await listPendingActionRequestsForActor('local-user', {
+      sheetDocumentId: 'sheet-doc-legacy-thumbs',
+    });
+
+    assert.ok(items[0].payload.media.thumbnails);
+    assert.ok(items[0].payload.media.thumbnails.preview.url.startsWith('/artifacts/'));
+
+    const stored = await ActionRequests.findOneAsync({ _id: 'legacy-thumbless-request' });
+    assert.ok(stored.payload.media.thumbnails);
+  });
+
   it('AUDIO formula delegates audio generation to aiService and returns attachment source', async function () {
     const { default: AUDIO } = await import('../imports/engine/formulas/AUDIO.js');
 

@@ -211,14 +211,18 @@ export function SheetFormulaBarMainRow({
     surfaceStatusUi.label || (surfaceStatus === 'processing' ? 'Busy' : 'Idle'),
   );
   const surfaceStatusDetail = String(surfaceStatusUi.detail || '');
+  const isAccountMenuVisible =
+    showAccountMenu && auth.enabled === true && auth.authenticated === true;
+  const showInlineHelp = isVisible('help') && !isAccountMenuVisible;
+  const showUpdateAction = isVisible('updateAi');
   const showBrandZone = isVisible('home') || isVisible('workbookName');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
-  const showActionsZone =
-    isVisible('updateAi') ||
+  const showPrimaryActions =
     isVisible('assistant') ||
-    isVisible('help') ||
+    showInlineHelp ||
     typeof onOpenApprovals === 'function' ||
-    (showAccountMenu && auth.enabled === true && auth.authenticated === true);
+    isAccountMenuVisible;
+  const showActionsZone = showModesZone || showPrimaryActions || showUpdateAction;
 
   const clearWorkbookPickerCloseTimer = () => {
     if (workbookPickerCloseTimerRef.current != null) {
@@ -425,101 +429,101 @@ export function SheetFormulaBarMainRow({
                 ) : null}
                 {isVisible('workbookName') ? (
                   <div className="workbook-name-combo">
-                  <input
-                    id="workbook-name-input"
-                    type="text"
-                    data-testid="workbook-name-input"
-                    value={workbookName}
-                    onChange={(event) => setWorkbookName(event.target.value)}
-                    onBlur={commitWorkbookRename}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        event.currentTarget.blur();
-                      }
-                      if (event.key === 'Escape') {
-                        setWorkbookName(String(currentWorkbookName || ''));
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    placeholder="Metacell name"
-                    disabled={isRenaming}
-                  />
-                  <div
-                    className="workbook-picker"
-                    ref={workbookPickerRef}
-                    onMouseEnter={() => {
-                      clearWorkbookPickerCloseTimer();
-                    }}
-                    onMouseLeave={(event) => {
-                      if (
-                        !workbookPickerOpen ||
-                        shouldIgnoreToolbarMouseLeave(event)
-                      ) {
-                        return;
-                      }
-                      scheduleWorkbookPickerClose();
-                    }}
-                  >
-                    <button
-                      id="workbook-picker-button"
-                      type="button"
-                      data-testid="workbook-picker-button"
-                      className="workbook-picker-link"
-                      aria-label="Select workbook"
-                      title="Select workbook"
-                      aria-haspopup="menu"
-                      aria-expanded={workbookPickerOpen ? 'true' : 'false'}
-                      onMouseDown={preventToolbarFocusSteal}
-                      onClick={() => {
-                        clearWorkbookPickerCloseTimer();
-                        if (!workbookPickerOpen) {
-                          announceToolbarMenuOpen('workbookPicker');
+                    <input
+                      id="workbook-name-input"
+                      type="text"
+                      data-testid="workbook-name-input"
+                      value={workbookName}
+                      onChange={(event) => setWorkbookName(event.target.value)}
+                      onBlur={commitWorkbookRename}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          event.currentTarget.blur();
                         }
-                        setWorkbookPickerOpen(!workbookPickerOpen);
+                        if (event.key === 'Escape') {
+                          setWorkbookName(String(currentWorkbookName || ''));
+                          event.currentTarget.blur();
+                        }
+                      }}
+                      placeholder="Metacell name"
+                      disabled={isRenaming}
+                    />
+                    <div
+                      className="workbook-picker"
+                      ref={workbookPickerRef}
+                      onMouseEnter={() => {
+                        clearWorkbookPickerCloseTimer();
+                      }}
+                      onMouseLeave={(event) => {
+                        if (
+                          !workbookPickerOpen ||
+                          shouldIgnoreToolbarMouseLeave(event)
+                        ) {
+                          return;
+                        }
+                        scheduleWorkbookPickerClose();
                       }}
                     >
-                      <LucideIcon size={14}>
-                        <path d="M6 9l6 6 6-6" />
-                      </LucideIcon>
-                    </button>
-                    <ToolbarDropdownPopover
-                      id="workbook-picker-popover"
-                      className="named-cell-jump-popover workbook-picker-popover"
-                      hidden={!workbookPickerOpen}
-                      onClick={handleWorkbookPickerPopoverClick}
-                    >
-                      {workbookPickerLoading ? (
-                        <div className="named-cell-jump-empty workbook-picker-empty">
-                          Loading...
-                        </div>
-                      ) : workbookPickerItems.length ? (
-                        workbookPickerItems.map((item) => {
-                          const workbookId = String((item && item._id) || '');
-                          const workbookLabel = String(
-                            (item && item.name) || workbookId || 'Untitled workbook',
-                          );
-                          return (
-                            <ToolbarDropdownOption
-                              key={workbookId}
-                              className="named-cell-jump-option workbook-picker-option"
-                              isActive={workbookId === String(ui.sheetDocumentId || '')}
-                              data-workbook-id={workbookId}
-                              onMouseDown={preventToolbarFocusSteal}
-                            >
-                              <span className="named-cell-jump-name">
-                                {workbookLabel}
-                              </span>
-                            </ToolbarDropdownOption>
-                          );
-                        })
-                      ) : (
-                        <div className="named-cell-jump-empty workbook-picker-empty">
-                          No workbooks
-                        </div>
-                      )}
-                    </ToolbarDropdownPopover>
-                  </div>
+                      <button
+                        id="workbook-picker-button"
+                        type="button"
+                        data-testid="workbook-picker-button"
+                        className="workbook-picker-link"
+                        aria-label="Select workbook"
+                        title="Select workbook"
+                        aria-haspopup="menu"
+                        aria-expanded={workbookPickerOpen ? 'true' : 'false'}
+                        onMouseDown={preventToolbarFocusSteal}
+                        onClick={() => {
+                          clearWorkbookPickerCloseTimer();
+                          if (!workbookPickerOpen) {
+                            announceToolbarMenuOpen('workbookPicker');
+                          }
+                          setWorkbookPickerOpen(!workbookPickerOpen);
+                        }}
+                      >
+                        <LucideIcon size={14}>
+                          <path d="M6 9l6 6 6-6" />
+                        </LucideIcon>
+                      </button>
+                      <ToolbarDropdownPopover
+                        id="workbook-picker-popover"
+                        className="named-cell-jump-popover workbook-picker-popover"
+                        hidden={!workbookPickerOpen}
+                        onClick={handleWorkbookPickerPopoverClick}
+                      >
+                        {workbookPickerLoading ? (
+                          <div className="named-cell-jump-empty workbook-picker-empty">
+                            Loading...
+                          </div>
+                        ) : workbookPickerItems.length ? (
+                          workbookPickerItems.map((item) => {
+                            const workbookId = String((item && item._id) || '');
+                            const workbookLabel = String(
+                              (item && item.name) || workbookId || 'Untitled workbook',
+                            );
+                            return (
+                              <ToolbarDropdownOption
+                                key={workbookId}
+                                className="named-cell-jump-option workbook-picker-option"
+                                isActive={workbookId === String(ui.sheetDocumentId || '')}
+                                data-workbook-id={workbookId}
+                                onMouseDown={preventToolbarFocusSteal}
+                              >
+                                <span className="named-cell-jump-name">
+                                  {workbookLabel}
+                                </span>
+                              </ToolbarDropdownOption>
+                            );
+                          })
+                        ) : (
+                          <div className="named-cell-jump-empty workbook-picker-empty">
+                            No workbooks
+                          </div>
+                        )}
+                      </ToolbarDropdownPopover>
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -533,208 +537,259 @@ export function SheetFormulaBarMainRow({
         data-testid="attach-file-input"
         hidden
       />
-      {showModesZone || showActionsZone ? (
+      {showActionsZone ? (
         <div className={getZoneClassName('actions')}>
-          {showModesZone ? (
-            <div className="formula-cluster formula-cluster-modes">
-              <div
-                className="formula-icon-select"
-                style={{ display: isVisible('aiMode') ? undefined : 'none' }}
-              >
-                <div
-                  className="ai-mode-picker"
-                  ref={aiModePickerRef}
-                  onMouseEnter={() => {
-                    clearAIModePickerCloseTimer();
-                  }}
-                  onMouseLeave={(event) => {
-                    if (
-                      !aiModeUi.pickerOpen ||
-                      shouldIgnoreToolbarMouseLeave(event)
-                    ) {
-                      return;
-                    }
-                    scheduleAIModePickerClose();
-                  }}
-                >
-                  <div>
-                  <button
-                    id="ai-mode"
-                    type="button"
-                    data-testid="ai-mode-button"
-                    aria-label="AI mode"
-                    title="AI mode"
-                    aria-haspopup="menu"
-                    aria-expanded={aiModeUi.pickerOpen ? 'true' : 'false'}
-                    data-ai-mode-current={String(aiModeUi.mode || 'manual')}
-                    onMouseDown={preventToolbarFocusSteal}
-                    onClick={() => {
-                      if (!aiModeUi.pickerOpen) {
-                        announceToolbarMenuOpen('aiMode');
-                      }
-                      onToggleAIModePicker();
-                    }}
-                  >
-                    <span className="toolbar-mode-icon" aria-hidden="true">
-                      {aiModeUi.mode === 'auto' ? (
-                        <LucideIcon size={16}>
-                          <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z" />
-                          <path d="M19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z" />
-                          <path d="M5 14l.8 2.2L8 17l-2.2.8L5 20l-.8-2.2L2 17l2.2-.8L5 14Z" />
-                        </LucideIcon>
-                      ) : (
-                        <LucideIcon size={16}>
-                          <path d="M9 11V5a3 3 0 0 1 6 0v6" />
-                          <path d="M6 11h12" />
-                          <path d="M8 11v4a4 4 0 0 0 8 0v-4" />
-                          <path d="M12 19v2" />
-                        </LucideIcon>
-                      )}
-                    </span>
-                    <span className="toolbar-mode-label">
-                      {aiModeUi.mode === 'auto' ? 'Automatic' : 'Manual'}
-                    </span>
-                  </button>
-                  <ToolbarDropdownPopover
-                    id="ai-mode-popover"
-                    className="ai-mode-popover"
-                    hidden={!aiModeUi.pickerOpen}
-                    onClick={handleAIModePopoverClick}
-                  >
-                    <ToolbarDropdownOption
-                      data-testid="ai-mode-option"
-                      className="ai-mode-option"
-                      isActive={aiModeUi.mode === 'auto'}
-                      data-ai-mode="auto"
+          <div className="formula-bar-main-tray">
+            {showModesZone || showPrimaryActions ? (
+              <div className="formula-bar-main-tray-primary">
+                {showModesZone ? (
+                  <div className="formula-cluster formula-cluster-modes">
+                    <div
+                      className="formula-icon-select"
+                      style={{ display: isVisible('aiMode') ? undefined : 'none' }}
                     >
-                      Auto AI
-                    </ToolbarDropdownOption>
-                    <ToolbarDropdownOption
-                      data-testid="ai-mode-option"
-                      className="ai-mode-option"
-                      isActive={!aiModeUi.mode || aiModeUi.mode === 'manual'}
-                      data-ai-mode="manual"
+                      <div
+                        className="ai-mode-picker"
+                        ref={aiModePickerRef}
+                        onMouseEnter={() => {
+                          clearAIModePickerCloseTimer();
+                        }}
+                        onMouseLeave={(event) => {
+                          if (
+                            !aiModeUi.pickerOpen ||
+                            shouldIgnoreToolbarMouseLeave(event)
+                          ) {
+                            return;
+                          }
+                          scheduleAIModePickerClose();
+                        }}
+                      >
+                        <div>
+                          <button
+                            id="ai-mode"
+                            type="button"
+                            data-testid="ai-mode-button"
+                            aria-label="AI mode"
+                            title="AI mode"
+                            aria-haspopup="menu"
+                            aria-expanded={aiModeUi.pickerOpen ? 'true' : 'false'}
+                            data-ai-mode-current={String(aiModeUi.mode || 'manual')}
+                            onMouseDown={preventToolbarFocusSteal}
+                            onClick={() => {
+                              if (!aiModeUi.pickerOpen) {
+                                announceToolbarMenuOpen('aiMode');
+                              }
+                              onToggleAIModePicker();
+                            }}
+                          >
+                            <span className="toolbar-mode-icon" aria-hidden="true">
+                              {aiModeUi.mode === 'auto' ? (
+                                <LucideIcon size={16}>
+                                  <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z" />
+                                  <path d="M19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z" />
+                                  <path d="M5 14l.8 2.2L8 17l-2.2.8L5 20l-.8-2.2L2 17l2.2-.8L5 14Z" />
+                                </LucideIcon>
+                              ) : (
+                                <LucideIcon size={16}>
+                                  <path d="M9 11V5a3 3 0 0 1 6 0v6" />
+                                  <path d="M6 11h12" />
+                                  <path d="M8 11v4a4 4 0 0 0 8 0v-4" />
+                                  <path d="M12 19v2" />
+                                </LucideIcon>
+                              )}
+                            </span>
+                            <span className="toolbar-mode-label">
+                              {aiModeUi.mode === 'auto' ? 'Automatic' : 'Manual'}
+                            </span>
+                          </button>
+                          <ToolbarDropdownPopover
+                            id="ai-mode-popover"
+                            className="ai-mode-popover"
+                            hidden={!aiModeUi.pickerOpen}
+                            onClick={handleAIModePopoverClick}
+                          >
+                            <ToolbarDropdownOption
+                              data-testid="ai-mode-option"
+                              className="ai-mode-option"
+                              isActive={aiModeUi.mode === 'auto'}
+                              data-ai-mode="auto"
+                            >
+                              Auto AI
+                            </ToolbarDropdownOption>
+                            <ToolbarDropdownOption
+                              data-testid="ai-mode-option"
+                              className="ai-mode-option"
+                              isActive={!aiModeUi.mode || aiModeUi.mode === 'manual'}
+                              data-ai-mode="manual"
+                            >
+                              Manual AI
+                            </ToolbarDropdownOption>
+                          </ToolbarDropdownPopover>
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      className="formula-icon-select"
+                      style={{ display: isVisible('displayMode') ? undefined : 'none' }}
                     >
-                      Manual AI
-                    </ToolbarDropdownOption>
-                  </ToolbarDropdownPopover>
+                      <div
+                        className="display-mode-picker"
+                        ref={displayModePickerRef}
+                        onMouseEnter={() => {
+                          clearDisplayModePickerCloseTimer();
+                        }}
+                        onMouseLeave={(event) => {
+                          if (
+                            !displayModeUi.pickerOpen ||
+                            shouldIgnoreToolbarMouseLeave(event)
+                          ) {
+                            return;
+                          }
+                          scheduleDisplayModePickerClose();
+                        }}
+                      >
+                        <div>
+                          <button
+                            id="display-mode"
+                            type="button"
+                            data-testid="display-mode-button"
+                            aria-label="Display mode"
+                            title="Display mode"
+                            aria-haspopup="menu"
+                            aria-expanded={displayModeUi.pickerOpen ? 'true' : 'false'}
+                            data-display-mode-current={displayMode}
+                            onMouseDown={preventToolbarFocusSteal}
+                            onClick={() => {
+                              if (!displayModeUi.pickerOpen) {
+                                announceToolbarMenuOpen('displayMode');
+                              }
+                              onToggleDisplayModePicker();
+                            }}
+                          >
+                            <span className="toolbar-mode-icon" aria-hidden="true">
+                              {displayMode === 'formulas' ? (
+                                <LucideIcon size={16}>
+                                  <path d="M8 5h8" />
+                                  <path d="M8 19h8" />
+                                  <path d="M14 5 10 19" />
+                                </LucideIcon>
+                              ) : (
+                                <LucideIcon size={16}>
+                                  <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" />
+                                  <circle cx="12" cy="12" r="2.5" />
+                                </LucideIcon>
+                              )}
+                            </span>
+                            <span className="toolbar-mode-label">
+                              {displayMode === 'formulas' ? 'Formulas' : 'Values'}
+                            </span>
+                          </button>
+                          <ToolbarDropdownPopover
+                            id="display-mode-popover"
+                            className="display-mode-popover"
+                            hidden={!displayModeUi.pickerOpen}
+                            onClick={handleDisplayModePopoverClick}
+                          >
+                            <ToolbarDropdownOption
+                              data-testid="display-mode-option"
+                              className="display-mode-option"
+                              isActive={displayMode !== 'formulas'}
+                              data-display-mode="values"
+                            >
+                              Values
+                            </ToolbarDropdownOption>
+                            <ToolbarDropdownOption
+                              data-testid="display-mode-option"
+                              className="display-mode-option"
+                              isActive={displayMode === 'formulas'}
+                              data-display-mode="formulas"
+                            >
+                              Formulas
+                            </ToolbarDropdownOption>
+                          </ToolbarDropdownPopover>
+                        </div>
+                      </div>
+                    </div>
+                    {isVisible('surfaceStatus') ? (
+                      <span
+                        className={`surface-status-indicator is-${surfaceStatus}`}
+                        data-testid="surface-status"
+                        data-surface-scope={surfaceScope}
+                        data-surface-status={surfaceStatus}
+                        data-surface-processing={surfaceStatus === 'processing' ? 'true' : 'false'}
+                        title={
+                          surfaceStatusDetail
+                            ? `${surfaceScope}: ${surfaceStatusLabel} (${surfaceStatusDetail})`
+                            : `${surfaceScope}: ${surfaceStatusLabel}`
+                        }
+                        aria-label={
+                          surfaceStatusDetail
+                            ? `${surfaceScope} ${surfaceStatusLabel} ${surfaceStatusDetail}`
+                            : `${surfaceScope} ${surfaceStatusLabel}`
+                        }
+                      >
+                        <span
+                          className="surface-status-indicator-dot"
+                          aria-hidden="true"
+                        ></span>
+                        <span className="surface-status-indicator-label">
+                          {surfaceStatusLabel}
+                        </span>
+                      </span>
+                    ) : null}
                   </div>
-                </div>
-              </div>
-              <div
-                className="formula-icon-select"
-                style={{ display: isVisible('displayMode') ? undefined : 'none' }}
-              >
-                <div
-                  className="display-mode-picker"
-                  ref={displayModePickerRef}
-                  onMouseEnter={() => {
-                    clearDisplayModePickerCloseTimer();
-                  }}
-                  onMouseLeave={(event) => {
-                    if (
-                      !displayModeUi.pickerOpen ||
-                      shouldIgnoreToolbarMouseLeave(event)
-                    ) {
-                      return;
-                    }
-                    scheduleDisplayModePickerClose();
-                  }}
-                >
-                  <div>
-                  <button
-                    id="display-mode"
-                    type="button"
-                    data-testid="display-mode-button"
-                    aria-label="Display mode"
-                    title="Display mode"
-                    aria-haspopup="menu"
-                    aria-expanded={displayModeUi.pickerOpen ? 'true' : 'false'}
-                    data-display-mode-current={displayMode}
-                    onMouseDown={preventToolbarFocusSteal}
-                    onClick={() => {
-                      if (!displayModeUi.pickerOpen) {
-                        announceToolbarMenuOpen('displayMode');
-                      }
-                      onToggleDisplayModePicker();
-                    }}
-                  >
-                    <span className="toolbar-mode-icon" aria-hidden="true">
-                      {displayMode === 'formulas' ? (
-                        <LucideIcon size={16}>
-                          <path d="M8 5h8" />
-                          <path d="M8 19h8" />
-                          <path d="M14 5 10 19" />
-                        </LucideIcon>
-                      ) : (
-                        <LucideIcon size={16}>
-                          <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" />
-                          <circle cx="12" cy="12" r="2.5" />
-                        </LucideIcon>
-                      )}
-                    </span>
-                    <span className="toolbar-mode-label">
-                      {displayMode === 'formulas' ? 'Formulas' : 'Values'}
-                    </span>
-                  </button>
-                  <ToolbarDropdownPopover
-                    id="display-mode-popover"
-                    className="display-mode-popover"
-                    hidden={!displayModeUi.pickerOpen}
-                    onClick={handleDisplayModePopoverClick}
-                  >
-                    <ToolbarDropdownOption
-                      data-testid="display-mode-option"
-                      className="display-mode-option"
-                      isActive={displayMode !== 'formulas'}
-                      data-display-mode="values"
-                    >
-                      Values
-                    </ToolbarDropdownOption>
-                    <ToolbarDropdownOption
-                      data-testid="display-mode-option"
-                      className="display-mode-option"
-                      isActive={displayMode === 'formulas'}
-                      data-display-mode="formulas"
-                    >
-                      Formulas
-                    </ToolbarDropdownOption>
-                  </ToolbarDropdownPopover>
+                ) : null}
+                {showPrimaryActions ? (
+                  <div className="formula-cluster formula-cluster-actions">
+                    {isVisible('assistant') ? (
+                      <AssistantToolbarButton onClick={onToggleAssistantPanel} />
+                    ) : null}
+                    {typeof onOpenApprovals === 'function' ? (
+                      <ApprovalsToolbarButton
+                        count={approvalsCount}
+                        onClick={onOpenApprovals}
+                        pulseKey={approvalsPulseKey}
+                      />
+                    ) : null}
+                    {showInlineHelp ? (
+                      <button
+                        type="button"
+                        className="help-button"
+                        data-testid="help-button"
+                        onClick={onOpenHelp}
+                      >
+                        ?
+                      </button>
+                    ) : null}
+                    {isAccountMenuVisible ? (
+                      <AccountDropdown
+                        className="workbook-account-dropdown"
+                        triggerClassName="workbook-account-trigger"
+                        popoverClassName="workbook-account-popover"
+                        avatarClassName="workbook-account-avatar"
+                        triggerIconClassName="workbook-account-trigger-icon"
+                        menuCopyClassName="workbook-account-menu-copy"
+                        nameClassName="workbook-account-name"
+                        emailClassName="workbook-account-email"
+                        menuItems={
+                          isVisible('help')
+                            ? [
+                                {
+                                  id: 'help',
+                                  label: 'Help',
+                                  onSelect: onOpenHelp,
+                                },
+                              ]
+                            : []
+                        }
+                      />
+                    ) : null}
                   </div>
-                </div>
+                ) : null}
               </div>
-              {isVisible('surfaceStatus') ? (
-                <span
-                  className={`surface-status-indicator is-${surfaceStatus}`}
-                  data-testid="surface-status"
-                  data-surface-scope={surfaceScope}
-                  data-surface-status={surfaceStatus}
-                  data-surface-processing={surfaceStatus === 'processing' ? 'true' : 'false'}
-                  title={
-                    surfaceStatusDetail
-                      ? `${surfaceScope}: ${surfaceStatusLabel} (${surfaceStatusDetail})`
-                      : `${surfaceScope}: ${surfaceStatusLabel}`
-                  }
-                  aria-label={
-                    surfaceStatusDetail
-                      ? `${surfaceScope} ${surfaceStatusLabel} ${surfaceStatusDetail}`
-                      : `${surfaceScope} ${surfaceStatusLabel}`
-                  }
-                >
-                  <span
-                    className="surface-status-indicator-dot"
-                    aria-hidden="true"
-                  ></span>
-                  <span className="surface-status-indicator-label">
-                    {surfaceStatusLabel}
-                  </span>
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          {showActionsZone ? (
-            <div className="formula-cluster formula-cluster-actions">
-              {isVisible('updateAi') ? (
+            ) : null}
+            {showUpdateAction ? (
+              <div className="formula-bar-main-tray-secondary">
                 <button
                   id="update-ai"
                   type="button"
@@ -750,41 +805,9 @@ export function SheetFormulaBarMainRow({
                 >
                   {aiModeUi.updateButtonLoading ? 'Updating...' : 'Update'}
                 </button>
-              ) : null}
-              {isVisible('assistant') ? (
-                <AssistantToolbarButton onClick={onToggleAssistantPanel} />
-              ) : null}
-              {typeof onOpenApprovals === 'function' ? (
-                <ApprovalsToolbarButton
-                  count={approvalsCount}
-                  onClick={onOpenApprovals}
-                  pulseKey={approvalsPulseKey}
-                />
-              ) : null}
-              {isVisible('help') ? (
-                <button
-                  type="button"
-                  className="help-button"
-                  data-testid="help-button"
-                  onClick={onOpenHelp}
-                >
-                  ?
-                </button>
-              ) : null}
-              {showAccountMenu && auth.enabled === true && auth.authenticated === true ? (
-                <AccountDropdown
-                  className="workbook-account-dropdown"
-                  triggerClassName="workbook-account-trigger"
-                  popoverClassName="workbook-account-popover"
-                  avatarClassName="workbook-account-avatar"
-                  triggerIconClassName="workbook-account-trigger-icon"
-                  menuCopyClassName="workbook-account-menu-copy"
-                  nameClassName="workbook-account-name"
-                  emailClassName="workbook-account-email"
-                />
-              ) : null}
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

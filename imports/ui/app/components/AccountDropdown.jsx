@@ -29,6 +29,7 @@ export function AccountDropdown({
   settingsPath = '/settings',
   ariaLabel = 'Open account menu',
   title = 'Account',
+  menuItems = [],
 }) {
   const auth = useAuth();
   const location = useLocation();
@@ -38,6 +39,9 @@ export function AccountDropdown({
   const initials = useMemo(() => buildAvatarInitials(authUser), [authUser]);
   const isSettingsPage =
     String(location && location.pathname ? location.pathname : '') === settingsPath;
+  const visibleMenuItems = Array.isArray(menuItems)
+    ? menuItems.filter((item) => item && item.hidden !== true)
+    : [];
 
   if (!(auth.enabled === true && auth.authenticated === true)) {
     return null;
@@ -79,6 +83,20 @@ export function AccountDropdown({
           <span className={emailClassName}>{String(authUser.email || '').trim()}</span>
         ) : null}
       </div>
+      {visibleMenuItems.map((item) => (
+        <ToolbarDropdownOption
+          key={String(item.id || item.label || '')}
+          isActive={item.isActive === true}
+          onClick={() => {
+            setMenuOpen(false);
+            if (typeof item.onSelect === 'function') {
+              item.onSelect();
+            }
+          }}
+        >
+          {String(item.label || '').trim()}
+        </ToolbarDropdownOption>
+      ))}
       <ToolbarDropdownOption
         isActive={isSettingsPage}
         onClick={() => {

@@ -1,0 +1,59 @@
+.tabs-export-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.tabs-export-button {
+  flex: 0 0 auto;
+  height: var(--control-height-sm);
+  padding: 0 10px;
+  border-radius: var(--control-radius);
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  color: var(--control-fg);
+  font-size: var(--type-md);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tabs-export-button:hover {
+  border-color: var(--control-border-hover);
+  background: var(--control-bg-hover);
+  color: var(--control-fg-strong);
+}
+
+.tabs-export-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--z-mid);
+  display: grid;
+  gap: 6px;
+  min-width: 178px;
+  padding: 8px;
+  border: 1px solid var(--accent-alpha-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-3);
+  box-shadow: 0 18px 40px var(--ink-alpha-2);
+}
+
+.tabs-export-option {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+  text-align: left;
+  box-shadow: var(--shadow-none);
+}
+
+.tabs-export-option:hover {
+  background: var(--surface-alpha-3);
+  border-color: var(--ink-alpha-1);
+}

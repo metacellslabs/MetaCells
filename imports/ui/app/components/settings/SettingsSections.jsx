@@ -393,11 +393,35 @@ export function SettingsAIProvidersSection(props) {
     selectedProvider ||
     null;
   const showSelectedConfig = !!(selectedProvider && draft);
+  const [isMobileProviderLayout, setIsMobileProviderLayout] = useState(false);
+  const [showMobileProviderDetail, setShowMobileProviderDetail] = useState(false);
 
   useEffect(() => {
     if (!activeProviderId) return;
     setSelectedChipId(activeProviderId);
   }, [activeProviderId, setSelectedChipId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia('(max-width: 720px)');
+    const syncLayout = () => {
+      const mobile = mediaQuery.matches;
+      setIsMobileProviderLayout(mobile);
+      if (!mobile) {
+        setShowMobileProviderDetail(false);
+      }
+    };
+    syncLayout();
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', syncLayout);
+      return () => mediaQuery.removeEventListener('change', syncLayout);
+    }
+    mediaQuery.addListener(syncLayout);
+    return () => mediaQuery.removeListener(syncLayout);
+  }, []);
+
+  const showProviderList = !isMobileProviderLayout || !showMobileProviderDetail;
+  const showProviderDetail = !isMobileProviderLayout || showMobileProviderDetail;
 
   return (
     <>
@@ -405,8 +429,11 @@ export function SettingsAIProvidersSection(props) {
         <h2>AI Providers</h2>
       </div>
       {activeProvider ? (
-        <div className="settings-provider-browser">
-          <aside className="settings-provider-sidebar">
+        <div
+          className={`settings-provider-browser${isMobileProviderLayout ? ' settings-provider-browser--mobile' : ''}${showMobileProviderDetail ? ' settings-provider-browser--mobile-detail' : ''}`}
+        >
+          {showProviderList ? (
+            <aside className="settings-provider-sidebar">
             <div className="settings-provider-browser-list">
               {registeredProviders.map((provider) => {
                 const isSelected = selectedChipId === provider.id;
@@ -424,7 +451,12 @@ export function SettingsAIProvidersSection(props) {
                     key={provider.id}
                     type="button"
                     className={`settings-provider-browser-item${isSelected ? ' active' : ''}`}
-                    onClick={() => setSelectedChipId(provider.id)}
+                    onClick={() => {
+                      setSelectedChipId(provider.id);
+                      if (isMobileProviderLayout) {
+                        setShowMobileProviderDetail(true);
+                      }
+                    }}
                   >
                     <div className="settings-provider-browser-item-head">
                       <div className="settings-provider-browser-item-badges">
@@ -450,12 +482,23 @@ export function SettingsAIProvidersSection(props) {
                 );
               })}
             </div>
-          </aside>
+            </aside>
+          ) : null}
 
-          <div className="settings-provider-detail">
+          {showProviderDetail ? (
+            <div className="settings-provider-detail">
             <div className="settings-provider-config">
               <div className="settings-provider-config-head">
-                <div className="settings-provider-title">
+                <div className="settings-provider-title settings-provider-title--stacked">
+                  {isMobileProviderLayout ? (
+                    <button
+                      type="button"
+                      className="settings-provider-mobile-back"
+                      onClick={() => setShowMobileProviderDetail(false)}
+                    >
+                      {'<- Back'}
+                    </button>
+                  ) : null}
                   <strong>{selectedProvider.name}</strong>
                 </div>
               </div>
@@ -741,7 +784,8 @@ export function SettingsAIProvidersSection(props) {
                 </>
               ) : null}
             </div>
-          </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="settings-provider-config settings-provider-config-empty">

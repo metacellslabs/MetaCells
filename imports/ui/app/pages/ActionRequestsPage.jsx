@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link, useNavigate } from '../router.jsx';
+import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { ActionRequestCard } from '../components/actions/ActionRequestCard.jsx';
 import './actions-page.css';
 
@@ -161,16 +163,28 @@ export function ActionRequestsPage() {
       contentClassName="app-page-shell-content actions-page__content"
       header={
         <AppPageHeader
-          title="Approvals"
-          subtitle="Review and resolve requests created by formula evaluation."
-          aside={
-            <div className="actions-page__header-links">
-              <span className="actions-page__count">{requestCountText}</span>
-              <Link className="home-secondary-link app-page-back-link" to="/">
-                ← Back
+          className="actions-page__page-header"
+          showLogo={false}
+          showAccountMenu={false}
+          top={
+            <div className="actions-page__topbar">
+              <Link className="app-page-header__brand actions-page__brand" to="/" aria-label="Go to home">
+                <MetaCellsLogo
+                  className="app-page-header__logo actions-page__logo"
+                  decorative
+                />
               </Link>
+              <div className="actions-page__topbar-actions">
+                <span className="actions-page__count">{requestCountText}</span>
+                <Link className="home-secondary-link app-page-back-link" to="/">
+                  ← Back
+                </Link>
+                <AccountDropdown />
+              </div>
             </div>
           }
+          title="Approvals"
+          subtitle="Review and resolve requests created by formula evaluation."
         />
       }
       sidebar={null}

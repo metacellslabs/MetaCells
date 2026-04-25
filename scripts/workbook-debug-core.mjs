@@ -204,9 +204,15 @@ async function capturePageState(page, options = {}) {
       const workbookSnapshot =
         storage && typeof storage.snapshot === 'function' ? storage.snapshot() : null;
       const clientCellSnapshot =
-        typeof app.getClientCellDebugSnapshot === 'function'
-          ? app.getClientCellDebugSnapshot(normalizedCells, { includeSelection: true })
-          : null;
+        typeof app.getClientCellDebugSnapshotAsync === 'function'
+          ? await app.getClientCellDebugSnapshotAsync(normalizedCells, {
+              includeSelection: true,
+            })
+          : (typeof app.getClientCellDebugSnapshot === 'function'
+              ? app.getClientCellDebugSnapshot(normalizedCells, {
+                  includeSelection: true,
+                })
+              : null);
       const syncState =
         typeof syncController.getState === 'function' ? syncController.getState() : null;
       const syncLog =

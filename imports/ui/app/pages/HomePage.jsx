@@ -5,13 +5,35 @@ import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { Link, useNavigate } from '../router.jsx';
 import {
   buildVirtualFormulaDefinitionMap,
-  fetchSettingsCached,
   fetchVirtualFormulasCached,
 } from './ui-data-cache.js';
+import { fetchSettingsCachedLazy } from './load-ui-data-cache.js';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
+import { AccountDropdown } from '../components/AccountDropdown.jsx';
+import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
+import '../../../../client/styles/pages/home.css';
 import './settings-page.css';
+
+function BellIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M15 17H5.8a1 1 0 0 1-.8-1.6l1.4-1.9A5 5 0 0 0 7.4 10.5V9a4.6 4.6 0 1 1 9.2 0v1.5a5 5 0 0 0 1 2.99l1.4 1.9a1 1 0 0 1-.8 1.6H15Z" />
+      <path d="M10 19a2 2 0 0 0 4 0" />
+    </svg>
+  );
+}
 
 function isHiddenMobileRunSheet(sheet) {
   const name = String((sheet && sheet.name) || '').trim();
@@ -424,7 +446,7 @@ export function HomePage({ mode = 'run' }) {
   }, [loadAutomations]);
 
   useEffect(() => {
-    fetchSettingsCached()
+    fetchSettingsCachedLazy()
       .then((settings) => {
         const channels = Array.isArray(settings && settings.communicationChannels)
           ? settings.communicationChannels
@@ -978,57 +1000,58 @@ export function HomePage({ mode = 'run' }) {
         contentClassName={`app-page-shell-content${workspaceTab === 'playground' ? ' home-workspace-main' : ''}`}
         header={
           <AppPageHeader
-            showLogo={true}
-            title="Workspace"
-            subtitle="Run automations instantly - explore, experiment, and build your own to share."
-            aside={
-              <div className="home-dashboard-controls">
-                <div className="home-dashboard-nav">
-                  <div className="home-workspace-tabs" role="tablist" aria-label="Home workspace views">
-                    <Link
-                      to="/sandbox"
-                      role="tab"
-                      aria-selected={workspaceTab === 'playground'}
-                      className={`home-workspace-tab home-workspace-tab--sandbox${workspaceTab === 'playground' ? ' active' : ''}`}
-                    >
-                      Sandbox
-                    </Link>
-                    <Link
-                      to="/run"
-                      role="tab"
-                      aria-selected={workspaceTab === 'run'}
-                      className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
-                    >
-                      Run
-                    </Link>
+            showLogo={false}
+            showAccountMenu={false}
+            top={
+              <div className="home-dashboard-topbar">
+                <Link className="app-page-header__brand home-dashboard-brand" to="/" aria-label="Go to home">
+                  <MetaCellsLogo className="app-page-header__logo" decorative />
+                </Link>
+                <div className="home-dashboard-controls">
+                  <div className="home-dashboard-nav">
+                    <div className="home-workspace-tabs" role="tablist" aria-label="Home workspace views">
+                      <Link
+                        to="/sandbox"
+                        role="tab"
+                        aria-selected={workspaceTab === 'playground'}
+                        className={`home-workspace-tab home-workspace-tab--sandbox${workspaceTab === 'playground' ? ' active' : ''}`}
+                      >
+                        Sandbox
+                      </Link>
+                      <Link
+                        to="/run"
+                        role="tab"
+                        aria-selected={workspaceTab === 'run'}
+                        className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
+                      >
+                        Run
+                      </Link>
+                    </div>
                   </div>
-                </div>
-                <div className="home-dashboard-actions">
-                  <Link
-                    className="home-secondary-button"
-                    to="/settings"
-                    title="Configure AI, channels, and integrations"
-                  >
-                    Settings
-                  </Link>
-                  <Link
-                    className="home-secondary-button"
-                    to="/actions"
-                    title="Review pending confirmation requests"
-                  >
-                    Approvals
-                  </Link>
-                  <Link
-                    className="home-secondary-button"
-                    to="/marketplace"
-                    reloadDocument={true}
-                    title="Browse workbooks from the hub marketplace"
-                  >
-                    Marketplace
-                  </Link>
+                  <div className="home-dashboard-actions">
+                    <Link
+                      className="home-secondary-button"
+                      to="/marketplace"
+                      reloadDocument={true}
+                      title="Browse workbooks from the hub marketplace"
+                    >
+                      Marketplace
+                    </Link>
+                    <Link
+                      className="home-dashboard-approval-icon"
+                      to="/actions"
+                      aria-label="Open approvals"
+                      title="Review pending confirmation requests"
+                    >
+                      <BellIcon />
+                    </Link>
+                    <AccountDropdown />
+                  </div>
                 </div>
               </div>
             }
+            title="Workspace"
+            subtitle="Run automations instantly - explore, experiment, and build your own to share."
           />
         }
         sidebar={null}
@@ -1156,14 +1179,14 @@ export function HomePage({ mode = 'run' }) {
                           <div className="automation-list-actions">
                             <button
                               type="button"
-                              className="home-secondary-button automation-inline-button"
+                              className="home-secondary-button automation-inline-button automation-trigger-button"
                               onClick={() => handleConfigureAutomationTrigger(automation)}
                             >
                               Trigger
                             </button>
                             <button
                               type="button"
-                              className="home-secondary-button automation-inline-button"
+                              className="home-secondary-button automation-inline-button automation-run-list-button"
                               onClick={() =>
                                 firstAutomationFileField(automation)
                                   ? pickAutomationFile(automation)

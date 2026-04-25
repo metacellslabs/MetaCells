@@ -15,13 +15,16 @@ export function AppPageHeader({
   aside = null,
   compactLogo = false,
   showLogo = true,
+  showAccountMenu = true,
 }) {
   const auth = useAuth();
   const hasTitle = String(title || '').trim().length > 0;
   const hasSubtitle = String(subtitle || '').trim().length > 0;
   const hasMain = showLogo || top || hasTitle || hasSubtitle;
   const authAside =
-    auth.enabled === true && auth.authenticated === true ? <AccountDropdown /> : null;
+    showAccountMenu && auth.enabled === true && auth.authenticated === true
+      ? <AccountDropdown />
+      : null;
   const renderedAside =
     aside && authAside ? (
       <>
