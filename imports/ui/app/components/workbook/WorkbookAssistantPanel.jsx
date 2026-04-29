@@ -1,6 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
 
+function parseBillingTopUpMessage(content) {
+  const text = String(content || '');
+  if (
+    text.indexOf('/billing/top-up') === -1 &&
+    text.toLowerCase().indexOf('balance low') === -1 &&
+    text.toLowerCase().indexOf('top up your metacells balance') === -1
+  ) {
+    return null;
+  }
+  const match = text.match(/\/billing\/top-up[^\s"'<>)]*/);
+  return {
+    text: 'Balance low',
+    path: match ? String(match[0] || '') : '/billing/top-up',
+  };
+}
+
+function AssistantMessageBody({ content }) {
+  const billing = parseBillingTopUpMessage(content);
+  if (billing) {
+    return (
+      <>
+        <span>{billing.text}</span>
+        <a className="assistant-chat-billing-link" href={billing.path}>
+          Top up
+        </a>
+      </>
+    );
+  }
+  return <>{content}</>;
+}
+
 export function WorkbookAssistantPanel({ workbookUiState, appRef }) {
   const assistantUi =
     workbookUiState && workbookUiState.assistantUi
@@ -257,7 +288,9 @@ export function WorkbookAssistantPanel({ workbookUiState, appRef }) {
                     ) : null}
                   </div>
                 ) : null}
-                <div className="assistant-chat-message-body">{item.content}</div>
+                <div className="assistant-chat-message-body">
+                  <AssistantMessageBody content={item.content} />
+                </div>
               </div>
             ))
           ) : (

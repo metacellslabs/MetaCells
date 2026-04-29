@@ -24,6 +24,8 @@ Current primary keys:
 - `METACELLS_LOOPBACK_HOST`
 - `METACELLS_VITE_API_TARGET`
 - `METACELLS_VITE_WS_TARGET`
+- `VITE_METACELLS_API_ORIGIN`
+- `METACELLS_CORS_ALLOWED_ORIGINS`
 
 Optional service URL defaults:
 
@@ -78,6 +80,21 @@ Optional auth env:
 - `METACELLS_AUTH_ALLOWED_RETURN_ORIGINS`
   - comma-separated extra origins allowed as OAuth return targets
 
+For a static browser deployment such as Cloudflare Pages, build the frontend
+with `VITE_METACELLS_API_ORIGIN=https://<api-host>` and configure the backend
+with `METACELLS_CORS_ALLOWED_ORIGINS=https://<pages-host>` plus
+`METACELLS_AUTH_ALLOWED_RETURN_ORIGINS=https://<pages-host>`.
+
+To create a repo-shaped frontend export:
+
+```bash
+npm run export:frontend -- --out /tmp/metacells-frontend --force
+```
+
+The export contains only the Vite browser source graph, public assets, a
+frontend-focused `package.json`, `.env.example`, and Cloudflare Pages SPA
+redirects.
+
 Protected surfaces:
 
 - `POST /api/rpc`
@@ -125,13 +142,21 @@ Current default implementation:
 
 - local filesystem under `.data/artifacts/binary`
 
+Cloud implementations:
+
+- Amazon S3 with `METACELLS_ARTIFACT_STORAGE_DRIVER=s3`
+- Google Cloud Storage with `METACELLS_ARTIFACT_STORAGE_DRIVER=gcs`
+- Azure Blob Storage with `METACELLS_ARTIFACT_STORAGE_DRIVER=azure-blob`
+
 Current seam:
 
 - `imports/api/artifacts/storage.js`
   - `writeBinary(...)`
   - `readBinary(...)`
+  - `headBinary(...)` for cloud completion checks
+  - `createPresignedUpload(...)` for browser-to-cloud upload sessions
 
-This keeps the current local-disk behavior but makes later migration to S3-compatible object storage straightforward without changing artifact callers.
+This keeps the current local-disk behavior but lets deployed environments move binary artifacts to object storage without changing artifact callers. See `docs/artifact-storage-cloud.md` for capabilities, env, and limits.
 
 ## Desktop Packaging
 
@@ -309,9 +334,14 @@ Local role-specific commands:
   - starts the background worker runtime
 - `npm run dev`
   - builds the frontend bundle first
-  - starts local NATS with JetStream via `docker compose`
-  - starts both the web runtime and the worker runtime against the local broker
+  - starts local NATS with JetStream and Postgres via `docker compose`
+  - starts both the web runtime and the worker runtime against the local broker and Postgres document store
   - shuts the local compose stack down when the dev process exits
+- `npm run sqlite`
+  - builds the frontend bundle first
+  - starts the web runtime against local SQLite storage
+  - uses the SQLite jobs backend and in-memory runtime event bus
+  - does not require Docker
 
 Database implementation notes:
 
@@ -697,7 +727,9 @@ When debugging workbook state, async AI behavior, sync races, or client/server d
 ### Local commands
 
 - `npm run dev`
-  - starts the app in local development mode
+  - starts the app in local development mode with Postgres persistence
+- `npm run sqlite`
+  - starts the app in local development mode with SQLite persistence and no Docker dependency
 - `npm run check`
   - runs repo-specific static guards for unsafe workbook/runtime patterns
 - `npm run start:server`

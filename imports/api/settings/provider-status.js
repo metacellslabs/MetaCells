@@ -59,11 +59,12 @@ function normalizeProviderTestBaseUrl(baseUrl) {
 
 export function buildProviderTestSignature(provider) {
   const source = provider && typeof provider === 'object' ? provider : {};
+  const apiKeyConfigured = source.apiKeyConfigured === true;
   return JSON.stringify({
     type: String(source.type || '').trim().toLowerCase(),
     baseUrl: normalizeProviderTestBaseUrl(source.baseUrl),
     model: String(source.model || source.defaultModelId || '').trim(),
-    apiKeyHash: hashProviderTestValue(source.apiKey),
+    apiKeyHash: apiKeyConfigured ? '<configured>' : hashProviderTestValue(source.apiKey),
   });
 }
 
@@ -73,7 +74,20 @@ export function providerHasMatchingTest(provider) {
   const lastTestAt = source.lastTestAt || null;
   const lastTestConfigSignature = String(source.lastTestConfigSignature || '').trim();
   if (!lastTestAt || !lastTestConfigSignature) return false;
-  return lastTestConfigSignature === buildProviderTestSignature(source);
+  if (lastTestConfigSignature === buildProviderTestSignature(source)) return true;
+  const providerType = String(source.type || '').trim().toLowerCase();
+  const liveModels = Array.isArray(source.liveModelCatalog?.models)
+    ? source.liveModelCatalog.models
+    : [];
+  if (providerType !== 'lm_studio' || !liveModels.length) return false;
+  return (
+    lastTestConfigSignature ===
+    buildProviderTestSignature({
+      ...source,
+      model: '',
+      defaultModelId: '',
+    })
+  );
 }
 
 export function providerLooksConfigured(provider) {
@@ -82,6 +96,7 @@ export function providerLooksConfigured(provider) {
 
   const apiKey = String(source.apiKey || '').trim();
   if (apiKey) return true;
+  if (source.apiKeyConfigured === true) return true;
 
   const rawBaseUrl = String(source.baseUrl || '').trim();
   if (!rawBaseUrl) return false;

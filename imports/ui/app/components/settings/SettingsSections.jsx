@@ -194,9 +194,15 @@ function getLiveModelsForCapability(provider, capabilityKey) {
   const catalog = getLiveModelCatalog(provider);
   const models = Array.isArray(catalog?.models) ? catalog.models : [];
   const aliases = getCapabilityAliases(capabilityKey);
-  return models.filter((model) =>
-    aliases.some((alias) => !!(model?.capabilities && model.capabilities[alias] === true)),
-  );
+  return models.filter((model) => {
+    if (
+      String(capabilityKey || '').trim() === 'image2text' &&
+      modelSupportsImageInput(provider, model?.id)
+    ) {
+      return true;
+    }
+    return aliases.some((alias) => !!(model?.capabilities && model.capabilities[alias] === true));
+  });
 }
 
 function modelSupportsImageInput(provider, modelId) {
@@ -224,7 +230,9 @@ function modelSupportsImageInput(provider, modelId) {
     return (
       modelName.includes('vision') ||
       modelName.includes('vl') ||
-      modelName.includes('llava')
+      modelName.includes('vlm') ||
+      modelName.includes('llava') ||
+      /glm.*\d+v/.test(modelName)
     );
   }
   return false;
@@ -351,10 +359,17 @@ export function SettingsAIProvidersSection(props) {
     providerDraftDirtyById[selectedProvider.id]
   );
   const hasMatchingTest = !!(draft && providerHasMatchingTest(draft));
+  const looksConfigured = !!(draft && providerLooksConfigured(draft));
+  const hasUsableConfig = hasMatchingTest || looksConfigured;
+  const isOperatorManagedKey = !!(
+    draft &&
+    draft.operatorManaged === true &&
+    draft.apiKeyConfigured === true
+  );
   const canSaveProvider = !!(
     selectedProvider &&
     !savingProviderId &&
-    hasMatchingTest &&
+    hasUsableConfig &&
     (isActive ? isDirty : true)
   );
   const suggestedModels =
@@ -442,10 +457,10 @@ export function SettingsAIProvidersSection(props) {
                   providerDrafts && providerDrafts[provider.id]
                     ? providerDrafts[provider.id]
                     : provider;
+                const providerLooksReady = providerLooksConfigured(providerDraft);
                 const isConfigured =
-                  providerHasMatchingTest(providerDraft) &&
+                  (providerHasMatchingTest(providerDraft) || providerLooksReady) &&
                   !(providerDraftDirtyById && providerDraftDirtyById[provider.id]);
-                const looksConfigured = providerLooksConfigured(providerDraft);
                 return (
                   <button
                     key={provider.id}
@@ -468,9 +483,9 @@ export function SettingsAIProvidersSection(props) {
                             Configured
                           </span>
                         ) : null}
-                        {!isConfigured && looksConfigured ? (
+                        {!isConfigured && providerLooksReady ? (
                           <span className="settings-provider-browser-badge settings-provider-browser-badge-muted">
-                            Draft
+                            Configured
                           </span>
                         ) : null}
                       </div>
@@ -538,19 +553,25 @@ export function SettingsAIProvidersSection(props) {
                   >
                     API Key
                   </label>
-                  <input
-                    id={`provider-${selectedProvider.id}-apiKey`}
-                    className="settings-input"
-                    type="password"
-                    value={String(draft.apiKey || '')}
-                    onChange={(e) =>
-                      handleProviderDraftChange(selectedProvider.id, 'apiKey', e.target.value)
-                    }
-                    placeholder={
-                      selectedProvider.fields?.find((f) => f.key === 'apiKey')?.placeholder ||
-                      'sk-...'
-                    }
-                  />
+                  {isOperatorManagedKey ? (
+                    <p className="settings-provider-note">
+                      Server-managed key is configured for this provider.
+                    </p>
+                  ) : (
+                    <input
+                      id={`provider-${selectedProvider.id}-apiKey`}
+                      className="settings-input"
+                      type="password"
+                      value={String(draft.apiKey || '')}
+                      onChange={(e) =>
+                        handleProviderDraftChange(selectedProvider.id, 'apiKey', e.target.value)
+                      }
+                      placeholder={
+                        selectedProvider.fields?.find((f) => f.key === 'apiKey')?.placeholder ||
+                        'sk-...'
+                      }
+                    />
+                  )}
                 </div>
               ) : null}
 
@@ -698,11 +719,14 @@ export function SettingsAIProvidersSection(props) {
                   disabled={
                     !!isTesting ||
                     !!savingProviderId ||
+                    isOperatorManagedKey ||
                     !String(draft.baseUrl || '').trim() ||
-                    (showModelField && !String(draft.model || '').trim())
+                    (showModelField &&
+                      String(draft.type || selectedProvider.type || '').trim() !== 'lm_studio' &&
+                      !String(draft.model || '').trim())
                   }
                 >
-                  {isTesting ? 'Testing…' : 'Test'}
+                  {isOperatorManagedKey ? 'Server managed' : isTesting ? 'Testing…' : 'Test'}
                 </button>
                 <button
                   type="button"
@@ -728,7 +752,11 @@ export function SettingsAIProvidersSection(props) {
                   ? isDirty
                     ? 'Test OK. Save to make this provider available in Capabilities.'
                     : 'Saved test OK. This provider is available in Capabilities.'
-                  : 'Run Test successfully before saving this provider.'}
+                  : looksConfigured
+                    ? isDirty
+                      ? 'Configuration looks ready. Save to make this provider available in Capabilities.'
+                      : 'Configuration saved. This provider is available in Capabilities.'
+                    : 'Run Test successfully or complete the provider configuration before saving this provider.'}
               </p>
 
               <details className="settings-advanced-block">
@@ -2409,28 +2437,28 @@ export function SettingsJobsSection({
 
       <div className="settings-provider-card">
         <div className="settings-provider-head">
-          <strong>Live job activity</strong>
-          <span className="settings-status">websocket events</span>
+          <strong>Live job events</strong>
+          <span className="settings-status">websocket totals</span>
         </div>
         <div className="settings-kv-list settings-kv-list-compact">
           <div className="settings-kv-item">
-            <span className="settings-label">Queued</span>
+            <span className="settings-label">Queued events</span>
             <strong>{Number((jobStats && jobStats.queued) || 0)}</strong>
           </div>
           <div className="settings-kv-item">
-            <span className="settings-label">Running</span>
+            <span className="settings-label">Running events</span>
             <strong>{Number((jobStats && jobStats.running) || 0)}</strong>
           </div>
           <div className="settings-kv-item">
-            <span className="settings-label">Retrying</span>
+            <span className="settings-label">Retrying events</span>
             <strong>{Number((jobStats && jobStats.retrying) || 0)}</strong>
           </div>
           <div className="settings-kv-item">
-            <span className="settings-label">Failed</span>
+            <span className="settings-label">Failed events</span>
             <strong>{Number((jobStats && jobStats.failed) || 0)}</strong>
           </div>
           <div className="settings-kv-item">
-            <span className="settings-label">Completed</span>
+            <span className="settings-label">Completed events</span>
             <strong>{Number((jobStats && jobStats.completed) || 0)}</strong>
           </div>
         </div>

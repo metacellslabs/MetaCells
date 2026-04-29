@@ -2,7 +2,6 @@ import { defineModel } from '../../../lib/orm.js';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
-import { getDb } from '../../../lib/db.js';
 import { logOperationalEvent } from '../../../lib/operational-log.js';
 import {
   buildExplicitTargetCellMap,
@@ -18,6 +17,7 @@ import {
 import {
   assertWorkbookHasNoInlineAttachmentContent,
   buildArtifactPath,
+  Artifacts,
   externalizeAttachmentPayloadContent,
   externalizeWorkbookAttachmentArtifacts,
   hydrateWorkbookAttachmentArtifacts,
@@ -30,8 +30,8 @@ import {
 } from '../artifacts/index.js';
 import {
   assertWorkbookHasNoInlineCacheEntries,
-  externalizeWorkbookCacheEntries,
-  hydrateWorkbookCacheEntriesSync,
+  externalizeWorkbookCacheEntriesAsync,
+  hydrateWorkbookCacheEntriesAsync,
 } from '../workbook-cache/index.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 import { decodeStorageMap } from './storage-codec.js';
@@ -56,6 +56,7 @@ import {
   getWorkbookCellRecord,
   hasRuntimeCellFields,
   listWorkbookCellEntries,
+  compactWorkbookResponseCellRecord,
   normalizeDocumentPersistCellRecord,
   normalizeRuntimeCellForDiffRecord,
 } from './cell-record-helpers.js';
@@ -1273,10 +1274,34 @@ function parseAttachmentStartedAt(attachment, sheetDocument) {
   return null;
 }
 
-function cloneAttachmentFailurePayload(attachment, message, sheetDocumentId, sheetId, cellId) {
+function cloneAttachmentFailurePayload(
+  attachment,
+  message,
+  sheetDocumentId,
+  sheetId,
+  cellId,
+  failurePayload = null,
+) {
   const source = attachment && typeof attachment === 'object' ? attachment : {};
+  const failure =
+    failurePayload && typeof failurePayload === 'object' ? failurePayload : {};
+  const binaryArtifactId = String(
+    failure.binaryArtifactId || source.binaryArtifactId || '',
+  ).trim();
+  const mimeType = String(failure.mimeType || failure.type || source.type || '').trim();
   return {
     ...source,
+    name: String(failure.fileName || failure.name || source.name || '').trim(),
+    type: mimeType,
+    binaryArtifactId,
+    downloadUrl:
+      String(failure.downloadUrl || source.downloadUrl || '').trim() ||
+      (binaryArtifactId ? buildArtifactPath(binaryArtifactId) : ''),
+    previewUrl:
+      String(failure.previewUrl || source.previewUrl || '').trim() ||
+      (binaryArtifactId && mimeType.toLowerCase().indexOf('image/') === 0
+        ? buildArtifactPath(binaryArtifactId)
+        : ''),
     error: String(message || 'File conversion failed').trim(),
     statusText: '',
     pending: false,
@@ -1631,6 +1656,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
           normalizedSheetDocumentId,
           currentSheetId,
           currentCellId,
+          failedJob.payload,
         );
       }
     }
@@ -2117,7 +2143,7 @@ async function normalizeSheetDocument(sheetId) {
   workbook = await backfillWorkbookImageAttachmentThumbnails(workbook, {
     sheetDocumentId: sheetId,
   });
-  workbook = externalizeWorkbookCacheEntries(workbook, {
+  workbook = await externalizeWorkbookCacheEntriesAsync(workbook, {
     sheetDocumentId: sheetId,
   });
   const runtimeWorkbook = await externalizeWorkbookAttachmentArtifacts(
@@ -2138,9 +2164,12 @@ async function normalizeSheetDocument(sheetId) {
       scope: 'runtime-workbook',
     },
   );
-  const compactRuntimeWorkbook = externalizeWorkbookCacheEntries(textCompactedRuntimeWorkbook, {
-    sheetDocumentId: sheetId,
-  });
+  const compactRuntimeWorkbook = await externalizeWorkbookCacheEntriesAsync(
+    textCompactedRuntimeWorkbook,
+    {
+      sheetDocumentId: sheetId,
+    },
+  );
   assertWorkbookHasNoInlineAttachmentContent(workbook, {
     label: `normalizeSheetDocument:${sheetId}:workbook`,
   });
@@ -2222,6 +2251,196 @@ function getMergedWorkbookFromSheetDocument(sheetDocument) {
   );
 }
 
+function getDateValueMs(value) {
+  if (!value) return 0;
+  if (value instanceof Date) return value.getTime();
+  if (value && typeof value === 'object' && value.__metacellsDate) {
+    const parsed = Date.parse(String(value.__metacellsDate || ''));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const parsed = Date.parse(String(value || ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function isDerivedAttachmentArtifactName(fileName) {
+  const normalized = String(fileName || '').toLowerCase();
+  return /\.(?:cell|preview)\.[a-z0-9]+$/i.test(normalized);
+}
+
+function normalizeRecoveredAttachmentName(binaryArtifact, textArtifact, cellId) {
+  const binaryName = String(binaryArtifact && binaryArtifact.fileName || '').trim();
+  if (binaryName) return binaryName;
+  const textName = String(textArtifact && textArtifact.fileName || '').trim();
+  if (textName) return textName.replace(/\.txt$/i, '') || textName;
+  return `Attachment ${String(cellId || '').toUpperCase()}`;
+}
+
+async function findLatestWorkbookCellOwnedArtifacts(sheetDocumentId, sheetId, cellId) {
+  const ownerId = [
+    String(sheetDocumentId || '').trim(),
+    String(sheetId || '').trim(),
+    String(cellId || '').trim().toUpperCase(),
+  ].join(':');
+  if (!ownerId.replace(/:/g, '')) return null;
+  const artifacts = await Artifacts.find(
+    {
+      ownerType: 'workbook-cell',
+      ownerId,
+      kind: { $in: ['binary', 'text'] },
+    },
+    { sort: { createdAt: -1 }, limit: 12 },
+  ).fetchAsync();
+  const rows = Array.isArray(artifacts) ? artifacts : [];
+  const textArtifact = rows.find((artifact) => String(artifact && artifact.kind || '') === 'text') || null;
+  const binaryArtifact =
+    rows.find((artifact) => {
+      if (String(artifact && artifact.kind || '') !== 'binary') return false;
+      return !isDerivedAttachmentArtifactName(artifact.fileName);
+    }) ||
+    rows.find((artifact) => String(artifact && artifact.kind || '') === 'binary') ||
+    null;
+  if (!textArtifact && !binaryArtifact) return null;
+  return { ownerId, textArtifact, binaryArtifact };
+}
+
+function buildRecoveredAttachmentFromOwnedArtifacts({
+  sheetDocumentId,
+  sheetId,
+  cellId,
+  currentAttachment = null,
+  textArtifact = null,
+  binaryArtifact = null,
+}) {
+  const mimeType = String(
+    (binaryArtifact && binaryArtifact.mimeType) ||
+      (currentAttachment && currentAttachment.type) ||
+      (textArtifact && textArtifact.mimeType) ||
+      '',
+  ).trim();
+  const binaryArtifactId = String(binaryArtifact && binaryArtifact._id || '').trim();
+  return {
+    ...(currentAttachment && typeof currentAttachment === 'object'
+      ? currentAttachment
+      : {}),
+    name: normalizeRecoveredAttachmentName(binaryArtifact, textArtifact, cellId),
+    type: mimeType,
+    content: '',
+    contentArtifactId: String(textArtifact && textArtifact._id || '').trim(),
+    binaryArtifactId,
+    downloadUrl: binaryArtifactId ? buildArtifactPath(binaryArtifactId) : '',
+    previewUrl:
+      binaryArtifactId && mimeType.toLowerCase().indexOf('image/') === 0
+        ? buildArtifactPath(binaryArtifactId)
+        : '',
+    info: '',
+    statusText: '',
+    error: '',
+    startedAt: '',
+    sheetDocumentId: String(sheetDocumentId || '').trim(),
+    sheetId: String(sheetId || '').trim(),
+    cellId: String(cellId || '').trim().toUpperCase(),
+    attachmentRequestId: '',
+    pending: false,
+    converting: false,
+  };
+}
+
+async function recoverWorkbookAttachmentsFromOwnedArtifacts(
+  sheetDocumentId,
+  sheetDocument,
+  workbookValue,
+) {
+  const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
+  const workbook = decodeWorkbookDocument(workbookValue || {});
+  if (!normalizedSheetDocumentId) return { workbook, changed: false };
+  const documentUpdatedMs = getDateValueMs(sheetDocument && sheetDocument.updatedAt);
+  const candidateKeys = new Set();
+
+  listWorkbookCellEntries(workbook).forEach(({ sheetId, cellId, cell }) => {
+    const sourceText = getCellSourceText(cell);
+    const attachment = parseAttachmentSourceValue(sourceText);
+    if (attachment && (attachment.pending === true || attachment.converting === true)) {
+      candidateKeys.add(`${String(sheetId || '').trim()}:${String(cellId || '').trim().toUpperCase()}`);
+    }
+  });
+
+  const recentArtifacts = await Artifacts.find(
+    {
+      ownerType: 'workbook-cell',
+      kind: { $in: ['binary', 'text'] },
+      createdAt: { $gt: sheetDocument && sheetDocument.updatedAt ? sheetDocument.updatedAt : new Date(0) },
+    },
+    { sort: { createdAt: -1 }, limit: 50 },
+  ).fetchAsync();
+  (Array.isArray(recentArtifacts) ? recentArtifacts : []).forEach((artifact) => {
+    const ownerId = String(artifact && artifact.ownerId || '');
+    const parts = ownerId.split(':');
+    if (parts.length !== 3) return;
+    if (parts[0] !== normalizedSheetDocumentId) return;
+    const createdMs = getDateValueMs(artifact.createdAt);
+    if (documentUpdatedMs && createdMs && createdMs <= documentUpdatedMs) return;
+    candidateKeys.add(`${parts[1]}:${String(parts[2] || '').toUpperCase()}`);
+  });
+
+  if (!candidateKeys.size) return { workbook, changed: false };
+  let changed = false;
+  for (const key of candidateKeys) {
+    const [sheetId, cellId] = String(key || '').split(':');
+    if (!sheetId || !cellId) continue;
+    const currentCell = getWorkbookCellRecord(workbook, sheetId, cellId);
+    const currentSource = getCellSourceText(currentCell);
+    const currentAttachment = parseAttachmentSourceValue(currentSource);
+    const shouldRecover =
+      !String(currentSource || '').trim() ||
+      !!(
+        currentAttachment &&
+        (currentAttachment.pending === true || currentAttachment.converting === true)
+      );
+    if (!shouldRecover) continue;
+    const artifactMatch = await findLatestWorkbookCellOwnedArtifacts(
+      normalizedSheetDocumentId,
+      sheetId,
+      cellId,
+    );
+    if (!artifactMatch) continue;
+    const nextAttachment = buildRecoveredAttachmentFromOwnedArtifacts({
+      sheetDocumentId: normalizedSheetDocumentId,
+      sheetId,
+      cellId,
+      currentAttachment,
+      textArtifact: artifactMatch.textArtifact,
+      binaryArtifact: artifactMatch.binaryArtifact,
+    });
+    const nextSource = buildAttachmentSourceValue(nextAttachment);
+    await setWorkbookCellRecordCompact(
+      workbook,
+      sheetId,
+      cellId,
+      {
+        ...(currentCell && typeof currentCell === 'object' ? currentCell : {}),
+        source: nextSource,
+        value: nextSource,
+        displayValue: String(nextAttachment.name || '').trim(),
+        state: 'resolved',
+        error: '',
+        sourceType: 'raw',
+        generatedBy: '',
+        sourceVersion:
+          Math.max(
+            Number(currentCell && currentCell.sourceVersion) || 0,
+            Number(currentCell && currentCell.version) || 0,
+          ) + 1,
+      },
+      {
+        sheetDocumentId: normalizedSheetDocumentId,
+        scope: 'document-workbook',
+      },
+    );
+    changed = true;
+  }
+  return { workbook, changed };
+}
+
 function hasOwnObjectKeys(value) {
   return !!(
     value &&
@@ -2254,69 +2473,6 @@ function hasMeaningfulDependencyGraph(graphValue) {
   );
 }
 
-function compactWorkbookResponseCell(cellValue) {
-  const cell =
-    cellValue && typeof cellValue === 'object' && !Array.isArray(cellValue)
-      ? { ...cellValue }
-      : null;
-  if (!cell) return cellValue;
-
-  delete cell.runtime;
-
-  if (
-    !cell.meta ||
-    typeof cell.meta !== 'object' ||
-    Array.isArray(cell.meta) ||
-    !Object.keys(cell.meta).length
-  ) {
-    delete cell.meta;
-  }
-  if (
-    !cell.channelBinding ||
-    typeof cell.channelBinding !== 'object' ||
-    Array.isArray(cell.channelBinding) ||
-    !Object.keys(cell.channelBinding).length
-  ) {
-    delete cell.channelBinding;
-  }
-  if (
-    !cell.channelFeedMeta ||
-    typeof cell.channelFeedMeta !== 'object' ||
-    Array.isArray(cell.channelFeedMeta) ||
-    !Object.keys(cell.channelFeedMeta).length
-  ) {
-    delete cell.channelFeedMeta;
-  }
-  if (
-    !cell.lastProcessedChannelEventIds ||
-    typeof cell.lastProcessedChannelEventIds !== 'object' ||
-    Array.isArray(cell.lastProcessedChannelEventIds) ||
-    !Object.keys(cell.lastProcessedChannelEventIds).length
-  ) {
-    delete cell.lastProcessedChannelEventIds;
-  }
-  if (!String(cell.generatedBy || '').trim()) {
-    delete cell.generatedBy;
-  }
-  if (!String(cell.error || '')) {
-    delete cell.error;
-  }
-  if (!String(cell.dependencySignature || '')) {
-    delete cell.dependencySignature;
-  }
-
-  const displayValue = String(cell.displayValue == null ? '' : cell.displayValue);
-  const displayShort = String(cell.displayShort || '');
-  if (!displayShort || displayShort === displayValue) {
-    delete cell.displayShort;
-  }
-  if (cell.displayTruncated !== true) {
-    delete cell.displayTruncated;
-  }
-
-  return cell;
-}
-
 function compactWorkbookForClientResponse(workbookValue) {
   const workbook = cloneDebugValue(
     workbookValue && typeof workbookValue === 'object' ? workbookValue : {},
@@ -2326,7 +2482,7 @@ function compactWorkbookForClientResponse(workbookValue) {
       workbook,
       sheetId,
       cellId,
-      compactWorkbookResponseCell(cell),
+      compactWorkbookResponseCellRecord(cell),
     );
   });
 
@@ -2673,7 +2829,7 @@ async function buildCompactedRuntimeWorkbookForSheetDocument(
       scope: 'runtime-workbook',
     },
   );
-  const cacheCompactedWorkbook = externalizeWorkbookCacheEntries(
+  const cacheCompactedWorkbook = await externalizeWorkbookCacheEntriesAsync(
     attachmentCompactedWorkbook,
     {
       sheetDocumentId: normalizedSheetId,
@@ -4292,7 +4448,7 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
   const isGeneratedResultMode = (mode) => mode === 'list' || mode === 'table';
   const getCellGeneratedResultMode = (cell) =>
     getAIResultMode(
-      cell && typeof cell === 'object' ? cell.source || '' : '',
+      getCellSourceText(cell),
       cell && typeof cell === 'object' ? cell.meta || null : null,
     );
   const isDriveSearchFormulaRaw = (rawValue) =>
@@ -4300,7 +4456,7 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
   const isFormulaRaw = (rawValue) => /^\s*=/.test(String(rawValue || ''));
   const isActiveGeneratedCellSource = (cell) => {
     if (!cell || typeof cell !== 'object') return false;
-    const raw = String(cell.source || '');
+    const raw = getCellSourceText(cell);
     if (isGeneratedResultMode(getCellGeneratedResultMode(cell))) return true;
     if (isDriveSearchFormulaRaw(raw)) return true;
     return isFormulaRaw(raw);
@@ -4316,8 +4472,8 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
     const nextSourceCell =
       getWorkbookCellRecord(mergedWorkbook, sheetId, normalizedGeneratedBy) || null;
     if (!nextSourceCell) return false;
-    const previousSource = String(previousSourceCell.source || '');
-    const nextSource = String(nextSourceCell.source || '');
+    const previousSource = getCellSourceText(previousSourceCell);
+    const nextSource = getCellSourceText(nextSourceCell);
     if (previousSource !== nextSource) return false;
 
     const previousMode = getCellGeneratedResultMode(previousSourceCell);
@@ -4355,11 +4511,7 @@ export function mergeWorkbookDocument(persistedWorkbookValue, clientWorkbookValu
       listWorkbookSheetIds(mergedWorkbook).forEach((sheetId) => {
         listWorkbookSheetCellEntries(mergedWorkbook, sheetId).forEach(
           ({ cellId, cell }) => {
-            const generatedBy = String(
-              cell && typeof cell === 'object' ? cell.generatedBy || '' : '',
-            )
-              .trim()
-              .toUpperCase();
+            const generatedBy = getCellGeneratedByText(cell);
             if (!generatedBy) return;
             if (
               isActiveGeneratedCellSource(
@@ -6394,6 +6546,7 @@ async function continueWorkbookCellAsyncFailure(queueMeta, payload = {}) {
           normalizedMeta.sheetDocumentId,
           sourceSheetId,
           sourceCellId,
+          failure,
         );
         const nextWorkbook = decodeWorkbookDocument(persistedWorkbook);
         await setWorkbookCellSourceCompact(
@@ -6437,7 +6590,22 @@ async function continueWorkbookCellAsyncFailure(queueMeta, payload = {}) {
       const message = String(
         failure && failure.message ? failure.message : 'AI request failed',
       ).trim();
-      const errorText = `#AI_ERROR: ${message}`;
+      const errorType = String(
+        failure && failure.errorType ? failure.errorType : '',
+      ).trim();
+      const failureDetails =
+        failure && failure.details && typeof failure.details === 'object'
+          ? failure.details
+          : {};
+      const topUpPath = String(
+        failureDetails && failureDetails.topUpPath
+          ? failureDetails.topUpPath
+          : '',
+      ).trim();
+      const errorText =
+        errorType === 'billing-insufficient-balance'
+          ? `#AI_ERROR: Balance low. Top up: ${topUpPath || '/billing/top-up'}`
+          : `#AI_ERROR: ${message}`;
       if (cacheKey) {
         if (cacheKind === 'table') {
           storageService.setCacheValue(cacheKey, JSON.stringify([[errorText]]));
@@ -6868,7 +7036,7 @@ export async function applyRuntimeWorkbookMutation({
         scope: 'runtime-workbook',
       },
     );
-    const compactedNextWorkbook = externalizeWorkbookCacheEntries(
+    const compactedNextWorkbook = await externalizeWorkbookCacheEntriesAsync(
       normalizedNextWorkbook,
       {
         sheetDocumentId: normalizedSheetDocumentId,
@@ -7084,33 +7252,24 @@ registerMethods({
     assertSheetMethodContext(this);
     await maybeClaimLegacySheetsForContext(this);
     const ownerUserId = getMethodUserId(this);
-    const ownershipWhere =
-      isSheetOwnershipEnforced(this)
-        ? " AND json_extract(doc, '$.ownerUserId') = ?"
-        : '';
-    const rows = getDb('state')
-      .prepare(`
-        SELECT
-          id,
-          json_extract(doc, '$.name') AS name,
-          json_extract(doc, '$.ownerUserId') AS ownerUserId,
-          json_extract(doc, '$.createdAt.__metacellsDate') AS createdAtIso,
-          json_extract(doc, '$.updatedAt.__metacellsDate') AS updatedAtIso
-        FROM documents
-        WHERE collection_name = ?
-        ${ownershipWhere}
-        ORDER BY updatedAtIso DESC, createdAtIso DESC
-      `)
-      .all(
-        'sheets',
-        ...(ownershipWhere ? [ownerUserId] : []),
-      );
+    const query = isSheetOwnershipEnforced(this)
+      ? { ownerUserId }
+      : {};
+    const rows = await Sheets.find(query, {
+      fields: {
+        name: 1,
+        ownerUserId: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      sort: { updatedAt: -1, createdAt: -1 },
+    }).fetchAsync();
     return rows.map((row) => ({
-      _id: String((row && row.id) || ''),
+      _id: String((row && row._id) || ''),
       name: String((row && row.name) || 'Untitled'),
       ownerUserId: normalizeSheetOwnerUserId(row && row.ownerUserId),
-      createdAt: row && row.createdAtIso ? new Date(row.createdAtIso) : null,
-      updatedAt: row && row.updatedAtIso ? new Date(row.updatedAtIso) : null,
+      createdAt: row && row.createdAt ? new Date(row.createdAt) : null,
+      updatedAt: row && row.updatedAt ? new Date(row.updatedAt) : null,
     }));
   },
 
@@ -7138,7 +7297,7 @@ registerMethods({
       typeof options === 'object' &&
       options.hydrateCellText === true
     );
-    const mergedWorkbook = shouldHydrateCellText
+    const baseMergedWorkbook = shouldHydrateCellText
       ? await hydrateWorkbookCellTextPayloads(
           shouldHydrateAttachments
             ? await hydrateWorkbookAttachmentArtifacts(
@@ -7151,11 +7310,42 @@ registerMethods({
           getMergedWorkbookFromSheetDocument(sheetDocument),
         )
       : getMergedWorkbookFromSheetDocument(sheetDocument);
+    const recoveredAttachments =
+      await recoverWorkbookAttachmentsFromOwnedArtifacts(
+        String(sheetDocument._id || sheetId || ''),
+        sheetDocument,
+        baseMergedWorkbook,
+      );
+    let mergedWorkbook = recoveredAttachments.workbook || baseMergedWorkbook;
+    if (recoveredAttachments.changed === true) {
+      const recoveredAt = new Date();
+      const documentWorkbook = stripDependencyGraphFromDocumentWorkbook(
+        stripWorkbookCachesForPersist(mergedWorkbook),
+        'owned-artifact-attachment-recovery',
+      );
+      await updateSheetDocumentFields(String(sheetDocument._id || sheetId || ''), {
+        set: {
+          workbook: encodeWorkbookForDocument(documentWorkbook),
+          ...buildSheetChannelIndexFields(documentWorkbook),
+          updatedAt: recoveredAt,
+        },
+        unset: {
+          storage: '',
+        },
+      });
+      sheetDocument = {
+        ...sheetDocument,
+        workbook: encodeWorkbookForDocument(documentWorkbook),
+        updatedAt: recoveredAt,
+      };
+      mergedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
+    }
+    const responseWorkbookSource = shouldHydrateCaches
+      ? await hydrateWorkbookCacheEntriesAsync(mergedWorkbook)
+      : mergedWorkbook;
     const responseWorkbook = compactWorkbookForClientResponse(
       omitWorkbookCachesForClient(
-        shouldHydrateCaches
-          ? hydrateWorkbookCacheEntriesSync(mergedWorkbook)
-          : mergedWorkbook,
+        responseWorkbookSource,
       ),
     );
     const {
@@ -7581,10 +7771,10 @@ registerMethods({
           scope: 'save-workbook',
         }),
     );
-    const cacheCompactedWorkbook = measurePrepareSync(
+    const cacheCompactedWorkbook = await measurePrepare(
       'externalizeWorkbookCacheEntriesMs',
       () =>
-        externalizeWorkbookCacheEntries(compactedWorkbook, {
+        externalizeWorkbookCacheEntriesAsync(compactedWorkbook, {
           sheetDocumentId: sheetId,
         }),
     );

@@ -112,7 +112,8 @@ Implication:
 
 Implication:
 
-- local artifact files can be replaced with S3-compatible object storage without changing all artifact callers
+- local artifact files can be replaced with cloud object storage without changing artifact callers
+- supported app artifact drivers are `s3`, `gcs`, and `azure-blob`
 
 ## Main Blockers To Horizontal Scale
 
@@ -219,7 +220,7 @@ Workers      <-> JetStream
 Shared services:
 
 - Postgres for durable state
-- S3-compatible object storage for artifacts
+- cloud object storage for artifacts, using the provider-native app driver
 - NATS JetStream for jobs and runtime events
 
 ## Architectural Principles

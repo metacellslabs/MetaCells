@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import './lib/load-env.js';
+import './lib/admin-local-overrides.js';
 import { connectToDatabase } from './lib/db.js';
 import { runStartupHooks } from './lib/startup-hooks.js';
 import { validateDiscoveredFormulasOnServer } from './imports/startup/server/validate-formulas.js';
@@ -24,6 +25,7 @@ import {
 import './imports/api/artifacts/index.js';
 import './imports/api/ai/index.js';
 import './imports/api/automations/index.js';
+import './imports/api/billing/index.js';
 import './imports/api/files/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/provider-packages/index.js';
@@ -68,6 +70,14 @@ async function withTimeout(promise, label, timeoutMs = WORKER_STARTUP_TIMEOUT_MS
 }
 
 function getDatabasePaths() {
+  const databaseBackend = String(process.env.METACELLS_DB_BACKEND || '').trim().toLowerCase();
+  if (databaseBackend === 'postgres' || databaseBackend === 'postgresql') {
+    return {
+      backend: 'postgres',
+      databaseUrl: String(process.env.DATABASE_URL || '').trim(),
+    };
+  }
+
   const dataDir = path.join(__dirname, '.data', 'sqlite');
   fs.mkdirSync(dataDir, { recursive: true });
   const legacyPath = String(process.env.SQLITE_PATH || '').trim();

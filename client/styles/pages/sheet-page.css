@@ -245,6 +245,7 @@ body.route-sheet .formula-bar {
   .formula-home-link,
   .workbook-picker-link,
   #assistant-chat-button,
+  #workbook-settings-button,
   .approvals-toolbar-button,
   .formula-bar .help-button,
   .workbook-account-trigger {
@@ -354,6 +355,7 @@ body.route-sheet .formula-bar {
   #display-mode,
   #ai-mode,
   #assistant-chat-button,
+  #workbook-settings-button,
   .approvals-toolbar-button,
   .workbook-account-trigger {
     width: 32px;
@@ -709,7 +711,8 @@ body.report-active .tabs-bar {
   --ui-dropdown-padding: 0 8px 0 3px;
   --ui-dropdown-gap: 8px;
   --ui-dropdown-radius: 6px;
-  --ui-dropdown-border: var(--border);
+  --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: var(--ui-dropdown-border);
   --ui-dropdown-bg: var(--panel);
   --ui-dropdown-bg-hover: var(--panel-2);
   --ui-dropdown-fg: var(--control-fg);

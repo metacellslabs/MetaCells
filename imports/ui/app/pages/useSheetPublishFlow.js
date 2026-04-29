@@ -1,12 +1,9 @@
 import { useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { isNewFormulaDefinitionRaw } from './sheetPageWorkbookHelpers.js';
+import publishPreviewGifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 let publishPreviewDepsPromise = null;
-const publishPreviewGifWorkerUrl = new URL(
-  '../../../../node_modules/gif.js/dist/gif.worker.js',
-  import.meta.url,
-).toString();
 
 function loadPublishPreviewDeps() {
   if (!publishPreviewDepsPromise) {

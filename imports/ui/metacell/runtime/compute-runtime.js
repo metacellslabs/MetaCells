@@ -22,7 +22,7 @@ import { syncAISpillControls } from './ai-spill-controls-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
-import { isAIFormula } from '../../../lib/ai-formula.js';
+import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
 
 function getInputRowIndex(app, input) {
   if (!input) return 0;
@@ -140,6 +140,37 @@ function clearUncomputedMonitorFailure(app) {
   app.uncomputedMonitorFailureCount = 0;
   app.uncomputedMonitorBlockedUntil = 0;
   app.uncomputedMonitorLastError = '';
+}
+
+function clearUncomputedMonitorRepeatBackoff(app) {
+  if (!app || typeof app !== 'object') return;
+  app.uncomputedMonitorLastSignature = '';
+  app.uncomputedMonitorRepeatCount = 0;
+}
+
+function recordUncomputedMonitorRepeat(app, signature) {
+  if (!app || typeof app !== 'object') return;
+  var normalizedSignature = String(signature || '');
+  if (!normalizedSignature) {
+    clearUncomputedMonitorRepeatBackoff(app);
+    return;
+  }
+  var repeatCount =
+    normalizedSignature === String(app.uncomputedMonitorLastSignature || '')
+      ? Number(app.uncomputedMonitorRepeatCount || 0) + 1
+      : 1;
+  var baseDelayMs = Math.max(
+    1000,
+    Number(app.uncomputedMonitorRepeatBackoffMs) || 10000,
+  );
+  var maxDelayMs = Math.max(
+    baseDelayMs,
+    Number(app.uncomputedMonitorRepeatMaxBackoffMs) || 60000,
+  );
+  app.uncomputedMonitorLastSignature = normalizedSignature;
+  app.uncomputedMonitorRepeatCount = repeatCount;
+  app.uncomputedMonitorBlockedUntil =
+    Date.now() + Math.min(maxDelayMs, baseDelayMs * Math.pow(2, repeatCount - 1));
 }
 
 function recordUncomputedMonitorFailure(app, error) {
@@ -963,9 +994,11 @@ function needsFormulaRecompute(app, sheetId, input, options) {
   var raw = app.getRawCellValue(input.id);
   var meta =
     app && typeof app.getCellMeta === 'function' ? app.getCellMeta(input.id) : null;
+  var aiResultMode = getAIResultMode(raw, meta);
   if (
     !raw ||
-    (!isAIFormula(raw, meta) &&
+    (!aiResultMode &&
+      !isAIFormula(raw, meta) &&
       raw.charAt(0) !== '=')
   ) {
     return false;
@@ -975,7 +1008,11 @@ function needsFormulaRecompute(app, sheetId, input, options) {
     typeof app.isExplicitAsyncFormulaRaw === 'function' &&
     app.isExplicitAsyncFormulaRaw(raw);
   var state = String(app.storage.getCellState(sheetId, input.id) || '');
-  if (opts.ignoreAsyncPending && isExplicitAsync && state === 'pending') {
+  if (
+    opts.ignoreAsyncPending &&
+    (isExplicitAsync || aiResultMode) &&
+    (state === 'pending' || state === 'stale')
+  ) {
     return false;
   }
   if (state === 'pending' || state === 'stale') return true;
@@ -995,55 +1032,38 @@ function needsFormulaRecompute(app, sheetId, input, options) {
 }
 
 export function hasUncomputedCells(app) {
-  if (app.isReportActive()) return false;
+  return collectUncomputedCellIds(app).length > 0;
+}
+
+function collectUncomputedCellIds(app) {
+  if (app.isReportActive()) return [];
   var sheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
       : app.activeSheetId;
   var ignoreAsyncPending = !!(app && app.serverPushEventsEnabled);
+  var cellIds = [];
   for (var i = 0; i < app.inputs.length; i++) {
     if (
       needsFormulaRecompute(app, sheetId, app.inputs[i], {
         ignoreAsyncPending: ignoreAsyncPending,
       })
     ) {
-      return true;
+      cellIds.push(String(app.inputs[i].id || '').toUpperCase());
     }
   }
-  return false;
+  return cellIds;
 }
 
-function hasVisibleExplicitAsyncSkeletonCells(app) {
-  if (!app || app.isReportActive()) return false;
+function buildUncomputedMonitorSignature(app, cellIds) {
   var sheetId =
     typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
       : app.activeSheetId;
-  for (var i = 0; i < app.inputs.length; i++) {
-    var input = app.inputs[i];
-    if (!input || !input.id) continue;
-    var raw =
-      typeof app.getRawCellValue === 'function'
-        ? String(app.getRawCellValue(input.id) || '')
-        : '';
-    var meta =
-      app && typeof app.getCellMeta === 'function'
-        ? app.getCellMeta(input.id)
-        : null;
-    var isExplicitAsync =
-      app &&
-      typeof app.isExplicitAsyncFormulaRaw === 'function' &&
-      app.isExplicitAsyncFormulaRaw(raw);
-    var isAIFormulaCell = isAIFormula(raw, meta);
-    if (!raw || (!isExplicitAsync && !isAIFormulaCell)) {
-      continue;
-    }
-    var state = String(app.storage.getCellState(sheetId, input.id) || '');
-    if (state === 'pending' || state === 'stale') {
-      return true;
-    }
-  }
-  return false;
+  return JSON.stringify({
+    sheetId: String(sheetId || ''),
+    cellIds: Array.isArray(cellIds) ? cellIds.slice().sort() : [],
+  });
 }
 
 function scheduleUncomputedCheck(app) {
@@ -1076,8 +1096,10 @@ function scheduleUncomputedCheck(app) {
       scheduleUncomputedCheck(app);
       return;
     }
-    if (!hasUncomputedCells(app)) {
+    var uncomputedCellIds = collectUncomputedCellIds(app);
+    if (!uncomputedCellIds.length) {
       clearUncomputedMonitorFailure(app);
+      clearUncomputedMonitorRepeatBackoff(app);
       scheduleUncomputedCheck(app);
       return;
     }
@@ -1090,32 +1112,43 @@ function scheduleUncomputedCheck(app) {
       scheduleUncomputedCheck(app);
       return;
     }
-    var refreshPromise = null;
+    var uncomputedSignature = buildUncomputedMonitorSignature(app, uncomputedCellIds);
     if (
       app.serverPushEventsEnabled &&
-      hasVisibleExplicitAsyncSkeletonCells(app)
+      uncomputedSignature === String(app.uncomputedMonitorLastSignature || '') &&
+      Number(app.uncomputedMonitorBlockedUntil || 0) > Date.now()
     ) {
-      refreshPromise = app.refreshVisibleSheetFromServer({
-        bypassPendingEdit: true,
-        fullSnapshot: true,
-      });
-    } else {
-      refreshPromise = requestRecompute(app, {
-        reason: 'monitor',
-        preferServerRefresh: true,
-        computeOptions: {
-          bypassPendingEdit: true,
-          forceRefreshAI: false,
-          skipExpectedRevision: true,
-        },
-      });
+      scheduleUncomputedCheck(app);
+      return;
     }
+    var refreshPromise = null;
+    refreshPromise = requestRecompute(app, {
+      reason: 'monitor',
+      preferServerRefresh: true,
+      computeOptions: {
+        bypassPendingEdit: true,
+        forceRefreshAI: false,
+        skipExpectedRevision: true,
+        targetCellIds: uncomputedCellIds,
+      },
+    });
+    var refreshFailed = false;
     Promise.resolve(refreshPromise)
       .catch(function (error) {
+        refreshFailed = true;
         recordUncomputedMonitorFailure(app, error);
         return null;
       })
       .finally(function () {
+        if (app.serverPushEventsEnabled && !refreshFailed) {
+          var remainingCellIds = collectUncomputedCellIds(app);
+          var remainingSignature = buildUncomputedMonitorSignature(app, remainingCellIds);
+          if (remainingCellIds.length && remainingSignature === uncomputedSignature) {
+            recordUncomputedMonitorRepeat(app, uncomputedSignature);
+          } else {
+            clearUncomputedMonitorRepeatBackoff(app);
+          }
+        }
         scheduleUncomputedCheck(app);
       });
   }, delayMs);

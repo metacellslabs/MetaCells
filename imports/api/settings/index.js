@@ -1,4 +1,3 @@
-import { getDb } from '../../../lib/db.js';
 import { defineModel } from '../../../lib/orm.js';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
@@ -12,6 +11,7 @@ import {
 } from '../channels/connectors/index.js';
 import {
   DEFAULT_AI_PROVIDERS,
+  DEFAULT_BILLING_SETTINGS,
   DEFAULT_CHANNEL_CONNECTORS,
   DEFAULT_JOB_SETTINGS,
 } from './client-defaults.js';
@@ -27,9 +27,11 @@ import {
   getPublicAppBaseUrl,
 } from '../../../lib/service-defaults.js';
 
-export { DEFAULT_AI_PROVIDERS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
+export { DEFAULT_AI_PROVIDERS, DEFAULT_BILLING_SETTINGS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
 
 export const AppSettings = defineModel('app_settings');
+const SheetsForSettingsMigration = defineModel('sheets', { timestamps: false });
+const AppUsersForSettingsMigration = defineModel('app_users', { timestamps: false });
 
 export const DEFAULT_SETTINGS_ID = 'default';
 const USER_SETTINGS_ID_PREFIX = 'user:';
@@ -125,6 +127,76 @@ function stripSettingsDocumentMeta(settingsDoc) {
 
 function getContainerHostAlias() {
   return String(process.env.METACELLS_CONTAINER_HOST_ALIAS || '').trim();
+}
+
+function normalizeProviderEnvKey(providerId) {
+  return String(providerId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function readFirstEnv(...keys) {
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = String(keys[index] || '').trim();
+    if (!key || !Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+    const value = String(process.env[key] || '').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+function getProviderEnvAliases(provider) {
+  const source = provider && typeof provider === 'object' ? provider : {};
+  const providerId = String(source.id || '').trim();
+  const providerType = String(source.type || '').trim();
+  const keys = [normalizeProviderEnvKey(providerId), normalizeProviderEnvKey(providerType)]
+    .filter(Boolean);
+  if (providerId === 'openai' || providerType === 'openai') keys.push('OPENAI');
+  if (providerId === 'gemini' || providerType === 'gemini') keys.push('GEMINI', 'GOOGLE_AI');
+  if (providerId === 'deepseek' || providerType === 'deepseek') keys.push('DEEPSEEK');
+  return Array.from(new Set(keys));
+}
+
+function readProviderOperatorEnv(provider, suffix, aliases = []) {
+  const normalizedSuffix = String(suffix || '').trim().toUpperCase();
+  const providerAliases = aliases.length ? aliases : getProviderEnvAliases(provider);
+  const keys = [];
+  providerAliases.forEach((alias) => {
+    keys.push(`METACELLS_AI_PROVIDER_${alias}_${normalizedSuffix}`);
+  });
+  if (normalizedSuffix === 'API_KEY') {
+    providerAliases.forEach((alias) => {
+      keys.push(`${alias}_API_KEY`);
+    });
+    if (providerAliases.includes('GOOGLE_AI')) keys.push('GOOGLE_API_KEY');
+  }
+  return readFirstEnv(...keys);
+}
+
+function applyOperatorManagedProviderEnv(provider) {
+  const source = provider && typeof provider === 'object' ? provider : {};
+  const aliases = getProviderEnvAliases(source);
+  const envApiKey = readProviderOperatorEnv(source, 'API_KEY', aliases);
+  const envBaseUrl = readProviderOperatorEnv(source, 'BASE_URL', aliases);
+  const envModel = readProviderOperatorEnv(source, 'MODEL', aliases);
+  const envEnabled = readProviderOperatorEnv(source, 'ENABLED', aliases);
+  if (!envApiKey && !envBaseUrl && !envModel && !envEnabled) return source;
+
+  const next = {
+    ...source,
+    baseUrl: envBaseUrl || source.baseUrl,
+    model: envModel || source.model,
+    defaultModelId: envModel || source.defaultModelId || source.model,
+    operatorManaged: true,
+    apiKeyConfigured: !!(envApiKey || source.apiKeyConfigured),
+  };
+  if (envApiKey) next.apiKey = envApiKey;
+  if (envEnabled) {
+    next.enabled = !/^(0|false|no|off)$/i.test(envEnabled);
+  }
+  return next;
 }
 
 function rewriteLoopbackBaseUrl(rawUrl) {
@@ -261,7 +333,10 @@ function pickProviderModelIds(provider) {
   const source = provider && typeof provider === 'object' ? provider : {};
   if (Array.isArray(source.availableModels)) {
     source.availableModels.forEach((item) => {
-      const modelId = String(item || '').trim();
+      const modelId =
+        item && typeof item === 'object'
+          ? String(item.id || item.modelId || '').trim()
+          : String(item || '').trim();
       if (modelId) models.push(modelId);
     });
   }
@@ -273,7 +348,10 @@ function pickProviderModelIds(provider) {
       ).trim();
       if (capabilityModel) models.push(capabilityModel);
       (Array.isArray(capability.models) ? capability.models : []).forEach((item) => {
-        const modelId = String(item || '').trim();
+        const modelId =
+          item && typeof item === 'object'
+            ? String(item.id || item.modelId || '').trim()
+            : String(item || '').trim();
         if (modelId) models.push(modelId);
       });
     });
@@ -317,7 +395,9 @@ function modelSupportsImageInput(provider, modelId) {
     return (
       modelName.includes('vision') ||
       modelName.includes('vl') ||
-      modelName.includes('llava')
+      modelName.includes('vlm') ||
+      modelName.includes('llava') ||
+      /glm.*\d+v/.test(modelName)
     );
   }
   return false;
@@ -367,11 +447,20 @@ function normalizeProviderModelCatalogs(value) {
 function capabilityModelIdsFromCatalog(catalogEntry, capabilityKey) {
   const source = catalogEntry && typeof catalogEntry === 'object' ? catalogEntry : {};
   const models = Array.isArray(source.models) ? source.models : [];
+  const providerType = String(source.providerType || '').trim();
   const aliases = getCapabilityAliases(capabilityKey);
   return models
-    .filter((model) =>
-      aliases.some((alias) => !!(model.capabilities && model.capabilities[alias] === true)),
-    )
+    .filter((model) => {
+      if (
+        String(capabilityKey || '').trim() === 'image2text' &&
+        modelSupportsImageInput({ type: providerType }, model && model.id)
+      ) {
+        return true;
+      }
+      return aliases.some(
+        (alias) => !!(model.capabilities && model.capabilities[alias] === true),
+      );
+    })
     .map((model) => String(model.id || '').trim())
     .filter(Boolean);
 }
@@ -386,18 +475,20 @@ function applyLiveCatalogToCapabilities(capabilities, liveModelCatalog, provider
 
   ['image2text', 'imageGeneration', 'videoGeneration', 'audioGeneration'].forEach((key) => {
     const config = getProviderCapabilityConfig({ capabilities: nextCapabilities }, key);
-    if (!config || typeof config !== 'object') return;
     const supportedModels = capabilityModelIdsFromCatalog(catalog, key);
+    if ((!config || typeof config !== 'object') && !supportedModels.length) return;
     const requestedModel = String(
-      config.defaultModelId || config.model || providerModel || '',
+      (config && (config.defaultModelId || config.model)) || providerModel || '',
     ).trim();
     const selectedModel =
       (requestedModel && supportedModels.includes(requestedModel) && requestedModel) ||
       supportedModels[0] ||
       '';
     const nextConfig = {
-      ...config,
-      enabled: config.enabled === true && supportedModels.length > 0,
+      ...(config || {}),
+      enabled:
+        supportedModels.length > 0 &&
+        (!config || typeof config !== 'object' || config.enabled !== false),
       models: supportedModels,
       model: selectedModel,
       defaultModelId: selectedModel,
@@ -612,6 +703,12 @@ function normalizeProvider(provider, fallback, liveCatalog) {
     baseUrl: String(source.baseUrl || base.baseUrl || '').trim(),
     model: selectedModelId,
     apiKey: String(source.apiKey || '').trim(),
+    auth:
+      source.auth && typeof source.auth === 'object'
+        ? cloneObject(source.auth)
+        : base.auth && typeof base.auth === 'object'
+          ? cloneObject(base.auth)
+          : null,
     inferVideoParamsFromPrompt: Object.prototype.hasOwnProperty.call(
       source,
       'inferVideoParamsFromPrompt',
@@ -658,6 +755,22 @@ function normalizeProvider(provider, fallback, liveCatalog) {
       source.lastTestConfigSignature || base.lastTestConfigSignature || '',
     ).trim(),
   };
+  const managedProvider = applyOperatorManagedProviderEnv(nextProvider);
+  if (managedProvider !== nextProvider) {
+    nextProvider.baseUrl = managedProvider.baseUrl;
+    nextProvider.model = managedProvider.model;
+    nextProvider.defaultModelId = managedProvider.defaultModelId;
+    nextProvider.apiKey = managedProvider.apiKey;
+    nextProvider.enabled = managedProvider.enabled;
+    nextProvider.operatorManaged = managedProvider.operatorManaged === true;
+    nextProvider.apiKeyConfigured = managedProvider.apiKeyConfigured === true;
+  } else {
+    nextProvider.operatorManaged = source.operatorManaged === true || base.operatorManaged === true;
+    nextProvider.apiKeyConfigured =
+      source.apiKeyConfigured === true ||
+      base.apiKeyConfigured === true ||
+      !!String(nextProvider.apiKey || '').trim();
+  }
   if (!providerHasMatchingTest(nextProvider)) {
     nextProvider.lastTestAt = null;
     nextProvider.lastTestConfigSignature = '';
@@ -743,6 +856,30 @@ async function getNormalizedSettingsDoc(rawSettings) {
     aiProviderModelCatalogs,
     general: normalizeGeneralSettings(settings.general, settings.communicationChannels),
     shortener: normalizeShortenerSettings(settings.shortener),
+    billing: normalizeBillingSettings(settings.billing),
+  };
+}
+
+function redactOperatorManagedProvider(provider) {
+  const source = provider && typeof provider === 'object' ? provider : {};
+  if (source.operatorManaged !== true) return source;
+  return {
+    ...source,
+    apiKey: '',
+    apiKeyConfigured: source.apiKeyConfigured === true,
+  };
+}
+
+function redactOperatorManagedSettings(settings) {
+  const source = settings && typeof settings === 'object' ? settings : {};
+  return {
+    ...source,
+    aiProviders: Array.isArray(source.aiProviders)
+      ? source.aiProviders.map(redactOperatorManagedProvider)
+      : source.aiProviders,
+    availableAIProviders: Array.isArray(source.availableAIProviders)
+      ? source.availableAIProviders.map(redactOperatorManagedProvider)
+      : source.availableAIProviders,
   };
 }
 
@@ -886,6 +1023,7 @@ function createDefaultSettingsState() {
     hubPublish: normalizeHubPublishSettings(DEFAULT_HUB_PUBLISH_SETTINGS),
     shortener: normalizeShortenerSettings(DEFAULT_SHORTENER_SETTINGS),
     workbookUi: normalizeWorkbookUiSettings(DEFAULT_WORKBOOK_UI_SETTINGS),
+    billing: normalizeBillingSettings(DEFAULT_BILLING_SETTINGS),
   };
 }
 
@@ -925,40 +1063,31 @@ function cloneLegacySettingsDocForUser(settingsDoc, userId) {
 
 async function determineLegacySettingsOwnerUserId() {
   try {
-    const ownerRows = getDb('state')
-      .prepare(`
-        SELECT
-          json_extract(doc, '$.ownerUserId') AS ownerUserId,
-          COUNT(1) AS sheetCount
-        FROM documents
-        WHERE collection_name = 'sheets'
-          AND COALESCE(json_extract(doc, '$.ownerUserId'), '') <> ''
-        GROUP BY ownerUserId
-        ORDER BY sheetCount DESC, ownerUserId ASC
-        LIMIT 1
-      `)
-      .all();
-    const ownerUserId = normalizeSettingsOwnerUserId(
-      ownerRows && ownerRows[0] ? ownerRows[0].ownerUserId : '',
-    );
+    const sheets = await SheetsForSettingsMigration.find({}, {
+      fields: { ownerUserId: 1 },
+    }).fetchAsync();
+    const ownerCounts = new Map();
+    sheets.forEach((sheet) => {
+      const ownerUserId = normalizeSettingsOwnerUserId(sheet && sheet.ownerUserId);
+      if (!ownerUserId) return;
+      ownerCounts.set(ownerUserId, (ownerCounts.get(ownerUserId) || 0) + 1);
+    });
+    const ownerUserId = Array.from(ownerCounts.entries())
+      .sort((left, right) => {
+        const countDelta = Number(right[1] || 0) - Number(left[1] || 0);
+        if (countDelta) return countDelta;
+        return String(left[0]).localeCompare(String(right[0]));
+      })[0]?.[0];
     if (ownerUserId) return ownerUserId;
   } catch (_error) {}
 
   try {
-    const userRows = getDb('state')
-      .prepare(`
-        SELECT
-          id,
-          COALESCE(json_extract(doc, '$.createdAt.__metacellsDate'), json_extract(doc, '$.createdAt')) AS createdAtIso
-        FROM documents
-        WHERE collection_name = 'app_users'
-        ORDER BY createdAtIso ASC, id ASC
-        LIMIT 1
-      `)
-      .all();
-    return normalizeSettingsOwnerUserId(
-      userRows && userRows[0] ? userRows[0].id : '',
-    );
+    const users = await AppUsersForSettingsMigration.find({}, {
+      fields: { createdAt: 1 },
+      sort: { createdAt: 1, _id: 1 },
+      limit: 1,
+    }).fetchAsync();
+    return normalizeSettingsOwnerUserId(users && users[0] ? users[0]._id : '');
   } catch (_error) {
     return '';
   }
@@ -1320,6 +1449,23 @@ function normalizeWorkbookUiSettings(workbookUi) {
   };
 }
 
+export function normalizeBillingSettings(billing) {
+  const source = billing && typeof billing === 'object' ? billing : {};
+  return {
+    autoTopUpEnabled: source.autoTopUpEnabled === true,
+    autoTopUpThresholdCents: Math.max(
+      500,
+      parseInt(source.autoTopUpThresholdCents, 10) ||
+        DEFAULT_BILLING_SETTINGS.autoTopUpThresholdCents,
+    ),
+    autoTopUpAmountCents: Math.max(
+      500,
+      parseInt(source.autoTopUpAmountCents, 10) ||
+        DEFAULT_BILLING_SETTINGS.autoTopUpAmountCents,
+    ),
+  };
+}
+
 function updateCachedJobSettings(jobSettings) {
   cachedJobSettings = normalizeJobSettings(jobSettings);
   return cachedJobSettings;
@@ -1673,6 +1819,11 @@ export async function getWorkbookUiSettings(contextOrOptions = null) {
   return normalizeWorkbookUiSettings(settings && settings.workbookUi);
 }
 
+export async function getBillingSettings(contextOrOptions = null) {
+  const settings = await getSettingsDoc(contextOrOptions);
+  return normalizeBillingSettings(settings && settings.billing);
+}
+
 export async function getPublicWebhookBaseUrl(contextOrOptions = null) {
   const rawSettings = await getSettingsDoc(contextOrOptions);
   const settings = await getNormalizedSettingsDoc(rawSettings);
@@ -1705,7 +1856,7 @@ export async function initSettings() {
 registerMethods({
   async 'settings.get'() {
     const doc = await getSettingsDoc(this);
-    return getNormalizedSettingsDoc(doc);
+    return redactOperatorManagedSettings(await getNormalizedSettingsDoc(doc));
   },
 
   async 'settings.resetLMStudioBaseUrl'() {
@@ -1728,12 +1879,21 @@ registerMethods({
 
     const current = await getSettingsDoc(this);
     const availableProviders = await listAvailableAIProviders();
+    const aiProviderModelCatalogs = normalizeProviderModelCatalogs(
+      current && current.aiProviderModelCatalogs,
+    );
     const nextProviders = normalizeProviders(
       current && current.aiProviders,
       availableProviders,
+      aiProviderModelCatalogs,
     );
     const fallback = await findProviderInCatalog(provider.id, provider.type);
-    const nextProvider = normalizeProvider(provider, fallback);
+    const providerId = String(provider && provider.id ? provider.id : '').trim();
+    const nextProvider = normalizeProvider(
+      provider,
+      fallback,
+      aiProviderModelCatalogs[providerId] || null,
+    );
 
     const index = nextProviders.findIndex(
       (item) => item && item.id === nextProvider.id,
@@ -1896,6 +2056,27 @@ registerMethods({
     return nextWorkbookUi;
   },
 
+  async 'settings.updateBillingSettings'(billing) {
+    check(billing, {
+      autoTopUpEnabled: Match.Maybe(Boolean),
+      autoTopUpThresholdCents: Number,
+      autoTopUpAmountCents: Number,
+    });
+
+    const current = await getSettingsDoc(this);
+    const nextBilling = normalizeBillingSettings(billing);
+    await AppSettings.updateAsync(
+      { _id: String((current && current._id) || DEFAULT_SETTINGS_ID) },
+      {
+        $set: {
+          billing: nextBilling,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    return nextBilling;
+  },
+
   async 'settings.updateGeneralSettings'(general) {
     check(general, {
       publicBaseUrl: Match.Maybe(String),
@@ -1944,6 +2125,14 @@ registerMethods({
 
     const current = await getSettingsDoc(this);
     const availableProviders = await listAvailableAIProviders();
+    const aiProviderModelCatalogs = normalizeProviderModelCatalogs(
+      current && current.aiProviderModelCatalogs,
+    );
+    const configuredProviders = normalizeProviders(
+      current && current.aiProviders,
+      availableProviders,
+      aiProviderModelCatalogs,
+    );
     const activeAIProviderId = String(
       (current && current.activeAIProviderId) ||
         DEFAULT_ACTIVE_AI_PROVIDER?.id ||
@@ -1952,7 +2141,7 @@ registerMethods({
     ).trim();
     const nextDefaultAIProviders = normalizeDefaultAIProviders(
       defaultAIProviders,
-      availableProviders,
+      configuredProviders,
       activeAIProviderId,
     );
 
@@ -1979,10 +2168,19 @@ registerMethods({
     const nextCatalogs = normalizeProviderModelCatalogs(
       current && current.aiProviderModelCatalogs,
     );
+    const catalogApiKey =
+      String(apiKey || '').trim() ||
+      readProviderOperatorEnv(
+        {
+          id: providerId,
+          type: providerType,
+        },
+        'API_KEY',
+      );
     const catalogEntry = await fetchProviderModelCatalog(
       providerType,
       baseUrl,
-      apiKey,
+      catalogApiKey,
     );
     nextCatalogs[String(providerId || '').trim()] = normalizeProviderModelCatalogEntry({
       ...catalogEntry,
@@ -2001,10 +2199,12 @@ registerMethods({
       },
     );
 
-    return getNormalizedSettingsDoc({
-      ...(current || {}),
-      aiProviderModelCatalogs: nextCatalogs,
-    });
+    return redactOperatorManagedSettings(
+      await getNormalizedSettingsDoc({
+        ...(current || {}),
+        aiProviderModelCatalogs: nextCatalogs,
+      }),
+    );
   },
 
   async 'settings.addCommunicationChannel'(connectorId) {

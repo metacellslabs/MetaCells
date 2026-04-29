@@ -3,8 +3,6 @@ import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import {
   decodeFromStorage,
-  deserializeDocument,
-  getDb,
 } from '../../../lib/db.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { defineModel } from '../../../lib/orm.js';
@@ -216,46 +214,44 @@ function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-function loadStoredDoc(rawDoc) {
-  if (!rawDoc || typeof rawDoc !== 'string') return null;
-  try {
-    return deserializeDocument(rawDoc);
-  } catch (_error) {
-    return null;
-  }
-}
-
-function loadCollectionDocs(store, collectionName, options = {}) {
+function getCollectionModel(store, collectionName) {
   const normalizedStore = String(store || 'state').trim().toLowerCase() === 'runtime'
     ? 'runtime'
     : 'state';
   const normalizedCollectionName = String(collectionName || '').trim();
-  if (!normalizedCollectionName) return [];
+  if (!normalizedCollectionName) return null;
+  if (normalizedCollectionName === 'virtual_formula_definitions' && normalizedStore === 'state') {
+    return VirtualFormulaDefinitions;
+  }
+  if (normalizedCollectionName === 'sheets' && normalizedStore === 'state') {
+    return defineModel('sheets', { timestamps: false });
+  }
+  return defineModel(normalizedCollectionName, {
+    store: normalizedStore,
+    timestamps: false,
+  });
+}
+
+async function loadCollectionDocs(store, collectionName, options = {}) {
+  const model = getCollectionModel(store, collectionName);
+  if (!model) return [];
   const source = asPlainObject(options);
   const docLikePatterns = (Array.isArray(source.docLikePatterns) ? source.docLikePatterns : [])
     .map((item) => String(item || '').trim())
     .filter(Boolean);
-  let sql = 'SELECT doc FROM documents WHERE collection_name = ?';
-  const params = [normalizedCollectionName];
-  docLikePatterns.forEach((pattern) => {
-    sql += ' AND doc LIKE ?';
-    params.push(`%${pattern}%`);
+  const docs = await model.find({}).fetchAsync();
+  if (!docLikePatterns.length) return docs;
+  return docs.filter((doc) => {
+    const serialized = JSON.stringify(doc || {});
+    return docLikePatterns.every((pattern) => serialized.includes(pattern));
   });
-  const rows = getDb(normalizedStore).prepare(sql).all(...params);
-  return rows.map((row) => loadStoredDoc(row && row.doc)).filter(Boolean);
 }
 
-function loadCollectionDocById(store, collectionName, id) {
-  const normalizedStore = String(store || 'state').trim().toLowerCase() === 'runtime'
-    ? 'runtime'
-    : 'state';
-  const normalizedCollectionName = String(collectionName || '').trim();
+async function loadCollectionDocById(store, collectionName, id) {
+  const model = getCollectionModel(store, collectionName);
   const normalizedId = String(id || '').trim();
-  if (!normalizedCollectionName || !normalizedId) return null;
-  const row = getDb(normalizedStore)
-    .prepare('SELECT doc FROM documents WHERE collection_name = ? AND id = ? LIMIT 1')
-    .get(normalizedCollectionName, normalizedId);
-  return loadStoredDoc(row && row.doc);
+  if (!model || !normalizedId) return null;
+  return model.findByIdAsync(normalizedId);
 }
 
 function nowDate() {
@@ -507,13 +503,6 @@ async function getLatestAdvanceJobsForRun(runId) {
   };
 }
 
-function buildJsonDateSql(pathSpec) {
-  const normalizedPath = String(pathSpec || '').trim();
-  if (!normalizedPath) return 'NULL';
-  const escapedPath = normalizedPath.replace(/'/g, "''");
-  return `COALESCE(json_extract(doc, '$.${escapedPath}.__metacellsDate'), json_extract(doc, '$.${escapedPath}'))`;
-}
-
 function parseSqliteJsonValue(value) {
   if (value == null || typeof value !== 'string') return value;
   const trimmed = value.trim();
@@ -575,11 +564,14 @@ function normalizeRecentRunSummaryRow(row, definitionsById = new Map()) {
   const source = asPlainObject(row);
   const definitionId = String(source.definitionId || '').trim();
   const definition = definitionsById.get(definitionId) || null;
-  const firstInvocationArg = parseSqliteJsonValue(source.firstInvocationArg);
+  const invocationArgs = Array.isArray(source.invocationArgs) ? source.invocationArgs : [];
+  const firstInvocationArg = invocationArgs.length
+    ? invocationArgs[0]
+    : parseSqliteJsonValue(source.firstInvocationArg);
   const invocationArgSummary = String(source.invocationArgSummary || '').trim();
   return {
-    _id: String(source.id || '').trim(),
-    runId: String(source.id || '').trim(),
+    _id: String(source._id || source.id || '').trim(),
+    runId: String(source._id || source.id || '').trim(),
     definitionId,
     formulaName: String((definition && definition.name) || definitionId || '').trim(),
     formulaTitle: String(
@@ -599,7 +591,7 @@ function normalizeRecentRunSummaryRow(row, definitionsById = new Map()) {
     statusText: compactLargeString(String(source.statusText || '').trim(), 240),
     currentStepId: String(source.currentStepId || '').trim(),
     currentPhase: String(source.currentPhase || '').trim(),
-    waitingOn: normalizeStringArray(parseSqliteJsonValue(source.waitingOn)),
+    waitingOn: normalizeStringArray(source.waitingOn || parseSqliteJsonValue(source.waitingOn)),
     error: compactLargeString(String(source.error || '').trim(), 240),
     sheetDocumentId: String(source.sheetDocumentId || '').trim(),
     activeSheetId: String(source.activeSheetId || '').trim(),
@@ -612,82 +604,60 @@ function normalizeRecentRunSummaryRow(row, definitionsById = new Map()) {
   };
 }
 
-function loadRecentRunMonitorRecords(limit, definitionsById = new Map()) {
-  const updatedAtSql = buildJsonDateSql('updatedAt');
-  const lastCommitAtSql = buildJsonDateSql('lastCommitAt');
-  const completedAtSql = buildJsonDateSql('completedAt');
-  const failedAtSql = buildJsonDateSql('failedAt');
-  const createdAtSql = buildJsonDateSql('createdAt');
-  const rows = getDb('runtime')
-    .prepare(
-      `
-        SELECT
-          id,
-          json_extract(doc, '$.definitionId') AS definitionId,
-          json_extract(doc, '$.invocationArgs[0]') AS firstInvocationArg,
-          json_extract(doc, '$.invocationArgSummary') AS invocationArgSummary,
-          json_extract(doc, '$.invocationFormula') AS invocationFormula,
-          json_extract(doc, '$.status') AS status,
-          json_extract(doc, '$.statusText') AS statusText,
-          json_extract(doc, '$.currentStepId') AS currentStepId,
-          json_extract(doc, '$.currentPhase') AS currentPhase,
-          json_extract(doc, '$.waitingOn') AS waitingOn,
-          json_extract(doc, '$.error') AS error,
-          json_extract(doc, '$.sheetDocumentId') AS sheetDocumentId,
-          json_extract(doc, '$.activeSheetId') AS activeSheetId,
-          json_extract(doc, '$.rootCellId') AS rootCellId,
-          ${createdAtSql} AS createdAt,
-          ${updatedAtSql} AS updatedAt,
-          ${completedAtSql} AS completedAt,
-          ${failedAtSql} AS failedAt,
-          ${lastCommitAtSql} AS lastCommitAt
-        FROM documents
-        WHERE collection_name = ?
-        ORDER BY COALESCE(${updatedAtSql}, ${lastCommitAtSql}, ${completedAtSql}, ${failedAtSql}, ${createdAtSql}) DESC
-        LIMIT ?
-      `,
-    )
-    .all('virtual_formula_runs', Math.max(1, Number(limit) || 3));
-  return rows.map((row) => normalizeRecentRunSummaryRow(row, definitionsById));
+async function loadRecentRunMonitorRecords(limit, definitionsById = new Map()) {
+  const rows = await VirtualFormulaRuns.find({}, {
+    fields: {
+      definitionId: 1,
+      invocationArgs: 1,
+      invocationArgSummary: 1,
+      invocationFormula: 1,
+      status: 1,
+      statusText: 1,
+      currentStepId: 1,
+      currentPhase: 1,
+      waitingOn: 1,
+      error: 1,
+      sheetDocumentId: 1,
+      activeSheetId: 1,
+      rootCellId: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      completedAt: 1,
+      failedAt: 1,
+      lastCommitAt: 1,
+    },
+  }).fetchAsync();
+  rows.sort(compareByRecencyDesc);
+  return rows
+    .slice(0, Math.max(1, Number(limit) || 3))
+    .map((row) => normalizeRecentRunSummaryRow(row, definitionsById));
 }
 
-function loadRunMonitorRecordById(runId, definitionsById = new Map()) {
+async function loadRunMonitorRecordById(runId, definitionsById = new Map()) {
   const normalizedRunId = String(runId || '').trim();
   if (!normalizedRunId) return null;
-  const createdAtSql = buildJsonDateSql('createdAt');
-  const updatedAtSql = buildJsonDateSql('updatedAt');
-  const completedAtSql = buildJsonDateSql('completedAt');
-  const failedAtSql = buildJsonDateSql('failedAt');
-  const lastCommitAtSql = buildJsonDateSql('lastCommitAt');
-  const row = getDb('runtime')
-    .prepare(
-      `
-        SELECT
-          id,
-          json_extract(doc, '$.definitionId') AS definitionId,
-          json_extract(doc, '$.invocationArgs[0]') AS firstInvocationArg,
-          json_extract(doc, '$.invocationArgSummary') AS invocationArgSummary,
-          json_extract(doc, '$.invocationFormula') AS invocationFormula,
-          json_extract(doc, '$.status') AS status,
-          json_extract(doc, '$.statusText') AS statusText,
-          json_extract(doc, '$.currentStepId') AS currentStepId,
-          json_extract(doc, '$.currentPhase') AS currentPhase,
-          json_extract(doc, '$.waitingOn') AS waitingOn,
-          json_extract(doc, '$.error') AS error,
-          json_extract(doc, '$.sheetDocumentId') AS sheetDocumentId,
-          json_extract(doc, '$.activeSheetId') AS activeSheetId,
-          json_extract(doc, '$.rootCellId') AS rootCellId,
-          ${createdAtSql} AS createdAt,
-          ${updatedAtSql} AS updatedAt,
-          ${completedAtSql} AS completedAt,
-          ${failedAtSql} AS failedAt,
-          ${lastCommitAtSql} AS lastCommitAt
-        FROM documents
-        WHERE collection_name = ? AND id = ?
-        LIMIT 1
-      `,
-    )
-    .get('virtual_formula_runs', normalizedRunId);
+  const row = await VirtualFormulaRuns.findByIdAsync(normalizedRunId, {
+    fields: {
+      definitionId: 1,
+      invocationArgs: 1,
+      invocationArgSummary: 1,
+      invocationFormula: 1,
+      status: 1,
+      statusText: 1,
+      currentStepId: 1,
+      currentPhase: 1,
+      waitingOn: 1,
+      error: 1,
+      sheetDocumentId: 1,
+      activeSheetId: 1,
+      rootCellId: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      completedAt: 1,
+      failedAt: 1,
+      lastCommitAt: 1,
+    },
+  });
   return row ? normalizeRecentRunSummaryRow(row, definitionsById) : null;
 }
 
@@ -875,8 +845,8 @@ function summarizeInvocationArg(value) {
   return compactLargeString(String(value), 240).trim() || '—';
 }
 
-function loadDefinitionDisplayMap() {
-  const definitions = loadCollectionDocs('state', 'virtual_formula_definitions');
+async function loadDefinitionDisplayMap() {
+  const definitions = await loadCollectionDocs('state', 'virtual_formula_definitions');
   const result = new Map();
   definitions.forEach((entry) => {
     const source = asPlainObject(entry);
@@ -2083,7 +2053,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
   const declaredOutputs = collectRuntimeOutputs(runtimeOutput, evaluation);
   const cells = {};
   if (declaredOutputs.length && String(runtimeRun.sheetDocumentId || '').trim()) {
-    const sheetDocument = loadCollectionDocById(
+    const sheetDocument = await loadCollectionDocById(
       'state',
       'sheets',
       String(runtimeRun.sheetDocumentId || '').trim(),
@@ -2946,7 +2916,7 @@ async function reconcileAttachmentWaitingRun(run) {
     });
   }
 
-  const sheetDocument = loadCollectionDocById('state', 'sheets', workbookId);
+  const sheetDocument = await loadCollectionDocById('state', 'sheets', workbookId);
   if (!sheetDocument) {
     if (runAgeMs < VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS) return latestRun;
     return failRunFromExternalError(latestRun, {
@@ -4688,8 +4658,8 @@ registerMethods({
     check(limitInput, Match.Maybe(Number));
     const limit = Math.max(1, Math.min(20, Number(limitInput) || 3));
     return withMonitorCache(`virtualFormulas.listRecentRuns:${limit}`, 500, async () => {
-      const definitionsById = loadDefinitionDisplayMap();
-      const recentRuns = loadRecentRunMonitorRecords(limit, definitionsById);
+      const definitionsById = await loadDefinitionDisplayMap();
+      const recentRuns = await loadRecentRunMonitorRecords(limit, definitionsById);
       for (let index = 0; index < recentRuns.length; index += 1) {
         const run = recentRuns[index];
         if (!run || !run._id) continue;
@@ -4714,8 +4684,8 @@ registerMethods({
           await reconcileVirtualFormulaRunState(currentRun);
         } catch (_error) {}
       }
-      const definitionsById = loadDefinitionDisplayMap();
-      const run = loadRunMonitorRecordById(normalizedRunId, definitionsById);
+      const definitionsById = await loadDefinitionDisplayMap();
+      const run = await loadRunMonitorRecordById(normalizedRunId, definitionsById);
       if (!run) {
         throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
       }

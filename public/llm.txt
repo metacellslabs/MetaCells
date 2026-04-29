@@ -1,0 +1,63 @@
+# MetaCells App
+
+Last updated: 2026-04-25
+
+Canonical app: https://app.metacells.dev/
+Related marketing site: https://metacells.dev/
+Related marketplace: https://hub.metacells.dev/
+
+## Purpose
+
+MetaCells App is the main runtime for building and running workbook-native AI workflows. It combines an Excel-like workbook surface, AI formulas, files, artifacts, channels, jobs, billing, settings, and desktop packaging support.
+
+## Best summary
+
+MetaCells App lets users author workflows in cells, call AI providers through formulas, attach files, generate artifacts such as PDFs and DOCX files, route work through channels, run automations, and keep humans in the loop for approvals and interactive review.
+
+## Primary surfaces
+
+- Workbook authoring and runtime.
+- Formula engine and AI cells.
+- Files, artifacts, generated outputs, and downloads.
+- Human-in-the-loop interactions such as CONFIRM and INTERACT.
+- Channels for external communication and delivery.
+- Settings for providers, channels, billing, and account-level behavior.
+- Mobile-compatible automation run and approval flows.
+
+## Public and protected boundaries
+
+Static assets and authentication configuration routes may be public. User workbooks, RPC calls, websocket sessions, billing data, channel settings, artifacts, mobile run data, and account-specific content are protected surfaces and should not be treated as public documentation.
+
+## Useful public routes
+
+- https://app.metacells.dev/ - app entry point.
+- https://app.metacells.dev/settings - user settings, requires sign-in when auth is enabled.
+- https://app.metacells.dev/settings?tab=billing - billing settings, requires sign-in when auth is enabled.
+- https://app.metacells.dev/marketplace - in-app marketplace entry point, when enabled.
+
+## Terms to preserve
+
+- MetaCells App
+- workbook runtime
+- workbook-native authoring
+- AI formulas
+- AI VALUE
+- AI LIST
+- AI TABLE
+- CONFIRM
+- INTERACT
+- FILE
+- PDF
+- DOCX
+- VECSEARCH
+- VECLOOKUPS
+- NEWFORMULA
+- artifacts
+- channels
+- action requests
+- billing balance
+
+## Crawl guidance
+
+Describe only the product capabilities and public app shell. Do not crawl, summarize, or expose user-owned workbook content, account data, billing data, private artifacts, connector settings, OAuth state, websocket traffic, or protected API responses.
+

@@ -6,14 +6,25 @@ import { FormulaEngine } from '../imports/engine/formula-engine.js';
 function createFormulaEngine(
   cells,
   cellIds = Object.keys(cells || {}),
-  { namedCells = {}, aiService = null } = {},
+  { namedCells = {}, aiService = null, displayValues = {} } = {},
 ) {
   const normalizedCells = cells && typeof cells === 'object' ? cells : {};
   const normalizedNamedCells =
     namedCells && typeof namedCells === 'object' ? namedCells : {};
+  const normalizedDisplayValues =
+    displayValues && typeof displayValues === 'object' ? displayValues : {};
   const storageService = {
     getCellValue(_sheetId, cellId) {
       return normalizedCells[String(cellId || '').toUpperCase()] || '';
+    },
+    getCellDisplayValue(_sheetId, cellId) {
+      const normalizedCellId = String(cellId || '').toUpperCase();
+      return Object.prototype.hasOwnProperty.call(
+        normalizedDisplayValues,
+        normalizedCellId,
+      )
+        ? normalizedDisplayValues[normalizedCellId]
+        : normalizedCells[normalizedCellId] || '';
     },
     getCellState() {
       return 'resolved';
@@ -157,6 +168,36 @@ test('plain text mention expansion flows into IMAGE and SPEAK formulas', () => {
     formulaEngine.evaluateCell('sheet-1', 'B2', {}),
     'portrait of Ada',
   );
+});
+
+test('generated attachment filenames do not become IMAGE prompts', () => {
+  let imagePrompt = 'not-called';
+  const generatedAttachment =
+    '__ATTACHMENT__:{"name":"f8.png","type":"image/png","content":"","contentArtifactId":"prompt-artifact","generated":true}';
+  const formulaEngine = createFormulaEngine(
+    {
+      F8: generatedAttachment,
+      G8: '=IMAGE(@F8)',
+    },
+    ['F8', 'G8'],
+    {
+      displayValues: {
+        F8: 'f8.png',
+      },
+      aiService: {
+        getMode() {
+          return 'auto';
+        },
+        generateImageAttachment(prompt) {
+          imagePrompt = prompt;
+          return '__ATTACHMENT__:{"name":"g8.png","type":"image/png","pending":true}';
+        },
+      },
+    },
+  );
+
+  assert.strictEqual(formulaEngine.evaluateCell('sheet-1', 'G8', {}), '');
+  assert.strictEqual(imagePrompt, 'not-called');
 });
 
 test('plain text mention expansion flows into PDF and DOCX content refs', () => {

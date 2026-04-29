@@ -430,9 +430,16 @@ export class SpreadsheetApp {
           attachments: outboundAttachments,
         };
 
+    if (typeof this.captureHistorySnapshot === 'function') {
+      this.captureHistorySnapshot(
+        'channel-send:' + this.activeSheetId + ':' + normalizedCellId,
+      );
+    }
     this.setRawCellValue(normalizedCellId, raw);
+    var pendingMessage = `Sending to /${command.label}...`;
     this.storage.setCellRuntimeState(this.activeSheetId, normalizedCellId, {
-      value: `Sending to /${command.label}...`,
+      value: pendingMessage,
+      displayValue: pendingMessage,
       state: 'pending',
       error: '',
     });
@@ -443,8 +450,10 @@ export class SpreadsheetApp {
 
     rpc('channels.sendByLabel', command.label, outboundPayload)
       .then(() => {
+        var resolvedMessage = `Sent to /${command.label}`;
         this.storage.setCellRuntimeState(this.activeSheetId, normalizedCellId, {
-          value: `Sent to /${command.label}`,
+          value: resolvedMessage,
+          displayValue: resolvedMessage,
           state: 'resolved',
           error: '',
         });
@@ -457,6 +466,7 @@ export class SpreadsheetApp {
         ).trim();
         this.storage.setCellRuntimeState(this.activeSheetId, normalizedCellId, {
           value: '#ERROR',
+          displayValue: '#ERROR',
           state: 'error',
           error: message,
         });

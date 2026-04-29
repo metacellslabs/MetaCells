@@ -302,8 +302,8 @@ export function requestRecompute(app, options) {
       manualTriggerAI: !!computeOptions.manualTriggerAI,
       ts: Date.now(),
     });
-    app.refreshVisibleSheetFromServer(computeOptions);
-    return true;
+    var refreshResult = app.refreshVisibleSheetFromServer(computeOptions);
+    return refreshResult === undefined ? true : refreshResult;
   }
   if (typeof app.computeAll !== 'function') return false;
   debugLog('aiRecomputeDispatch', '[recompute-dispatch][client]', {
@@ -317,8 +317,8 @@ export function requestRecompute(app, options) {
     manualTriggerAI: !!computeOptions.manualTriggerAI,
     ts: Date.now(),
   });
-  app.computeAll(computeOptions);
-  return true;
+  var computeResult = app.computeAll(computeOptions);
+  return computeResult === undefined ? true : computeResult;
 }
 
 export function runCommandRecompute(app, options) {

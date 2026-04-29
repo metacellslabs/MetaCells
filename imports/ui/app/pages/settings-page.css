@@ -43,7 +43,7 @@
 .settings-page__topbar {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-sm-md);
 }
@@ -54,18 +54,18 @@
 
 .settings-page__actions {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: var(--space-sm);
   flex-wrap: wrap;
   width: max-content;
   max-width: 100%;
   margin-left: auto;
-  padding: 4px;
-  border: 1px solid var(--accent-alpha-2);
+  padding: 0;
+  border: 0;
   border-radius: calc(var(--control-radius-sm) + 6px);
   background: var(--surface-alpha-1);
-  box-shadow: 0 1px 0 var(--ink-alpha-1);
+  box-shadow: none;
 }
 
 .settings-page .app-page-header__top {
@@ -76,6 +76,17 @@
   --ui-dropdown-bg: transparent;
   --ui-dropdown-bg-hover: var(--surface-alpha-2);
   --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: transparent;
+}
+
+.settings-page__actions .app-page-back-link {
+  height: calc(var(--control-height-md) + var(--space-2xs));
+  min-height: calc(var(--control-height-md) + var(--space-2xs));
+  padding: 0 var(--space-md);
+  border-color: transparent;
+  border-radius: var(--control-radius-sm);
+  font-size: var(--type-sm);
+  line-height: 1;
 }
 
 .settings-card {

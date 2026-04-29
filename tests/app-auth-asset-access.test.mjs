@@ -19,6 +19,7 @@ function restoreAuthEnv() {
 
 test.afterEach(() => {
   restoreAuthEnv();
+  delete globalThis.window;
 });
 
 test('readAccessTokenFromRequest reads query tokens only when explicitly allowed', async () => {
@@ -66,4 +67,30 @@ test('authenticateAppRequest reuses a request that is already authenticated', as
 
   const authenticated = await authenticateAppRequest(req, { allowQueryToken: true });
   assert.strictEqual(authenticated, req.auth);
+});
+
+test('browser app API helper targets configured API origin for Pages deployments', async () => {
+  globalThis.window = {
+    __METACELLS_API_ORIGIN__: 'https://api.example.test/',
+    location: {
+      origin: 'https://app.example.test',
+    },
+  };
+
+  const {
+    buildAppApiUrl,
+    buildAppAuthAssetUrl,
+    getConfiguredAppApiOrigin,
+  } = await import('../lib/auth-client.js');
+
+  assert.strictEqual(getConfiguredAppApiOrigin(), 'https://api.example.test');
+  assert.strictEqual(
+    buildAppApiUrl('/api/rpc?x=1'),
+    'https://api.example.test/api/rpc?x=1',
+  );
+  assert.strictEqual(buildAppApiUrl('/settings'), '/settings');
+  assert.strictEqual(
+    buildAppAuthAssetUrl('/artifacts/art-1', { accessToken: 'token-1' }),
+    'https://api.example.test/artifacts/art-1?access_token=token-1',
+  );
 });

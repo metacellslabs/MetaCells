@@ -608,6 +608,17 @@ td.display-border-left {
   font-weight: 700;
 }
 
+.cell-billing-error-text {
+  margin-right: 8px;
+}
+
+.cell-billing-top-up-link {
+  color: var(--accent-strong);
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .cell-status {
   position: absolute;
   top: 4px;

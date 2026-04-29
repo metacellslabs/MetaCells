@@ -1,4 +1,4 @@
-import { getDb } from '../../../lib/db.js';
+import { defineModel } from '../../../lib/orm.js';
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
@@ -8,6 +8,8 @@ import {
   listSettingsDocs,
 } from '../settings/index.js';
 import { normalizeChannelLabel } from './mentioning.js';
+
+const SheetsForChannelSettings = defineModel('sheets', { timestamps: false });
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
@@ -36,16 +38,10 @@ export async function getChannelSettingsContextFromSource(input) {
   if (!sheetDocumentId) return null;
 
   try {
-    const row = getDb('state')
-      .prepare(`
-        SELECT COALESCE(json_extract(doc, '$.ownerUserId'), '') AS ownerUserId
-        FROM documents
-        WHERE collection_name = 'sheets'
-          AND id = ?
-        LIMIT 1
-      `)
-      .get(sheetDocumentId);
-    const ownerUserId = normalizeText(row && row.ownerUserId);
+    const sheet = await SheetsForChannelSettings.findByIdAsync(sheetDocumentId, {
+      fields: { ownerUserId: 1 },
+    });
+    const ownerUserId = normalizeText(sheet && sheet.ownerUserId);
     return ownerUserId ? { userId: ownerUserId } : null;
   } catch (_error) {
     return null;

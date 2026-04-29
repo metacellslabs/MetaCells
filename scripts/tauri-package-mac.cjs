@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 const { cargoTargetDir, ensureCleanCargoTarget, projectRoot } = require('./tauri-target.cjs');
+const { assertDesktopBundleHygiene } = require('./desktop-bundle-hygiene.cjs');
 const { debugLog } = require('../imports/lib/debug-log.cjs');
 const nodeRuntimeEntitlementsPath = path.join(
   projectRoot,
@@ -196,16 +197,7 @@ function resolveCodesignIdentity() {
 }
 
 function listEmbeddedMachOBinaries(rootPath) {
-  const output = execFileSync('find', [rootPath, '-type', 'f', '-print0'], {
-    cwd: projectRoot,
-    env: process.env,
-    encoding: 'buffer',
-  });
-  const paths = String(output)
-    .split('\0')
-    .map((value) => value.trim())
-    .filter(Boolean);
-
+  const paths = findFiles(rootPath, () => true);
   return paths.filter((filePath) => {
     try {
       const description = execFileSync('file', [filePath], {
@@ -220,6 +212,127 @@ function listEmbeddedMachOBinaries(rootPath) {
   });
 }
 
+function listDynamicLibraries(binaryPath) {
+  const output = execFileSync('otool', ['-L', binaryPath], {
+    cwd: projectRoot,
+    env: process.env,
+    encoding: 'utf8',
+  });
+  return String(output)
+    .split('\n')
+    .slice(1)
+    .map((line) => String(line || '').trim())
+    .filter(Boolean)
+    .map((line) => line.split(' (')[0].trim())
+    .filter(Boolean);
+}
+
+function findFiles(rootPath, predicate) {
+  if (!fs.existsSync(rootPath)) return [];
+  const results = [];
+  const stack = [rootPath];
+  while (stack.length) {
+    const currentPath = stack.pop();
+    const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const entryPath = path.join(currentPath, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(entryPath);
+        continue;
+      }
+      if (entry.isFile() && predicate(entryPath)) {
+        results.push(entryPath);
+      }
+    }
+  }
+  return results.sort();
+}
+
+function unmaskFile(maskedPath, executable) {
+  const targetPath = maskedPath.replace(/\.masked$/, '');
+  const buffer = fs.readFileSync(maskedPath);
+  for (let index = 0; index < buffer.length; index += 1) {
+    buffer[index] ^= 0xff;
+  }
+  fs.writeFileSync(targetPath, buffer);
+  fs.chmodSync(targetPath, executable ? 0o755 : 0o644);
+  fs.rmSync(maskedPath, { force: true });
+  return targetPath;
+}
+
+function assertNoExternalPostgresDylibs(postgresRoot) {
+  const offenders = [];
+  const machOBinaries = listEmbeddedMachOBinaries(postgresRoot);
+  for (const filePath of machOBinaries) {
+    for (const installName of listDynamicLibraries(filePath)) {
+      if (
+        installName.startsWith('/System/') ||
+        installName.startsWith('/usr/lib/') ||
+        installName.startsWith('@executable_path/') ||
+        installName.startsWith('@loader_path/') ||
+        installName.startsWith('@rpath/')
+      ) {
+        continue;
+      }
+      offenders.push(`${filePath}: ${installName}`);
+    }
+  }
+  if (!offenders.length) return;
+  throw new Error(
+    [
+      'Bundled Postgres runtime still has non-portable dynamic library paths:',
+      ...offenders.map((entry) => `- ${entry}`),
+    ].join('\n'),
+  );
+}
+
+function postprocessBundledPostgresRuntime(appBundlePath) {
+  const resourcesRoot = path.join(appBundlePath, 'Contents', 'Resources');
+  const manifestPaths = findFiles(resourcesRoot, (filePath) => path.basename(filePath) === 'manifest.json');
+  let processedCount = 0;
+
+  for (const manifestPath of manifestPaths) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const database = manifest && manifest.database && typeof manifest.database === 'object'
+      ? manifest.database
+      : null;
+    if (!database || database.backend !== 'postgres') continue;
+
+    const runtimeRoot = path.dirname(manifestPath);
+    const postgresRoot = path.join(runtimeRoot, 'postgres');
+    if (!fs.existsSync(postgresRoot)) {
+      throw new Error(`Postgres manifest is present but runtime is missing: ${postgresRoot}`);
+    }
+
+    const maskedFiles = findFiles(postgresRoot, (filePath) => filePath.endsWith('.masked'));
+    for (const maskedPath of maskedFiles) {
+      const executable = maskedPath.includes(`${path.sep}bin${path.sep}`);
+      unmaskFile(maskedPath, executable);
+    }
+
+    for (const key of ['postgres', 'initdb', 'pgCtl']) {
+      if (typeof database[key] === 'string' && database[key].endsWith('.masked')) {
+        database[key] = database[key].slice(0, -'.masked'.length);
+      }
+    }
+    if (fs.existsSync(path.join(postgresRoot, 'lib'))) {
+      database.libDir = database.libDir || 'postgres/lib';
+      database.pkglibDir = database.pkglibDir || 'postgres/lib';
+    }
+    database.masked = false;
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+    assertNoExternalPostgresDylibs(postgresRoot);
+    processedCount += 1;
+  }
+
+  if (processedCount) {
+    debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] postgres runtime postprocessed', {
+      count: processedCount,
+    });
+  }
+}
+
 async function codesignFile(targetPath, identity, extraArgs = []) {
   await run('codesign', [
     '--force',
@@ -232,9 +345,14 @@ async function codesignFile(targetPath, identity, extraArgs = []) {
 }
 
 async function codesignEmbeddedBinaries(appBundlePath, identity) {
-  const embeddedBinaries = listEmbeddedMachOBinaries(appBundlePath).filter(
-    (filePath) => filePath !== path.join(appBundlePath, 'Contents', 'MacOS', 'metacells_tauri'),
-  );
+  const embeddedBinaries = listEmbeddedMachOBinaries(appBundlePath)
+    .filter((filePath) => filePath !== path.join(appBundlePath, 'Contents', 'MacOS', 'metacells_tauri'))
+    .sort((left, right) => {
+      const leftIsLibrary = left.endsWith('.dylib') ? 0 : 1;
+      const rightIsLibrary = right.endsWith('.dylib') ? 0 : 1;
+      if (leftIsLibrary !== rightIsLibrary) return leftIsLibrary - rightIsLibrary;
+      return left.localeCompare(right);
+    });
 
   for (const binaryPath of embeddedBinaries) {
     const extraArgs = ['--options', 'runtime'];
@@ -309,6 +427,12 @@ async function notarizeDmg(dmgPath) {
   return true;
 }
 
+async function revealDmgInFinder(dmgPath) {
+  if (process.platform !== 'darwin') return;
+  if (String(process.env.CI || '').trim()) return;
+  await run('open', ['-R', dmgPath]);
+}
+
 async function main() {
   ensureCleanCargoTarget();
 
@@ -333,6 +457,9 @@ async function main() {
   if (!fs.existsSync(appBundlePath)) {
     throw new Error(`Expected app bundle at ${appBundlePath}`);
   }
+
+  postprocessBundledPostgresRuntime(appBundlePath);
+  assertDesktopBundleHygiene(appBundlePath);
 
   const identity = resolveCodesignIdentity();
   if (identity) {
@@ -376,6 +503,7 @@ async function main() {
     }
 
     debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] ready', { appBundlePath, dmgPath });
+    await revealDmgInFinder(dmgPath);
   } finally {
     removeIfExists(stagingDir);
   }

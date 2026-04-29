@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import {
+  buildAppApiUrl,
   clearStoredAuthSession,
   ensureFreshAuthSession,
   fetchAppAuthConfig,
@@ -29,14 +30,93 @@ function buildCurrentRelativeUrl(location) {
   return `${normalizeText(source.pathname || '/') || '/'}${normalizeText(source.search)}${normalizeText(source.hash)}`;
 }
 
+function consumeOneTimeTokenFromCurrentUrl() {
+  if (typeof window === 'undefined' || !window.location) return null;
+  let url = null;
+  try {
+    url = new URL(window.location.href);
+  } catch (_error) {
+    return null;
+  }
+  const oneTimeToken = normalizeText(
+    url.searchParams.get('one_time_token') ||
+      url.searchParams.get('oneTimeToken') ||
+      url.searchParams.get('ott'),
+  );
+  if (!oneTimeToken) return null;
+  url.searchParams.delete('one_time_token');
+  url.searchParams.delete('oneTimeToken');
+  url.searchParams.delete('ott');
+  window.history.replaceState(
+    window.history.state,
+    '',
+    `${url.pathname}${url.search}${url.hash}`,
+  );
+  return oneTimeToken;
+}
+
+async function exchangeOneTimeTokenFromCurrentUrl() {
+  const token = consumeOneTimeTokenFromCurrentUrl();
+  if (!token) return null;
+  const response = await fetch(buildAppApiUrl('/api/auth/one-time/exchange'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ token }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      normalizeText(payload && payload.error) || 'Failed to exchange one-time token',
+    );
+  }
+  const session = {
+    accessToken: normalizeText(payload && payload.accessToken),
+    refreshToken: normalizeText(payload && payload.refreshToken),
+    expiresAt: normalizeText(payload && payload.expiresAt),
+    user: payload && payload.user && typeof payload.user === 'object' ? payload.user : null,
+  };
+  writeStoredAuthSession(session);
+  return session;
+}
+
+function isSafeRelativeAppPath(value) {
+  const normalized = normalizeText(value);
+  return Boolean(normalized) && normalized.startsWith('/') && !normalized.startsWith('//');
+}
+
+function buildFirstSignInBillingPath(returnTo) {
+  const normalizedReturnTo = isSafeRelativeAppPath(returnTo) ? normalizeText(returnTo) : '/';
+  const pathname = normalizedReturnTo.split('?')[0].split('#')[0] || '/';
+  if (pathname === '/billing' || pathname.startsWith('/billing/')) {
+    return normalizedReturnTo;
+  }
+  const params = new URLSearchParams();
+  params.set('first_signin', '1');
+  params.set('return_to', normalizedReturnTo);
+  return `/billing/top-up?${params.toString()}`;
+}
+
+function shouldShowFirstSignInBilling(user, returnTo) {
+  if (!(user && user.firstSignIn === true)) return false;
+  const normalizedReturnTo = isSafeRelativeAppPath(returnTo) ? normalizeText(returnTo) : '/';
+  const pathname = normalizedReturnTo.split('?')[0].split('#')[0] || '/';
+  return !(pathname === '/billing' || pathname.startsWith('/billing/'));
+}
+
 async function fetchAuthConfig() {
   return fetchAppAuthConfig();
 }
 
 async function fetchCurrentUser() {
-  const response = await fetchWithAppAuth('/api/auth/session', {}, {
-    retryOnUnauthorized: true,
-  });
+  const response = await fetchWithAppAuth(
+    '/api/auth/session',
+    { cache: 'no-store' },
+    {
+      retryOnUnauthorized: true,
+    },
+  );
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(
@@ -108,7 +188,7 @@ export function AuthProvider({ children }) {
       return;
     }
 
-    const stored = readStoredAuthSession();
+    const stored = (await exchangeOneTimeTokenFromCurrentUrl()) || readStoredAuthSession();
     if (!stored || (!stored.accessToken && !stored.refreshToken)) {
       setSession(null);
       setReady(true);
@@ -151,9 +231,10 @@ export function AuthProvider({ children }) {
     const finalReturnTo = normalizeText(returnTo) || '/';
     const callbackUrl = new URL('/auth/callback', window.location.origin);
     callbackUrl.searchParams.set('return_to', finalReturnTo);
+    const loginBaseUrl = buildAppApiUrl('/api/auth/google/start');
     const authUrl = new URL(
       normalizeText(config && config.loginPath) || '/api/auth/google/start',
-      window.location.origin,
+      /^https?:\/\//i.test(String(loginBaseUrl || '')) ? loginBaseUrl : window.location.origin,
     );
     authUrl.searchParams.set('clientType', 'web');
     authUrl.searchParams.set('returnTo', callbackUrl.toString());
@@ -165,7 +246,7 @@ export function AuthProvider({ children }) {
     setSession(null);
     closeWorkbookEventSocket();
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch(buildAppApiUrl('/api/auth/logout'), { method: 'POST' });
     } catch (_error) {}
   }, []);
 
@@ -243,7 +324,7 @@ export function AuthGate({ children }) {
   if (auth.enabled !== true) {
     return children;
   }
-  if (normalizeText(location.pathname) === '/auth/callback') {
+  if (['/auth/callback', '/__logo-icon'].includes(normalizeText(location.pathname))) {
     return children;
   }
   if (auth.authenticated) {
@@ -293,8 +374,11 @@ export function AuthCallbackPage() {
         refreshToken,
         expiresAt,
       })
-      .then(() => {
-        navigate(returnTo, { replace: true });
+      .then((session) => {
+        const nextPath = shouldShowFirstSignInBilling(session && session.user, returnTo)
+          ? buildFirstSignInBillingPath(returnTo)
+          : returnTo;
+        navigate(nextPath, { replace: true });
       })
       .catch((error) => {
         setErrorText(

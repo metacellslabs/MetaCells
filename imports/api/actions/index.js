@@ -662,6 +662,7 @@ const INTERACT_INTENT_SYSTEM_PROMPT = [
   'Schema:',
   '{"assistant_reply":"string","clarification_needed":boolean,"apply_changes":boolean,"proceed":boolean,"cancel":boolean,"slot_updates":[{"slot":"arg:0","label":"Prompt","value":"new value"}],"revisions":["string"]}',
 ].join('\n');
+const INTERACT_CHAT_FORMULA_KIND = 'interact_chat';
 
 function stripJsonCodeFence(text) {
   const source = String(text || '').trim();
@@ -1023,7 +1024,7 @@ async function interpretInteractUserMessage(
       ],
       typeof service.buildQueueMeta === 'function'
         ? service.buildQueueMeta({
-            formulaKind: 'interact_chat',
+            formulaKind: INTERACT_CHAT_FORMULA_KIND,
             sourceCellId: normalizeText(request && request.cellId).toUpperCase(),
             triggerReason: 'interact-intent-parse',
             interaction: {
@@ -1038,7 +1039,7 @@ async function interpretInteractUserMessage(
             sheetDocumentId: normalizeId(request && request.sheetDocumentId),
             activeSheetId: normalizeId(request && request.sheetId),
             sourceCellId: normalizeText(request && request.cellId).toUpperCase(),
-            formulaKind: 'interact_chat',
+            formulaKind: INTERACT_CHAT_FORMULA_KIND,
             triggerReason: 'interact-intent-parse',
           },
     );

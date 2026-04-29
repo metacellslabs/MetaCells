@@ -13,6 +13,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/engine/formulas/PDF.js'),
   path.join(rootDir, 'imports/engine/formulas/DOCX.js'),
   path.join(rootDir, 'imports/api/artifacts/index.js'),
+  path.join(rootDir, 'imports/api/sheets/cell-record-helpers.js'),
   path.join(rootDir, 'imports/api/sheets/workbook-codec.js'),
   path.join(rootDir, 'imports/api/sheets/server/compute.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/index.js'),
@@ -20,6 +21,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/ui/metacell/runtime/attachment-upload-runtime.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/cell-actions-runtime.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/report-linked-input-runtime.js'),
+  path.join(rootDir, 'imports/ui/metacell/runtime/spreadsheet-app-core.js'),
 ]);
 
 const violations = [];

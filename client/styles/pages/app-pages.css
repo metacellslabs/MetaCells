@@ -293,7 +293,8 @@ body.route-home #react-target {
   --ui-dropdown-padding: 0 8px 0 4px;
   --ui-dropdown-gap: 8px;
   --ui-dropdown-radius: 8px;
-  --ui-dropdown-border: var(--accent-alpha-3);
+  --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: var(--ui-dropdown-border);
   --ui-dropdown-bg: var(--surface-alpha-2);
   --ui-dropdown-bg-hover: var(--surface-soft);
   width: auto;
@@ -389,8 +390,8 @@ body.route-home #react-target {
 }
 
 .auth-card__logo {
-  --logo-bleed-inline: 0.76em;
-  font-size: clamp(42px, 6vw, 56px);
+  --logo-bleed-inline: 0.56em;
+  font-size: clamp(32px, 4.5vw, 42px);
 }
 
 .auth-card__motto {

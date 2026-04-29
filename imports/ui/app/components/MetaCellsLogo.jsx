@@ -1,3 +1,5 @@
+import '../../../../client/styles/toolbar.css';
+
 function joinClassNames(...values) {
   return values.filter(Boolean).join(' ');
 }

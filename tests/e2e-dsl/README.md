@@ -80,6 +80,8 @@ npm run test:client:dsl -- --url http://127.0.0.1:3400/metacell/<sheetId>/sheet-
 
 - The scripts intentionally use `expect_eventually ... within <ms>` instead of fixed sleeps for AI cells.
 - For manual AI mode, use `update <cell>` after `set <cell> ...` to trigger the same recompute path as the UI Update action.
+- For media capture of a rendered workbook cell block, use `selector cells A1:D6` on `media_start` or `media_screenshot`; the runner crops to the union box of those real grid cells plus the matching row/column headers instead of the full workbook viewport.
+- For media scenes with long text, use `cell_wrap A1:D6 on`, `column_width B 300`, and `row_height 2 58` before `media_start` so generated cells remain readable in the capture.
 - For interact flows, use:
   - `interact_message <cell> "<text>"`
   - `interact_confirm <cell>`

@@ -631,14 +631,13 @@ export function attachSheetEventSubscription(app) {
       const hintedRevision = String(eventRevision || '');
       const reloadSnapshot = function () {
         logPatchDecision({
-          step: 'refresh.reload_snapshot',
+          step: 'refresh.reload_selective',
           knownRevision: knownRevision,
           eventRevision: String(eventRevision || ''),
           changedCellIds: Array.isArray(changedCellIds) ? changedCellIds : [],
         });
         return app.refreshVisibleSheetFromServer({
           bypassPendingEdit: true,
-          fullSnapshot: true,
           forceRefreshAI: forceRefreshAI,
           targetCellIds: changedCellIds,
         });

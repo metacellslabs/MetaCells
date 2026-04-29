@@ -1,4 +1,5 @@
 import { getSelectionRangeState } from './selection-range-facade.js';
+import gifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 var CAPTURE_INTERVAL_MS = 300;
 var RECORDING_PHASE = {
@@ -10,10 +11,6 @@ var RECORDING_PHASE = {
 var RECORDING_OVERLAY_TEXT = 'Made with MetaCells';
 var RECORDING_INPUT_SETTLE_MS = 220;
 var FRAME_SIGNATURE_SIZE = 16;
-var gifWorkerUrl = new URL(
-  '../../../../node_modules/gif.js/dist/gif.worker.js',
-  import.meta.url,
-).toString();
 var recorderLibsPromise = null;
 
 function loadRecorderLibs() {

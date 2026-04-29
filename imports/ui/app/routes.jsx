@@ -42,6 +42,11 @@ const RunMonitorPage = lazy(() =>
     default: module.RunMonitorPage,
   })),
 );
+const BillingPage = lazy(() =>
+  import('./pages/BillingPage.jsx').then((module) => ({
+    default: module.BillingPage,
+  })),
+);
 const LogoIconPreviewPage = lazy(() =>
   import('./pages/LogoIconPreviewPage.jsx').then((module) => ({
     default: module.LogoIconPreviewPage,
@@ -92,10 +97,16 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/hub" element={<MarketplacePage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
+      <Route path="/billing" element={<BillingPage />} />
+      <Route path="/billing/payments" element={<BillingPage mode="payments" />} />
+      <Route path="/billing/usage" element={<BillingPage mode="usage" />} />
+      <Route path="/billing/top-up" element={<BillingPage mode="top-up" />} />
+      <Route path="/billing/return" element={<BillingPage mode="return" />} />
       <Route path="/runs/:runId" element={<RunMonitorPage />} />
       <Route path="/runs" element={<RunMonitorPage />} />
       <Route path="/__logo-icon" element={<LogoIconPreviewPage />} />
       <Route path="/test" element={<TestPage />} />
+      <Route path="/run/trigger" element={<HomePage key="home-run-trigger" mode="trigger" />} />
       <Route path="/run" element={<HomePage key="home-run" mode="run" />} />
       <Route path="/sandbox" element={<HomePage key="home-sandbox" mode="sandbox" />} />
       <Route path="/" element={<HomePage key="home-root" mode="sandbox" />} />

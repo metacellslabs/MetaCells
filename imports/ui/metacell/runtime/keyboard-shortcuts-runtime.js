@@ -262,6 +262,13 @@ export function handleWorkbookGlobalKeydown(app, e) {
         }
         return true;
       }
+      if (key === '0') {
+        e.preventDefault();
+        import('./cell-debug-ticket-runtime.js').then(function (runtime) {
+          runtime.openActiveCellDebugTicketPrompt(app);
+        });
+        return true;
+      }
     }
     if (!isReportEditing && key === '7' && !app.isReportActive()) {
       e.preventDefault();

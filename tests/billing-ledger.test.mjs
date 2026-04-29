@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+
+import { connectToDatabase } from '../lib/db.js';
+import {
+  BillingLedgerEntries,
+  AIUsageEvents,
+  ensureBillingAccountForUser,
+  getBillingAccountSummaryForUser,
+  recordAIUsageAndDebit,
+} from '../imports/api/billing/index.js';
+
+const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+
+async function connectTestDb() {
+  await connectToDatabase({
+    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
+    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
+    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
+  });
+}
+
+test('billing records AI usage and debits managed providers idempotently', async () => {
+  await connectTestDb();
+
+  const previousManaged = process.env.BILLING_MANAGED_PROVIDER_IDS;
+  const previousFx = process.env.BILLING_USD_EUR_RATE;
+  const previousMarkup = process.env.BILLING_PLATFORM_MARKUP_RATE;
+  process.env.BILLING_MANAGED_PROVIDER_IDS = 'openai';
+  process.env.BILLING_USD_EUR_RATE = '1';
+  process.env.BILLING_PLATFORM_MARKUP_RATE = '0.3';
+  try {
+    const userId = `billing-test-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await ensureBillingAccountForUser(userId);
+
+    const payload = {
+      userId,
+      provider: { id: 'openai', type: 'openai' },
+      modelId: 'gpt-4.1-mini',
+      responseData: {
+        usage: {
+          prompt_tokens: 1_000_000,
+          completion_tokens: 1_000_000,
+          total_tokens: 2_000_000,
+        },
+      },
+      jobId: 'job-1',
+      dedupeKey: 'dedupe-1',
+      queueMeta: {
+        sheetDocumentId: 'doc-1',
+        activeSheetId: 'sheet-1',
+        sourceCellId: 'C4',
+      },
+    };
+
+    const first = await recordAIUsageAndDebit(payload);
+    const second = await recordAIUsageAndDebit(payload);
+
+    assert.equal(first._id, second._id);
+    assert.equal(first.costCents, 260);
+
+    const usageEvents = await AIUsageEvents.find({ userId }).fetchAsync();
+    assert.equal(usageEvents.length, 1);
+
+    const account = await ensureBillingAccountForUser(userId);
+    const ledger = await BillingLedgerEntries.find({ accountId: account._id }).fetchAsync();
+    assert.equal(ledger.length, 1);
+    assert.equal(ledger[0].kind, 'debit');
+    assert.equal(ledger[0].amountCents, 260);
+
+    const summary = await getBillingAccountSummaryForUser(userId);
+    assert.equal(summary.availableCents, -260);
+  } finally {
+    if (previousManaged == null) delete process.env.BILLING_MANAGED_PROVIDER_IDS;
+    else process.env.BILLING_MANAGED_PROVIDER_IDS = previousManaged;
+    if (previousFx == null) delete process.env.BILLING_USD_EUR_RATE;
+    else process.env.BILLING_USD_EUR_RATE = previousFx;
+    if (previousMarkup == null) delete process.env.BILLING_PLATFORM_MARKUP_RATE;
+    else process.env.BILLING_PLATFORM_MARKUP_RATE = previousMarkup;
+  }
+});
+
+test('billing records BYO usage without prepaid debit', async () => {
+  await connectTestDb();
+
+  const previousManaged = process.env.BILLING_MANAGED_PROVIDER_IDS;
+  process.env.BILLING_MANAGED_PROVIDER_IDS = 'openai';
+  try {
+    const userId = `billing-byo-test-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await recordAIUsageAndDebit({
+      userId,
+      provider: { id: 'user-openai', type: 'openai' },
+      modelId: 'gpt-4.1-mini',
+      responseData: {
+        usage: {
+          prompt_tokens: 1_000,
+          completion_tokens: 1_000,
+          total_tokens: 2_000,
+        },
+      },
+      jobId: 'job-byo-1',
+    });
+
+    const usageEvents = await AIUsageEvents.find({ userId }).fetchAsync();
+    assert.equal(usageEvents.length, 1);
+    assert.equal(usageEvents[0].managed, false);
+    assert.equal(usageEvents[0].costCents, 0);
+
+    const account = await ensureBillingAccountForUser(userId);
+    const ledger = await BillingLedgerEntries.find({ accountId: account._id }).fetchAsync();
+    assert.equal(ledger.length, 0);
+  } finally {
+    if (previousManaged == null) delete process.env.BILLING_MANAGED_PROVIDER_IDS;
+    else process.env.BILLING_MANAGED_PROVIDER_IDS = previousManaged;
+  }
+});
+

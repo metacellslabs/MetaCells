@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { fetchWithAppAuth } from '../../../../lib/auth-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
-import { Link, useNavigate } from '../router.jsx';
+import { Link, useNavigate, useSearchParam } from '../router.jsx';
 import {
   buildVirtualFormulaDefinitionMap,
   fetchVirtualFormulasCached,
@@ -13,6 +13,7 @@ import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
+import { useAuth } from '../auth.jsx';
 import '../../../../client/styles/pages/home.css';
 import './settings-page.css';
 
@@ -339,7 +340,10 @@ function pickLocalFile(options = {}) {
 
 export function HomePage({ mode = 'run' }) {
   const navigate = useNavigate();
+  const auth = useAuth();
+  const [triggerAutomationId] = useSearchParam('automation');
   const workspaceTab = mode === 'sandbox' ? 'playground' : 'run';
+  const automationTriggerMode = mode === 'trigger';
   useEffect(() => {
     document.body.classList.add('route-home');
     document.body.classList.remove('route-sheet');
@@ -628,7 +632,18 @@ export function HomePage({ mode = 'run' }) {
     rpc('sheets.create')
       .then((sheetId) => {
         setIsCreating(false);
-        navigate(`/metacell/${sheetId}`);
+        const normalizedSheetId = String(sheetId || '').trim();
+        if (!normalizedSheetId) {
+          loadSheets();
+          return;
+        }
+        const targetPath = `/metacell/${encodeURIComponent(normalizedSheetId)}`;
+        navigate(targetPath);
+        window.setTimeout(() => {
+          if (window.location.pathname !== targetPath) {
+            window.location.assign(targetPath);
+          }
+        }, 100);
       })
       .catch((error) => {
         setIsCreating(false);
@@ -710,6 +725,30 @@ export function HomePage({ mode = 'run' }) {
     setAutomationRunResult(null);
     setAutomationTriggerError('');
   }, []);
+
+  useEffect(() => {
+    if (!automationTriggerMode) return;
+    const targetId = String(triggerAutomationId || '').trim();
+    const automation =
+      automations.find((item) => String(item.installationId || '').trim() === targetId) ||
+      null;
+    if (!targetId || !automation) {
+      setSelectedAutomationId('');
+      return;
+    }
+    resetAutomationComposer(automation);
+    setSelectedTriggerInputKey(
+      normalizeChannelTriggerInputKey(
+        triggerInputFieldsForAutomation(automation),
+        '',
+      ),
+    );
+  }, [
+    automationTriggerMode,
+    automations,
+    resetAutomationComposer,
+    triggerAutomationId,
+  ]);
 
   const focusAutomationComposer = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -862,16 +901,11 @@ export function HomePage({ mode = 'run' }) {
 
   const handleConfigureAutomationTrigger = useCallback((automation) => {
     if (!automation) return;
-    resetAutomationComposer(automation);
-    setSelectedTriggerInputKey(
-      normalizeChannelTriggerInputKey(
-        triggerInputFieldsForAutomation(automation),
-        '',
-      ),
+    const installationId = String(automation.installationId || '').trim();
+    navigate(
+      `/run/trigger${installationId ? `?automation=${encodeURIComponent(installationId)}` : ''}`,
     );
-    setAutomationTriggerError('');
-    focusAutomationComposer();
-  }, [focusAutomationComposer, resetAutomationComposer]);
+  }, [navigate]);
 
   const pickAutomationFile = useCallback(async (automation) => {
     const fileField = firstAutomationFileField(automation);
@@ -990,6 +1024,168 @@ export function HomePage({ mode = 'run' }) {
       });
   }, [installingHubAutomationId, loadAutomations]);
 
+  const automationTriggerContent = (
+    <div className="automation-trigger-page">
+      <div className="automation-trigger-page-head">
+        <Link className="home-secondary-link automation-trigger-back" to="/run">
+          Back
+        </Link>
+      </div>
+      {selectedAutomation ? (
+        <div className="automation-composer-card automation-trigger-card">
+          <div className="automation-composer-head">
+            <div>
+              <h3>{selectedAutomation.title}</h3>
+              <div className="automation-trigger-description">
+                On new message, run this automation and write the message into{' '}
+                <strong>
+                  {describeTriggerInputField(
+                    selectedAutomation,
+                    selectedTriggerInputKey,
+                  ) || 'Input'}
+                </strong>
+                .
+              </div>
+            </div>
+          </div>
+
+          <div className="automation-fields">
+            <label className="automation-field">
+              <span className="automation-field-label">Channel</span>
+              <select
+                className="settings-input automation-trigger-control"
+                value={selectedTriggerChannelId}
+                onChange={(event) => setSelectedTriggerChannelId(event.currentTarget.value)}
+              >
+                {(Array.isArray(configuredChannels) ? configuredChannels : []).map((channel) => (
+                  <option
+                    key={String((channel && channel.id) || '').trim()}
+                    value={String((channel && channel.id) || '').trim()}
+                  >
+                    {String((channel && channel.label) || '').trim()}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="automation-field">
+              <span className="automation-field-label">Event</span>
+              <input
+                className="settings-input automation-trigger-control"
+                type="text"
+                value="New message"
+                readOnly
+              />
+            </label>
+
+            <label className="automation-field">
+              <span className="automation-field-label">Automation input</span>
+              <select
+                className="settings-input automation-trigger-control"
+                value={selectedTriggerInputKey}
+                onChange={(event) => setSelectedTriggerInputKey(event.currentTarget.value)}
+              >
+                {selectedAutomationTriggerFields.map((field) => (
+                  <option key={field.key} value={field.key}>
+                    {field.label || field.key}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {!configuredChannels.length ? (
+            <div className="home-empty-note">Connect a channel first.</div>
+          ) : null}
+
+          {!selectedAutomationTriggerFields.length ? (
+            <div className="home-empty-note">
+              This automation does not expose a text input for channel messages.
+            </div>
+          ) : null}
+
+          {automationTriggerError ? (
+            <div className="automation-run-error">{automationTriggerError}</div>
+          ) : null}
+
+          <div className="automation-composer-actions">
+            <button
+              type="button"
+              className="home-create-button automation-run-button"
+              onClick={handleSaveAutomationTrigger}
+              disabled={
+                isSavingAutomationTrigger ||
+                !configuredChannels.length ||
+                !selectedAutomationTriggerFields.length
+              }
+            >
+              {isSavingAutomationTrigger ? 'Saving...' : 'Save trigger'}
+            </button>
+          </div>
+
+          <div className="automation-trigger-list">
+            <div className="automation-trigger-list-head">
+              <span>Saved triggers</span>
+              {selectedAutomationTriggerCount ? (
+                <span className="settings-item-chip">
+                  {selectedAutomationTriggerCount}
+                </span>
+              ) : null}
+            </div>
+            {isLoadingAutomationTriggers ? (
+              <div className="home-empty-note">Loading triggers...</div>
+            ) : null}
+            {!isLoadingAutomationTriggers && !selectedAutomationTriggerCount ? (
+              <div className="home-empty-note">No triggers saved for this automation.</div>
+            ) : null}
+            {!isLoadingAutomationTriggers &&
+            automationTriggers.filter(
+              (trigger) =>
+                String((trigger && trigger.installationId) || '').trim() ===
+                String(selectedAutomation.installationId || '').trim(),
+            ).length ? (
+              <div className="automation-list">
+                {automationTriggers
+                  .filter(
+                    (trigger) =>
+                      String((trigger && trigger.installationId) || '').trim() ===
+                      String(selectedAutomation.installationId || '').trim(),
+                  )
+                  .map((trigger) => (
+                    <div key={trigger._id} className="automation-list-row">
+                      <div className="automation-list-main">
+                        <span className="automation-list-title">
+                          {String(trigger.channelLabel || '').trim() || 'Channel'}
+                        </span>
+                        <span className="automation-trigger-meta">
+                          New message {'->'} {describeTriggerInputField(selectedAutomation, trigger.inputTargetKey)}
+                        </span>
+                      </div>
+                      <div className="automation-list-actions">
+                        <button
+                          type="button"
+                          className="home-secondary-button automation-inline-button"
+                          onClick={() => handleRemoveAutomationTrigger(trigger._id)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="home-empty-card">
+          <p className="home-empty">
+            {isLoadingAutomations ? 'Loading automation...' : 'Select an automation from Run to configure a trigger.'}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <>
       <AppPageTemplate
@@ -1045,18 +1241,35 @@ export function HomePage({ mode = 'run' }) {
                     >
                       <BellIcon />
                     </Link>
+                    {auth.enabled !== true ? (
+                      <Link
+                        className="home-secondary-button"
+                        to="/settings"
+                        title="Open settings"
+                      >
+                        Settings
+                      </Link>
+                    ) : null}
                     <AccountDropdown />
                   </div>
                 </div>
               </div>
             }
-            title="Workspace"
-            subtitle="Run automations instantly - explore, experiment, and build your own to share."
+            title={automationTriggerMode ? 'Channel Trigger' : 'Workspace'}
+            subtitle={
+              automationTriggerMode
+                ? selectedAutomation
+                  ? selectedAutomation.title
+                  : 'Configure a saved channel trigger.'
+                : 'Run automations instantly - explore, experiment, and build your own to share.'
+            }
           />
         }
         sidebar={null}
         content={
-          workspaceTab === 'playground' ? (
+          automationTriggerMode ? (
+            automationTriggerContent
+          ) : workspaceTab === 'playground' ? (
             <>
               <div className="home-list-toolbar">
                 <UniversalSearchBox
@@ -1163,18 +1376,20 @@ export function HomePage({ mode = 'run' }) {
                         <div key={automation.installationId} className="automation-list-row">
                           <div className="automation-list-main">
                             <span className="automation-list-title">{automation.title}</span>
-                            {firstAutomationFileField(automation) ? (
-                              <span className="settings-item-chip">File</span>
-                            ) : visibleAutomationInputSchema(automation).length ? (
-                              <span className="settings-item-chip">Text</span>
-                            ) : null}
-                            {automationTriggers.some(
-                              (trigger) =>
-                                String((trigger && trigger.installationId) || '').trim() ===
-                                String(automation.installationId || '').trim(),
-                            ) ? (
-                              <span className="settings-item-chip">Trigger</span>
-                            ) : null}
+                            <div className="automation-list-chips">
+                              {firstAutomationFileField(automation) ? (
+                                <span className="settings-item-chip">File</span>
+                              ) : visibleAutomationInputSchema(automation).length ? (
+                                <span className="settings-item-chip">Text</span>
+                              ) : null}
+                              {automationTriggers.some(
+                                (trigger) =>
+                                  String((trigger && trigger.installationId) || '').trim() ===
+                                  String(automation.installationId || '').trim(),
+                              ) ? (
+                                <span className="settings-item-chip">Trigger</span>
+                              ) : null}
+                            </div>
                           </div>
                           <div className="automation-list-actions">
                             <button
@@ -1399,150 +1614,6 @@ export function HomePage({ mode = 'run' }) {
                     ) : null}
                   </form>
 
-                  <div className="automation-composer-card">
-                    <div className="automation-composer-head">
-                      <div>
-                        <h3>Channel Trigger</h3>
-                        <div className="automation-trigger-description">
-                          On new message, run this automation and write the message into{' '}
-                          <strong>
-                            {describeTriggerInputField(
-                              selectedAutomation,
-                              selectedTriggerInputKey,
-                            ) || 'Input'}
-                          </strong>
-                          .
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="automation-fields">
-                      <label className="automation-field">
-                        <span className="automation-field-label">Channel</span>
-                        <select
-                          className="settings-select"
-                          value={selectedTriggerChannelId}
-                          onChange={(event) => setSelectedTriggerChannelId(event.currentTarget.value)}
-                        >
-                          {(Array.isArray(configuredChannels) ? configuredChannels : []).map((channel) => (
-                            <option
-                              key={String((channel && channel.id) || '').trim()}
-                              value={String((channel && channel.id) || '').trim()}
-                            >
-                              {String((channel && channel.label) || '').trim()}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <label className="automation-field">
-                        <span className="automation-field-label">Event</span>
-                        <input
-                          className="settings-input"
-                          type="text"
-                          value="New message"
-                          readOnly
-                        />
-                      </label>
-
-                      <label className="automation-field">
-                        <span className="automation-field-label">Automation input</span>
-                        <select
-                          className="settings-select"
-                          value={selectedTriggerInputKey}
-                          onChange={(event) => setSelectedTriggerInputKey(event.currentTarget.value)}
-                        >
-                          {selectedAutomationTriggerFields.map((field) => (
-                            <option key={field.key} value={field.key}>
-                              {field.label || field.key}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-
-                    {!configuredChannels.length ? (
-                      <div className="home-empty-note">Connect a channel first.</div>
-                    ) : null}
-
-                    {!selectedAutomationTriggerFields.length ? (
-                      <div className="home-empty-note">
-                        This automation does not expose a text input for channel messages.
-                      </div>
-                    ) : null}
-
-                    {automationTriggerError ? (
-                      <div className="automation-run-error">{automationTriggerError}</div>
-                    ) : null}
-
-                    <div className="automation-composer-actions">
-                      <button
-                        type="button"
-                        className="home-create-button automation-run-button"
-                        onClick={handleSaveAutomationTrigger}
-                        disabled={
-                          isSavingAutomationTrigger ||
-                          !configuredChannels.length ||
-                          !selectedAutomationTriggerFields.length
-                        }
-                      >
-                        {isSavingAutomationTrigger ? 'Saving...' : 'Save trigger'}
-                      </button>
-                    </div>
-
-                    <div className="automation-trigger-list">
-                      <div className="automation-trigger-list-head">
-                        <span>Saved triggers</span>
-                        {selectedAutomationTriggerCount ? (
-                          <span className="settings-item-chip">
-                            {selectedAutomationTriggerCount}
-                          </span>
-                        ) : null}
-                      </div>
-                      {isLoadingAutomationTriggers ? (
-                        <div className="home-empty-note">Loading triggers...</div>
-                      ) : null}
-                      {!isLoadingAutomationTriggers && !selectedAutomationTriggerCount ? (
-                        <div className="home-empty-note">No triggers saved for this automation.</div>
-                      ) : null}
-                      {!isLoadingAutomationTriggers &&
-                      automationTriggers.filter(
-                        (trigger) =>
-                          String((trigger && trigger.installationId) || '').trim() ===
-                          String(selectedAutomation.installationId || '').trim(),
-                      ).length ? (
-                        <div className="automation-list">
-                          {automationTriggers
-                            .filter(
-                              (trigger) =>
-                                String((trigger && trigger.installationId) || '').trim() ===
-                                String(selectedAutomation.installationId || '').trim(),
-                            )
-                            .map((trigger) => (
-                              <div key={trigger._id} className="automation-list-row">
-                                <div className="automation-list-main">
-                                  <span className="automation-list-title">
-                                    {String(trigger.channelLabel || '').trim() || 'Channel'}
-                                  </span>
-                                  <span className="automation-trigger-meta">
-                                    New message {'->'} {describeTriggerInputField(selectedAutomation, trigger.inputTargetKey)}
-                                  </span>
-                                </div>
-                                <div className="automation-list-actions">
-                                  <button
-                                    type="button"
-                                    className="home-secondary-button automation-inline-button"
-                                    onClick={() => handleRemoveAutomationTrigger(trigger._id)}
-                                  >
-                                    Remove
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
                 </div>
               ) : null}
             </div>

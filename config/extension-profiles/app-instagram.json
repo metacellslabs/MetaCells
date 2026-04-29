@@ -1,0 +1,31 @@
+{
+  "id": "app-instagram",
+  "base": "core",
+  "packages": [
+    {
+      "id": "metacells.formulas.core-spreadsheet",
+      "version": "local",
+      "enabled": true
+    },
+    {
+      "id": "metacells.formulas.runtime-protocols",
+      "version": "local",
+      "enabled": true
+    },
+    {
+      "id": "metacells.formulas.ai-media",
+      "version": "local",
+      "enabled": true
+    },
+    {
+      "id": "metacells.formulas.documents",
+      "version": "local",
+      "enabled": true
+    },
+    {
+      "id": "metacells.channels.instagram",
+      "version": "local",
+      "enabled": true
+    }
+  ]
+}

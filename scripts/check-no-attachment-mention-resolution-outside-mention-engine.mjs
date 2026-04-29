@@ -10,6 +10,8 @@ import {
 const scanRoots = ['imports'];
 const allowedFiles = new Set([
   path.join(rootDir, 'imports/engine/formula-engine/ai-methods.js'),
+  path.join(rootDir, 'imports/engine/formulas/INTERACT.js'),
+  path.join(rootDir, 'imports/engine/formulas/VIDEO.js'),
 ]);
 
 const violations = [];

@@ -8,12 +8,14 @@ import {
 } from '../auth.jsx';
 import {
   DEFAULT_AI_PROVIDERS,
+  DEFAULT_BILLING_SETTINGS,
   DEFAULT_CHANNEL_CONNECTORS,
   DEFAULT_JOB_SETTINGS,
 } from '../../../api/settings/client-defaults.js';
 import {
   buildProviderTestSignature,
   providerHasMatchingTest,
+  providerLooksConfigured,
 } from '../../../api/settings/provider-status.js';
 import {
   SettingsAIProvidersSection,
@@ -46,6 +48,7 @@ import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import { BillingSettingsSection } from './BillingPage.jsx';
 import './settings-page.css';
 
 const SETTINGS_TABS = [
@@ -54,6 +57,7 @@ const SETTINGS_TABS = [
   { id: 'channels', label: 'Channels' },
   { id: 'formulas', label: 'Formulas' },
   { id: 'jobs', label: 'Jobs' },
+  { id: 'billing', label: 'Billing' },
   { id: 'general', label: 'General' },
 ];
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
@@ -78,6 +82,25 @@ const PROVIDER_TEST_DEPENDENT_FIELDS = new Set([
   'model',
   'type',
 ]);
+
+function normalizeBillingSettings(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    autoTopUpEnabled: source.autoTopUpEnabled === true,
+    autoTopUpThresholdCents:
+      Math.max(
+        500,
+        Number(source.autoTopUpThresholdCents) ||
+          DEFAULT_BILLING_SETTINGS.autoTopUpThresholdCents,
+      ),
+    autoTopUpAmountCents:
+      Math.max(
+        500,
+        Number(source.autoTopUpAmountCents) ||
+          DEFAULT_BILLING_SETTINGS.autoTopUpAmountCents,
+      ),
+  };
+}
 
 function normalizeCapabilityDefaults(value) {
   const source = value && typeof value === 'object' ? value : {};
@@ -119,24 +142,6 @@ function normalizeProviderDraft(value) {
     lastTestAt: (value && value.lastTestAt) || null,
     lastTestConfigSignature: String((value && value.lastTestConfigSignature) || '').trim(),
   };
-}
-
-function upsertSavedProvider(providers, nextProvider) {
-  const list = Array.isArray(providers) ? providers : [];
-  const normalized = normalizeProviderDraft(nextProvider);
-  const nextList = list.slice();
-  const index = nextList.findIndex(
-    (item) => String((item && item.id) || '') === normalized.id,
-  );
-  if (index === -1) {
-    nextList.push(normalized);
-  } else {
-    nextList[index] = {
-      ...(nextList[index] || {}),
-      ...normalized,
-    };
-  }
-  return nextList;
 }
 
 function buildChannelOauthClientContext() {
@@ -211,9 +216,13 @@ export function SettingsPage() {
     theme: DEFAULT_WORKBOOK_THEME,
     showTechnicalNotifications: false,
   });
+  const [billingDraft, setBillingDraft] = useState(
+    normalizeBillingSettings(DEFAULT_BILLING_SETTINGS),
+  );
   const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
   const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
   const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
+  const [savingBillingSettings, setSavingBillingSettings] = useState(false);
   const [savingGeneralSettings, setSavingGeneralSettings] = useState(false);
   const [savingJobSettings, setSavingJobSettings] = useState(false);
   const [capabilityDefaultsDraft, setCapabilityDefaultsDraft] = useState(
@@ -712,6 +721,7 @@ export function SettingsPage() {
         settings.workbookUi &&
         settings.workbookUi.showTechnicalNotifications === true,
     });
+    setBillingDraft(normalizeBillingSettings(settings && settings.billing));
     setCapabilityDefaultsDraft(
       normalizeCapabilityDefaults(settings && settings.defaultAIProviders),
     );
@@ -815,25 +825,18 @@ export function SettingsPage() {
     const draft = providerDrafts[providerId];
     if (!draft) return;
     const nextProvider = normalizeProviderDraft(draft);
-    if (!providerHasMatchingTest(nextProvider)) {
-      window.alert('Run Test successfully before saving this provider.');
+    if (!providerHasMatchingTest(nextProvider) && !providerLooksConfigured(nextProvider)) {
+      window.alert('Run Test successfully or complete the provider configuration before saving this provider.');
       return;
     }
     setSavingProviderId(providerId);
     rpc('settings.upsertAIProvider', nextProvider)
       .then(() => rpc('settings.setActiveAIProvider', providerId))
+      .then(() => reloadSettings())
       .then(() => {
         invalidateSettingsCache();
         setSavingProviderId('');
         setActiveProviderId(providerId);
-        setSettings((current) => {
-          if (!current || typeof current !== 'object') return current;
-          return {
-            ...current,
-            activeAIProviderId: providerId,
-            aiProviders: upsertSavedProvider(current.aiProviders, nextProvider),
-          };
-        });
       })
       .catch((error) => {
         setSavingProviderId('');
@@ -846,22 +849,16 @@ export function SettingsPage() {
     const draft = providerDrafts[providerId];
     if (!draft) return;
     const nextProvider = normalizeProviderDraft(draft);
-    if (!providerHasMatchingTest(nextProvider)) {
-      window.alert('Run Test successfully before saving this provider.');
+    if (!providerHasMatchingTest(nextProvider) && !providerLooksConfigured(nextProvider)) {
+      window.alert('Run Test successfully or complete the provider configuration before saving this provider.');
       return;
     }
     setSavingProviderId(providerId);
     rpc('settings.upsertAIProvider', nextProvider)
+      .then(() => reloadSettings())
       .then(() => {
         invalidateSettingsCache();
         setSavingProviderId('');
-        setSettings((current) => {
-          if (!current || typeof current !== 'object') return current;
-          return {
-            ...current,
-            aiProviders: upsertSavedProvider(current.aiProviders, nextProvider),
-          };
-        });
       })
       .catch((error) => {
         setSavingProviderId('');
@@ -889,7 +886,10 @@ export function SettingsPage() {
   );
   const configuredCapabilityProviders = Array.isArray(settings && settings.aiProviders)
     ? settings.aiProviders.filter(
-        (provider) => provider && provider.enabled !== false && providerHasMatchingTest(provider),
+        (provider) =>
+          provider &&
+          provider.enabled !== false &&
+          (providerHasMatchingTest(provider) || providerLooksConfigured(provider)),
       )
     : [];
 
@@ -1207,6 +1207,37 @@ export function SettingsPage() {
       });
   };
 
+  const handleBillingDraftChange = (fieldKey, value) => {
+    setBillingDraft((current) => ({
+      ...normalizeBillingSettings(current),
+      [fieldKey]: value,
+    }));
+  };
+
+  const handleSaveBillingSettings = () => {
+    if (savingBillingSettings) return;
+    const normalized = normalizeBillingSettings(billingDraft);
+    setSavingBillingSettings(true);
+    rpc('settings.updateBillingSettings', normalized)
+      .then((nextBilling) => {
+        const saved = normalizeBillingSettings(nextBilling);
+        invalidateSettingsCache();
+        setSavingBillingSettings(false);
+        setBillingDraft(saved);
+        setSettings((current) => ({
+          ...(current || {}),
+          billing: saved,
+          updatedAt: new Date(),
+        }));
+      })
+      .catch((error) => {
+        setSavingBillingSettings(false);
+        window.alert(
+          error.reason || error.message || 'Failed to save billing settings',
+        );
+      });
+  };
+
   const handleCapabilityDefaultChange = (capabilityKey, fieldKey, value) => {
     const normalizedCapabilityKey = String(capabilityKey || '').trim();
     setCapabilityDefaultsDraft((current) => {
@@ -1488,6 +1519,10 @@ export function SettingsPage() {
   };
   const workbookUiDirty =
     JSON.stringify(savedWorkbookUi) !== JSON.stringify(workbookUiDraft);
+  const savedBilling = normalizeBillingSettings(settings && settings.billing);
+  const billingDirty =
+    JSON.stringify(savedBilling) !==
+    JSON.stringify(normalizeBillingSettings(billingDraft));
   const savedCapabilityDefaults = normalizeCapabilityDefaults(
     settings && settings.defaultAIProviders,
   );
@@ -1559,6 +1594,17 @@ export function SettingsPage() {
           savingJobSettings={savingJobSettings}
           jobActivity={jobActivity}
           jobStats={jobStats}
+        />
+      );
+    }
+    if (activeSettingsTab === 'billing') {
+      return (
+        <BillingSettingsSection
+          billingDraft={billingDraft}
+          onBillingDraftChange={handleBillingDraftChange}
+          onSaveBillingSettings={handleSaveBillingSettings}
+          savingBillingSettings={savingBillingSettings}
+          billingDirty={billingDirty}
         />
       );
     }

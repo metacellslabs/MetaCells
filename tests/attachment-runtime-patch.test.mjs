@@ -275,3 +275,52 @@ test('sheets.one hydrateAttachments replaces inline attachment placeholders with
 
   await Sheets.removeAsync({ _id: sheetDocumentId });
 });
+
+test('sheets.one recovers attachment cells from workbook-owned artifacts after missed client save', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Attachment artifact recovery',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {},
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+  const artifact = await createTextArtifact({
+    text: `Recovered attachment text ${sheetDocumentId}`,
+    fileName: `missed-save-${sheetDocumentId}.png.txt`,
+    owner: {
+      ownerType: 'workbook-cell',
+      ownerId: `${sheetDocumentId}:sheet-1:B11`,
+    },
+  });
+
+  const recoveredSheet = await invokeMethod('sheets.one', sheetDocumentId);
+  const recoveredCell =
+    recoveredSheet?.workbook?.sheets?.['sheet-1']?.cells?.B11 || null;
+  const recoveredAttachment = parseAttachmentSourceValue(
+    recoveredCell?.source || '',
+  );
+
+  assert.ok(recoveredAttachment);
+  assert.equal(recoveredAttachment.name, `missed-save-${sheetDocumentId}.png`);
+  assert.equal(recoveredAttachment.contentArtifactId, artifact._id);
+  assert.equal(recoveredCell.displayValue, `missed-save-${sheetDocumentId}.png`);
+  assert.equal(recoveredCell.state, 'resolved');
+
+  const persistedSheet = await Sheets.findOneAsync({ _id: sheetDocumentId });
+  const persistedAttachment = parseAttachmentSourceValue(
+    persistedSheet?.workbook?.sheets?.['sheet-1']?.cells?.B11?.source || '',
+  );
+  assert.equal(persistedAttachment?.contentArtifactId, artifact._id);
+
+  await Sheets.removeAsync({ _id: sheetDocumentId });
+});

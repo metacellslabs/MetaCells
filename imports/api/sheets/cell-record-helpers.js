@@ -633,3 +633,43 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
 
   return nextCell;
 }
+
+export function compactWorkbookResponseCellRecord(cellValue) {
+  const cell = isPlainObject(cellValue) ? { ...cellValue } : null;
+  if (!cell) return cellValue;
+
+  delete cell.runtime;
+
+  if (!hasOwnKeys(cell.meta)) {
+    delete cell.meta;
+  }
+  if (!hasOwnKeys(cell.channelBinding)) {
+    delete cell.channelBinding;
+  }
+  if (!hasOwnKeys(cell.channelFeedMeta)) {
+    delete cell.channelFeedMeta;
+  }
+  if (!hasOwnKeys(cell.lastProcessedChannelEventIds)) {
+    delete cell.lastProcessedChannelEventIds;
+  }
+  if (!String(cell.generatedBy || '').trim()) {
+    delete cell.generatedBy;
+  }
+  if (!String(cell.error || '')) {
+    delete cell.error;
+  }
+  if (!String(cell.dependencySignature || '')) {
+    delete cell.dependencySignature;
+  }
+
+  const displayValue = getCellDisplayValueText(cell);
+  const displayShort = String(cell.displayShort || '');
+  if (!displayShort || displayShort === displayValue) {
+    delete cell.displayShort;
+  }
+  if (cell.displayTruncated !== true) {
+    delete cell.displayTruncated;
+  }
+
+  return cell;
+}

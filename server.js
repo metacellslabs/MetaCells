@@ -5,10 +5,12 @@ import { createRequire } from 'node:module';
 import fs from 'fs';
 import os from 'os';
 import http from 'http';
+import crypto from 'node:crypto';
 import { execFile as execFileCallback } from 'node:child_process';
 import util from 'node:util';
 import './lib/load-env.js';
-import { connectToDatabase, getDb } from './lib/db.js';
+import './lib/admin-local-overrides.js';
+import { connectToDatabase } from './lib/db.js';
 import { getPublicAppBaseUrl } from './lib/service-defaults.js';
 import {
   getMethodHandler,
@@ -37,12 +39,19 @@ import {
   acceptLocalLtxVideoGeneratorWebhook,
   enqueueAIChatRequest,
 } from './imports/api/ai/index.js';
+import {
+  AIUsageEvents,
+  BillingAccounts,
+  acceptStripeBillingWebhook,
+} from './imports/api/billing/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const runtimeRequire = createRequire(import.meta.url);
 const execFile = util.promisify(execFileCallback);
 const PANDOC_CLI = process.env.PANDOC_PATH || 'pandoc';
+const repoRoot = path.resolve(__dirname, '../..');
+const codexReviewQueuePath = path.join(repoRoot, 'codex', 'user-review-queue.json');
 
 function hasOptionalRuntimeModule(specifier) {
   try {
@@ -58,6 +67,7 @@ import './imports/api/settings/index.js';
 import './imports/api/sheets/index.js';
 import './imports/api/ai/index.js';
 import './imports/api/automations/index.js';
+import './imports/api/billing/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/files/index.js';
 import './imports/api/hub/index.js';
@@ -66,6 +76,7 @@ import './imports/api/assistant/index.js';
 import './imports/api/schedules/index.js';
 import './imports/api/testing/index.js';
 import './imports/api/provider-packages/index.js';
+import './imports/api/tickets/index.js';
 
 // --- Import channel system ---
 import { startChannelPollingWorker } from './imports/api/channels/server/index.js';
@@ -85,6 +96,7 @@ import {
   createAppAuthMiddleware,
   registerAppAuthRoutes,
 } from './imports/api/auth/server.js';
+import { AppUsers } from './imports/api/auth/index.js';
 import { registerMobilePushRoutes } from './imports/api/push/server.js';
 
 // --- Import init functions ---
@@ -270,6 +282,89 @@ function createAccessLogMiddleware() {
   };
 }
 
+function normalizeOrigin(value) {
+  const raw = normalizeText(value).replace(/\/+$/g, '');
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch (_error) {
+    return '';
+  }
+}
+
+function listAllowedCorsOrigins() {
+  return String(
+    process.env.METACELLS_CORS_ALLOWED_ORIGINS ||
+      process.env.METACELLS_WEB_ALLOWED_ORIGINS ||
+      '',
+  )
+    .split(',')
+    .map((item) => normalizeOrigin(item))
+    .filter(Boolean);
+}
+
+function isCorsProtectedPath(pathname) {
+  const normalizedPath = normalizeText(pathname).split('?')[0] || '';
+  return (
+    normalizedPath === '/api' ||
+    normalizedPath.startsWith('/api/') ||
+    normalizedPath === '/artifacts' ||
+    normalizedPath.startsWith('/artifacts/') ||
+    normalizedPath === '/channel-events' ||
+    normalizedPath.startsWith('/channel-events/')
+  );
+}
+
+function createCorsMiddleware() {
+  return function corsMiddleware(req, res, next) {
+    const requestPath = normalizeText(req.originalUrl || req.url || '');
+    if (!isCorsProtectedPath(requestPath)) {
+      next();
+      return;
+    }
+
+    const requestOrigin = normalizeOrigin(req.headers.origin);
+    if (!requestOrigin) {
+      next();
+      return;
+    }
+
+    const allowedOrigins = listAllowedCorsOrigins();
+    if (!allowedOrigins.includes(requestOrigin)) {
+      if (String(req.method || '').toUpperCase() === 'OPTIONS') {
+        res.status(403).end();
+        return;
+      }
+      next();
+      return;
+    }
+
+    res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, Accept, Range, X-Requested-With',
+    );
+    res.setHeader(
+      'Access-Control-Allow-Methods',
+      'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    );
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Accept-Ranges, Content-Disposition, Content-Length, Content-Range, Content-Type',
+    );
+    res.setHeader('Access-Control-Max-Age', '600');
+
+    if (String(req.method || '').toUpperCase() === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  };
+}
+
 server.on('connection', (socket) => {
   activeSockets.add(socket);
   socket.on('close', () => {
@@ -277,6 +372,7 @@ server.on('connection', (socket) => {
   });
 });
 
+app.use(createCorsMiddleware());
 app.use(express.json({ limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }));
 app.use(createAccessLogMiddleware());
@@ -316,6 +412,62 @@ app.post('/api/providers/ltx-video-generator/webhook/:token', async (req, res) =
     });
   }
 });
+app.post('/api/billing/stripe/webhook', async (req, res) => {
+  try {
+    const result = await acceptStripeBillingWebhook({
+      rawBody: req.rawBody,
+      signatureHeader: req.headers['stripe-signature'],
+    });
+    res.status(200).json(result);
+  } catch (error) {
+    res.status(400).json({
+      error: error && error.message ? error.message : 'Stripe billing webhook failed',
+    });
+  }
+});
+
+app.get('/api/admin/data', async (req, res) => {
+  try {
+    if (!requireAdminDataToken(req, res)) return;
+    const limit = Number.parseInt(String(req.query?.limit || '250'), 10);
+    const payload = await buildAdminDataPayload({
+      limit: Number.isFinite(limit) ? limit : 250,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(payload);
+  } catch (error) {
+    res.status(500).json({
+      error: error && error.message ? error.message : 'Failed to build admin data.',
+      errorType: 'admin-data-failed',
+    });
+  }
+});
+
+app.post('/api/admin/review-queue', async (req, res) => {
+  try {
+    if (!requireAdminDataToken(req, res)) return;
+    const item = buildCodexReviewQueueItem(req.body || {});
+    const queue = await readCodexReviewQueue();
+    const existingIds = new Set((queue.items || []).map((candidate) => String(candidate.id || '')));
+    let candidate = item;
+    let suffix = 2;
+    while (existingIds.has(candidate.id)) {
+      candidate = { ...item, id: `${item.id}-${suffix}` };
+      suffix += 1;
+    }
+    const nextQueue = {
+      ...queue,
+      items: [...(queue.items || []), candidate],
+    };
+    await fs.promises.writeFile(codexReviewQueuePath, `${JSON.stringify(nextQueue, null, 2)}\n`, 'utf8');
+    res.status(201).json({ item: candidate });
+  } catch (error) {
+    res.status(400).json({
+      error: error && error.message ? error.message : 'Failed to add review queue item.',
+      errorType: 'review-queue-add-failed',
+    });
+  }
+});
 
 function normalizeMobileText(value) {
   return String(value || '').trim();
@@ -323,6 +475,365 @@ function normalizeMobileText(value) {
 
 function normalizeText(value) {
   return normalizeMobileText(value);
+}
+
+function getAdminDataToken() {
+  return normalizeText(process.env.METACELLS_ADMIN_DATA_TOKEN);
+}
+
+function getBearerToken(req) {
+  const header = normalizeText(req && req.headers ? req.headers.authorization : '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? normalizeText(match[1]) : '';
+}
+
+function safeAdminTokenEqual(left, right) {
+  const leftBuffer = Buffer.from(String(left || ''));
+  const rightBuffer = Buffer.from(String(right || ''));
+  if (!leftBuffer.length || leftBuffer.length !== rightBuffer.length) return false;
+  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function requireAdminDataToken(req, res) {
+  const expected = getAdminDataToken();
+  if (!expected) {
+    res.status(503).json({
+      error: 'Admin data endpoint is not configured.',
+      errorType: 'admin-data-token-not-configured',
+    });
+    return false;
+  }
+  const provided = getBearerToken(req);
+  if (!safeAdminTokenEqual(provided, expected)) {
+    res.status(401).set('WWW-Authenticate', 'Bearer').json({
+      error: 'Unauthorized',
+      errorType: 'admin-data-unauthorized',
+    });
+    return false;
+  }
+  return true;
+}
+
+function normalizeAdminReviewDate(value) {
+  const source = normalizeText(value);
+  if (!source) return new Date().toISOString().slice(0, 10);
+  const parsed = new Date(source);
+  if (!Number.isFinite(parsed.getTime())) return source.slice(0, 32);
+  return parsed.toISOString().slice(0, 10);
+}
+
+function slugifyAdminReviewTitle(value) {
+  const slug = normalizeText(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return slug || 'review-item';
+}
+
+function normalizeAdminReviewScope(value) {
+  const scope = normalizeText(value) || 'apps/app';
+  if (scope === 'repo' || scope === 'quality') return scope;
+  if (/^apps\/[a-z0-9_-]+$/i.test(scope)) return scope;
+  throw new Error('sessionScope must be repo, quality, or apps/<app-or-service-id>.');
+}
+
+function adminReviewAppIdFromScope(value) {
+  const scope = normalizeAdminReviewScope(value);
+  const parts = scope.split('/').filter(Boolean);
+  if (parts[0] === 'apps' && parts[1]) return parts[1];
+  return scope === 'repo' || scope === 'quality' ? 'global' : scope;
+}
+
+function normalizeAdminReviewAppId(value, sessionScope) {
+  const appId = normalizeText(value) || adminReviewAppIdFromScope(sessionScope);
+  if (/^[a-z0-9_-]+$/i.test(appId)) return appId;
+  throw new Error('appId must contain only letters, numbers, hyphens, or underscores.');
+}
+
+function normalizeAdminReviewStatus(value) {
+  const status = normalizeText(value) || 'open';
+  if (['open', 'approved', 'needs-changes', 'dismissed'].includes(status)) return status;
+  throw new Error('status must be open, approved, needs-changes, or dismissed.');
+}
+
+function normalizeAdminReviewPriority(value) {
+  const priority = normalizeText(value) || 'normal';
+  if (['low', 'normal', 'high', 'blocking'].includes(priority)) return priority;
+  throw new Error('priority must be low, normal, high, or blocking.');
+}
+
+async function readCodexReviewQueue() {
+  try {
+    const body = await fs.promises.readFile(codexReviewQueuePath, 'utf8');
+    const parsed = JSON.parse(body);
+    return {
+      schemaVersion: Number(parsed.schemaVersion) || 1,
+      purpose: normalizeText(parsed.purpose) || 'Queue of completed Codex work that needs user verification, admin-dashboard review, or user comments.',
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+    };
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      return {
+        schemaVersion: 1,
+        purpose: 'Queue of completed Codex work that needs user verification, admin-dashboard review, or user comments.',
+        items: [],
+      };
+    }
+    throw error;
+  }
+}
+
+function buildCodexReviewQueueItem(body) {
+  const source = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  const title = normalizeText(source.title);
+  const check = normalizeText(source.check);
+  if (!title) throw new Error('title is required.');
+  if (!check) throw new Error('check is required.');
+  const createdAt = normalizeAdminReviewDate(source.createdAt);
+  const sessionScope = normalizeAdminReviewScope(source.sessionScope);
+  const id = normalizeText(source.id) || `review-${createdAt}-${slugifyAdminReviewTitle(title)}`;
+  if (!/^review-[a-z0-9][a-z0-9_-]*(?:-[a-z0-9][a-z0-9_-]*)*$/i.test(id)) {
+    throw new Error('id must start with review- and contain only letters, numbers, hyphens, or underscores.');
+  }
+  return {
+    id,
+    createdAt,
+    status: normalizeAdminReviewStatus(source.status),
+    priority: normalizeAdminReviewPriority(source.priority),
+    source: normalizeText(source.source) || 'codex',
+    sessionScope,
+    appId: normalizeAdminReviewAppId(source.appId, sessionScope),
+    title,
+    summary: normalizeText(source.summary),
+    files: Array.isArray(source.files)
+      ? source.files.map((file) => normalizeText(file)).filter(Boolean).slice(0, 50)
+      : [],
+    check,
+    comments: Array.isArray(source.comments) ? source.comments.slice(0, 20) : [],
+  };
+}
+
+function adminCents(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.round(numeric) : 0;
+}
+
+function adminCount(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.round(numeric) : 0;
+}
+
+function adminIsoDate(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (!Number.isFinite(date.getTime())) return String(value);
+  return date.toISOString();
+}
+
+async function buildAdminUsersPayload({ limit = 250, now = new Date() } = {}) {
+  const normalizedLimit = Math.max(1, Math.min(1000, Number(limit) || 250));
+  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const users = await AppUsers.find(
+    {},
+    { sort: { lastLoginAt: -1, updatedAt: -1, createdAt: -1 }, limit: normalizedLimit },
+  ).fetchAsync();
+  const accounts = await BillingAccounts.find({}).fetchAsync();
+  const accountsByUserId = new Map();
+  accounts.forEach((account) => {
+    const userId = normalizeText(account && (account.userId || account.ownerId));
+    if (userId) accountsByUserId.set(userId, account);
+  });
+  const usageEvents = await AIUsageEvents.find({
+    createdAt: { $gte: monthStart },
+  }).fetchAsync();
+  const usageByUserId = new Map();
+  usageEvents.forEach((event) => {
+    const userId = normalizeText(event && event.userId);
+    if (!userId) return;
+    const bucket = usageByUserId.get(userId) || { dailyTokens: 0, monthlyTokens: 0 };
+    const createdAt = event && event.createdAt instanceof Date
+      ? event.createdAt
+      : new Date(String(event && event.createdAt ? event.createdAt : ''));
+    const totalTokens =
+      adminCount(event && event.totalTokens) ||
+      adminCount(event && event.inputTokens) + adminCount(event && event.outputTokens);
+    if (Number.isFinite(createdAt.getTime()) && createdAt >= dayStart) {
+      bucket.dailyTokens += totalTokens;
+    }
+    bucket.monthlyTokens += totalTokens;
+    usageByUserId.set(userId, bucket);
+  });
+  return {
+    generatedAt: now.toISOString(),
+    environmentId: normalizeText(process.env.METACELLS_ENVIRONMENT_ID) || '',
+    period: {
+      dailySince: dayStart.toISOString(),
+      monthlySince: monthStart.toISOString(),
+    },
+    users: users.map((user) => {
+      const userId = normalizeText(user && (user._id || user.id));
+      const account = accountsByUserId.get(userId) || {};
+      const usage = usageByUserId.get(userId) || {};
+      return {
+        id: userId,
+        name: normalizeText(user && user.name),
+        email: normalizeText(user && user.email),
+        registeredAt: adminIsoDate(user && user.createdAt),
+        lastAccessAt: adminIsoDate(user && (user.lastAccessAt || user.lastLoginAt || user.updatedAt)),
+        balanceCents: adminCents(account.availableCents),
+        reservedCents: adminCents(account.reservedCents),
+        currency: normalizeText(account.currency || 'eur').toLowerCase() || 'eur',
+        dailyTokens: adminCount(usage.dailyTokens),
+        monthlyTokens: adminCount(usage.monthlyTokens),
+      };
+    }),
+  };
+}
+
+function adminProviderKey(event) {
+  const providerId = normalizeText(event && event.providerId);
+  const providerType = normalizeText(event && event.providerType);
+  return providerId || providerType || 'unknown';
+}
+
+async function buildAdminFinancePayload({ now = new Date() } = {}) {
+  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const events = await AIUsageEvents.find({}).fetchAsync();
+  const buckets = new Map();
+  events.forEach((event) => {
+    const providerKey = adminProviderKey(event);
+    const currency = normalizeText(event && event.currency).toLowerCase() || 'eur';
+    const bucketKey = `${providerKey}\n${currency}`;
+    const bucket = buckets.get(bucketKey) || {
+      providerKey,
+      providerId: normalizeText(event && event.providerId),
+      providerType: normalizeText(event && event.providerType),
+      currency,
+      calls: 0,
+      managedCalls: 0,
+      totalTokens: 0,
+      providerCostCents: 0,
+      userChargeCents: 0,
+      dailyProviderCostCents: 0,
+      dailyUserChargeCents: 0,
+      monthlyProviderCostCents: 0,
+      monthlyUserChargeCents: 0,
+    };
+    const createdAt = event && event.createdAt instanceof Date
+      ? event.createdAt
+      : new Date(String(event && event.createdAt ? event.createdAt : ''));
+    const providerCostCents = adminCents(event && event.providerCostCents);
+    const userChargeCents = adminCents(event && event.costCents);
+    const totalTokens =
+      adminCount(event && event.totalTokens) ||
+      adminCount(event && event.inputTokens) + adminCount(event && event.outputTokens);
+    bucket.calls += 1;
+    bucket.managedCalls += event && event.managed ? 1 : 0;
+    bucket.totalTokens += totalTokens;
+    bucket.providerCostCents += providerCostCents;
+    bucket.userChargeCents += userChargeCents;
+    if (Number.isFinite(createdAt.getTime()) && createdAt >= dayStart) {
+      bucket.dailyProviderCostCents += providerCostCents;
+      bucket.dailyUserChargeCents += userChargeCents;
+    }
+    if (Number.isFinite(createdAt.getTime()) && createdAt >= monthStart) {
+      bucket.monthlyProviderCostCents += providerCostCents;
+      bucket.monthlyUserChargeCents += userChargeCents;
+    }
+    buckets.set(bucketKey, bucket);
+  });
+  const providers = Array.from(buckets.values()).map((row) => {
+    const providerCostCents = adminCents(row.providerCostCents);
+    const userChargeCents = adminCents(row.userChargeCents);
+    const dailyProviderCostCents = adminCents(row.dailyProviderCostCents);
+    const dailyUserChargeCents = adminCents(row.dailyUserChargeCents);
+    const monthlyProviderCostCents = adminCents(row.monthlyProviderCostCents);
+    const monthlyUserChargeCents = adminCents(row.monthlyUserChargeCents);
+    return {
+      providerKey: adminProviderKey(row),
+      providerId: normalizeText(row.providerId),
+      providerType: normalizeText(row.providerType),
+      currency: normalizeText(row.currency).toLowerCase() || 'eur',
+      calls: adminCount(row.calls),
+      managedCalls: adminCount(row.managedCalls),
+      totalTokens: adminCount(row.totalTokens),
+      providerCostCents,
+      userChargeCents,
+      profitCents: userChargeCents - providerCostCents,
+      dailyProviderCostCents,
+      dailyUserChargeCents,
+      dailyProfitCents: dailyUserChargeCents - dailyProviderCostCents,
+      monthlyProviderCostCents,
+      monthlyUserChargeCents,
+      monthlyProfitCents: monthlyUserChargeCents - monthlyProviderCostCents,
+    };
+  });
+  providers.sort((left, right) => {
+    const revenueDiff = right.userChargeCents - left.userChargeCents;
+    if (revenueDiff) return revenueDiff;
+    const costDiff = right.providerCostCents - left.providerCostCents;
+    if (costDiff) return costDiff;
+    return left.providerKey.localeCompare(right.providerKey);
+  });
+  const totals = providers.reduce(
+    (acc, provider) => {
+      acc.providerCostCents += provider.providerCostCents;
+      acc.userChargeCents += provider.userChargeCents;
+      acc.profitCents += provider.profitCents;
+      acc.dailyProviderCostCents += provider.dailyProviderCostCents;
+      acc.dailyUserChargeCents += provider.dailyUserChargeCents;
+      acc.dailyProfitCents += provider.dailyProfitCents;
+      acc.monthlyProviderCostCents += provider.monthlyProviderCostCents;
+      acc.monthlyUserChargeCents += provider.monthlyUserChargeCents;
+      acc.monthlyProfitCents += provider.monthlyProfitCents;
+      acc.calls += provider.calls;
+      acc.totalTokens += provider.totalTokens;
+      return acc;
+    },
+    {
+      currency: 'eur',
+      providerCostCents: 0,
+      userChargeCents: 0,
+      profitCents: 0,
+      dailyProviderCostCents: 0,
+      dailyUserChargeCents: 0,
+      dailyProfitCents: 0,
+      monthlyProviderCostCents: 0,
+      monthlyUserChargeCents: 0,
+      monthlyProfitCents: 0,
+      calls: 0,
+      totalTokens: 0,
+    },
+  );
+  return {
+    generatedAt: now.toISOString(),
+    environmentId: normalizeText(process.env.METACELLS_ENVIRONMENT_ID) || '',
+    period: {
+      dailySince: dayStart.toISOString(),
+      monthlySince: monthStart.toISOString(),
+    },
+    totals,
+    providers,
+  };
+}
+
+async function buildAdminDataPayload(options = {}) {
+  const limit = Math.max(1, Math.min(1000, Number(options.limit) || 250));
+  const now = new Date();
+  const [users, finance] = await Promise.all([
+    buildAdminUsersPayload({ limit, now }),
+    buildAdminFinancePayload({ now }),
+  ]);
+  return {
+    generatedAt: now.toISOString(),
+    appId: 'app',
+    environmentId: normalizeText(process.env.METACELLS_ENVIRONMENT_ID) || '',
+    users,
+    finance,
+  };
 }
 
 const MOBILE_RESOURCE_BINDING_CELL_IDS = [
@@ -2679,6 +3190,14 @@ const BIND_IP = String(process.env.BIND_IP || '').trim() || '0.0.0.0';
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
 function getDatabasePaths() {
+  const databaseBackend = String(process.env.METACELLS_DB_BACKEND || '').trim().toLowerCase();
+  if (databaseBackend === 'postgres' || databaseBackend === 'postgresql') {
+    return {
+      backend: 'postgres',
+      databaseUrl: String(process.env.DATABASE_URL || '').trim(),
+    };
+  }
+
   const dataDir = path.join(__dirname, '.data', 'sqlite');
   fs.mkdirSync(dataDir, { recursive: true });
   const legacyPath = String(process.env.SQLITE_PATH || '').trim();

@@ -85,8 +85,8 @@ function inferModelCapabilities(providerType, model, rawModel) {
   const hasImageInput =
     inputText.includes('image') ||
     inputText.includes('vision') ||
-    /(?:^|[-_.])(?:vl|vision|llava)(?:$|[-_.])/.test(modelId) ||
-    /(gemini|claude|gpt-4o|gpt-4\.1|pixtral|qwen.*vl)/.test(modelId);
+    /(?:^|[-_./])(?:vl|vision|llava|vlm|smolvlm)(?:$|[-_./])/.test(modelId) ||
+    /(gemini|claude|gpt-4o|gpt-4\.1|pixtral|qwen.*vl|glm.*\d+v|smolvlm)/.test(modelId);
   const hasImageOutput =
     outputText.includes('image') ||
     methodText.includes('generateimages') ||
@@ -223,6 +223,76 @@ export async function fetchProviderModelCatalog(providerType, baseUrl, apiKey) {
           inputModalities: ['text', 'image'],
           outputModalities: ['video'],
           supportedGenerationMethods: [],
+          capabilities: {
+            text2text: false,
+            image2text: false,
+            imageGeneration: false,
+            videoGeneration: true,
+            audioGeneration: false,
+          },
+        },
+      ],
+    };
+  }
+
+  if (normalizedType === 'ltx_video') {
+    return {
+      providerType: normalizedType,
+      baseUrl: effectiveUrl,
+      fetchedAt: new Date().toISOString(),
+      models: [
+        {
+          id: 'ltx-2-fast',
+          name: 'LTX 2 Fast',
+          ownedBy: 'ltx',
+          inputModalities: ['text'],
+          outputModalities: ['video'],
+          supportedGenerationMethods: ['text-to-video'],
+          capabilities: {
+            text2text: false,
+            image2text: false,
+            imageGeneration: false,
+            videoGeneration: true,
+            audioGeneration: false,
+          },
+        },
+        {
+          id: 'ltx-2-pro',
+          name: 'LTX 2 Pro',
+          ownedBy: 'ltx',
+          inputModalities: ['text'],
+          outputModalities: ['video'],
+          supportedGenerationMethods: ['text-to-video'],
+          capabilities: {
+            text2text: false,
+            image2text: false,
+            imageGeneration: false,
+            videoGeneration: true,
+            audioGeneration: false,
+          },
+        },
+        {
+          id: 'ltx-2-3-fast',
+          name: 'LTX 2.3 Fast',
+          ownedBy: 'ltx',
+          inputModalities: ['text'],
+          outputModalities: ['video'],
+          supportedGenerationMethods: ['text-to-video'],
+          capabilities: {
+            text2text: false,
+            image2text: false,
+            imageGeneration: false,
+            videoGeneration: true,
+            audioGeneration: false,
+          },
+        },
+        {
+          id: 'ltx-2-3-pro',
+          name: 'LTX 2.3 Pro',
+          ownedBy: 'ltx',
+          inputModalities: ['text'],
+          outputModalities: ['video'],
+          supportedGenerationMethods: ['text-to-video'],
           capabilities: {
             text2text: false,
             image2text: false,

@@ -1,0 +1,6 @@
+{
+  "id": "app-internal-full",
+  "base": "core",
+  "allowAll": true,
+  "packages": []
+}

@@ -4,11 +4,27 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.server.yml}"
+COMPOSE_FILES="${COMPOSE_FILES:-$COMPOSE_FILE}"
 
 cd "$ROOT_DIR"
 
-if [[ ! -f "$COMPOSE_FILE" ]]; then
-  echo "Compose file not found: $COMPOSE_FILE" >&2
+IFS=',' read -r -a COMPOSE_FILE_LIST <<< "$COMPOSE_FILES"
+COMPOSE_ARGS=()
+for compose_file in "${COMPOSE_FILE_LIST[@]}"; do
+  compose_file="${compose_file#"${compose_file%%[![:space:]]*}"}"
+  compose_file="${compose_file%"${compose_file##*[![:space:]]}"}"
+  if [[ -z "$compose_file" ]]; then
+    continue
+  fi
+  if [[ ! -f "$compose_file" ]]; then
+    echo "Compose file not found: $compose_file" >&2
+    exit 1
+  fi
+  COMPOSE_ARGS+=("-f" "$compose_file")
+done
+
+if [[ "${#COMPOSE_ARGS[@]}" -eq 0 ]]; then
+  echo "No compose files configured." >&2
   exit 1
 fi
 
@@ -55,10 +71,16 @@ validate_env() {
   require_env_var "METACELLS_AUTH_SECRET"
   require_env_var "METACELLS_GOOGLE_CLIENT_ID"
   require_env_var "METACELLS_GOOGLE_CLIENT_SECRET"
+  local db_backend
+  db_backend="$(read_env_value "METACELLS_DB_BACKEND" || true)"
+  db_backend="${db_backend,,}"
+  if [[ "$db_backend" == "postgres" || "$db_backend" == "postgresql" || "$db_backend" == "pg" ]]; then
+    require_env_var "DATABASE_URL"
+  fi
 }
 
 compose() {
-  docker compose -f "$COMPOSE_FILE" "$@"
+  docker compose "${COMPOSE_ARGS[@]}" "$@"
 }
 
 usage() {
@@ -72,6 +94,9 @@ Usage:
   ops/deploy.sh logs [service]
   ops/deploy.sh ps
   ops/deploy.sh config
+
+Postgres compose override:
+  COMPOSE_FILES=docker-compose.server.yml,docker-compose.postgres.yml ops/deploy.sh up
 
 Commands:
   up       Build and start the stack in detached mode

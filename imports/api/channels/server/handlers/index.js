@@ -12,14 +12,16 @@ import sasInstituteHandler from './sas-institute.js';
 import shellHandler from './shell.js';
 import googleDriveHandler from './googledrive.js';
 import sharePointHandler from './sharepoint.js';
+import voiceHandler from './voice.js';
 import { createCardProviderChannelHandler } from '../../extensions/card-provider/server-handler.js';
 import { getRegisteredCardProviderAdapters } from '../../extensions/card-provider/registry.js';
+import { isChannelConnectorAvailable } from '../../../extensions/availability.js';
 
 const CARD_PROVIDER_HANDLERS = getRegisteredCardProviderAdapters().map((adapter) =>
   createCardProviderChannelHandler(adapter),
 );
 
-const CHANNEL_HANDLERS = [
+const ALL_CHANNEL_HANDLERS = [
   claudeCodeHandler,
   ...CARD_PROVIDER_HANDLERS,
   imapHandler,
@@ -35,7 +37,12 @@ const CHANNEL_HANDLERS = [
   shellHandler,
   googleDriveHandler,
   sharePointHandler,
+  voiceHandler,
 ];
+
+const CHANNEL_HANDLERS = ALL_CHANNEL_HANDLERS.filter((handler) =>
+  isChannelConnectorAvailable(handler && handler.id),
+);
 
 const CHANNEL_HANDLER_ALIASES = {
   gmail: 'imap-email',

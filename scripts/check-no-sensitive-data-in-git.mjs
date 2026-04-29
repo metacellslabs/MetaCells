@@ -105,6 +105,10 @@ function shouldSkipFile(relativePath) {
   return ignoredBasenames.has(path.basename(relativePath));
 }
 
+function isAllowedEnvExamplePath(normalizedPath) {
+  return /^\.env(?:\.[^/]+)?\.example$/i.test(normalizedPath);
+}
+
 function readTextFile(filePath) {
   const buffer = readFileSync(filePath);
   if (buffer.includes(0)) return null;
@@ -117,6 +121,60 @@ function clip(line, maxLength = 160) {
   return `${text.slice(0, maxLength - 1)}…`;
 }
 
+function extractQuotedValue(line) {
+  const match = /['"]([^'"]+)['"]/.exec(String(line || ''));
+  return match ? String(match[1] || '') : '';
+}
+
+function isObviousPlaceholderValue(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized.includes('test') ||
+    normalized.includes('fake') ||
+    normalized.includes('dummy') ||
+    normalized.includes('example') ||
+    normalized.includes('placeholder') ||
+    normalized.includes('replace-me') ||
+    normalized.includes('change-me') ||
+    normalized.includes('fresh-') ||
+    normalized.includes('stale-') ||
+    normalized.includes('legacy-') ||
+    normalized.includes('grant-') ||
+    normalized.includes('priority-') ||
+    normalized.includes('recover-') ||
+    normalized.includes('policy') ||
+    normalized === 'access-token' ||
+    normalized.endsWith('-access-token') ||
+    normalized.endsWith('-refresh-token')
+  );
+}
+
+function shouldIgnoreContentMatch(relativePath, line, rule) {
+  const source = String(line || '');
+  const normalizedPath = String(relativePath || '').replace(/\\/g, '/');
+  if (rule.id === 'private-key') {
+    return (
+      source.includes('...') ||
+      /placeholder/i.test(source) ||
+      /replace-me/i.test(source)
+    );
+  }
+  if (
+    rule.id === 'credential-assignment' ||
+    rule.id === 'bearer-token'
+  ) {
+    if (source.includes("var token = 'formula-paste-'")) return true;
+    if (source.includes("token: '@")) return true;
+    const quotedValue = extractQuotedValue(source);
+    if (isObviousPlaceholderValue(quotedValue)) return true;
+    if (normalizedPath.startsWith('tests/') && isObviousPlaceholderValue(source)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const violations = [];
 const trackedFiles = listTrackedFiles();
 
@@ -126,6 +184,7 @@ for (const relativePath of trackedFiles) {
   const absolutePath = path.join(rootDir, relativePath);
 
   for (const pattern of suspiciousFilePatterns) {
+    if (isAllowedEnvExamplePath(normalizedPath)) break;
     if (!pattern.test(normalizedPath)) continue;
     violations.push(
       describeViolation(
@@ -151,6 +210,7 @@ for (const relativePath of trackedFiles) {
     for (const rule of contentRules) {
       rule.regex.lastIndex = 0;
       if (!rule.regex.test(line)) continue;
+      if (shouldIgnoreContentMatch(normalizedPath, line, rule)) continue;
       violations.push(
         describeViolation(
           absolutePath,

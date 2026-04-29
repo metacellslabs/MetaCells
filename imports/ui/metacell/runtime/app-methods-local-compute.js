@@ -11,6 +11,7 @@ import {
   applyResolvedRuntimeState,
 } from './runtime-cell-state-facade.js';
 import {
+  isExplicitAsyncServerTarget,
   recomputeFromRawEdit,
   shouldForceServerRecomputeForRawEdit,
 } from './recompute-from-edit-facade.js';

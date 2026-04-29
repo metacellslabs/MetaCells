@@ -14,7 +14,10 @@ import {
   WorkbookStorageAdapter,
 } from '../imports/engine/server-workbook-storage-adapter.js';
 import {
+  WorkbookCacheEntries,
+  externalizeWorkbookCacheEntriesAsync,
   getWorkbookCacheValueSync,
+  hydrateWorkbookCacheEntriesAsync,
   parseWorkbookCacheRef,
   removeWorkbookCacheValueSync,
   setWorkbookCacheValueSync,
@@ -73,6 +76,99 @@ test('WorkbookStorageAdapter resolves cache values by key when workbook snapshot
   });
 
   assert.equal(adapter.getCacheValue('AI_CACHE_TEST'), 'fallback-value');
+});
+
+test('async workbook cache externalization does not depend on the sync cache backend', async () => {
+  await connectTestDb();
+
+  const cacheKey = 'AI_CACHE:\n---\nhello';
+  setWorkbookCacheBackend({
+    readEntryByIdSync() {
+      return null;
+    },
+    writeEntrySync() {
+      return false;
+    },
+    deleteEntryByIdSync() {
+      return false;
+    },
+  });
+
+  try {
+    const compactedWorkbook = await externalizeWorkbookCacheEntriesAsync(
+      {
+        ...createEmptyWorkbook(),
+        caches: {
+          [cacheKey]: 'cached-value',
+        },
+      },
+      {
+        sheetDocumentId: 'async-cache-externalization-test',
+      },
+    );
+
+    const cacheRef = compactedWorkbook.caches[cacheKey] || '';
+    const parsedRef = parseWorkbookCacheRef(cacheRef);
+    assert.ok(parsedRef);
+    assert.equal(cacheRef.includes('cached-value'), false);
+
+    const storedEntry = await WorkbookCacheEntries.findByIdAsync(parsedRef.entryId);
+    assert.equal(storedEntry?.value, 'cached-value');
+  } finally {
+    resetWorkbookCacheBackend();
+    removeWorkbookCacheValueSync(cacheKey, {
+      ownerId: 'async-cache-externalization-test',
+      sheetDocumentId: 'async-cache-externalization-test',
+    });
+  }
+});
+
+test('async workbook cache hydration does not depend on the sync cache backend', async () => {
+  await connectTestDb();
+
+  const cacheKey = 'AI_CACHE_HYDRATE_TEST';
+  const cacheRef = await (async () => {
+    const compactedWorkbook = await externalizeWorkbookCacheEntriesAsync(
+      {
+        ...createEmptyWorkbook(),
+        caches: {
+          [cacheKey]: 'hydrated-cache-value',
+        },
+      },
+      {
+        sheetDocumentId: 'async-cache-hydration-test',
+      },
+    );
+    return compactedWorkbook.caches[cacheKey] || '';
+  })();
+
+  setWorkbookCacheBackend({
+    readEntryByIdSync() {
+      return null;
+    },
+    writeEntrySync() {
+      return false;
+    },
+    deleteEntryByIdSync() {
+      return false;
+    },
+  });
+
+  try {
+    const hydratedWorkbook = await hydrateWorkbookCacheEntriesAsync({
+      ...createEmptyWorkbook(),
+      caches: {
+        [cacheKey]: cacheRef,
+      },
+    });
+    assert.equal(hydratedWorkbook.caches[cacheKey], 'hydrated-cache-value');
+  } finally {
+    resetWorkbookCacheBackend();
+    removeWorkbookCacheValueSync(cacheKey, {
+      ownerId: 'async-cache-hydration-test',
+      sheetDocumentId: 'async-cache-hydration-test',
+    });
+  }
 });
 
 test('sheets.saveWorkbook ignores client-provided workbook caches and sheets.one hides persisted caches', async () => {

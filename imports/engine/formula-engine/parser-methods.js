@@ -54,6 +54,18 @@ var QUOTED_LOCAL_CELL_REFERENCE_PATTERN = new RegExp(
   `^["'](${CELL_REFERENCE_SOURCE})["']$`,
 );
 var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(`^(${CELL_REFERENCE_SOURCE})$`);
+var SET_NAME_SHEET_REGION_TARGET_PATTERN = new RegExp(
+  `^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})$`,
+);
+var SET_NAME_LOCAL_REGION_TARGET_PATTERN = new RegExp(
+  `^@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})$`,
+);
+var SET_NAME_SHEET_CELL_TARGET_PATTERN = new RegExp(
+  `^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
+);
+var SET_NAME_LOCAL_CELL_TARGET_PATTERN = new RegExp(
+  `^@(${CELL_REFERENCE_SOURCE})$`,
+);
 
 // Description: parser methods extracted from FormulaEngine for smaller logical modules.
 export const parserMethods = {
@@ -88,6 +100,139 @@ export const parserMethods = {
 
   buildRunOnTargetRawArgument(argumentText) {
     return this.buildRunAtTargetRawArgument(argumentText);
+  },
+
+  buildSetNameTargetArgument(argumentText) {
+    var source = String(argumentText == null ? '' : argumentText).trim();
+    if (!source) return source;
+
+    var sheetRegionMatch = SET_NAME_SHEET_REGION_TARGET_PATTERN.exec(source);
+    if (sheetRegionMatch) {
+      var sheetRegionName = sheetRegionMatch[1] || sheetRegionMatch[2] || '';
+      return (
+        'setNameTargetSheetRegionRef("' +
+        this.escapeForDoubleQuotedString(sheetRegionName) +
+        '","' +
+        normalizeCellReference(sheetRegionMatch[3]) +
+        '","' +
+        normalizeCellReference(sheetRegionMatch[4]) +
+        '")'
+      );
+    }
+
+    var localRegionMatch = SET_NAME_LOCAL_REGION_TARGET_PATTERN.exec(source);
+    if (localRegionMatch) {
+      return (
+        'setNameTargetRegionRef("' +
+        normalizeCellReference(localRegionMatch[1]) +
+        '","' +
+        normalizeCellReference(localRegionMatch[2]) +
+        '")'
+      );
+    }
+
+    var sheetCellMatch = SET_NAME_SHEET_CELL_TARGET_PATTERN.exec(source);
+    if (sheetCellMatch) {
+      var sheetCellName = sheetCellMatch[1] || sheetCellMatch[2] || '';
+      return (
+        'setNameTargetSheetRef("' +
+        this.escapeForDoubleQuotedString(sheetCellName) +
+        '","' +
+        normalizeCellReference(sheetCellMatch[3]) +
+        '")'
+      );
+    }
+
+    var localCellMatch = SET_NAME_LOCAL_CELL_TARGET_PATTERN.exec(source);
+    if (localCellMatch) {
+      return (
+        'setNameTargetRef("' +
+        normalizeCellReference(localCellMatch[1]) +
+        '")'
+      );
+    }
+
+    return source;
+  },
+
+  preprocessSetNameCalls(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!source) return source;
+    var out = '';
+    var i = 0;
+    var quote = '';
+
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      var prev = i > 0 ? source.charAt(i - 1) : '';
+      if (quote) {
+        out += ch;
+        if (ch === quote && prev !== '\\') quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var slice = source.slice(i);
+      var match = /^(SET_NAME)\s*\(/i.exec(slice);
+      if (!match) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var openParenIndex = i + match[0].lastIndexOf('(');
+      var depth = 0;
+      var innerQuote = '';
+      var endIndex = -1;
+      for (var j = openParenIndex; j < source.length; j += 1) {
+        var currentCh = source.charAt(j);
+        var currentPrev = j > 0 ? source.charAt(j - 1) : '';
+        if (innerQuote) {
+          if (currentCh === innerQuote && currentPrev !== '\\') innerQuote = '';
+          continue;
+        }
+        if (currentCh === '"' || currentCh === "'") {
+          innerQuote = currentCh;
+          continue;
+        }
+        if (currentCh === '(') {
+          depth += 1;
+          continue;
+        }
+        if (currentCh === ')') {
+          depth -= 1;
+          if (depth === 0) {
+            endIndex = j;
+            break;
+          }
+        }
+      }
+      if (endIndex === -1) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      var body = source.substring(openParenIndex + 1, endIndex);
+      var args = this.splitFormulaArgumentList(body);
+      if (args.length >= 2) {
+        args[0] = this.buildSetNameTargetArgument(args[0]);
+        out += match[1] + '(' + args.join(', ') + ')';
+        i = endIndex + 1;
+        continue;
+      }
+
+      out += ch;
+      i += 1;
+    }
+
+    return out;
   },
 
   preprocessConfirmCalls(formula) {
@@ -452,8 +597,9 @@ export const parserMethods = {
     var withNewFormulaCalls = this.preprocessNewFormulaCalls(withRunOnCalls);
     var withInlineAsk = this.preprocessInlineAskCalls(withNewFormulaCalls);
     var withStrippedDollars = this.stripAbsoluteReferenceMarkers(withInlineAsk);
+    var withSetNameCalls = this.preprocessSetNameCalls(withStrippedDollars);
     var withUpdateTargets = this.preprocessUpdateTargets(
-      withStrippedDollars,
+      withSetNameCalls,
       sourceCellId,
     );
     var withAppendTargets = this.preprocessAppendTargets(

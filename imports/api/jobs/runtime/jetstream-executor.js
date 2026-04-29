@@ -134,11 +134,36 @@ async function heartbeatDeliveredJob(job) {
 
 async function markJobCompletedFromDelivery(job, resultValue) {
   const completedAt = nowDate();
-  const storedResultValue = await externalizeJobResultValue(resultValue, {
+  const resultEnvelope =
+    resultValue &&
+    typeof resultValue === 'object' &&
+    resultValue.__jobResultEnvelope === true
+      ? resultValue
+      : null;
+  const publicResultValue = resultEnvelope ? resultEnvelope.result : resultValue;
+  let resultMeta =
+    resultEnvelope && resultEnvelope.resultMeta && typeof resultEnvelope.resultMeta === 'object'
+      ? resultEnvelope.resultMeta
+      : null;
+  if (!resultMeta && /^ai\./.test(String(job && job.type ? job.type : ''))) {
+    resultMeta = {
+      reason: 'missing_result_meta',
+      providerFetch: false,
+      anomaly: true,
+    };
+  }
+  const storedResultValue = await externalizeJobResultValue(publicResultValue, {
     ownerType: 'job',
     ownerId: String(job && job._id ? job._id : '').trim(),
     fieldKey: 'result',
   });
+  const setFields = {
+    status: JOB_STATUS.COMPLETED,
+    result: storedResultValue,
+    updatedAt: completedAt,
+    completedAt,
+  };
+  if (resultMeta) setFields.resultMeta = resultMeta;
   await Jobs.updateAsync(
     {
       _id: job._id,
@@ -151,12 +176,7 @@ async function markJobCompletedFromDelivery(job, resultValue) {
       },
     },
     {
-      $set: {
-        status: JOB_STATUS.COMPLETED,
-        result: storedResultValue,
-        updatedAt: completedAt,
-        completedAt,
-      },
+      $set: setFields,
       $unset: {
         lastError: '',
         nextRetryAt: '',

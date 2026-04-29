@@ -1,4 +1,5 @@
 import { AppError } from '../../../lib/app-error.js';
+import { Match, check } from '../../../lib/check.js';
 import { defineModel } from '../../../lib/orm.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import crypto from 'node:crypto';
@@ -40,6 +41,128 @@ function buildArtifactHash(prefix, payload) {
 
 async function getArtifactBinaryStorage() {
   return getConfiguredArtifactBinaryStorage();
+}
+
+function sanitizeStorageFileName(fileName) {
+  const raw = String(fileName || 'artifact').trim() || 'artifact';
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, '_');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'artifact';
+  return cleaned.slice(0, 180);
+}
+
+function normalizeSize(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+function normalizeChecksum(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  return /^[a-f0-9]{64}$/.test(normalized) ? normalized : '';
+}
+
+function normalizeDirectUploadOwner(value) {
+  const owner = normalizeOwner(value);
+  return owner.ownerType || owner.ownerId || owner.scope ? owner : null;
+}
+
+async function createDirectUpload(input = {}) {
+  const storage = await getArtifactBinaryStorage();
+  if (!storage || typeof storage.createPresignedUpload !== 'function') {
+    throw new AppError(
+      'artifacts-direct-upload-unavailable',
+      'Direct artifact upload requires cloud artifact storage',
+    );
+  }
+  const source = input && typeof input === 'object' ? input : {};
+  const fileName = sanitizeStorageFileName(source.fileName);
+  const mimeType =
+    String(source.mimeType || '').trim() || 'application/octet-stream';
+  const uploadId = crypto.randomUUID();
+  const storageKey = `direct-uploads/${uploadId}/${fileName}`;
+  const upload = storage.createPresignedUpload({
+    key: storageKey,
+    mimeType,
+    expiresSeconds: normalizeSize(source.expiresSeconds) || undefined,
+  });
+  return {
+    uploadId,
+    method: upload.method || 'PUT',
+    url: upload.url,
+    headers: upload.headers || {},
+    storageKind: String(upload.storageKind || storage.kind || 'cloud-object'),
+    storageKey: String(upload.storageKey || storageKey),
+    expiresAt: String(upload.expiresAt || ''),
+    fileName,
+    mimeType,
+    size: normalizeSize(source.size),
+    checksumSha256: normalizeChecksum(source.checksumSha256),
+  };
+}
+
+async function completeDirectUpload(input = {}) {
+  const storage = await getArtifactBinaryStorage();
+  if (!storage || typeof storage.headBinary !== 'function') {
+    throw new AppError(
+      'artifacts-direct-upload-unavailable',
+      'Direct artifact upload completion requires cloud artifact storage',
+    );
+  }
+  const source = input && typeof input === 'object' ? input : {};
+  const storageKey = String(source.storageKey || '').trim();
+  const uploadId = String(source.uploadId || '').trim();
+  const fileName = sanitizeStorageFileName(source.fileName);
+  const mimeType =
+    String(source.mimeType || '').trim() || 'application/octet-stream';
+  const expectedPrefix = uploadId ? `direct-uploads/${uploadId}/` : '';
+  if (!storageKey || !uploadId || storageKey.indexOf(expectedPrefix) === -1) {
+    throw new AppError(
+      'artifacts-invalid-direct-upload',
+      'Direct upload metadata is invalid',
+    );
+  }
+  const head =
+    typeof storage.headBinary === 'function'
+      ? await storage.headBinary({ storageKey })
+      : null;
+  if (!head) {
+    throw new AppError(
+      'artifacts-direct-upload-missing',
+      'Uploaded artifact object was not found',
+    );
+  }
+  const declaredSize = normalizeSize(source.size);
+  const observedSize = normalizeSize(head.size);
+  if (declaredSize && observedSize && declaredSize !== observedSize) {
+    throw new AppError(
+      'artifacts-direct-upload-size-mismatch',
+      'Uploaded artifact size does not match the completed upload metadata',
+    );
+  }
+  const size = declaredSize || observedSize;
+  const checksumSha256 = normalizeChecksum(source.checksumSha256);
+  const hash = buildArtifactHash(
+    'binary-cloud-direct',
+    `${storageKey}\n${mimeType}\n${fileName}\n${size}\n${checksumSha256}`,
+  );
+  const existing = await Artifacts.findOneAsync({ hash, kind: 'binary' });
+  if (existing) return existing;
+
+  const doc = {
+    _id: crypto.randomUUID(),
+    kind: 'binary',
+    mimeType,
+    fileName,
+    size,
+    hash,
+    storageKind: String(storage.kind || 'cloud-object'),
+    storageKey,
+    storagePath: '',
+    checksumSha256,
+    ...normalizeOwner(source.owner),
+    createdAt: nowDate(),
+  };
+  await Artifacts.insertAsync(doc);
+  return doc;
 }
 
 export async function createTextArtifact({
@@ -122,7 +245,7 @@ export async function getArtifactBinary(artifactId) {
   const artifact = await getArtifactById(artifactId);
   if (!artifact || artifact.kind !== 'binary') return null;
   if (
-    ['file', 'local-file'].includes(String(artifact.storageKind || '').trim())
+    ['file', 'local-file', 's3', 'gcs', 'azure-blob'].includes(String(artifact.storageKind || '').trim())
   ) {
     try {
       const storage = await getArtifactBinaryStorage();
@@ -624,6 +747,37 @@ export function stripWorkbookAttachmentInlineData(workbookValue) {
 registerMethods({
   async 'artifacts.get'(artifactId) {
     return getArtifactById(String(artifactId || ''));
+  },
+  async 'artifacts.createDirectUpload'(input) {
+    check(
+      input,
+      Match.ObjectIncluding({
+        fileName: Match.Optional(String),
+        mimeType: Match.Optional(String),
+        size: Match.Optional(Number),
+        checksumSha256: Match.Optional(String),
+        expiresSeconds: Match.Optional(Number),
+      }),
+    );
+    return createDirectUpload(input);
+  },
+  async 'artifacts.completeDirectUpload'(input) {
+    check(
+      input,
+      Match.ObjectIncluding({
+        uploadId: String,
+        storageKey: String,
+        fileName: Match.Optional(String),
+        mimeType: Match.Optional(String),
+        size: Match.Optional(Number),
+        checksumSha256: Match.Optional(String),
+        owner: Match.Optional(Object),
+      }),
+    );
+    return completeDirectUpload({
+      ...input,
+      owner: normalizeDirectUploadOwner(input && input.owner),
+    });
   },
 });
 

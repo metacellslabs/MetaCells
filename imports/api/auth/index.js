@@ -1,14 +1,20 @@
+import crypto from 'node:crypto';
+
+import { AppError } from '../../../lib/app-error.js';
+import { registerMethods } from '../../../lib/rpc.js';
 import { defineModel } from '../../../lib/orm.js';
 import { getPublicAppBaseUrl } from '../../../lib/service-defaults.js';
 import { signHs256Token, verifyHs256Token } from './token.js';
 
 export const AppUsers = defineModel('app_users');
+export const AppAuthOneTimeTokens = defineModel('app_auth_one_time_tokens');
 
 export const APP_AUTH_LOGIN_CALLBACK_PATH = '/auth/callback';
 export const APP_AUTH_GOOGLE_CALLBACK_PATH = '/api/auth/google/callback';
 const APP_AUTH_ISSUER = 'metacells-app';
 const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+const ONE_TIME_ACCESS_TOKEN_TTL_SECONDS = 2 * 60;
 const MOBILE_APP_AUTH_CALLBACK = 'metacells-mobile-app://auth/callback';
 
 function normalizeText(value) {
@@ -110,6 +116,7 @@ export function getPublicAppAuthConfig() {
 
 export function sanitizeAppUser(user) {
   const source = user && typeof user === 'object' ? user : {};
+  const loginCount = Number(source.loginCount || 0);
   return {
     id: normalizeText(source._id || source.id),
     email: normalizeText(source.email),
@@ -117,6 +124,7 @@ export function sanitizeAppUser(user) {
     avatarUrl: normalizeText(source.avatarUrl),
     role: normalizeText(source.role) || 'user',
     authProvider: normalizeText(source.authProvider) || 'google',
+    firstSignIn: loginCount === 1,
   };
 }
 
@@ -136,6 +144,8 @@ export async function upsertGoogleUser(profile) {
 
   const userId = `google:${googleSub}`;
   const existing = await AppUsers.findOneAsync({ _id: userId });
+  const now = new Date();
+  const loginCount = existing ? Math.max(1, Number(existing.loginCount || 1)) + 1 : 1;
   const nextDoc = {
     _id: userId,
     authProvider: 'google',
@@ -147,7 +157,11 @@ export async function upsertGoogleUser(profile) {
       email.split('@')[0],
     avatarUrl: normalizeText(source.picture),
     role: normalizeText(existing && existing.role) || 'user',
-    lastLoginAt: new Date(),
+    firstLoginAt:
+      (existing && (existing.firstLoginAt || existing.createdAt || existing.lastLoginAt)) ||
+      now,
+    lastLoginAt: now,
+    loginCount,
   };
 
   if (existing) {
@@ -225,12 +239,32 @@ export function issueRefreshToken(user) {
   );
 }
 
+export function issueOneTimeAccessToken(user, options = {}) {
+  const safeUser = sanitizeAppUser(user);
+  const jti = crypto.randomUUID();
+  return buildSignedToken(
+    {
+      type: 'one_time_access',
+      sub: safeUser.id,
+      email: safeUser.email,
+      role: safeUser.role,
+      jti,
+      purpose: normalizeText(options.purpose) || 'mobile_billing_top_up',
+    },
+    ONE_TIME_ACCESS_TOKEN_TTL_SECONDS,
+  );
+}
+
 export function verifyAccessToken(token) {
   return verifySignedToken(token, 'access');
 }
 
 export function verifyRefreshToken(token) {
   return verifySignedToken(token, 'refresh');
+}
+
+export function verifyOneTimeAccessToken(token) {
+  return verifySignedToken(token, 'one_time_access');
 }
 
 export async function getAppUserById(userId) {
@@ -264,6 +298,18 @@ export async function issueAppAuthSession(user) {
   };
 }
 
+export async function issueAccessOnlyAppAuthSession(user) {
+  const safeUser = sanitizeAppUser(user);
+  const accessToken = issueAccessToken(safeUser);
+  const accessPayload = verifyAccessToken(accessToken);
+  return {
+    accessToken,
+    refreshToken: '',
+    expiresAt: new Date(Number(accessPayload.exp || 0) * 1000).toISOString(),
+    user: safeUser,
+  };
+}
+
 export async function refreshAppAuthSession(refreshToken) {
   const payload = verifyRefreshToken(refreshToken);
   const user = await getAppUserById(payload.sub);
@@ -274,6 +320,82 @@ export async function refreshAppAuthSession(refreshToken) {
   return {
     ...nextSession,
     refreshToken,
+  };
+}
+
+function getContextUserId(context) {
+  const source = context && typeof context === 'object' ? context : {};
+  return normalizeText(
+    source.userId ||
+      (source.user && (source.user.id || source.user._id)) ||
+      '',
+  );
+}
+
+export async function issueOneTimeAccessTokenForUser(userId, options = {}) {
+  const normalizedUserId = normalizeText(userId);
+  if (!normalizedUserId) {
+    throw new AppError('auth-required', 'Sign in to continue.');
+  }
+  const user = await getAppUserById(normalizedUserId);
+  if (!user) {
+    throw new AppError('auth-user-missing', 'Authenticated user no longer exists.');
+  }
+  const token = issueOneTimeAccessToken(user, options);
+  const payload = verifyOneTimeAccessToken(token);
+  const expiresAt = new Date(Number(payload.exp || 0) * 1000);
+  await AppAuthOneTimeTokens.removeAsync({
+    expiresAt: { $lt: new Date() },
+  });
+  await AppAuthOneTimeTokens.insertAsync({
+    _id: normalizeText(payload.jti),
+    userId: normalizedUserId,
+    purpose: normalizeText(payload.purpose) || 'mobile_billing_top_up',
+    expiresAt,
+    redeemedAt: null,
+  });
+  return {
+    token,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+export async function exchangeOneTimeAccessToken(token) {
+  const payload = verifyOneTimeAccessToken(token);
+  const jti = normalizeText(payload.jti);
+  const userId = normalizeText(payload.sub);
+  const purpose = normalizeText(payload.purpose) || 'mobile_billing_top_up';
+  if (!jti || !userId) {
+    throw new AppError('auth-one-time-token-invalid', 'One-time token is invalid.');
+  }
+  const record = await AppAuthOneTimeTokens.findOneAsync({ _id: jti });
+  if (!record || normalizeText(record.userId) !== userId) {
+    throw new AppError('auth-one-time-token-invalid', 'One-time token is invalid.');
+  }
+  if (record.redeemedAt) {
+    throw new AppError('auth-one-time-token-used', 'One-time token has already been used.');
+  }
+  if (record.expiresAt && new Date(record.expiresAt).getTime() <= Date.now()) {
+    throw new AppError('auth-one-time-token-expired', 'One-time token has expired.');
+  }
+  const updated = await AppAuthOneTimeTokens.updateAsync(
+    { _id: jti, redeemedAt: null },
+    {
+      $set: {
+        redeemedAt: new Date(),
+      },
+    },
+  );
+  if (!updated) {
+    throw new AppError('auth-one-time-token-used', 'One-time token has already been used.');
+  }
+  const user = await getAppUserById(userId);
+  if (!user) {
+    throw new AppError('auth-user-missing', 'Authenticated user no longer exists.');
+  }
+  return {
+    ...(await issueAccessOnlyAppAuthSession(user)),
+    purpose,
   };
 }
 
@@ -410,3 +532,10 @@ export function issueGoogleOauthState({
 export function verifyGoogleOauthState(state) {
   return verifySignedToken(state, 'google_oauth_state');
 }
+
+registerMethods({
+  async 'auth.issueOneTimeAccessToken'(options = {}) {
+    const userId = getContextUserId(this);
+    return issueOneTimeAccessTokenForUser(userId, options);
+  },
+});

@@ -21,10 +21,16 @@ const channelRuntimeDependenciesPath = path.join(
 );
 const stagedBackendRoot = path.join(runtimeRoot, 'backend');
 const stagedNodeRoot = path.join(runtimeRoot, 'node');
+const stagedPostgresRoot = path.join(runtimeRoot, 'postgres');
 const hubArtifactsRoot = path.join(projectRoot, 'dist', 'hub-channel-runtime');
 const targetPlatform = process.env.METACELLS_DESKTOP_TARGET_PLATFORM || process.platform;
 const targetArch = process.env.METACELLS_DESKTOP_TARGET_ARCH || process.arch;
 const desktopMode = String(process.env.METACELLS_DESKTOP_MODE || 'build').trim().toLowerCase();
+const desktopDatabaseBackend = String(
+  process.env.METACELLS_DESKTOP_DB_BACKEND ||
+  process.env.METACELLS_DB_BACKEND ||
+  'postgres',
+).trim().toLowerCase();
 const NODE_MODULES_PRUNE_DIR_NAMES = new Set([
   '.bin',
   'test',
@@ -39,6 +45,7 @@ const NODE_MODULES_PRUNE_DIR_NAMES = new Set([
 ]);
 const NODE_MODULES_PRUNE_FILE_PATTERNS = [
   /\.d\.ts$/i,
+  /\.ts$/i,
   /\.map$/i,
   /\.md$/i,
   /\.markdown$/i,
@@ -86,6 +93,8 @@ const BASE_BUNDLE_CHANNEL_STRIP_RELATIVE_PATHS = [
   'imports/api/channels/server/handlers',
   'imports/api/channel-packages',
 ];
+const MAC_POSTGRES_FIXED_LIB_DIR = '/tmp/metacells-pg-lib-000000000';
+const MAC_POSTGRES_FIXED_SHARE_DIR = '/tmp/metacells-pg-share-000000000';
 
 function getSpawnEnv() {
   const env = { ...process.env };
@@ -1120,7 +1129,317 @@ function stageNatsServerBinary() {
   };
 }
 
-function writeManifest(nodeInfo, natsInfo) {
+function shouldBundlePostgres() {
+  return desktopDatabaseBackend === 'postgres' || desktopDatabaseBackend === 'postgresql';
+}
+
+function assertSupportedDesktopDatabaseBackend() {
+  if (shouldBundlePostgres() || desktopDatabaseBackend === 'sqlite') return;
+  throw new Error(
+    `Unsupported desktop database backend "${desktopDatabaseBackend}". Expected postgres or sqlite.`,
+  );
+}
+
+function resolvePgConfigValue(flag) {
+  const output = execFileSync('pg_config', [flag], {
+    cwd: projectRoot,
+    env: process.env,
+    encoding: 'utf8',
+  });
+  const value = String(output || '').trim();
+  if (!value) {
+    throw new Error(`pg_config ${flag} returned an empty path`);
+  }
+  return value;
+}
+
+function copyFilePlain(sourcePath, targetPath) {
+  ensureDir(path.dirname(targetPath));
+  fs.writeFileSync(targetPath, fs.readFileSync(sourcePath));
+  try {
+    const sourceMode = fs.statSync(sourcePath).mode;
+    fs.chmodSync(targetPath, sourceMode & 0o777);
+  } catch (_error) {
+    fs.chmodSync(targetPath, 0o644);
+  }
+}
+
+function copyDirectoryPlain(sourcePath, targetPath) {
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error(`Postgres runtime path is missing: ${sourcePath}`);
+  }
+  ensureDir(targetPath);
+  for (const entry of fs.readdirSync(sourcePath)) {
+    const sourceEntry = path.join(sourcePath, entry);
+    const targetEntry = path.join(targetPath, entry);
+    const stat = fs.lstatSync(sourceEntry);
+    if (stat.isDirectory()) {
+      copyDirectoryPlain(sourceEntry, targetEntry);
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      copyFilePlain(fs.realpathSync(sourceEntry), targetEntry);
+      continue;
+    }
+    copyFilePlain(sourceEntry, targetEntry);
+  }
+}
+
+function isSystemMacLibrary(libraryPath) {
+  return libraryPath.startsWith('/System/') || libraryPath.startsWith('/usr/lib/');
+}
+
+function isExternalMacLibrary(libraryPath) {
+  return path.isAbsolute(libraryPath) && !isSystemMacLibrary(libraryPath);
+}
+
+function resolveLoaderPathReference(referencePath, loaderPath) {
+  if (!referencePath.startsWith('@loader_path/')) return '';
+  return path.resolve(path.dirname(loaderPath), referencePath.slice('@loader_path/'.length));
+}
+
+function copyPostgresMachO(sourcePath, targetPath, executable = false) {
+  ensureDir(path.dirname(targetPath));
+  fs.copyFileSync(fs.realpathSync(sourcePath), targetPath);
+  fs.chmodSync(targetPath, executable ? 0o755 : 0o644);
+  return targetPath;
+}
+
+function maskPostgresMachO(filePath) {
+  const buffer = fs.readFileSync(filePath);
+  for (let index = 0; index < buffer.length; index += 1) {
+    buffer[index] ^= 0xff;
+  }
+  const maskedPath = `${filePath}.masked`;
+  fs.writeFileSync(maskedPath, buffer);
+  fs.chmodSync(maskedPath, 0o644);
+  fs.rmSync(filePath, { force: true });
+  return maskedPath;
+}
+
+function collectPostgresMacLibraries(entryPaths) {
+  const queue = entryPaths.slice();
+  const libraries = new Map();
+  const seen = new Set();
+
+  while (queue.length) {
+    const loaderPath = fs.realpathSync(queue.shift());
+    if (seen.has(loaderPath)) continue;
+    seen.add(loaderPath);
+
+    for (const installName of listDynamicLibraries(loaderPath)) {
+      let dependencyPath = '';
+      if (isExternalMacLibrary(installName)) {
+        dependencyPath = installName;
+      } else if (installName.startsWith('@loader_path/')) {
+        dependencyPath = resolveLoaderPathReference(installName, loaderPath);
+      } else {
+        continue;
+      }
+      if (!dependencyPath || !fs.existsSync(dependencyPath)) continue;
+
+      const realDependencyPath = fs.realpathSync(dependencyPath);
+      const basename = path.basename(installName);
+      if (!basename || basename === path.basename(loaderPath)) continue;
+
+      const previousPath = libraries.get(basename);
+      if (previousPath && previousPath !== realDependencyPath) {
+        throw new Error(
+          `Postgres dylib basename collision for ${basename}: ${previousPath} and ${realDependencyPath}`,
+        );
+      }
+      if (!previousPath) {
+        libraries.set(basename, realDependencyPath);
+        queue.push(realDependencyPath);
+      }
+    }
+  }
+
+  return libraries;
+}
+
+function rewritePostgresMacInstallNames(binaryPaths, libraryPaths, modulePaths = []) {
+  const knownLibraryNames = new Set(libraryPaths.map((libraryPath) => path.basename(libraryPath)));
+  const rewriteFile = (filePath, isLibrary, isExecutable) => {
+    if (isLibrary) {
+      execFileSync('install_name_tool', ['-id', `@loader_path/${path.basename(filePath)}`, filePath], {
+        cwd: projectRoot,
+        env: process.env,
+      });
+    }
+
+    for (const installName of listDynamicLibraries(filePath)) {
+      if (!isExternalMacLibrary(installName)) continue;
+      const basename = path.basename(installName);
+      if (!knownLibraryNames.has(basename)) continue;
+      const replacement = isExecutable ? `@loader_path/../lib/${basename}` : `@loader_path/${basename}`;
+      execFileSync('install_name_tool', ['-change', installName, replacement, filePath], {
+        cwd: projectRoot,
+        env: process.env,
+      });
+    }
+  };
+
+  for (const libraryPath of libraryPaths) {
+    rewriteFile(libraryPath, true, false);
+  }
+  for (const modulePath of modulePaths) {
+    rewriteFile(modulePath, false, false);
+  }
+  for (const binaryPath of binaryPaths) {
+    rewriteFile(binaryPath, false, true);
+  }
+}
+
+function assertPostgresMacRuntimePortable(binaryPaths, libraryPaths, modulePaths = []) {
+  const offenders = [];
+  for (const filePath of [...binaryPaths, ...libraryPaths, ...modulePaths]) {
+    for (const installName of listDynamicLibraries(filePath)) {
+      if (isExternalMacLibrary(installName)) {
+        offenders.push(`${filePath}: ${installName}`);
+      }
+    }
+  }
+  if (!offenders.length) return;
+  throw new Error(
+    [
+      'Bundled Postgres runtime still links against non-system dynamic libraries:',
+      ...offenders.map((entry) => `- ${entry}`),
+    ].join('\n'),
+  );
+}
+
+function replaceBytesInFile(filePath, sourceValue, replacementValue) {
+  if (sourceValue.length !== replacementValue.length) {
+    throw new Error(`Replacement must keep byte length for ${sourceValue}`);
+  }
+  const source = Buffer.from(sourceValue);
+  const replacement = Buffer.from(replacementValue);
+  const buffer = fs.readFileSync(filePath);
+  let offset = 0;
+  let replaced = false;
+  while (offset < buffer.length) {
+    const index = buffer.indexOf(source, offset);
+    if (index === -1) break;
+    replacement.copy(buffer, index);
+    offset = index + replacement.length;
+    replaced = true;
+  }
+  if (replaced) {
+    fs.writeFileSync(filePath, buffer);
+  }
+}
+
+function patchPostgresMacCompiledPaths(filePaths, sourceLibDir, sourceShareDir) {
+  if (targetPlatform !== 'darwin') return;
+  for (const filePath of filePaths) {
+    replaceBytesInFile(filePath, sourceLibDir, MAC_POSTGRES_FIXED_LIB_DIR);
+    replaceBytesInFile(filePath, sourceShareDir, MAC_POSTGRES_FIXED_SHARE_DIR);
+  }
+}
+
+function listPostgresLoadableModuleSources(pkglibDir) {
+  if (!fs.existsSync(pkglibDir)) return [];
+  return fs
+    .readdirSync(pkglibDir)
+    .filter((entry) => entry.endsWith('.so'))
+    .map((entry) => path.join(pkglibDir, entry))
+    .filter((entryPath) => fs.existsSync(entryPath))
+    .sort();
+}
+
+function normalizePostgresRuntimePermissions(rootPath) {
+  const stack = [rootPath];
+  while (stack.length) {
+    const current = stack.pop();
+    const stat = fs.lstatSync(current);
+    if (stat.isDirectory()) {
+      fs.chmodSync(current, 0o755);
+      for (const entry of fs.readdirSync(current)) {
+        stack.push(path.join(current, entry));
+      }
+      continue;
+    }
+    if (stat.isSymbolicLink()) continue;
+    fs.chmodSync(current, 0o644);
+  }
+  if (targetPlatform === 'darwin') {
+    try {
+      execFileSync('xattr', ['-cr', rootPath], { cwd: projectRoot, env: process.env });
+    } catch (error) {
+      console.warn('[desktop:prepare] failed to clear Postgres runtime xattrs');
+      console.warn(error.message);
+    }
+  }
+}
+
+function stagePostgresRuntime() {
+  if (!shouldBundlePostgres()) return null;
+  if (targetPlatform !== process.platform || targetArch !== process.arch) {
+    throw new Error('Bundled Postgres desktop builds require a native host build for this experiment.');
+  }
+
+  removeDirRobust(stagedPostgresRoot);
+  ensureDir(stagedPostgresRoot);
+
+  const binDir = resolvePgConfigValue('--bindir');
+  const shareDir = resolvePgConfigValue('--sharedir');
+  const pkglibDir = resolvePgConfigValue('--pkglibdir');
+  const postgresBinaryName = process.platform === 'win32' ? 'postgres.exe' : 'postgres';
+  const initdbBinaryName = process.platform === 'win32' ? 'initdb.exe' : 'initdb';
+  const pgCtlBinaryName = process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl';
+
+  const binaryPaths = [
+    copyPostgresMachO(
+      path.join(binDir, postgresBinaryName),
+      path.join(stagedPostgresRoot, 'bin', postgresBinaryName),
+      true,
+    ),
+    copyPostgresMachO(
+      path.join(binDir, initdbBinaryName),
+      path.join(stagedPostgresRoot, 'bin', initdbBinaryName),
+      true,
+    ),
+    copyPostgresMachO(
+      path.join(binDir, pgCtlBinaryName),
+      path.join(stagedPostgresRoot, 'bin', pgCtlBinaryName),
+      true,
+    ),
+  ];
+
+  let libraryPaths = [];
+  let modulePaths = [];
+  if (targetPlatform === 'darwin') {
+    const moduleSources = listPostgresLoadableModuleSources(pkglibDir);
+    const libraryMap = collectPostgresMacLibraries([...binaryPaths, ...moduleSources]);
+    const stagedLibraryRoot = path.join(stagedPostgresRoot, 'lib');
+    ensureDir(stagedLibraryRoot);
+    libraryPaths = Array.from(libraryMap.entries())
+      .sort(([leftName], [rightName]) => leftName.localeCompare(rightName))
+      .map(([basename, sourcePath]) =>
+        copyPostgresMachO(sourcePath, path.join(stagedLibraryRoot, basename), false),
+      );
+    modulePaths = moduleSources.map((sourcePath) =>
+      copyPostgresMachO(sourcePath, path.join(stagedLibraryRoot, path.basename(sourcePath)), false),
+    );
+    rewritePostgresMacInstallNames(binaryPaths, libraryPaths, modulePaths);
+    patchPostgresMacCompiledPaths([...binaryPaths, ...libraryPaths, ...modulePaths], pkglibDir, shareDir);
+    assertPostgresMacRuntimePortable(binaryPaths, libraryPaths, modulePaths);
+  }
+
+  copyDirectoryPlain(shareDir, path.join(stagedPostgresRoot, 'share'));
+  [...binaryPaths, ...libraryPaths, ...modulePaths].forEach((filePath) => maskPostgresMachO(filePath));
+  normalizePostgresRuntimePermissions(stagedPostgresRoot);
+
+  return {
+    sourceBinDir: binDir,
+    binary: path.join(stagedPostgresRoot, 'bin', `${postgresBinaryName}.masked`),
+    initdb: path.join(stagedPostgresRoot, 'bin', `${initdbBinaryName}.masked`),
+    pgCtl: path.join(stagedPostgresRoot, 'bin', `${pgCtlBinaryName}.masked`),
+  };
+}
+
+function writeManifest(nodeInfo, natsInfo, postgresInfo) {
   const manifestPath = path.join(runtimeRoot, 'manifest.json');
   const manifest = {
     createdAt: new Date().toISOString(),
@@ -1138,25 +1457,41 @@ function writeManifest(nodeInfo, natsInfo) {
     broker: {
       natsServer: `nats/${path.basename(natsInfo.targetBinary)}`,
     },
+    database: postgresInfo
+      ? {
+          backend: 'postgres',
+          postgres: 'postgres/bin/postgres.masked',
+          initdb: 'postgres/bin/initdb.masked',
+          pgCtl: 'postgres/bin/pg_ctl.masked',
+          libDir: 'postgres/lib',
+          pkglibDir: 'postgres/lib',
+          masked: true,
+        }
+      : {
+          backend: 'sqlite',
+        },
   };
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 }
 
 async function main() {
+  assertSupportedDesktopDatabaseBackend();
   removeDirRobust(runtimeRoot);
   ensureDir(runtimeRoot);
 
   await stageServerBundle();
-  const channelRuntimePack = await stageChannelRuntimePack();
+  const channelRuntimePack = shouldBundlePostgres() ? null : await stageChannelRuntimePack();
   const nodeInfo = stageNodeBinary();
   const natsInfo = stageNatsServerBinary();
-  writeManifest(nodeInfo, natsInfo);
+  const postgresInfo = stagePostgresRuntime();
+  writeManifest(nodeInfo, natsInfo, postgresInfo);
   debugLog('desktopPrepare', '[desktop:prepare] ready', {
     runtimeRoot,
     targetPlatform,
     targetArch,
     nodeBinary: nodeInfo.targetBinary,
     natsServerBinary: natsInfo.targetBinary,
+    postgresBinary: postgresInfo ? postgresInfo.binary : '',
     channelRuntimePack,
   });
 }

@@ -1,6 +1,7 @@
 import { formulaHelpers } from './helpers.js';
 import { validateFormulaDefinition } from './definition.js';
 import { getRegisteredChannelFormulaDefinitions } from '../../api/channels/extensions/formulas.js';
+import { isFormulaDefinitionAvailable } from '../../api/extensions/availability.js';
 
 import _ABS from './ABS.js';
 import _AND from './AND.js';
@@ -32,6 +33,7 @@ import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
 import _RUN_AT from './RUN_AT.js';
 import _RUN_ON from './RUN_ON.js';
+import _SET_NAME from './SET_NAME.js';
 import _SHORT from './SHORT.js';
 import _SPEAK from './SPEAK.js';
 import _STATS from './STATS.js';
@@ -77,6 +79,7 @@ const ALL_MODULES = {
   './ROUND.js': { default: _ROUND },
   './RUN_AT.js': { default: _RUN_AT },
   './RUN_ON.js': { default: _RUN_ON },
+  './SET_NAME.js': { default: _SET_NAME },
   './SHORT.js': { default: _SHORT },
   './SPEAK.js': { default: _SPEAK },
   './STATS.js': { default: _STATS },
@@ -137,12 +140,14 @@ function discoverFormulaModules() {
       }
 
       seenNames[formulaName] = key;
-      formulas.push(definition);
-      manifest.push({
-        file: key.replace(/^\.\//, ''),
-        name: formulaName,
-        discoveryHash: buildDiscoveryHash(key, definition),
-      });
+      if (isFormulaDefinitionAvailable(definition)) {
+        formulas.push(definition);
+        manifest.push({
+          file: key.replace(/^\.\//, ''),
+          name: formulaName,
+          discoveryHash: buildDiscoveryHash(key, definition),
+        });
+      }
     });
 
   getRegisteredChannelFormulaDefinitions().forEach((definition) => {

@@ -50,6 +50,27 @@ function deleteCacheEntryByIdSync(entryId) {
 
 export { buildWorkbookCacheRef, parseWorkbookCacheRef };
 
+async function readCacheEntryByIdAsync(entryId) {
+  if (!entryId) return null;
+  return WorkbookCacheEntries.findByIdAsync(String(entryId || ''));
+}
+
+async function writeCacheEntryAsync(doc) {
+  if (!doc || !doc._id) return false;
+  await WorkbookCacheEntries.updateAsync(
+    { _id: String(doc._id || '') },
+    { $set: doc },
+    { upsert: true },
+  );
+  return true;
+}
+
+async function deleteCacheEntryByIdAsync(entryId) {
+  if (!entryId) return false;
+  await WorkbookCacheEntries.removeAsync({ _id: String(entryId || '') });
+  return true;
+}
+
 export function getWorkbookCacheValueSync(cacheKey, options = {}) {
   const normalizedCacheKey = normalizeText(cacheKey);
   if (!normalizedCacheKey) return undefined;
@@ -62,12 +83,34 @@ export function getWorkbookCacheValueSync(cacheKey, options = {}) {
   return String(doc.value == null ? '' : doc.value);
 }
 
+export async function getWorkbookCacheValueAsync(cacheKey, options = {}) {
+  const normalizedCacheKey = normalizeText(cacheKey);
+  if (!normalizedCacheKey) return undefined;
+  const entryId = buildWorkbookCacheEntryId(
+    normalizedCacheKey,
+    normalizeText(options.ownerId || options.sheetDocumentId),
+  );
+  const doc = await readCacheEntryByIdAsync(entryId);
+  if (!doc) return undefined;
+  return String(doc.value == null ? '' : doc.value);
+}
+
 export function resolveWorkbookCacheRefValueSync(refValue, cacheKey = '') {
   const ref = parseWorkbookCacheRef(refValue);
   if (!ref) return undefined;
   const entryId = normalizeText(ref.entryId) || buildWorkbookCacheEntryId(cacheKey);
   if (!entryId) return undefined;
   const doc = readCacheEntryByIdSync(entryId);
+  if (!doc) return undefined;
+  return String(doc.value == null ? '' : doc.value);
+}
+
+export async function resolveWorkbookCacheRefValueAsync(refValue, cacheKey = '') {
+  const ref = parseWorkbookCacheRef(refValue);
+  if (!ref) return undefined;
+  const entryId = normalizeText(ref.entryId) || buildWorkbookCacheEntryId(cacheKey);
+  if (!entryId) return undefined;
+  const doc = await readCacheEntryByIdAsync(entryId);
   if (!doc) return undefined;
   return String(doc.value == null ? '' : doc.value);
 }
@@ -100,6 +143,34 @@ export function setWorkbookCacheValueSync(cacheKey, value, options = {}) {
   });
 }
 
+export async function setWorkbookCacheValueAsync(cacheKey, value, options = {}) {
+  const normalizedCacheKey = normalizeText(cacheKey);
+  if (!normalizedCacheKey) return '';
+  const normalizedValue = String(value == null ? '' : value);
+  const checksum = buildChecksum(normalizedValue);
+  const ownerId = normalizeText(options.ownerId || options.sheetDocumentId);
+  const doc = {
+    _id: buildWorkbookCacheEntryId(normalizedCacheKey, ownerId),
+    cacheKey: normalizedCacheKey,
+    value: normalizedValue,
+    size: Buffer.byteLength(normalizedValue, 'utf8'),
+    checksum,
+    ownerType: normalizeText(options.ownerType || 'workbook-cache'),
+    ownerId,
+    sheetDocumentId: normalizeText(options.sheetDocumentId),
+    updatedAt: new Date(),
+  };
+  const wrote = await writeCacheEntryAsync(doc);
+  if (!wrote) return '';
+  return buildWorkbookCacheRef({
+    entryId: doc._id,
+    cacheKey: normalizedCacheKey,
+    size: doc.size,
+    checksum,
+    updatedAt: doc.updatedAt.toISOString(),
+  });
+}
+
 export function removeWorkbookCacheValueSync(cacheKey, options = {}) {
   const normalizedCacheKey = normalizeText(cacheKey);
   if (!normalizedCacheKey) return false;
@@ -108,6 +179,16 @@ export function removeWorkbookCacheValueSync(cacheKey, options = {}) {
     normalizeText(options.ownerId || options.sheetDocumentId),
   );
   return deleteCacheEntryByIdSync(entryId);
+}
+
+export async function removeWorkbookCacheValueAsync(cacheKey, options = {}) {
+  const normalizedCacheKey = normalizeText(cacheKey);
+  if (!normalizedCacheKey) return false;
+  const entryId = buildWorkbookCacheEntryId(
+    normalizedCacheKey,
+    normalizeText(options.ownerId || options.sheetDocumentId),
+  );
+  return deleteCacheEntryByIdAsync(entryId);
 }
 
 export function externalizeWorkbookCacheEntries(workbookValue, options = {}) {
@@ -132,6 +213,59 @@ export function externalizeWorkbookCacheEntries(workbookValue, options = {}) {
     });
     nextCaches[cacheKey] = ref || String(rawValue == null ? '' : rawValue);
   });
+  return {
+    ...workbook,
+    caches: nextCaches,
+  };
+}
+
+export async function externalizeWorkbookCacheEntriesAsync(workbookValue, options = {}) {
+  const workbook =
+    workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
+  const caches =
+    workbook.caches && typeof workbook.caches === 'object'
+      ? workbook.caches
+      : {};
+  const nextCaches = {};
+  for (const cacheKey of Object.keys(caches)) {
+    const rawValue = caches[cacheKey];
+    const existingRef = parseWorkbookCacheRef(rawValue);
+    if (existingRef) {
+      nextCaches[cacheKey] = buildWorkbookCacheRef(existingRef);
+      continue;
+    }
+    const ref = await setWorkbookCacheValueAsync(cacheKey, rawValue, {
+      ownerType: normalizeText(options.ownerType || 'workbook-cache'),
+      ownerId: normalizeText(options.ownerId || options.sheetDocumentId),
+      sheetDocumentId: normalizeText(options.sheetDocumentId),
+    });
+    nextCaches[cacheKey] = ref || String(rawValue == null ? '' : rawValue);
+  }
+  return {
+    ...workbook,
+    caches: nextCaches,
+  };
+}
+
+export async function hydrateWorkbookCacheEntriesAsync(workbookValue) {
+  const workbook =
+    workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
+  const caches =
+    workbook.caches && typeof workbook.caches === 'object'
+      ? workbook.caches
+      : {};
+  const nextCaches = {};
+  for (const cacheKey of Object.keys(caches)) {
+    const rawValue = caches[cacheKey];
+    if (!parseWorkbookCacheRef(rawValue)) {
+      nextCaches[cacheKey] = String(rawValue == null ? '' : rawValue);
+      continue;
+    }
+    const resolvedValue = await resolveWorkbookCacheRefValueAsync(rawValue, cacheKey);
+    if (resolvedValue !== undefined) {
+      nextCaches[cacheKey] = resolvedValue;
+    }
+  }
   return {
     ...workbook,
     caches: nextCaches,

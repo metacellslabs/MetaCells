@@ -34,6 +34,10 @@ import {
   registerJobHandler,
   waitForJobResult,
 } from '../jobs/index.js';
+import {
+  assertBalanceAllowsAICall,
+  recordAIUsageAndDebit,
+} from '../billing/index.js';
 import { recordAIProfileEvent } from './profile-events.js';
 import { recordRecomputeTrace } from '../recompute-traces/index.js';
 import { publishWorkbookEvent } from '../sheets/events/events-bus.js';
@@ -60,8 +64,10 @@ const URL_MARKDOWN_MAX_CHARS = 50000;
 const URL_FETCH_TIMEOUT_MS = 60_000;
 const AI_PROVIDER_FETCH_TIMEOUT_MS = 120_000;
 const AI_QUEUE_CONCURRENCY = 5;
+const AI_VIDEO_QUEUE_CONCURRENCY = 1;
 const AI_QUEUE_MAX_RETRIES = 3;
 const AI_QUEUE_RETRY_DELAY_MS = 750;
+const LTX_VIDEO_DATA_URI_MAX_ENCODED_BYTES = 7 * 1024 * 1024;
 const LOCAL_IMAGE_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/image-generator/webhook';
 const LOCAL_LTX_VIDEO_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/ltx-video-generator/webhook';
 const queueMetaMatch = Match.Maybe(
@@ -306,25 +312,38 @@ function providerSupportsImageInput(provider, model) {
     return (
       modelName.includes('vision') ||
       modelName.includes('vl') ||
-      modelName.includes('llava')
+      modelName.includes('vlm') ||
+      modelName.includes('llava') ||
+      /glm.*\d+v/.test(modelName)
     );
   }
   return false;
 }
 
-export async function describeImageWithAI(input, providerOverride) {
+export async function describeImageWithAI(input, providerOverride, settingsContext = null) {
   const source = input && typeof input === 'object' ? input : {};
   const mimeType = String(source.mimeType || '').trim() || 'image/png';
   const buffer = Buffer.isBuffer(source.buffer)
     ? source.buffer
     : Buffer.from(source.buffer || []);
-  const provider = await getAIProviderForCapability('image2text', providerOverride);
+  const provider = await getAIProviderForCapability(
+    'image2text',
+    providerOverride,
+    settingsContext,
+  );
   const model = String(provider?.model || '').trim();
   if (!provider || !model || !providerSupportsImageInput(provider, model)) {
     return {
       ok: false,
       reason: 'select_visual_model',
       message: 'Choose a visual model to describe this image.',
+    };
+  }
+  if (providerRequiresApiKey(provider)) {
+    return {
+      ok: false,
+      reason: 'provider_not_configured',
+      message: getProviderMissingApiKeyMessage(provider, 'image description'),
     };
   }
 
@@ -472,10 +491,15 @@ function getProviderVideoGenerationConfig(provider) {
       ? capabilities.videoGeneration
       : null;
   if (!videoGeneration || videoGeneration.enabled !== true) return null;
+  const apiStyle = String(videoGeneration.apiStyle || '').trim().toLowerCase();
   return {
     enabled: true,
-    apiStyle: String(videoGeneration.apiStyle || '').trim().toLowerCase(),
-    model: String(videoGeneration.model || '').trim(),
+    apiStyle,
+    model: String(
+      apiStyle === 'ltx-video' && provider?.model
+        ? provider.model
+        : videoGeneration.model || '',
+    ).trim(),
     mimeType: String(videoGeneration.mimeType || 'video/mp4').trim(),
     fileExtension: String(videoGeneration.fileExtension || 'mp4').trim(),
     pollIntervalMs: Math.max(1000, Number(videoGeneration.pollIntervalMs) || 10000),
@@ -491,7 +515,13 @@ function getProviderVideoGenerationConfig(provider) {
     imageStrength: Number.isFinite(Number(videoGeneration.imageStrength))
       ? Number(videoGeneration.imageStrength)
       : 1.0,
+    duration: Math.max(1, Number(videoGeneration.duration) || 8),
+    resolution: String(videoGeneration.resolution || '').trim(),
+    generateAudio: videoGeneration.generateAudio !== false,
+    cameraMotion: String(videoGeneration.cameraMotion || '').trim(),
     inferVideoParamsFromPrompt:
+      videoGeneration.apiStyle === 'local-ltx-video-generator' ||
+      videoGeneration.apiStyle === 'gemini-veo' ||
       provider?.inferVideoParamsFromPrompt === true ||
       videoGeneration.inferVideoParamsFromPrompt === true,
   };
@@ -533,7 +563,7 @@ function getAIProviderOverrideFromQueueMeta(queueMeta) {
   };
 }
 
-async function getAISettingsContextFromQueueMeta(queueMeta) {
+export async function getAISettingsContextFromQueueMeta(queueMeta) {
   const source = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
   const explicitUserId = String(
     source.settingsUserId || source.ownerUserId || source.userId || '',
@@ -639,6 +669,27 @@ function createNonRetryableJobError(message, extras = {}) {
   return error;
 }
 
+function getProviderMissingApiKeyMessage(provider, capabilityLabel = 'AI requests') {
+  return `Configure an API key for ${String(provider && (provider.name || provider.id) || 'this provider')} before using ${capabilityLabel}.`;
+}
+
+function providerRequiresApiKey(provider) {
+  return !!(
+    provider &&
+    provider.auth &&
+    provider.auth.apiKeyMode === 'required' &&
+    !String(provider.apiKey || '').trim()
+  );
+}
+
+function assertProviderConfiguredForRequest(provider, capabilityLabel) {
+  if (!providerRequiresApiKey(provider)) return;
+  throw createNonRetryableJobError(
+    getProviderMissingApiKeyMessage(provider, capabilityLabel),
+    { reason: 'provider_not_configured' },
+  );
+}
+
 function toNonRetryableJobError(error, fallbackMessage) {
   if (error && error.retryable === false) return error;
   return createNonRetryableJobError(
@@ -657,6 +708,19 @@ function isNonRetryableImageGenerationMessage(message) {
     normalized === 'image provider returned no binary image data' ||
     normalized.includes('not available in your country')
   );
+}
+
+export function buildOpenAIImageGenerationRequestPayload(model, prompt, imageConfig = {}) {
+  const normalizedModel = String(model || '').trim();
+  const requestPayload = {
+    model: normalizedModel,
+    prompt: String(prompt || ''),
+    size: String((imageConfig && imageConfig.size) || '1024x1024'),
+  };
+  if (!/^gpt-image(?:-|$)/i.test(normalizedModel)) {
+    requestPayload.response_format = 'b64_json';
+  }
+  return requestPayload;
 }
 
 function parseLocalImageGeneratorDimensions(size) {
@@ -753,6 +817,7 @@ async function fetchTextProviderCompletion(messages, settingsContext, timeoutMs)
     null,
     settingsContext,
   );
+  assertProviderConfiguredForRequest(provider, 'text generation');
   const model = await fetchModelFromServer(null, settingsContext);
   const requestBaseUrl =
     provider.type === 'lm_studio'
@@ -968,7 +1033,17 @@ async function inferLocalVideoGenerationParameters({
     {
       role: 'system',
       content:
-        'You map a video generation prompt to JSON parameters for LTX Video Generator. Return JSON only. Use this shape: {"parameters": {...}}. Only include supported fields. Prefer template-compatible values when /templates provides a useful match. When the prompt implies generated audio, dialogue, music, lyrics, singing, narration, voice-over, soundtrack sync, or lip sync, set "audio_required": true and use fps 24.',
+        [
+          'You map a video generation prompt to JSON parameters for LTX Video Generator.',
+          'Return JSON only. Use this shape: {"parameters": {...}}.',
+          'Only include supported fields. Prefer template-compatible values when /templates provides a useful match.',
+          'When no explicit formula duration is enforced, infer duration_seconds only when the prompt describes the total intended clip length.',
+          'Do not use scene timings, shot timings, beat timings, timestamps, or per-action seconds as the total duration unless the prompt clearly says they are the whole video length.',
+          'A title or opening directive before a colon has high priority for total duration, including when there are spaces around the colon.',
+          'When the prompt says forms like "10 sec video: ...", "10 sec video : ...", "15-second video", "15 sec ad", "15 seconds total", or "duration: 15 seconds", set duration_seconds to that total clip length.',
+          'For example, for "10 sec video : a girl dancing..." return {"parameters":{"duration_seconds":10}} plus any other useful parameters.',
+          'When the prompt implies generated audio, dialogue, music, lyrics, singing, narration, voice-over, soundtrack sync, or lip sync, set audio_required to true and use fps 24.',
+        ].join(' '),
     },
     {
       role: 'user',
@@ -1003,6 +1078,86 @@ async function inferLocalVideoGenerationParameters({
     durationSeconds,
     hasReferenceFrame: !!referenceFrameImage,
   });
+}
+
+async function inferVideoGenerationDurationSecondsFromPrompt({
+  prompt,
+  settingsContext,
+  timeoutMs,
+}) {
+  const messages = [
+    {
+      role: 'system',
+      content:
+        [
+          'You map a video generation prompt to JSON.',
+          'Return JSON only. Use this shape: {"duration_seconds": number|null}.',
+          'Set duration_seconds only when the prompt describes the total intended clip length.',
+          'Do not use scene timings, shot timings, beat timings, timestamps, or per-action seconds as the total duration unless the prompt clearly says they are the whole video length.',
+          'A title or opening directive before a colon has high priority for total duration, including when there are spaces around the colon.',
+          'For prompts like "10 sec video: ...", "10 sec video : ...", "15-second video", "15 sec ad", "15 seconds total", or "duration: 15 seconds", return that number.',
+          'For example, for "10 sec video : a girl dancing..." return {"duration_seconds":10}.',
+          'If there is no clear total clip duration, return {"duration_seconds":null}.',
+        ].join(' '),
+    },
+    {
+      role: 'user',
+      content: `Prompt:\n${String(prompt || '').trim() || '(empty)'}`,
+    },
+  ];
+  const completion = await fetchTextProviderCompletion(
+    messages,
+    settingsContext,
+    timeoutMs,
+  );
+  const parsed = extractJsonObjectFromText(completion.text);
+  const source =
+    parsed && parsed.parameters && typeof parsed.parameters === 'object'
+      ? parsed.parameters
+      : parsed;
+  const durationSeconds = Number(source && source.duration_seconds);
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return null;
+  return Math.max(1, Math.round(durationSeconds));
+}
+
+export function buildLtxVideoGenerationRequestPayload({
+  prompt,
+  model,
+  videoConfig,
+  durationSeconds,
+  inferredDurationSeconds,
+  referenceFrameImage,
+}) {
+  const config = videoConfig && typeof videoConfig === 'object' ? videoConfig : {};
+  const effectiveDurationSeconds =
+    Number.isFinite(durationSeconds) && durationSeconds > 0
+      ? Math.round(durationSeconds)
+      : Number.isFinite(inferredDurationSeconds) && inferredDurationSeconds > 0
+        ? Math.round(inferredDurationSeconds)
+        : Math.round(Number(config.duration) || 8);
+  const requestPayload = {
+    prompt: String(prompt || ''),
+    model: String(model || '').trim(),
+    duration: Math.max(1, effectiveDurationSeconds),
+    resolution:
+      String(config.resolution || '').trim() ||
+      `${Math.round(Number(config.width) || 768)}x${Math.round(Number(config.height) || 512)}`,
+    fps: Math.round(Number(config.fps) || 24),
+    generate_audio: config.generateAudio !== false,
+    ...(config.cameraMotion ? { camera_motion: String(config.cameraMotion) } : {}),
+  };
+  if (referenceFrameImage) {
+    const encodedData = String(referenceFrameImage.bytesBase64Encoded || '');
+    const encodedSize = Buffer.byteLength(encodedData, 'utf8');
+    if (encodedSize > LTX_VIDEO_DATA_URI_MAX_ENCODED_BYTES) {
+      throw new Error(
+        'LTX reference image is too large for inline image-to-video input',
+      );
+    }
+    requestPayload.image_uri =
+      `data:${String(referenceFrameImage.mimeType || 'image/png')};base64,${encodedData}`;
+  }
+  return requestPayload;
 }
 
 async function readProviderError(response, fallbackLabel) {
@@ -1787,12 +1942,37 @@ async function fetchAIProviderJson(url, options = {}) {
     });
   } catch (error) {
     if (error && error.name === 'AbortError') {
-      throw new Error(`AI provider request timed out after ${timeoutMs}ms`);
+      throw new Error(
+        `AI provider request to ${formatProviderRequestTarget(url)} timed out after ${timeoutMs}ms`,
+      );
     }
-    throw error;
+    throw new Error(
+      `AI provider request to ${formatProviderRequestTarget(url)} failed: ${formatProviderFetchError(error)}`,
+    );
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+function formatProviderRequestTarget(url) {
+  const source = String(url || '').trim();
+  try {
+    const parsed = new URL(source);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch (_error) {
+    return source.replace(/\?.*$/, '') || 'provider endpoint';
+  }
+}
+
+function formatProviderFetchError(error) {
+  const source = error && typeof error === 'object' ? error : {};
+  const cause = source.cause && typeof source.cause === 'object' ? source.cause : {};
+  const code = String(cause.code || source.code || '').trim();
+  const address = String(cause.address || source.address || '').trim();
+  const port = String(cause.port || source.port || '').trim();
+  const message = String(source.message || error || 'fetch failed').trim();
+  const details = [code, address, port].filter(Boolean).join(' ');
+  return details ? `${message} (${details})` : message;
 }
 
 function appendApiKeyQuery(url, apiKey) {
@@ -2401,7 +2581,18 @@ async function buildQueuedPayload(queueMeta) {
   });
 }
 
-async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
+function buildJobResultEnvelope(result, resultMeta) {
+  return {
+    __jobResultEnvelope: true,
+    result,
+    resultMeta: {
+      ...(resultMeta && typeof resultMeta === 'object' ? resultMeta : {}),
+    },
+  };
+}
+
+async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options = {}) {
+  const resultReason = String(options && options.resultReason ? options.resultReason : 'provider_fetch');
   const normalizedFinalContent = coerceAIOutputForFormat(
     finalContent,
     rebuiltPayloadMeta && rebuiltPayloadMeta.outputFormat,
@@ -2554,6 +2745,7 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
       sourceCellId: task.queueMeta.sourceCellId,
       formulaKind: task.queueMeta.formulaKind,
       status: 'completed',
+      resultReason,
       cellPatchBySheet: completedEventPatchBySheet,
     });
   }
@@ -2573,7 +2765,15 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent) {
       elapsedMs: Date.now() - applyStartedAt,
     });
   }
-  return normalizedFinalContent;
+  return buildJobResultEnvelope(normalizedFinalContent, {
+    reason: resultReason,
+    cacheKind:
+      rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
+        ? String(rebuiltPayloadMeta.cacheKind)
+        : '',
+    providerFetch: resultReason === 'provider_fetch',
+    appliedToSheet: sheetResultApplied,
+  });
 }
 
 async function getResolvedSourceCellValue(queueMeta) {
@@ -2617,10 +2817,41 @@ async function getResolvedSourceCellValue(queueMeta) {
   );
 }
 
-async function shouldSkipQueuedResolvedTask(queueMeta) {
+function extractPreparedPromptText(payloadMeta) {
+  const messages = Array.isArray(payloadMeta && payloadMeta.messages)
+    ? payloadMeta.messages
+    : [];
+  if (!messages.length) return '';
+  const message = messages[messages.length - 1] || {};
+  const content = Object.prototype.hasOwnProperty.call(message, 'content')
+    ? message.content
+    : '';
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') return String(part.text || '');
+        return '';
+      })
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+export function isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta) {
+  const normalizedCurrentValue = String(currentValue || '').trim();
+  if (!normalizedCurrentValue) return false;
+  const preparedPromptText = extractPreparedPromptText(payloadMeta);
+  return !!preparedPromptText && normalizedCurrentValue === preparedPromptText;
+}
+
+async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null) {
   if (!queueMeta || queueMeta.forceRefresh === true) return false;
   const currentValue = String(await getResolvedSourceCellValue(queueMeta) || '').trim();
   if (!currentValue) return false;
+  if (isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta)) return false;
   const attachment = parseAttachmentSourceValue(currentValue);
   if (attachment) {
     if (attachment.pending === true || attachment.converting === true) {
@@ -3168,7 +3399,10 @@ async function runAIChatJob(job) {
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
       });
       const currentValue = await getResolvedSourceCellValue(task.queueMeta);
-      return String(currentValue || '');
+      return buildJobResultEnvelope(String(currentValue || ''), {
+        reason: 'skip_superseded',
+        providerFetch: false,
+      });
     }
     const olderActiveJob = await findLatestActiveJobForQueueMeta(
       task.queueMeta,
@@ -3187,7 +3421,10 @@ async function runAIChatJob(job) {
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
         status: String(olderActiveJob.status || ''),
       });
-      return '';
+      return buildJobResultEnvelope('', {
+        reason: 'skip_duplicate_active',
+        providerFetch: false,
+      });
     }
     const dependencyBlock = await getQueuedTaskDependencyBlock(task.queueMeta);
     if (dependencyBlock) {
@@ -3201,7 +3438,10 @@ async function runAIChatJob(job) {
         cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
         reason: String(dependencyBlock.reason || ''),
       });
-      return '';
+      return buildJobResultEnvelope('', {
+        reason: 'waiting_dependencies',
+        providerFetch: false,
+      });
     }
     if (preparedPayloadMeta) {
       rebuiltPayloadMeta = preparedPayloadMeta;
@@ -3218,7 +3458,10 @@ async function runAIChatJob(job) {
           ...task.queueMeta,
           dependencies: rebuilt.dependencies,
         };
-        return '';
+        return buildJobResultEnvelope('', {
+          reason: 'waiting_dependencies',
+          providerFetch: false,
+        });
       }
       if (rebuilt && Array.isArray(rebuilt.messages) && rebuilt.messages.length) {
         rebuiltPayloadMeta = rebuilt;
@@ -3247,10 +3490,12 @@ async function runAIChatJob(job) {
       sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
       cacheKey: String(rebuiltPayloadMeta.cacheKey || ''),
     });
-    return applyTaskResult(task, rebuiltPayloadMeta, cachedContent);
+    return applyTaskResult(task, rebuiltPayloadMeta, cachedContent, {
+      resultReason: 'cache_hit',
+    });
   }
 
-  if (await shouldSkipQueuedResolvedTask(task.queueMeta)) {
+  if (await shouldSkipQueuedResolvedTask(task.queueMeta, rebuiltPayloadMeta)) {
     const currentValue = await getResolvedSourceCellValue(task.queueMeta);
     log('method.ai.requestChat.skip_resolved', {
       workbook: String(task.queueMeta?.sheetDocumentId || ''),
@@ -3259,7 +3504,10 @@ async function runAIChatJob(job) {
       why: String(task.queueMeta?.triggerReason || ''),
       who: String(task.queueMeta?.triggeredBy || ''),
     });
-    return currentValue;
+    return buildJobResultEnvelope(currentValue, {
+      reason: 'skip_resolved',
+      providerFetch: false,
+    });
   }
 
   try {
@@ -3288,6 +3536,12 @@ async function runAIChatJob(job) {
       providerOverride,
       settingsContext,
     );
+    assertProviderConfiguredForRequest(provider, 'text generation');
+    const billingUserId = String(settingsContext && settingsContext.userId ? settingsContext.userId : '').trim();
+    await assertBalanceAllowsAICall({
+      userId: billingUserId,
+      provider,
+    });
     const effectiveMessages = providerSupportsImageInput(provider, model)
       ? task.payload.messages || []
       : stripUnsupportedImageParts(task.payload.messages || []);
@@ -3440,6 +3694,28 @@ async function runAIChatJob(job) {
       provider.type === 'gemini'
         ? String(extractGeminiResponseText(data) || '')
         : extractChatCompletionText(data);
+    try {
+      await recordAIUsageAndDebit({
+        userId: billingUserId,
+        provider,
+        modelId: model,
+        capabilityKey: 'text2text',
+        responseData: data,
+        jobId: String(task && task._id ? task._id : ''),
+        dedupeKey: String(task && task.key ? task.key : ''),
+        queueMeta: task.queueMeta,
+      });
+    } catch (billingError) {
+      log('method.ai.requestChat.billing_record.error', {
+        jobId: String(task && task._id ? task._id : ''),
+        provider: String(provider && provider.type ? provider.type : ''),
+        model,
+        message:
+          billingError && billingError.message
+            ? billingError.message
+            : String(billingError),
+      });
+    }
     log('method.ai.requestChat.success', {
       jobId: String(task && task._id ? task._id : ''),
       preview: finalContent.slice(0, 500),
@@ -3492,7 +3768,9 @@ async function runAIChatJob(job) {
         });
       }
     }
-    return applyTaskResult(task, resultPayloadMeta, finalContent);
+    return applyTaskResult(task, resultPayloadMeta, finalContent, {
+      resultReason: 'provider_fetch',
+    });
   } catch (error) {
     if (task.queueMeta && task.queueMeta.sheetDocumentId) {
       let sheetFailureApplied = true;
@@ -3510,6 +3788,11 @@ async function runAIChatJob(job) {
             {
               message:
                 error && error.message ? String(error.message) : String(error || ''),
+              errorType: error && error.error ? String(error.error) : '',
+              details:
+                error && error.details && typeof error.details === 'object'
+                  ? error.details
+                  : null,
               cacheKey:
                 rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKey
                   ? String(rebuiltPayloadMeta.cacheKey)
@@ -3594,6 +3877,7 @@ async function runAIImageJob(job) {
       providerOverride,
       settingsContext,
     );
+    assertProviderConfiguredForRequest(provider, 'image generation');
     const imageConfig = getProviderImageGenerationConfig(provider);
     if (!imageConfig || imageConfig.enabled !== true) {
       throw createNonRetryableJobError('Active AI provider does not support image generation');
@@ -3708,12 +3992,12 @@ async function runAIImageJob(job) {
         requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
       }
 
-      const requestBody = JSON.stringify({
+      const requestPayload = buildOpenAIImageGenerationRequestPayload(
         model,
         prompt,
-        size: String(imageConfig.size || '1024x1024'),
-        response_format: 'b64_json',
-      });
+        imageConfig,
+      );
+      const requestBody = JSON.stringify(requestPayload);
 
       const response = await fetchAIProviderJson(requestUrl, {
         method: 'POST',
@@ -3907,6 +4191,7 @@ async function runAIVideoJob(job) {
     providerOverride,
     settingsContext,
   );
+  assertProviderConfiguredForRequest(provider, 'video generation');
   const videoConfig = getProviderVideoGenerationConfig(provider);
   if (!videoConfig || videoConfig.enabled !== true) {
     throw new Error('Active AI provider does not support video generation');
@@ -3922,8 +4207,13 @@ async function runAIVideoJob(job) {
       throw new Error('Reference image binary could not be loaded');
     }
     const mimeType = String(binary.mimeType || referenceImage.type || '').trim().toLowerCase();
-    if (mimeType !== 'image/png' && mimeType !== 'image/jpeg' && mimeType !== 'image/jpg') {
-      throw new Error('Reference image must be PNG or JPEG');
+    if (
+      mimeType !== 'image/png' &&
+      mimeType !== 'image/jpeg' &&
+      mimeType !== 'image/jpg' &&
+      mimeType !== 'image/webp'
+    ) {
+      throw new Error('Reference image must be PNG, JPEG, or WEBP');
     }
     referenceFrameImage = {
       mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
@@ -3937,6 +4227,18 @@ async function runAIVideoJob(job) {
   );
   const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
   let base64Data = '';
+  let inferredDurationSeconds = null;
+  if (
+    !(Number.isFinite(durationSeconds) && durationSeconds > 0) &&
+    videoConfig.inferVideoParamsFromPrompt === true &&
+    videoConfig.apiStyle !== 'local-ltx-video-generator'
+  ) {
+    inferredDurationSeconds = await inferVideoGenerationDurationSecondsFromPrompt({
+      prompt,
+      settingsContext,
+      timeoutMs,
+    });
+  }
 
   if (videoConfig.apiStyle === 'gemini-veo') {
     if (String(provider.type || '').trim().toLowerCase() !== 'gemini') {
@@ -3962,12 +4264,16 @@ async function runAIVideoJob(job) {
     if (referenceFrameImage) {
       requestInstance.image = referenceFrameImage;
     }
+    const effectiveDurationSeconds =
+      Number.isFinite(durationSeconds) && durationSeconds > 0
+        ? Math.round(durationSeconds)
+        : inferredDurationSeconds;
     const requestBody = JSON.stringify({
       instances: [requestInstance],
       parameters: {
         aspectRatio: String(videoConfig.aspectRatio || '16:9'),
-        ...(Number.isFinite(durationSeconds) && durationSeconds > 0
-          ? { durationSeconds: Math.round(durationSeconds) }
+        ...(Number.isFinite(effectiveDurationSeconds) && effectiveDurationSeconds > 0
+          ? { durationSeconds: Math.round(effectiveDurationSeconds) }
           : {}),
       },
     });
@@ -4046,6 +4352,49 @@ async function runAIVideoJob(job) {
       apiKey: provider.apiKey,
       headers: requestHeaders,
     });
+  } else if (videoConfig.apiStyle === 'ltx-video') {
+    if (String(provider.type || '').trim().toLowerCase() !== 'ltx_video') {
+      throw new Error('LTX video generation requires an LTX Video provider');
+    }
+    if (!model) {
+      throw new Error('Active AI provider video generation model is not configured');
+    }
+
+    const requestHeaders = {
+      Authorization: `Bearer ${provider.apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    const requestPayload = buildLtxVideoGenerationRequestPayload({
+      prompt,
+      model,
+      videoConfig,
+      durationSeconds,
+      inferredDurationSeconds,
+      referenceFrameImage,
+    });
+    const endpointPath = referenceFrameImage ? 'image-to-video' : 'text-to-video';
+
+    const response = await fetchAIProviderJson(
+      `${requestBaseUrl}/${endpointPath}`,
+      {
+        method: 'POST',
+        headers: requestHeaders,
+        body: JSON.stringify(requestPayload),
+        timeoutMs,
+      },
+    );
+    if (!response.ok) {
+      throw new Error(await readProviderError(response, 'LTX video error'));
+    }
+
+    const contentType = String(
+      response.headers?.get?.('content-type') || '',
+    ).trim().toLowerCase();
+    if (contentType.includes('application/json')) {
+      throw new Error(await readProviderError(response, 'LTX video error'));
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    base64Data = Buffer.from(arrayBuffer).toString('base64');
   } else if (videoConfig.apiStyle === 'local-ltx-video-generator') {
     const requestHeaders = {
       'Content-Type': 'application/json',
@@ -4331,6 +4680,7 @@ async function runAIAudioJob(job) {
     providerOverride,
     settingsContext,
   );
+  assertProviderConfiguredForRequest(provider, 'audio generation');
   const audioConfig = getProviderAudioGenerationConfig(provider);
   const ttsBaseUrl =
     audioConfig &&
@@ -4502,7 +4852,14 @@ registerJobHandler('ai.generate_image', {
 
 registerJobHandler('ai.generate_video', {
   description: 'Durable outbound AI provider video generation request',
-  concurrency: () => getEffectiveAIChatConcurrencySync(),
+  concurrency: () =>
+    Math.max(
+      1,
+      Math.min(
+        AI_VIDEO_QUEUE_CONCURRENCY,
+        Number(getEffectiveAIChatConcurrencySync()) || AI_VIDEO_QUEUE_CONCURRENCY,
+      ),
+    ),
   retryPolicy: {
     maxAttempts: () => getJobSettingsSync().aiChatMaxAttempts,
     retryDelayMs: () => getJobSettingsSync().aiChatRetryDelayMs,

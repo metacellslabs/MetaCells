@@ -389,6 +389,91 @@ function parseDependencySourceKeyForDebug(sourceKey) {
   };
 }
 
+export function collectCellDebugSourceKeysForReport(app, sheetId, cellId, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var targetSheetId = String(sheetId || getVisibleSheetId(app) || '');
+  var targetCellId = String(cellId || '').toUpperCase();
+  var limit = Math.max(1, Math.min(Number(opts.limit || 80) || 80, 200));
+  var results = [];
+  var seen = Object.create(null);
+  var add = function (sourceKey, role) {
+    if (results.length >= limit) return;
+    var parsed = parseDependencySourceKeyForDebug(sourceKey);
+    if (!parsed || !parsed.sheetId || !parsed.cellId) return;
+    var normalized = parsed.sheetId + ':' + parsed.cellId;
+    if (seen[normalized]) {
+      if (role && seen[normalized].roles.indexOf(role) === -1) {
+        seen[normalized].roles.push(role);
+      }
+      return;
+    }
+    var entry = {
+      sourceKey: normalized,
+      sheetId: parsed.sheetId,
+      cellId: parsed.cellId,
+      roles: role ? [role] : [],
+    };
+    seen[normalized] = entry;
+    results.push(entry);
+  };
+  var activeSourceKey = targetSheetId + ':' + targetCellId;
+  add(activeSourceKey, 'active');
+
+  var raw =
+    app && app.storage && typeof app.storage.getCellValue === 'function'
+      ? String(app.storage.getCellValue(targetSheetId, targetCellId) || '')
+      : '';
+  var mentionTokens = getMentionTokensForRaw(app, raw);
+  for (var i = 0; i < mentionTokens.length; i++) {
+    var mentionKeys = resolveMentionTokenSourceKeys(
+      app,
+      targetSheetId,
+      mentionTokens[i],
+    );
+    for (var j = 0; j < mentionKeys.length; j++) add(mentionKeys[j], 'mentioned');
+  }
+  var standardKeys = collectStandardRefSourceKeys(app, targetSheetId, raw);
+  for (var k = 0; k < standardKeys.length; k++) add(standardKeys[k], 'mentioned');
+
+  if (
+    app &&
+    app.formulaEngine &&
+    typeof app.formulaEngine.collectCellDependencies === 'function'
+  ) {
+    try {
+      var deps = app.formulaEngine.collectCellDependencies(targetSheetId, targetCellId);
+      deps = Array.isArray(deps) ? deps : [];
+      for (var d = 0; d < deps.length; d++) {
+        var dep = deps[d] && typeof deps[d] === 'object' ? deps[d] : null;
+        if (!dep || dep.kind !== 'cell') continue;
+        add(
+          String(dep.sheetId || targetSheetId) +
+            ':' +
+            String(dep.cellId || '').toUpperCase(),
+          'mentioned',
+        );
+      }
+    } catch (_error) {}
+  }
+
+  if (
+    app &&
+    typeof app.getTransitiveDependentSourceKeysForCell === 'function' &&
+    opts.includeDependents !== false
+  ) {
+    var dependents = app.getTransitiveDependentSourceKeysForCell(
+      targetSheetId,
+      targetCellId,
+    );
+    dependents = Array.isArray(dependents) ? dependents : [];
+    for (var out = 0; out < dependents.length; out++) {
+      add(dependents[out], 'dependent');
+    }
+  }
+
+  return results;
+}
+
 function formatDebugAddress(currentSheetId, sheetId, cellId) {
   var normalizedSheetId = String(sheetId || '');
   var normalizedCellId = String(cellId || '').toUpperCase();

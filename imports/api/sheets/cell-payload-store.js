@@ -3,11 +3,6 @@ import {
   resolveCellRecordAttachmentArtifacts,
 } from '../artifacts/index.js';
 import crypto from 'node:crypto';
-import {
-  deserializeDocument,
-  getDb,
-  serializeDocument,
-} from '../../../lib/db.js';
 import { defineModel } from '../../../lib/orm.js';
 import {
   cloneCellRecordWithSource,
@@ -117,18 +112,7 @@ async function upsertCellTextEntry(owner, text) {
   const value = String(text == null ? '' : text);
   const entryId = buildCellTextEntryId(owner);
   const now = new Date();
-  const existingRow = getDb('runtime')
-    .prepare(
-      `
-        SELECT doc
-        FROM documents
-        WHERE collection_name = 'cell_payload_entries' AND id = ?
-        LIMIT 1
-      `,
-    )
-    .get(entryId);
-  const existing =
-    existingRow && existingRow.doc ? deserializeDocument(existingRow.doc) : null;
+  const existing = await CellPayloadEntries.findByIdAsync(entryId);
   const checksum = buildTextChecksum(value);
   if (
     existing &&
@@ -149,15 +133,11 @@ async function upsertCellTextEntry(owner, text) {
     createdAt: existing && existing.createdAt ? existing.createdAt : now,
     updatedAt: now,
   };
-  getDb('runtime')
-    .prepare(
-      `
-        INSERT INTO documents (collection_name, id, doc)
-        VALUES ('cell_payload_entries', ?, ?)
-        ON CONFLICT(collection_name, id) DO UPDATE SET doc = excluded.doc
-      `,
-    )
-    .run(entryId, serializeDocument(doc));
+  await CellPayloadEntries.rawCollection().findOneAndUpdate(
+    { _id: entryId },
+    doc,
+    { upsert: true, returnDocument: 'after' },
+  );
   return doc;
 }
 

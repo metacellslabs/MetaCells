@@ -387,6 +387,8 @@ export function SheetPage({
             .map((provider) => ({
               id: String(provider.id || '').trim(),
               name: String(provider.name || provider.id || '').trim(),
+              type: String(provider.type || '').trim(),
+              baseUrl: String(provider.baseUrl || '').trim(),
               model: String(
                 provider.model || provider.defaultModelId || '',
               ).trim(),
@@ -402,6 +404,10 @@ export function SheetPage({
                 provider.capabilities && typeof provider.capabilities === 'object'
                   ? JSON.parse(JSON.stringify(provider.capabilities))
                   : {},
+              liveModelCatalog:
+                provider.liveModelCatalog && typeof provider.liveModelCatalog === 'object'
+                  ? JSON.parse(JSON.stringify(provider.liveModelCatalog))
+                  : null,
             }))
             .filter((provider) => provider.id)
         : [],
@@ -418,8 +424,10 @@ export function SheetPage({
           ).sort();
           return [
             provider.id,
+            provider.type,
             provider.model,
             JSON.stringify(capabilityKeys),
+            JSON.stringify(provider.liveModelCatalog || null),
           ].join(':');
         })
         .join('|'),
@@ -432,6 +440,9 @@ export function SheetPage({
     settings && settings.defaultAIProviders && typeof settings.defaultAIProviders === 'object'
       ? settings.defaultAIProviders
       : null;
+  const loadedSheetKey = sheet
+    ? String((sheet && (sheet._id || sheet.sheetId)) || sheetId || '')
+    : '';
   const defaultAIProviderSignature = useMemo(
     () => JSON.stringify(defaultAIProviders || {}),
     [defaultAIProviders],
@@ -602,6 +613,18 @@ export function SheetPage({
                       documentRevision: initialDocumentRevision,
                       runtimeRevision: initialRuntimeRevision,
                     });
+                    if (
+                      storageRef.current &&
+                      typeof storageRef.current.getPendingClientWorkbookPatch === 'function'
+                    ) {
+                      const pendingPatch =
+                        storageRef.current.getPendingClientWorkbookPatch();
+                      if (pendingPatch && pendingPatch.hasChanges === true) {
+                        syncControllerRef.current.dispatch({
+                          type: 'LOCAL_MUTATION_APPLIED',
+                        });
+                      }
+                    }
                     appRef.current.syncController = syncControllerRef.current;
                     window.__debugSyncController = syncControllerRef.current;
                   },
@@ -657,8 +680,8 @@ export function SheetPage({
   }, [
     isLoading,
     sheetId,
+    loadedSheetKey,
     publishedMode,
-    sheet,
     onAppReady,
     syncRouteWithActiveSheet,
   ]);
@@ -670,8 +693,13 @@ export function SheetPage({
   }, [workbookUiState, onWorkbookUiStateChange]);
 
   useEffect(() => {
-    if (syncControllerRef.current) {
-      syncControllerRef.current.dispatch({
+    const syncController = syncControllerRef.current;
+    const syncState =
+      syncController && typeof syncController.getState === 'function'
+        ? syncController.getState()
+        : null;
+    if (syncController && syncState && syncState.deferredSheetData) {
+      syncController.dispatch({
         type: 'RETRY_DEFERRED_SNAPSHOT',
       });
     }

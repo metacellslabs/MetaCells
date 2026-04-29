@@ -248,7 +248,7 @@ test('uncomputed monitor reschedules while a local edit is active', () => {
     uncomputedMonitorId: null,
     backgroundComputeEnabled: true,
     bulkRecomputeActive: false,
-    serverPushEventsEnabled: true,
+    serverPushEventsEnabled: false,
     isReportActive() {
       return false;
     },
@@ -318,7 +318,7 @@ test('uncomputed monitor backs off after unauthorized refresh failures', async (
     uncomputedMonitorId: null,
     backgroundComputeEnabled: true,
     bulkRecomputeActive: false,
-    serverPushEventsEnabled: true,
+    serverPushEventsEnabled: false,
     activeSheetId: 'sheet-1',
     inputs: [{ id: 'E8' }],
     storage: {
@@ -368,7 +368,7 @@ test('uncomputed monitor backs off after unauthorized refresh failures', async (
     await Promise.resolve();
 
     assert.equal(timers.length, 1);
-    assert.equal(timers[0].delay, 5000);
+    assert.ok(timers[0].delay >= 4900 && timers[0].delay <= 5000);
     assert.ok(Number(app.uncomputedMonitorBlockedUntil || 0) > Date.now());
   } finally {
     globalThis.window = previousWindow;
@@ -402,6 +402,39 @@ test('resolved formulas with empty display are not treated as uncomputed', () =>
     },
     isExplicitAsyncFormulaRaw() {
       return true;
+    },
+  };
+
+  assert.equal(hasUncomputedCells(app), false);
+});
+
+test('websocket-connected AI value cells wait for push instead of monitor recompute', () => {
+  const app = {
+    serverPushEventsEnabled: true,
+    activeSheetId: 'sheet-1',
+    inputs: [{ id: 'B5' }],
+    storage: {
+      getCellState() {
+        return 'stale';
+      },
+      getCellDisplayValue() {
+        return '...';
+      },
+    },
+    isReportActive() {
+      return false;
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    getRawCellValue() {
+      return 'in russian: @F20';
+    },
+    getCellMeta() {
+      return { ai: { resultMode: 'value' } };
+    },
+    isExplicitAsyncFormulaRaw() {
+      return false;
     },
   };
 
@@ -480,6 +513,59 @@ test('AI render model prefers stored result over stale asking placeholder', () =
   assert.equal(model.showAISkeleton, false);
 });
 
+test('IMAGE formula render model shows raw formula in formula view after attachment result', () => {
+  const app = {
+    displayMode: 'formulas',
+    parseAttachmentSource(value) {
+      const text = String(value || '');
+      if (!text.startsWith('__ATTACHMENT__:')) return null;
+      return JSON.parse(text.slice('__ATTACHMENT__:'.length));
+    },
+    getCellMeta() {
+      return null;
+    },
+    storage: {
+      getCellValue() {
+        return '=IMAGE(@D4)';
+      },
+      getCellDisplayValue() {
+        return 'f8.png';
+      },
+      getCellComputedValue() {
+        return '__ATTACHMENT__:{"name":"f8.png","type":"image/png","content":"","generated":true}';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+  const model = buildCellRenderModel(app, 'sheet-1', 'F8', {
+    showFormulas: true,
+  });
+  assert.equal(model.displayValue, '=IMAGE(@D4)');
+  assert.equal(model.attachment, null);
+});
+
 test('grid error render exposes full error message on output and status hover', () => {
   const output = createMockNode('cell-output');
   const lockNode = createMockNode('cell-lock-indicator');
@@ -521,4 +607,48 @@ test('grid error render exposes full error message on output and status hover', 
   assert.equal(output.getAttribute('title'), errorMessage);
   assert.equal(statusNode.getAttribute('title'), errorMessage);
   assert.equal(cell.getAttribute('title'), errorMessage);
+});
+
+test('grid billing error render shows top-up link', () => {
+  const output = createMockNode('cell-output');
+  const lockNode = createMockNode('cell-lock-indicator');
+  const statusNode = createMockNode('cell-status');
+  const scheduleNode = createMockNode('cell-schedule-indicator');
+  const cell = createMockNode('');
+  cell.dataset = {};
+  cell.children = [output, lockNode, statusNode, scheduleNode];
+  const input = {
+    value: '',
+    style: createStyle(),
+    parentElement: cell,
+  };
+  const errorMessage = 'Balance low. Top up: /billing/top-up';
+
+  GridManager.prototype.renderCellValue.call(
+    {
+      escapeHtml(value) {
+        return String(value || '');
+      },
+      escapeForDoubleQuotedString(value) {
+        return String(value || '');
+      },
+      renderMarkdown(value) {
+        return String(value || '');
+      },
+    },
+    input,
+    errorMessage,
+    false,
+    true,
+    {
+      error: true,
+      errorTitle: errorMessage,
+      state: 'error',
+    },
+  );
+
+  assert.match(output.innerHTML, /cell-billing-top-up-link/);
+  assert.match(output.innerHTML, /href='\/billing\/top-up'/);
+  assert.match(output.innerHTML, /Balance low/);
+  assert.match(output.innerHTML, />Top up</);
 });

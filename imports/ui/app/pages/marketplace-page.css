@@ -18,7 +18,7 @@
 .marketplace-topbar {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-sm-md);
 }
@@ -33,18 +33,18 @@
 
 .marketplace-header-actions {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
   width: max-content;
   max-width: 100%;
   margin-left: auto;
-  padding: 4px;
-  border: 1px solid var(--accent-alpha-2);
+  padding: 0;
+  border: 0;
   border-radius: calc(var(--control-radius-sm) + 6px);
   background: var(--surface-alpha-1);
-  box-shadow: 0 1px 0 var(--ink-alpha-1);
+  box-shadow: none;
 }
 
 .marketplace-header-actions .app-page-back-link,
@@ -53,10 +53,21 @@
   flex: 0 0 auto;
 }
 
+.marketplace-header-actions .app-page-back-link {
+  height: calc(var(--control-height-md) + var(--space-2xs));
+  min-height: calc(var(--control-height-md) + var(--space-2xs));
+  padding: 0 var(--space-md);
+  border-color: transparent;
+  border-radius: var(--control-radius-sm);
+  font-size: var(--type-sm);
+  line-height: 1;
+}
+
 .marketplace-header-actions .app-page-header__auth-trigger {
   --ui-dropdown-bg: transparent;
   --ui-dropdown-bg-hover: var(--surface-alpha-2);
   --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: transparent;
 }
 
 .marketplace-signin-button,

@@ -58,11 +58,17 @@ function submitAssistantPrompt(app) {
       renderAssistantPanel(app);
     })
     .catch(function (error) {
+      var isBillingError =
+        error &&
+        (String(error.error || '') === 'billing-insufficient-balance' ||
+          String(error.reason || error.message || '').indexOf('/billing/top-up') !== -1 ||
+          String(error.reason || error.message || '').toLowerCase().indexOf('top up your metacells balance') !== -1);
       app.assistantMessages.push({
         role: 'assistant',
-        content:
-          'Assistant error: ' +
-          String(error && error.message ? error.message : error),
+        content: isBillingError
+          ? 'Balance low. Top up: /billing/top-up'
+          : 'Assistant error: ' +
+            String(error && error.message ? error.message : error),
       });
       renderAssistantPanel(app);
     })

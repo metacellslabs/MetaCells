@@ -12,6 +12,14 @@ const SERVER_PORTS = [3401];
 const DOCKER_COMPOSE_FILE = path.join(appRoot, 'docker-compose.dev.yml');
 const DOCKER_COMPOSE_PROJECT = 'metacells_app_dev';
 const NATS_URL = getDefaultNatsUrl();
+const POSTGRES_DATABASE_URL = 'postgresql://metacells:metacells_dev@127.0.0.1:5433/metacells_dev';
+const POSTGRES_PORT = 5433;
+const DEV_MODE = (() => {
+  const args = new Set(process.argv.slice(2));
+  if (args.has('--sqlite')) return 'sqlite';
+  if (args.has('--postgres')) return 'postgres';
+  return 'postgres';
+})();
 const NATS_PORT = (() => {
   try {
     const parsed = new URL(NATS_URL);
@@ -145,15 +153,58 @@ function runBuild() {
 }
 
 function runDockerCompose(args) {
-  return execFileSync(
-    'docker',
-    ['compose', '-p', DOCKER_COMPOSE_PROJECT, '-f', DOCKER_COMPOSE_FILE, ...args],
-    {
+  const shouldRetryApiVersions = !process.env.DOCKER_API_VERSION && args[0] === 'up';
+  const apiVersions = shouldRetryApiVersions
+    ? [null, '1.50', '1.49', '1.48', '1.47', '1.46', '1.45', '1.44']
+    : [process.env.DOCKER_API_VERSION || null];
+  let lastError = null;
+
+  for (const apiVersion of apiVersions) {
+    try {
+      return execFileSync(
+        'docker',
+        ['compose', '-p', DOCKER_COMPOSE_PROJECT, '-f', DOCKER_COMPOSE_FILE, ...args],
+        {
+          cwd: appRoot,
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            ...(apiVersion ? { DOCKER_API_VERSION: apiVersion } : {}),
+          },
+        },
+      );
+    } catch (error) {
+      lastError = error;
+      if (!shouldRetryApiVersions || apiVersion === apiVersions.at(-1)) {
+        throw error;
+      }
+      const nextApiVersion = apiVersions[apiVersions.indexOf(apiVersion) + 1];
+      console.warn(
+        `[dev] docker compose failed; retrying with DOCKER_API_VERSION=${nextApiVersion}`,
+      );
+    }
+  }
+
+  throw lastError;
+}
+
+function assertDockerReady() {
+  try {
+    execFileSync('docker', ['version'], {
       cwd: appRoot,
-      stdio: 'inherit',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
-    },
-  );
+    });
+  } catch (error) {
+    const stderr = String(error?.stderr || '').trim();
+    const stdout = String(error?.stdout || '').trim();
+    const detail = stderr || stdout || error?.message || 'docker version failed';
+    console.error('[dev] Docker is required for npm run dev because dev uses Postgres in Docker.');
+    console.error(`[dev] Docker check failed: ${detail}`);
+    console.error('[dev] Restart Docker Desktop, then verify `docker version` works before rerunning `npm run dev`.');
+    console.error('[dev] For a Docker-free local run, use `npm run sqlite`.');
+    process.exit(1);
+  }
 }
 
 async function waitForPort(port, label, attempts = 60, delayMs = 500) {
@@ -167,21 +218,57 @@ async function waitForPort(port, label, attempts = 60, delayMs = 500) {
   throw new Error(`${label} did not become ready on port ${port}`);
 }
 
-async function ensureNats() {
-  debugLog('devWatch', '[dev] nats.start', {
-    composeFile: DOCKER_COMPOSE_FILE,
-    project: DOCKER_COMPOSE_PROJECT,
-    url: NATS_URL,
-  });
-  runDockerCompose(['up', '-d', 'nats']);
-  dockerComposeStarted = true;
-  await waitForPort(NATS_PORT, 'nats');
+async function waitForPostgres(connectionString, attempts = 60, delayMs = 500) {
+  const { Pool } = await import('pg');
+  let lastError = null;
+  for (let index = 0; index < attempts; index += 1) {
+    const pool = new Pool({
+      connectionString,
+      connectionTimeoutMillis: 1_000,
+      max: 1,
+    });
+    try {
+      await pool.query('SELECT 1');
+      await pool.end();
+      debugLog('devWatch', '[dev] postgres.ready', { attempts: index + 1 });
+      return true;
+    } catch (error) {
+      lastError = error;
+      try {
+        await pool.end();
+      } catch (_error) {}
+      await wait(delayMs);
+    }
+  }
+  throw new Error(`postgres did not become ready: ${lastError?.message || 'unknown error'}`);
 }
 
-function stopNats() {
+async function ensureComposeServices() {
+  if (DEV_MODE === 'sqlite') {
+    debugLog('devWatch', '[dev] compose.skip', { mode: DEV_MODE });
+    return;
+  }
+  const services = DEV_MODE === 'postgres' ? ['nats', 'postgres'] : ['nats'];
+  debugLog('devWatch', '[dev] compose.start', {
+    composeFile: DOCKER_COMPOSE_FILE,
+    project: DOCKER_COMPOSE_PROJECT,
+    mode: DEV_MODE,
+    services,
+    url: NATS_URL,
+  });
+  runDockerCompose(['up', '-d', ...services]);
+  dockerComposeStarted = true;
+  await waitForPort(NATS_PORT, 'nats');
+  if (DEV_MODE === 'postgres') {
+    await waitForPort(POSTGRES_PORT, 'postgres');
+    await waitForPostgres(POSTGRES_DATABASE_URL);
+  }
+}
+
+function stopComposeServices() {
   if (!dockerComposeStarted) return;
   try {
-    debugLog('devWatch', '[dev] nats.stop', {
+    debugLog('devWatch', '[dev] compose.stop', {
       composeFile: DOCKER_COMPOSE_FILE,
       project: DOCKER_COMPOSE_PROJECT,
     });
@@ -252,7 +339,7 @@ async function shutdown(exitCode = 0) {
       if (child.exitCode == null) child.kill('SIGKILL');
     } catch (_error) {}
   });
-  stopNats();
+  stopComposeServices();
   process.exit(exitCode);
 }
 
@@ -269,33 +356,50 @@ process.on('SIGHUP', () => {
   void shutdown(0);
 });
 
+if (DEV_MODE === 'postgres') {
+  assertDockerReady();
+}
+
 runBuild();
 
 await cleanupPorts([...SERVER_PORTS]);
-await ensureNats();
+await ensureComposeServices();
 
-debugLog('devWatch', '[dev] starting web');
+const runtimeEnv = DEV_MODE === 'postgres'
+  ? {
+      METACELLS_DB_BACKEND: 'postgres',
+      DATABASE_URL: POSTGRES_DATABASE_URL,
+      METACELLS_JOBS_BACKEND: 'jetstream',
+      METACELLS_EVENTS_BACKEND: 'jetstream',
+      METACELLS_NATS_URL: NATS_URL,
+      NATS_URL,
+    }
+  : {
+      METACELLS_DB_BACKEND: 'sqlite',
+      METACELLS_JOBS_BACKEND: 'sqlite',
+      METACELLS_EVENTS_BACKEND: 'memory',
+    };
+
+debugLog('devWatch', '[dev] starting web', { mode: DEV_MODE });
 spawnManagedProcess('web', process.execPath, ['server.js'], {
   PORT: '3401',
   METACELLS_ROLE: 'web',
-  METACELLS_JOBS_BACKEND: 'jetstream',
-  METACELLS_EVENTS_BACKEND: 'jetstream',
-  METACELLS_NATS_URL: NATS_URL,
-  NATS_URL,
+  ...runtimeEnv,
 });
 
 const workerCount = getWorkerCount();
-debugLog('devWatch', '[dev] starting workers', { workerCount });
-for (let index = 0; index < workerCount; index += 1) {
-  const workerInstanceId = `worker-${index + 1}`;
-  spawnManagedProcess(workerInstanceId, process.execPath, ['worker.js'], {
-    METACELLS_ROLE: 'worker',
-    METACELLS_WORKER_COUNT: String(workerCount),
-    METACELLS_WORKER_INDEX: String(index),
-    METACELLS_WORKER_INSTANCE_ID: workerInstanceId,
-    METACELLS_JOBS_BACKEND: 'jetstream',
-    METACELLS_EVENTS_BACKEND: 'jetstream',
-    METACELLS_NATS_URL: NATS_URL,
-    NATS_URL,
-  });
+if (DEV_MODE === 'postgres') {
+  debugLog('devWatch', '[dev] starting workers', { workerCount, mode: DEV_MODE });
+  for (let index = 0; index < workerCount; index += 1) {
+    const workerInstanceId = `worker-${index + 1}`;
+    spawnManagedProcess(workerInstanceId, process.execPath, ['worker.js'], {
+      METACELLS_ROLE: 'worker',
+      ...runtimeEnv,
+      METACELLS_WORKER_COUNT: String(workerCount),
+      METACELLS_WORKER_INDEX: String(index),
+      METACELLS_WORKER_INSTANCE_ID: workerInstanceId,
+    });
+  }
+} else {
+  debugLog('devWatch', '[dev] workers.skip', { mode: DEV_MODE });
 }

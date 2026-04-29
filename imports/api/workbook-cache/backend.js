@@ -1,58 +1,37 @@
-import {
-  deserializeDocument,
-  getDb,
-  serializeDocument,
-} from '../../../lib/db.js';
+import { getDatabaseBackendKind } from '../../../lib/db.js';
+import { createSyncDocumentBackend } from '../../../lib/document-store/index.js';
 
-function safeGetDb(store) {
-  try {
-    return getDb(store);
-  } catch (_error) {
-    return null;
-  }
+const WORKBOOK_CACHE_COLLECTION = 'workbook_cache_entries';
+
+function createCurrentDocumentBackend() {
+  return createSyncDocumentBackend(getDatabaseBackendKind());
 }
 
 export function createRuntimeDbWorkbookCacheBackend() {
   return {
     kind: 'runtime-db',
     readEntryByIdSync(entryId) {
-      const db = safeGetDb('runtime');
-      if (!db || !entryId) return null;
-      const row = db
-        .prepare(
-          `SELECT doc
-           FROM documents
-           WHERE collection_name = ? AND id = ?
-           LIMIT 1`,
-        )
-        .get('workbook_cache_entries', String(entryId || ''));
-      if (!row || !row.doc) return null;
-      try {
-        return deserializeDocument(String(row.doc || ''));
-      } catch (_error) {
-        return null;
-      }
+      if (!entryId) return null;
+      const documentBackend = createCurrentDocumentBackend();
+      return documentBackend.readDocumentByIdSync(
+        'runtime',
+        WORKBOOK_CACHE_COLLECTION,
+        String(entryId || ''),
+      );
     },
     writeEntrySync(doc) {
-      const db = safeGetDb('runtime');
-      if (!db || !doc || !doc._id) return false;
-      const serialized = serializeDocument(doc);
-      db.prepare(
-        `INSERT INTO documents (collection_name, id, doc)
-         VALUES (?, ?, ?)
-         ON CONFLICT(collection_name, id)
-         DO UPDATE SET doc = excluded.doc`,
-      ).run('workbook_cache_entries', String(doc._id || ''), serialized);
-      return true;
+      if (!doc || !doc._id) return false;
+      const documentBackend = createCurrentDocumentBackend();
+      return documentBackend.writeDocumentSync('runtime', WORKBOOK_CACHE_COLLECTION, doc);
     },
     deleteEntryByIdSync(entryId) {
-      const db = safeGetDb('runtime');
-      if (!db || !entryId) return false;
-      db.prepare(
-        `DELETE FROM documents
-         WHERE collection_name = ? AND id = ?`,
-      ).run('workbook_cache_entries', String(entryId || ''));
-      return true;
+      if (!entryId) return false;
+      const documentBackend = createCurrentDocumentBackend();
+      return documentBackend.deleteDocumentByIdSync(
+        'runtime',
+        WORKBOOK_CACHE_COLLECTION,
+        String(entryId || ''),
+      );
     },
   };
 }

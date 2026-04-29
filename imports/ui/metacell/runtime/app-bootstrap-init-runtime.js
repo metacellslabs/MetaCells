@@ -94,6 +94,10 @@ export function initializeSpreadsheetAppState(app, opts) {
   installAttachmentArtifactTextResolver(app);
   app.uncomputedMonitorMs = 2000;
   app.uncomputedMonitorId = null;
+  app.uncomputedMonitorLastSignature = '';
+  app.uncomputedMonitorRepeatCount = 0;
+  app.uncomputedMonitorRepeatBackoffMs = 10000;
+  app.uncomputedMonitorRepeatMaxBackoffMs = 60000;
   app.startupRecomputeDelayMs = 800;
   app.startupRecomputeConnectedDelayMs = 2000;
   app.startupRecomputeTimerId = null;

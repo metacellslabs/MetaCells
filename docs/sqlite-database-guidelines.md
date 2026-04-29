@@ -1,6 +1,7 @@
-# SQLite Database Guidelines
+# Database Backend Guidelines
 
-This runtime uses SQLite-backed persistence with two logical stores:
+This runtime uses the collection/model document-store layer with two logical
+stores:
 
 - `state`
   - user-visible data and durable app state
@@ -15,6 +16,29 @@ The app enables:
 - `busy_timeout = 5000`
 
 That helps, but it does not remove the need for careful write-path design. New features can still introduce `database is locked` failures if they bypass the existing collection/ORM rules.
+
+SQLite is still the default local/desktop backend. Cloud deployments can select
+the Postgres document-store backend for provider-managed databases.
+
+## Backend selection
+
+SQLite is the default backend:
+
+```env
+METACELLS_DB_BACKEND=sqlite
+```
+
+The cloud target is expected to use:
+
+```env
+METACELLS_DB_BACKEND=postgres
+DATABASE_URL=postgresql://...
+```
+
+`postgres` requires an explicit `DATABASE_URL` during startup and initializes
+the JSONB document-store tables automatically. Code that calls `getDb()` is
+explicitly SQLite-native and must stay out of runtime app paths that need to run
+on the cloud managed database target.
 
 ## Default rules
 

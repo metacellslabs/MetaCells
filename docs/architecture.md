@@ -179,6 +179,20 @@ As a result, future platform-specific brokers can be added by implementing the s
 
 MetaCells supports **AI-assisted workflows** where prompts and reasoning tasks are executed inside cells.
 
+Billing and token accounting for these AI computations now has a server-side foundation in `imports/api/billing/`:
+
+- provider response usage is normalized for OpenAI-compatible and Gemini text responses
+- managed provider calls can write immutable `ai_usage_events`
+- managed provider costs can debit an append-only `billing_ledger_entries` ledger
+- account balances are user-scoped for the current implementation, prepaid in EUR, and allow a 1 EUR overdraft
+- BYO/local provider ids are observed but not prepaid-debited by default
+- enforcement is gated by `BILLING_ENFORCEMENT_ENABLED`; keep it disabled until the Stripe top-up path is live
+- `billing.refresh_provider_prices` can observe official provider pricing pages on a daily interval when `BILLING_PRICE_REFRESH_ENABLED=true`
+- Stripe Checkout top-ups are created server-side and balance credits are applied only from the verified `/api/billing/stripe/webhook` event path
+- user-facing billing routes are `/billing`, `/billing/usage`, `/billing/top-up`, and `/billing/return`
+
+Video/call reserves, invoices, refunds, and broader modality accounting are still planned. Operator-facing billing/Stripe setting definitions live in the repo-level admin registry and are surfaced by `apps/admin`. See [AI Token Billing And Stripe Balance Plan](../../../plans/ai-token-billing-stripe-plan.md).
+
 Prompts may be:
 
 - parameterised using formulas

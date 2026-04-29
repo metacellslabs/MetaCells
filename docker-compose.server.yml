@@ -50,8 +50,8 @@ services:
     image: caddy:2.10-alpine
     init: true
     restart: unless-stopped
-    env_file:
-      - .env
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
     ports:
       - "80:80"
       - "443:443"

@@ -293,11 +293,38 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
 
   async function markJobCompleted(job, resultValue) {
     const completedAt = nowDate();
-    const storedResultValue = await externalizeJobResultValue(resultValue, {
+    const resultEnvelope =
+      resultValue &&
+      typeof resultValue === 'object' &&
+      resultValue.__jobResultEnvelope === true
+        ? resultValue
+        : null;
+    const publicResultValue = resultEnvelope ? resultEnvelope.result : resultValue;
+    let resultMeta =
+      resultEnvelope && resultEnvelope.resultMeta && typeof resultEnvelope.resultMeta === 'object'
+        ? resultEnvelope.resultMeta
+        : null;
+    if (!resultMeta && /^ai\./.test(String(job && job.type ? job.type : ''))) {
+      resultMeta = {
+        reason: 'missing_result_meta',
+        providerFetch: false,
+        anomaly: true,
+      };
+    }
+    const storedResultValue = await externalizeJobResultValue(publicResultValue, {
       ownerType: 'job',
       ownerId: String(job && job._id ? job._id : '').trim(),
       fieldKey: 'result',
     });
+    const setFields = {
+      status: JOB_STATUS.COMPLETED,
+      result: storedResultValue,
+      updatedAt: completedAt,
+      completedAt,
+      heartbeatAt: completedAt,
+      lockUntil: null,
+    };
+    if (resultMeta) setFields.resultMeta = resultMeta;
     const result = await Jobs.rawCollection().findOneAndUpdate(
       {
         _id: job._id,
@@ -305,14 +332,7 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
         status: { $in: [JOB_STATUS.LEASED, JOB_STATUS.RUNNING] },
       },
       {
-        $set: {
-          status: JOB_STATUS.COMPLETED,
-          result: storedResultValue,
-          updatedAt: completedAt,
-          completedAt,
-          heartbeatAt: completedAt,
-          lockUntil: null,
-        },
+        $set: setFields,
         $unset: {
           lastError: '',
           leaseTimeoutMs: '',

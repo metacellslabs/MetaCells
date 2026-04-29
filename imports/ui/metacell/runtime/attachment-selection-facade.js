@@ -3,6 +3,10 @@ import {
   setResolvedAttachmentCell,
 } from './attachment-cell-facade.js';
 import { ensureAttachFileInputBinding } from './attachment-picker-facade.js';
+import {
+  buildSelectiveTargetCellIds,
+  requestRecompute,
+} from './command-recompute-facade.js';
 
 function normalizeRenderMode(renderMode) {
   var mode = String(renderMode || '').toLowerCase();
@@ -51,6 +55,17 @@ export function clearAttachmentToPlaceholder(app, options) {
     withHistory: opts.withHistory === true,
     clearComputed: opts.clearComputed === true,
     renderMode: normalizeRenderMode(opts.renderMode),
+  });
+  requestRecompute(app, {
+    reason: 'attachment-clear',
+    localMutation: true,
+    computeOptions: {
+      bypassPendingEdit: true,
+      skipExpectedRevision: true,
+      targetCellIds: buildSelectiveTargetCellIds(app, [cellId], {
+        sheetId: sheetId,
+      }),
+    },
   });
   return true;
 }

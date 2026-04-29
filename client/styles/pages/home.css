@@ -301,7 +301,8 @@ body.route-home #react-target {
   --ui-dropdown-padding: 0 8px 0 4px;
   --ui-dropdown-gap: 8px;
   --ui-dropdown-radius: 8px;
-  --ui-dropdown-border: var(--accent-alpha-3);
+  --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: var(--ui-dropdown-border);
   --ui-dropdown-bg: var(--surface-alpha-2);
   --ui-dropdown-bg-hover: var(--surface-soft);
   width: auto;
@@ -397,8 +398,8 @@ body.route-home #react-target {
 }
 
 .auth-card__logo {
-  --logo-bleed-inline: 0.76em;
-  font-size: clamp(42px, 6vw, 56px);
+  --logo-bleed-inline: 0.56em;
+  font-size: clamp(32px, 4.5vw, 42px);
 }
 
 .auth-card__motto {
@@ -488,6 +489,11 @@ body.route-home #react-target {
   width: 100%;
 }
 
+.home-dashboard-header .app-page-header__main,
+.home-dashboard-header .app-page-header__copy {
+  width: 100%;
+}
+
 .home-dashboard-controls {
   display: flex;
   width: max-content;
@@ -496,10 +502,10 @@ body.route-home #react-target {
   flex: 0 0 auto;
   margin-left: auto;
   padding: 4px;
-  border: 1px solid var(--accent-alpha-2);
+  border: 0;
   border-radius: calc(var(--control-radius-sm) + 6px);
   background: var(--surface-alpha-1);
-  box-shadow: 0 1px 0 var(--ink-alpha-1);
+  box-shadow: none;
   align-self: center;
   align-items: center;
   justify-content: flex-end;
@@ -531,6 +537,7 @@ body.route-home #react-target {
   --ui-dropdown-bg: transparent;
   --ui-dropdown-bg-hover: var(--surface-alpha-2);
   --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: transparent;
 }
 
 .home-dashboard-approval-icon {
@@ -540,7 +547,7 @@ body.route-home #react-target {
   height: calc(var(--control-height-md) + var(--space-2xs));
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--accent-alpha-3);
+  border: 1px solid transparent;
   border-radius: var(--control-radius-sm);
   background: var(--surface-alpha-2);
   color: var(--text);
@@ -550,7 +557,7 @@ body.route-home #react-target {
 
 .home-dashboard-approval-icon:hover {
   background: var(--hover-surface);
-  border-color: var(--border-strong);
+  border-color: transparent;
 }
 
 .home-page--dashboard .home-secondary-link,
@@ -566,7 +573,7 @@ body.route-home #react-target {
 .home-page--dashboard .home-secondary-link,
 .home-page--dashboard .home-secondary-button {
   background: var(--surface-alpha-2);
-  border-color: var(--accent-alpha-3);
+  border-color: transparent;
   min-height: calc(var(--control-height-md) + var(--space-2xs));
   padding: 0 var(--space-md);
   display: inline-flex;
@@ -574,6 +581,11 @@ body.route-home #react-target {
   justify-content: center;
   text-decoration: none;
   white-space: nowrap;
+}
+
+.home-page--dashboard .home-secondary-link:hover,
+.home-page--dashboard .home-secondary-button:hover {
+  border-color: transparent;
 }
 
 .home-page--dashboard .home-create-button {
@@ -1005,6 +1017,100 @@ body.route-home #react-target {
   border-right: 0;
 }
 
+.automation-trigger-page {
+  display: grid;
+  gap: var(--space-lg-sm);
+  width: min(620px, 100%);
+  align-content: start;
+}
+
+.automation-trigger-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.automation-trigger-back {
+  height: calc(var(--control-height-md) + var(--space-2xs));
+  min-height: calc(var(--control-height-md) + var(--space-2xs));
+  padding: 0 var(--space-md);
+  border-color: transparent;
+  border-radius: var(--control-radius-sm);
+  font-size: var(--type-sm);
+  line-height: 1;
+}
+
+.automation-trigger-card {
+  display: grid;
+  gap: var(--space-md-sm);
+  padding: 0;
+}
+
+.automation-trigger-card .automation-composer-head {
+  margin-bottom: 0;
+}
+
+.automation-trigger-card .automation-fields {
+  gap: 12px;
+}
+
+.automation-trigger-card .automation-field {
+  gap: 6px;
+}
+
+.automation-trigger-card .automation-field-label {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--type-xs);
+  font-weight: var(--font-weight-heavy);
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.automation-trigger-control {
+  max-width: 100%;
+  min-height: calc(var(--control-height-md) + var(--space-2xs));
+  border-color: var(--accent-alpha-3);
+  border-radius: var(--control-radius-sm);
+  background-color: var(--surface-alpha-1);
+  font-size: var(--type-md);
+  font-weight: var(--font-weight-bold);
+}
+
+select.automation-trigger-control {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23646b7a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: calc(100% - 12px) 50%;
+  background-size: 10px 6px;
+  padding-right: 34px;
+}
+
+.automation-trigger-card .automation-composer-actions {
+  margin-top: 2px;
+}
+
+.automation-trigger-card .automation-run-button {
+  min-width: 128px;
+  min-height: calc(var(--control-height-md) + var(--space-2xs));
+  padding: 0 var(--space-md);
+}
+
+.automation-trigger-card .automation-trigger-list {
+  gap: 10px;
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--divider-color);
+}
+
+.automation-trigger-card .automation-trigger-list-head {
+  justify-content: flex-start;
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: var(--font-weight-bold);
+}
+
 .automation-list {
   display: grid;
   width: 100%;
@@ -1053,6 +1159,19 @@ body.route-home #react-target {
 .automation-list-main:focus-visible {
   background: transparent;
   border-color: transparent;
+}
+
+.automation-list-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.automation-list-chips .settings-item-chip {
+  width: auto;
+  justify-self: start;
 }
 
 .automation-list-title {
@@ -1540,18 +1659,22 @@ body.route-home #react-target {
   }
 
   .sheet-list-item {
-    align-items: stretch;
-    flex-direction: column;
+    align-items: center;
+    flex-direction: row;
     gap: 10px;
   }
 
   .sheet-list-link {
-    width: 100%;
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
   }
 
   .sheet-list-delete {
-    width: 100%;
-    min-width: 0;
+    width: auto;
+    min-width: 72px;
+    flex: 0 0 auto;
+    padding: 0 12px;
   }
 
   .automation-list-row {
@@ -1566,5 +1689,11 @@ body.route-home #react-target {
   .automation-inline-button {
     width: 100%;
     min-width: 0;
+  }
+
+  .sheet-list-delete.automation-inline-button {
+    width: auto;
+    min-width: 72px;
+    flex: 0 0 auto;
   }
 }

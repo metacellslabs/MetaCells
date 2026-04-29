@@ -44,6 +44,7 @@ export default defineAIProvider({
       fileExtension: 'mp4',
       pollIntervalMs: 10000,
       aspectRatio: '16:9',
+      inferVideoParamsFromPrompt: true,
     },
   },
   fields: [

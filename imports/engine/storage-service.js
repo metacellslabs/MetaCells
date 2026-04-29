@@ -530,20 +530,26 @@ export class StorageService {
       };
     }
 
-    for (var key in namedCells) {
-      if (!Object.prototype.hasOwnProperty.call(namedCells, key)) continue;
-      var ref = namedCells[key];
-      if (this.namedRefMatches(ref, target)) {
-        delete namedCells[key];
+    var existing = cleaned ? this.findNamedCellEntry(cleaned) : null;
+    if (existing && this.namedRefMatches(existing.value, target)) {
+      var duplicateForTarget = false;
+      for (var existingTargetKey in namedCells) {
+        if (
+          !Object.prototype.hasOwnProperty.call(namedCells, existingTargetKey)
+        )
+          continue;
+        if (existingTargetKey === existing.key) continue;
+        if (this.namedRefMatches(namedCells[existingTargetKey], target)) {
+          duplicateForTarget = true;
+          break;
+        }
+      }
+      if (!duplicateForTarget) {
+        return { ok: true, name: existing.key };
       }
     }
 
-    if (!cleaned) {
-      this.saveNamedCells(namedCells);
-      return { ok: true, name: '' };
-    }
-
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleaned)) {
+    if (cleaned && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleaned)) {
       return {
         ok: false,
         error:
@@ -551,13 +557,29 @@ export class StorageService {
       };
     }
 
-    var existing = this.findNamedCellEntry(cleaned);
+    var changed = false;
+    for (var key in namedCells) {
+      if (!Object.prototype.hasOwnProperty.call(namedCells, key)) continue;
+      var ref = namedCells[key];
+      if (this.namedRefMatches(ref, target)) {
+        delete namedCells[key];
+        changed = true;
+      }
+    }
+
+    if (!cleaned) {
+      if (changed) this.saveNamedCells(namedCells);
+      return { ok: true, name: '' };
+    }
+
+    existing = this.findNamedCellEntry(cleaned);
     if (existing) {
       var existingRef = existing.value;
       if (!this.namedRefMatches(existingRef, target)) {
         return { ok: false, error: 'Name already used by another cell.' };
       }
       delete namedCells[existing.key];
+      changed = true;
     }
 
     namedCells[cleaned] = target;

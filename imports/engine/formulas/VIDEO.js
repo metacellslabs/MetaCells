@@ -87,6 +87,15 @@ function resolveDurationArg(value) {
   return Math.round(duration);
 }
 
+function resolvePromptArg(value, helpers) {
+  if (Array.isArray(value)) {
+    return String(
+      helpers.firstScalar(value) == null ? '' : helpers.firstScalar(value),
+    );
+  }
+  return String(value == null ? '' : value);
+}
+
 function buildPendingAttachment(name, statusText) {
   return (
     '__ATTACHMENT__:' +
@@ -103,19 +112,18 @@ function buildPendingAttachment(name, statusText) {
 
 export default defineFormula({
   name: 'VIDEO',
-  signature: 'VIDEO(prompt, [firstImage], [durationSeconds])',
+  signature: 'VIDEO(prompt, [referenceImage], [durationSeconds])',
   summary:
-    'Generates a video attachment from text, optionally using an image attachment as the first frame and a custom duration in seconds.',
+    'Generates a video attachment from text, optionally using an image attachment as the first reference frame and a custom duration in seconds.',
   examples: [
     '`=VIDEO(@prompt)`',
+    '`=VIDEO("animate this product shot", @A1)`',
     '`=VIDEO(@prompt, @A1)`',
     '`=VIDEO(@prompt, @A1, 6)`',
     '`=VIDEO("cinematic product reveal with soft studio light", , 8)`',
   ],
   execute: ({ args, engine, sheetId, cellId, helpers, options }) => {
-    const prompt = String(
-      helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
-    ).trim();
+    const prompt = resolvePromptArg(args[0], helpers).trim();
     const referenceImage = resolveReferenceImageArg(
       engine,
       sheetId,

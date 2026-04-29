@@ -120,6 +120,23 @@ function shouldIgnoreToolbarMouseLeave(event) {
   );
 }
 
+function SettingsToolbarButton({ onClick }) {
+  return (
+    <button
+      id="workbook-settings-button"
+      type="button"
+      aria-label="Open settings"
+      title="Open settings"
+      onClick={onClick}
+    >
+      <LucideIcon size={16}>
+        <path d="M12 15.5A3.5 3.5 0 1 0 12 8a3.5 3.5 0 0 0 0 7.5Z" />
+        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.3 7A2 2 0 1 1 7.1 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.1a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z" />
+      </LucideIcon>
+    </button>
+  );
+}
+
 function isHiddenMobileRunWorkbook(sheet) {
   const name = String((sheet && sheet.name) || '').trim();
   return name.startsWith('Mobile Run:');
@@ -213,6 +230,7 @@ export function SheetFormulaBarMainRow({
   const surfaceStatusDetail = String(surfaceStatusUi.detail || '');
   const isAccountMenuVisible =
     showAccountMenu && auth.enabled === true && auth.authenticated === true;
+  const showLocalSettingsAction = showAccountMenu && auth.enabled !== true;
   const showInlineHelp = isVisible('help') && !isAccountMenuVisible;
   const showUpdateAction = isVisible('updateAi');
   const showBrandZone = isVisible('home') || isVisible('workbookName');
@@ -220,6 +238,7 @@ export function SheetFormulaBarMainRow({
   const showPrimaryActions =
     isVisible('assistant') ||
     showInlineHelp ||
+    showLocalSettingsAction ||
     typeof onOpenApprovals === 'function' ||
     isAccountMenuVisible;
   const showActionsZone = showModesZone || showPrimaryActions || showUpdateAction;
@@ -760,6 +779,9 @@ export function SheetFormulaBarMainRow({
                       >
                         ?
                       </button>
+                    ) : null}
+                    {showLocalSettingsAction ? (
+                      <SettingsToolbarButton onClick={() => navigate('/settings')} />
                     ) : null}
                     {isAccountMenuVisible ? (
                       <AccountDropdown

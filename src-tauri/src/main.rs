@@ -9,9 +9,17 @@ use std::{
   thread,
   time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::os::unix::fs as unix_fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use tauri::{Manager, RunEvent, WebviewWindow};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(unix)]
+const POSTGRES_FIXED_LIB_DIR: &str = "/tmp/metacells-pg-lib-000000000";
+#[cfg(unix)]
+const POSTGRES_FIXED_SHARE_DIR: &str = "/tmp/metacells-pg-share-000000000";
 
 #[derive(Default)]
 struct RuntimeState {
@@ -30,6 +38,18 @@ struct RuntimeManifest {
   node_binary: String,
   worker_main: String,
   nats_server: String,
+  database_backend: String,
+  postgres_binary: String,
+  postgres_initdb: String,
+  postgres_lib_dir: String,
+  postgres_pkglib_dir: String,
+}
+
+#[derive(Debug)]
+struct SqlitePaths {
+  state_path: PathBuf,
+  runtime_path: PathBuf,
+  legacy_path: PathBuf,
 }
 
 fn clipboard_command_error(program: &str, error: impl std::fmt::Display) -> String {
@@ -248,7 +268,9 @@ fn resolve_launch_target(
     if let Some(url) = external_url {
       write_bootstrap_log(app, &format!("resolve_launch_target.external_url {}", url));
       set_startup_detail(window, "Using external development server...");
+      set_startup_detail(window, "Waiting for external development server...");
       wait_for_http(&url, STARTUP_TIMEOUT)?;
+      set_startup_detail(window, "External development server is ready.");
       return Ok(LaunchTarget {
         app_url: url,
         children: Vec::new(),
@@ -268,22 +290,33 @@ fn start_dev_backend(
   window: &WebviewWindow,
 ) -> Result<LaunchTarget, String> {
   let project_root = current_project_root()?;
+  set_startup_detail(window, "Resolved local project root.");
   let server_entry = project_root.join("server.js");
   if !server_entry.exists() {
     return Err(format!("Missing dev server entry: {}", server_entry.display()));
   }
+  set_startup_detail(window, "Found local backend entry.");
 
   let app_port = get_free_port()?;
   let app_url = format!("http://127.0.0.1:{app_port}");
+  set_startup_detail(window, &format!("Allocated local web port {app_port}."));
   let data_root = app_data_root(app)?;
+  set_startup_detail(window, "Resolved desktop data directory.");
   let logs_dir = data_root.join("logs");
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
+  set_startup_detail(window, "Prepared desktop log directory.");
   let sqlite_legacy_path = data_root.join("metacells.db");
   let sqlite_state_path = data_root.join("metacells-state.db");
   let sqlite_runtime_path = data_root.join("metacells-runtime.db");
+  let sqlite_paths = SqlitePaths {
+    state_path: sqlite_state_path,
+    runtime_path: sqlite_runtime_path,
+    legacy_path: sqlite_legacy_path,
+  };
   let log_path = logs_dir.join("tauri-backend-dev.log");
   let node_binary = resolve_dev_node_binary();
+  set_startup_detail(window, "Resolved local Node runtime.");
   write_bootstrap_log(
     app,
     &format!(
@@ -295,9 +328,9 @@ fn start_dev_backend(
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
-      sqlite_state_path.display(),
-      sqlite_runtime_path.display(),
-      sqlite_legacy_path.display(),
+      sqlite_paths.state_path.display(),
+      sqlite_paths.runtime_path.display(),
+      sqlite_paths.legacy_path.display(),
       log_path.display()
     ),
   );
@@ -310,14 +343,15 @@ fn start_dev_backend(
       .parent()
       .ok_or_else(|| String::from("Failed to resolve dev server directory"))?,
     &app_url,
-    &sqlite_state_path,
-    &sqlite_runtime_path,
-    &sqlite_legacy_path,
+    Some(&sqlite_paths),
     &log_path,
     &[],
   )?;
 
+  set_startup_detail(window, "Local backend process started.");
+  set_startup_detail(window, "Waiting for local backend health check...");
   wait_for_http(&app_url, STARTUP_TIMEOUT)?;
+  set_startup_detail(window, "Local backend health check passed.");
   write_bootstrap_log(app, &format!("start_dev_backend.ready {}", app_url));
 
   Ok(LaunchTarget {
@@ -331,9 +365,12 @@ fn start_bundled_backend(
   window: &WebviewWindow,
 ) -> Result<LaunchTarget, String> {
   let source_runtime_root = resource_runtime_root(app)?;
+  set_startup_detail(window, "Found bundled desktop runtime.");
   set_startup_detail(window, "Refreshing bundled runtime...");
   let runtime_root = stage_runtime_root(app, &source_runtime_root)?;
+  set_startup_detail(window, "Bundled runtime is staged.");
   let manifest = read_runtime_manifest(&runtime_root)?;
+  set_startup_detail(window, "Loaded desktop runtime manifest.");
   let server_entry = runtime_root.join(&manifest.backend_main);
   let node_binary = runtime_root.join(&manifest.node_binary);
   let worker_entry = if manifest.worker_main.is_empty() {
@@ -371,29 +408,44 @@ fn start_bundled_backend(
       nats_binary.display()
     ));
   }
+  set_startup_detail(window, "Verified bundled runtime executables.");
 
   let app_port = get_free_port()?;
   let app_url = format!("http://127.0.0.1:{app_port}");
   let nats_port = get_free_port()?;
   let nats_http_port = get_free_port()?;
   let nats_url = format!("nats://127.0.0.1:{nats_port}");
+  set_startup_detail(
+    window,
+    &format!("Allocated local ports: web {app_port}, broker {nats_port}."),
+  );
   let data_root = app_data_root(app)?;
+  set_startup_detail(window, "Resolved desktop data directory.");
   let logs_dir = data_root.join("logs");
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
-  let sqlite_legacy_path = data_root.join("metacells.db");
-  let sqlite_state_path = data_root.join("metacells-state.db");
-  let sqlite_runtime_path = data_root.join("metacells-runtime.db");
+  set_startup_detail(window, "Prepared desktop log directory.");
+  let sqlite_paths = if manifest.database_backend == "sqlite" {
+    Some(SqlitePaths {
+      state_path: data_root.join("metacells-state.db"),
+      runtime_path: data_root.join("metacells-runtime.db"),
+      legacy_path: data_root.join("metacells.db"),
+    })
+  } else {
+    None
+  };
   let nats_store_dir = data_root.join("nats").join("jetstream");
   fs::create_dir_all(&nats_store_dir)
     .map_err(|error| format!("Failed to create NATS store dir: {error}"))?;
+  set_startup_detail(window, "Prepared broker persistence directory.");
   let log_path = logs_dir.join("tauri-backend.log");
   let worker_log_path = logs_dir.join("tauri-worker.log");
   let nats_log_path = logs_dir.join("tauri-nats.log");
+  let postgres_log_path = logs_dir.join("tauri-postgres.log");
   write_bootstrap_log(
     app,
     &format!(
-      "start_bundled_backend source_runtime={} staged_runtime={} node={} server={} worker={} nats={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} nats_url={} nats_store={} log={} worker_log={} nats_log={}",
+      "start_bundled_backend source_runtime={} staged_runtime={} node={} server={} worker={} nats={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} nats_url={} nats_store={} db_backend={} log={} worker_log={} nats_log={} postgres_log={}",
       source_runtime_root.display(),
       runtime_root.display(),
       node_binary.display(),
@@ -405,16 +457,56 @@ fn start_bundled_backend(
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
-      sqlite_state_path.display(),
-      sqlite_runtime_path.display(),
-      sqlite_legacy_path.display(),
+      sqlite_paths
+        .as_ref()
+        .map(|paths| paths.state_path.display().to_string())
+        .unwrap_or_default(),
+      sqlite_paths
+        .as_ref()
+        .map(|paths| paths.runtime_path.display().to_string())
+        .unwrap_or_default(),
+      sqlite_paths
+        .as_ref()
+        .map(|paths| paths.legacy_path.display().to_string())
+        .unwrap_or_default(),
       nats_url,
       nats_store_dir.display(),
+      manifest.database_backend,
       log_path.display(),
       worker_log_path.display(),
-      nats_log_path.display()
+      nats_log_path.display(),
+      postgres_log_path.display()
     ),
   );
+
+  let mut children = Vec::new();
+  let database_url = if manifest.database_backend == "postgres" {
+    set_startup_detail(window, "Launching bundled database...");
+    let postgres_port = get_free_port()?;
+    set_startup_detail(window, &format!("Allocated local database port {postgres_port}."));
+    let postgres_data_dir = data_root.join("postgres").join("data");
+    let postgres_socket_dir = std::env::temp_dir().join(format!("metacells-pg-{postgres_port}"));
+    fs::create_dir_all(&postgres_socket_dir)
+      .map_err(|error| format!("Failed to create Postgres socket dir: {error}"))?;
+    set_startup_detail(window, "Prepared database socket directory.");
+    let postgres_child = spawn_postgres_process(
+      &runtime_root,
+      &manifest,
+      &postgres_data_dir,
+      &postgres_socket_dir,
+      postgres_port,
+      &postgres_log_path,
+    )?;
+    set_startup_detail(window, "Bundled database process started.");
+    set_startup_detail(window, "Waiting for database TCP readiness...");
+    wait_for_tcp("127.0.0.1", postgres_port, STARTUP_TIMEOUT)?;
+    set_startup_detail(window, "Bundled database is ready.");
+    children.push(postgres_child);
+    Some(format!("postgresql://metacells@127.0.0.1:{postgres_port}/postgres"))
+  } else {
+    set_startup_detail(window, "Using bundled SQLite storage.");
+    None
+  };
 
   set_startup_detail(window, "Launching bundled broker...");
   let nats_child = spawn_nats_process(
@@ -425,7 +517,22 @@ fn start_bundled_backend(
     nats_http_port,
     &nats_log_path,
   )?;
+  set_startup_detail(window, "Bundled broker process started.");
+  set_startup_detail(window, "Waiting for broker TCP readiness...");
   wait_for_tcp("127.0.0.1", nats_port, STARTUP_TIMEOUT)?;
+  set_startup_detail(window, "Bundled broker is ready.");
+  children.push(nats_child);
+
+  let mut web_extra_env = vec![
+    ("METACELLS_ROLE", "web".to_string()),
+    ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
+    ("METACELLS_NATS_URL", nats_url.clone()),
+    ("NATS_URL", nats_url.clone()),
+  ];
+  if let Some(value) = database_url.as_ref() {
+    web_extra_env.push(("METACELLS_DB_BACKEND", "postgres".to_string()));
+    web_extra_env.push(("DATABASE_URL", value.clone()));
+  }
 
   set_startup_detail(window, "Launching bundled backend...");
   let child = spawn_backend_process(
@@ -435,20 +542,25 @@ fn start_bundled_backend(
       .parent()
       .ok_or_else(|| String::from("Failed to resolve bundled server directory"))?,
     &app_url,
-    &sqlite_state_path,
-    &sqlite_runtime_path,
-    &sqlite_legacy_path,
+    sqlite_paths.as_ref(),
     &log_path,
-    &[
-      ("METACELLS_ROLE", "web".to_string()),
+    &web_extra_env,
+  )?;
+
+  set_startup_detail(window, "Bundled backend process started.");
+  children.push(child);
+  if !worker_entry.as_os_str().is_empty() {
+    let mut worker_extra_env = vec![
+      ("METACELLS_ROLE", "worker".to_string()),
       ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
       ("METACELLS_NATS_URL", nats_url.clone()),
       ("NATS_URL", nats_url.clone()),
-    ],
-  )?;
+    ];
+    if let Some(value) = database_url.as_ref() {
+      worker_extra_env.push(("METACELLS_DB_BACKEND", "postgres".to_string()));
+      worker_extra_env.push(("DATABASE_URL", value.clone()));
+    }
 
-  let mut children = vec![nats_child, child];
-  if !worker_entry.as_os_str().is_empty() {
     set_startup_detail(window, "Launching bundled worker...");
     let worker_child = spawn_backend_process(
       &node_binary,
@@ -457,21 +569,19 @@ fn start_bundled_backend(
         .parent()
         .ok_or_else(|| String::from("Failed to resolve bundled worker directory"))?,
       &app_url,
-      &sqlite_state_path,
-      &sqlite_runtime_path,
-      &sqlite_legacy_path,
+      sqlite_paths.as_ref(),
       &worker_log_path,
-      &[
-        ("METACELLS_ROLE", "worker".to_string()),
-        ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
-        ("METACELLS_NATS_URL", nats_url.clone()),
-        ("NATS_URL", nats_url.clone()),
-      ],
+      &worker_extra_env,
     )?;
+    set_startup_detail(window, "Bundled worker process started.");
     children.push(worker_child);
+  } else {
+    set_startup_detail(window, "No bundled worker entry configured.");
   }
 
+  set_startup_detail(window, "Waiting for bundled backend health check...");
   wait_for_http(&app_url, STARTUP_TIMEOUT)?;
+  set_startup_detail(window, "Bundled backend health check passed.");
   write_bootstrap_log(app, &format!("start_bundled_backend.ready {}", app_url));
 
   Ok(LaunchTarget {
@@ -615,6 +725,14 @@ fn staged_runtime_matches(
   }
   if !manifest.nats_server.is_empty() && !staged_root.join(&manifest.nats_server).exists() {
     return false;
+  }
+  if manifest.database_backend == "postgres" {
+    if manifest.postgres_binary.is_empty() || !staged_root.join(&manifest.postgres_binary).exists() {
+      return false;
+    }
+    if manifest.postgres_initdb.is_empty() || !staged_root.join(&manifest.postgres_initdb).exists() {
+      return false;
+    }
   }
   true
 }
@@ -783,6 +901,41 @@ fn read_runtime_manifest(runtime_root: &Path) -> Result<RuntimeManifest, String>
     .unwrap_or("")
     .trim()
     .to_string();
+  let database_backend = manifest_json
+    .get("database")
+    .and_then(|database| database.get("backend"))
+    .and_then(|value| value.as_str())
+    .ok_or_else(|| String::from("Runtime manifest is missing database.backend"))?
+    .trim()
+    .to_lowercase();
+  let postgres_binary = manifest_json
+    .get("database")
+    .and_then(|database| database.get("postgres"))
+    .and_then(|value| value.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let postgres_initdb = manifest_json
+    .get("database")
+    .and_then(|database| database.get("initdb"))
+    .and_then(|value| value.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let postgres_lib_dir = manifest_json
+    .get("database")
+    .and_then(|database| database.get("libDir"))
+    .and_then(|value| value.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let postgres_pkglib_dir = manifest_json
+    .get("database")
+    .and_then(|database| database.get("pkglibDir"))
+    .and_then(|value| value.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
 
   if backend_main.is_empty() {
     return Err(String::from("Runtime manifest is missing backend.main"));
@@ -790,12 +943,23 @@ fn read_runtime_manifest(runtime_root: &Path) -> Result<RuntimeManifest, String>
   if node_binary.is_empty() {
     return Err(String::from("Runtime manifest is missing node.binary"));
   }
+  if database_backend != "postgres" && database_backend != "sqlite" {
+    return Err(format!(
+      "Runtime manifest database.backend must be postgres or sqlite, got {}",
+      database_backend
+    ));
+  }
 
   Ok(RuntimeManifest {
     backend_main,
     node_binary,
     worker_main,
     nats_server,
+    database_backend,
+    postgres_binary,
+    postgres_initdb,
+    postgres_lib_dir,
+    postgres_pkglib_dir,
   })
 }
 
@@ -812,19 +976,20 @@ fn spawn_backend_process(
   server_entry: &Path,
   cwd: &Path,
   app_url: &str,
-  sqlite_state_path: &Path,
-  sqlite_runtime_path: &Path,
-  sqlite_legacy_path: &Path,
+  sqlite_paths: Option<&SqlitePaths>,
   log_path: &Path,
   extra_env: &[(&str, String)],
 ) -> Result<Child, String> {
   let mut command = Command::new(node_binary);
   command.arg(server_entry);
   command.current_dir(cwd);
+  command.env("PWD", cwd);
   command.env("PORT", app_url_port(app_url)?.to_string());
-  command.env("SQLITE_STATE_PATH", sqlite_state_path);
-  command.env("SQLITE_RUNTIME_PATH", sqlite_runtime_path);
-  command.env("SQLITE_PATH", sqlite_legacy_path);
+  if let Some(paths) = sqlite_paths {
+    command.env("SQLITE_STATE_PATH", &paths.state_path);
+    command.env("SQLITE_RUNTIME_PATH", &paths.runtime_path);
+    command.env("SQLITE_PATH", &paths.legacy_path);
+  }
   command.env("BIND_IP", "127.0.0.1");
   command.stdin(Stdio::null());
   for (name, value) in extra_env.iter() {
@@ -845,6 +1010,234 @@ fn spawn_backend_process(
   command
     .spawn()
     .map_err(|error| format!("Failed to spawn backend process {}: {error}", node_binary.display()))
+}
+
+fn postgres_library_path(runtime_root: &Path, manifest: &RuntimeManifest) -> String {
+  let mut paths = Vec::new();
+  if !manifest.postgres_lib_dir.is_empty() {
+    paths.push(runtime_root.join(&manifest.postgres_lib_dir));
+  }
+  if !manifest.postgres_pkglib_dir.is_empty() {
+    paths.push(runtime_root.join(&manifest.postgres_pkglib_dir));
+  }
+  paths
+    .into_iter()
+    .map(|path| path.display().to_string())
+    .collect::<Vec<_>>()
+    .join(":")
+}
+
+fn apply_postgres_runtime_env(command: &mut Command, runtime_root: &Path, manifest: &RuntimeManifest) {
+  let library_path = postgres_library_path(runtime_root, manifest);
+  if !library_path.is_empty() {
+    command.env("DYLD_LIBRARY_PATH", &library_path);
+    command.env("LD_LIBRARY_PATH", &library_path);
+  }
+}
+
+fn patch_postgres_share_library_paths(runtime_root: &Path, manifest: &RuntimeManifest) -> Result<(), String> {
+  if manifest.postgres_lib_dir.is_empty() {
+    return Ok(());
+  }
+  let share_dir = runtime_root.join("postgres").join("share");
+  if !share_dir.exists() {
+    return Ok(());
+  }
+  let lib_dir = runtime_root.join(&manifest.postgres_lib_dir);
+  let replacement = format!("{}/", lib_dir.display());
+  let mut stack = vec![share_dir];
+
+  while let Some(current_path) = stack.pop() {
+    let entries = fs::read_dir(&current_path)
+      .map_err(|error| format!("Failed to read Postgres share dir {}: {error}", current_path.display()))?;
+    for entry in entries {
+      let entry = entry.map_err(|error| format!("Failed to read Postgres share entry: {error}"))?;
+      let entry_path = entry.path();
+      let file_type = entry
+        .file_type()
+        .map_err(|error| format!("Failed to inspect Postgres share entry {}: {error}", entry_path.display()))?;
+      if file_type.is_dir() {
+        stack.push(entry_path);
+        continue;
+      }
+      if !file_type.is_file() {
+        continue;
+      }
+      let source = match fs::read_to_string(&entry_path) {
+        Ok(value) => value,
+        Err(_) => continue,
+      };
+      if !source.contains("$libdir/") {
+        continue;
+      }
+      let patched = source.replace("$libdir/", &replacement);
+      fs::write(&entry_path, patched)
+        .map_err(|error| format!("Failed to patch Postgres share file {}: {error}", entry_path.display()))?;
+    }
+  }
+
+  Ok(())
+}
+
+fn ensure_postgres_fixed_runtime_links(runtime_root: &Path) -> Result<(), String> {
+  #[cfg(unix)]
+  {
+    let links = [
+      (POSTGRES_FIXED_LIB_DIR, runtime_root.join("postgres").join("lib")),
+      (POSTGRES_FIXED_SHARE_DIR, runtime_root.join("postgres").join("share")),
+    ];
+    for (link_path, target_path) in links {
+      let link = Path::new(link_path);
+      if link.exists() || link.symlink_metadata().is_ok() {
+        fs::remove_file(link)
+          .map_err(|error| format!("Failed to remove stale Postgres runtime link {}: {error}", link.display()))?;
+      }
+      unix_fs::symlink(&target_path, link).map_err(|error| {
+        format!(
+          "Failed to create Postgres runtime link {} -> {}: {error}",
+          link.display(),
+          target_path.display()
+        )
+      })?;
+    }
+  }
+  Ok(())
+}
+
+fn make_executable_if_needed(path: &Path) -> Result<(), String> {
+  #[cfg(unix)]
+  {
+    let metadata = fs::metadata(path)
+      .map_err(|error| format!("Failed to inspect executable {}: {error}", path.display()))?;
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions)
+      .map_err(|error| format!("Failed to set executable permissions {}: {error}", path.display()))?;
+  }
+  Ok(())
+}
+
+fn materialize_postgres_binary(
+  runtime_root: &Path,
+  manifest_relative_path: &str,
+  data_dir: &Path,
+) -> Result<PathBuf, String> {
+  let source_path = runtime_root.join(manifest_relative_path);
+  if !manifest_relative_path.ends_with(".masked") {
+    return Ok(source_path);
+  }
+  let file_name = source_path
+    .file_name()
+    .and_then(|value| value.to_str())
+    .unwrap_or("postgres-bin")
+    .trim_end_matches(".masked")
+    .to_string();
+  let target_dir = data_dir
+    .parent()
+    .ok_or_else(|| format!("Failed to resolve Postgres data parent {}", data_dir.display()))?
+    .join("bin");
+  fs::create_dir_all(&target_dir)
+    .map_err(|error| format!("Failed to create Postgres bin dir {}: {error}", target_dir.display()))?;
+  let target_path = target_dir.join(file_name);
+
+  let mut bytes = fs::read(&source_path)
+    .map_err(|error| format!("Failed to read bundled Postgres binary {}: {error}", source_path.display()))?;
+  for byte in bytes.iter_mut() {
+    *byte ^= 0xff;
+  }
+  fs::write(&target_path, bytes)
+    .map_err(|error| format!("Failed to write Postgres binary {}: {error}", target_path.display()))?;
+  make_executable_if_needed(&target_path)?;
+  Ok(target_path)
+}
+
+fn ensure_postgres_data_dir(
+  runtime_root: &Path,
+  manifest: &RuntimeManifest,
+  data_dir: &Path,
+  log_path: &Path,
+) -> Result<(), String> {
+  ensure_postgres_fixed_runtime_links(runtime_root)?;
+  if data_dir.join("PG_VERSION").exists() {
+    return Ok(());
+  }
+  fs::create_dir_all(data_dir)
+    .map_err(|error| format!("Failed to create Postgres data dir {}: {error}", data_dir.display()))?;
+  patch_postgres_share_library_paths(runtime_root, manifest)?;
+
+  let initdb_binary = materialize_postgres_binary(runtime_root, &manifest.postgres_initdb, data_dir)?;
+  let mut command = Command::new(&initdb_binary);
+  command.arg("-D");
+  command.arg(data_dir);
+  command.arg("-L");
+  command.arg(runtime_root.join("postgres").join("share"));
+  command.arg("-A");
+  command.arg("trust");
+  command.arg("-U");
+  command.arg("metacells");
+  command.arg("--encoding=UTF8");
+  command.arg("--locale=C");
+  command.stdin(Stdio::null());
+  apply_postgres_runtime_env(&mut command, runtime_root, manifest);
+
+  let log_file = fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(log_path)
+    .map_err(|error| format!("Failed to open log file {}: {error}", log_path.display()))?;
+  let stderr_log = log_file
+    .try_clone()
+    .map_err(|error| format!("Failed to clone log file handle: {error}"))?;
+  command.stdout(Stdio::from(log_file));
+  command.stderr(Stdio::from(stderr_log));
+
+  let status = command
+    .status()
+    .map_err(|error| format!("Failed to run Postgres initdb {}: {error}", initdb_binary.display()))?;
+  if status.success() {
+    Ok(())
+  } else {
+    Err(format!("Postgres initdb failed with status {status}"))
+  }
+}
+
+fn spawn_postgres_process(
+  runtime_root: &Path,
+  manifest: &RuntimeManifest,
+  data_dir: &Path,
+  socket_dir: &Path,
+  port: u16,
+  log_path: &Path,
+) -> Result<Child, String> {
+  ensure_postgres_data_dir(runtime_root, manifest, data_dir, log_path)?;
+
+  let postgres_binary = materialize_postgres_binary(runtime_root, &manifest.postgres_binary, data_dir)?;
+  let mut command = Command::new(&postgres_binary);
+  command.arg("-D");
+  command.arg(data_dir);
+  command.arg("-h");
+  command.arg("127.0.0.1");
+  command.arg("-p");
+  command.arg(port.to_string());
+  command.arg("-k");
+  command.arg(socket_dir);
+  command.stdin(Stdio::null());
+  apply_postgres_runtime_env(&mut command, runtime_root, manifest);
+
+  let log_file = fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(log_path)
+    .map_err(|error| format!("Failed to open log file {}: {error}", log_path.display()))?;
+  let stderr_log = log_file
+    .try_clone()
+    .map_err(|error| format!("Failed to clone log file handle: {error}"))?;
+  command.stdout(Stdio::from(log_file));
+  command.stderr(Stdio::from(stderr_log));
+
+  command
+    .spawn()
+    .map_err(|error| format!("Failed to spawn Postgres {}: {error}", postgres_binary.display()))
 }
 
 fn spawn_nats_process(

@@ -2,6 +2,9 @@ import { invokeRpc, isClient, isServer, tick } from './runtime-test-helpers.js';
 import assert from 'assert';
 import { registerWorkbookSpecTests } from './workbook-spec-framework.js';
 
+process.env.METACELLS_EXTENSION_PROFILE =
+  process.env.METACELLS_EXTENSION_PROFILE || 'app-internal-full';
+
 const HUB_TEST_AUTH_TOKEN = ['hub', 'token'].join('-');
 
 describe('metacells', function () {
@@ -6668,6 +6671,57 @@ describe('metacells', function () {
       );
     });
 
+    it('exposes tableAI in formula context', async function () {
+      const { FormulaEngine } =
+        await import('../imports/engine/formula-engine.js');
+
+      const cells = {
+        A1: '=tableAI("ops triage", 3, 3)',
+      };
+      const calls = [];
+      const storageService = {
+        getCellValue(sheetId, cellId) {
+          return cells[cellId] || '';
+        },
+        getCellState() {
+          return 'resolved';
+        },
+        getCellFormat() {
+          return 'text';
+        },
+        getCellMeta() {
+          return null;
+        },
+        resolveNamedCell() {
+          return null;
+        },
+        listGeneratedCellsBySource() {
+          return [];
+        },
+      };
+      const formulaEngine = new FormulaEngine(
+        storageService,
+        {
+          askTable(prompt, cols, rows) {
+            calls.push([prompt, cols, rows]);
+            return [['Owner', 'Priority', 'Next action']];
+          },
+        },
+        () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+        Object.keys(cells),
+      );
+      const runtimeMeta = {};
+
+      assert.strictEqual(
+        formulaEngine.evaluateCell('sheet-1', 'A1', {}, { runtimeMeta }),
+        '...',
+      );
+      assert.deepStrictEqual(calls, [['ops triage', 3, 3]]);
+      assert.deepStrictEqual(runtimeMeta.spillMatrix, [
+        ['Owner', 'Priority', 'Next action'],
+      ]);
+    });
+
     it('stores empty mention params as empty values and exposes display placeholders', async function () {
       const { FormulaEngine } =
         await import('../imports/engine/formula-engine.js');
@@ -7307,10 +7361,12 @@ describe('metacells', function () {
       assert.ok(providers.some((item) => item.id === 'openai'));
       assert.ok(providers.some((item) => item.id === 'aws-bedrock'));
       assert.ok(providers.some((item) => item.id === 'corporate-ai-model'));
+      assert.ok(providers.some((item) => item.id === 'ltx-video'));
       assert.ok(providers.some((item) => item.id === 'ltx-video-generator'));
       assert.ok(providers.some((item) => item.id === 'lm-studio'));
       assert.ok(manifest.some((item) => item.file === 'AWS_BEDROCK.js'));
       assert.ok(manifest.some((item) => item.file === 'CORPORATE_AI_MODEL.js'));
+      assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO.js'));
       assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO_GENERATOR.js'));
       assert.ok(manifest.some((item) => item.file === 'LM_STUDIO.js'));
       assert.ok(
@@ -7405,6 +7461,159 @@ describe('metacells', function () {
             openaiBefore?.lastTestConfigSignature || '',
           ),
           enabled: openaiBefore?.enabled !== false,
+        });
+      }
+    });
+
+    it('keeps LM Studio auto-detect provider tests valid after live model normalization', async function () {
+      const { buildProviderTestSignature, providerHasMatchingTest } =
+        await import('../imports/api/settings/provider-status.js');
+      const testedProvider = {
+        id: 'lm-studio',
+        name: 'LM Studio',
+        type: 'lm_studio',
+        baseUrl: 'http://127.0.0.1:1234/v1',
+        model: '',
+        defaultModelId: '',
+        apiKey: '',
+        enabled: true,
+      };
+      const normalizedProvider = {
+        ...testedProvider,
+        model: 'qwen2-vl-7b-instruct',
+        defaultModelId: 'qwen2-vl-7b-instruct',
+        liveModelCatalog: {
+          providerId: 'lm-studio',
+          providerType: 'lm_studio',
+          models: [
+            {
+              id: 'qwen2-vl-7b-instruct',
+              capabilities: {
+                text2text: true,
+                image2text: true,
+              },
+            },
+          ],
+        },
+        lastTestAt: '2026-04-25T00:00:00.000Z',
+        lastTestConfigSignature: buildProviderTestSignature(testedProvider),
+      };
+
+      assert.strictEqual(providerHasMatchingTest(normalizedProvider), true);
+
+      assert.strictEqual(
+        providerHasMatchingTest({
+          ...normalizedProvider,
+          baseUrl: 'http://127.0.0.1:4321/v1',
+        }),
+        false,
+      );
+    });
+
+    it('keeps LM Studio vision capability defaults from the live model catalog', async function () {
+      const {
+        AppSettings,
+        DEFAULT_SETTINGS_ID,
+      } = await import('../imports/api/settings/index.js');
+      const settingsBefore = await invokeRpc('settings.get');
+      const lmStudioBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'lm-studio',
+      );
+      const visionModelId = 'qwen2-vl-7b-instruct';
+
+      try {
+        await AppSettings.updateAsync(
+          { _id: DEFAULT_SETTINGS_ID },
+          {
+            $set: {
+              aiProviderModelCatalogs: {
+                ...(settingsBefore.aiProviderModelCatalogs || {}),
+                'lm-studio': {
+                  providerId: 'lm-studio',
+                  providerType: 'lm_studio',
+                  baseUrl: 'http://127.0.0.1:1234/v1',
+                  fetchedAt: '2026-04-25T00:00:00.000Z',
+                  models: [
+                    {
+                      id: visionModelId,
+                      name: visionModelId,
+                      ownedBy: 'local',
+                      inputModalities: ['text', 'image'],
+                      outputModalities: ['text'],
+                      supportedGenerationMethods: [],
+                      capabilities: {
+                        text2text: true,
+                        image2text: true,
+                        imageGeneration: false,
+                        videoGeneration: false,
+                        audioGeneration: false,
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        );
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'lm-studio',
+          name: 'LM Studio',
+          type: 'lm_studio',
+          baseUrl: 'http://127.0.0.1:1234/v1',
+          model: visionModelId,
+          apiKey: '',
+          enabled: true,
+        });
+
+        const savedDefaults = await invokeRpc('settings.updateDefaultAIProviders', {
+          ...settingsBefore.defaultAIProviders,
+          image2text: {
+            providerId: 'lm-studio',
+            modelId: visionModelId,
+          },
+        });
+
+        assert.deepStrictEqual(savedDefaults.image2text, {
+          providerId: 'lm-studio',
+          modelId: visionModelId,
+        });
+
+        const settingsAfter = await invokeRpc('settings.get');
+        assert.deepStrictEqual(settingsAfter.defaultAIProviders.image2text, {
+          providerId: 'lm-studio',
+          modelId: visionModelId,
+        });
+        const lmStudioAfter = settingsAfter.aiProviders.find(
+          (item) => item && item.id === 'lm-studio',
+        );
+        assert.strictEqual(
+          lmStudioAfter.capabilities.image2text.defaultModelId,
+          visionModelId,
+        );
+      } finally {
+        await AppSettings.updateAsync(
+          { _id: DEFAULT_SETTINGS_ID },
+          {
+            $set: {
+              aiProviderModelCatalogs: settingsBefore.aiProviderModelCatalogs || {},
+              defaultAIProviders: settingsBefore.defaultAIProviders,
+            },
+          },
+        );
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'lm-studio',
+          name: lmStudioBefore?.name || 'LM Studio',
+          type: lmStudioBefore?.type || 'lm_studio',
+          baseUrl: lmStudioBefore?.baseUrl || 'http://127.0.0.1:1234/v1',
+          model: lmStudioBefore?.model || '',
+          apiKey: lmStudioBefore?.apiKey || '',
+          inferVideoParamsFromPrompt:
+            lmStudioBefore?.inferVideoParamsFromPrompt === true,
+          lastTestAt: lmStudioBefore?.lastTestAt || null,
+          lastTestConfigSignature: String(
+            lmStudioBefore?.lastTestConfigSignature || '',
+          ),
+          enabled: lmStudioBefore?.enabled !== false,
         });
       }
     });
@@ -7802,6 +8011,125 @@ describe('metacells', function () {
       }
     });
 
+    it('queues hosted LTX image-to-video when VIDEO has a reference image', async function () {
+      const originalFetch = global.fetch;
+      const settingsBefore = await invokeRpc('settings.get');
+      const videoProviderBefore = settingsBefore.aiProviders.find(
+        (item) => item && item.id === 'ltx-video',
+      );
+      const calls = [];
+      const firstFrameBytes = Buffer.from([137, 80, 78, 71, 10, 20, 30, 40]);
+      const { createBinaryArtifact } = await import('../imports/api/artifacts/index.js');
+      const frameArtifact = await createBinaryArtifact({
+        base64Data: firstFrameBytes.toString('base64'),
+        mimeType: 'image/png',
+        fileName: 'frame.png',
+      });
+
+      global.fetch = async (url, options = {}) => {
+        const target = String(url || '');
+        const method = String(options.method || 'GET').toUpperCase();
+        const headers = options.headers && typeof options.headers === 'object'
+          ? { ...options.headers }
+          : {};
+        const call = {
+          url: target,
+          method,
+          headers,
+          body: typeof options.body === 'string' ? JSON.parse(options.body) : null,
+        };
+        calls.push(call);
+
+        if (target === 'https://api.ltx.video/v1/image-to-video' && method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get(name) {
+                return String(name || '').toLowerCase() === 'content-type'
+                  ? 'video/mp4'
+                  : '';
+              },
+            },
+            async arrayBuffer() {
+              return Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112]).buffer;
+            },
+          };
+        }
+
+        throw new Error(`Unexpected fetch: ${target}`);
+      };
+
+      try {
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'ltx-video',
+          name: 'LTX Video',
+          type: 'ltx_video',
+          baseUrl: 'https://api.ltx.video/v1',
+          model: 'ltx-2-3-pro',
+          apiKey: 'ltx_test_token',
+          enabled: true,
+        });
+        await invokeRpc('settings.updateDefaultAIProviders', {
+          text2text: settingsBefore.defaultAIProviders.text2text,
+          image2text: settingsBefore.defaultAIProviders.image2text,
+          imageGeneration: settingsBefore.defaultAIProviders.imageGeneration,
+          videoGeneration: {
+            providerId: 'ltx-video',
+            modelId: 'ltx-2-3-pro',
+          },
+          audioGeneration: settingsBefore.defaultAIProviders.audioGeneration,
+        });
+
+        const result = await invokeRpc('ai.generateVideoAttachment', 'animate this frame into a slow cinematic push-in', {
+          cacheKey: '',
+          fileName: 'shot.mp4',
+          queueMeta: null,
+          referenceImage: {
+            binaryArtifactId: String(frameArtifact?._id || ''),
+            name: 'frame.png',
+            type: 'image/png',
+          },
+          durationSeconds: 2,
+        });
+
+        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        const createCall = calls.find(
+          (entry) => entry.url === 'https://api.ltx.video/v1/image-to-video',
+        );
+        assert.ok(createCall);
+        assert.strictEqual(createCall.headers.Authorization, 'Bearer ltx_test_token');
+        assert.strictEqual(
+          createCall.body.prompt,
+          'animate this frame into a slow cinematic push-in',
+        );
+        assert.strictEqual(createCall.body.model, 'ltx-2-3-pro');
+        assert.strictEqual(createCall.body.duration, 2);
+        assert.strictEqual(createCall.body.resolution, '1920x1080');
+        assert.strictEqual(createCall.body.fps, 24);
+        assert.strictEqual(createCall.body.generate_audio, true);
+        assert.strictEqual(
+          createCall.body.image_uri,
+          `data:image/png;base64,${firstFrameBytes.toString('base64')}`,
+        );
+        assert.ok(
+          !calls.some((entry) => entry.url === 'https://api.ltx.video/v1/text-to-video'),
+        );
+      } finally {
+        global.fetch = originalFetch;
+        await invokeRpc('settings.updateDefaultAIProviders', settingsBefore.defaultAIProviders);
+        await invokeRpc('settings.upsertAIProvider', {
+          id: 'ltx-video',
+          name: videoProviderBefore?.name || 'LTX Video',
+          type: videoProviderBefore?.type || 'ltx_video',
+          baseUrl: videoProviderBefore?.baseUrl || 'https://api.ltx.video/v1',
+          model: videoProviderBefore?.model || 'ltx-2-3-pro',
+          apiKey: videoProviderBefore?.apiKey || '',
+          enabled: videoProviderBefore?.enabled !== false,
+        });
+      }
+    });
+
     it('infers local video generator parameters from the prompt with the text provider when enabled', async function () {
       const originalFetch = global.fetch;
       const settingsBefore = await invokeRpc('settings.get');
@@ -7868,9 +8196,8 @@ describe('metacells', function () {
                         parameters: {
                           width: 960,
                           height: 576,
-                          duration_seconds: 4,
-                          fps: 30,
-                          audio_required: true,
+                          duration_seconds: 10,
+                          fps: 24,
                           num_inference_steps: 15,
                           guidance_scale: 4.5,
                           seed: 123,
@@ -7969,7 +8296,7 @@ describe('metacells', function () {
 
         const result = await invokeRpc(
           'ai.generateVideoAttachment',
-          'A cinematic fox turning toward camera in soft morning light',
+          '10 sec video : a girl - dancing staying on the big blue wooden ball. she is dressing long yellow air dress and big red hat of wizard. camera focuses on her face, eyes. then camera moves back and we see the whole girl and ball. she starts to run over the ball and the jumps with right leg flying up',
           {
             cacheKey: '',
             fileName: 'fox.mp4',
@@ -7995,10 +8322,13 @@ describe('metacells', function () {
         assert.ok(
           String(chatCall.body?.messages?.[1]?.content || '').includes('Prefer returning duration_seconds'),
         );
+        assert.ok(
+          String(chatCall.body?.messages?.[1]?.content || '').includes('10 sec video : a girl'),
+        );
         assert.strictEqual(createCall.body.parameters.width, 960);
         assert.strictEqual(createCall.body.parameters.height, 576);
         assert.strictEqual(createCall.body.parameters.fps, 24);
-        assert.strictEqual(createCall.body.parameters.num_frames, 97);
+        assert.strictEqual(createCall.body.parameters.num_frames, 241);
         assert.strictEqual(createCall.body.parameters.num_inference_steps, 15);
         assert.strictEqual(createCall.body.parameters.guidance_scale, 4.5);
         assert.strictEqual(createCall.body.parameters.seed, 123);

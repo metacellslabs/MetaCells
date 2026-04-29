@@ -62,6 +62,10 @@ export function installAttachmentMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setupAttachmentControls = function () {
     if (this._attachmentControlsSetupRequested) return;
     this._attachmentControlsSetupRequested = true;
+    loadAttachmentUploadRuntime().then((upload) => {
+      upload.setupAttachmentUploadControls(this);
+      if (typeof this.publishUiState === 'function') this.publishUiState();
+    });
     loadAttachmentChannelBindingRuntime().then((channelBinding) => {
       channelBinding.setupChannelBindingControls(this);
       if (typeof this.publishUiState === 'function') this.publishUiState();
@@ -115,12 +119,24 @@ export function installAttachmentMethods(SpreadsheetApp) {
   };
 
   SpreadsheetApp.prototype.prepareActiveCellAttachmentSelection = function () {
+    if (
+      attachmentUploadRuntimeLoaded &&
+      typeof attachmentUploadRuntimeLoaded.prepareActiveCellAttachmentSelection === 'function'
+    ) {
+      return attachmentUploadRuntimeLoaded.prepareActiveCellAttachmentSelection(this);
+    }
     return loadAttachmentUploadRuntime().then((upload) =>
       upload.prepareActiveCellAttachmentSelection(this),
     );
   };
 
   SpreadsheetApp.prototype.commitPendingAttachmentSelection = function (file) {
+    if (
+      attachmentUploadRuntimeLoaded &&
+      typeof attachmentUploadRuntimeLoaded.commitPendingAttachmentSelection === 'function'
+    ) {
+      return attachmentUploadRuntimeLoaded.commitPendingAttachmentSelection(this, file);
+    }
     return loadAttachmentUploadRuntime().then((upload) =>
       upload.commitPendingAttachmentSelection(this, file),
     );

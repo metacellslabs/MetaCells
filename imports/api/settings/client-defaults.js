@@ -22,3 +22,8 @@ export const DEFAULT_JOB_SETTINGS = {
   fileExtractLeaseTimeoutMs: 60000,
   fileExtractHeartbeatIntervalMs: 15000,
 };
+export const DEFAULT_BILLING_SETTINGS = {
+  autoTopUpEnabled: false,
+  autoTopUpThresholdCents: 500,
+  autoTopUpAmountCents: 1000,
+};

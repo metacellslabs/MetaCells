@@ -461,6 +461,30 @@ function getVisibleAIPromptForReuse(rawValue, metaValue) {
   );
 }
 
+function getExpandedVisibleAIPromptForReuse(storageService, sheetId, rawValue, metaValue) {
+  const visiblePrompt = getVisibleAIPromptForReuse(rawValue, metaValue);
+  if (!visiblePrompt || !storageService) return visiblePrompt;
+  return visiblePrompt.replace(/@([A-Za-z]+[0-9]+)/g, (match, cellId) => {
+    const normalizedCellId = String(cellId || '').toUpperCase();
+    if (!normalizedCellId) return match;
+    const state =
+      typeof storageService.getCellState === 'function'
+        ? String(storageService.getCellState(sheetId, normalizedCellId) || '')
+        : '';
+    if (state && state !== 'resolved') return match;
+    const displayValue =
+      typeof storageService.getCellDisplayValue === 'function'
+        ? String(storageService.getCellDisplayValue(sheetId, normalizedCellId) || '')
+        : '';
+    if (displayValue) return displayValue;
+    const computedValue =
+      typeof storageService.getCellComputedValue === 'function'
+        ? String(storageService.getCellComputedValue(sheetId, normalizedCellId) || '')
+        : '';
+    return computedValue || match;
+  });
+}
+
 function firstScalar(value) {
   if (Array.isArray(value)) {
     if (!value.length) return '';
@@ -1577,10 +1601,17 @@ export function canReuseComputedCell(
     const normalizedValue = String(value || '').trim();
     const normalizedRaw = String(raw || '').trim();
     const normalizedPrompt = getVisibleAIPromptForReuse(raw, meta);
+    const normalizedExpandedPrompt = getExpandedVisibleAIPromptForReuse(
+      storageService,
+      sheetId,
+      raw,
+      meta,
+    ).trim();
     if (
       !normalizedValue ||
       normalizedValue === normalizedRaw ||
-      (normalizedPrompt && normalizedValue === normalizedPrompt)
+      (normalizedPrompt && normalizedValue === normalizedPrompt) ||
+      (normalizedExpandedPrompt && normalizedValue === normalizedExpandedPrompt)
     ) {
       return false;
     }

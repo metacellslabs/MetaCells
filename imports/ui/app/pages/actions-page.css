@@ -53,10 +53,10 @@
   width: max-content;
   max-width: 100%;
   padding: 4px;
-  border: 1px solid var(--accent-alpha-2);
+  border: 0;
   border-radius: calc(var(--control-radius-sm) + 6px);
   background: var(--surface-alpha-1);
-  box-shadow: 0 1px 0 var(--ink-alpha-1);
+  box-shadow: none;
 }
 
 .actions-page__topbar-actions .app-page-back-link,
@@ -69,6 +69,7 @@
   --ui-dropdown-bg: transparent;
   --ui-dropdown-bg-hover: var(--surface-alpha-2);
   --ui-dropdown-border: transparent;
+  --ui-dropdown-border-hover: transparent;
 }
 
 .actions-page__count {

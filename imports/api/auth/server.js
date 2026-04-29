@@ -3,6 +3,7 @@ import {
   appendAppAuthResultToReturnTarget,
   authenticateAccessToken,
   buildAppAuthCallbackUrl,
+  exchangeOneTimeAccessToken,
   getAppAuthConfig,
   getPublicAppAuthConfig,
   isAppAuthEnabled,
@@ -288,6 +289,7 @@ export function registerAppAuthRoutes(app) {
   });
 
   app.get('/api/auth/session', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     if (!isAppAuthEnabled()) {
       res.json({
         enabled: false,
@@ -344,6 +346,39 @@ export function registerAppAuthRoutes(app) {
       sendUnauthorized(
         res,
         normalizeText(error && error.message) || 'Invalid or expired refresh token',
+      );
+    }
+  });
+
+  app.post('/api/auth/one-time/exchange', async (req, res) => {
+    if (!isAppAuthEnabled()) {
+      res.status(400).json({
+        error: 'Authentication is disabled',
+        errorType: 'auth-disabled',
+        statusCode: 400,
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const token = normalizeText(body.token || body.oneTimeToken);
+    if (!token) {
+      res.status(400).json({
+        error: 'One-time token is required',
+        errorType: 'auth-one-time-token-required',
+        statusCode: 400,
+      });
+      return;
+    }
+
+    try {
+      const session = await exchangeOneTimeAccessToken(token);
+      res.json(session);
+    } catch (error) {
+      sendUnauthorized(
+        res,
+        normalizeText(error && (error.reason || error.message)) ||
+          'Invalid or expired one-time token',
       );
     }
   });

@@ -575,6 +575,39 @@ function parseScript(text) {
       continue;
     }
 
+    match = /^cell_wrap\s+([A-Z]+[1-9][0-9]*(?::[A-Z]+[1-9][0-9]*)?)\s+(on|off|true|false)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'cell_wrap',
+        range: String(match[1] || '').toUpperCase(),
+        enabled: /^(on|true)$/i.test(String(match[2] || '')),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^column_width\s+([A-Z]+)\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'column_width',
+        column: String(match[1] || '').toUpperCase(),
+        width: Number(match[2] || 0),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^row_height\s+([1-9][0-9]*)\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'row_height',
+        row: Number(match[1] || 0),
+        height: Number(match[2] || 0),
+        line: index + 1,
+      });
+      continue;
+    }
+
     match = /^media_start\s+(.+)$/i.exec(line);
     if (match) {
       const parsed = parseMediaTarget(match[1]);
@@ -980,6 +1013,18 @@ async function executeSingleScript(args) {
           entry.text = step.text;
           entry.inputType = step.inputType;
           entry.vector = step.vector;
+        } else if (step.type === 'cell_wrap') {
+          await setCellWrap(page, step.range, step.enabled);
+          entry.range = step.range;
+          entry.enabled = step.enabled;
+        } else if (step.type === 'column_width') {
+          await setColumnWidth(page, step.column, step.width);
+          entry.column = step.column;
+          entry.width = step.width;
+        } else if (step.type === 'row_height') {
+          await setRowHeight(page, step.row, step.height);
+          entry.row = step.row;
+          entry.height = step.height;
         } else if (step.type === 'media_start') {
           if (activeRecorder) {
             throw new Error(`Recording already active: ${activeRecording && activeRecording.outputPath ? activeRecording.outputPath : ''}`);
@@ -1486,9 +1531,98 @@ async function getSelectorCropRegion(page, selector) {
   const normalizedSelector = String(selector || '').trim();
   if (!normalizedSelector) return null;
   return page.evaluate((targetSelector) => {
-    const element = document.querySelector(targetSelector);
-    if (!element) throw new Error(`Media region selector not found: ${targetSelector}`);
-    const rect = element.getBoundingClientRect();
+    function columnLabelToIndex(label) {
+      var text = String(label || '').toUpperCase();
+      var index = 0;
+      for (var i = 0; i < text.length; i += 1) {
+        var code = text.charCodeAt(i);
+        if (code < 65 || code > 90) return 0;
+        index = index * 26 + (code - 64);
+      }
+      return index;
+    }
+    function columnIndexToLabel(index) {
+      var n = Number(index) || 0;
+      var label = '';
+      while (n > 0) {
+        var rem = (n - 1) % 26;
+        label = String.fromCharCode(65 + rem) + label;
+        n = Math.floor((n - 1) / 26);
+      }
+      return label;
+    }
+    function parseCellRef(value) {
+      var match = /^([A-Za-z]+)([0-9]+)$/.exec(String(value || '').trim());
+      if (!match) return null;
+      return {
+        col: columnLabelToIndex(match[1]),
+        row: Number(match[2]) || 0,
+      };
+    }
+    function getCellRangeElements(rangeText) {
+      var parts = String(rangeText || '').split(':');
+      var start = parseCellRef(parts[0]);
+      var end = parseCellRef(parts[1] || parts[0]);
+      if (!start || !end || !start.col || !end.col || !start.row || !end.row) {
+        throw new Error(`Invalid media cell range selector: ${targetSelector}`);
+      }
+      var minCol = Math.min(start.col, end.col);
+      var maxCol = Math.max(start.col, end.col);
+      var minRow = Math.min(start.row, end.row);
+      var maxRow = Math.max(start.row, end.row);
+      var elements = [];
+      var corner = document.querySelector('td[data-testid="grid-corner-header"]');
+      if (corner) elements.push(corner);
+      for (var headerCol = minCol; headerCol <= maxCol; headerCol += 1) {
+        var colHeader = document.querySelector(
+          `td[data-testid="grid-column-header"][data-col-index="${headerCol}"]`,
+        );
+        if (colHeader) elements.push(colHeader);
+      }
+      for (var headerRow = minRow; headerRow <= maxRow; headerRow += 1) {
+        var rowHeader = document.querySelector(
+          `td[data-testid="grid-row-header"][data-row-index="${headerRow}"]`,
+        );
+        if (rowHeader) elements.push(rowHeader);
+      }
+      for (var row = minRow; row <= maxRow; row += 1) {
+        for (var col = minCol; col <= maxCol; col += 1) {
+          var cellId = columnIndexToLabel(col) + String(row);
+          var cell = document.querySelector(`td[data-cell-id="${cellId}"]`);
+          if (cell) elements.push(cell);
+        }
+      }
+      if (!elements.length) {
+        throw new Error(`Media cell range selector not found: ${targetSelector}`);
+      }
+      return elements;
+    }
+    function getTargetElements() {
+      var cellRangeMatch = /^cells\s+(.+)$/i.exec(targetSelector);
+      if (cellRangeMatch) return getCellRangeElements(cellRangeMatch[1]);
+      var element = document.querySelector(targetSelector);
+      if (!element) throw new Error(`Media region selector not found: ${targetSelector}`);
+      return [element];
+    }
+    var elements = getTargetElements();
+    var union = null;
+    for (var i = 0; i < elements.length; i += 1) {
+      var elementRect = elements[i].getBoundingClientRect();
+      if (!union) {
+        union = {
+          left: Number(elementRect.left) || 0,
+          top: Number(elementRect.top) || 0,
+          right: Number(elementRect.right) || 0,
+          bottom: Number(elementRect.bottom) || 0,
+        };
+      } else {
+        union.left = Math.min(union.left, Number(elementRect.left) || 0);
+        union.top = Math.min(union.top, Number(elementRect.top) || 0);
+        union.right = Math.max(union.right, Number(elementRect.right) || 0);
+        union.bottom = Math.max(union.bottom, Number(elementRect.bottom) || 0);
+      }
+    }
+    const rect = union;
     const viewportWidth = Math.max(1, Number(window.innerWidth) || 1);
     const viewportHeight = Math.max(1, Number(window.innerHeight) || 1);
     const left = Math.max(0, Math.min(viewportWidth, Number(rect.left) || 0));
@@ -1505,6 +1639,128 @@ async function getSelectorCropRegion(page, selector) {
       viewportHeight,
     };
   }, normalizedSelector);
+}
+
+async function setCellWrap(page, range, enabled) {
+  await page.evaluate(
+    ({ targetRange, wrapEnabled }) => {
+      function columnLabelToIndex(label) {
+        var text = String(label || '').toUpperCase();
+        var index = 0;
+        for (var i = 0; i < text.length; i += 1) {
+          var code = text.charCodeAt(i);
+          if (code < 65 || code > 90) return 0;
+          index = index * 26 + (code - 64);
+        }
+        return index;
+      }
+      function columnIndexToLabel(index) {
+        var n = Number(index) || 0;
+        var label = '';
+        while (n > 0) {
+          var rem = (n - 1) % 26;
+          label = String.fromCharCode(65 + rem) + label;
+          n = Math.floor((n - 1) / 26);
+        }
+        return label;
+      }
+      function parseCellRef(value) {
+        var match = /^([A-Za-z]+)([0-9]+)$/.exec(String(value || '').trim());
+        if (!match) return null;
+        return {
+          col: columnLabelToIndex(match[1]),
+          row: Number(match[2]) || 0,
+        };
+      }
+      var parts = String(targetRange || '').split(':');
+      var start = parseCellRef(parts[0]);
+      var end = parseCellRef(parts[1] || parts[0]);
+      if (!start || !end || !start.col || !end.col || !start.row || !end.row) {
+        throw new Error(`Invalid cell_wrap range: ${targetRange}`);
+      }
+      var app = window.__debugApp;
+      if (!app || !app.storage || typeof app.setCellPresentation !== 'function') {
+        throw new Error('Workbook app is not ready for cell_wrap.');
+      }
+      var minCol = Math.min(start.col, end.col);
+      var maxCol = Math.max(start.col, end.col);
+      var minRow = Math.min(start.row, end.row);
+      var maxRow = Math.max(start.row, end.row);
+      for (var row = minRow; row <= maxRow; row += 1) {
+        for (var col = minCol; col <= maxCol; col += 1) {
+          var cellId = columnIndexToLabel(col) + String(row);
+          var previous =
+            typeof app.storage.getCellPresentation === 'function'
+              ? app.storage.getCellPresentation(app.activeSheetId, cellId) || {}
+              : {};
+          app.setCellPresentation(cellId, {
+            ...previous,
+            wrapText: wrapEnabled === true,
+          });
+        }
+      }
+      if (typeof app.renderCurrentSheetFromStorage === 'function') {
+        app.renderCurrentSheetFromStorage();
+      }
+    },
+    { targetRange: String(range || '').toUpperCase(), wrapEnabled: enabled === true },
+  );
+}
+
+async function setColumnWidth(page, column, width) {
+  await page.evaluate(
+    ({ columnLabel, targetWidth }) => {
+      function columnLabelToIndex(label) {
+        var text = String(label || '').toUpperCase();
+        var index = 0;
+        for (var i = 0; i < text.length; i += 1) {
+          var code = text.charCodeAt(i);
+          if (code < 65 || code > 90) return 0;
+          index = index * 26 + (code - 64);
+        }
+        return index;
+      }
+      var app = window.__debugApp;
+      var colIndex = columnLabelToIndex(columnLabel);
+      var finalWidth = Math.max(1, Number(targetWidth) || 0);
+      if (!app || !app.storage || !app.grid || !colIndex) {
+        throw new Error(`Workbook app is not ready for column_width ${columnLabel}.`);
+      }
+      if (typeof app.storage.setColumnWidth === 'function') {
+        app.storage.setColumnWidth(app.activeSheetId, colIndex, finalWidth);
+      }
+      if (typeof app.grid.setColumnWidth === 'function') {
+        app.grid.setColumnWidth(colIndex, finalWidth);
+      }
+      if (typeof app.grid.updateTableSize === 'function') {
+        app.grid.updateTableSize();
+      }
+    },
+    { columnLabel: String(column || '').toUpperCase(), targetWidth: width },
+  );
+}
+
+async function setRowHeight(page, row, height) {
+  await page.evaluate(
+    ({ rowIndex, targetHeight }) => {
+      var app = window.__debugApp;
+      var finalRow = Math.max(1, Number(rowIndex) || 0);
+      var finalHeight = Math.max(1, Number(targetHeight) || 0);
+      if (!app || !app.storage || !app.grid || !finalRow) {
+        throw new Error(`Workbook app is not ready for row_height ${rowIndex}.`);
+      }
+      if (typeof app.storage.setRowHeight === 'function') {
+        app.storage.setRowHeight(app.activeSheetId, finalRow, finalHeight);
+      }
+      if (typeof app.grid.setRowHeight === 'function') {
+        app.grid.setRowHeight(finalRow, finalHeight);
+      }
+      if (typeof app.grid.updateTableSize === 'function') {
+        app.grid.updateTableSize();
+      }
+    },
+    { rowIndex: row, targetHeight: height },
+  );
 }
 
 function buildCropFilter(region) {
@@ -1547,12 +1803,18 @@ async function finalizeRecording(recording) {
   }
 
   const args = ['-y', '-i', recordPath];
-  if (filters.length) {
+  if (isGifOutputPath(outputPath)) {
+    const filterChain = filters.length ? filters.join(',') : 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos';
+    args.push(
+      '-filter_complex',
+      `${filterChain},split[gif_src][palette_src];[palette_src]palettegen=stats_mode=full[palette];[gif_src][palette]paletteuse=dither=none`,
+      '-loop',
+      '0',
+    );
+  } else if (filters.length) {
     args.push('-vf', filters.join(','));
   }
-  if (isGifOutputPath(outputPath)) {
-    args.push('-loop', '0');
-  } else {
+  if (!isGifOutputPath(outputPath)) {
     args.push('-c:v', 'libvpx-vp9', '-an');
   }
   args.push(outputPath);
@@ -1601,6 +1863,19 @@ async function capturePageScreenshot(page, options = {}) {
   const outputPath = await ensureOutputParent(options.outputPath);
   const selector = String(options.selector || '').trim();
   if (selector) {
+    if (/^cells\s+.+$/i.test(selector)) {
+      const region = await getSelectorCropRegion(page, selector);
+      await page.screenshot({
+        path: outputPath,
+        clip: {
+          x: Math.max(0, Math.floor(Number(region.x) || 0)),
+          y: Math.max(0, Math.floor(Number(region.y) || 0)),
+          width: Math.max(1, Math.ceil(Number(region.width) || 1)),
+          height: Math.max(1, Math.ceil(Number(region.height) || 1)),
+        },
+      });
+      return outputPath;
+    }
     await page.waitForSelector(selector);
     const handle = await page.$(selector);
     if (!handle) throw new Error(`Screenshot selector not found: ${selector}`);

@@ -47,6 +47,20 @@ function isProgressDisplayText(value) {
   );
 }
 
+function getBillingTopUpPathFromText(value) {
+  var text = String(value == null ? '' : value);
+  if (
+    text.indexOf('/billing/top-up') === -1 &&
+    text.indexOf('billing-insufficient-balance') === -1 &&
+    text.toLowerCase().indexOf('top up your metacells balance') === -1 &&
+    text.toLowerCase().indexOf('balance low') === -1
+  ) {
+    return '';
+  }
+  var match = text.match(/\/billing\/top-up[^\s"'<>)]*/);
+  return match ? String(match[0] || '') : '/billing/top-up';
+}
+
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -445,6 +459,11 @@ export class GridManager {
       input.parentElement.removeAttribute('title');
     }
     var normalizedValue = value == null ? '' : String(value);
+    var billingTopUpPath = opts.error
+      ? getBillingTopUpPathFromText(
+          String(opts.errorTitle || '') + '\n' + normalizedValue,
+        )
+      : '';
     var isProgressDisplayValue = isProgressDisplayText(normalizedValue);
     var isConfirmationDisplayValue =
       normalizedValue === 'Waiting for confirmation';
@@ -586,6 +605,12 @@ export class GridManager {
             "<span class='cell-waiting-dot cell-waiting-dot-c'></span>" +
             "<span class='cell-waiting-dot cell-waiting-dot-d'></span>" +
             '</span>';
+        } else if (billingTopUpPath) {
+          output.innerHTML =
+            "<span class='cell-billing-error-text'>Balance low</span>" +
+            "<a class='cell-billing-top-up-link' href='" +
+            this.escapeHtml(billingTopUpPath) +
+            "'>Top up</a>";
         } else {
           output.innerHTML =
             (opts.literal

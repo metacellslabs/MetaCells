@@ -29,6 +29,10 @@ import {
   getActiveAIProvider,
   getSettingsDoc,
 } from '../settings/index.js';
+import {
+  assertBalanceAllowsAICall,
+  recordAIUsageAndDebit,
+} from '../billing/index.js';
 import { getRegisteredAIProviders } from '../settings/providers/index.js';
 import {
   getArtifactText,
@@ -993,6 +997,13 @@ function buildConversationMessages(
 
 async function callProviderChat(messages, settingsContext = null) {
   const provider = await getActiveAIProvider(settingsContext);
+  const billingUserId = normalizeAssistantUserId(
+    settingsContext && settingsContext.userId,
+  );
+  await assertBalanceAllowsAICall({
+    userId: billingUserId,
+    provider,
+  });
   const model = String(
     provider && provider.model
       ? provider.model
@@ -1056,6 +1067,20 @@ async function callProviderChat(messages, settingsContext = null) {
     );
   }
   const data = await response.json();
+  try {
+    await recordAIUsageAndDebit({
+      userId: billingUserId,
+      provider,
+      modelId: model,
+      capabilityKey: 'assistant_chat',
+      responseData: data,
+      jobId:
+        'assistant-chat-' +
+        Date.now() +
+        '-' +
+        Math.random().toString(36).slice(2, 10),
+    });
+  } catch (_billingError) {}
   if (provider.type === 'gemini') {
     return String(extractGeminiResponseText(data) || '');
   }

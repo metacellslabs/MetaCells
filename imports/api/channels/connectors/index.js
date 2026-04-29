@@ -1,4 +1,5 @@
 import { validateChannelConnectorDefinition } from './definition.js';
+import { isChannelConnectorAvailable } from '../../extensions/availability.js';
 
 import _CLAUDE_CODE from './CLAUDE_CODE.js';
 import _CARDS from './CARDS.js';
@@ -17,6 +18,7 @@ import _SHELL from './SHELL.js';
 import _SHAREPOINT from './SHAREPOINT.js';
 import _TELEGRAM from './TELEGRAM.js';
 import _TWITTER from './TWITTER.js';
+import _VOICE from './VOICE.js';
 import _WISE_CARDS from './WISE_CARDS.js';
 
 const ALL_MODULES = {
@@ -37,6 +39,7 @@ const ALL_MODULES = {
   './SHAREPOINT.js': { default: _SHAREPOINT },
   './TELEGRAM.js': { default: _TELEGRAM },
   './TWITTER.js': { default: _TWITTER },
+  './VOICE.js': { default: _VOICE },
   './WISE_CARDS.js': { default: _WISE_CARDS },
 };
 
@@ -84,12 +87,14 @@ function discoverChannelConnectors() {
       }
 
       seenIds[connectorId] = key;
-      connectors.push(definition);
-      manifest.push({
-        file: key.replace(/^\.\//, ''),
-        id: connectorId,
-        discoveryHash: buildDiscoveryHash(key, definition),
-      });
+      if (isChannelConnectorAvailable(definition)) {
+        connectors.push(definition);
+        manifest.push({
+          file: key.replace(/^\.\//, ''),
+          id: connectorId,
+          discoveryHash: buildDiscoveryHash(key, definition),
+        });
+      }
     });
 
   return { connectors, manifest };

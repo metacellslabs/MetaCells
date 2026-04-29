@@ -20,7 +20,10 @@ import {
   createTextArtifact,
   getArtifactBinary,
 } from '../artifacts/index.js';
-import { describeImageWithAI } from '../ai/index.js';
+import {
+  describeImageWithAI,
+  getAISettingsContextFromQueueMeta,
+} from '../ai/index.js';
 import { debugLog } from '../../lib/debug-log.js';
 import { createImageAttachmentThumbnails } from './image-thumbnail-pipeline.js';
 import {
@@ -59,6 +62,9 @@ const queueMetaMatch = Match.Maybe({
   attachmentRequestId: Match.Maybe(String),
   providerId: Match.Maybe(String),
   modelId: Match.Maybe(String),
+  settingsUserId: Match.Maybe(String),
+  ownerUserId: Match.Maybe(String),
+  userId: Match.Maybe(String),
 });
 const extractOptionsMatch = Match.Maybe({
   queueMeta: queueMetaMatch,
@@ -149,11 +155,50 @@ function normalizeQueueMeta(input) {
     attachmentRequestId: String(source.attachmentRequestId || '').trim(),
     providerId: String(source.providerId || '').trim(),
     modelId: String(source.modelId || '').trim(),
+    settingsUserId: String(source.settingsUserId || '').trim(),
+    ownerUserId: String(source.ownerUserId || '').trim(),
+    userId: String(source.userId || '').trim(),
   };
 }
 
 function isImageLikeMime(type) {
   return String(type || '').trim().toLowerCase().indexOf('image/') === 0;
+}
+
+function getImageDescriptionProviderOverride(queueMeta) {
+  const source = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  const providerId = String(source.providerId || '').trim();
+  const modelId = String(source.modelId || '').trim();
+  if (!providerId && !modelId) return null;
+  return { providerId, modelId };
+}
+
+async function describeImageWithVisionDefaultFallback(input, queueMeta) {
+  const providerOverride = getImageDescriptionProviderOverride(queueMeta);
+  const settingsContext = await getAISettingsContextFromQueueMeta(queueMeta);
+  if (!providerOverride) {
+    return describeImageWithAI(input, null, settingsContext);
+  }
+  try {
+    const result = await describeImageWithAI(input, providerOverride, settingsContext);
+    if (result && result.ok === true) return result;
+    if (result && result.reason !== 'select_visual_model') return result;
+  } catch (error) {
+    logFilesExtract('image.describe.override_failed', {
+      providerId: providerOverride.providerId,
+      modelId: providerOverride.modelId,
+      message: String(error && (error.reason || error.message) ? error.reason || error.message : error || '').slice(0, 300),
+    });
+    return {
+      ok: false,
+      reason: 'provider_error',
+      message:
+        error && error.message
+          ? String(error.message)
+          : 'The selected visual model could not describe this image.',
+    };
+  }
+  return describeImageWithAI(input, null, settingsContext);
 }
 
 function buildAttachmentArtifactOwner(queueMeta, binaryArtifactId) {
@@ -310,16 +355,13 @@ async function extractAttachmentContent({
       queueMeta,
       binaryArtifactId,
     });
-    const description = await describeImageWithAI(
+    const description = await describeImageWithVisionDefaultFallback(
       {
         fileName,
         mimeType,
         buffer,
       },
-      {
-        providerId: String((queueMeta && queueMeta.providerId) || '').trim(),
-        modelId: String((queueMeta && queueMeta.modelId) || '').trim(),
-      },
+      queueMeta,
     );
     if (!description || description.ok !== true) {
       return buildImageAttachmentInfoResult(

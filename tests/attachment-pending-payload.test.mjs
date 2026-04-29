@@ -8,7 +8,10 @@ import { Sheets } from '../imports/api/sheets/index.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 import { parseAttachmentSourceValue } from '../imports/api/artifacts/index.js';
 import { serializeAttachmentSource } from '../imports/ui/metacell/runtime/index.js';
-import { startAttachmentSelectionFromSource } from '../imports/ui/metacell/runtime/attachment-selection-facade.js';
+import {
+  clearAttachmentToPlaceholder,
+  startAttachmentSelectionFromSource,
+} from '../imports/ui/metacell/runtime/attachment-selection-facade.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
@@ -108,6 +111,46 @@ test('startAttachmentSelectionFromSource seeds pending attachment metadata befor
     globalThis.document = originalDocument;
     globalThis.window = originalWindow;
   }
+});
+
+test('clearAttachmentToPlaceholder recomputes formulas that mention the cleared attachment', () => {
+  const rawUpdates = [];
+  const computeCalls = [];
+  const app = {
+    buildAttachmentSource: serializeAttachmentSource,
+    applyRawCellUpdate(sheetId, cellId, rawValue) {
+      rawUpdates.push({ sheetId, cellId, rawValue });
+    },
+    computeAll(options) {
+      computeCalls.push(options);
+    },
+    getTransitiveDependentSourceKeysForCell(sheetId, cellId) {
+      if (sheetId === 'sheet-1' && cellId === 'E8') return ['sheet-1:F8'];
+      return [];
+    },
+  };
+
+  const cleared = clearAttachmentToPlaceholder(app, {
+    sheetId: 'sheet-1',
+    cellId: 'E8',
+    clearComputed: true,
+    renderMode: 'sheet',
+  });
+
+  assert.equal(cleared, true);
+  assert.equal(rawUpdates.length, 1);
+  assert.equal(rawUpdates[0].sheetId, 'sheet-1');
+  assert.equal(rawUpdates[0].cellId, 'E8');
+  const attachment = parseAttachmentSourceValue(rawUpdates[0].rawValue);
+  assert.equal(attachment?.content, '');
+  assert.equal(attachment?.contentArtifactId, '');
+  assert.equal(attachment?.pending, false);
+
+  assert.equal(computeCalls.length, 1);
+  assert.deepEqual(computeCalls[0].targetCellIds, ['E8', 'F8']);
+  assert.equal(computeCalls[0].computeReason, 'attachment-clear');
+  assert.equal(computeCalls[0].bypassPendingEdit, true);
+  assert.equal(computeCalls[0].skipExpectedRevision, true);
 });
 
 test('sheets.saveWorkbook preserves pending attachment startedAt and request id in persisted workbook', async () => {

@@ -6,7 +6,9 @@ meteor/local
 npm-debug.log
 _build/
 .tmp-ci/
+tmp/
 .data/
+/tickets/
 .desktop-runtime/
 .desktop-cache/
 .desktop-tools/

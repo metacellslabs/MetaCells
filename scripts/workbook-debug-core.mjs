@@ -1,5 +1,7 @@
 import { getDefaultDebugBaseUrl } from '../lib/service-defaults.js';
 
+const AUTH_STORAGE_KEY = 'metacells.auth.session';
+
 export function buildWorkbookTargetUrl(options = {}) {
   const url = String(options.url || '').trim();
   if (url) return url;
@@ -30,6 +32,46 @@ function normalizeCellList(values) {
   return (Array.isArray(values) ? values : [])
     .map((value) => String(value || '').trim().toUpperCase())
     .filter(Boolean);
+}
+
+function normalizeOptionalString(value) {
+  return String(value || '').trim();
+}
+
+function normalizeAuthSessionJson(value) {
+  const raw = normalizeOptionalString(value);
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return '';
+    const accessToken = normalizeOptionalString(parsed.accessToken);
+    const refreshToken = normalizeOptionalString(parsed.refreshToken);
+    if (!accessToken && !refreshToken) return '';
+    return JSON.stringify({
+      accessToken,
+      refreshToken,
+      expiresAt: normalizeOptionalString(parsed.expiresAt),
+      user: parsed.user && typeof parsed.user === 'object' ? { ...parsed.user } : null,
+    });
+  } catch (_error) {
+    return '';
+  }
+}
+
+async function installAuthSession(page, authSessionJson) {
+  const normalizedAuthSessionJson = normalizeAuthSessionJson(authSessionJson);
+  if (!normalizedAuthSessionJson) return;
+  await page.evaluateOnNewDocument(
+    ({ storageKey, sessionJson }) => {
+      try {
+        window.localStorage.setItem(storageKey, sessionJson);
+      } catch (_error) {}
+    },
+    {
+      storageKey: AUTH_STORAGE_KEY,
+      sessionJson: normalizedAuthSessionJson,
+    },
+  );
 }
 
 function createBrowserLogCollector(page) {
@@ -88,7 +130,8 @@ async function collectDebugGlobals(page, timeoutMs, browserLogs) {
       () =>
         !!(
           window.__debugApp &&
-          window.__debugStorage
+          window.__debugStorage &&
+          window.__debugSyncController
         ),
       { timeout: timeoutMs },
     );
@@ -110,10 +153,22 @@ async function collectDebugGlobals(page, timeoutMs, browserLogs) {
 }
 
 async function capturePageState(page, options = {}) {
+  const normalizedAuthSessionJson = normalizeAuthSessionJson(options.authSessionJson);
   return await page.evaluate(
-    async ({ tabId, cells, waitMs, includeWorkbookSnapshot }) => {
+    async ({ tabId, cells, waitMs, includeWorkbookSnapshot, authStorageKey, authSessionJson }) => {
       function sleep(ms) {
         return new Promise((resolve) => window.setTimeout(resolve, ms));
+      }
+
+      function readInjectedAccessToken() {
+        if (!authSessionJson) return '';
+        try {
+          window.localStorage.setItem(authStorageKey, authSessionJson);
+          const parsed = JSON.parse(authSessionJson);
+          return String((parsed && parsed.accessToken) || '').trim();
+        } catch (_error) {
+          return '';
+        }
       }
 
       function summarizeWorkbookSnapshotLocal(snapshot) {
@@ -158,9 +213,14 @@ async function capturePageState(page, options = {}) {
       }
 
       async function rpcCall(method, ...params) {
+        const accessToken = readInjectedAccessToken();
+        const headers = { 'Content-Type': 'application/json' };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
         const response = await fetch('/api/rpc', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ method, params }),
         });
         const payload = await response.json().catch(() => ({}));
@@ -315,6 +375,8 @@ async function capturePageState(page, options = {}) {
       cells: options.cells,
       waitMs: options.waitMs,
       includeWorkbookSnapshot: options.includeWorkbookSnapshot,
+      authStorageKey: AUTH_STORAGE_KEY,
+      authSessionJson: normalizedAuthSessionJson,
     },
   );
 }
@@ -333,12 +395,15 @@ export async function captureWorkbookDebugSnapshot(options = {}) {
         : 30000,
     includeWorkbookSnapshot: options.includeWorkbookSnapshot === true,
     headless: options.headless !== false,
+    userDataDir: normalizeOptionalString(options.userDataDir),
+    authSessionJson: normalizeOptionalString(options.authSessionJson),
   };
   const targetUrl = buildWorkbookTargetUrl(normalizedOptions);
   const puppeteerModule = await loadPuppeteer();
   const puppeteer = puppeteerModule.default || puppeteerModule;
   const browser = await puppeteer.launch({
     headless: normalizedOptions.headless,
+    ...(normalizedOptions.userDataDir ? { userDataDir: normalizedOptions.userDataDir } : {}),
     defaultViewport: {
       width: 1600,
       height: 1100,
@@ -348,6 +413,7 @@ export async function captureWorkbookDebugSnapshot(options = {}) {
 
   try {
     const page = await browser.newPage();
+    await installAuthSession(page, normalizedOptions.authSessionJson);
     const browserLogs = createBrowserLogCollector(page);
     page.setDefaultTimeout(normalizedOptions.timeoutMs);
     await page.goto(targetUrl, {

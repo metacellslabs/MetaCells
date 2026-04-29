@@ -11,7 +11,7 @@ export default defineAIProvider({
   baseUrl: getDefaultLtxVideoGeneratorBaseUrl(),
   model: 'ltx2_unified',
   apiKey: '',
-  inferVideoParamsFromPrompt: false,
+  inferVideoParamsFromPrompt: true,
   enabled: true,
   availableModels: ['ltx2_unified'],
   credentialLinks: [],

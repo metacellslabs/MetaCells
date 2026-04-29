@@ -49,7 +49,7 @@ export function shouldForceServerRecomputeForRawEdit(
   return false;
 }
 
-function isExplicitAsyncServerTarget(app, sourceKey) {
+export function isExplicitAsyncServerTarget(app, sourceKey) {
   if (!app || typeof app.parseDependencySourceKey !== 'function') return false;
   var parsed = app.parseDependencySourceKey(sourceKey);
   if (!parsed) return false;

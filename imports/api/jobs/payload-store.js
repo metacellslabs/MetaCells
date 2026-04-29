@@ -1,10 +1,5 @@
 import crypto from 'node:crypto';
 
-import {
-  deserializeDocument,
-  getDb,
-  serializeDocument,
-} from '../../../lib/db.js';
 import { defineModel } from '../../../lib/orm.js';
 
 export const JobPayloadEntries = defineModel('job_payload_entries', {
@@ -152,18 +147,7 @@ async function upsertJobPayloadEntry(owner, payloadValue) {
   const serializedValue = serializePayload(payloadValue);
   const entryId = buildPayloadEntryId(owner);
   const now = new Date();
-  const existingRow = getDb('runtime')
-    .prepare(
-      `
-        SELECT doc
-        FROM documents
-        WHERE collection_name = 'job_payload_entries' AND id = ?
-        LIMIT 1
-      `,
-    )
-    .get(entryId);
-  const existing =
-    existingRow && existingRow.doc ? deserializeDocument(existingRow.doc) : null;
+  const existing = await JobPayloadEntries.findByIdAsync(entryId);
   const doc = {
     _id: entryId,
     ownerType: owner.ownerType,
@@ -175,15 +159,11 @@ async function upsertJobPayloadEntry(owner, payloadValue) {
     createdAt: existing && existing.createdAt ? existing.createdAt : now,
     updatedAt: now,
   };
-  getDb('runtime')
-    .prepare(
-      `
-        INSERT INTO documents (collection_name, id, doc)
-        VALUES ('job_payload_entries', ?, ?)
-        ON CONFLICT(collection_name, id) DO UPDATE SET doc = excluded.doc
-      `,
-    )
-    .run(entryId, serializeDocument(doc));
+  await JobPayloadEntries.rawCollection().findOneAndUpdate(
+    { _id: entryId },
+    doc,
+    { upsert: true, returnDocument: 'after' },
+  );
   return doc;
 }
 

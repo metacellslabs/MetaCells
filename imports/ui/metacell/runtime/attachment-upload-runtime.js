@@ -205,6 +205,17 @@ function forceRenderAttachmentCell(app, sheetId, cellId) {
   } catch (_error) {}
 }
 
+function flushAttachmentPersistence(app) {
+  if (
+    !app ||
+    !app.syncController ||
+    typeof app.syncController.dispatch !== 'function'
+  ) {
+    return;
+  }
+  app.syncController.dispatch({ type: 'SAVE_TIMER_FIRED' });
+}
+
 function revealAttachmentCell(app, sheetId, cellId) {
   if (!app || !app.grid) return;
   var targetSheetId = String(sheetId || '');
@@ -425,6 +436,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
         converting: false,
       },
     });
+    flushAttachmentPersistence(app);
     requestRecompute(app, {
       reason: 'attachment',
       localMutation: true,
@@ -496,6 +508,7 @@ async function applyAttachmentResultToCell(app, ctx, result) {
       converting: false,
     },
   });
+  flushAttachmentPersistence(app);
   requestRecompute(app, {
     reason: 'attachment',
     localMutation: true,
@@ -845,6 +858,13 @@ export function setupAttachmentUploadControls(app) {
         visibleSheetId,
         String(input.id || '').toUpperCase(),
       );
+      if (
+        existingAttachment &&
+        existingAttachment.pending &&
+        existingAttachment.generated === true
+      ) {
+        return;
+      }
       if (existingAttachment && !existingAttachment.pending) {
         if (canPreviewAttachmentFile(existingAttachment)) {
           openAttachmentFilePreview(

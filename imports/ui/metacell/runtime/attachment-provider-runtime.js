@@ -20,40 +20,47 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+const FORMULA_KIND_TEXT = 'text';
+const FORMULA_KIND_IMAGE = 'image';
+const FORMULA_KIND_VIDEO = 'video';
+const FORMULA_KIND_AUDIO = 'audio';
+const FORMULA_KIND_ATTACHMENT_IMAGE = 'attachment-image';
+
 const FORMULA_CAPABILITY_MAP = {
   TEXT: {
     formulaName: 'TEXT',
-    formulaKind: 'text',
+    formulaKind: FORMULA_KIND_TEXT,
     capabilityKey: 'text2text',
     label: 'Text',
   },
   IMAGE: {
     formulaName: 'IMAGE',
-    formulaKind: 'image',
+    formulaKind: FORMULA_KIND_IMAGE,
     capabilityKey: 'imageGeneration',
     label: 'Image',
   },
   VIDEO: {
     formulaName: 'VIDEO',
-    formulaKind: 'video',
+    formulaKind: FORMULA_KIND_VIDEO,
     capabilityKey: 'videoGeneration',
     label: 'Video',
   },
   AUDIO: {
     formulaName: 'AUDIO',
-    formulaKind: 'audio',
+    formulaKind: FORMULA_KIND_AUDIO,
     capabilityKey: 'audioGeneration',
     label: 'Audio',
   },
   ATTACHMENT_IMAGE: {
     formulaName: 'ATTACHMENT_IMAGE',
-    formulaKind: 'attachment-image',
+    formulaKind: FORMULA_KIND_ATTACHMENT_IMAGE,
     capabilityKey: 'image2text',
     label: 'Describe image',
   },
 };
 
 const CAPABILITY_ALIASES = {
+  text2text: ['text2text', 'chat', 'textGeneration'],
   image2text: ['image2text', 'vision', 'imageUnderstanding'],
   imageGeneration: ['imageGeneration', 'text2image'],
   videoGeneration: ['videoGeneration', 'text2video'],
@@ -108,6 +115,29 @@ function normalizeModelOptions(provider) {
   return results;
 }
 
+function getLiveModelCatalog(provider) {
+  return provider && provider.liveModelCatalog && typeof provider.liveModelCatalog === 'object'
+    ? provider.liveModelCatalog
+    : null;
+}
+
+function getLiveModelsForCapability(provider, capabilityKey) {
+  var catalog = getLiveModelCatalog(provider);
+  var models = Array.isArray(catalog && catalog.models) ? catalog.models : [];
+  var aliases = getCapabilityAliases(capabilityKey);
+  return models.filter(function (model) {
+    if (
+      String(capabilityKey || '').trim() === 'image2text' &&
+      modelSupportsImageInput(provider, model && model.id)
+    ) {
+      return true;
+    }
+    return aliases.some(function (alias) {
+      return !!(model && model.capabilities && model.capabilities[alias] === true);
+    });
+  });
+}
+
 function modelSupportsImageInput(provider, modelId) {
   var providerType = String((provider && provider.type) || '').trim().toLowerCase();
   var modelName = String(modelId || '').trim().toLowerCase();
@@ -133,7 +163,9 @@ function modelSupportsImageInput(provider, modelId) {
     return (
       modelName.indexOf('vision') >= 0 ||
       modelName.indexOf('vl') >= 0 ||
-      modelName.indexOf('llava') >= 0
+      modelName.indexOf('vlm') >= 0 ||
+      modelName.indexOf('llava') >= 0 ||
+      /glm.*\d+v/.test(modelName)
     );
   }
   return false;
@@ -168,6 +200,11 @@ function detectAttachmentFormula(app, cellId, rawValue) {
 }
 
 function providerSupportsCapability(provider, capabilityKey) {
+  var liveModels = getLiveModelsForCapability(provider, capabilityKey);
+  if (liveModels.length) return true;
+  if (getLiveModelCatalog(provider) && String(capabilityKey || '').trim() !== 'text2text') {
+    return false;
+  }
   var capabilities =
     provider && provider.capabilities && typeof provider.capabilities === 'object'
       ? provider.capabilities
@@ -185,6 +222,10 @@ function providerSupportsCapability(provider, capabilityKey) {
     return models.some(function (model) {
       return modelSupportsImageInput(provider, model && model.id);
     });
+  }
+  if (String(capabilityKey || '').trim() === 'text2text') {
+    var providerType = String((provider && provider.type) || '').trim().toLowerCase();
+    return providerType !== 'image_generator' && providerType !== 'local_search';
   }
   return getCapabilityAliases(capabilityKey).some(function (key) {
     var capability = capabilities[key];
@@ -242,7 +283,15 @@ function buildProviderList(app, capabilityKey) {
       );
     })
     .map(function (provider) {
-      var allModels = normalizeModelOptions(provider);
+      var liveModels = getLiveModelsForCapability(provider, capabilityKey).map(function (model) {
+        return {
+          id: String((model && model.id) || '').trim(),
+          label: String((model && (model.name || model.id)) || '').trim(),
+        };
+      }).filter(function (model) {
+        return !!model.id;
+      });
+      var allModels = liveModels.length ? liveModels : normalizeModelOptions(provider);
       var filteredModels =
         String(capabilityKey || '').trim() === 'image2text'
           ? allModels.filter(function (model) {
@@ -281,7 +330,7 @@ export function collectAttachmentProviderUi(app, activeCellId, rawValue, locked)
     return {
       visible: false,
       disabled: true,
-      formulaKind: '',
+      formulaKind: String(),
       capabilityKey: '',
       providerOptions: [],
       currentProviderId: '',

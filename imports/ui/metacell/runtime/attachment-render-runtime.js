@@ -108,6 +108,7 @@ export function buildAttachmentPreviewHref(grid, attachment, variantName) {
 export function renderAttachmentValue(grid, attachment) {
   var meta = attachment || {};
   var pending = !!meta.pending;
+  var generated = meta.generated === true;
   var failed = !!String(meta.error || '').trim();
   var info = String(meta.info || '').trim();
   var placeholder = isAttachmentPlaceholder(meta);
@@ -120,19 +121,29 @@ export function renderAttachmentValue(grid, attachment) {
   var hasDirectFileUrl = !!String(
     meta.downloadUrl || meta.previewUrl || meta.url || '',
   ).trim();
-  var generated = meta.generated === true;
   var isImage =
     String(meta.type || '').toLowerCase().indexOf('image/') === 0 && !!previewUrl;
   if (pending || failed || placeholder || info) {
     var escapedStatus = grid.escapeHtml(String(status || 'Choose file'));
     var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
     var isInformational = !pending && !failed && !placeholder && !!info;
+    var isGeneratedPending = pending && generated;
     return (
       "<div class='attachment-chip " +
-      (failed ? 'failed' : pending ? 'pending' : isInformational ? 'info' : 'placeholder') +
+      (failed
+        ? 'failed'
+        : pending
+          ? isGeneratedPending
+            ? 'pending generated-pending'
+            : 'pending'
+          : isInformational
+            ? 'info'
+            : 'placeholder') +
       " full' data-full-name='" +
       (name || 'Attached file') +
-      "'><button type='button' class='attachment-select'>" +
+      "'><button type='button' class='attachment-select'" +
+      (isGeneratedPending ? " disabled aria-disabled='true'" : '') +
+      '>' +
       "<span class='attachment-select-icon' aria-hidden='true'>" +
       (isInformational
         ? '(i)'

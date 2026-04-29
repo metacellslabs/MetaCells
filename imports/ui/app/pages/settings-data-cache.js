@@ -1,6 +1,7 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 
 const SETTINGS_TTL_MS = 15000;
+const WORKBOOK_THEME_STORAGE_KEY = 'metacells.workbookTheme';
 
 export const DEFAULT_WORKBOOK_THEME = 'minimal';
 export const WORKBOOK_THEME_OPTIONS = [
@@ -32,6 +33,11 @@ export function applyWorkbookTheme(theme) {
   document.documentElement.setAttribute('data-theme', nextTheme);
   if (document.body) {
     document.body.setAttribute('data-theme', nextTheme);
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(WORKBOOK_THEME_STORAGE_KEY, nextTheme);
+    } catch (_error) {}
   }
   return nextTheme;
 }

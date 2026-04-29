@@ -1,10 +1,26 @@
 import '../lib/load-env.js';
-import { captureWorkbookDebugSnapshot } from './workbook-debug-core.mjs';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import {
+  buildLocalServiceBaseUrl,
+  getConfiguredPort,
+  normalizeBaseUrl,
+} from '../lib/service-defaults.js';
+import {
+  buildWorkbookTargetUrl,
+  captureWorkbookDebugSnapshot,
+} from './workbook-debug-core.mjs';
 
 const SERVER_NAME = 'metacells-cell-state-mcp';
-const SERVER_VERSION = '0.1.0';
-const TOOL_NAME = 'get_cell_state';
-const SECRET_ENV_NAME = 'METACELLS_CELL_STATE_MCP_SECRET';
+const SERVER_VERSION = '0.3.2';
+const GET_CELL_STATE_TOOL_NAME = 'get_cell_state';
+const STATUS_TOOL_NAME = 'get_cell_state_mcp_status';
+const DEFAULT_LOCAL_DEBUG_PORTS = [3401, 3400];
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const AUTH_SESSION_JSON_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_JSON';
+const AUTH_SESSION_FILE_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_FILE';
+const BROWSER_PROFILE_DIR_ENV_NAME = 'METACELLS_CELL_STATE_BROWSER_PROFILE_DIR';
 
 function writeMessage(message) {
   const body = JSON.stringify(message);
@@ -44,18 +60,26 @@ function buildToolResult(payload, isError = false) {
   };
 }
 
-function getToolDefinition() {
+function getCellStateToolDefinition() {
   return {
-    name: TOOL_NAME,
+    name: GET_CELL_STATE_TOOL_NAME,
     description:
-      'Open a MetaCells workbook URL in Puppeteer and return DOM, client, and server debug state for one cell.',
+      'Open a MetaCells workbook in Puppeteer and return only the requested cell plus its upstream and downstream dependency state. If the URL uses a stale local port, the MCP server rewrites it to the reachable local app server.',
     inputSchema: {
       type: 'object',
       properties: {
         url: {
           type: 'string',
+          description: 'Full workbook URL, for example http://127.0.0.1:3401/metacell/<sheetId>/sheet-1.',
+        },
+        sheet_id: {
+          type: 'string',
+          description: 'Workbook/sheet document id. Use when url is not provided.',
+        },
+        base_url: {
+          type: 'string',
           description:
-            'Full workbook URL, for example http://127.0.0.1:3400/metacell/<sheetId>/sheet-1',
+            'Optional app base URL override. Defaults to METACELLS_DEBUG_BASE_URL, PORT, 3401, then 3400.',
         },
         cell_address: {
           type: 'string',
@@ -77,14 +101,32 @@ function getToolDefinition() {
         },
         include_workbook_snapshot: {
           type: 'boolean',
-          description: 'Include the full workbook snapshot in the response.',
+          description: 'Deprecated and ignored. Responses are scoped to the requested cell.',
         },
         headless: {
           type: 'boolean',
           description: 'Run Chromium headless. Default true.',
         },
       },
-      required: ['url', 'cell_address'],
+      required: ['cell_address'],
+      additionalProperties: false,
+    },
+  };
+}
+
+function getStatusToolDefinition() {
+  return {
+    name: STATUS_TOOL_NAME,
+    description:
+      'Return the local MetaCells app URLs this MCP server can reach and the default URL it will use for sheet_id-based calls.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base_url: {
+          type: 'string',
+          description: 'Optional app base URL override to test first.',
+        },
+      },
       additionalProperties: false,
     },
   };
@@ -124,11 +166,254 @@ function normalizePositiveInteger(value, fallback) {
   return Math.trunc(parsed);
 }
 
-function verifySecretConfigured() {
-  const expected = String(process.env[SECRET_ENV_NAME] || '').trim();
-  if (!expected) {
-    throw new Error(`${SECRET_ENV_NAME} is not configured.`);
+function uniqueStrings(values) {
+  const seen = new Set();
+  const result = [];
+  for (const value of values) {
+    const normalized = normalizeBaseUrl(value);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
   }
+  return result;
+}
+
+function isLoopbackUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return LOOPBACK_HOSTS.has(parsed.hostname);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function isHttpUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch (_error) {
+    return false;
+  }
+}
+
+function buildDebugBaseUrlCandidates(options = {}) {
+  const explicitBaseUrl = normalizeOptionalString(options.baseUrl);
+  const debugBaseUrl = normalizeOptionalString(process.env.METACELLS_DEBUG_BASE_URL);
+  const configuredPort = getConfiguredPort('PORT', 0);
+  const configuredBaseUrl =
+    configuredPort > 0 ? buildLocalServiceBaseUrl(configuredPort) : '';
+  const defaultBases = DEFAULT_LOCAL_DEBUG_PORTS.map((port) => buildLocalServiceBaseUrl(port));
+  return uniqueStrings([explicitBaseUrl, debugBaseUrl, configuredBaseUrl, ...defaultBases]);
+}
+
+async function probeBaseUrl(baseUrl, timeoutMs = 1500) {
+  return await new Promise((resolve) => {
+    let parsed = null;
+    try {
+      parsed = new URL(baseUrl);
+    } catch (_error) {
+      resolve({
+        baseUrl,
+        reachable: false,
+        status: 0,
+        error: 'invalid_url',
+      });
+      return;
+    }
+    const client = parsed.protocol === 'https:' ? https : parsed.protocol === 'http:' ? http : null;
+    if (!client) {
+      resolve({
+        baseUrl,
+        reachable: false,
+        status: 0,
+        error: 'unsupported_protocol',
+      });
+      return;
+    }
+    const request = client.request(
+      parsed,
+      {
+        method: 'GET',
+        timeout: timeoutMs,
+      },
+      (response) => {
+        response.resume();
+        response.on('end', () => {
+          const status = Number(response.statusCode || 0);
+          const reachable = status >= 200 && status < 400;
+          resolve({
+            baseUrl,
+            reachable,
+            status,
+            error: reachable ? '' : `http_status_${status || 'unknown'}`,
+          });
+        });
+      },
+    );
+    request.on('timeout', () => {
+      request.destroy(new Error('timeout'));
+    });
+    request.on('error', (error) => {
+      resolve({
+        baseUrl,
+        reachable: false,
+        status: 0,
+        error: error instanceof Error ? error.message : String(error || 'unreachable'),
+      });
+    });
+    request.end();
+  });
+}
+
+async function inspectDebugBaseUrls(options = {}) {
+  const candidates = buildDebugBaseUrlCandidates(options);
+  const inspected = [];
+  for (const baseUrl of candidates) {
+    inspected.push(await probeBaseUrl(baseUrl));
+  }
+  return inspected;
+}
+
+async function pickReachableDebugBaseUrl(options = {}) {
+  const inspected = await inspectDebugBaseUrls(options);
+  const reachable = inspected.find((entry) => entry.reachable);
+  return {
+    baseUrl: reachable ? reachable.baseUrl : '',
+    candidates: inspected,
+  };
+}
+
+function replaceUrlOrigin(url, baseUrl) {
+  const parsedUrl = new URL(url);
+  const parsedBase = new URL(baseUrl);
+  parsedUrl.protocol = parsedBase.protocol;
+  parsedUrl.host = parsedBase.host;
+  return parsedUrl.toString();
+}
+
+async function isReachableBaseUrl(baseUrl) {
+  const result = await probeBaseUrl(baseUrl);
+  return result.reachable === true;
+}
+
+function readAuthSessionJsonFromEnv() {
+  const direct = normalizeOptionalString(process.env[AUTH_SESSION_JSON_ENV_NAME]);
+  if (direct) return direct;
+  const filePath = normalizeOptionalString(process.env[AUTH_SESSION_FILE_ENV_NAME]);
+  if (!filePath) return '';
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch (_error) {
+    return '';
+  }
+}
+
+function parseAuthSessionJson(value) {
+  const raw = normalizeOptionalString(value);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function shouldRefreshAuthSession(session, nowMs = Date.now()) {
+  if (!session || typeof session !== 'object') return false;
+  if (!normalizeOptionalString(session.refreshToken)) return false;
+  if (!normalizeOptionalString(session.accessToken)) return true;
+  const expiresAt = normalizeOptionalString(session.expiresAt);
+  if (!expiresAt) return false;
+  const expiresAtMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresAtMs)) return false;
+  return expiresAtMs - nowMs <= 60_000;
+}
+
+async function refreshAuthSessionJsonForTarget(authSessionJson, targetUrl) {
+  const session = parseAuthSessionJson(authSessionJson);
+  if (!shouldRefreshAuthSession(session)) return authSessionJson;
+  if (!isLoopbackUrl(targetUrl)) return authSessionJson;
+
+  const refreshToken = normalizeOptionalString(session.refreshToken);
+  const refreshUrl = new URL('/api/auth/refresh', targetUrl).toString();
+  const response = await fetch(refreshUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ refreshToken }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return authSessionJson;
+  }
+  const nextSession = {
+    accessToken: normalizeOptionalString(payload.accessToken),
+    refreshToken: normalizeOptionalString(payload.refreshToken) || refreshToken,
+    expiresAt: normalizeOptionalString(payload.expiresAt),
+    user: payload.user && typeof payload.user === 'object' ? { ...payload.user } : session.user || null,
+  };
+  if (!nextSession.accessToken) return authSessionJson;
+  const nextSessionJson = JSON.stringify(nextSession);
+  const filePath = normalizeOptionalString(process.env[AUTH_SESSION_FILE_ENV_NAME]);
+  if (filePath && !process.env[AUTH_SESSION_JSON_ENV_NAME]) {
+    try {
+      fs.writeFileSync(filePath, `${JSON.stringify(nextSession, null, 2)}\n`, { mode: 0o600 });
+    } catch (_error) {}
+  }
+  return nextSessionJson;
+}
+
+async function resolveWorkbookTarget(args) {
+  const rawUrl = normalizeOptionalString(args.url);
+  const sheetId = normalizeOptionalString(args.sheet_id);
+  const tabId = normalizeOptionalString(args.tab_id);
+  const baseUrlOverride = normalizeOptionalString(args.base_url);
+  const inspected = await pickReachableDebugBaseUrl({ baseUrl: baseUrlOverride });
+
+  if (rawUrl) {
+    if (!isHttpUrl(rawUrl)) {
+      throw new Error('url must be an http(s) URL.');
+    }
+    const isLocalUrl = isLoopbackUrl(rawUrl);
+    const rawUrlReachable = isLocalUrl
+      ? await isReachableBaseUrl(new URL(rawUrl).origin)
+      : false;
+    if (rawUrlReachable || !isLocalUrl || !inspected.baseUrl) {
+      return {
+        url: rawUrl,
+        baseUrl: inspected.baseUrl,
+        resolvedFrom: rawUrlReachable ? 'url' : 'url_unverified',
+        candidates: inspected.candidates,
+      };
+    }
+    return {
+      url: replaceUrlOrigin(rawUrl, inspected.baseUrl),
+      baseUrl: inspected.baseUrl,
+      resolvedFrom: 'rewritten_local_url',
+      candidates: inspected.candidates,
+    };
+  }
+
+  if (!sheetId) {
+    throw new Error('Pass url or sheet_id.');
+  }
+  if (!inspected.baseUrl) {
+    throw new Error(
+      'No reachable local MetaCells app server found. Start `npm run dev`, `npm run start`, or set METACELLS_DEBUG_BASE_URL.',
+    );
+  }
+  return {
+    url: buildWorkbookTargetUrl({
+      baseUrl: inspected.baseUrl,
+      sheetId,
+      tabId,
+    }),
+    baseUrl: inspected.baseUrl,
+    resolvedFrom: 'sheet_id',
+    candidates: inspected.candidates,
+  };
 }
 
 function pickClientCell(snapshot, cellAddress) {
@@ -154,53 +439,175 @@ function pickDomCell(snapshot, cellAddress) {
   );
 }
 
+function normalizeCellIdList(values) {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const value of values) {
+    const normalized = String(value || '').trim().toUpperCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+  return result;
+}
+
+function parseDependencySignature(signature) {
+  const raw = String(signature || '').trim();
+  if (!raw) {
+    return {
+      cells: [],
+      namedRefs: [],
+      channelLabels: [],
+      attachments: [],
+    };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const cells = Array.isArray(parsed?.cells)
+      ? parsed.cells
+          .map((item) => ({
+            sheetId: normalizeOptionalString(item?.sheetId),
+            cellId: normalizeOptionalString(item?.cellId).toUpperCase(),
+            sourceVersion: Number(item?.sourceVersion || 0),
+            computedVersion: Number(item?.computedVersion || 0),
+            dependencyVersion: Number(item?.dependencyVersion || 0),
+          }))
+          .filter((item) => item.sheetId && item.cellId)
+      : [];
+    const attachments = Array.isArray(parsed?.attachments)
+      ? parsed.attachments
+          .map((item) => ({
+            sheetId: normalizeOptionalString(item?.sheetId),
+            cellId: normalizeOptionalString(item?.cellId).toUpperCase(),
+            sourceVersion: Number(item?.sourceVersion || 0),
+            computedVersion: Number(item?.computedVersion || 0),
+          }))
+          .filter((item) => item.sheetId && item.cellId)
+      : [];
+    return {
+      cells,
+      namedRefs: Array.isArray(parsed?.namedRefs)
+        ? parsed.namedRefs.map((value) => String(value || '').trim()).filter(Boolean)
+        : [],
+      channelLabels: Array.isArray(parsed?.channelLabels)
+        ? parsed.channelLabels.map((value) => String(value || '').trim()).filter(Boolean)
+        : [],
+      attachments,
+    };
+  } catch (_error) {
+    return {
+      cells: [],
+      namedRefs: [],
+      channelLabels: [],
+      attachments: [],
+      parseError: 'invalid_dependency_signature_json',
+    };
+  }
+}
+
+function buildDependencySummary(clientCell) {
+  const upstreamCells = normalizeCellIdList(clientCell?.depsIn);
+  const downstreamCells = normalizeCellIdList(clientCell?.depsOut);
+  const signature = parseDependencySignature(clientCell?.dependencySignature);
+  return {
+    upstream: {
+      cells: upstreamCells,
+      signature,
+    },
+    downstream: {
+      cells: downstreamCells,
+    },
+  };
+}
+
 async function runGetCellState(argumentsObject) {
   const args = argumentsObject && typeof argumentsObject === 'object' ? argumentsObject : {};
-  verifySecretConfigured();
   const cellAddress = normalizeCellAddress(args.cell_address);
-  const url = normalizeOptionalString(args.url);
-  if (!url) {
-    throw new Error('url is required.');
-  }
+  const target = await resolveWorkbookTarget(args);
+  const authSessionJson = await refreshAuthSessionJsonForTarget(
+    readAuthSessionJsonFromEnv(),
+    target.url,
+  );
   const snapshot = await captureWorkbookDebugSnapshot({
-    url,
+    url: target.url,
     tabId: normalizeOptionalString(args.tab_id),
     cells: [cellAddress],
     waitMs: normalizeNonNegativeInteger(args.wait_ms, 1500),
     timeoutMs: normalizePositiveInteger(args.timeout_ms, 30000),
-    includeWorkbookSnapshot: args.include_workbook_snapshot === true,
+    includeWorkbookSnapshot: false,
     headless: args.headless !== false,
+    userDataDir: normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME]),
+    authSessionJson,
   });
+  const clientCell = pickClientCell(snapshot, cellAddress);
   return {
     request: {
-      url,
+      url: normalizeOptionalString(args.url),
+      sheet_id: normalizeOptionalString(args.sheet_id),
+      base_url: normalizeOptionalString(args.base_url),
       cell_address: cellAddress,
       tab_id: normalizeOptionalString(args.tab_id),
     },
+    target: {
+      url: target.url,
+      baseUrl: target.baseUrl,
+      resolvedFrom: target.resolvedFrom,
+    },
     capturedAt: snapshot?.capturedAt || '',
     location: snapshot?.location || null,
-    workbook: snapshot?.workbook || null,
-    sync: snapshot?.sync || null,
-    websocket: snapshot?.websocket || null,
     cell: {
       address: cellAddress,
       dom: pickDomCell(snapshot, cellAddress),
-      client: pickClientCell(snapshot, cellAddress),
+      client: clientCell,
       server: pickServerCell(snapshot, cellAddress),
       serverError: String(snapshot?.cells?.serverError || ''),
     },
-    browserLogs: Array.isArray(snapshot?.browserLogs) ? snapshot.browserLogs : [],
+    dependencies: buildDependencySummary(clientCell),
+  };
+}
+
+async function runStatus(argumentsObject) {
+  const args = argumentsObject && typeof argumentsObject === 'object' ? argumentsObject : {};
+  const candidates = await inspectDebugBaseUrls({
+    baseUrl: normalizeOptionalString(args.base_url),
+  });
+  const reachable = candidates.find((entry) => entry.reachable) || null;
+  return {
+    server: {
+      name: SERVER_NAME,
+      version: SERVER_VERSION,
+    },
+    environment: {
+      METACELLS_DEBUG_BASE_URL: normalizeOptionalString(process.env.METACELLS_DEBUG_BASE_URL),
+      PORT: normalizeOptionalString(process.env.PORT),
+      METACELLS_DB_BACKEND: normalizeOptionalString(process.env.METACELLS_DB_BACKEND),
+      SQLITE_STATE_PATH: normalizeOptionalString(process.env.SQLITE_STATE_PATH),
+      SQLITE_RUNTIME_PATH: normalizeOptionalString(process.env.SQLITE_RUNTIME_PATH),
+      DATABASE_URL: process.env.DATABASE_URL ? '<configured>' : '',
+      [AUTH_SESSION_JSON_ENV_NAME]: process.env[AUTH_SESSION_JSON_ENV_NAME] ? '<configured>' : '',
+      [AUTH_SESSION_FILE_ENV_NAME]: process.env[AUTH_SESSION_FILE_ENV_NAME] ? '<configured>' : '',
+      [BROWSER_PROFILE_DIR_ENV_NAME]: process.env[BROWSER_PROFILE_DIR_ENV_NAME]
+        ? '<configured>'
+        : '',
+    },
+    selectedBaseUrl: reachable ? reachable.baseUrl : '',
+    candidates,
   };
 }
 
 async function handleToolsCall(id, params) {
   const name = String(params?.name || '').trim();
-  if (name !== TOOL_NAME) {
-    sendError(id, -32602, `Unknown tool: ${name || '<empty>'}`);
-    return;
-  }
   try {
-    const payload = await runGetCellState(params?.arguments || {});
+    let payload = null;
+    if (name === GET_CELL_STATE_TOOL_NAME) {
+      payload = await runGetCellState(params?.arguments || {});
+    } else if (name === STATUS_TOOL_NAME) {
+      payload = await runStatus(params?.arguments || {});
+    } else {
+      sendError(id, -32602, `Unknown tool: ${name || '<empty>'}`);
+      return;
+    }
     sendResult(id, buildToolResult(payload, false));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || 'Tool call failed');
@@ -208,7 +615,7 @@ async function handleToolsCall(id, params) {
       id,
       buildToolResult(
         {
-          tool: TOOL_NAME,
+          tool: name,
           error: message,
         },
         true,
@@ -239,7 +646,7 @@ async function handleRequest(message) {
   }
   if (method === 'tools/list') {
     sendResult(id, {
-      tools: [getToolDefinition()],
+      tools: [getCellStateToolDefinition(), getStatusToolDefinition()],
     });
     return;
   }
@@ -262,6 +669,14 @@ async function handleRequest(message) {
 }
 
 let inputBuffer = Buffer.alloc(0);
+let pendingRequests = 0;
+let stdinEnded = false;
+
+function exitWhenIdle() {
+  if (stdinEnded && pendingRequests === 0) {
+    process.exit(0);
+  }
+}
 
 function processBuffer() {
   while (true) {
@@ -287,14 +702,20 @@ function processBuffer() {
       });
       continue;
     }
-    Promise.resolve(handleRequest(message)).catch((error) => {
-      const id = Object.prototype.hasOwnProperty.call(message || {}, 'id') ? message.id : null;
-      sendError(
-        id,
-        -32603,
-        error instanceof Error ? error.message : String(error || 'Internal error'),
-      );
-    });
+    pendingRequests += 1;
+    Promise.resolve(handleRequest(message))
+      .catch((error) => {
+        const id = Object.prototype.hasOwnProperty.call(message || {}, 'id') ? message.id : null;
+        sendError(
+          id,
+          -32603,
+          error instanceof Error ? error.message : String(error || 'Internal error'),
+        );
+      })
+      .finally(() => {
+        pendingRequests = Math.max(0, pendingRequests - 1);
+        exitWhenIdle();
+      });
   }
 }
 
@@ -304,7 +725,8 @@ process.stdin.on('data', (chunk) => {
 });
 
 process.stdin.on('end', () => {
-  process.exit(0);
+  stdinEnded = true;
+  exitWhenIdle();
 });
 
 process.stdin.resume();

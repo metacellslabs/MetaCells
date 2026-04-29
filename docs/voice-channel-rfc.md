@@ -18,6 +18,12 @@ This document defines the contract. It does not implement the formulas.
 
 Proposed.
 
+Implementation note, 2026-04-25: a Twilio MVP now exists for `sms` and `call`.
+The `call` path can either speak the task text with TwiML or bridge Twilio to a
+configured OpenAI Realtime SIP URI, accept the `realtime.call.incoming` webhook
+with formula-specific instructions, monitor the Realtime event stream, collect
+transcript events, and store a structured report from `submit_call_report`.
+
 ## Existing Architecture Fit
 
 The owner should be the existing channel subsystem:

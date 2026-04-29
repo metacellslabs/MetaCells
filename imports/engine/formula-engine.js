@@ -14,6 +14,13 @@ function isPendingDependencyMessage(message) {
     .trim()
     .indexOf('Waiting for ') === 0;
 }
+
+function shouldFallbackToAttachmentDisplayValue(attachment) {
+  var source =
+    attachment && typeof attachment === 'object' ? attachment : null;
+  if (!source) return false;
+  return source.generated !== true;
+}
 import { buildFormulaContext } from './formulas/index.js';
 
 const cellContextPrototypeCache = new WeakMap();
@@ -570,7 +577,7 @@ export class FormulaEngine {
       }
     }
     if (trimmedContent) return content;
-    if (content === '') {
+    if (content === '' && shouldFallbackToAttachmentDisplayValue(source)) {
       var storedDisplay =
         this.storageService &&
         typeof this.storageService.getCellDisplayValue === 'function'
@@ -772,12 +779,53 @@ export class FormulaEngine {
           stack,
           options,
         ),
+      tableAI: (text, cols, rows) =>
+        this.tableAI(
+          sheetId,
+          cellId,
+          text,
+          cols,
+          rows,
+          forceRefreshAI,
+          stack,
+          options,
+        ),
       recalc: (condition, targetCellRef) =>
         this.recalc(sheetId, cellId, condition, targetCellRef, stack),
       update: (targetCellRef, newFormulaValue) =>
         this.updateCellFormula(sheetId, cellId, targetCellRef, newFormulaValue),
       append: (targetCellRef, appendedText) =>
         this.appendCellText(sheetId, cellId, targetCellRef, appendedText),
+      setNameTargetRef: (refCellId) => ({
+        kind: 'set-name-target',
+        sheetId: sheetId,
+        cellId: String(refCellId || '').toUpperCase(),
+      }),
+      setNameTargetRegionRef: (startCellId, endCellId) => ({
+        kind: 'set-name-target',
+        sheetId: sheetId,
+        startCellId: String(startCellId || '').toUpperCase(),
+        endCellId: String(endCellId || '').toUpperCase(),
+      }),
+      setNameTargetSheetRef: (sheetName, refCellId) => {
+        var refSheetId = this.findSheetIdByName(sheetName);
+        if (!refSheetId) throw new Error('Unknown sheet: ' + sheetName);
+        return {
+          kind: 'set-name-target',
+          sheetId: refSheetId,
+          cellId: String(refCellId || '').toUpperCase(),
+        };
+      },
+      setNameTargetSheetRegionRef: (sheetName, startCellId, endCellId) => {
+        var refSheetId = this.findSheetIdByName(sheetName);
+        if (!refSheetId) throw new Error('Unknown sheet: ' + sheetName);
+        return {
+          kind: 'set-name-target',
+          sheetId: refSheetId,
+          startCellId: String(startCellId || '').toUpperCase(),
+          endCellId: String(endCellId || '').toUpperCase(),
+        };
+      },
       sheetRef: (sheetName, refCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
         if (!refSheetId) throw new Error('Unknown sheet: ' + sheetName);

@@ -14,6 +14,47 @@ function decodeGeneratedPayload(href) {
   return JSON.parse(Buffer.from(payload, 'base64').toString('utf8'));
 }
 
+test('renderAttachmentValue disables generated pending attachments', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'g10.mp4',
+      type: 'video/mp4',
+      generated: true,
+      pending: true,
+      statusText: 'Generating video...',
+    },
+  );
+
+  assert.match(html, /attachment-chip pending generated-pending full/);
+  assert.match(html, /class='attachment-select' disabled aria-disabled='true'/);
+  assert.match(html, /Generating video\.\.\./);
+});
+
+test('renderAttachmentValue keeps upload pending attachments selectable', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'upload.png',
+      type: 'image/png',
+      pending: true,
+      statusText: 'Choose file',
+    },
+  );
+
+  assert.match(html, /attachment-chip pending full/);
+  assert.doesNotMatch(html, /generated-pending/);
+  assert.doesNotMatch(html, /disabled aria-disabled='true'/);
+});
+
 test('buildAttachmentHref uses server download route for compact generated DOCX attachments', () => {
   global.window = {
     btoa(value) {
