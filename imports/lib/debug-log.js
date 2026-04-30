@@ -33,5 +33,11 @@ function normalizeDebugLogArgs(blockName, args) {
 
 export function debugLog(blockName, ...args) {
   if (!isDebugLogBlockEnabled(blockName)) return;
-  console.log(normalizeDebugLogArgs(blockName, args));
+  const target =
+    typeof process !== 'undefined' &&
+    process.env &&
+    process.env.METACELLS_STDIO_MCP_MODE === 'true'
+      ? process.stderr
+      : process.stdout;
+  target.write(`${normalizeDebugLogArgs(blockName, args)}\n`);
 }

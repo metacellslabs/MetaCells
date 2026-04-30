@@ -12,6 +12,7 @@ import {
 
 const VOICE_CONNECTOR_ID = 'voice';
 const DEFAULT_TWILIO_API_BASE_URL = 'https://api.twilio.com/2010-04-01';
+const DEFAULT_ZADARMA_API_BASE_URL = 'https://api.zadarma.com';
 const OPENAI_MONITOR_CLOSE_MS = 75 * 60 * 1000;
 
 export const VoiceFormulaState = defineModel('voice_formula_state');
@@ -71,8 +72,13 @@ function normalizeSipUri(value) {
   return uri;
 }
 
+function normalizeProvider(value) {
+  return normalizeText(value || 'twilio').toLowerCase();
+}
+
 function buildVoiceRuntimeSettings(settingsInput = {}) {
   const settings = asPlainObject(settingsInput);
+  const provider = normalizeProvider(settings.provider);
   const accountSid = firstNonEmpty(settings.accountSid, process.env.TWILIO_ACCOUNT_SID);
   const authToken = resolveSettingSecret(
     settings,
@@ -85,11 +91,20 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
     'TWILIO_WEBHOOK_AUTH_TOKEN',
     'TWILIO_AUTH_TOKEN',
   );
-  const fromNumber = normalizePhoneNumber(firstNonEmpty(settings.fromNumber, process.env.TWILIO_FROM_NUMBER));
-  const provider = normalizeText(settings.provider || 'twilio').toLowerCase();
+  const fromNumber = normalizePhoneNumber(
+    firstNonEmpty(
+      settings.fromNumber,
+      provider === 'zadarma' ? process.env.ZADARMA_FROM_NUMBER : '',
+      process.env.TWILIO_FROM_NUMBER,
+    ),
+  );
   const apiBaseUrl =
-    normalizeText(settings.twilioApiBaseUrl || settings.apiBaseUrl) ||
-    DEFAULT_TWILIO_API_BASE_URL;
+    normalizeText(
+      provider === 'zadarma'
+        ? settings.zadarmaApiBaseUrl || settings.apiBaseUrl
+        : settings.twilioApiBaseUrl || settings.apiBaseUrl,
+    ) ||
+    (provider === 'zadarma' ? DEFAULT_ZADARMA_API_BASE_URL : DEFAULT_TWILIO_API_BASE_URL);
   const maxCallDurationSeconds = Math.max(
     1,
     Math.min(14400, parseInt(settings.maxCallDurationSeconds, 10) || 600),
@@ -103,15 +118,34 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
     'openaiWebhookSecret',
     'OPENAI_WEBHOOK_SECRET',
   );
+  const zadarmaApiKey = resolveSettingSecret(settings, 'zadarmaApiKey', 'ZADARMA_API_KEY');
+  const zadarmaApiSecret = resolveSettingSecret(
+    settings,
+    'zadarmaApiSecret',
+    'ZADARMA_API_SECRET',
+  );
+  const zadarmaSipId = firstNonEmpty(settings.zadarmaSipId, process.env.ZADARMA_SIP_ID);
+  const zadarmaCallbackFrom = firstNonEmpty(
+    settings.zadarmaCallbackFrom,
+    process.env.ZADARMA_CALLBACK_FROM,
+    sipDestinationUri,
+    zadarmaSipId,
+    fromNumber,
+  );
 
-  if (provider !== 'twilio') {
+  if (provider !== 'twilio' && provider !== 'zadarma') {
     throw new Error(`Unsupported voice provider: ${provider}`);
   }
-  if (!accountSid) throw new Error('Twilio account SID is required');
-  if (!authToken) throw new Error('Twilio auth token is required');
-  if (!fromNumber) throw new Error('Twilio from number is required');
+  if (provider === 'twilio' && !accountSid) throw new Error('Twilio account SID is required');
+  if (provider === 'twilio' && !authToken) throw new Error('Twilio auth token is required');
+  if (provider === 'zadarma' && !zadarmaApiKey) throw new Error('Zadarma API key is required');
+  if (provider === 'zadarma' && !zadarmaApiSecret) throw new Error('Zadarma API secret is required');
+  if (provider === 'zadarma' && !zadarmaCallbackFrom) {
+    throw new Error('Zadarma callback from value is required');
+  }
+  if (!fromNumber) throw new Error('Voice from number is required');
   if (!isValidE164(fromNumber)) {
-    throw new Error('Twilio from number must be E.164, for example +15551234567');
+    throw new Error('Voice from number must be E.164, for example +15551234567');
   }
 
   return {
@@ -126,6 +160,10 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
     sipDestinationUri,
     openaiApiKey,
     openaiWebhookSecret,
+    zadarmaApiKey,
+    zadarmaApiSecret,
+    zadarmaSipId,
+    zadarmaCallbackFrom,
     defaultModel: normalizeText(settings.defaultModel) || 'gpt-realtime',
     defaultVoice: normalizeText(settings.defaultVoice) || 'marin',
     defaultInstructions:
@@ -247,9 +285,80 @@ async function callTwilioApi(settings, path, bodyParams = {}) {
   return payload;
 }
 
+function buildZadarmaParams(params = {}) {
+  const body = new URLSearchParams();
+  Object.keys(asPlainObject(params))
+    .sort()
+    .forEach((key) => {
+      const value = params[key];
+      if (value == null || value === '') return;
+      body.set(key, String(value));
+    });
+  return body;
+}
+
+function signZadarmaApiRequest(path, params, secret) {
+  const methodPath = normalizeText(path);
+  const query = buildZadarmaParams(params).toString();
+  const md5 = crypto.createHash('md5').update(query).digest('hex');
+  const hexDigest = crypto
+    .createHmac('sha1', normalizeText(secret))
+    .update(`${methodPath}${query}${md5}`)
+    .digest('hex');
+  return Buffer.from(hexDigest).toString('base64');
+}
+
+async function callZadarmaApi(settings, method, path, params = {}) {
+  const methodName = normalizeText(method || 'GET').toUpperCase();
+  const methodPath = normalizeText(path);
+  const normalizedParams = asPlainObject(params);
+  const query = buildZadarmaParams(normalizedParams);
+  const signature = signZadarmaApiRequest(
+    methodPath,
+    normalizedParams,
+    settings.zadarmaApiSecret,
+  );
+  const url = new URL(methodPath, `${settings.apiBaseUrl}/`);
+  const headers = {
+    Authorization: `${settings.zadarmaApiKey}:${signature}`,
+  };
+  const options = {
+    method: methodName,
+    headers,
+  };
+  if (methodName === 'GET' || methodName === 'DELETE') {
+    url.search = query.toString();
+  } else {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    options.body = query.toString();
+  }
+
+  const response = await fetch(url.toString(), options);
+  const text = await response.text();
+  let payload = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch (_error) {
+    payload = { message: text };
+  }
+
+  if (!response.ok || normalizeText(payload && payload.status).toLowerCase() === 'error') {
+    const message =
+      normalizeText(payload && (payload.message || payload.error_message)) ||
+      `${response.status} ${response.statusText}`;
+    throw new Error(`Zadarma API request failed: ${message}`);
+  }
+
+  return payload;
+}
+
 function buildStatusCallbackUrl(settings, actionId = '') {
   if (!settings.publicBaseUrl) return '';
-  const url = new URL('/channels/voice/twilio/status', settings.publicBaseUrl);
+  const providerPath =
+    settings.provider === 'zadarma'
+      ? '/channels/voice/zadarma/status'
+      : '/channels/voice/twilio/status';
+  const url = new URL(providerPath, settings.publicBaseUrl);
   if (actionId) url.searchParams.set('actionId', actionId);
   return url.toString();
 }
@@ -312,7 +421,7 @@ async function insertVoiceEvent(channel, payload) {
     date: new Date().toISOString(),
     data: {
       ...asPlainObject(source.data),
-      provider: 'twilio',
+      provider: normalizeText(source.provider) || 'twilio',
       status: normalizeText(source.status),
       direction: normalizeText(source.direction),
       fromMasked: redactPhone(source.from),
@@ -326,6 +435,9 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
   const body = normalizeText(text);
   if (!isValidE164(phone)) throw new Error('SMS phone number must be E.164');
   if (!body) throw new Error('SMS text is required');
+  if (settings.provider !== 'twilio') {
+    throw new Error(`SMS is not implemented for voice provider: ${settings.provider}`);
+  }
 
   const callbackUrl = buildStatusCallbackUrl(settings, actionId);
   const payload = await callTwilioApi(settings, '/Messages.json', {
@@ -345,6 +457,7 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
     status,
     direction: 'outbound',
     data: {
+      provider: settings.provider,
       actionId,
       messageId,
       price: payload.price || '',
@@ -355,12 +468,7 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
   return { payload, eventDoc };
 }
 
-async function startCall({ channel, settings, to, task, actionId = '' }) {
-  const phone = normalizePhoneNumber(to);
-  const callTask = normalizeText(task);
-  if (!isValidE164(phone)) throw new Error('Call phone number must be E.164');
-  if (!callTask) throw new Error('Call task is required');
-
+async function startTwilioCall({ channel, settings, phone, callTask, actionId = '' }) {
   const callbackUrl = buildStatusCallbackUrl(settings, actionId);
   const payload = await callTwilioApi(settings, '/Calls.json', {
     To: phone,
@@ -383,6 +491,7 @@ async function startCall({ channel, settings, to, task, actionId = '' }) {
     text: callTask,
     status,
     direction: 'outbound',
+    provider: settings.provider,
     data: {
       actionId,
       callId,
@@ -391,6 +500,60 @@ async function startCall({ channel, settings, to, task, actionId = '' }) {
     },
   });
   return { payload, eventDoc };
+}
+
+async function startZadarmaCall({ channel, settings, phone, callTask, actionId = '' }) {
+  const payload = await callZadarmaApi(settings, 'GET', '/v1/request/callback/', {
+    from: settings.zadarmaCallbackFrom,
+    to: phone,
+    sip: settings.zadarmaSipId,
+    predicted: 1,
+  });
+  const callId = firstNonEmpty(
+    payload.pbx_call_id,
+    payload.call_id,
+    payload.id,
+    `${Date.now()}`,
+  );
+  const status = normalizeText(payload.status) || 'queued';
+  const eventDoc = await insertVoiceEvent(channel, {
+    event: 'voice.call.started',
+    messageId: callId,
+    threadId: callId,
+    from: settings.fromNumber,
+    to: phone,
+    text: callTask,
+    status,
+    direction: 'outbound',
+    provider: settings.provider,
+    data: {
+      actionId,
+      callId,
+      zadarmaSipId: settings.zadarmaSipId,
+      callbackFrom: settings.zadarmaCallbackFrom ? 'configured' : '',
+      sipDestinationUri: settings.sipDestinationUri ? 'configured' : '',
+    },
+  });
+  return {
+    payload: {
+      ...payload,
+      sid: callId,
+      status,
+    },
+    eventDoc,
+  };
+}
+
+async function startCall({ channel, settings, to, task, actionId = '' }) {
+  const phone = normalizePhoneNumber(to);
+  const callTask = normalizeText(task);
+  if (!isValidE164(phone)) throw new Error('Call phone number must be E.164');
+  if (!callTask) throw new Error('Call task is required');
+
+  if (settings.provider === 'zadarma') {
+    return startZadarmaCall({ channel, settings, phone, callTask, actionId });
+  }
+  return startTwilioCall({ channel, settings, phone, callTask, actionId });
 }
 
 function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
@@ -409,7 +572,7 @@ function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
       to: normalizePhoneNumber(input.phone || input.to),
       from: settings.fromNumber,
       text: normalizeText(input.text || input.body),
-      provider: 'twilio',
+      provider: settings.provider,
       channelId: normalizeText(channel && channel.id),
       eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : '',
       createdAt: new Date().toISOString(),
@@ -437,7 +600,7 @@ function buildResolvedCallResult(channel, settings, input, payload, eventDoc) {
       task: normalizeText(input.task),
       to: normalizePhoneNumber(input.phone || input.to),
       from: settings.fromNumber,
-      provider: 'twilio',
+      provider: settings.provider,
       channelId: normalizeText(channel && channel.id),
       eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : '',
       startedAt: new Date().toISOString(),
@@ -775,6 +938,7 @@ export function startOpenAICallMonitor({
     report: null,
     usage: {},
     closed: false,
+    pending: Promise.resolve(),
   };
   const ws = new WebSocketClass(
     `wss://api.openai.com/v1/realtime?call_id=${encodeURIComponent(normalizedCallId)}`,
@@ -799,13 +963,15 @@ export function startOpenAICallMonitor({
   const finalize = async (status) => {
     if (monitorState.closed) return;
     monitorState.closed = true;
+    await monitorState.pending.catch(() => {});
+    const finalStatus = normalizeText(status) || (monitorState.report ? 'completed' : 'hung_up');
     clearTimeout(closeTimer);
     ACTIVE_OPENAI_CALL_MONITORS.delete(normalizedCallId);
     await finalizeOpenAICallMonitor({
       channel,
       actionId: normalizedActionId,
       monitorState,
-      status,
+      status: finalStatus,
     });
   };
 
@@ -822,14 +988,16 @@ export function startOpenAICallMonitor({
   ws.on('message', (data) => {
     const event = safeJsonParse(Buffer.isBuffer(data) ? data.toString('utf8') : data);
     if (!event) return;
-    handleOpenAIRealtimeEvent({
-      channel,
-      actionId: normalizedActionId,
-      monitorState,
-      event,
-    }).catch((error) => {
-      monitorState.errors.push({ message: formatNestedError(error) });
-    });
+    monitorState.pending = monitorState.pending
+      .then(() => handleOpenAIRealtimeEvent({
+        channel,
+        actionId: normalizedActionId,
+        monitorState,
+        event,
+      }))
+      .catch((error) => {
+        monitorState.errors.push({ message: formatNestedError(error) });
+      });
   });
 
   ws.on('error', (error) => {
@@ -837,7 +1005,7 @@ export function startOpenAICallMonitor({
   });
 
   ws.on('close', () => {
-    finalize(monitorState.report ? 'completed' : 'hung_up').catch(() => {});
+    finalize('').catch(() => {});
   });
 
   return monitor;
@@ -1147,6 +1315,140 @@ export function validateTwilioWebhookSignature({ url, params, signature, authTok
   );
 }
 
+function getZadarmaWebhookSignatureBase(params = {}) {
+  const source = asPlainObject(params);
+  const event = normalizeText(source.event).toUpperCase();
+  if (event === 'NOTIFY_OUT_START' || event === 'NOTIFY_OUT_END') {
+    return `${normalizeText(source.internal)}${normalizeText(source.destination)}${normalizeText(source.call_start)}`;
+  }
+  if (event === 'NOTIFY_ANSWER') {
+    return `${normalizeText(source.caller_id)}${normalizeText(source.destination)}${normalizeText(source.call_start)}`;
+  }
+  if (event === 'NUMBER_LOOKUP' || event === 'SMS' || event === 'SPEECH_RECOGNITION') {
+    return normalizeText(source.result);
+  }
+  return `${normalizeText(source.caller_id)}${normalizeText(source.called_did)}${normalizeText(source.call_start)}`;
+}
+
+export function validateZadarmaWebhookSignature({ params, signature, apiSecret }) {
+  const secret = normalizeText(apiSecret);
+  const provided = normalizeText(signature);
+  if (!secret || !provided) return false;
+  const hexDigest = crypto
+    .createHmac('sha1', secret)
+    .update(getZadarmaWebhookSignatureBase(params))
+    .digest('hex');
+  const expected = Buffer.from(hexDigest).toString('base64');
+  const expectedBuffer = Buffer.from(expected);
+  const providedBuffer = Buffer.from(provided);
+  return (
+    expectedBuffer.length === providedBuffer.length &&
+    crypto.timingSafeEqual(expectedBuffer, providedBuffer)
+  );
+}
+
+function normalizeZadarmaCallStatus(payload = {}) {
+  const source = asPlainObject(payload);
+  const event = normalizeText(source.event).toUpperCase();
+  const disposition = normalizeText(source.disposition).toLowerCase().replace(/\s+/g, '_');
+  if (disposition) {
+    if (disposition === 'answered') return 'completed';
+    if (disposition === 'no_answer') return 'no_answer';
+    if (disposition === 'call_failed') return 'failed';
+    return disposition;
+  }
+  if (event === 'NOTIFY_OUT_START') return 'ringing';
+  if (event === 'NOTIFY_ANSWER') return 'answered';
+  if (event === 'NOTIFY_OUT_END') return 'completed';
+  return normalizeText(source.status) || 'status';
+}
+
+async function processZadarmaStatusWebhook(req) {
+  if (req && req.query && Object.prototype.hasOwnProperty.call(req.query, 'zd_echo')) {
+    return { echo: normalizeText(req.query.zd_echo) };
+  }
+
+  const payload = getRequestPayload(req);
+  const actionId = normalizeText(req && req.query && req.query.actionId);
+  const existingState = actionId ? await VoiceFormulaState.findOneAsync(actionId) : null;
+  const channelId = normalizeText(existingState && existingState.channelId);
+  const channel =
+    (channelId ? await findConfiguredChannelById(channelId) : null) ||
+    (await findConfiguredChannelByConnectorId(VOICE_CONNECTOR_ID, {
+      includeDisabled: false,
+      preferChannel: (candidate) => normalizeProvider(candidate && candidate.settings && candidate.settings.provider) === 'zadarma',
+    }));
+  if (!channel) throw new Error('Voice communication channel is not configured');
+  const settings = buildVoiceRuntimeSettings(asPlainObject(channel.settings));
+  const signature = firstNonEmpty(
+    req && req.get && req.get('signature'),
+    req && req.get && req.get('x-zadarma-signature'),
+  );
+  if (
+    settings.zadarmaApiSecret &&
+    !validateZadarmaWebhookSignature({
+      params: payload,
+      signature,
+      apiSecret: settings.zadarmaApiSecret,
+    })
+  ) {
+    const error = new Error('Invalid Zadarma webhook signature');
+    error.statusCode = 401;
+    throw error;
+  }
+
+  const callId = firstNonEmpty(payload.pbx_call_id, payload.call_id, payload.call_id_with_rec);
+  const status = normalizeZadarmaCallStatus(payload);
+  const eventName = normalizeText(payload.event).toLowerCase() || status;
+  const eventDoc = await insertVoiceEvent(channel, {
+    event: `voice.call.zadarma.${eventName}`,
+    messageId: callId,
+    threadId: callId,
+    from: firstNonEmpty(payload.caller_id, settings.fromNumber),
+    to: firstNonEmpty(payload.destination, payload.called_did),
+    status,
+    direction: 'outbound',
+    provider: 'zadarma',
+    data: {
+      actionId,
+      callId,
+      duration: payload.duration || '',
+      disposition: payload.disposition || '',
+      internal: payload.internal || '',
+      statusCode: payload.status_code || '',
+      isRecorded: payload.is_recorded || '',
+    },
+  });
+
+  if (actionId) {
+    const existing = existingState || await VoiceFormulaState.findOneAsync(actionId);
+    if (existing) {
+      const record = asPlainObject(existing.record);
+      const isEnded =
+        normalizeText(payload.event).toUpperCase() === 'NOTIFY_OUT_END' ||
+        ['completed', 'busy', 'cancel', 'no_answer', 'failed'].includes(status);
+      await VoiceFormulaState.updateAsync(actionId, {
+        $set: {
+          status,
+          computedValue: status || existing.computedValue,
+          displayValue: status || existing.displayValue,
+          record: {
+            ...record,
+            callId: callId || record.callId,
+            status: status || record.status,
+            outcome: status || record.outcome,
+            endedAt: isEnded ? new Date().toISOString() : record.endedAt || '',
+            durationSeconds: Number(payload.duration) || record.durationSeconds || 0,
+            eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : record.eventsViewUrl,
+          },
+        },
+      });
+    }
+  }
+
+  return { ok: true, eventId: normalizeText(eventDoc && eventDoc._id) };
+}
+
 async function processTwilioStatusWebhook(req) {
   const payload = getRequestPayload(req);
   const actionId = normalizeText(req && req.query && req.query.actionId);
@@ -1238,6 +1540,30 @@ async function processTwilioStatusWebhook(req) {
 function createVoiceMiddleware() {
   const router = express.Router();
 
+  router.get('/channels/voice/zadarma/status', async (req, res) => {
+    if (req && req.query && Object.prototype.hasOwnProperty.call(req.query, 'zd_echo')) {
+      res.type('text/plain').send(normalizeText(req.query.zd_echo));
+      return;
+    }
+    res.status(405).json({ ok: false, error: 'Zadarma status webhook expects POST' });
+  });
+
+  router.post('/channels/voice/zadarma/status', async (req, res) => {
+    try {
+      const result = await processZadarmaStatusWebhook(req);
+      if (Object.prototype.hasOwnProperty.call(result, 'echo')) {
+        res.type('text/plain').send(result.echo);
+        return;
+      }
+      res.json(result);
+    } catch (error) {
+      res.status(error.statusCode || 400).json({
+        ok: false,
+        error: formatNestedError(error) || 'Zadarma status webhook failed',
+      });
+    }
+  });
+
   router.post('/channels/voice/twilio/status', async (req, res) => {
     try {
       const result = await processTwilioStatusWebhook(req);
@@ -1268,7 +1594,7 @@ function createVoiceMiddleware() {
 const voiceHandler = defineChannelHandler({
   id: VOICE_CONNECTOR_ID,
   name: 'Voice',
-  summary: 'Twilio-backed voice channel for SMS and outbound call MVP.',
+  summary: 'Telephony-backed voice channel for SMS and outbound call MVP.',
   docs: ['apps/app/docs/voice-channel-rfc.md', 'apps/app/docs/voice-channel-setup.md'],
   capabilities: {
     test: true,

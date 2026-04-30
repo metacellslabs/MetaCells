@@ -191,7 +191,7 @@ Billing and token accounting for these AI computations now has a server-side fou
 - Stripe Checkout top-ups are created server-side and balance credits are applied only from the verified `/api/billing/stripe/webhook` event path
 - user-facing billing routes are `/billing`, `/billing/usage`, `/billing/top-up`, and `/billing/return`
 
-Video/call reserves, invoices, refunds, and broader modality accounting are still planned. Operator-facing billing/Stripe setting definitions live in the repo-level admin registry and are surfaced by `apps/admin`. See [AI Token Billing And Stripe Balance Plan](../../../plans/ai-token-billing-stripe-plan.md).
+Video/call reserves, invoices, refunds, and broader modality accounting are still planned. Operator-facing billing/Stripe setting definitions live in the repo-level admin registry and are surfaced by `apps/admin`. See [AI Token Billing And Stripe Balance Plan](../../../plans/billing/ai-token-billing-stripe-plan.md).
 
 Prompts may be:
 

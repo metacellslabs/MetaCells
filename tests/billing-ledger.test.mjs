@@ -6,6 +6,8 @@ import { connectToDatabase } from '../lib/db.js';
 import {
   BillingLedgerEntries,
   AIUsageEvents,
+  BillingAccounts,
+  assertBalanceAllowsAICall,
   ensureBillingAccountForUser,
   getBillingAccountSummaryForUser,
   recordAIUsageAndDebit,
@@ -116,3 +118,37 @@ test('billing records BYO usage without prepaid debit', async () => {
   }
 });
 
+test('billing preflight throws standard insufficient balance error for managed providers', async () => {
+  await connectTestDb();
+
+  const previousManaged = process.env.BILLING_MANAGED_PROVIDER_IDS;
+  const previousEnforcement = process.env.BILLING_ENFORCEMENT_ENABLED;
+  process.env.BILLING_MANAGED_PROVIDER_IDS = 'openai';
+  process.env.BILLING_ENFORCEMENT_ENABLED = 'true';
+  try {
+    const userId = `billing-low-test-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const account = await ensureBillingAccountForUser(userId);
+    await BillingAccounts.updateAsync(
+      { _id: account._id },
+      { $set: { allowedOverdraftCents: 0 } },
+    );
+
+    await assert.rejects(
+      () => assertBalanceAllowsAICall({ userId, provider: { id: 'openai', type: 'openai' } }),
+      (error) => {
+        assert.equal(error.error, 'billing-insufficient-balance');
+        assert.equal(error.details?.topUpPath, '/billing/top-up');
+        return true;
+      },
+    );
+
+    await assert.doesNotReject(() =>
+      assertBalanceAllowsAICall({ userId, provider: { id: 'user-openai', type: 'openai' } }),
+    );
+  } finally {
+    if (previousManaged == null) delete process.env.BILLING_MANAGED_PROVIDER_IDS;
+    else process.env.BILLING_MANAGED_PROVIDER_IDS = previousManaged;
+    if (previousEnforcement == null) delete process.env.BILLING_ENFORCEMENT_ENABLED;
+    else process.env.BILLING_ENFORCEMENT_ENABLED = previousEnforcement;
+  }
+});

@@ -42,9 +42,6 @@ export const DEFAULT_LM_STUDIO_PROVIDER =
 const DEFAULT_MARKETPLACE_URL = 'https://hub.metacells.dev';
 export const DEFAULT_HUB_PUBLISH_SETTINGS = {
   apiBaseUrl: DEFAULT_MARKETPLACE_URL,
-  username: '',
-  password: '',
-  token: '',
 };
 export const DEFAULT_SHORTENER_SETTINGS = {
   apiBaseUrl: rewriteLoopbackBaseUrl(
@@ -155,6 +152,7 @@ function getProviderEnvAliases(provider) {
     .filter(Boolean);
   if (providerId === 'openai' || providerType === 'openai') keys.push('OPENAI');
   if (providerId === 'gemini' || providerType === 'gemini') keys.push('GEMINI', 'GOOGLE_AI');
+  if (providerId === 'grok' || providerType === 'grok') keys.push('GROK', 'XAI');
   if (providerId === 'deepseek' || providerType === 'deepseek') keys.push('DEEPSEEK');
   return Array.from(new Set(keys));
 }
@@ -855,6 +853,7 @@ async function getNormalizedSettingsDoc(rawSettings) {
     ),
     aiProviderModelCatalogs,
     general: normalizeGeneralSettings(settings.general, settings.communicationChannels),
+    hubPublish: normalizeHubPublishSettings(settings.hubPublish),
     shortener: normalizeShortenerSettings(settings.shortener),
     billing: normalizeBillingSettings(settings.billing),
   };
@@ -1384,9 +1383,6 @@ function normalizeHubPublishSettings(hubPublish) {
     apiBaseUrl: String(
       source.apiBaseUrl || DEFAULT_HUB_PUBLISH_SETTINGS.apiBaseUrl || '',
     ).trim(),
-    username: String(source.username || source.email || '').trim(),
-    password: String(source.password || ''),
-    token: String(source.token || '').trim(),
   };
 }
 
@@ -1996,10 +1992,6 @@ registerMethods({
   async 'settings.updateHubPublishSettings'(hubPublish) {
     check(hubPublish, {
       apiBaseUrl: String,
-      username: Match.Maybe(String),
-      email: Match.Maybe(String),
-      password: Match.Maybe(String),
-      token: Match.Maybe(String),
     });
 
     const current = await getSettingsDoc(this);

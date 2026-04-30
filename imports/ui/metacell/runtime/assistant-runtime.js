@@ -1,6 +1,7 @@
 export {
   getAssistantUiState,
   hideAssistantPanel,
+  recordBrainstormProgress,
   refreshAssistantManifest,
   setupAssistantPanel,
   toggleAssistantPanel,

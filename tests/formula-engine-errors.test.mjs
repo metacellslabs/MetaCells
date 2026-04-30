@@ -65,6 +65,34 @@ test('FormulaEngine reports unknown function names as formula syntax errors', ()
   );
 });
 
+test('FormulaEngine reports dotted reference chains as formula syntax errors', () => {
+  const formulaEngine = createFormulaEngine(
+    {
+      B3: 'Director',
+      B4: 'Producer',
+      B5: 'Editor',
+      D3: 'Festival short film brief',
+      E1: '=BRAINSTORM("Prepare a short film shoot", @D3.@B3:B5)',
+    },
+    ['B3', 'B4', 'B5', 'D3', 'E1'],
+    {
+      aiService: {
+        getMode() {
+          return 'auto';
+        },
+        ask() {
+          return 'not called';
+        },
+      },
+    },
+  );
+
+  assert.throws(
+    () => formulaEngine.evaluateCell('sheet-1', 'E1', {}),
+    /Formula syntax error: Use commas to separate formula arguments or array items; "\." cannot join references\./,
+  );
+});
+
 test('INTERACT preview evaluation reuses normalized formula errors for nested formulas', () => {
   const formulaEngine = createFormulaEngine(
     {

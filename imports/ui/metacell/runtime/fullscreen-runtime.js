@@ -14,6 +14,7 @@ import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
+import { bindDeferredTextInsertionFallback } from './text-input-fallback-runtime.js';
 import { focusGridCellInput } from './grid-cell-runtime.js';
 
 function publishFullscreenUi(app) {
@@ -364,6 +365,7 @@ export function setupFullscreenOverlay(app) {
     closeFullscreenCell(app);
   });
   if (app.fullscreenEditor) {
+    bindDeferredTextInsertionFallback(app.fullscreenEditor);
     app.fullscreenEditor.addEventListener('input', function () {
       updateFullscreenDraft(app);
       syncFullscreenPreview(app);

@@ -1,0 +1,235 @@
+.brainstorm-session-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-high);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--ink-alpha-3);
+  backdrop-filter: blur(var(--blur-sm));
+}
+
+.brainstorm-session-modal {
+  width: min(920px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ink-alpha-1);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: 0 20px 60px var(--ink-alpha-2);
+}
+
+.brainstorm-session-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brainstorm-session-head h2 {
+  margin: 0;
+  font-size: var(--type-lg);
+}
+
+.brainstorm-session-head p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-md);
+  line-height: var(--line-md);
+}
+
+.brainstorm-session-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brainstorm-session-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--ink-alpha-1);
+  color: var(--text);
+  font-size: var(--type-lg);
+  line-height: var(--line-sm);
+}
+
+.brainstorm-session-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
+  overflow: auto;
+}
+
+.brainstorm-session-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.brainstorm-session-summary div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.brainstorm-session-summary span {
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.brainstorm-session-summary strong {
+  overflow-wrap: anywhere;
+  font-size: var(--type-md);
+  text-transform: capitalize;
+}
+
+.brainstorm-session-empty,
+.brainstorm-session-error,
+.brainstorm-session-minutes {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.brainstorm-session-error {
+  color: var(--danger-strong);
+}
+
+.brainstorm-session-minutes {
+  display: grid;
+  gap: 8px;
+}
+
+.brainstorm-session-minutes h3 {
+  margin: 0;
+  font-size: var(--type-md);
+}
+
+.brainstorm-session-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.brainstorm-session-message {
+  width: min(78%, 680px);
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  box-shadow: 0 8px 20px var(--ink-alpha-1);
+}
+
+.brainstorm-session-message--participant {
+  align-self: flex-end;
+  border-color: rgba(37, 99, 235, 0.28);
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.brainstorm-session-message--facilitator {
+  align-self: flex-start;
+}
+
+.brainstorm-session-message--shared_note,
+.brainstorm-session-message--question {
+  width: min(70%, 620px);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.brainstorm-session-message--final {
+  width: min(88%, 760px);
+  border-color: rgba(245, 158, 11, 0.34);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.brainstorm-session-message-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+}
+
+.brainstorm-session-message-meta strong {
+  color: var(--text);
+}
+
+.brainstorm-session-markdown {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--type-md);
+  line-height: var(--line-md);
+  overflow-wrap: anywhere;
+}
+
+.brainstorm-session-markdown p,
+.brainstorm-session-markdown ul,
+.brainstorm-session-markdown pre,
+.brainstorm-session-markdown h3,
+.brainstorm-session-markdown h4 {
+  margin: 0;
+}
+
+.brainstorm-session-markdown ul {
+  padding-left: 20px;
+}
+
+.brainstorm-session-markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ink-alpha-1);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.brainstorm-session-markdown pre {
+  overflow: auto;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--ink-alpha-1);
+  white-space: pre-wrap;
+}
+
+.brainstorm-session-markdown a {
+  color: var(--accent-strong);
+}
+
+@media (max-width: 720px) {
+  .brainstorm-session-overlay {
+    padding: 12px;
+  }
+
+  .brainstorm-session-head {
+    flex-direction: column;
+  }
+
+  .brainstorm-session-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .brainstorm-session-message,
+  .brainstorm-session-message--shared_note,
+  .brainstorm-session-message--question,
+  .brainstorm-session-message--final {
+    width: 100%;
+  }
+}

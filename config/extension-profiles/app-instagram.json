@@ -18,12 +18,22 @@
       "enabled": true
     },
     {
+      "id": "metacells.formulas.ai-workflows",
+      "version": "local",
+      "enabled": true
+    },
+    {
       "id": "metacells.formulas.documents",
       "version": "local",
       "enabled": true
     },
     {
       "id": "metacells.channels.instagram",
+      "version": "local",
+      "enabled": true
+    },
+    {
+      "id": "metacells.channels.voice",
       "version": "local",
       "enabled": true
     }

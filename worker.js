@@ -26,6 +26,7 @@ import './imports/api/artifacts/index.js';
 import './imports/api/ai/index.js';
 import './imports/api/automations/index.js';
 import './imports/api/billing/index.js';
+import './imports/api/email/index.js';
 import './imports/api/files/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/provider-packages/index.js';

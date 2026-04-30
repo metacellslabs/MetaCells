@@ -709,6 +709,10 @@ export class SpreadsheetApp {
       this.showScheduleRunsForContextCell();
       return;
     }
+    if (action === 'view-brainstorm-session') {
+      this.showBrainstormSessionForContextCell();
+      return;
+    }
     if (action === 'toggle-lock') {
       if (typeof this.getSelectionLockState !== 'function') return;
       var lockState = this.getSelectionLockState();

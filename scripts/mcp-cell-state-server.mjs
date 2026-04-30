@@ -401,7 +401,7 @@ async function resolveWorkbookTarget(args) {
   }
   if (!inspected.baseUrl) {
     throw new Error(
-      'No reachable local MetaCells app server found. Start `npm run dev`, `npm run start`, or set METACELLS_DEBUG_BASE_URL.',
+      'No reachable local MetaCells app server found. Start `npm run local`, `npm run dev`, `npm run start`, or set METACELLS_DEBUG_BASE_URL.',
     );
   }
   return {

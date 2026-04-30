@@ -41,6 +41,19 @@ Optional service URL defaults:
 
 Copy `app/.env.example` when bringing up a new environment and then fill the auth secrets as needed.
 
+For a local-only run on networks where a public tunnel is unavailable, use:
+
+```bash
+npm run local
+```
+
+This runs the same dev watcher as `npm run dev`, but overrides public app,
+debug, Vite API, websocket, CORS, and auth return origins to
+`http://localhost:3401` before `.env` values are loaded. To use another local
+origin, set `METACELLS_LOCAL_PUBLIC_ORIGIN`. It also starts the cell-state MCP
+stdio server after the local runtime is ready; local runtime logs are written
+to stderr so stdout remains available for MCP frames.
+
 ## App Auth
 
 `app/` now supports optional Google sign-in for browser and mobile clients.

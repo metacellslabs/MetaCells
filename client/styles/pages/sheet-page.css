@@ -755,16 +755,22 @@ body.report-active .tabs-bar {
 .workbook-account-popover {
   left: auto;
   right: 0;
-  min-width: 220px;
+  min-width: min(280px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  gap: 2px;
+  padding: 10px;
+  border-color: var(--border);
+  background: var(--panel);
+  box-shadow: 0 16px 42px var(--ink-alpha-2);
 }
 
 .workbook-account-menu-copy {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  padding: 4px 6px 8px;
+  padding: 4px 4px 10px;
   border-bottom: 1px solid var(--ink-alpha-1);
-  margin-bottom: 2px;
+  margin-bottom: 6px;
 }
 
 .workbook-account-name,
@@ -775,13 +781,40 @@ body.report-active .tabs-bar {
 }
 
 .workbook-account-name {
-  font-size: var(--type-sm);
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.25;
 }
 
 .workbook-account-email {
   color: var(--text-muted);
-  font-size: var(--type-xs);
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.workbook-account-popover .toolbar-dropdown-option {
+  min-height: 40px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  box-shadow: none;
+}
+
+.workbook-account-popover .toolbar-dropdown-option:hover {
+  background: var(--surface-alpha-2);
+  color: var(--text-ink);
+  box-shadow: none;
+}
+
+.workbook-account-popover .toolbar-dropdown-option.is-active,
+.workbook-account-popover .toolbar-dropdown-option.is-active:hover {
+  background: var(--surface-soft);
+  color: var(--text-ink);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 @keyframes approvals-toolbar-button-bump {

@@ -14,6 +14,7 @@ const DOCKER_COMPOSE_PROJECT = 'metacells_app_dev';
 const NATS_URL = getDefaultNatsUrl();
 const POSTGRES_DATABASE_URL = 'postgresql://metacells:metacells_dev@127.0.0.1:5433/metacells_dev';
 const POSTGRES_PORT = 5433;
+const STDIO_MCP_MODE = process.env.METACELLS_STDIO_MCP_MODE === 'true';
 const DEV_MODE = (() => {
   const args = new Set(process.argv.slice(2));
   if (args.has('--sqlite')) return 'sqlite';
@@ -140,15 +141,37 @@ async function cleanupPorts(ports) {
 
 function runBuild() {
   debugLog('devWatch', '[dev] build.start', { cwd: appRoot });
-  execFileSync(
-    process.execPath,
-    ['node_modules/vite/bin/vite.js', 'build'],
-    {
-      cwd: appRoot,
-      stdio: 'inherit',
-      env: process.env,
-    },
-  );
+  if (STDIO_MCP_MODE) {
+    try {
+      const output = execFileSync(
+        process.execPath,
+        ['node_modules/vite/bin/vite.js', 'build'],
+        {
+          cwd: appRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: process.env,
+        },
+      );
+      if (output) process.stderr.write(output);
+    } catch (error) {
+      const stdout = String(error?.stdout || '');
+      const stderr = String(error?.stderr || '');
+      if (stdout) process.stderr.write(stdout);
+      if (stderr) process.stderr.write(stderr);
+      throw error;
+    }
+  } else {
+    execFileSync(
+      process.execPath,
+      ['node_modules/vite/bin/vite.js', 'build'],
+      {
+        cwd: appRoot,
+        stdio: 'inherit',
+        env: process.env,
+      },
+    );
+  }
   debugLog('devWatch', '[dev] build.done');
 }
 
@@ -161,19 +184,40 @@ function runDockerCompose(args) {
 
   for (const apiVersion of apiVersions) {
     try {
+      const env = {
+        ...process.env,
+        ...(apiVersion ? { DOCKER_API_VERSION: apiVersion } : {}),
+      };
+      if (STDIO_MCP_MODE) {
+        const output = execFileSync(
+          'docker',
+          ['compose', '-p', DOCKER_COMPOSE_PROJECT, '-f', DOCKER_COMPOSE_FILE, ...args],
+          {
+            cwd: appRoot,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env,
+          },
+        );
+        if (output) process.stderr.write(output);
+        return output;
+      }
       return execFileSync(
         'docker',
         ['compose', '-p', DOCKER_COMPOSE_PROJECT, '-f', DOCKER_COMPOSE_FILE, ...args],
         {
           cwd: appRoot,
           stdio: 'inherit',
-          env: {
-            ...process.env,
-            ...(apiVersion ? { DOCKER_API_VERSION: apiVersion } : {}),
-          },
+          env,
         },
       );
     } catch (error) {
+      if (STDIO_MCP_MODE) {
+        const stdout = String(error?.stdout || '');
+        const stderr = String(error?.stderr || '');
+        if (stdout) process.stderr.write(stdout);
+        if (stderr) process.stderr.write(stderr);
+      }
       lastError = error;
       if (!shouldRetryApiVersions || apiVersion === apiVersions.at(-1)) {
         throw error;
@@ -290,7 +334,7 @@ function spawnManagedProcess(name, command, args, extraEnv = {}) {
     },
   });
   managedProcesses.set(name, child);
-  pipeOutput(child.stdout, name, process.stdout);
+  pipeOutput(child.stdout, name, STDIO_MCP_MODE ? process.stderr : process.stdout);
   pipeOutput(child.stderr, name, process.stderr);
   child.on('exit', (code, signal) => {
     const current = managedProcesses.get(name);

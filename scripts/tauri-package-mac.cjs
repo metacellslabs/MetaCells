@@ -4,6 +4,7 @@ const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 const { cargoTargetDir, ensureCleanCargoTarget, projectRoot } = require('./tauri-target.cjs');
 const { assertDesktopBundleHygiene } = require('./desktop-bundle-hygiene.cjs');
+const { configureUpdaterSigningEnv } = require('./desktop-updater-signing.cjs');
 const { debugLog } = require('../imports/lib/debug-log.cjs');
 const nodeRuntimeEntitlementsPath = path.join(
   projectRoot,
@@ -16,10 +17,10 @@ function run(command, args, options = {}) {
     const child = spawn(command, args, {
       cwd: projectRoot,
       stdio: 'inherit',
-      env: {
+      env: configureUpdaterSigningEnv({
         ...process.env,
         CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || cargoTargetDir,
-      },
+      }, projectRoot),
       ...options,
     });
     child.on('exit', (code) => {

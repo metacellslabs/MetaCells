@@ -41,7 +41,9 @@ const FORMULA_PACKAGE_BY_NAME = {
   RUN_ON: 'metacells.formulas.runtime-protocols',
 
   AUDIO: 'metacells.formulas.ai-media',
+  BRAINSTORM: 'metacells.formulas.ai-workflows',
   IMAGE: 'metacells.formulas.ai-media',
+  PERSON: 'metacells.formulas.ai-workflows',
   SPEAK: 'metacells.formulas.ai-media',
   VIDEO: 'metacells.formulas.ai-media',
 
@@ -164,8 +166,10 @@ const EXTENSION_PROFILES = {
       'metacells.formulas.core-spreadsheet',
       'metacells.formulas.runtime-protocols',
       'metacells.formulas.ai-media',
+      'metacells.formulas.ai-workflows',
       'metacells.formulas.documents',
       'metacells.channels.instagram',
+      'metacells.channels.voice',
     ],
   },
   [FULL_EXTENSION_PROFILE_ID]: {

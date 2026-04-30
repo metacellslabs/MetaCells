@@ -1,15 +1,16 @@
 # Voice Channel Setup
 
-This document covers the current Twilio MVP for the `voice` channel.
+This document covers the current Twilio and Zadarma MVP for the `voice` channel.
 
 ## Capabilities
 
 - `=sms(phone, text, [channelLabel])`
 - `=call(phone, task, [channelLabel])`
 - Twilio status callback ingestion at `/channels/voice/twilio/status`
+- Zadarma PBX notification ingestion at `/channels/voice/zadarma/status`
 
-The current call MVP places an outbound Twilio call and speaks the task text with TwiML.
-When an OpenAI SIP URI is configured, `call()` instead asks Twilio to bridge the call to OpenAI Realtime SIP and monitors the Realtime event stream for transcript and report events.
+The current call MVP places an outbound provider call. Twilio can either speak the task text with TwiML or bridge the call to OpenAI Realtime SIP.
+Zadarma starts outbound calls through the callback API and uses PBX notifications for status updates. To use Zadarma with OpenAI Realtime SIP, configure the callback `from` side to reach the OpenAI SIP URI or a PBX/SIP scenario that routes to it.
 
 ## Required Server Environment
 
@@ -20,6 +21,10 @@ TWILIO_ACCOUNT_SID=...
 TWILIO_AUTH_TOKEN=...
 TWILIO_WEBHOOK_AUTH_TOKEN=...
 TWILIO_FROM_NUMBER=...
+ZADARMA_API_KEY=...
+ZADARMA_API_SECRET=...
+ZADARMA_SIP_ID=...
+ZADARMA_FROM_NUMBER=...
 METACELLS_PUBLIC_BASE_URL=https://your-public-app.example.com
 OPENAI_API_KEY=...
 OPENAI_WEBHOOK_SECRET=...
@@ -43,7 +48,22 @@ Create a configured channel with:
 - OpenAI webhook secret env: `OPENAI_WEBHOOK_SECRET`
 - realtime model and voice, for example `gpt-realtime` and `marin`
 
-The account SID can be supplied by `TWILIO_ACCOUNT_SID` or by the channel setting.
+The Twilio account SID can be supplied by `TWILIO_ACCOUNT_SID` or by the channel setting.
+
+For Zadarma, create a configured channel with:
+
+- connector id: `voice`
+- label: `voice`
+- provider: `zadarma`
+- from number: an E.164 Zadarma caller ID, for example `+358414988735`
+- Zadarma API key env: `ZADARMA_API_KEY`
+- Zadarma API secret env: `ZADARMA_API_SECRET`
+- Zadarma SIP ID: for example `997105`
+- Zadarma callback from: blank to use OpenAI SIP URI, then SIP ID, then from number
+- public base URL: blank to use `METACELLS_PUBLIC_BASE_URL`
+- OpenAI SIP URI: `sip:proj_...@sip.api.openai.com;transport=tls`
+- OpenAI API key env: `OPENAI_API_KEY`
+- OpenAI webhook secret env: `OPENAI_WEBHOOK_SECRET`
 
 ## Workbook Formulas
 
@@ -63,6 +83,17 @@ https://your-public-app.example.com/channels/voice/twilio/status
 ```
 
 Twilio callbacks update channel events and the formula state when the callback includes the action id generated for the formula run.
+
+## Zadarma PBX Notification URL
+
+In Zadarma, open `Settings -> Integrations and API`, add the notification URL under PBX call notifications and event notifications, and enable the outbound call events:
+
+```text
+https://your-public-app.example.com/channels/voice/zadarma/status
+```
+
+Zadarma validates the URL by calling it with `zd_echo`; MetaCells echoes that value.
+For call status updates, MetaCells validates the `Signature` header with `ZADARMA_API_SECRET` and records `NOTIFY_OUT_START`, `NOTIFY_ANSWER`, and `NOTIFY_OUT_END` events.
 
 ## OpenAI SIP Webhook URL
 

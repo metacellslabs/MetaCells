@@ -13,7 +13,7 @@ Draft implementation plan for this product behavior:
 Related documents:
 
 - [Mobile Virtual Formula Scheduling Gap Analysis](/Users/zentelechia/projects/MetaCells/apps/app/docs/automations/mobile-virtual-formulas-scheduling-gap-analysis.md)
-- [Cloud Runtime, Identity, and Channel OAuth Plan](/Users/zentelechia/projects/MetaCells/plans/cloud-runtime-identity-and-channel-oauth-plan.md)
+- [Cloud Runtime, Identity, and Channel OAuth Plan](/Users/zentelechia/projects/MetaCells/plans/channels/cloud-runtime-identity-and-channel-oauth-plan.md)
 - [Channel Development Guide](/Users/zentelechia/projects/MetaCells/apps/app/docs/channel-development-guide.md)
 
 ## Short Answer

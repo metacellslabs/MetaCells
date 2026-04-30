@@ -8,6 +8,10 @@ import {
   canReadClipboardText,
   readClipboardText,
 } from './browser-runtime.js';
+import {
+  bindDeferredTextInsertionFallback,
+  insertTextIntoTextControl,
+} from './text-input-fallback-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -63,41 +67,8 @@ function isPasteShortcut(event) {
   return String(event.key || '').toLowerCase() === 'v';
 }
 
-function dispatchSyntheticInputEvent(input) {
-  if (!input || typeof input.dispatchEvent !== 'function') return;
-  var syntheticEvent = null;
-  if (typeof Event === 'function') {
-    syntheticEvent = new Event('input', { bubbles: true });
-  } else {
-    syntheticEvent = {
-      type: 'input',
-      bubbles: true,
-      defaultPrevented: false,
-    };
-  }
-  input.dispatchEvent(syntheticEvent);
-}
-
 function insertTextIntoFormulaBar(input, text) {
-  if (!input) return;
-  var currentValue = String(input.value == null ? '' : input.value);
-  var start =
-    typeof input.selectionStart === 'number'
-      ? input.selectionStart
-      : currentValue.length;
-  var end =
-    typeof input.selectionEnd === 'number'
-      ? input.selectionEnd
-      : start;
-  var insertedText = String(text == null ? '' : text);
-  var nextValue =
-    currentValue.slice(0, start) + insertedText + currentValue.slice(end);
-  input.value = nextValue;
-  if (typeof input.setSelectionRange === 'function') {
-    var caret = start + insertedText.length;
-    input.setSelectionRange(caret, caret);
-  }
-  dispatchSyntheticInputEvent(input);
+  insertTextIntoTextControl(input, text);
 }
 
 function clearPendingFormulaBarPasteFallback(app, token) {
@@ -161,6 +132,8 @@ export function commitFormulaBarValue(app, options) {
 }
 
 export function bindFormulaBarEvents(app) {
+  bindDeferredTextInsertionFallback(app.formulaInput);
+
   if (app.formulaBar) {
     app.formulaBar.addEventListener('mousedown', function (e) {
       if (e.button !== 0) return;

@@ -59,6 +59,12 @@ import {
   parseAttachmentSourceValue,
 } from '../artifacts/index.js';
 import { createImageAttachmentThumbnails } from '../files/image-thumbnail-pipeline.js';
+import {
+  buildBrainstormTranscriptMarkdown,
+  runBrainstormSession,
+} from './brainstorm-orchestrator.js';
+import { normalizeBrainstormSessionJob } from './brainstorm-session-view.js';
+import { getPersonProfileSystemPrompt } from './person-profile.js';
 
 const URL_MARKDOWN_MAX_CHARS = 50000;
 const URL_FETCH_TIMEOUT_MS = 60_000;
@@ -114,6 +120,17 @@ function unrefTimer(timer) {
 
 function log(event, payload) {
   debugLog('ai', `[ai] ${event}`, payload);
+}
+
+function isOpenAICompatibleProviderType(providerType) {
+  return [
+    'deepseek',
+    'openai',
+    'grok',
+    'bedrock',
+    'vertex',
+    'corporate',
+  ].includes(String(providerType || '').trim().toLowerCase());
 }
 
 function buildLoggedAICallFormula(task) {
@@ -360,16 +377,7 @@ export async function describeImageWithAI(input, providerOverride, settingsConte
   }
 
   const requestHeaders = { 'Content-Type': 'application/json' };
-  if (
-    (
-      provider.type === 'deepseek' ||
-      provider.type === 'openai' ||
-      provider.type === 'bedrock' ||
-      provider.type === 'vertex' ||
-      provider.type === 'corporate'
-    ) &&
-    provider.apiKey
-  ) {
+  if (isOpenAICompatibleProviderType(provider.type) && provider.apiKey) {
     requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
   }
   if (provider.type === 'gemini' && provider.apiKey) {
@@ -578,6 +586,13 @@ export async function getAISettingsContextFromQueueMeta(queueMeta) {
     await loadSheetDocumentOwnerUserIdHook(sheetDocumentId),
   ).trim();
   return ownerUserId ? { userId: ownerUserId } : null;
+}
+
+async function assertBalanceAllowsProviderTask(settingsContext, provider) {
+  await assertBalanceAllowsAICall({
+    userId: String(settingsContext && settingsContext.userId ? settingsContext.userId : '').trim(),
+    provider,
+  });
 }
 
 function getTTSBaseUrl() {
@@ -832,14 +847,7 @@ async function fetchTextProviderCompletion(messages, settingsContext, timeoutMs)
   }
   const requestHeaders = { 'Content-Type': 'application/json' };
   if (
-    (
-      provider.type === 'deepseek' ||
-      provider.type === 'openai' ||
-      provider.type === 'bedrock' ||
-      provider.type === 'vertex' ||
-      provider.type === 'corporate'
-    ) &&
-    provider.apiKey
+    isOpenAICompatibleProviderType(provider.type) && provider.apiKey
   ) {
     requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
   }
@@ -1872,6 +1880,90 @@ function stripUnsupportedImageParts(messages) {
     : [];
 }
 
+export function extractLocalArtifactIdFromImageUrl(url) {
+  const source = String(url || '').trim();
+  if (!source || /^data:/i.test(source)) return '';
+  let pathname = source;
+  try {
+    const parsed = new URL(source);
+    pathname = parsed.pathname;
+  } catch (_error) {
+    pathname = source.split(/[?#]/)[0];
+  }
+  const match = /^\/(?:api\/)?artifacts\/([^/?#]+)/.exec(pathname);
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1] || '').trim();
+  } catch (_error) {
+    return String(match[1] || '').trim();
+  }
+}
+
+async function materializeMetaCellsArtifactImageUrl(url, resolveArtifactBinary) {
+  const source = String(url || '').trim();
+  const artifactId = extractLocalArtifactIdFromImageUrl(source);
+  if (!artifactId) return source;
+  const binary = await resolveArtifactBinary(artifactId);
+  if (!binary || !Buffer.isBuffer(binary.buffer)) {
+    throw new Error('Attached image artifact was not found.');
+  }
+  const mimeType =
+    String(binary.mimeType || '').trim() || 'application/octet-stream';
+  if (mimeType.toLowerCase().indexOf('image/') !== 0) {
+    throw new Error('Attached artifact is not an image.');
+  }
+  return `data:${mimeType};base64,${binary.buffer.toString('base64')}`;
+}
+
+export async function materializeMetaCellsArtifactImagesForProvider(
+  messages,
+  options = {},
+) {
+  const source = Array.isArray(messages) ? messages : [];
+  const resolveArtifactBinary =
+    typeof options.resolveArtifactBinary === 'function'
+      ? options.resolveArtifactBinary
+      : getArtifactBinary;
+  const result = [];
+  for (let i = 0; i < source.length; i += 1) {
+    const message = source[i] && typeof source[i] === 'object' ? source[i] : {};
+    const content = message.content;
+    if (!Array.isArray(content)) {
+      result.push(message);
+      continue;
+    }
+    const nextContent = [];
+    for (let j = 0; j < content.length; j += 1) {
+      const part = content[j];
+      if (
+        part &&
+        typeof part === 'object' &&
+        part.type === 'image_url' &&
+        part.image_url &&
+        typeof part.image_url === 'object'
+      ) {
+        nextContent.push({
+          ...part,
+          image_url: {
+            ...part.image_url,
+            url: await materializeMetaCellsArtifactImageUrl(
+              part.image_url.url,
+              resolveArtifactBinary,
+            ),
+          },
+        });
+        continue;
+      }
+      nextContent.push(part);
+    }
+    result.push({
+      ...message,
+      content: nextContent,
+    });
+  }
+  return result;
+}
+
 function htmlToMarkdown(html) {
   return String(html == null ? '' : html)
     .replace(/<script[\s\S]*?<\/script>/gi, '')
@@ -2150,6 +2242,13 @@ async function fetchModelFromServer(providerOverride, settingsContext = null) {
 
   if (provider.type === 'openai') {
     const model = String(provider.model || 'gpt-4.1-mini');
+    cachedModel = { providerKey, model };
+    log('model.provider_default', { model, provider: provider.type });
+    return model;
+  }
+
+  if (provider.type === 'grok') {
+    const model = String(provider.model || 'grok-3-mini');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
@@ -2557,6 +2656,36 @@ async function buildQueuedPayload(queueMeta) {
       }));
     }
 
+    if (queueMeta.formulaKind === 'person') {
+      const messages = [];
+      if (prepared.systemPrompt)
+        messages.push({ role: 'system', content: prepared.systemPrompt });
+      messages.push({
+        role: 'system',
+        content: getPersonProfileSystemPrompt(),
+      });
+      messages.push({
+        role: 'user',
+        content: buildUserContent(prepared.userPrompt),
+      });
+      return enrich(messages).then((result) => {
+        const cacheKey =
+          'AI_PERSON_CACHE:' +
+          String(prepared.systemPrompt || '') +
+          '\n---\n' +
+          getPersonProfileSystemPrompt() +
+          '\n---\n' +
+          String(prepared.userPrompt || '');
+        return {
+          ...result,
+          cacheKey,
+          cacheKind: 'ask',
+          outputFormat,
+          cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
+        };
+      });
+    }
+
     const messages = [];
     if (prepared.systemPrompt)
       messages.push({ role: 'system', content: prepared.systemPrompt });
@@ -2773,6 +2902,9 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
         : '',
     providerFetch: resultReason === 'provider_fetch',
     appliedToSheet: sheetResultApplied,
+    ...(options && options.resultMeta && typeof options.resultMeta === 'object'
+      ? options.resultMeta
+      : {}),
   });
 }
 
@@ -3360,6 +3492,371 @@ async function drainQueue() {
   }
 }
 
+function buildTextProviderRequest(provider, model, messages) {
+  const requestBaseUrl =
+    provider.type === 'lm_studio'
+      ? provider.baseUrl
+      : String(provider.baseUrl || '');
+  let requestUrl =
+    provider.type === 'gemini'
+      ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
+      : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
+  }
+  const requestHeaders = { 'Content-Type': 'application/json' };
+  if (
+    isOpenAICompatibleProviderType(provider.type) && provider.apiKey
+  ) {
+    requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+  }
+  if (provider.type === 'gemini' && provider.apiKey) {
+    requestHeaders['X-goog-api-key'] = provider.apiKey;
+  }
+  const requestBody = JSON.stringify(
+    provider.type === 'gemini'
+      ? buildGeminiRequestPayload(messages)
+      : {
+          model,
+          messages,
+        },
+  );
+  return { requestUrl, requestHeaders, requestBody };
+}
+
+async function fetchTextProviderCompletionForTask({
+  task,
+  provider,
+  model,
+  messages,
+  billingUserId,
+  jobStartedAt,
+  providerTraceId,
+  callId,
+}) {
+  const supportsImageInput = providerSupportsImageInput(provider, model);
+  const effectiveMessages = supportsImageInput
+    ? await materializeMetaCellsArtifactImagesForProvider(messages || [])
+    : stripUnsupportedImageParts(messages || []);
+  const request = buildTextProviderRequest(provider, model, effectiveMessages);
+  const fetchStartedAt = Date.now();
+  const normalizedCallId = String(callId || 'text').trim();
+
+  await assertBalanceAllowsAICall({
+    userId: billingUserId,
+    provider,
+  });
+  log('method.ai.requestChat.fetch', {
+    provider: provider.type,
+    url: request.requestUrl,
+    body: request.requestBody,
+    callId: normalizedCallId,
+  });
+  if (providerTraceId) {
+    debugLog('aiProviderTiming', '[ai-provider][server]', {
+      traceId: providerTraceId,
+      step: 'provider.fetch.start',
+      elapsedMs: Date.now() - jobStartedAt,
+      provider: String(provider.type || ''),
+      callId: normalizedCallId,
+    });
+    await recordAIProfileEvent({
+      traceId: providerTraceId,
+      source: 'aiProviderTiming',
+      step: 'provider.fetch.start',
+      sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
+      activeSheetId: String(task.queueMeta?.activeSheetId || ''),
+      sourceCellId: String(task.queueMeta?.sourceCellId || ''),
+      formulaKind: String(task.queueMeta?.formulaKind || ''),
+      triggeredBy: String(task.queueMeta?.triggeredBy || ''),
+      elapsedMs: Date.now() - jobStartedAt,
+      provider: String(provider.type || ''),
+      callId: normalizedCallId,
+    });
+  }
+
+  const response = await fetchAIProviderJson(request.requestUrl, {
+    method: 'POST',
+    headers: request.requestHeaders,
+    body: request.requestBody,
+    timeoutMs: Math.max(
+      AI_PROVIDER_FETCH_TIMEOUT_MS,
+      Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+    ),
+  });
+
+  if (!response.ok) {
+    const body = await response.text();
+    log('method.ai.requestChat.error', {
+      status: response.status,
+      body: body.slice(0, 500),
+      callId: normalizedCallId,
+    });
+    let details = body;
+    try {
+      const parsed = JSON.parse(body);
+      details =
+        parsed &&
+        parsed.error &&
+        (parsed.error.message || parsed.error.code || parsed.error.type)
+          ? String(
+              parsed.error.message || parsed.error.code || parsed.error.type,
+            )
+          : body;
+    } catch (e) {}
+    const message = String(details || '').trim();
+    throw new Error(message || `HTTP ${response.status}`);
+  }
+
+  const data = await response.json();
+  const finalContent =
+    provider.type === 'gemini'
+      ? String(extractGeminiResponseText(data) || '')
+      : extractChatCompletionText(data);
+  try {
+    await recordAIUsageAndDebit({
+      userId: billingUserId,
+      provider,
+      modelId: model,
+      capabilityKey: 'text2text',
+      responseData: data,
+      jobId:
+        String(task && task._id ? task._id : '') +
+        (normalizedCallId ? `:${normalizedCallId}` : ''),
+      dedupeKey:
+        String(task && task.key ? task.key : '') +
+        (normalizedCallId ? `:${normalizedCallId}` : ''),
+      queueMeta: task.queueMeta,
+    });
+  } catch (billingError) {
+    log('method.ai.requestChat.billing_record.error', {
+      jobId: String(task && task._id ? task._id : ''),
+      provider: String(provider && provider.type ? provider.type : ''),
+      model,
+      callId: normalizedCallId,
+      message:
+        billingError && billingError.message
+          ? billingError.message
+          : String(billingError),
+    });
+  }
+  log('method.ai.requestChat.success', {
+    jobId: String(task && task._id ? task._id : ''),
+    preview: finalContent.slice(0, 500),
+    length: finalContent.length,
+    callId: normalizedCallId,
+  });
+  if (providerTraceId) {
+    debugLog('aiProviderTiming', '[ai-provider][server]', {
+      traceId: providerTraceId,
+      step: 'provider.fetch.success',
+      elapsedMs: Date.now() - jobStartedAt,
+      fetchMs: Date.now() - fetchStartedAt,
+      length: finalContent.length,
+      callId: normalizedCallId,
+    });
+    await recordAIProfileEvent({
+      traceId: providerTraceId,
+      source: 'aiProviderTiming',
+      step: 'provider.fetch.success',
+      sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
+      activeSheetId: String(task.queueMeta?.activeSheetId || ''),
+      sourceCellId: String(task.queueMeta?.sourceCellId || ''),
+      formulaKind: String(task.queueMeta?.formulaKind || ''),
+      triggeredBy: String(task.queueMeta?.triggeredBy || ''),
+      elapsedMs: Date.now() - jobStartedAt,
+      fetchMs: Date.now() - fetchStartedAt,
+      provider: String(provider.type || ''),
+      contentLength: finalContent.length,
+      callId: normalizedCallId,
+    });
+  }
+  return {
+    finalContent,
+    effectiveMessages,
+  };
+}
+
+async function runBrainstormAIJob({
+  task,
+  rebuiltPayloadMeta,
+  provider,
+  model,
+  billingUserId,
+  jobStartedAt,
+  providerTraceId,
+}) {
+  const brainstormMeta =
+    task && task.queueMeta && task.queueMeta.brainstorm &&
+    typeof task.queueMeta.brainstorm === 'object'
+      ? task.queueMeta.brainstorm
+      : null;
+  if (!brainstormMeta) return null;
+
+  function publishBrainstormProgress(progress) {
+    if (
+      !task.queueMeta ||
+      !task.queueMeta.sheetDocumentId ||
+      !task.queueMeta.activeSheetId ||
+      !task.queueMeta.sourceCellId
+    ) {
+      return;
+    }
+    const source = progress && typeof progress === 'object' ? progress : {};
+    publishWorkbookEvent({
+      type: 'workbook.ai.progress',
+      sheetDocumentId: task.queueMeta.sheetDocumentId,
+      activeSheetId: task.queueMeta.activeSheetId,
+      sourceCellId: task.queueMeta.sourceCellId,
+      formulaKind: 'brainstorm',
+      status: 'running',
+      progress: {
+        id: String(source.id || ''),
+        kind: 'brainstorm',
+        phase: String(source.phase || ''),
+        role: String(source.role || ''),
+        speaker: String(source.speaker || ''),
+        round: Number(source.round || 0),
+        text: String(source.text || ''),
+        transcriptLength: Number(source.transcriptLength || 0),
+      },
+    });
+  }
+
+  let callIndex = 0;
+  publishBrainstormProgress({
+    id: 'started',
+    phase: 'started',
+    role: 'system',
+    speaker: 'BRAINSTORM',
+    round: 0,
+    text: 'Brainstorm session started.',
+    transcriptLength: 0,
+  });
+  const result = await runBrainstormSession(
+    brainstormMeta,
+    async (messages, meta) => {
+      callIndex += 1;
+      const callId = [
+        'brainstorm',
+        meta && meta.phase ? String(meta.phase) : 'call',
+        meta && meta.round ? `r${meta.round}` : '',
+        meta && meta.participantId ? String(meta.participantId) : '',
+        String(callIndex),
+      ]
+        .filter(Boolean)
+        .join(':');
+      const response = await fetchTextProviderCompletionForTask({
+        task,
+        provider,
+        model,
+        messages,
+        billingUserId,
+        jobStartedAt,
+        providerTraceId,
+        callId,
+      });
+      return response.finalContent;
+    },
+    {
+      onProgress(progress) {
+        const entry =
+          progress && progress.entry && typeof progress.entry === 'object'
+            ? progress.entry
+            : {};
+        publishBrainstormProgress({
+          id: [
+            'entry',
+            String(progress && progress.transcriptLength ? progress.transcriptLength : 0),
+            String(entry.phase || ''),
+            String(entry.round || ''),
+            String(entry.participantId || entry.speaker || ''),
+          ].join(':'),
+          phase: String(entry.phase || ''),
+          role: String(entry.role || ''),
+          speaker: String(entry.speaker || ''),
+          round: Number(entry.round || 0),
+          text: String(entry.text || ''),
+          transcriptLength: Number(progress && progress.transcriptLength || 0),
+        });
+      },
+    },
+  );
+  let transcriptArtifact = null;
+  try {
+    const owner =
+      task.queueMeta &&
+      task.queueMeta.sheetDocumentId &&
+      task.queueMeta.activeSheetId &&
+      task.queueMeta.sourceCellId
+        ? {
+            ownerType: 'workbook-cell',
+            ownerId: [
+              String(task.queueMeta.sheetDocumentId || ''),
+              String(task.queueMeta.activeSheetId || ''),
+              String(task.queueMeta.sourceCellId || '').toUpperCase(),
+            ].join(':'),
+          }
+        : null;
+    transcriptArtifact = await createTextArtifact({
+      text: buildBrainstormTranscriptMarkdown(brainstormMeta, result),
+      mimeType: 'text/markdown; charset=utf-8',
+      fileName:
+        'brainstorm-' +
+        String(task.queueMeta && task.queueMeta.sourceCellId ? task.queueMeta.sourceCellId : 'session')
+          .trim()
+          .toLowerCase() +
+        '.md',
+      owner,
+    });
+  } catch (artifactError) {
+    log('method.ai.requestChat.brainstorm_transcript_artifact.error', {
+      jobId: String(task && task._id ? task._id : ''),
+      sourceCellId: String(task.queueMeta && task.queueMeta.sourceCellId ? task.queueMeta.sourceCellId : '').toUpperCase(),
+      message:
+        artifactError && artifactError.message
+          ? artifactError.message
+          : String(artifactError),
+    });
+  }
+
+  return applyTaskResult(
+    task,
+    {
+      ...(rebuiltPayloadMeta && typeof rebuiltPayloadMeta === 'object'
+        ? rebuiltPayloadMeta
+        : {}),
+      cacheKind: 'brainstorm',
+      outputFormat: 'text',
+    },
+    result.finalText,
+    {
+      resultReason: 'brainstorm_session',
+      resultMeta: {
+        providerFetch: true,
+        brainstorm: {
+          rounds: result.rounds,
+          guidanceScale: result.guidanceScale,
+          participantCount: result.participantCount,
+          materialCount: result.materialCount,
+          prepByParticipantId: result.prepByParticipantId,
+          transcript: result.transcript,
+          meetingMinutesSummary: result.meetingMinutesSummary,
+          transcriptArtifactId: String(
+            transcriptArtifact && transcriptArtifact._id
+              ? transcriptArtifact._id
+              : '',
+          ),
+          transcriptArtifactPath:
+            transcriptArtifact && transcriptArtifact._id
+              ? buildArtifactPath(transcriptArtifact._id)
+              : '',
+        },
+      },
+    },
+  );
+}
+
 async function runAIChatJob(job) {
   const task = {
     _id: String((job && job._id) || ''),
@@ -3483,7 +3980,8 @@ async function runAIChatJob(job) {
     rebuiltPayloadMeta &&
     rebuiltPayloadMeta.cacheKind === 'ask' &&
     String(rebuiltPayloadMeta.cachedContent || '').trim() &&
-    !(task.queueMeta && task.queueMeta.forceRefresh === true)
+    !(task.queueMeta && task.queueMeta.forceRefresh === true) &&
+    String(task.queueMeta && task.queueMeta.formulaKind || '') !== 'brainstorm'
   ) {
     const cachedContent = String(rebuiltPayloadMeta.cachedContent || '').trim();
     log('method.ai.requestChat.cache_hit', {
@@ -3538,12 +4036,24 @@ async function runAIChatJob(job) {
     );
     assertProviderConfiguredForRequest(provider, 'text generation');
     const billingUserId = String(settingsContext && settingsContext.userId ? settingsContext.userId : '').trim();
-    await assertBalanceAllowsAICall({
-      userId: billingUserId,
-      provider,
-    });
-    const effectiveMessages = providerSupportsImageInput(provider, model)
-      ? task.payload.messages || []
+    if (String(task.queueMeta && task.queueMeta.formulaKind || '') === 'brainstorm') {
+      const brainstormResult = await runBrainstormAIJob({
+        task,
+        rebuiltPayloadMeta,
+        provider,
+        model,
+        billingUserId,
+        jobStartedAt,
+        providerTraceId,
+      });
+      if (brainstormResult) return brainstormResult;
+    }
+    await assertBalanceAllowsProviderTask(settingsContext, provider);
+    const supportsImageInput = providerSupportsImageInput(provider, model);
+    const effectiveMessages = supportsImageInput
+      ? await materializeMetaCellsArtifactImagesForProvider(
+          task.payload.messages || [],
+        )
       : stripUnsupportedImageParts(task.payload.messages || []);
     logAICallPerformed(task, provider.type);
     log('method.ai.requestChat.start', {
@@ -3609,14 +4119,7 @@ async function runAIChatJob(job) {
     }
     const requestHeaders = { 'Content-Type': 'application/json' };
     if (
-      (
-        provider.type === 'deepseek' ||
-        provider.type === 'openai' ||
-        provider.type === 'bedrock' ||
-        provider.type === 'vertex' ||
-        provider.type === 'corporate'
-      ) &&
-      provider.apiKey
+      isOpenAICompatibleProviderType(provider.type) && provider.apiKey
     ) {
       requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
     }
@@ -3878,6 +4381,7 @@ async function runAIImageJob(job) {
       settingsContext,
     );
     assertProviderConfiguredForRequest(provider, 'image generation');
+    await assertBalanceAllowsProviderTask(settingsContext, provider);
     const imageConfig = getProviderImageGenerationConfig(provider);
     if (!imageConfig || imageConfig.enabled !== true) {
       throw createNonRetryableJobError('Active AI provider does not support image generation');
@@ -4192,6 +4696,7 @@ async function runAIVideoJob(job) {
     settingsContext,
   );
   assertProviderConfiguredForRequest(provider, 'video generation');
+  await assertBalanceAllowsProviderTask(settingsContext, provider);
   const videoConfig = getProviderVideoGenerationConfig(provider);
   if (!videoConfig || videoConfig.enabled !== true) {
     throw new Error('Active AI provider does not support video generation');
@@ -4681,6 +5186,7 @@ async function runAIAudioJob(job) {
     settingsContext,
   );
   assertProviderConfiguredForRequest(provider, 'audio generation');
+  await assertBalanceAllowsProviderTask(settingsContext, provider);
   const audioConfig = getProviderAudioGenerationConfig(provider);
   const ttsBaseUrl =
     audioConfig &&
@@ -5453,6 +5959,41 @@ registerMethods({
     return enqueueAIChatRequestAccepted(messages, queueMeta);
   },
 
+  async 'ai.getBrainstormSession'(sheetDocumentId, activeSheetId, sourceCellId) {
+    check(sheetDocumentId, String);
+    check(activeSheetId, String);
+    check(sourceCellId, String);
+
+    const selector = buildQueueMetaJobSelector({
+      sheetDocumentId,
+      activeSheetId,
+      sourceCellId,
+      formulaKind: 'brainstorm',
+    });
+    if (!selector) return null;
+
+    const rows = await Jobs.find(
+      selector,
+      {
+        sort: { createdAt: -1, updatedAt: -1 },
+        limit: 1,
+        fields: {
+          _id: 1,
+          status: 1,
+          payload: 1,
+          resultMeta: 1,
+          lastError: 1,
+          error: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          completedAt: 1,
+        },
+      },
+    ).fetchAsync();
+    const job = Array.isArray(rows) && rows.length ? rows[0] : null;
+    return normalizeBrainstormSessionJob(job);
+  },
+
   async 'ai.generateImageAttachment'(prompt, options) {
     check(prompt, String);
     check(options, {
@@ -5643,16 +6184,7 @@ registerMethods({
     const normalizedType = String(providerType || '').trim().toLowerCase();
     const normalizedModel = String(model || '').trim();
     const headers = { 'Content-Type': 'application/json' };
-    if (
-      (
-        normalizedType === 'openai' ||
-        normalizedType === 'deepseek' ||
-        normalizedType === 'bedrock' ||
-        normalizedType === 'vertex' ||
-        normalizedType === 'corporate'
-      ) &&
-      apiKey
-    ) {
+    if (isOpenAICompatibleProviderType(normalizedType) && apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }
     if (normalizedType === 'gemini' && apiKey) {
@@ -5663,11 +6195,7 @@ registerMethods({
     }
 
     if (
-      (normalizedType === 'openai' ||
-        normalizedType === 'deepseek' ||
-        normalizedType === 'bedrock' ||
-        normalizedType === 'vertex' ||
-        normalizedType === 'corporate' ||
+      (isOpenAICompatibleProviderType(normalizedType) ||
         normalizedType === 'gemini' ||
         normalizedType === 'lm_studio') &&
       !normalizedModel

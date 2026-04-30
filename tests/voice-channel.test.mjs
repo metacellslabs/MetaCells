@@ -15,6 +15,7 @@ import {
   startOpenAICallMonitor,
   validateOpenAIWebhookSignature,
   validateTwilioWebhookSignature,
+  validateZadarmaWebhookSignature,
   VoiceFormulaState,
 } from '../imports/api/channels/server/handlers/voice.js';
 
@@ -279,6 +280,121 @@ test('voice handler validates Twilio webhook signatures', () => {
     }),
     false,
   );
+});
+
+test('voice handler validates Zadarma webhook signatures', () => {
+  const params = {
+    event: 'NOTIFY_OUT_END',
+    internal: '997105',
+    destination: '+15551234567',
+    call_start: '2026-04-29 12:00:00',
+    disposition: 'answered',
+  };
+  const signature = crypto
+    .createHmac('sha1', 'test-zadarma-secret')
+    .update(`${params.internal}${params.destination}${params.call_start}`)
+    .digest('hex');
+  const encodedSignature = Buffer.from(signature).toString('base64');
+
+  assert.equal(
+    validateZadarmaWebhookSignature({
+      params,
+      signature: encodedSignature,
+      apiSecret: 'test-zadarma-secret',
+    }),
+    true,
+  );
+  assert.equal(
+    validateZadarmaWebhookSignature({
+      params,
+      signature: encodedSignature,
+      apiSecret: 'wrong-secret',
+    }),
+    false,
+  );
+});
+
+test('voice call formula can start a Zadarma callback call', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv([
+    'ZADARMA_API_KEY',
+    'ZADARMA_API_SECRET',
+    'ZADARMA_SIP_ID',
+  ]);
+  const stateId = 'voice:sheet-voice-test:sheet-1:Z1:call';
+
+  process.env.ZADARMA_API_KEY = 'test-zadarma-key';
+  process.env.ZADARMA_API_SECRET = 'test-zadarma-secret';
+  process.env.ZADARMA_SIP_ID = '997105';
+
+  global.fetch = async (url, options = {}) => {
+    const href = String(url || '');
+    assert.ok(href.startsWith('https://api.zadarma.com/v1/request/callback/?'));
+    assert.equal(options.method, 'GET');
+    const parsed = new URL(href);
+    assert.equal(parsed.searchParams.get('from'), 'sip:proj_test@sip.api.openai.com;transport=tls');
+    assert.equal(parsed.searchParams.get('to'), '+15551234567');
+    assert.equal(parsed.searchParams.get('sip'), '997105');
+    assert.equal(parsed.searchParams.get('predicted'), '1');
+    assert.ok(String(options.headers.Authorization || '').startsWith('test-zadarma-key:'));
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          status: 'success',
+          pbx_call_id: 'zd-call-1',
+        });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await withVoiceChannel(
+      {
+        id: 'voice-zadarma-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-zadarma-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'zadarma',
+          fromNumber: '+15557654321',
+          zadarmaApiKeyRef: 'ZADARMA_API_KEY',
+          zadarmaApiSecretRef: 'ZADARMA_API_SECRET',
+          zadarmaSipId: '997105',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'call',
+          channelLabel: 'voice-zadarma-test',
+          phone: '+15551234567',
+          task: 'Ask a question',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'Z1',
+        });
+
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.record.provider, 'zadarma');
+        assert.equal(result.record.callId, 'zd-call-1');
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
 });
 
 test('voice call formula can bridge Twilio calls to OpenAI SIP', async () => {

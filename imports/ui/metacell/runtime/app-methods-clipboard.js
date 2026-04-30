@@ -6,6 +6,8 @@ import {
   copySelectedRangeToClipboard as copySelectedRangeToClipboardRuntime,
   copyTextFallback as copyTextFallbackRuntime,
   cutSelectedRangeToClipboard as cutSelectedRangeToClipboardRuntime,
+  fillSelectedRangeDown as fillSelectedRangeDownRuntime,
+  fillSelectedRangeRight as fillSelectedRangeRightRuntime,
   finishFillDrag as finishFillDragRuntime,
   finishSelectionDrag as finishSelectionDragRuntime,
   getSelectedRangeText as getSelectedRangeTextRuntime,
@@ -49,6 +51,14 @@ export function installClipboardMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.clearSelectedCells = function () {
     clearSelectedCellsRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.fillSelectedRangeDown = function () {
+    return fillSelectedRangeDownRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.fillSelectedRangeRight = function () {
+    return fillSelectedRangeRightRuntime(this);
   };
 
   SpreadsheetApp.prototype.clearFillRangeHighlight = function () {

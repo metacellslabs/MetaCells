@@ -6,6 +6,7 @@ import {
   getHubPublishSettings,
   getSettingsDoc,
 } from '../settings/index.js';
+import { issueAccessToken } from '../auth/index.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import '../channel-packages/index.js';
@@ -24,6 +25,34 @@ function assertHubPublishAuthenticated(context) {
     'forbidden',
     'Sign in with Google on /hub before publishing to Hub',
   );
+}
+
+function readBearerTokenFromContext(context) {
+  const request =
+    context && context.request && typeof context.request === 'object'
+      ? context.request
+      : null;
+  const header = String(
+    request && request.headers && request.headers.authorization
+      ? request.headers.authorization
+      : '',
+  ).trim();
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return match ? String(match[1] || '').trim() : '';
+}
+
+function buildHubAuthToken(context, settings) {
+  const requestToken = readBearerTokenFromContext(context);
+  if (requestToken) return requestToken;
+
+  const user = context && context.user && typeof context.user === 'object'
+    ? context.user
+    : null;
+  if (user && getAppMethodUserId(context)) {
+    return issueAccessToken(user);
+  }
+
+  return String(settings && settings.token ? settings.token : '').trim();
 }
 
 function normalizeApiBaseUrl(rawUrl) {
@@ -214,8 +243,8 @@ function parseDataUrlFile(image, fallbackName) {
   };
 }
 
-async function loginToHub(apiBaseUrl, settings) {
-  const token = String(settings && settings.token ? settings.token : '').trim();
+async function loginToHub(apiBaseUrl, settings, context = null) {
+  const token = buildHubAuthToken(context, settings);
   if (token) return token;
 
   const username = String(
@@ -227,7 +256,7 @@ async function loginToHub(apiBaseUrl, settings) {
   if (!username || !password) {
     throw new AppError(
       'hub-auth-missing',
-      'Hub username/password or bearer token must be configured in Settings',
+      'Sign in with Google on /hub before publishing to Hub',
     );
   }
 
@@ -733,7 +762,7 @@ async function buildRequiredChannelConnectUrl(required, channel, resolved, conte
       {
         channelId: String(channel.id || '').trim(),
         clientType: 'mobile',
-        returnTo: `metacells-mobile-app://oauth?provider=${connectorId}`,
+        returnTo: `metacells://oauth?provider=${connectorId}`,
       },
     );
     return String(
@@ -1533,7 +1562,7 @@ registerMethods({
       );
     }
 
-    const token = await loginToHub(apiBaseUrl, settings);
+    const token = await loginToHub(apiBaseUrl, settings, this);
     const sheetData = await invokeMethodWithContext(
       this,
       'sheets.one',
@@ -1677,7 +1706,7 @@ registerMethods({
       );
     }
 
-    const token = await loginToHub(apiBaseUrl, settings);
+    const token = await loginToHub(apiBaseUrl, settings, this);
     const pkg = await invokeMethod('virtualFormulas.exportDefinition', definitionId);
     if (!pkg || typeof pkg !== 'object') {
       throw new AppError(
@@ -1733,7 +1762,7 @@ registerMethods({
         'Hub API base URL must be configured in Settings',
       );
     }
-    const token = await loginToHub(apiBaseUrl, settings);
+    const token = await loginToHub(apiBaseUrl, settings, this);
     return publishVirtualFormulaPackageToHub(apiBaseUrl, token, input.package || {}, {
       title,
       description,
@@ -1778,7 +1807,7 @@ registerMethods({
         'Hub API base URL must be configured in Settings',
       );
     }
-    const token = await loginToHub(apiBaseUrl, settings);
+    const token = await loginToHub(apiBaseUrl, settings, this);
     return publishChannelPackageToHub(apiBaseUrl, token, input.package || {}, {
       title,
       description,
@@ -1823,7 +1852,7 @@ registerMethods({
         'Hub API base URL must be configured in Settings',
       );
     }
-    const token = await loginToHub(apiBaseUrl, settings);
+    const token = await loginToHub(apiBaseUrl, settings, this);
     const pkg = await invokeMethod('channelPackages.exportBlueprintPackage', input.providerId);
     return publishChannelPackageToHub(apiBaseUrl, token, pkg, {
       title,

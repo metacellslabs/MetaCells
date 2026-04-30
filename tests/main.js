@@ -1,4 +1,5 @@
 import { invokeRpc, isClient, isServer, tick } from './runtime-test-helpers.js';
+import { invokeMethodWithContext } from '../lib/rpc.js';
 import assert from 'assert';
 import { registerWorkbookSpecTests } from './workbook-spec-framework.js';
 
@@ -6,6 +7,20 @@ process.env.METACELLS_EXTENSION_PROFILE =
   process.env.METACELLS_EXTENSION_PROFILE || 'app-internal-full';
 
 const HUB_TEST_AUTH_TOKEN = ['hub', 'token'].join('-');
+const HUB_TEST_AUTH_CONTEXT = {
+  userId: 'google:hub-test-user',
+  user: {
+    id: 'google:hub-test-user',
+    email: 'hub-test-user@example.test',
+    name: 'Hub Test User',
+    role: 'user',
+  },
+  request: {
+    headers: {
+      authorization: `Bearer ${HUB_TEST_AUTH_TOKEN}`,
+    },
+  },
+};
 
 describe('metacells', function () {
   it('package.json has correct name', async function () {
@@ -2583,10 +2598,6 @@ describe('metacells', function () {
       await VirtualFormulaDefinitions.removeAsync({});
       await invokeRpc('settings.updateHubPublishSettings', {
         apiBaseUrl: 'https://hub.example.test',
-        username: '',
-        email: '',
-        password: '',
-        token: HUB_TEST_AUTH_TOKEN,
       });
 
       await VirtualFormulaDefinitions.createAsync({
@@ -2698,7 +2709,7 @@ describe('metacells', function () {
       };
 
       try {
-        const result = await invokeRpc('hub.publishVirtualFormula', {
+        const result = await invokeMethodWithContext(HUB_TEST_AUTH_CONTEXT, 'hub.publishVirtualFormula', {
           definitionId: 'hub-publish-formula',
           title: 'Hub Publish Formula',
           description: 'This is a publishable virtual formula for hub integration tests.',
@@ -2737,10 +2748,6 @@ describe('metacells', function () {
       await VirtualFormulaInstallations.removeAsync({});
       await invokeRpc('settings.updateHubPublishSettings', {
         apiBaseUrl: 'https://hub.example.test',
-        username: '',
-        email: '',
-        password: '',
-        token: HUB_TEST_AUTH_TOKEN,
       });
 
       const pkg = {
@@ -2893,10 +2900,6 @@ describe('metacells', function () {
       await VirtualFormulaInstallations.removeAsync({});
       await invokeRpc('settings.updateHubPublishSettings', {
         apiBaseUrl: 'https://hub.example.test',
-        username: '',
-        email: '',
-        password: '',
-        token: HUB_TEST_AUTH_TOKEN,
       });
 
       const pkg = {
@@ -3006,10 +3009,6 @@ describe('metacells', function () {
       await VirtualFormulaInstallations.removeAsync({});
       await invokeRpc('settings.updateHubPublishSettings', {
         apiBaseUrl: 'https://hub.example.test',
-        username: '',
-        email: '',
-        password: '',
-        token: HUB_TEST_AUTH_TOKEN,
       });
 
       const pkg = {
@@ -3198,6 +3197,58 @@ describe('metacells', function () {
       assert.strictEqual(pkg.definition.defaults.portableOutputRefs.length, 2);
       assert.strictEqual(pkg.definition.defaults.runtimeOutputs[0].cellId, 'D10');
       assert.strictEqual(pkg.definition.defaults.runtimeOutputs[1].cellId, 'E10');
+    });
+
+    it('exports runtime NEWFORMULA range inputs as one mobile region field', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Mobile Range Input');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              B2: { source: 'Vendor A notes' },
+              B3: { source: 'Vendor B notes' },
+              B4: { source: 'Vendor C notes' },
+              F5: {
+                source: '=NEWFORMULA("compare_docs",@B2:B4,@D10)',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+        {
+          publishMetadata: {
+            formulaName: 'COMPARE_DOCS',
+            title: 'Compare Docs',
+            inputs: [{ name: 'Source documents', description: 'Paste notes or attach files.' }],
+            outputs: [{ name: 'Summary' }],
+          },
+        },
+      );
+
+      assert.strictEqual(pkg.definition.inputs.length, 1);
+      assert.strictEqual(pkg.definition.inputs[0].name, 'Source documents');
+      assert.strictEqual(pkg.definition.inputs[0].type, 'region');
+      assert.strictEqual(pkg.definition.inputs[0].sourceRef.kind, 'local-region');
+      assert.strictEqual(pkg.definition.inputs[0].sourceRef.startCellId, 'B2');
+      assert.strictEqual(pkg.definition.inputs[0].sourceRef.endCellId, 'B4');
+      assert.deepStrictEqual(pkg.definition.inputs[0].mobile, {
+        kind: 'region',
+        acceptsText: true,
+        acceptsFiles: true,
+        multipleFiles: true,
+      });
+      assert.strictEqual(pkg.definition.defaults.portableInputRefs.length, 1);
+      assert.strictEqual(pkg.definition.defaults.runtimeInputCells.length, 3);
+      assert.deepStrictEqual(
+        pkg.definition.defaults.runtimeInputCells.map((entry) => entry.cellId),
+        ['B2', 'B3', 'B4'],
+      );
     });
 
     it('exports runtime NEWFORMULA definitions when the output cell is still empty', async function () {
@@ -3679,10 +3730,6 @@ describe('metacells', function () {
     it('publishes virtual formula packages directly to hub from package payloads', async function () {
       await invokeRpc('settings.updateHubPublishSettings', {
         apiBaseUrl: 'https://hub.example.test',
-        username: '',
-        email: '',
-        password: '',
-        token: HUB_TEST_AUTH_TOKEN,
       });
 
       const originalFetch = global.fetch;
@@ -3731,7 +3778,7 @@ describe('metacells', function () {
       };
 
       try {
-        const result = await invokeRpc('hub.publishVirtualFormulaPackage', {
+        const result = await invokeMethodWithContext(HUB_TEST_AUTH_CONTEXT, 'hub.publishVirtualFormulaPackage', {
           package: {
             manifest: {
               format: 'metacells-virtual-formula-package',

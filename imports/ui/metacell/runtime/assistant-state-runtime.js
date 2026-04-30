@@ -81,6 +81,63 @@ function formatAssistantMessageTime(item) {
   }
 }
 
+function formatBrainstormProgressMessage(event) {
+  var source = event && typeof event === 'object' ? event : {};
+  var progress =
+    source.progress && typeof source.progress === 'object'
+      ? source.progress
+      : {};
+  var cellId = String(source.sourceCellId || '').trim().toUpperCase();
+  var phase = String(progress.phase || '').trim();
+  var speaker = String(progress.speaker || '').trim() || 'BRAINSTORM';
+  var round = Number(progress.round || 0);
+  var text = String(progress.text || '').trim();
+  var prefix = 'BRAINSTORM' + (cellId ? ' ' + cellId : '');
+  if (phase === 'started') {
+    return prefix + ': session started.';
+  }
+  var roundLabel = round > 0 ? 'Round ' + round + ' - ' : '';
+  var phaseLabel = phase ? phase + ' - ' : '';
+  return (
+    prefix +
+    ' - ' +
+    roundLabel +
+    phaseLabel +
+    speaker +
+    (text ? ':\n' + text : '')
+  );
+}
+
+export function recordBrainstormProgress(app, event) {
+  if (!app) return;
+  var progress =
+    event && event.progress && typeof event.progress === 'object'
+      ? event.progress
+      : null;
+  if (!progress || String(progress.kind || '') !== 'brainstorm') return;
+  var sourceCellId = String(event.sourceCellId || '').trim().toUpperCase();
+  var progressKey = [
+    'brainstorm',
+    sourceCellId,
+    String(progress.id || ''),
+  ].join(':');
+  if (!app.assistantProgressMessageKeys) {
+    app.assistantProgressMessageKeys = {};
+  }
+  if (app.assistantProgressMessageKeys[progressKey]) return;
+  app.assistantProgressMessageKeys[progressKey] = true;
+  app.assistantMessages = Array.isArray(app.assistantMessages)
+    ? app.assistantMessages
+    : [];
+  app.assistantMessages.push({
+    role: 'assistant',
+    content: formatBrainstormProgressMessage(event),
+    createdAt: new Date().toISOString(),
+  });
+  app.assistantPanelOpen = true;
+  renderAssistantPanel(app);
+}
+
 export function refreshAssistantManifest(app) {
   return rpc('assistant.getManifest', app.sheetDocumentId, app.getWorkbookSnapshot())
     .then(function (manifest) {
@@ -250,6 +307,7 @@ export function setupAssistantPanel(app) {
   app.assistantMessages = [];
   app.assistantActivity = [];
   app.assistantUploads = [];
+  app.assistantProgressMessageKeys = {};
   app.assistantBusy = false;
   app.assistantDraft = loadAssistantDraft(app);
   app.assistantBootstrapLoaded = false;

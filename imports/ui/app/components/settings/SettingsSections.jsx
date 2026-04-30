@@ -4,7 +4,6 @@ import {
   providerLooksConfigured,
 } from '../../../../api/settings/provider-status.js';
 import {
-  getDefaultHubPublishApiBaseUrl,
   getDefaultShortenerApiBaseUrl,
 } from '../../../../../lib/service-defaults.js';
 import { Link } from '../../router.jsx';
@@ -12,27 +11,12 @@ import { ServiceBadge } from '../icons/ServiceBadge.jsx';
 import { UniversalSearchBox } from '../UniversalSearchBox.jsx';
 
 const INSTAGRAM_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
-  'oauthScopes',
-  'webhookVerifyToken',
-  'webhookSecret',
   'defaultPublishKind',
-  'commentTextLimit',
-  'pollLookbackDays',
-  'mediaLimit',
-  'commentsLimit',
 ]);
 
 const GOOGLE_DRIVE_VISIBLE_CHANNEL_SETTING_KEYS = new Set([
-  'folderId',
   'workspaceFolderName',
   'autoCreateWorkspaceFolder',
-  'oauthScopes',
-  'limit',
-]);
-const OAUTH_STORE_BOOTSTRAP_SETTING_KEYS = new Set([
-  'accessToken',
-  'pageAccessToken',
-  'oauthRefreshToken',
 ]);
 const CAPABILITY_DEFAULT_ROWS = [
   { key: 'text2text', label: 'Text', hint: 'Default text generation' },
@@ -48,7 +32,6 @@ const CAPABILITY_ALIASES = {
   videoGeneration: ['videoGeneration', 'text2video'],
   audioGeneration: ['audioGeneration', 'text2audio'],
 };
-const HUB_PUBLISH_URL_PLACEHOLDER = getDefaultHubPublishApiBaseUrl();
 const SHORTENER_API_URL_PLACEHOLDER = getDefaultShortenerApiBaseUrl();
 
 function buildCapabilityChips(features) {
@@ -132,6 +115,33 @@ function getChannelTypeLabel(type) {
   return CHANNEL_TYPE_LABELS[String(type || '').trim().toLowerCase()] || 'Other';
 }
 
+function getChannelConnectionLabel(status, authState) {
+  const normalizedStatus = String(status || '').trim().toLowerCase();
+  const normalizedAuthState = String(authState || '').trim().toLowerCase();
+  if (normalizedStatus === 'connected' || normalizedAuthState === 'connected') return 'Connected';
+  if (normalizedStatus === 'oauth-in-progress' || normalizedAuthState === 'oauth-in-progress') {
+    return 'Connecting';
+  }
+  if (normalizedStatus === 'error' || normalizedAuthState === 'error') return 'Needs attention';
+  if (normalizedStatus === 'pending-config' || normalizedAuthState === 'pending-config') {
+    return 'Not connected';
+  }
+  return normalizedStatus || normalizedAuthState || 'Not connected';
+}
+
+function getChannelUserIssue(connectorId, issue) {
+  const normalizedConnectorId = String(connectorId || '').trim().toLowerCase();
+  const normalizedIssue = String(issue || '').trim();
+  if (!normalizedIssue) return '';
+  if (
+    normalizedConnectorId === 'instagram' &&
+    /instagram access token is required/i.test(normalizedIssue)
+  ) {
+    return 'Connect Instagram to finish setup.';
+  }
+  return normalizedIssue;
+}
+
 function draftSettingsToText(settings) {
   if (!settings || typeof settings !== 'object') return '';
   return Object.values(settings)
@@ -142,27 +152,6 @@ function draftSettingsToText(settings) {
     })
     .filter(Boolean)
     .join(' ');
-}
-
-function formatSettingsTimestamp(value) {
-  if (!value) return 'Never';
-  const timestamp = new Date(value);
-  return Number.isNaN(timestamp.getTime()) ? 'Never' : timestamp.toLocaleString();
-}
-
-function buildCurrentSettingsReturnUrl() {
-  if (typeof window === 'undefined') return '/settings?tab=channels';
-  const url = new URL(window.location.href);
-  url.searchParams.set('tab', 'channels');
-  ['instagram', 'googledrive', 'facebook', 'linkedin', 'twitter', 'reddit'].forEach((providerId) => {
-    url.searchParams.delete(`${providerId}_oauth`);
-    url.searchParams.delete(`${providerId}_channel_id`);
-    url.searchParams.delete(`${providerId}_oauth_message`);
-  });
-  url.searchParams.delete('oauth');
-  url.searchParams.delete('channel_id');
-  url.searchParams.delete('oauth_message');
-  return url.toString();
 }
 
 function getCapabilityAliases(capabilityKey) {
@@ -518,11 +507,14 @@ export function SettingsAIProvidersSection(props) {
                 </div>
               </div>
               <p className="settings-provider-note">
-                {isActive ? 'Global active text provider' : 'Available provider'}
+                {isActive ? 'Currently used by MetaCells' : 'Available to configure'}
               </p>
 
               {showSelectedConfig ? (
                 <>
+              <details className="settings-advanced-block settings-technical-details">
+                <summary>Provider setup</summary>
+                <div className="settings-advanced-content">
               <div className="settings-field">
                 <label
                   className="settings-label"
@@ -710,6 +702,8 @@ export function SettingsAIProvidersSection(props) {
                   </div>
                 );
               })}
+                </div>
+              </details>
 
               <div className="settings-actions">
                 <button
@@ -750,17 +744,17 @@ export function SettingsAIProvidersSection(props) {
               <p className="settings-provider-note">
                 {hasMatchingTest
                   ? isDirty
-                    ? 'Test OK. Save to make this provider available in Capabilities.'
-                    : 'Saved test OK. This provider is available in Capabilities.'
+                    ? 'Connection works. Save to use this provider.'
+                    : 'Ready to use.'
                   : looksConfigured
                     ? isDirty
-                      ? 'Configuration looks ready. Save to make this provider available in Capabilities.'
-                      : 'Configuration saved. This provider is available in Capabilities.'
-                    : 'Run Test successfully or complete the provider configuration before saving this provider.'}
+                      ? 'Save to use this provider.'
+                      : 'Ready to use.'
+                    : 'Open Provider setup to finish connecting this provider.'}
               </p>
 
-              <details className="settings-advanced-block">
-                <summary>Advanced</summary>
+              <details className="settings-advanced-block settings-technical-details">
+                <summary>Advanced model tools</summary>
                 <div className="settings-advanced-content">
                   <div className="settings-model-row">
                     <button
@@ -907,21 +901,24 @@ export function SettingsCapabilitiesSection(props) {
                     </option>
                   ))}
                 </select>
-                <select
-                  className="settings-input"
-                  value={row.selectedModelId}
-                  onChange={(event) =>
-                    onCapabilityDefaultChange(row.key, 'modelId', event.target.value)
-                  }
-                  disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}
-                >
-                  <option value="">Default model</option>
-                  {row.modelOptions.map((modelId) => (
-                    <option key={modelId} value={modelId}>
-                      {modelId}
-                    </option>
-                  ))}
-                </select>
+                <details className="settings-advanced-block settings-technical-details settings-capability-model-details">
+                  <summary>Model</summary>
+                  <select
+                    className="settings-input"
+                    value={row.selectedModelId}
+                    onChange={(event) =>
+                      onCapabilityDefaultChange(row.key, 'modelId', event.target.value)
+                    }
+                    disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}
+                  >
+                    <option value="">Provider default</option>
+                    {row.modelOptions.map((modelId) => (
+                      <option key={modelId} value={modelId}>
+                        {modelId}
+                      </option>
+                    ))}
+                  </select>
+                </details>
               </div>
             ))}
           </div>
@@ -952,7 +949,6 @@ export function SettingsChannelsSection(props) {
     testingChannelId,
     removingChannelId,
     handleRemoveChannel,
-    channelActivity,
     connectingOauthChannelId,
     handleConnectChannel,
   } = props;
@@ -1101,16 +1097,6 @@ export function SettingsChannelsSection(props) {
   const selectedChannelAuthState = String(
     selectedDraft.authState || selectedChannel?.authState || 'pending-config',
   );
-  const selectedChannelOauthProvider = String(
-    selectedDraft.oauthProvider || selectedChannel?.oauthProvider || '',
-  ).trim();
-  const selectedChannelOauthAccountId = String(
-    selectedDraft.oauthAccountId || selectedChannel?.oauthAccountId || '',
-  ).trim();
-  const selectedChannelOauthGrantId = String(
-    selectedDraft.oauthGrantId || selectedChannel?.oauthGrantId || '',
-  ).trim();
-  const selectedChannelUsesOauthStore = !!selectedChannelOauthGrantId;
   const selectedChannelAccountLabel = String(
     selectedDraft.accountLabel ||
       selectedDraftSettings.connectedUsername ||
@@ -1118,6 +1104,18 @@ export function SettingsChannelsSection(props) {
       '',
   ).trim();
   const selectedChannelEnabled = selectedDraft.enabled !== false;
+  const selectedChannelConnectorId = String(selectedChannel?.connectorId || '').trim();
+  const selectedChannelIsInstagram = selectedChannelConnectorId === 'instagram';
+  const selectedChannelIsGoogleDrive = selectedChannelConnectorId === 'google-drive';
+  const selectedChannelConnectionLabel = getChannelConnectionLabel(
+    selectedChannelStatusText,
+    selectedChannelAuthState,
+  );
+  const selectedChannelConnected = selectedChannelConnectionLabel === 'Connected';
+  const selectedChannelLastIssue = getChannelUserIssue(
+    selectedChannelConnectorId,
+    selectedDraft.authError || selectedDraft.watchError || selectedDraft.lastTestMessage || '',
+  );
 
   return (
     <>
@@ -1126,24 +1124,9 @@ export function SettingsChannelsSection(props) {
       </div>
       <div className="settings-section-copy">
         <p>
-          Connector files define settings schema, test/send behavior, event
-          hooks, and formula mention patterns for each channel type.
+          Connect accounts and services that formulas can publish to, read from, or automate.
         </p>
       </div>
-      {channelActivity && channelActivity.length ? (
-        <div className="settings-live-feed">
-          <div className="settings-live-feed-head">Live activity</div>
-          <div className="settings-live-feed-list">
-            {channelActivity.map((item) => (
-              <div key={item.id} className="settings-live-feed-item">
-                <strong>{item.label}</strong>
-                <span>{item.text}</span>
-                <time>{new Date(item.timestamp).toLocaleTimeString()}</time>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
 
       <div className="settings-channel-browser">
         <aside className="settings-channel-sidebar">
@@ -1341,7 +1324,7 @@ export function SettingsChannelsSection(props) {
                 <span
                   className={`settings-status settings-status-${selectedChannelStatusText.toLowerCase()}`}
                 >
-                  {selectedChannelStatusText}
+                  {selectedChannelConnectionLabel}
                 </span>
               </div>
               <div className="settings-channel-toolbar">
@@ -1353,13 +1336,49 @@ export function SettingsChannelsSection(props) {
                     {selectedChannelAccountLabel || 'No connected account'}
                   </span>
                   <span className="settings-channel-overview-chip settings-channel-overview-chip-muted">
-                    Auth: {selectedChannelAuthState}
-                  </span>
-                  <span className="settings-channel-overview-chip settings-channel-overview-chip-muted">
                     {selectedChannelEnabled ? 'Enabled' : 'Disabled'}
                   </span>
                 </div>
                 <div className="settings-actions settings-channel-toolbar-actions">
+                  {canInteractiveOauthConnect ? (
+                    <button
+                      type="button"
+                      onClick={() => handleConnectChannel(selectedChannel.id)}
+                      disabled={
+                        connectingOauthChannelId === selectedChannel.id ||
+                        removingChannelId === selectedChannel.id
+                      }
+                    >
+                      {connectingOauthChannelId === selectedChannel.id
+                        ? 'Redirecting...'
+                        : selectedChannelConnected
+                          ? `Reconnect ${selectedConnector?.name || selectedChannel.connectorId}`
+                          : `Connect ${selectedConnector?.name || selectedChannel.connectorId}`}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveChannel(selectedChannel.id)}
+                        disabled={
+                          savingChannelId === selectedChannel.id ||
+                          removingChannelId === selectedChannel.id
+                        }
+                      >
+                        {savingChannelId === selectedChannel.id ? 'Saving...' : 'Save'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTestChannel(selectedChannel.id)}
+                        disabled={
+                          testingChannelId === selectedChannel.id ||
+                          removingChannelId === selectedChannel.id
+                        }
+                      >
+                        {testingChannelId === selectedChannel.id ? 'Testing...' : 'Test'}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleAddChannel(selectedChannel.connectorId)}
@@ -1393,7 +1412,7 @@ export function SettingsChannelsSection(props) {
                   <div>
                     <div className="settings-channel-section-title">Configuration</div>
                     <p className="settings-channel-section-copy">
-                      Manage the label and connector-specific settings for this channel instance.
+                      Name this connection and keep it enabled for formulas.
                     </p>
                   </div>
                 </div>
@@ -1436,6 +1455,10 @@ export function SettingsChannelsSection(props) {
                       placeholder="Channel label"
                     />
                   </div>
+                </div>
+                <details className="settings-advanced-block settings-technical-details">
+                  <summary>Advanced connection settings</summary>
+                  <div className="settings-channel-config-grid">
                   {(selectedConnector?.settingsFields || []).map((field) =>
                     field.key === 'label' ||
                     field.hidden ||
@@ -1455,10 +1478,7 @@ export function SettingsChannelsSection(props) {
                             className="settings-label"
                             htmlFor={`channel-${selectedChannel.id}-${field.key}`}
                           >
-                            {String(selectedChannel.connectorId || '') === 'instagram' &&
-                            String(field.key || '') === 'publicBaseUrl'
-                              ? 'Instagram OAuth callback base URL'
-                              : field.label}
+                            {field.label}
                           </label>
                           {field.type === 'checkbox' ? (
                             <input
@@ -1539,232 +1559,23 @@ export function SettingsChannelsSection(props) {
                               placeholder={field.placeholder || ''}
                             />
                           )}
-                          {field.helpText ? (
-                            <p className="settings-provider-note">{field.helpText}</p>
-                          ) : null}
-                          {selectedChannelUsesOauthStore &&
-                          OAUTH_STORE_BOOTSTRAP_SETTING_KEYS.has(String(field.key || '')) ? (
-                            <p className="settings-provider-note">
-                              Active credentials are linked through the OAuth store. Enter a new
-                              value here only when you want to rotate the stored token.
-                            </p>
-                          ) : null}
-                          {String(selectedChannel.connectorId || '') === 'instagram' &&
-                          String(field.key || '') === 'publicBaseUrl' ? (
-                            <p className="settings-provider-note">
-                              Callback URI:{' '}
-                              {String(selectedDraftSettings.publicBaseUrl || '').trim()
-                                ? `${String(selectedDraftSettings.publicBaseUrl || '').trim().replace(/\/+$/, '')}/channels/instagram/oauth/callback`
-                                : '{your-public-backend-url}/channels/instagram/oauth/callback'}
-                            </p>
-                          ) : null}
                         </div>
                       ),
                   )}
-                  {selectedConnector ? (
-                    <p className="settings-provider-note settings-channel-config-note">
-                      Mentioning: {selectedConnector.mentioningFormulas.join(' | ')}
-                    </p>
-                  ) : null}
-                  {canInteractiveOauthConnect ? (
-                    <p className="settings-provider-note settings-channel-config-note">
-                      After connect, the browser returns to:{' '}
-                      {buildCurrentSettingsReturnUrl()}
-                    </p>
-                  ) : null}
-                </div>
+                  </div>
+                </details>
               </div>
               <div className="settings-channel-section">
                 <div className="settings-channel-section-head">
                   <div>
                     <div className="settings-channel-section-title">Connection</div>
                     <p className="settings-channel-section-copy">
-                      Review the connected account, auth state, and available actions.
+                      Connect the external account used by this channel.
                     </p>
                   </div>
                 </div>
-              {String(selectedChannel.connectorId || '') === 'instagram' ? (
-                <div className="settings-kv-list settings-kv-list-compact">
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Instagram status</span>
-                    <strong>{selectedChannelStatusText}</strong>
-                  </div>
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Connected account</span>
-                    <strong>
-                      {String(selectedDraftSettings.connectedUsername || '').trim()
-                        ? `@${String(selectedDraftSettings.connectedUsername || '').trim()}`
-                        : 'Not connected'}
-                    </strong>
-                  </div>
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Channel enabled</span>
-                    <strong>{selectedChannelEnabled ? 'On' : 'Off'}</strong>
-                  </div>
-                </div>
-              ) : null}
-              {String(selectedChannel.connectorId || '') === 'google-drive' ? (
-                <div className="settings-kv-list settings-kv-list-compact">
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Drive status</span>
-                    <strong>{selectedChannelStatusText}</strong>
-                  </div>
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Connected account</span>
-                    <strong>
-                      {String(selectedDraft.accountLabel || selectedChannel.accountLabel || '').trim() ||
-                        'Not connected'}
-                    </strong>
-                  </div>
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Workspace folder</span>
-                    <strong>
-                      {String(selectedDraftSettings.folderId || '').trim() ||
-                        String(selectedChannel.settings?.folderId || '').trim() ||
-                        'Will be created on connect'}
-                    </strong>
-                  </div>
-                </div>
-              ) : null}
-              <div className="settings-kv-list settings-kv-list-compact">
-                <div className="settings-kv-item">
-                  <span className="settings-label">Auth state</span>
-                  <strong>{selectedChannelAuthState}</strong>
-                </div>
-                <div className="settings-kv-item">
-                  <span className="settings-label">Connected account</span>
-                  <strong>{selectedChannelAccountLabel || 'Unknown'}</strong>
-                </div>
-                <div className="settings-kv-item">
-                  <span className="settings-label">External account ID</span>
-                  <strong>
-                    {String(
-                      selectedDraft.externalAccountId || selectedChannel.externalAccountId || '',
-                    ).trim() || 'Unknown'}
-                  </strong>
-                </div>
-                {selectedConnector?.capabilities?.oauth ? (
-                  <div className="settings-kv-item">
-                    <span className="settings-label">Token storage</span>
-                    <strong>
-                      {selectedChannelUsesOauthStore ? 'OAuth store' : 'Channel settings'}
-                    </strong>
-                  </div>
-                ) : null}
-                {selectedChannelOauthProvider ? (
-                  <div className="settings-kv-item">
-                    <span className="settings-label">OAuth provider</span>
-                    <strong>{selectedChannelOauthProvider}</strong>
-                  </div>
-                ) : null}
-                {selectedChannelOauthAccountId ? (
-                  <div className="settings-kv-item">
-                    <span className="settings-label">OAuth account link</span>
-                    <strong>{selectedChannelOauthAccountId}</strong>
-                  </div>
-                ) : null}
-                {selectedChannelOauthGrantId ? (
-                  <div className="settings-kv-item">
-                    <span className="settings-label">OAuth grant link</span>
-                    <strong>{selectedChannelOauthGrantId}</strong>
-                  </div>
-                ) : null}
-              </div>
-              </div>
-              <div className="settings-channel-section">
-                <div className="settings-channel-section-head">
-                  <div>
-                    <div className="settings-channel-section-title">Runtime</div>
-                    <p className="settings-channel-section-copy">
-                      Recent sync activity and the latest observed payload.
-                    </p>
-                  </div>
-                </div>
-              <div className="settings-channel-subsection-head">
-                <div className="settings-channel-subsection-title">State</div>
-              </div>
-              <div className="settings-kv-list settings-kv-list-compact">
-                <div className="settings-kv-item">
-                  <span className="settings-label">Last seen UID</span>
-                  <strong>{selectedDraft.lastSeenUid || 0}</strong>
-                </div>
-                <div className="settings-kv-item">
-                  <span className="settings-label">Auth updated</span>
-                  <strong>
-                    {formatSettingsTimestamp(
-                      selectedDraft.authUpdatedAt || selectedChannel.authUpdatedAt,
-                    )}
-                  </strong>
-                </div>
-                <div className="settings-kv-item">
-                  <span className="settings-label">Last event at</span>
-                  <strong>
-                    {selectedDraft.lastEventAt
-                      ? new Date(selectedDraft.lastEventAt).toLocaleString()
-                      : 'Never'}
-                  </strong>
-                </div>
-                <div className="settings-kv-item">
-                  <span className="settings-label">Last polled at</span>
-                  <strong>
-                    {selectedDraft.lastPolledAt
-                      ? new Date(selectedDraft.lastPolledAt).toLocaleString()
-                      : 'Never'}
-                  </strong>
-                </div>
-              </div>
-              {selectedDraft.lastEventPreview ? (
-                <div className="settings-channel-event">
-                  <div className="settings-channel-event-head">Latest event</div>
-                  {selectedDraft.lastEventId ? (
-                    <p className="settings-provider-note">
-                      Event ID: {selectedDraft.lastEventId}
-                    </p>
-                  ) : null}
-                  <pre className="settings-channel-event-body">
-                    {JSON.stringify(selectedDraft.lastEventPreview, null, 2)}
-                  </pre>
-                </div>
-              ) : (
-                <p className="settings-provider-note">No event received yet.</p>
-              )}
-              {selectedDraft.lastTestMessage ? (
-                <p className="settings-provider-note">{selectedDraft.lastTestMessage}</p>
-              ) : null}
-              {selectedDraft.watchError ? (
-                <p className="settings-provider-note settings-provider-note-error">
-                  {selectedDraft.watchError}
-                </p>
-              ) : null}
-              {(Array.isArray(selectedDraft.grantedScopes)
-                ? selectedDraft.grantedScopes
-                : selectedChannel.grantedScopes
-              )?.length ? (
-                <p className="settings-provider-note">
-                  Granted scopes:{' '}
-                  {(Array.isArray(selectedDraft.grantedScopes)
-                    ? selectedDraft.grantedScopes
-                    : selectedChannel.grantedScopes
-                  ).join(', ')}
-                </p>
-              ) : null}
-              {selectedDraft.authError ? (
-                <p className="settings-provider-note settings-provider-note-error">
-                  {selectedDraft.authError}
-                </p>
-              ) : null}
-              </div>
-              <div className="settings-channel-section">
-                <div className="settings-channel-section-head">
-                  <div>
-                    <div className="settings-channel-section-title">Actions</div>
-                    <p className="settings-channel-section-copy">
-                      Refresh credentials or verify this channel configuration.
-                    </p>
-                  </div>
-                </div>
-              <div className="settings-actions settings-channel-section-actions">
-                {canInteractiveOauthConnect ? (
+              {canInteractiveOauthConnect ? (
+                <div className="settings-actions settings-channel-section-actions">
                   <button
                     type="button"
                     onClick={() => handleConnectChannel(selectedChannel.id)}
@@ -1775,33 +1586,84 @@ export function SettingsChannelsSection(props) {
                   >
                     {connectingOauthChannelId === selectedChannel.id
                       ? 'Redirecting...'
-                      : `Connect ${selectedConnector?.name || selectedChannel.connectorId}`}
+                      : selectedChannelConnected
+                        ? `Reconnect ${selectedConnector?.name || selectedChannel.connectorId}`
+                        : `Connect ${selectedConnector?.name || selectedChannel.connectorId}`}
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleSaveChannel(selectedChannel.id)}
-                      disabled={
-                        savingChannelId === selectedChannel.id ||
-                        removingChannelId === selectedChannel.id
-                      }
-                    >
-                      {savingChannelId === selectedChannel.id ? 'Saving...' : 'Save channel'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTestChannel(selectedChannel.id)}
-                      disabled={
-                        testingChannelId === selectedChannel.id ||
-                        removingChannelId === selectedChannel.id
-                      }
-                    >
-                      {testingChannelId === selectedChannel.id ? 'Testing...' : 'Test connection'}
-                    </button>
-                  </>
-                )}
-              </div>
+                </div>
+              ) : null}
+              {selectedChannelIsInstagram && !selectedChannelConnected ? (
+                <div className="settings-help-panel">
+                  <p>
+                    Connect Instagram and approve the professional account you want MetaCells to use.
+                  </p>
+                </div>
+              ) : null}
+              {selectedChannelIsInstagram ? (
+                <div className="settings-kv-list settings-kv-list-compact">
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Status</span>
+                    <strong>{selectedChannelConnectionLabel}</strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Account</span>
+                    <strong>
+                      {String(selectedDraftSettings.connectedUsername || '').trim()
+                        ? `@${String(selectedDraftSettings.connectedUsername || '').trim()}`
+                        : 'Not connected'}
+                    </strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Enabled</span>
+                    <strong>{selectedChannelEnabled ? 'On' : 'Off'}</strong>
+                  </div>
+                </div>
+              ) : null}
+              {selectedChannelIsGoogleDrive ? (
+                <div className="settings-kv-list settings-kv-list-compact">
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Status</span>
+                    <strong>{selectedChannelConnectionLabel}</strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Account</span>
+                    <strong>
+                      {String(selectedDraft.accountLabel || selectedChannel.accountLabel || '').trim() ||
+                        'Not connected'}
+                    </strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Workspace</span>
+                    <strong>
+                      {String(selectedDraftSettings.folderId || '').trim() ||
+                      String(selectedChannel.settings?.folderId || '').trim()
+                        ? 'Ready'
+                        : 'Will be created'}
+                    </strong>
+                  </div>
+                </div>
+              ) : null}
+              {!selectedChannelIsInstagram && !selectedChannelIsGoogleDrive ? (
+                <div className="settings-kv-list settings-kv-list-compact">
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Status</span>
+                    <strong>{selectedChannelConnectionLabel}</strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Account</span>
+                    <strong>{selectedChannelAccountLabel || 'Not connected'}</strong>
+                  </div>
+                  <div className="settings-kv-item">
+                    <span className="settings-label">Enabled</span>
+                    <strong>{selectedChannelEnabled ? 'On' : 'Off'}</strong>
+                  </div>
+                </div>
+              ) : null}
+              {selectedChannelLastIssue && !selectedChannelConnected ? (
+                <p className="settings-provider-note settings-provider-note-error">
+                  {selectedChannelLastIssue}
+                </p>
+              ) : null}
               </div>
             </div>
           )}
@@ -2108,11 +1970,6 @@ export function SettingsGeneralSection({
   onSaveGeneralSettings,
   savingGeneralSettings,
   generalDirty,
-  hubPublishDraft,
-  onHubPublishDraftChange,
-  onSaveHubPublishSettings,
-  savingHubPublishSettings,
-  hubPublishDirty,
   shortenerDraft,
   onShortenerDraftChange,
   onSaveShortenerSettings,
@@ -2124,81 +1981,45 @@ export function SettingsGeneralSection({
   onSaveWorkbookUiSettings,
   savingWorkbookUiSettings,
   workbookUiDirty,
+  desktopUpdateState,
+  onCheckDesktopUpdate,
+  onInstallDesktopUpdate,
 }) {
+  const showDesktopUpdater = desktopUpdateState && desktopUpdateState.supported;
+  const desktopUpdateAvailable =
+    showDesktopUpdater &&
+    desktopUpdateState.update &&
+    desktopUpdateState.update.available;
+  const desktopUpdateBusy =
+    showDesktopUpdater &&
+    (desktopUpdateState.checking || desktopUpdateState.installing);
+
   return (
     <>
       <div className="home-section-head">
         <h2>General</h2>
       </div>
-      <div className="settings-section-copy">
-        <p>Overview of the current AI and communication setup stored in .</p>
-      </div>
-      <div className="settings-kv-list">
+      <div className="settings-kv-list settings-general-summary">
         <div className="settings-kv-item">
           <span className="settings-label">Default AI provider</span>
           <strong>{activeProviderLabel}</strong>
         </div>
         <div className="settings-kv-item">
-          <span className="settings-label">Configured providers</span>
+          <span className="settings-label">AI providers</span>
           <strong>{registeredProviders.length}</strong>
         </div>
         <div className="settings-kv-item">
           <span className="settings-label">Connected channels</span>
           <strong>{configuredChannelsCount}</strong>
         </div>
-        <div className="settings-kv-item">
-          <span className="settings-label">Providers with API keys</span>
-          <strong>{configuredSecretsCount}</strong>
-        </div>
       </div>
 
-      <div className="settings-provider-card">
+      <div className="settings-provider-card settings-general-card">
         <div className="settings-provider-head">
-          <strong>Public Base URL</strong>
-          <span className="settings-status">shared by OAuth callbacks and public artifacts</span>
+          <strong>Appearance</strong>
+          <span className="settings-status">workbook UI</span>
         </div>
-        <div className="settings-field">
-          <label className="settings-label" htmlFor="general-public-base-url">
-            Public backend base URL
-          </label>
-          <input
-            id="general-public-base-url"
-            className="settings-input"
-            type="text"
-            value={String((generalDraft && generalDraft.publicBaseUrl) || '')}
-            onChange={(event) =>
-              onGeneralDraftChange('publicBaseUrl', event.target.value)
-            }
-            placeholder="https://media.metacells.dev"
-          />
-        </div>
-        <p className="settings-provider-note">
-          Instagram uses this base URL to build public artifact media links and OAuth callback
-          URIs.
-        </p>
-        <p className="settings-provider-note">
-          Instagram callback URI:{' '}
-          {String(generalDraft?.publicBaseUrl || '').trim()
-            ? `${String(generalDraft.publicBaseUrl || '').trim().replace(/\/+$/, '')}/channels/instagram/oauth/callback`
-            : '{public-base-url}/channels/instagram/oauth/callback'}
-        </p>
-        <div className="settings-actions">
-          <button
-            type="button"
-            onClick={onSaveGeneralSettings}
-            disabled={!!savingGeneralSettings || !generalDirty}
-          >
-            {savingGeneralSettings ? 'Saving...' : 'Save public URL'}
-          </button>
-        </div>
-      </div>
-
-      <div className="settings-provider-card">
-        <div className="settings-provider-head">
-          <strong>Workbook UI</strong>
-          <span className="settings-status">local editing tools</span>
-        </div>
-        <div className="settings-checkbox-row">
+        <div className="settings-field-grid settings-field-grid-two">
           <div className="settings-field">
             <label className="settings-label" htmlFor="workbook-ui-theme">
               Theme
@@ -2221,125 +2042,131 @@ export function SettingsGeneralSection({
             </select>
           </div>
         </div>
-        <div className="settings-checkbox-row">
-          <label
-            className="settings-checkbox-label"
-            htmlFor="workbook-ui-show-technical-notifications"
-          >
-            <input
-              id="workbook-ui-show-technical-notifications"
-              type="checkbox"
-              checked={workbookUiDraft?.showTechnicalNotifications === true}
-              onChange={(event) =>
-                onWorkbookUiDraftChange(
-                  'showTechnicalNotifications',
-                  event.target.checked,
-                )
-              }
-            />
-            <span>Show technical notifications</span>
-          </label>
-        </div>
-        <p className="settings-provider-note">
-          Shows workbook websocket notifications for background jobs and channel events.
-        </p>
         <div className="settings-actions">
           <button
             type="button"
             onClick={onSaveWorkbookUiSettings}
             disabled={!!savingWorkbookUiSettings || !workbookUiDirty}
           >
-            {savingWorkbookUiSettings ? 'Saving...' : 'Save workbook UI settings'}
+            {savingWorkbookUiSettings ? 'Saving...' : 'Save UI settings'}
           </button>
         </div>
       </div>
 
-      <div className="settings-provider-card">
-        <div className="settings-provider-head">
-          <strong>Hub Publishing</strong>
-          <span className="settings-status">used by workbook publish dialog</span>
-        </div>
+      <details className="settings-provider-card settings-general-details settings-technical-details">
+        <summary>
+          <span>Advanced app settings</span>
+          <span className="settings-status">network and diagnostics</span>
+        </summary>
         <div className="settings-field">
-          <label className="settings-label" htmlFor="hub-publish-api-base-url">
-            Marketplace URL
+          <label className="settings-label" htmlFor="general-public-base-url">
+            Public URL
           </label>
           <input
-            id="hub-publish-api-base-url"
+            id="general-public-base-url"
             className="settings-input"
             type="text"
-            value={String((hubPublishDraft && hubPublishDraft.apiBaseUrl) || '')}
+            value={String((generalDraft && generalDraft.publicBaseUrl) || '')}
             onChange={(event) =>
-              onHubPublishDraftChange('apiBaseUrl', event.target.value)
+              onGeneralDraftChange('publicBaseUrl', event.target.value)
             }
-            placeholder={HUB_PUBLISH_URL_PLACEHOLDER}
+            placeholder="https://media.metacells.dev"
           />
         </div>
-        <div className="settings-field-grid">
-          <div className="settings-field">
-            <label className="settings-label" htmlFor="hub-publish-username">
-              Hub username
-            </label>
-            <input
-              id="hub-publish-username"
-              className="settings-input"
-              type="text"
-              value={String((hubPublishDraft && hubPublishDraft.username) || '')}
-              onChange={(event) =>
-                onHubPublishDraftChange('username', event.target.value)
-              }
-              placeholder="Name"
-            />
-          </div>
-          <div className="settings-field">
-            <label className="settings-label" htmlFor="hub-publish-password">
-              Hub password
-            </label>
-            <input
-              id="hub-publish-password"
-              className="settings-input"
-              type="password"
-              value={String((hubPublishDraft && hubPublishDraft.password) || '')}
-              onChange={(event) =>
-                onHubPublishDraftChange('password', event.target.value)
-              }
-              placeholder="Password"
-            />
-          </div>
-        </div>
-        <div className="settings-field">
-          <label className="settings-label" htmlFor="hub-publish-token">
-            Bearer token override
-          </label>
+        <label
+          className="settings-checkbox-label settings-general-inline-check"
+          htmlFor="workbook-ui-show-technical-notifications"
+        >
           <input
-            id="hub-publish-token"
-            className="settings-input"
-            type="password"
-            value={String((hubPublishDraft && hubPublishDraft.token) || '')}
+            id="workbook-ui-show-technical-notifications"
+            type="checkbox"
+            checked={workbookUiDraft?.showTechnicalNotifications === true}
             onChange={(event) =>
-              onHubPublishDraftChange('token', event.target.value)
+              onWorkbookUiDraftChange(
+                'showTechnicalNotifications',
+                event.target.checked,
+              )
             }
-            placeholder="Optional. If set, username/password are ignored."
           />
-        </div>
-        <p className="settings-provider-note">
-          Use `https://hub.metacells.dev` normally, or your local hub URL during development.
-        </p>
+          <span>Show diagnostics notifications</span>
+        </label>
         <div className="settings-actions">
           <button
             type="button"
-            onClick={onSaveHubPublishSettings}
-            disabled={!!savingHubPublishSettings || !hubPublishDirty}
+            onClick={onSaveGeneralSettings}
+            disabled={!!savingGeneralSettings || !generalDirty}
           >
-            {savingHubPublishSettings ? 'Saving...' : 'Save hub settings'}
+            {savingGeneralSettings ? 'Saving...' : 'Save public URL'}
+          </button>
+          <button
+            type="button"
+            onClick={onSaveWorkbookUiSettings}
+            disabled={!!savingWorkbookUiSettings || !workbookUiDirty}
+          >
+            {savingWorkbookUiSettings ? 'Saving...' : 'Save diagnostics'}
           </button>
         </div>
-      </div>
+      </details>
 
-      <div className="settings-provider-card">
-        <div className="settings-provider-head">
-          <strong>Short Links</strong>
-          <span className="settings-status">used by SHORT() and SHORT_STATS()</span>
-        </div>
+      {showDesktopUpdater ? (
+        <details className="settings-provider-card settings-general-details">
+          <summary>
+            <span>Desktop updates</span>
+            <span className="settings-status">
+              {desktopUpdateAvailable ? `Version ${desktopUpdateState.update.version}` : 'Stable channel'}
+            </span>
+          </summary>
+          <div className="settings-kv-list settings-general-summary">
+            <div className="settings-kv-item">
+              <span className="settings-label">Current version</span>
+              <strong>
+                {desktopUpdateState.update?.current_version || 'Installed app'}
+              </strong>
+            </div>
+            <div className="settings-kv-item">
+              <span className="settings-label">Available version</span>
+              <strong>
+                {desktopUpdateAvailable ? desktopUpdateState.update.version : 'None'}
+              </strong>
+            </div>
+          </div>
+          {desktopUpdateState.status ? (
+            <p className="settings-provider-note">{desktopUpdateState.status}</p>
+          ) : null}
+          {desktopUpdateState.error ? (
+            <p className="settings-provider-note settings-provider-note-error">
+              {desktopUpdateState.error}
+            </p>
+          ) : null}
+          {desktopUpdateAvailable && desktopUpdateState.update.body ? (
+            <p className="settings-provider-note">{desktopUpdateState.update.body}</p>
+          ) : null}
+          <div className="settings-actions">
+            <button
+              type="button"
+              onClick={onCheckDesktopUpdate}
+              disabled={desktopUpdateBusy}
+            >
+              {desktopUpdateState.checking ? 'Checking...' : 'Check for updates'}
+            </button>
+            {desktopUpdateAvailable ? (
+              <button
+                type="button"
+                onClick={onInstallDesktopUpdate}
+                disabled={desktopUpdateBusy}
+              >
+                {desktopUpdateState.installing ? 'Installing...' : 'Install and restart'}
+              </button>
+            ) : null}
+          </div>
+        </details>
+      ) : null}
+
+      <details className="settings-provider-card settings-general-details">
+        <summary>
+          <span>Short links</span>
+          <span className="settings-status">link sharing</span>
+        </summary>
         <div className="settings-field">
           <label className="settings-label" htmlFor="shortener-api-base-url">
             Shortener API URL
@@ -2383,7 +2210,7 @@ export function SettingsGeneralSection({
             {savingShortenerSettings ? 'Saving...' : 'Save shortener settings'}
           </button>
         </div>
-      </div>
+      </details>
     </>
   );
 }

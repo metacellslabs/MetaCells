@@ -1,4 +1,14 @@
+import {
+  createFormulaMultiValue,
+  createFormulaValueItem,
+  formulaValueToString,
+  isFormulaMultiValue,
+  isFormulaValueItem,
+  unwrapFormulaValue,
+} from '../formula-value.js';
+
 function isNumberLike(value) {
+  value = unwrapFormulaValue(value);
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value !== 'string') return false;
   const text = value.trim();
@@ -7,6 +17,7 @@ function isNumberLike(value) {
 }
 
 function toNumber(value) {
+  value = unwrapFormulaValue(value);
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (typeof value === 'string') {
@@ -71,12 +82,14 @@ function parseCsv(text) {
 }
 
 function normalizeScalar(value) {
+  value = unwrapFormulaValue(value);
   if (value == null) return '';
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   return String(value);
 }
 
 function coerceScalar(value) {
+  value = unwrapFormulaValue(value);
   if (value == null) return '';
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'string') {
@@ -88,6 +101,18 @@ function coerceScalar(value) {
 }
 
 function toMatrix(value) {
+  if (isFormulaMultiValue(value)) {
+    return value.rows.map((row) =>
+      (Array.isArray(row) ? row : [row]).map((item) =>
+        normalizeScalar(item),
+      ),
+    );
+  }
+
+  if (isFormulaValueItem(value)) {
+    return [[normalizeScalar(value)]];
+  }
+
   if (Array.isArray(value)) {
     if (!value.length) return [];
     if (Array.isArray(value[0])) {
@@ -141,6 +166,7 @@ function firstScalar(value) {
 }
 
 function isBlank(value) {
+  value = unwrapFormulaValue(value);
   return value == null || String(value).trim() === '';
 }
 
@@ -218,6 +244,63 @@ function matrixToCsv(matrix) {
     .join('\n');
 }
 
+function normalizeMultiValueArg(value, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const source = String(
+    opts.source || (isFormulaMultiValue(value) ? value.source : '') || '',
+  );
+  const items = [];
+  const rows = [];
+
+  function pushValue(itemValue) {
+    if (isFormulaMultiValue(itemValue)) {
+      for (let i = 0; i < itemValue.items.length; i += 1) {
+        items.push(itemValue.items[i]);
+      }
+      if (Array.isArray(itemValue.rows) && itemValue.rows.length) {
+        for (let r = 0; r < itemValue.rows.length; r += 1) {
+          rows.push(itemValue.rows[r]);
+        }
+      }
+      return;
+    }
+    if (isFormulaValueItem(itemValue)) {
+      items.push(itemValue);
+      rows.push([itemValue]);
+      return;
+    }
+    const item = createFormulaValueItem({
+      itemKind: 'literal',
+      source: '',
+      value: itemValue == null ? '' : itemValue,
+    });
+    items.push(item);
+    rows.push([item]);
+  }
+
+  if (Array.isArray(value) && !isFormulaMultiValue(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      pushValue(value[i]);
+    }
+  } else {
+    pushValue(value);
+  }
+
+  const emptyMode = String(opts.empty || 'preserve');
+  const filteredItems =
+    emptyMode === 'ignore'
+      ? items.filter((item) => String(unwrapFormulaValue(item)).trim() !== '')
+      : items;
+  const normalizedRows =
+    emptyMode === 'ignore' ? filteredItems.map((item) => [item]) : rows;
+
+  return createFormulaMultiValue({
+    source,
+    items: filteredItems,
+    rows: normalizedRows,
+  });
+}
+
 function parseDate(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
   const text = String(value == null ? '' : value).trim();
@@ -267,6 +350,11 @@ export const formulaHelpers = {
   matrixColumn,
   matrixCell,
   matrixToCsv,
+  normalizeMultiValueArg,
+  formulaValueToString,
+  isFormulaMultiValue,
+  isFormulaValueItem,
+  unwrapFormulaValue,
   parseDate,
   diffDays,
   diffMonths,

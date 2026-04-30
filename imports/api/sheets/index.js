@@ -4090,6 +4090,47 @@ function inferVirtualFormulaOutputFieldType(output) {
   return 'string';
 }
 
+function isPortableRegionRef(ref) {
+  const item = ref && typeof ref === 'object' ? ref : {};
+  return String(item.kind || '').trim().toLowerCase().includes('region');
+}
+
+function buildVirtualFormulaMobileFieldMetadata(ref, type) {
+  const normalizedType = String(type || '').trim().toLowerCase();
+  if (isPortableRegionRef(ref) || normalizedType === 'region' || normalizedType === 'table') {
+    return {
+      kind: 'region',
+      acceptsText: true,
+      acceptsFiles: true,
+      multipleFiles: true,
+    };
+  }
+  if (
+    normalizedType.includes('file') ||
+    normalizedType.includes('image') ||
+    normalizedType.includes('attachment') ||
+    normalizedType.includes('document') ||
+    normalizedType.includes('pdf')
+  ) {
+    return {
+      kind: 'file',
+      acceptsText: false,
+      acceptsFiles: true,
+      multipleFiles: false,
+    };
+  }
+  return {
+    kind: 'text',
+    acceptsText: true,
+    acceptsFiles: false,
+    multipleFiles: false,
+  };
+}
+
+function buildVirtualFormulaFieldSourceRef(ref) {
+  return ref && typeof ref === 'object' ? { ...ref } : null;
+}
+
 async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId, cellId, options = {}) {
   const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
   const normalizedActiveSheetId = String(activeSheetId || '').trim();
@@ -4269,9 +4310,16 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
     : definition.output
       ? [definition.output]
       : [];
+  const portableInputRefs = Array.isArray(definition.portableInputRefs)
+    ? definition.portableInputRefs
+    : [];
+  const portableOutputRefs = Array.isArray(definition.portableOutputRefs)
+    ? definition.portableOutputRefs
+    : [];
+  const logicalInputCount = portableInputRefs.length || inputTargets.length;
   const inputMetadata = normalizeVirtualFormulaPublishFieldMetadata(
     publishMetadata.inputs,
-    inputTargets.length,
+    logicalInputCount,
     'input',
   );
   const outputMetadata = normalizeVirtualFormulaPublishFieldMetadata(
@@ -4291,35 +4339,61 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
       name: String(normalizedFormulaName || definition.name || '').trim(),
       version: 1,
       description: normalizedDescription,
-      inputs: inputTargets.map((entry, index) => ({
-        id: `input-${index + 1}`,
-        name:
-          String(inputMetadata[index] && inputMetadata[index].name) ||
-          `${String(entry && entry.cellId ? entry.cellId : `Input ${index + 1}`)}`,
-        type: 'string',
-        required: true,
-        description: String(
-          (inputMetadata[index] && inputMetadata[index].description) || '',
-        ).trim(),
-        defaultValue: '',
-      })),
-      outputs: outputTargets.map((entry, index) => ({
-        id: `output-${index + 1}`,
-        name:
-          String(outputMetadata[index] && outputMetadata[index].name) ||
-          String(
-            entry && entry.kind
-              ? entry.kind
-              : `Output ${index + 1}`,
+      inputs: Array.from({ length: logicalInputCount }).map((_, index) => {
+        const entry = inputTargets[index] && typeof inputTargets[index] === 'object'
+          ? inputTargets[index]
+          : {};
+        const sourceRef =
+          buildVirtualFormulaFieldSourceRef(portableInputRefs[index]) ||
+          (entry && entry.cellId
+            ? {
+                kind: 'local-cell',
+                token: `@${String(entry.cellId || '').trim().toUpperCase()}`,
+                sheetId: String(entry.sheetId || '').trim(),
+                cellId: String(entry.cellId || '').trim().toUpperCase(),
+              }
+            : null);
+        const type = isPortableRegionRef(sourceRef)
+          ? 'region'
+          : String(inputMetadata[index] && inputMetadata[index].type) || 'string';
+        return {
+          id: `input-${index + 1}`,
+          name:
+            String(inputMetadata[index] && inputMetadata[index].name) ||
+            `${String(entry && entry.cellId ? entry.cellId : `Input ${index + 1}`)}`,
+          type,
+          required: true,
+          description: String(
+            (inputMetadata[index] && inputMetadata[index].description) || '',
           ).trim(),
-        type:
+          defaultValue: '',
+          sourceRef,
+          mobile: buildVirtualFormulaMobileFieldMetadata(sourceRef, type),
+        };
+      }),
+      outputs: outputTargets.map((entry, index) => {
+        const sourceRef = buildVirtualFormulaFieldSourceRef(portableOutputRefs[index]);
+        const type =
           String(outputMetadata[index] && outputMetadata[index].type) ||
-          inferVirtualFormulaOutputFieldType(entry),
-        required: true,
-        description: String(
-          (outputMetadata[index] && outputMetadata[index].description) || '',
-        ).trim(),
-      })),
+          (isPortableRegionRef(sourceRef) ? 'region' : inferVirtualFormulaOutputFieldType(entry));
+        return {
+          id: `output-${index + 1}`,
+          name:
+            String(outputMetadata[index] && outputMetadata[index].name) ||
+            String(
+              entry && entry.kind
+                ? entry.kind
+                : `Output ${index + 1}`,
+            ).trim(),
+          type,
+          required: true,
+          description: String(
+            (outputMetadata[index] && outputMetadata[index].description) || '',
+          ).trim(),
+          sourceRef,
+          mobile: buildVirtualFormulaMobileFieldMetadata(sourceRef, type),
+        };
+      }),
       sourceRoles: [],
       resourceRoles: [],
       bundledResources: [],
@@ -4362,8 +4436,8 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
           sheetId: String(entry && entry.sheetId ? entry.sheetId : '').trim(),
           cellId: String(entry && entry.cellId ? entry.cellId : '').trim().toUpperCase(),
         })),
-        portableInputRefs: Array.isArray(definition.portableInputRefs)
-          ? definition.portableInputRefs.map((entry) =>
+        portableInputRefs: portableInputRefs.length
+          ? portableInputRefs.map((entry) =>
               entry && typeof entry === 'object' ? { ...entry } : entry,
             )
           : [],
@@ -4374,8 +4448,8 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
           definition.output && typeof definition.output === 'object'
             ? { ...definition.output }
             : null,
-        portableOutputRefs: Array.isArray(definition.portableOutputRefs)
-          ? definition.portableOutputRefs.map((entry) =>
+        portableOutputRefs: portableOutputRefs.length
+          ? portableOutputRefs.map((entry) =>
               entry && typeof entry === 'object' ? { ...entry } : entry,
             )
           : [],

@@ -1,4 +1,63 @@
 import { getSelectionRangeState } from './selection-range-facade.js';
+import { focusGridCellInput } from './grid-cell-runtime.js';
+
+function isArrowKey(key) {
+  return (
+    key === 'ArrowUp' ||
+    key === 'ArrowDown' ||
+    key === 'ArrowLeft' ||
+    key === 'ArrowRight'
+  );
+}
+
+function focusCellByCoords(app, rowIndex, colIndex) {
+  if (!app || !app.grid || typeof app.grid.getInputByCoords !== 'function') {
+    return false;
+  }
+  var input = app.grid.getInputByCoords(rowIndex, colIndex);
+  if (!input) return false;
+  if (typeof app.clearSelectionRange === 'function') {
+    app.clearSelectionRange();
+  }
+  focusGridCellInput(input);
+  return true;
+}
+
+function focusRowEdge(app, input, key, options) {
+  if (!app || !input || !input.parentElement) return false;
+  var opts = options || {};
+  var row = input.parentElement.parentElement;
+  if (!row) return false;
+  var rowIndex = row.rowIndex;
+  var bounds =
+    app.grid && typeof app.grid.getGridBounds === 'function'
+      ? app.grid.getGridBounds()
+      : null;
+  var maxCol = bounds ? bounds.cols : row.cells.length - 1;
+  var colIndex = key === 'Home' ? 1 : maxCol;
+  if (opts.extend && typeof app.setSelectionRange === 'function') {
+    var target = app.grid.getInputByCoords(rowIndex, colIndex);
+    if (!target) return false;
+    var anchor =
+      (typeof app.getSelectionAnchorCellId === 'function'
+        ? app.getSelectionAnchorCellId()
+        : app.selectionAnchorId) || input.id;
+    app.setSelectionRange(anchor, target.id);
+    focusGridCellInput(target);
+    return true;
+  }
+  return focusCellByCoords(app, rowIndex, colIndex);
+}
+
+function focusSheetEdge(app, key) {
+  if (!app || !app.grid || typeof app.grid.getGridBounds !== 'function') {
+    return false;
+  }
+  var bounds = app.grid.getGridBounds();
+  var rowIndex = key === 'Home' ? 1 : bounds.rows;
+  var colIndex = key === 'Home' ? 1 : bounds.cols;
+  return focusCellByCoords(app, rowIndex, colIndex);
+}
 
 export function bindCellFocusProxyEvents(app, input) {
   var proxy =
@@ -91,10 +150,71 @@ export function bindCellFocusProxyEvents(app, input) {
       });
       return;
     }
+    if (!app.isEditingCell(targetInput) && e.key === 'F2') {
+      e.preventDefault();
+      if (typeof app.startEditingCell === 'function') {
+        app.startEditingCell(targetInput);
+      } else {
+        app.handleCellEditingEnter(targetInput, { origin: 'cell' });
+      }
+      return;
+    }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {
       e.preventDefault();
       app.handleCellEditingEnter(targetInput, { origin: 'cell' });
       app.clearSelectionRange();
+      return;
+    }
+    if (
+      !app.isEditingCell(targetInput) &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.shiftKey &&
+      e.key === ' '
+    ) {
+      e.preventDefault();
+      var parsedForRow = app.parseCellId(targetInput.id);
+      if (parsedForRow && typeof app.selectEntireRow === 'function') {
+        app.selectEntireRow(parsedForRow.row, parsedForRow.row);
+      }
+      return;
+    }
+    if (
+      !app.isEditingCell(targetInput) &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.ctrlKey &&
+      e.key === ' '
+    ) {
+      e.preventDefault();
+      var parsedForCol = app.parseCellId(targetInput.id);
+      if (parsedForCol && typeof app.selectEntireColumn === 'function') {
+        app.selectEntireColumn(parsedForCol.col, parsedForCol.col);
+      }
+      return;
+    }
+    if (!app.isEditingCell(targetInput) && (e.key === 'Home' || e.key === 'End')) {
+      if (e.altKey) return;
+      e.preventDefault();
+      if (e.metaKey || e.ctrlKey) focusSheetEdge(app, e.key);
+      else focusRowEdge(app, targetInput, e.key, { extend: !!e.shiftKey });
+      return;
+    }
+    if (
+      !app.isEditingCell(targetInput) &&
+      e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      (e.key === 'd' || e.key === 'D' || e.key === 'r' || e.key === 'R')
+    ) {
+      e.preventDefault();
+      if (e.key === 'd' || e.key === 'D') {
+        if (typeof app.fillSelectedRangeDown === 'function') {
+          app.fillSelectedRangeDown();
+        }
+      } else if (typeof app.fillSelectedRangeRight === 'function') {
+        app.fillSelectedRangeRight();
+      }
       return;
     }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Tab') {
@@ -139,10 +259,7 @@ export function bindCellFocusProxyEvents(app, input) {
     if (
       !app.isEditingCell(targetInput) &&
       (e.metaKey || e.ctrlKey) &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
+      isArrowKey(e.key)
     ) {
       e.preventDefault();
       if (e.shiftKey) {
@@ -179,10 +296,7 @@ export function bindCellFocusProxyEvents(app, input) {
     }
     if (
       e.shiftKey &&
-      (e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight')
+      isArrowKey(e.key)
     ) {
       e.preventDefault();
       app.moveSelectionByArrow(targetInput, e.key);

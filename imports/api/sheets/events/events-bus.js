@@ -13,6 +13,24 @@ function nextWorkbookEventSequence(sheetDocumentId) {
   return nextValue;
 }
 
+function normalizeWorkbookProgress(source) {
+  const progress =
+    source && source.progress && typeof source.progress === 'object'
+      ? source.progress
+      : null;
+  if (!progress) return null;
+  return {
+    id: String(progress.id || ''),
+    kind: String(progress.kind || ''),
+    phase: String(progress.phase || ''),
+    role: String(progress.role || ''),
+    speaker: String(progress.speaker || ''),
+    round: Number(progress.round || 0),
+    text: String(progress.text || '').slice(0, 4000),
+    transcriptLength: Number(progress.transcriptLength || 0),
+  };
+}
+
 function normalizeWorkbookEvent(event) {
   const source = event && typeof event === 'object' ? event : {};
   const sheetDocumentId = String(source.sheetDocumentId || '');
@@ -99,6 +117,7 @@ function normalizeWorkbookEvent(event) {
           .map((cellId) => String(cellId || '').toUpperCase())
           .filter(Boolean)
       : [],
+    progress: normalizeWorkbookProgress(source),
     cellPatchBySheet: cellPatchBySheet,
     timestamp: Number.isFinite(source.timestamp)
       ? Number(source.timestamp)

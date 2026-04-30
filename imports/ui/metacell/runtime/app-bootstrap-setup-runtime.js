@@ -93,6 +93,7 @@ export function setupSpreadsheetAppInteractive(app) {
   app.setupAssistantPanel();
   app.setupFormulaTrackerPanel();
   app.setupScheduleRunsDialog();
+  app.setupBrainstormSessionDialog();
   app.setupEditorOverlay();
   app.bindGridInputEvents();
   app.bindHeaderSelectionEvents();

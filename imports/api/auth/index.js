@@ -15,7 +15,7 @@ const APP_AUTH_ISSUER = 'metacells-app';
 const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ONE_TIME_ACCESS_TOKEN_TTL_SECONDS = 2 * 60;
-const MOBILE_APP_AUTH_CALLBACK = 'metacells-mobile-app://auth/callback';
+const MOBILE_APP_AUTH_CALLBACK = 'metacells://auth/callback';
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();

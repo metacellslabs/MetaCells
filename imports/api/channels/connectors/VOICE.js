@@ -36,7 +36,10 @@ export default defineChannelConnector({
       label: 'Provider',
       type: 'select',
       defaultValue: 'twilio',
-      options: [{ value: 'twilio', label: 'Twilio' }],
+      options: [
+        { value: 'twilio', label: 'Twilio' },
+        { value: 'zadarma', label: 'Zadarma' },
+      ],
     },
     {
       key: 'accountSid',
@@ -67,6 +70,34 @@ export default defineChannelConnector({
       label: 'From number',
       type: 'text',
       placeholder: '+15551234567',
+      defaultValue: '',
+    },
+    {
+      key: 'zadarmaApiKeyRef',
+      label: 'Zadarma API key env',
+      type: 'text',
+      placeholder: 'ZADARMA_API_KEY',
+      defaultValue: 'ZADARMA_API_KEY',
+    },
+    {
+      key: 'zadarmaApiSecretRef',
+      label: 'Zadarma API secret env',
+      type: 'text',
+      placeholder: 'ZADARMA_API_SECRET',
+      defaultValue: 'ZADARMA_API_SECRET',
+    },
+    {
+      key: 'zadarmaSipId',
+      label: 'Zadarma SIP ID',
+      type: 'text',
+      placeholder: '997105',
+      defaultValue: '',
+    },
+    {
+      key: 'zadarmaCallbackFrom',
+      label: 'Zadarma callback from',
+      type: 'text',
+      placeholder: 'SIP ID, PBX extension, phone, or SIP URI',
       defaultValue: '',
     },
     {
@@ -141,9 +172,9 @@ export default defineChannelConnector({
     '/voice:send:{"to":"+15551234567","body":"hello"}',
   ],
   help: [
-    'Configure a Twilio account, server-side auth token environment variable, and from number.',
+    'Configure a Twilio or Zadarma account, server-side auth environment variables, and from number.',
     'Use `=sms(phone, text)` to send an SMS once for the same formula inputs.',
-    'Use `=call(phone, task)` to place a call. When OpenAI SIP URI is configured, Twilio bridges the call to OpenAI Realtime SIP.',
-    'Callbacks from Twilio are accepted at `/channels/voice/twilio/status` when a public base URL is configured.',
+    'Use `=call(phone, task)` to place a call. When OpenAI SIP URI is configured, supported providers bridge the call to OpenAI Realtime SIP.',
+    'Callbacks from Twilio are accepted at `/channels/voice/twilio/status`; Zadarma PBX notifications are accepted at `/channels/voice/zadarma/status`.',
   ],
 });

@@ -109,6 +109,10 @@ function canConfigureAIResult(rawValue) {
   return String(rawValue == null ? '' : rawValue).trim().charAt(0) !== '=';
 }
 
+export function isBrainstormFormulaSource(rawValue) {
+  return /^=\s*BRAINSTORM\s*\(/i.test(String(rawValue == null ? '' : rawValue).trim());
+}
+
 function readCellContextSnapshot(app, sheetId, cellId) {
   var normalizedCellId = String(cellId || '').toUpperCase();
   var raw = String(app.getRawCellValue(normalizedCellId) || '');
@@ -284,6 +288,9 @@ export function buildCellActionMenuItems(app, input) {
   }
   if (canRunFormula(app, context.raw)) {
     items.push({ id: 'run', label: 'Run Formula' });
+  }
+  if (isBrainstormFormulaSource(context.raw)) {
+    items.push({ id: 'view-brainstorm-session', label: 'View session' });
   }
   return items;
 }

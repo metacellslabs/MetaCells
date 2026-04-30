@@ -68,6 +68,7 @@ import './imports/api/sheets/index.js';
 import './imports/api/ai/index.js';
 import './imports/api/automations/index.js';
 import './imports/api/billing/index.js';
+import './imports/api/email/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/files/index.js';
 import './imports/api/hub/index.js';
@@ -1548,22 +1549,158 @@ async function extractMobileFiles(payload) {
       ? request.files
       : {};
   const extractedFiles = {};
+  const extractedFileLists = {};
   for (const [inputId, fileValue] of Object.entries(files)) {
-    const extracted = await extractMobileFilePayload(fileValue);
-    if (extracted) {
-      extractedFiles[inputId] = extracted;
+    const fileValues = Array.isArray(fileValue) ? fileValue : [fileValue];
+    const extractedList = [];
+    for (const candidate of fileValues.slice(0, 12)) {
+      const extracted = await extractMobileFilePayload(candidate);
+      if (extracted) extractedList.push(extracted);
+    }
+    if (extractedList.length) {
+      extractedFileLists[inputId] = extractedList;
+      extractedFiles[inputId] = extractedList[0];
     }
   }
   return {
     files,
     extractedFiles,
+    extractedFileLists,
   };
+}
+
+function isMobileRegionInput(input) {
+  const source = asPlainObject(input);
+  const mobile = asPlainObject(source.mobile);
+  const sourceRef = asPlainObject(source.sourceRef);
+  const type = normalizeMobileText(source.type).toLowerCase();
+  const kind = normalizeMobileText(mobile.kind || source.kind).toLowerCase();
+  const refKind = normalizeMobileText(sourceRef.kind).toLowerCase();
+  return kind === 'region' || type === 'region' || refKind.includes('region');
+}
+
+function isMobileFileLikeInput(input) {
+  const source = asPlainObject(input);
+  const mobile = asPlainObject(source.mobile);
+  const inputType = normalizeMobileText(source.type || source.inputType).toLowerCase();
+  const kind = normalizeMobileText(mobile.kind || source.kind).toLowerCase();
+  return (
+    kind === 'file' ||
+    inputType.includes('file') ||
+    inputType.includes('image') ||
+    inputType.includes('attachment') ||
+    inputType.includes('document') ||
+    inputType.includes('pdf')
+  );
+}
+
+function normalizeMobileUploadedFileList(files, inputId) {
+  const value =
+    files && typeof files === 'object' && !Array.isArray(files)
+      ? files[inputId]
+      : null;
+  return (Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : [])
+    .filter((item) => item && typeof item === 'object')
+    .slice(0, 12);
+}
+
+function formatMobileUploadedFileMarker(inputId, file, index = 0) {
+  const source = asPlainObject(file);
+  const name = normalizeMobileText(source.name) || `file-${index + 1}`;
+  const mimeType =
+    normalizeMobileText(source.mimeType || source.type) || 'application/octet-stream';
+  return `[file:${inputId}${index ? `#${index + 1}` : ''}] ${name} (${mimeType})`;
+}
+
+function formatMobileExtractedFileForInput(inputId, file, index = 0) {
+  const source = asPlainObject(file);
+  const lines = [
+    `File ${index + 1}: ${normalizeMobileText(source.name) || `file-${index + 1}`} (${normalizeMobileText(source.mimeType) || 'application/octet-stream'}, ${Number(source.size) || 0} bytes)`,
+    normalizeMobileText(source.binaryArtifactId)
+      ? `binaryArtifactId=${normalizeMobileText(source.binaryArtifactId)}`
+      : '',
+    normalizeMobileText(source.contentArtifactId)
+      ? `contentArtifactId=${normalizeMobileText(source.contentArtifactId)}`
+      : '',
+    normalizeMobileText(source.content),
+  ].filter(Boolean);
+  return lines.length
+    ? lines.join('\n')
+    : formatMobileUploadedFileMarker(inputId, source, index);
+}
+
+function buildMobileRegionInputValue(inputId, scalarValue, extractedFiles, uploadedFiles) {
+  // V1 mobile region inputs are one logical material block. Direct runtime
+  // workbook execution maps that block to the first expanded runtime input
+  // cell; true cell-by-cell region materialization is a separate V2 contract.
+  const text = normalizeMobileText(scalarValue);
+  const extractedList = Array.isArray(extractedFiles) ? extractedFiles : [];
+  const uploadedList = Array.isArray(uploadedFiles) ? uploadedFiles : [];
+  const fileBlocks = extractedList.length
+    ? extractedList.map((file, index) => formatMobileExtractedFileForInput(inputId, file, index))
+    : uploadedList.map((file, index) => formatMobileUploadedFileMarker(inputId, file, index));
+  return [
+    text ? `Text:\n${text}` : '',
+    fileBlocks.length ? `Attached files:\n${fileBlocks.join('\n\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function formatMobileExtractedFileListsForPrompt(extractedFiles, extractedFileLists) {
+  const lists =
+    extractedFileLists && typeof extractedFileLists === 'object' && !Array.isArray(extractedFileLists)
+      ? extractedFileLists
+      : {};
+  const legacy =
+    extractedFiles && typeof extractedFiles === 'object' && !Array.isArray(extractedFiles)
+      ? extractedFiles
+      : {};
+  const keys = new Set(Object.keys(legacy).concat(Object.keys(lists)));
+  return Array.from(keys)
+    .map((key) => {
+      const files = Array.isArray(lists[key])
+        ? lists[key]
+        : legacy[key] && typeof legacy[key] === 'object'
+          ? [legacy[key]]
+          : [];
+      if (!files.length) return '';
+      return `${key}:\n${files
+        .map((file, index) => formatMobileExtractedFileForInput(key, file, index))
+        .join('\n\n')}`;
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const outputs = Array.isArray(definition.outputs) ? definition.outputs : [];
+  if (!outputs.length) return [];
+  const files = Array.isArray(resultFiles) ? resultFiles : [];
+  return outputs.map((entry, index) => {
+    const output = asPlainObject(entry);
+    const mobile = asPlainObject(output.mobile);
+    const kind =
+      normalizeMobileText(mobile.kind || output.type || output.kind).toLowerCase() ||
+      'text';
+    return {
+      id: normalizeMobileText(output.id) || `output-${index + 1}`,
+      label: normalizeMobileText(output.name || output.label) || `Output ${index + 1}`,
+      kind,
+      text: index === 0 ? normalizeMobileText(resultText) : '',
+      files: index === 0 ? files : [],
+    };
+  });
 }
 
 async function buildMobileInputCandidates(payload, definitionRecord) {
   const request = asPlainObject(payload);
   const inputs = asPlainObject(request.inputs);
-  const { files, extractedFiles } = await extractMobileFiles(payload);
+  const { files, extractedFiles, extractedFileLists } = await extractMobileFiles(payload);
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
       ? definitionRecord.definition
@@ -1572,17 +1709,15 @@ async function buildMobileInputCandidates(payload, definitionRecord) {
   const invocationArgs = declaredInputs.map((entry, index) => {
     const input = asPlainObject(entry);
     const inputId = normalizeMobileText(input.id || input.name) || `input-${index + 1}`;
-    const inputType = normalizeMobileText(input.type).toLowerCase();
     const scalarValue = normalizeMobileText(inputs[inputId]);
-    const uploadedFile =
-      files[inputId] && typeof files[inputId] === 'object' ? files[inputId] : null;
-    if (
-      inputType.includes('file') ||
-      inputType.includes('image') ||
-      inputType.includes('attachment') ||
-      inputType.includes('document') ||
-      inputType.includes('pdf')
-    ) {
+    const uploadedFiles = normalizeMobileUploadedFileList(files, inputId);
+    const extractedList = Array.isArray(extractedFileLists[inputId])
+      ? extractedFileLists[inputId]
+      : [];
+    if (isMobileRegionInput(input)) {
+      return buildMobileRegionInputValue(inputId, scalarValue, extractedList, uploadedFiles);
+    }
+    if (isMobileFileLikeInput(input)) {
       const extractedFile =
         extractedFiles[inputId] && typeof extractedFiles[inputId] === 'object'
           ? extractedFiles[inputId]
@@ -1590,8 +1725,8 @@ async function buildMobileInputCandidates(payload, definitionRecord) {
       if (extractedFile && normalizeMobileText(extractedFile.content)) {
         return normalizeMobileText(extractedFile.content);
       }
-      if (uploadedFile && normalizeMobileText(uploadedFile.name)) {
-        return `[file:${inputId}] ${normalizeMobileText(uploadedFile.name)} (${normalizeMobileText(uploadedFile.mimeType) || 'application/octet-stream'})`;
+      if (uploadedFiles[0]) {
+        return formatMobileUploadedFileMarker(inputId, uploadedFiles[0], 0);
       }
       return scalarValue;
     }
@@ -1610,6 +1745,7 @@ async function buildMobileInputCandidates(payload, definitionRecord) {
     inputs,
     files,
     extractedFiles,
+    extractedFileLists,
     invocationArgs,
   };
 }
@@ -2402,6 +2538,15 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         attachmentResult && Array.isArray(attachmentResult.resultFiles)
           ? attachmentResult.resultFiles
           : [],
+      resultOutputs: buildMobileResultOutputs(
+        definitionRecord,
+        attachmentResult
+          ? normalizeMobileText(attachmentResult.resultText)
+          : summaryText || statusText || 'Automation completed.',
+        attachmentResult && Array.isArray(attachmentResult.resultFiles)
+          ? attachmentResult.resultFiles
+          : [],
+      ),
       output: attachmentResult ? attachmentResult.output : summary.output,
     };
   } finally {
@@ -2481,6 +2626,11 @@ async function buildMobileRunStatusResult(runId) {
     };
   }
   await cleanupMobileRunSheetById(run.sheetDocumentId);
+  const definitionRecord = normalizeMobileText(run.definitionId)
+    ? await VirtualFormulaDefinitions.findOneAsync({
+        'definition.id': normalizeMobileText(run.definitionId),
+      })
+    : null;
   return {
     ok: Object.prototype.hasOwnProperty.call(summary, 'ok') ? summary.ok !== false : true,
     runId: String(run._id || ''),
@@ -2495,6 +2645,15 @@ async function buildMobileRunStatusResult(runId) {
       attachmentResult && Array.isArray(attachmentResult.resultFiles)
         ? attachmentResult.resultFiles
         : [],
+    resultOutputs: buildMobileResultOutputs(
+      definitionRecord,
+      attachmentResult
+        ? normalizeMobileText(attachmentResult.resultText)
+        : normalizeMobileText(summary.resultText),
+      attachmentResult && Array.isArray(attachmentResult.resultFiles)
+        ? attachmentResult.resultFiles
+        : [],
+    ),
     output: attachmentResult ? attachmentResult.output : summary.output,
   };
 }
@@ -2520,7 +2679,7 @@ async function runPortableExecutionForMobile(
 
   const request = asPlainObject(payload);
   const automation = asPlainObject(request.automation);
-  const { inputs, files, extractedFiles, invocationArgs } = await buildMobileInputCandidates(
+  const { inputs, files, extractedFiles, extractedFileLists, invocationArgs } = await buildMobileInputCandidates(
     payload,
     definitionRecord,
   );
@@ -2558,15 +2717,8 @@ async function runPortableExecutionForMobile(
           .map(([key, value]) => `${key}: ${String(value == null ? '' : value)}`)
           .join('\n')}`
       : '',
-    Object.keys(extractedFiles).length
-      ? `Attached files:\n${Object.entries(extractedFiles)
-          .map(([key, file]) =>
-            `${key}: ${normalizeMobileText(file && file.name)} (${normalizeMobileText(file && file.mimeType)}, ${Number(file && file.size) || 0} bytes)` +
-            `${normalizeMobileText(file && file.binaryArtifactId) ? ` [binaryArtifactId=${normalizeMobileText(file && file.binaryArtifactId)}]` : ''}` +
-            `${normalizeMobileText(file && file.contentArtifactId) ? ` [contentArtifactId=${normalizeMobileText(file && file.contentArtifactId)}]` : ''}` +
-            `${normalizeMobileText(file && file.content) ? `\n${normalizeMobileText(file && file.content)}` : ''}`
-          )
-          .join('\n')}`
+    Object.keys(extractedFiles).length || Object.keys(extractedFileLists).length
+      ? `Attached files:\n${formatMobileExtractedFileListsForPrompt(extractedFiles, extractedFileLists)}`
       : '',
     'Execute this portable MetaCells formula and return only the final user-facing result.',
   ].filter(Boolean);
@@ -2591,6 +2743,11 @@ async function runPortableExecutionForMobile(
     ok: true,
     usedRunner: 'portable-execution',
     resultText: String(resultText || '').trim(),
+    resultOutputs: buildMobileResultOutputs(
+      definitionRecord,
+      String(resultText || '').trim(),
+      [],
+    ),
     output: {
       text: String(resultText || '').trim(),
       prompt: renderedPrompt,
@@ -2608,7 +2765,7 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
       ? definitionRecord.definition
       : {};
   const defaults = asPlainObject(definition.defaults);
-  const { inputs, files, extractedFiles, invocationArgs } = await buildMobileInputCandidates(
+  const { inputs, files, extractedFiles, extractedFileLists, invocationArgs } = await buildMobileInputCandidates(
     payload,
     definitionRecord,
   );
@@ -2638,15 +2795,8 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
           .map(([key, value]) => `${key}: ${String(value == null ? '' : value)}`)
           .join('\n')}`
       : '',
-    Object.keys(extractedFiles).length
-      ? `Attached files:\n${Object.entries(extractedFiles)
-          .map(([key, file]) =>
-            `${key}: ${normalizeMobileText(file && file.name)} (${normalizeMobileText(file && file.mimeType)}, ${Number(file && file.size) || 0} bytes)` +
-            `${normalizeMobileText(file && file.binaryArtifactId) ? ` [binaryArtifactId=${normalizeMobileText(file && file.binaryArtifactId)}]` : ''}` +
-            `${normalizeMobileText(file && file.contentArtifactId) ? ` [contentArtifactId=${normalizeMobileText(file && file.contentArtifactId)}]` : ''}` +
-            `${normalizeMobileText(file && file.content) ? `\n${normalizeMobileText(file && file.content)}` : ''}`
-          )
-          .join('\n')}`
+    Object.keys(extractedFiles).length || Object.keys(extractedFileLists).length
+      ? `Attached files:\n${formatMobileExtractedFileListsForPrompt(extractedFiles, extractedFileLists)}`
       : '',
     'Run this automation from the provided description and inputs. Return only the final user-facing result text.',
   ].filter(Boolean);
@@ -2672,6 +2822,11 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
     usedRunner: 'ai-fallback',
     fallbackReason: normalizeMobileText(reason),
     resultText: String(resultText || '').trim(),
+    resultOutputs: buildMobileResultOutputs(
+      definitionRecord,
+      String(resultText || '').trim(),
+      [],
+    ),
     output: {
       text: String(resultText || '').trim(),
     },

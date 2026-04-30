@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   copySelectedRangeToClipboard,
+  fillSelectedRangeDown,
+  fillSelectedRangeRight,
   pasteFromClipboard,
 } from '../imports/ui/metacell/runtime/drag-clipboard-runtime.js';
 import { finishFillDrag } from '../imports/ui/metacell/runtime/drag-selection-runtime.js';
@@ -204,5 +206,141 @@ test('finishFillDrag tracks changed cells for recompute without throwing', () =>
   assert.deepEqual(
     computeCalls[0].targetCellIds.slice().sort(),
     ['A2', 'B1', 'B2'],
+  );
+});
+
+test('fillSelectedRangeDown copies top row into selection and shifts formulas', () => {
+  const rawByCell = {
+    A1: '=B1',
+    B1: 'static',
+    A2: '',
+    B2: '',
+    A3: '',
+    B3: '',
+  };
+  const historyKeys = [];
+  const computeCalls = [];
+  const app = {
+    activeSheetId: 'sheet-1',
+    activeCellId: 'A1',
+    selectionRange: {
+      startCol: 1,
+      endCol: 2,
+      startRow: 1,
+      endRow: 3,
+    },
+    inputById: {
+      A1: { id: 'A1' },
+      B1: { id: 'B1' },
+      A2: { id: 'A2' },
+      B2: { id: 'B2' },
+      A3: { id: 'A3' },
+      B3: { id: 'B3' },
+    },
+    formatCellId(col, row) {
+      return { '1:1': 'A1', '2:1': 'B1', '1:2': 'A2', '2:2': 'B2', '1:3': 'A3', '2:3': 'B3' }[
+        `${col}:${row}`
+      ];
+    },
+    getRawCellValue(cellId) {
+      return rawByCell[cellId] || '';
+    },
+    setRawCellValue(cellId, value) {
+      rawByCell[cellId] = value;
+    },
+    getCellInput(cellId) {
+      return this.inputById[cellId] || null;
+    },
+    shiftFormulaReferences(raw, dRow, dCol) {
+      return `${raw}|${dRow},${dCol}`;
+    },
+    captureHistorySnapshot(key) {
+      historyKeys.push(key);
+    },
+    syncActiveEditorValue() {},
+    renderCurrentSheetFromStorage() {},
+    aiService: {
+      notifyActiveCellChanged() {},
+    },
+    computeAll(options) {
+      computeCalls.push(options);
+    },
+  };
+
+  assert.equal(fillSelectedRangeDown(app), true);
+  assert.deepEqual(historyKeys, ['fill-down:sheet-1']);
+  assert.equal(rawByCell.A2, '=B1|1,0');
+  assert.equal(rawByCell.A3, '=B1|2,0');
+  assert.equal(rawByCell.B2, 'static');
+  assert.equal(rawByCell.B3, 'static');
+  assert.deepEqual(
+    computeCalls[0].targetCellIds.slice().sort(),
+    ['A2', 'A3', 'B2', 'B3'],
+  );
+});
+
+test('fillSelectedRangeRight copies left column into selection and shifts formulas', () => {
+  const rawByCell = {
+    A1: '=A2',
+    B1: '',
+    C1: '',
+    A2: 'plain',
+    B2: '',
+    C2: '',
+  };
+  const computeCalls = [];
+  const app = {
+    activeSheetId: 'sheet-1',
+    activeCellId: 'A1',
+    selectionRange: {
+      startCol: 1,
+      endCol: 3,
+      startRow: 1,
+      endRow: 2,
+    },
+    inputById: {
+      A1: { id: 'A1' },
+      B1: { id: 'B1' },
+      C1: { id: 'C1' },
+      A2: { id: 'A2' },
+      B2: { id: 'B2' },
+      C2: { id: 'C2' },
+    },
+    formatCellId(col, row) {
+      return { '1:1': 'A1', '2:1': 'B1', '3:1': 'C1', '1:2': 'A2', '2:2': 'B2', '3:2': 'C2' }[
+        `${col}:${row}`
+      ];
+    },
+    getRawCellValue(cellId) {
+      return rawByCell[cellId] || '';
+    },
+    setRawCellValue(cellId, value) {
+      rawByCell[cellId] = value;
+    },
+    getCellInput(cellId) {
+      return this.inputById[cellId] || null;
+    },
+    shiftFormulaReferences(raw, dRow, dCol) {
+      return `${raw}|${dRow},${dCol}`;
+    },
+    captureHistorySnapshot() {},
+    syncActiveEditorValue() {},
+    renderCurrentSheetFromStorage() {},
+    aiService: {
+      notifyActiveCellChanged() {},
+    },
+    computeAll(options) {
+      computeCalls.push(options);
+    },
+  };
+
+  assert.equal(fillSelectedRangeRight(app), true);
+  assert.equal(rawByCell.B1, '=A2|0,1');
+  assert.equal(rawByCell.C1, '=A2|0,2');
+  assert.equal(rawByCell.B2, 'plain');
+  assert.equal(rawByCell.C2, 'plain');
+  assert.deepEqual(
+    computeCalls[0].targetCellIds.slice().sort(),
+    ['B1', 'B2', 'C1', 'C2'],
   );
 });

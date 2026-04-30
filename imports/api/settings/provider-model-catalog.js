@@ -115,7 +115,7 @@ function inferModelCapabilities(providerType, model, rawModel) {
     imageGeneration:
       normalizedType === 'gemini'
         ? hasImageOutput
-        : normalizedType === 'openai'
+        : normalizedType === 'openai' || normalizedType === 'grok'
           ? hasImageOutput
           : isImageGeneratorProvider,
     videoGeneration:
@@ -170,6 +170,7 @@ export async function fetchProviderModelCatalog(providerType, baseUrl, apiKey) {
   if (
     (
       normalizedType === 'openai' ||
+      normalizedType === 'grok' ||
       normalizedType === 'deepseek' ||
       normalizedType === 'bedrock' ||
       normalizedType === 'vertex' ||

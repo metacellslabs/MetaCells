@@ -8,6 +8,12 @@ import { schedulerMethods } from './formula-engine/scheduler-methods.js';
 import { virtualFormulaMethods } from './formula-engine/virtual-formula-methods.js';
 import { shouldPreferAttachmentArtifactContent } from '../lib/attachment-text-placeholder.js';
 import { getAIResultMode } from '../lib/ai-formula.js';
+import {
+  formulaValueToString,
+  isFormulaMultiValue,
+  isFormulaValueItem,
+  unwrapFormulaValue,
+} from './formula-value.js';
 
 function isPendingDependencyMessage(message) {
   return String(message == null ? '' : message)
@@ -108,12 +114,23 @@ function extractUndefinedIdentifier(error) {
   return match ? String(match[1] || '').trim() : '';
 }
 
+function isReferenceMemberCallError(error) {
+  if (!error) return false;
+  var message = String(error.message || '').trim();
+  return /(?:^|\.)(?:mention(?:Raw)?(?:Sheet)?RegionRef|mention(?:Raw)?(?:Sheet)?Ref|mention(?:Raw)?NamedRef|regionRef|sheetRegionRef) is not a function$/.test(message);
+}
+
 function namesMatch(left, right) {
   return String(left || '').trim().toUpperCase() === String(right || '').trim().toUpperCase();
 }
 
 function normalizeFormulaEvaluationError(error, formulaSource, expression) {
   if (!error) return null;
+  if (isReferenceMemberCallError(error)) {
+    return new Error(
+      'Formula syntax error: Use commas to separate formula arguments or array items; "." cannot join references.',
+    );
+  }
   var missingIdentifier = extractUndefinedIdentifier(error);
   if (!missingIdentifier) return null;
   var callableName =
@@ -493,6 +510,12 @@ export class FormulaEngine {
             'Formula syntax error: Formula result cannot be a function',
           );
         }
+        if (isFormulaMultiValue(result)) {
+          return formulaValueToString(result);
+        }
+        if (isFormulaValueItem(result)) {
+          return unwrapFormulaValue(result);
+        }
         var attachmentMeta = this.parseAttachmentSource(result);
         if (attachmentMeta) {
           var displayValue = '';
@@ -842,7 +865,12 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, sheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(sheetId, startCellId, endCellId, stack, options);
+        return this.regionToMultiValue(sheetId, startCellId, endCellId, stack, options, {
+          source:
+            String(startCellId || '').toUpperCase() +
+            ':' +
+            String(endCellId || '').toUpperCase(),
+        });
       },
       sheetRegionRef: (sheetName, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
@@ -851,21 +879,41 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, refSheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(refSheetId, startCellId, endCellId, stack, options);
+        return this.regionToMultiValue(refSheetId, startCellId, endCellId, stack, options, {
+          source:
+            String(sheetName || '') +
+            '!' +
+            String(startCellId || '').toUpperCase() +
+            ':' +
+            String(endCellId || '').toUpperCase(),
+        });
       },
       mentionRegionRef: (startCellId, endCellId) => {
         var regionCellIds = this.enumerateRegionCellIds(startCellId, endCellId);
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, sheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(sheetId, startCellId, endCellId, stack, options);
+        return this.regionToMultiValue(sheetId, startCellId, endCellId, stack, options, {
+          source:
+            '@' +
+            String(startCellId || '').toUpperCase() +
+            ':' +
+            String(endCellId || '').toUpperCase(),
+        });
       },
       mentionRawRegionRef: (startCellId, endCellId) => {
         var regionCellIds = this.enumerateRegionCellIds(startCellId, endCellId);
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, sheetId, regionCellIds[i]);
         }
-        return this.regionToRawCsv(sheetId, startCellId, endCellId, options);
+        return this.regionToMultiValue(sheetId, startCellId, endCellId, stack, options, {
+          source:
+            '_@' +
+            String(startCellId || '').toUpperCase() +
+            ':' +
+            String(endCellId || '').toUpperCase(),
+          rawMode: true,
+        });
       },
       mentionSheetRegionRef: (sheetName, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
@@ -874,7 +922,15 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, refSheetId, regionCellIds[i]);
         }
-        return this.regionToCsv(refSheetId, startCellId, endCellId, stack, options);
+        return this.regionToMultiValue(refSheetId, startCellId, endCellId, stack, options, {
+          source:
+            '@' +
+            String(sheetName || '') +
+            '!' +
+            String(startCellId || '').toUpperCase() +
+            ':' +
+            String(endCellId || '').toUpperCase(),
+        });
       },
       mentionRawSheetRegionRef: (sheetName, startCellId, endCellId) => {
         var refSheetId = this.findSheetIdByName(sheetName);
@@ -883,7 +939,16 @@ export class FormulaEngine {
         for (var i = 0; i < regionCellIds.length; i++) {
           this.recordDependencyCell(options, refSheetId, regionCellIds[i]);
         }
-        return this.regionToRawCsv(refSheetId, startCellId, endCellId, options);
+        return this.regionToMultiValue(refSheetId, startCellId, endCellId, stack, options, {
+          source:
+            '_@' +
+            String(sheetName || '') +
+            '!' +
+            String(startCellId || '').toUpperCase() +
+            ':' +
+            String(endCellId || '').toUpperCase(),
+          rawMode: true,
+        });
       },
       namedRef: (cellName) => {
         this.recordDependencyNamedRef(options, cellName);

@@ -7,7 +7,7 @@ Related documents:
 - [app/docs/automations/explicit-scheduled-invocations-plan.md](/Users/zentelechia/projects/MetaCells/app/docs/automations/explicit-scheduled-invocations-plan.md)
 - [app/docs/automations/explicit-scheduled-invocations-work-breakdown.md](/Users/zentelechia/projects/MetaCells/app/docs/automations/explicit-scheduled-invocations-work-breakdown.md)
 - [app/docs/automation-runtime-architecture-direction.md](/Users/zentelechia/projects/MetaCells/app/docs/automation-runtime-architecture-direction.md)
-- [plans/cloud-runtime-identity-and-channel-oauth-plan.md](/Users/zentelechia/projects/MetaCells/plans/cloud-runtime-identity-and-channel-oauth-plan.md)
+- [plans/channels/cloud-runtime-identity-and-channel-oauth-plan.md](/Users/zentelechia/projects/MetaCells/plans/channels/cloud-runtime-identity-and-channel-oauth-plan.md)
 
 ## Short Answer
 
@@ -192,7 +192,7 @@ So if the requirement is "run this installed mobile automation on this exact cro
 
 The current repo still relies on `local-runtime` and `local-user` in several mobile, actions, and runtime flows:
 
-- [plans/cloud-runtime-identity-and-channel-oauth-plan.md](/Users/zentelechia/projects/MetaCells/plans/cloud-runtime-identity-and-channel-oauth-plan.md)
+- [plans/channels/cloud-runtime-identity-and-channel-oauth-plan.md](/Users/zentelechia/projects/MetaCells/plans/channels/cloud-runtime-identity-and-channel-oauth-plan.md)
 - [app/imports/api/schedules/index.js](/Users/zentelechia/projects/MetaCells/app/imports/api/schedules/index.js)
 - [app/imports/api/actions/index.js](/Users/zentelechia/projects/MetaCells/app/imports/api/actions/index.js)
 

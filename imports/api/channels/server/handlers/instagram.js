@@ -273,14 +273,19 @@ function buildInstagramOAuthStatusRedirect(status, channelId, message) {
 }
 
 function buildDefaultInstagramClientReturnTarget(clientType) {
-  return normalizeChannelOauthClientType(clientType) === 'mobile'
-    ? 'metacells-mobile-app://oauth?provider=instagram'
-    : '/settings?tab=channels';
+  const normalizedClientType = normalizeChannelOauthClientType(clientType);
+  if (normalizedClientType === 'mobile') {
+    return 'metacells://oauth?provider=instagram';
+  }
+  if (normalizedClientType === 'desktop') {
+    return 'metacells://oauth?provider=instagram';
+  }
+  return '/settings?tab=channels';
 }
 
 function resolveInstagramOauthResultRedirect(session, status, message) {
   return resolveChannelOauthResultRedirect(session, status, message, {
-    mobileTarget: 'metacells-mobile-app://oauth?provider=instagram',
+    mobileTarget: 'metacells://oauth?provider=instagram',
     tab: 'channels',
     statusParam: 'instagram_oauth',
     channelIdParam: 'instagram_channel_id',
@@ -2469,7 +2474,7 @@ async function beginInstagramOAuthConnect({
   returnTo,
   req,
 }) {
-  await purgeExpiredInstagramOauthSessions();
+  await purgeExpiredChannelOauthSessions('instagram');
   const connector = getRegisteredChannelConnectorById('instagram');
   if (!connector) {
     throw new AppError('channel-connector-not-found', 'Instagram channel connector not found');
@@ -2563,7 +2568,7 @@ async function beginInstagramOAuthConnect({
 }
 
 async function consumeInstagramOauthCallback(req) {
-  await purgeExpiredInstagramOauthSessions();
+  await purgeExpiredChannelOauthSessions('instagram');
   const state = normalizeText(req && req.query && req.query.state);
   const code = normalizeText(req && req.query && req.query.code);
   const oauthError = normalizeText(req && req.query && req.query.error);

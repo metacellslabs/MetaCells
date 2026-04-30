@@ -5,6 +5,7 @@ import _CORPORATE_AI_MODEL from './CORPORATE_AI_MODEL.js';
 import _DEEPSEEK from './DEEPSEEK.js';
 import _GEMINI from './GEMINI.js';
 import _GOOGLE_VERTEX_AI from './GOOGLE_VERTEX_AI.js';
+import _GROK from './GROK.js';
 import _IMAGE_GENERATOR from './IMAGE_GENERATOR.js';
 import _LTX_VIDEO from './LTX_VIDEO.js';
 import _LTX_VIDEO_GENERATOR from './LTX_VIDEO_GENERATOR.js';
@@ -18,6 +19,7 @@ const ALL_MODULES = {
   './DEEPSEEK.js': { default: _DEEPSEEK },
   './GEMINI.js': { default: _GEMINI },
   './GOOGLE_VERTEX_AI.js': { default: _GOOGLE_VERTEX_AI },
+  './GROK.js': { default: _GROK },
   './IMAGE_GENERATOR.js': { default: _IMAGE_GENERATOR },
   './LTX_VIDEO.js': { default: _LTX_VIDEO },
   './LTX_VIDEO_GENERATOR.js': { default: _LTX_VIDEO_GENERATOR },

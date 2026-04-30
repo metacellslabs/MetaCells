@@ -10,6 +10,7 @@
   "version": "0.1.0",
   "scripts": {
     "dev": "node scripts/dev-watch.mjs --postgres",
+    "local": "node scripts/local-dev.mjs --postgres",
     "sqlite": "node scripts/dev-watch.mjs --sqlite",
     "start": "node server.js",
     "start:web": "cross-env METACELLS_ROLE=web node server.js",
@@ -34,7 +35,9 @@
     "desktop:dev:tauri": "node scripts/tauri-run.cjs dev --config src-tauri/tauri.conf.json",
     "desktop:dist:tauri": "node scripts/tauri-run.cjs build --config src-tauri/tauri.conf.json",
     "desktop:dist:tauri:mac": "node scripts/tauri-package-mac.cjs",
-    "desktop:dist:tauri:win": "node scripts/tauri-package-win.cjs"
+    "desktop:dist:tauri:win": "node scripts/tauri-package-win.cjs",
+    "desktop:release:manifest": "node scripts/desktop-release-manifest.cjs",
+    "desktop:rollout:test": "node tests/desktop-update-rollout-worker.test.mjs"
   },
   "dependencies": {
     "cheerio": "^1.2.0",

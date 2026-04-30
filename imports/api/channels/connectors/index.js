@@ -67,6 +67,7 @@ function buildDiscoveryHash(key, definition) {
 function discoverChannelConnectors() {
   const connectors = [];
   const manifest = [];
+  const discoveredManifest = [];
   const seenIds = {};
 
   Object.keys(ALL_MODULES)
@@ -87,22 +88,25 @@ function discoverChannelConnectors() {
       }
 
       seenIds[connectorId] = key;
+      const manifestEntry = {
+        file: key.replace(/^\.\//, ''),
+        id: connectorId,
+        discoveryHash: buildDiscoveryHash(key, definition),
+      };
+      discoveredManifest.push(manifestEntry);
       if (isChannelConnectorAvailable(definition)) {
         connectors.push(definition);
-        manifest.push({
-          file: key.replace(/^\.\//, ''),
-          id: connectorId,
-          discoveryHash: buildDiscoveryHash(key, definition),
-        });
+        manifest.push(manifestEntry);
       }
     });
 
-  return { connectors, manifest };
+  return { connectors, manifest, discoveredManifest };
 }
 
 const DISCOVERED = discoverChannelConnectors();
 const CONNECTORS = DISCOVERED.connectors;
 const CONNECTOR_MANIFEST = DISCOVERED.manifest;
+const DISCOVERED_CONNECTOR_MANIFEST = DISCOVERED.discoveredManifest;
 
 export function getRegisteredChannelConnectors() {
   return CONNECTORS.slice();
@@ -110,6 +114,10 @@ export function getRegisteredChannelConnectors() {
 
 export function getRegisteredChannelConnectorManifest() {
   return CONNECTOR_MANIFEST.slice();
+}
+
+export function getDiscoveredChannelConnectorManifest() {
+  return DISCOVERED_CONNECTOR_MANIFEST.slice();
 }
 
 export function getRegisteredChannelConnectorById(connectorId) {

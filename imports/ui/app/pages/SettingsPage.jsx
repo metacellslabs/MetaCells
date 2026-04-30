@@ -44,6 +44,15 @@ import {
   fetchSettingsCached,
   invalidateSettingsCache,
 } from './settings-data-cache.js';
+import {
+  buildDesktopOauthReturnUrl,
+  checkDesktopUpdate,
+  getCurrentDesktopDeepLinks,
+  installDesktopUpdate,
+  isTauriDesktopApp,
+  openExternalUrl,
+  subscribeDesktopDeepLinks,
+} from '../../metacell/runtime/browser-runtime.js';
 import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
@@ -55,8 +64,6 @@ const SETTINGS_TABS = [
   { id: 'capabilities', label: 'Capabilities' },
   { id: 'ai', label: 'AI Providers' },
   { id: 'channels', label: 'Channels' },
-  { id: 'formulas', label: 'Formulas' },
-  { id: 'jobs', label: 'Jobs' },
   { id: 'billing', label: 'Billing' },
   { id: 'general', label: 'General' },
 ];
@@ -82,6 +89,33 @@ const PROVIDER_TEST_DEPENDENT_FIELDS = new Set([
   'model',
   'type',
 ]);
+const VISIBLE_AI_PROVIDER_ORDER = [
+  'openai',
+  'gemini',
+  'grok',
+  'lm-studio',
+  'ollama',
+];
+const VISIBLE_AI_PROVIDER_IDS = new Set(VISIBLE_AI_PROVIDER_ORDER);
+
+function filterVisibleAIProviders(providers) {
+  const byId = new Map(
+    (Array.isArray(providers) ? providers : [])
+      .filter((provider) =>
+        VISIBLE_AI_PROVIDER_IDS.has(String((provider && provider.id) || '').trim()),
+      )
+      .map((provider) => [String(provider.id || '').trim(), provider]),
+  );
+  return VISIBLE_AI_PROVIDER_ORDER.map((providerId) => byId.get(providerId)).filter(Boolean);
+}
+
+function getVisibleAIProvidersFromSettings(data) {
+  const registered =
+    Array.isArray(data && data.availableAIProviders) && data.availableAIProviders.length
+      ? data.availableAIProviders
+      : DEFAULT_AI_PROVIDERS;
+  return filterVisibleAIProviders(registered);
+}
 
 function normalizeBillingSettings(value) {
   const source = value && typeof value === 'object' ? value : {};
@@ -144,11 +178,17 @@ function normalizeProviderDraft(value) {
   };
 }
 
-function buildChannelOauthClientContext() {
+function buildChannelOauthClientContext(providerId) {
   if (typeof window === 'undefined') {
     return {
       clientType: 'web',
       returnTo: '/settings?tab=channels',
+    };
+  }
+  if (isTauriDesktopApp()) {
+    return {
+      clientType: 'desktop',
+      returnTo: buildDesktopOauthReturnUrl(providerId),
     };
   }
   const returnUrl = new URL(window.location.href);
@@ -167,12 +207,33 @@ function buildChannelOauthClientContext() {
   };
 }
 
+function buildSettingsUrlFromDesktopDeepLink(value) {
+  if (typeof window === 'undefined') return '';
+  const text = String(value == null ? '' : value).trim();
+  if (!text) return '';
+  let url = null;
+  try {
+    url = new URL(text);
+  } catch (e) {
+    return '';
+  }
+  if (String(url.protocol || '').toLowerCase() !== 'metacells:') return '';
+  const target = `${String(url.hostname || '')}${String(url.pathname || '')}`.replace(/^\/+/, '');
+  if (target && target !== 'oauth') return '';
+  const nextUrl = new URL(window.location.href);
+  nextUrl.search = url.search;
+  nextUrl.searchParams.set('tab', 'channels');
+  return nextUrl.toString();
+}
+
 export function SettingsPage() {
   const auth = useAuth();
   const navigate = useNavigate();
   const handledChannelOauthResultRef = useRef('');
   const [tabParam, setTabParam] = useSearchParam('tab');
-  const [registeredProviders, setRegisteredProviders] = useState(DEFAULT_AI_PROVIDERS);
+  const [registeredProviders, setRegisteredProviders] = useState(() =>
+    filterVisibleAIProviders(DEFAULT_AI_PROVIDERS),
+  );
   const registeredChannelConnectors = DEFAULT_CHANNEL_CONNECTORS;
   const defaultProviderId = String(
     (registeredProviders[0] && registeredProviders[0].id) || '',
@@ -202,12 +263,6 @@ export function SettingsPage() {
   const [generalDraft, setGeneralDraft] = useState({
     publicBaseUrl: '',
   });
-  const [hubPublishDraft, setHubPublishDraft] = useState({
-    apiBaseUrl: 'https://hub.metacells.dev',
-    username: '',
-    password: '',
-    token: '',
-  });
   const [shortenerDraft, setShortenerDraft] = useState({
     apiBaseUrl: '',
     token: '',
@@ -219,12 +274,19 @@ export function SettingsPage() {
   const [billingDraft, setBillingDraft] = useState(
     normalizeBillingSettings(DEFAULT_BILLING_SETTINGS),
   );
-  const [savingHubPublishSettings, setSavingHubPublishSettings] = useState(false);
   const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
   const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
   const [savingBillingSettings, setSavingBillingSettings] = useState(false);
   const [savingGeneralSettings, setSavingGeneralSettings] = useState(false);
   const [savingJobSettings, setSavingJobSettings] = useState(false);
+  const [desktopUpdateState, setDesktopUpdateState] = useState(() => ({
+    supported: false,
+    checking: false,
+    installing: false,
+    status: '',
+    error: '',
+    update: null,
+  }));
   const [capabilityDefaultsDraft, setCapabilityDefaultsDraft] = useState(
     DEFAULT_CAPABILITY_DEFAULTS,
   );
@@ -232,7 +294,6 @@ export function SettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(null);
   const [communicationChannels, setCommunicationChannels] = useState([]);
-  const [channelActivity, setChannelActivity] = useState([]);
   const [jobActivity, setJobActivity] = useState([]);
   const [installedFormulas, setInstalledFormulas] = useState([]);
   const [installedChannelPackages, setInstalledChannelPackages] = useState([]);
@@ -254,11 +315,7 @@ export function SettingsPage() {
 
   const reloadSettings = () =>
     fetchSettingsCached({ force: true }).then((data) => {
-      setRegisteredProviders(
-        Array.isArray(data && data.availableAIProviders) && data.availableAIProviders.length
-          ? data.availableAIProviders
-          : DEFAULT_AI_PROVIDERS,
-      );
+      setRegisteredProviders(getVisibleAIProvidersFromSettings(data));
       setSettings(data);
       setCommunicationChannels(
         Array.isArray(data && data.communicationChannels) ? data.communicationChannels : [],
@@ -290,6 +347,10 @@ export function SettingsPage() {
   useEffect(() => {
     document.body.classList.add('route-home');
     document.body.classList.remove('route-sheet');
+    setDesktopUpdateState((current) => ({
+      ...current,
+      supported: isTauriDesktopApp(),
+    }));
     return () => {
       document.body.classList.remove('route-home');
     };
@@ -383,13 +444,28 @@ export function SettingsPage() {
   });
 
   useEffect(() => {
+    if (!isTauriDesktopApp()) return undefined;
+    let redirected = false;
+    const handleUrls = (urls) => {
+      if (redirected) return;
+      const items = Array.isArray(urls) ? urls : [];
+      for (let index = 0; index < items.length; index += 1) {
+        const nextUrl = buildSettingsUrlFromDesktopDeepLink(items[index]);
+        if (!nextUrl) continue;
+        redirected = true;
+        window.location.assign(nextUrl);
+        break;
+      }
+    };
+    const unsubscribe = subscribeDesktopDeepLinks(handleUrls);
+    getCurrentDesktopDeepLinks().then(handleUrls).catch(() => {});
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     fetchSettingsCached()
       .then((data) => {
-        setRegisteredProviders(
-          Array.isArray(data && data.availableAIProviders) && data.availableAIProviders.length
-            ? data.availableAIProviders
-            : DEFAULT_AI_PROVIDERS,
-        );
+        setRegisteredProviders(getVisibleAIProvidersFromSettings(data));
         setSettings(data);
         setCommunicationChannels(
           Array.isArray(data && data.communicationChannels) ? data.communicationChannels : [],
@@ -534,40 +610,6 @@ export function SettingsPage() {
         };
       });
 
-      if (
-        eventType === 'channels.state' ||
-        eventType === 'channels.event.received' ||
-        eventType === 'channels.poll.complete' ||
-        eventType === 'channels.poll.failed' ||
-        eventType === 'channels.subscription.started' ||
-        eventType === 'channels.subscription.failed'
-      ) {
-        const label = String(event.channelLabel || channelId || 'channel');
-        const text =
-          eventType === 'channels.event.received'
-            ? `Received ${String(payload.eventType || 'event')}`
-            : eventType === 'channels.poll.failed'
-              ? String(payload.message || 'Poll failed')
-              : eventType === 'channels.subscription.failed'
-                ? String(payload.message || 'Subscription failed')
-                : eventType === 'channels.poll.complete'
-                  ? `Poll complete, ${Number(payload.events) || 0} event(s)`
-                  : eventType === 'channels.subscription.started'
-                    ? 'Live subscription started'
-                    : `State updated to ${String(payload.status || 'unknown')}`;
-        setChannelActivity((current) =>
-          [
-            {
-              id: `${eventTimestamp}:${event.sequence || 0}:${eventType}:${channelId}`,
-              timestamp: eventTimestamp,
-              label,
-              type: eventType,
-              text,
-            },
-            ...current,
-          ].slice(0, 12),
-        );
-      }
     });
     return unsubscribe;
   }, []);
@@ -665,14 +707,16 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    const nextRegisteredProviders =
-      Array.isArray(settings && settings.availableAIProviders) &&
-      settings.availableAIProviders.length
-        ? settings.availableAIProviders
-        : DEFAULT_AI_PROVIDERS;
+    const nextRegisteredProviders = getVisibleAIProvidersFromSettings(settings);
     setRegisteredProviders(nextRegisteredProviders);
-    const providers = Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [];
-    const nextActiveId = (settings && settings.activeAIProviderId) || defaultProviderId;
+    const providers = filterVisibleAIProviders(
+      Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [],
+    );
+    const configuredActiveId = String((settings && settings.activeAIProviderId) || '');
+    const nextActiveId =
+      VISIBLE_AI_PROVIDER_IDS.has(configuredActiveId)
+        ? configuredActiveId
+        : String((nextRegisteredProviders[0] && nextRegisteredProviders[0].id) || '');
     setActiveProviderId(nextActiveId);
     setSelectedChipId(nextActiveId);
     setProviderDrafts(buildProviderDrafts(nextRegisteredProviders, providers));
@@ -682,25 +726,6 @@ export function SettingsPage() {
     setGeneralDraft({
       publicBaseUrl: String(
         (settings && settings.general && settings.general.publicBaseUrl) || '',
-      ),
-    });
-    setHubPublishDraft({
-      apiBaseUrl: String(
-        (settings && settings.hubPublish && settings.hubPublish.apiBaseUrl) ||
-          'https://hub.metacells.dev',
-      ),
-      username: String(
-        (
-          settings &&
-          settings.hubPublish &&
-          (settings.hubPublish.username || settings.hubPublish.email)
-        ) || '',
-      ),
-      password: String(
-        (settings && settings.hubPublish && settings.hubPublish.password) || '',
-      ),
-      token: String(
-        (settings && settings.hubPublish && settings.hubPublish.token) || '',
       ),
     });
     setShortenerDraft({
@@ -866,9 +891,9 @@ export function SettingsPage() {
       });
   };
 
-  const savedProviders = Array.isArray(settings && settings.aiProviders)
-    ? settings.aiProviders
-    : [];
+  const savedProviders = filterVisibleAIProviders(
+    Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [],
+  );
   const providerDraftDirtyById = Object.fromEntries(
     registeredProviders.map((provider) => {
       const providerId = String((provider && provider.id) || '');
@@ -885,7 +910,7 @@ export function SettingsPage() {
     }),
   );
   const configuredCapabilityProviders = Array.isArray(settings && settings.aiProviders)
-    ? settings.aiProviders.filter(
+    ? filterVisibleAIProviders(settings.aiProviders).filter(
         (provider) =>
           provider &&
           provider.enabled !== false &&
@@ -990,7 +1015,7 @@ export function SettingsPage() {
     if (connectingOauthChannelId) return;
     const draft = channelDrafts[channelId];
     if (!draft) return;
-    const oauthClient = buildChannelOauthClientContext();
+    const oauthClient = buildChannelOauthClientContext(draft.connectorId || draft.type || '');
     setConnectingOauthChannelId(channelId);
     rpc('channels.oauth.getConnectUrl', {
       channelId: String(draft.id || channelId || ''),
@@ -1011,7 +1036,13 @@ export function SettingsPage() {
         if (!authUrl) {
           throw new Error('Channel OAuth URL was not returned by the server');
         }
+        if (oauthClient.clientType === 'desktop') {
+          return openExternalUrl(authUrl).then(() => {
+            setConnectingOauthChannelId('');
+          });
+        }
         window.location.assign(authUrl);
+        return null;
       })
       .catch((error) => {
         setConnectingOauthChannelId('');
@@ -1080,13 +1111,6 @@ export function SettingsPage() {
     }));
   };
 
-  const handleHubPublishDraftChange = (fieldKey, value) => {
-    setHubPublishDraft((current) => ({
-      ...current,
-      [fieldKey]: value,
-    }));
-  };
-
   const handleGeneralDraftChange = (fieldKey, value) => {
     setGeneralDraft((current) => ({
       ...current,
@@ -1113,32 +1137,6 @@ export function SettingsPage() {
         setSavingGeneralSettings(false);
         window.alert(
           error.reason || error.message || 'Failed to save public base URL',
-        );
-      });
-  };
-
-  const handleSaveHubPublishSettings = () => {
-    if (savingHubPublishSettings) return;
-    setSavingHubPublishSettings(true);
-    rpc('settings.updateHubPublishSettings', {
-      apiBaseUrl: String(hubPublishDraft.apiBaseUrl || '').trim(),
-      username: String(hubPublishDraft.username || '').trim(),
-      password: String(hubPublishDraft.password || ''),
-      token: String(hubPublishDraft.token || '').trim(),
-    })
-      .then((nextHubPublish) => {
-        invalidateSettingsCache();
-        setSavingHubPublishSettings(false);
-        setSettings((current) => ({
-          ...(current || {}),
-          hubPublish: nextHubPublish,
-          updatedAt: new Date(),
-        }));
-      })
-      .catch((error) => {
-        setSavingHubPublishSettings(false);
-        window.alert(
-          error.reason || error.message || 'Failed to save hub settings',
         );
       });
   };
@@ -1326,6 +1324,54 @@ export function SettingsPage() {
       });
   };
 
+  const handleCheckDesktopUpdate = () => {
+    if (desktopUpdateState.checking || desktopUpdateState.installing) return;
+    setDesktopUpdateState((current) => ({
+      ...current,
+      checking: true,
+      status: 'Checking for updates...',
+      error: '',
+    }));
+    checkDesktopUpdate()
+      .then((result) => {
+        setDesktopUpdateState((current) => ({
+          ...current,
+          checking: false,
+          status: result && result.available
+            ? `Version ${result.version} is available.`
+            : 'MetaCells is up to date.',
+          error: '',
+          update: result && result.available ? result : null,
+        }));
+      })
+      .catch((error) => {
+        setDesktopUpdateState((current) => ({
+          ...current,
+          checking: false,
+          status: '',
+          error: error && error.message ? error.message : 'Failed to check for updates',
+        }));
+      });
+  };
+
+  const handleInstallDesktopUpdate = () => {
+    if (desktopUpdateState.checking || desktopUpdateState.installing) return;
+    setDesktopUpdateState((current) => ({
+      ...current,
+      installing: true,
+      status: 'Downloading and installing update...',
+      error: '',
+    }));
+    installDesktopUpdate().catch((error) => {
+      setDesktopUpdateState((current) => ({
+        ...current,
+        installing: false,
+        status: '',
+        error: error && error.message ? error.message : 'Failed to install update',
+      }));
+    });
+  };
+
   const handleUninstallInstallation = (installationId, formulaName) => {
     const normalizedInstallationId = String(installationId || '').trim();
     if (!normalizedInstallationId || removingInstallationId) return;
@@ -1457,9 +1503,9 @@ export function SettingsPage() {
       });
   };
 
-  const aiProviders = Array.isArray(settings && settings.aiProviders)
-    ? settings.aiProviders
-    : [];
+  const aiProviders = filterVisibleAIProviders(
+    Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [],
+  );
   const activeProviderLabel = (
     aiProviders.find((provider) => provider && provider.id === activeProviderId) ||
     registeredProviders.find((provider) => provider && provider.id === activeProviderId) ||
@@ -1476,27 +1522,6 @@ export function SettingsPage() {
   };
   const generalDirty =
     JSON.stringify(savedGeneral) !== JSON.stringify(generalDraft);
-  const savedHubPublish = {
-    apiBaseUrl: String(
-      (settings && settings.hubPublish && settings.hubPublish.apiBaseUrl) ||
-        'https://hub.metacells.dev',
-    ),
-    username: String(
-      (
-        settings &&
-        settings.hubPublish &&
-        (settings.hubPublish.username || settings.hubPublish.email)
-      ) || '',
-    ),
-    password: String(
-      (settings && settings.hubPublish && settings.hubPublish.password) || '',
-    ),
-    token: String(
-      (settings && settings.hubPublish && settings.hubPublish.token) || '',
-    ),
-  };
-  const hubPublishDirty =
-    JSON.stringify(savedHubPublish) !== JSON.stringify(hubPublishDraft);
   const savedShortener = {
     apiBaseUrl: String(
       (settings && settings.shortener && settings.shortener.apiBaseUrl) || '',
@@ -1548,7 +1573,6 @@ export function SettingsPage() {
           testingChannelId={testingChannelId}
           removingChannelId={removingChannelId}
           handleRemoveChannel={handleRemoveChannel}
-          channelActivity={channelActivity}
           connectingOauthChannelId={connectingOauthChannelId}
           handleConnectChannel={handleConnectChannel}
         />
@@ -1566,11 +1590,6 @@ export function SettingsPage() {
           onSaveGeneralSettings={handleSaveGeneralSettings}
           savingGeneralSettings={savingGeneralSettings}
           generalDirty={generalDirty}
-          hubPublishDraft={hubPublishDraft}
-          onHubPublishDraftChange={handleHubPublishDraftChange}
-          onSaveHubPublishSettings={handleSaveHubPublishSettings}
-          savingHubPublishSettings={savingHubPublishSettings}
-          hubPublishDirty={hubPublishDirty}
           shortenerDraft={shortenerDraft}
           onShortenerDraftChange={handleShortenerDraftChange}
           onSaveShortenerSettings={handleSaveShortenerSettings}
@@ -1582,6 +1601,9 @@ export function SettingsPage() {
           onSaveWorkbookUiSettings={handleSaveWorkbookUiSettings}
           savingWorkbookUiSettings={savingWorkbookUiSettings}
           workbookUiDirty={workbookUiDirty}
+          desktopUpdateState={desktopUpdateState}
+          onCheckDesktopUpdate={handleCheckDesktopUpdate}
+          onInstallDesktopUpdate={handleInstallDesktopUpdate}
         />
       );
     }

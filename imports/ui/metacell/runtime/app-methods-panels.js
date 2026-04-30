@@ -5,10 +5,12 @@ function loadPanelRuntime() {
   if (!panelRuntimePromise) {
     panelRuntimePromise = Promise.all([
       import('./schedule-runs-runtime.js'),
+      import('./brainstorm-session-runtime.js'),
       import('./assistant-runtime.js'),
       import('./formula-tracker-runtime.js'),
-    ]).then(([scheduleRunsModule, assistantModule, trackerModule]) => ({
+    ]).then(([scheduleRunsModule, brainstormSessionModule, assistantModule, trackerModule]) => ({
       scheduleRuns: scheduleRunsModule,
+      brainstormSession: brainstormSessionModule,
       assistant: assistantModule,
       tracker: trackerModule,
     }));
@@ -39,6 +41,13 @@ function ensureAssistantSetup(app, runtime) {
   app._assistantPanelRuntimeReady = true;
 }
 
+function ensureBrainstormSessionSetup(app, runtime) {
+  if (!app || !runtime || !runtime.brainstormSession) return;
+  if (app._brainstormSessionDialogRuntimeReady) return;
+  runtime.brainstormSession.setupBrainstormSessionDialog(app);
+  app._brainstormSessionDialogRuntimeReady = true;
+}
+
 function ensureFormulaTrackerSetup(app, runtime) {
   if (!app || !runtime || !runtime.tracker) return;
   if (app._formulaTrackerRuntimeReady) return;
@@ -50,6 +59,7 @@ function ensurePanelRuntime(app, options) {
   var opts = options && typeof options === 'object' ? options : {};
   return loadPanelRuntime().then((runtime) => {
     if (opts.scheduleRuns) ensureScheduleRunsSetup(app, runtime);
+    if (opts.brainstormSession) ensureBrainstormSessionSetup(app, runtime);
     if (opts.assistant) ensureAssistantSetup(app, runtime);
     if (opts.tracker) ensureFormulaTrackerSetup(app, runtime);
     return runtime;
@@ -60,6 +70,11 @@ export function installPanelMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setupScheduleRunsDialog = function () {
     if (this._scheduleRunsDialogSetupRequested) return;
     this._scheduleRunsDialogSetupRequested = true;
+  };
+
+  SpreadsheetApp.prototype.setupBrainstormSessionDialog = function () {
+    if (this._brainstormSessionDialogSetupRequested) return;
+    this._brainstormSessionDialogSetupRequested = true;
   };
 
   SpreadsheetApp.prototype.setupAssistantPanel = function () {
@@ -92,6 +107,17 @@ export function installPanelMethods(SpreadsheetApp) {
       tracker: true,
     }).then(({ assistant, tracker }) => {
       assistant.hideAssistantPanel(this);
+      tracker.refreshFormulaTrackerPanel(this);
+      publishIfReady(this);
+    });
+  };
+
+  SpreadsheetApp.prototype.recordBrainstormProgress = function (event) {
+    return ensurePanelRuntime(this, {
+      assistant: true,
+      tracker: true,
+    }).then(({ assistant, tracker }) => {
+      assistant.recordBrainstormProgress(this, event);
       tracker.refreshFormulaTrackerPanel(this);
       publishIfReady(this);
     });
@@ -153,6 +179,56 @@ export function installPanelMethods(SpreadsheetApp) {
       scheduleRuns.showScheduleRunsForContextCell(this);
       publishIfReady(this);
     });
+  };
+
+  SpreadsheetApp.prototype.showBrainstormSessionForCell = function (cellId) {
+    return ensurePanelRuntime(this, {
+      brainstormSession: true,
+    }).then(({ brainstormSession }) => {
+      const result = brainstormSession.showBrainstormSessionForCell(this, cellId);
+      publishIfReady(this);
+      return result;
+    });
+  };
+
+  SpreadsheetApp.prototype.showBrainstormSessionForContextCell = function () {
+    return ensurePanelRuntime(this, {
+      brainstormSession: true,
+    }).then(({ brainstormSession }) => {
+      const result = brainstormSession.showBrainstormSessionForContextCell(this);
+      publishIfReady(this);
+      return result;
+    });
+  };
+
+  SpreadsheetApp.prototype.hideBrainstormSessionDialog = function () {
+    if (!this._brainstormSessionDialogRuntimeReady || !panelRuntimeLoaded) {
+      return Promise.resolve();
+    }
+    return ensurePanelRuntime(this, {
+      brainstormSession: true,
+    }).then(({ brainstormSession }) => {
+      brainstormSession.hideBrainstormSessionDialog(this);
+      publishIfReady(this);
+    });
+  };
+
+  SpreadsheetApp.prototype.getBrainstormSessionUiState = function () {
+    if (
+      !this._brainstormSessionDialogSetupRequested ||
+      !this._brainstormSessionDialogRuntimeReady ||
+      !panelRuntimeLoaded
+    ) {
+      return {
+        open: false,
+        loading: false,
+        sheetId: '',
+        cellId: '',
+        session: null,
+        errorText: '',
+      };
+    }
+    return panelRuntimeLoaded.brainstormSession.getBrainstormSessionUiState(this);
   };
 
   SpreadsheetApp.prototype.hideScheduleRunsDialog = function () {

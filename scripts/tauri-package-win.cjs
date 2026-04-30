@@ -1,15 +1,16 @@
 const { spawn } = require('child_process');
 const { cargoTargetDir, ensureCleanCargoTarget, projectRoot } = require('./tauri-target.cjs');
+const { configureUpdaterSigningEnv } = require('./desktop-updater-signing.cjs');
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: projectRoot,
       stdio: 'inherit',
-      env: {
+      env: configureUpdaterSigningEnv({
         ...process.env,
         CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || cargoTargetDir,
-      },
+      }, projectRoot),
       ...options,
     });
     child.on('exit', (code) => {

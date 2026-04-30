@@ -199,6 +199,8 @@ export function handleWorkbookGlobalKeydown(app, e) {
     var isDisplayModeShortcut =
       key === '/' ||
       key === '?' ||
+      key === '`' ||
+      e.code === 'Backquote' ||
       e.code === 'Slash' ||
       e.code === 'NumpadDivide';
     if (!isEditableTarget && !app.isReportActive() && key === 'c' && app.activeInput) {
@@ -210,6 +212,27 @@ export function handleWorkbookGlobalKeydown(app, e) {
       e.preventDefault();
       if (typeof app.cutSelectedRangeToClipboard === 'function') {
         app.cutSelectedRangeToClipboard();
+      }
+      return true;
+    }
+    if (!isEditableTarget && !app.isReportActive() && key === 'd' && app.activeInput) {
+      e.preventDefault();
+      if (typeof app.fillSelectedRangeDown === 'function') {
+        app.fillSelectedRangeDown();
+      }
+      return true;
+    }
+    if (
+      !isEditableTarget &&
+      !app.isReportActive() &&
+      e.ctrlKey &&
+      !e.metaKey &&
+      key === 'r' &&
+      app.activeInput
+    ) {
+      e.preventDefault();
+      if (typeof app.fillSelectedRangeRight === 'function') {
+        app.fillSelectedRangeRight();
       }
       return true;
     }

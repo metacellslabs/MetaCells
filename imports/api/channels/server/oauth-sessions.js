@@ -24,7 +24,7 @@ export function isAllowedChannelOauthReturnTarget(target, clientType) {
   const normalizedClientType = normalizeChannelOauthClientType(clientType);
   if (!normalizedTarget) return false;
   if (isSafeRelativeOauthRedirectPath(normalizedTarget)) {
-    return normalizedClientType !== 'mobile';
+    return normalizedClientType === 'web';
   }
   let parsed = null;
   try {
@@ -40,6 +40,9 @@ export function isAllowedChannelOauthReturnTarget(target, clientType) {
       protocol === 'https:' ||
       protocol === 'http:'
     );
+  }
+  if (normalizedClientType === 'desktop') {
+    return protocol === 'metacells:';
   }
   return protocol === 'https:' || protocol === 'http:';
 }
@@ -101,7 +104,10 @@ export function buildChannelOauthStatusRedirect(
 export function buildDefaultChannelOauthReturnTarget(clientType, mobileTarget) {
   const normalizedClientType = normalizeChannelOauthClientType(clientType);
   if (normalizedClientType === 'mobile') {
-    return normalizeText(mobileTarget) || 'metacells-mobile-app://oauth';
+    return normalizeText(mobileTarget) || 'metacells://oauth';
+  }
+  if (normalizedClientType === 'desktop') {
+    return 'metacells://oauth';
   }
   return '/settings?tab=channels';
 }

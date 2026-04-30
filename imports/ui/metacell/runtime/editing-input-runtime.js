@@ -6,6 +6,10 @@ import {
   canReadClipboardText,
   readClipboardText,
 } from './browser-runtime.js';
+import {
+  bindDeferredTextInsertionFallback,
+  insertTextIntoTextControl,
+} from './text-input-fallback-runtime.js';
 
 function getCurrentEditingRaw(app, input) {
   if (!app || !input) return '';
@@ -116,45 +120,22 @@ function isPasteShortcut(event) {
   return String(event.key || '').toLowerCase() === 'v';
 }
 
-function dispatchSyntheticInputEvent(input) {
-  if (!input || typeof input.dispatchEvent !== 'function') return;
-  var syntheticEvent = null;
-  if (typeof Event === 'function') {
-    syntheticEvent = new Event('input', { bubbles: true });
-  } else {
-    syntheticEvent = {
-      type: 'input',
-      bubbles: true,
-      defaultPrevented: false,
-    };
-  }
-  input.dispatchEvent(syntheticEvent);
+function insertTextIntoEditor(input, text) {
+  return insertTextIntoTextControl(input, text);
 }
 
-function insertTextIntoEditor(input, text) {
-  if (!input) return false;
-  var currentValue = String(input.value == null ? '' : input.value);
-  var start =
-    typeof input.selectionStart === 'number'
-      ? input.selectionStart
-      : currentValue.length;
-  var end =
-    typeof input.selectionEnd === 'number'
-      ? input.selectionEnd
-      : start;
-  var insertedText = String(text == null ? '' : text);
-  var nextValue =
-    currentValue.slice(0, start) + insertedText + currentValue.slice(end);
-  input.value = nextValue;
-  if (typeof input.setSelectionRange === 'function') {
-    var caret = start + insertedText.length;
-    input.setSelectionRange(caret, caret);
-  } else {
-    input.selectionStart = start + insertedText.length;
-    input.selectionEnd = start + insertedText.length;
+function moveAfterCellEditingTab(app, input, options) {
+  if (
+    !app ||
+    !input ||
+    !app.grid ||
+    typeof app.grid.focusCellByArrow !== 'function'
+  ) {
+    return;
   }
-  dispatchSyntheticInputEvent(input);
-  return true;
+  var opts = options || {};
+  app.clearSelectionRange();
+  app.grid.focusCellByArrow(input, opts.reverse ? 'ArrowLeft' : 'ArrowRight');
 }
 
 function clearPendingPasteFallback(app, token) {
@@ -224,6 +205,7 @@ function maybeHandleOverlayPasteShortcut(app, overlayInput, sourceInput, event) 
 export function bindCellInputEditingEvents(app, input) {
   if (!input || input.dataset.boundEditing === 'true') return;
   input.dataset.boundEditing = 'true';
+  bindDeferredTextInsertionFallback(input);
 
   input.addEventListener('focus', function (e) {
     app.setActiveInput(e.target);
@@ -271,6 +253,11 @@ export function bindCellInputEditingEvents(app, input) {
     if (maybeHandleCellPasteShortcut(app, input, e)) {
       return;
     }
+    if (!e.metaKey && !e.ctrlKey && e.altKey && e.key === 'Enter') {
+      e.preventDefault();
+      insertTextIntoEditor(input, '\n');
+      return;
+    }
     if (
       isArrowKey(e.key) &&
       shouldHandleFormulaMentionArrow(app, input, currentRaw, e)
@@ -299,6 +286,16 @@ export function bindCellInputEditingEvents(app, input) {
       e.preventDefault();
       app.handleCellEditingEnter(input, { origin: 'cell' });
       moveAfterCellEditingEnter(app, input, { reverse: !!e.shiftKey });
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === 'Tab') {
+      if (app.finishCrossTabMentionAndReturnToSource()) {
+        e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+      app.handleCellEditingEnter(input, { origin: 'cell' });
+      moveAfterCellEditingTab(app, input, { reverse: !!e.shiftKey });
       return;
     }
     if (
@@ -399,6 +396,7 @@ export function bindOverlayEditingInputEvents(app) {
   if (!app || !app.editorOverlayInput || app.editorOverlayInputBound) return;
   var overlayInput = app.editorOverlayInput;
   app.editorOverlayInputBound = true;
+  bindDeferredTextInsertionFallback(overlayInput);
 
   var getSourceInput = function () {
     return app.activeInput || null;
@@ -495,6 +493,11 @@ export function bindOverlayEditingInputEvents(app) {
       return;
     }
     if (maybeHandleOverlayPasteShortcut(app, overlayInput, sourceInput, e)) {
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && e.altKey && e.key === 'Enter') {
+      e.preventDefault();
+      insertTextIntoEditor(overlayInput, '\n');
       return;
     }
     if (

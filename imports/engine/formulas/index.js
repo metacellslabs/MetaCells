@@ -7,6 +7,7 @@ import _ABS from './ABS.js';
 import _AND from './AND.js';
 import _AUDIO from './AUDIO.js';
 import _AVERAGE from './AVERAGE.js';
+import _BRAINSTORM from './BRAINSTORM.js';
 import _COUNT from './COUNT.js';
 import _COUNTA from './COUNTA.js';
 import _COUNTIF from './COUNTIF.js';
@@ -29,6 +30,7 @@ import _MIN from './MIN.js';
 import _NEWFORMULA from './NEWFORMULA.js';
 import _OR from './OR.js';
 import _PDF from './PDF.js';
+import _PERSON from './PERSON.js';
 import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
 import _RUN_AT from './RUN_AT.js';
@@ -53,6 +55,7 @@ const ALL_MODULES = {
   './AND.js': { default: _AND },
   './AUDIO.js': { default: _AUDIO },
   './AVERAGE.js': { default: _AVERAGE },
+  './BRAINSTORM.js': { default: _BRAINSTORM },
   './COUNT.js': { default: _COUNT },
   './COUNTA.js': { default: _COUNTA },
   './COUNTIF.js': { default: _COUNTIF },
@@ -75,6 +78,7 @@ const ALL_MODULES = {
   './NEWFORMULA.js': { default: _NEWFORMULA },
   './OR.js': { default: _OR },
   './PDF.js': { default: _PDF },
+  './PERSON.js': { default: _PERSON },
   './RIGHT.js': { default: _RIGHT },
   './ROUND.js': { default: _ROUND },
   './RUN_AT.js': { default: _RUN_AT },
@@ -119,6 +123,7 @@ function buildDiscoveryHash(key, definition) {
 function discoverFormulaModules() {
   const formulas = [];
   const manifest = [];
+  const discoveredManifest = [];
   const seenNames = {};
 
   Object.keys(ALL_MODULES)
@@ -140,13 +145,15 @@ function discoverFormulaModules() {
       }
 
       seenNames[formulaName] = key;
+      const manifestEntry = {
+        file: key.replace(/^\.\//, ''),
+        name: formulaName,
+        discoveryHash: buildDiscoveryHash(key, definition),
+      };
+      discoveredManifest.push(manifestEntry);
       if (isFormulaDefinitionAvailable(definition)) {
         formulas.push(definition);
-        manifest.push({
-          file: key.replace(/^\.\//, ''),
-          name: formulaName,
-          discoveryHash: buildDiscoveryHash(key, definition),
-        });
+        manifest.push(manifestEntry);
       }
     });
 
@@ -170,12 +177,13 @@ function discoverFormulaModules() {
     });
   });
 
-  return { formulas, manifest };
+  return { formulas, manifest, discoveredManifest };
 }
 
 const DISCOVERED = discoverFormulaModules();
 const FORMULAS = DISCOVERED.formulas;
 const FORMULA_MANIFEST = DISCOVERED.manifest;
+const DISCOVERED_FORMULA_MANIFEST = DISCOVERED.discoveredManifest;
 
 export function getRegisteredFormulas() {
   return FORMULAS.slice();
@@ -183,6 +191,10 @@ export function getRegisteredFormulas() {
 
 export function getRegisteredFormulaManifest() {
   return FORMULA_MANIFEST.slice();
+}
+
+export function getDiscoveredFormulaManifest() {
+  return DISCOVERED_FORMULA_MANIFEST.slice();
 }
 
 export function buildFormulaContext(engine, executionContext) {

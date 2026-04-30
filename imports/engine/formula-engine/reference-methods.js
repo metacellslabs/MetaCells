@@ -2,6 +2,10 @@ import {
   normalizeCellReference,
   parseCellReferenceParts,
 } from '../../lib/cell-reference.js';
+import {
+  createFormulaMultiValue,
+  createFormulaValueItem,
+} from '../formula-value.js';
 
 // Description: reference methods extracted from FormulaEngine for smaller logical modules.
 export const referenceMethods = {
@@ -51,6 +55,54 @@ export const referenceMethods = {
     }
 
     return rows.join('\n');
+  },
+
+  regionToMultiValue(sheetId, startCellId, endCellId, stack, options, extra) {
+    var start = this.parseCellId(startCellId);
+    var end = this.parseCellId(endCellId);
+    if (!start || !end) {
+      return createFormulaMultiValue({ source: '', items: [], rows: [] });
+    }
+
+    var opts = extra && typeof extra === 'object' ? extra : {};
+    var rowStart = Math.min(start.row, end.row);
+    var rowEnd = Math.max(start.row, end.row);
+    var colStart = Math.min(start.col, end.col);
+    var colEnd = Math.max(start.col, end.col);
+    var items = [];
+    var rows = [];
+    var rawMode = !!opts.rawMode;
+
+    for (var r = rowStart; r <= rowEnd; r++) {
+      var rowItems = [];
+      for (var c = colStart; c <= colEnd; c++) {
+        var cellId = this.columnIndexToLabel(c) + r;
+        var value = rawMode
+          ? this.getCellSourceValue(sheetId, cellId, options)
+          : this.evaluateCell(sheetId, cellId, stack, options);
+        var item = createFormulaValueItem({
+          itemKind: 'cell',
+          sheetId,
+          ref: cellId,
+          source: cellId,
+          rawMode,
+          value: value == null ? '' : value,
+        });
+        items.push(item);
+        rowItems.push(item);
+      }
+      rows.push(rowItems);
+    }
+
+    return createFormulaMultiValue({
+      source: String(opts.source || ''),
+      sheetId,
+      startCellId: normalizeCellReference(startCellId),
+      endCellId: normalizeCellReference(endCellId),
+      rawMode,
+      items,
+      rows,
+    });
   },
 
   parseCellId(cellId) {

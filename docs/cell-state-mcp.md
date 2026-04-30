@@ -22,7 +22,7 @@ For local workbook checks it resolves the app server in this order:
 - `base_url` passed to the tool
 - `METACELLS_DEBUG_BASE_URL`
 - `PORT`
-- `http://127.0.0.1:3401` (`npm run dev`)
+- `http://127.0.0.1:3401` (`npm run local` / `npm run dev`)
 - `http://127.0.0.1:3400` (`npm run start`)
 
 If a provided workbook URL points at a stale local port, the MCP server rewrites only the origin to the reachable local app server and keeps the workbook path intact.
@@ -39,6 +39,12 @@ METACELLS_DEBUG_BASE_URL=http://127.0.0.1:3411 npm run mcp:cell-state
 cd apps/app
 npm run mcp:cell-state
 ```
+
+`npm run local` also starts this stdio MCP server after the local dev runtime is
+ready. Runtime logs are written to stderr in that mode so stdout remains
+available for MCP JSON-RPC frames. For MCP client configs, prefer calling the
+script directly or using `npm --silent run local` to avoid npm's own stdout
+preamble.
 
 ## Auth
 
@@ -102,7 +108,8 @@ Pass either `url` or `sheet_id`.
 }
 ```
 
-If the URL still says `3400` while `npm run dev` is running on `3401`, the MCP server will use `3401`.
+If the URL still says `3400` while `npm run local` or `npm run dev` is running
+on `3401`, the MCP server will use `3401`.
 
 ## Extension Guidance
 

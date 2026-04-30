@@ -1,0 +1,115 @@
+name: Desktop Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without leading v
+        required: true
+        type: string
+      notes:
+        description: Release notes for latest.json
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_REPO: metacellslabs/metacells-desktop-releases
+  VERSION: ${{ inputs.version }}
+  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+jobs:
+  build-macos:
+    name: Build macOS
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: node scripts/desktop-release-version-check.cjs "$VERSION"
+      - run: npm run check
+      - run: npm run build
+      - run: npm run desktop:dist:tauri:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-darwin-aarch64
+          path: |
+            src-tauri/target/release/bundle/dmg/*
+            src-tauri/target/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: node scripts/desktop-release-version-check.cjs "$env:VERSION"
+      - run: npm run check
+      - run: npm run build
+      - run: npm run desktop:dist:tauri:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x86_64
+          path: |
+            src-tauri/target/release/bundle/nsis/*
+            src-tauri/target/release/bundle/msi/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs:
+      - build-macos
+      - build-windows
+    env:
+      GH_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+      RELEASE_NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - name: Generate latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          mac_update="$(find release-assets/desktop-darwin-aarch64 -name '*.app.tar.gz' -print -quit)"
+          win_update="$(find release-assets/desktop-windows-x86_64 -name '*.exe' -print -quit)"
+          node scripts/desktop-release-manifest.cjs \
+            --version "$VERSION" \
+            --repo "$RELEASE_REPO" \
+            --notes "$RELEASE_NOTES" \
+            --out release-assets/latest.json \
+            "darwin-aarch64=$mac_update" \
+            "windows-x86_64=$win_update"
+      - name: Publish release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if ! gh release view "$tag" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --repo "$RELEASE_REPO" \
+              --title "MetaCells Desktop ${VERSION}" \
+              --notes "${RELEASE_NOTES:-MetaCells Desktop ${VERSION}}"
+          fi
+          find release-assets -type f ! -name latest.json -print0 \
+            | xargs -0 gh release upload "$tag" --repo "$RELEASE_REPO" --clobber
+          gh release upload "$tag" release-assets/latest.json --repo "$RELEASE_REPO" --clobber

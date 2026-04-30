@@ -90,6 +90,7 @@ export function clearAssistantConversation(app) {
   app.assistantMessages = [];
   app.assistantActivity = [];
   app.assistantUploads = [];
+  app.assistantProgressMessageKeys = {};
   renderAssistantPanel(app);
 }
 

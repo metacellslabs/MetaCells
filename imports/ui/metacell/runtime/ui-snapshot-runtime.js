@@ -164,6 +164,10 @@ export function collectAppUiStateSnapshot(app) {
       typeof app.getScheduleRunsUiState === 'function'
         ? app.getScheduleRunsUiState()
         : null,
+    brainstormSessionUi:
+      typeof app.getBrainstormSessionUiState === 'function'
+        ? app.getBrainstormSessionUiState()
+        : null,
     addTabMenuUi:
       typeof app.getAddTabMenuUiState === 'function'
         ? app.getAddTabMenuUiState()

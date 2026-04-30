@@ -200,6 +200,60 @@
   justify-items: stretch;
 }
 
+.settings-general-summary {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+.settings-general-card {
+  max-width: 860px;
+}
+
+.settings-field-grid-two {
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr);
+}
+
+.settings-general-inline-check {
+  min-height: var(--settings-control-height);
+  align-self: end;
+  padding: 0 var(--settings-control-padding-x);
+  border: 1px solid var(--control-border);
+  border-radius: var(--settings-control-radius);
+  background: var(--control-bg);
+}
+
+.settings-general-details {
+  max-width: 860px;
+}
+
+.settings-general-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font-weight: 800;
+  list-style: none;
+}
+
+.settings-general-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-general-details > summary::after {
+  content: "Show";
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 800;
+}
+
+.settings-general-details[open] > summary::after {
+  content: "Hide";
+}
+
+.settings-general-details[open] > summary {
+  margin-bottom: var(--settings-stack-sm);
+}
+
 .settings-page .settings-provider-card,
 .settings-page .settings-channel-item,
 .settings-page .settings-kv-item,

@@ -2,6 +2,7 @@ const SERVICE_STYLE_MAP = {
   provider: {
     openai: { glyph: 'OA', bg: '#e7f5ee', fg: '#0f6d4f' },
     gemini: { glyph: 'G', bg: '#e7efff', fg: '#2857c5' },
+    grok: { glyph: 'GX', bg: '#eef2f5', fg: '#1f2937' },
     'aws-bedrock': { glyph: 'AWS', bg: '#fff1df', fg: '#b15a00' },
     'google-vertex-ai': { glyph: 'VA', bg: '#e9f4ff', fg: '#1f65b8' },
     'corporate-ai-model': { glyph: 'AI', bg: '#eef1f7', fg: '#425372' },

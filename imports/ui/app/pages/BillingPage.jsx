@@ -483,21 +483,20 @@ function AutoTopUpSettingsCard({
             }
           />
         </label>
+      </div>
+      <p className="billing-muted">
+        Current threshold is {formatMoney(autoTopUp.autoTopUpThresholdCents, currency)}.
+        Auto top-up uses the saved payment method when balance drops below the threshold.
+      </p>
+      <div className="billing-actions-row">
         <button
           className="billing-primary-button"
           type="button"
           onClick={onSaveBillingSettings}
           disabled={savingBillingSettings || !billingDirty}
         >
-          {savingBillingSettings ? 'Saving...' : 'Save auto top-up'}
+          {savingBillingSettings ? 'Saving...' : 'Save changes'}
         </button>
-      </div>
-      <p className="billing-muted">
-        Current threshold is {formatMoney(autoTopUp.autoTopUpThresholdCents, currency)}.
-        Stripe charges the saved payment method off-session after managed-provider usage drops
-        balance below the threshold.
-      </p>
-      <div className="billing-actions-row">
         <button
           className="billing-secondary-button"
           type="button"
@@ -523,6 +522,49 @@ function AutoTopUpSettingsCard({
       ) : null}
       {setupError ? <p className="billing-error">{setupError}</p> : null}
       {triggerMessage ? <p className="billing-muted">{triggerMessage}</p> : null}
+    </section>
+  );
+}
+
+function BillingSettingsSummary({ data }) {
+  const summary = data.summary || {};
+  const account = summary.account || {};
+  const currency = summary.currency || account.currency || 'eur';
+  const autoTopUp = summary.autoTopUp || {};
+  const paymentMethodConfigured =
+    autoTopUp.paymentMethodConfigured === true ||
+    account.autoTopUpPaymentMethodConfigured === true;
+
+  return (
+    <section className="billing-panel billing-settings-summary">
+      <div>
+        <div className="billing-label">Available balance</div>
+        <div className="billing-balance">{formatMoney(summary.availableCents, currency)}</div>
+        <p className="billing-muted">
+          Managed provider usage is debited from this prepaid balance.
+        </p>
+      </div>
+      <div className="billing-settings-summary-side">
+        <div className="billing-settings-kv">
+          <span className="billing-label">Auto top-up</span>
+          <span>{autoTopUp.autoTopUpEnabled ? 'Enabled' : 'Off'}</span>
+        </div>
+        <div className="billing-settings-kv">
+          <span className="billing-label">Payment method</span>
+          <span>{paymentMethodConfigured ? 'Saved' : 'Not set'}</span>
+        </div>
+        <div className="billing-settings-actions">
+          <Link className="billing-secondary-button" to="/billing/top-up">
+            Add funds
+          </Link>
+          <Link className="billing-secondary-button" to="/billing">
+            Full billing
+          </Link>
+          <Link className="billing-link" to="/billing/usage">
+            Usage
+          </Link>
+        </div>
+      </div>
     </section>
   );
 }
@@ -786,7 +828,9 @@ export function BillingSettingsSection({
     );
   }
   return (
-    <>
+    <div className="billing-settings-layout">
+      {data.error ? <section className="billing-notice">{data.error}</section> : null}
+      <BillingSettingsSummary data={data} />
       <AutoTopUpSettingsCard
         data={data}
         billingDraft={billingDraft}
@@ -795,7 +839,6 @@ export function BillingSettingsSection({
         savingBillingSettings={savingBillingSettings}
         billingDirty={billingDirty}
       />
-      <BillingPaymentsContent data={data} />
-    </>
+    </div>
   );
 }

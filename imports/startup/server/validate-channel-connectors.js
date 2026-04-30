@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { getRegisteredChannelConnectorManifest } from '../../api/channels/connectors/index.js';
+import { getDiscoveredChannelConnectorManifest } from '../../api/channels/connectors/index.js';
 
 function getAppRoot() {
   const pwd = process.env.PWD;
@@ -31,7 +31,7 @@ function buildBundledManifestHashes(manifest) {
 }
 
 export function validateDiscoveredChannelConnectorsOnServer() {
-  const manifest = getRegisteredChannelConnectorManifest();
+  const manifest = getDiscoveredChannelConnectorManifest();
   const connectorsDir = getConnectorDirectory();
 
   if (!fs.existsSync(connectorsDir)) {

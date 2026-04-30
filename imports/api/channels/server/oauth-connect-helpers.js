@@ -66,7 +66,7 @@ export function resolveProviderOauthResultRedirect(providerKey, session, status,
     statusParam: buildOauthStatusParam(providerKey, 'status'),
     channelIdParam: buildOauthStatusParam(providerKey, 'channelId'),
     messageParam: buildOauthStatusParam(providerKey, 'message'),
-    mobileTarget: `metacells-mobile-app://oauth?provider=${normalizeText(providerKey)}`,
+    mobileTarget: `metacells://oauth?provider=${normalizeText(providerKey)}`,
   });
 }
 

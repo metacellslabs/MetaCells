@@ -48,6 +48,9 @@ function createMockInput(id, value) {
             ? {
                 type: event.type,
                 key: event.key,
+                data: event.data,
+                inputType: event.inputType,
+                isComposing: !!event.isComposing,
                 metaKey: event.metaKey,
                 ctrlKey: event.ctrlKey,
                 altKey: event.altKey,
@@ -420,4 +423,116 @@ test('desktop paste shortcut inserts text into the formula bar', async () => {
   assert.equal(event.defaultPrevented, false);
   assert.equal(formulaInput.value, '=xA1');
   assert.equal(drafts.length, 1);
+});
+
+test('deferred text insertion fallback applies dictation-style text in the formula bar', async () => {
+  const formulaInput = createMockInput('formula-input', '');
+  const activeInput = createMockInput('D4', '');
+  const drafts = [];
+  const app = {
+    formulaBar: null,
+    formulaInput,
+    editorOverlayInput: null,
+    editorOverlay: null,
+    mentionAutocomplete: null,
+    getActiveCellInput() {
+      return activeInput;
+    },
+    getCrossSheetPickContext() {
+      return null;
+    },
+    isCellLocked() {
+      return false;
+    },
+    getRawCellValue() {
+      return '';
+    },
+    syncFormulaBarDraft(_input, raw) {
+      drafts.push(raw);
+    },
+    updateEditingSessionDraft() {},
+    syncCrossTabMentionSourceValue() {},
+    syncAIDraftLock() {},
+    syncAIModeUI() {},
+    updateMentionAutocomplete() {},
+    updateFormulaAutocomplete() {},
+    syncEditorOverlay() {},
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    handleCellMentionNavigation() {},
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+    commitFormulaBarValue() {},
+    cancelCellEditing() {},
+    restoreFocusAfterEditingExit() {},
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+  };
+
+  bindFormulaBarEvents(app);
+  formulaInput.dispatchEvent({
+    type: 'beforeinput',
+    inputType: 'insertText',
+    data: 'hello from dictation',
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(formulaInput.value, 'hello from dictation');
+  assert.deepEqual(drafts, ['hello from dictation']);
+});
+
+test('deferred text insertion fallback does not duplicate normal native insertion', async () => {
+  const input = createMockInput('A1', '');
+  const drafts = [];
+  const app = {
+    isEditingCell(target) {
+      return target === input;
+    },
+    setActiveInput() {},
+    syncAIDraftLock() {},
+    handleCellEditingBlur() {},
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+    handleCellEditingEnter() {},
+    handleCellEditingEscape() {},
+    handleCellInputDraft(target) {
+      drafts.push(target.value);
+    },
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+    updateFormulaAutocomplete() {},
+  };
+
+  bindCellInputEditingEvents(app, input);
+  input.dispatchEvent({
+    type: 'beforeinput',
+    inputType: 'insertText',
+    data: 'native',
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  });
+  input.value = 'native';
+  input.dispatchEvent({ type: 'input', defaultPrevented: false });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(input.value, 'native');
+  assert.deepEqual(drafts, ['native']);
 });

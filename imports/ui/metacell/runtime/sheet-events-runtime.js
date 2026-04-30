@@ -775,6 +775,12 @@ export function attachSheetEventSubscription(app) {
     }
     const event = message.event && typeof message.event === 'object' ? message.event : {};
     const eventType = String(event.type || '');
+    if (eventType === 'workbook.ai.progress') {
+      if (typeof app.recordBrainstormProgress === 'function') {
+        app.recordBrainstormProgress(event);
+      }
+      return;
+    }
     const debugTraceId = String(event.debugTraceId || '');
     const eventPatchBySheet =
       event.cellPatchBySheet && typeof event.cellPatchBySheet === 'object'

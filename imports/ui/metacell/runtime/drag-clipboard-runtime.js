@@ -43,6 +43,70 @@ function getActiveCellId(app) {
     : String(app.activeCellId || '').toUpperCase();
 }
 
+function transformFilledFormula(app, rawValue, rowOffset, colOffset) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  if (!raw || raw.charAt(0) !== '=') return raw;
+  if (!app || typeof app.shiftFormulaReferences !== 'function') return raw;
+  return app.shiftFormulaReferences(raw, rowOffset, colOffset);
+}
+
+function applyFillValueToCell(app, state, cellId, rawValue) {
+  var normalizedCellId = String(cellId || '').toUpperCase();
+  if (!normalizedCellId) return;
+  if (
+    typeof app.isCellLocked === 'function' &&
+    app.isCellLocked(normalizedCellId)
+  ) {
+    state.blocked[normalizedCellId] = true;
+    return;
+  }
+  if (!state.hasCapturedHistory) {
+    app.captureHistorySnapshot(state.historyLabel + ':' + app.activeSheetId);
+    state.hasCapturedHistory = true;
+  }
+  applyActiveSourceCellEdit(app, {
+    cellId: normalizedCellId,
+    rawValue: rawValue,
+    alert: false,
+  });
+  state.changed[normalizedCellId] = true;
+}
+
+function finishFillOperation(app, state) {
+  var blockedIds = Object.keys(state.blocked);
+  if (blockedIds.length && typeof app.showLockedCellsNotice === 'function') {
+    app.showLockedCellsNotice(blockedIds);
+  }
+  var changedIds = Object.keys(state.changed);
+  if (!changedIds.length) return false;
+  var activeCellId = String(getActiveCellId(app) || '');
+  if (activeCellId && state.changed[activeCellId]) {
+    app.syncActiveEditorValue(app.getRawCellValue(activeCellId));
+  }
+  app.aiService.notifyActiveCellChanged();
+  if (typeof app.renderCurrentSheetFromStorage === 'function') {
+    app.renderCurrentSheetFromStorage();
+  }
+  requestRecompute(app, {
+    reason: state.reason,
+    localMutation: true,
+    computeOptions: {
+      targetCellIds: buildSelectiveTargetCellIds(app, changedIds),
+    },
+  });
+  return true;
+}
+
+function createFillState(reason, historyLabel) {
+  return {
+    blocked: {},
+    changed: {},
+    hasCapturedHistory: false,
+    historyLabel: historyLabel,
+    reason: reason,
+  };
+}
+
 export function getSelectionStartCellId(app) {
   var selectionRange = getSelectionRangeState(app);
   if (selectionRange) {
@@ -364,4 +428,60 @@ export function clearSelectedCells(app) {
       targetCellIds: buildSelectiveTargetCellIds(app, unlockedSourceIds),
     },
   });
+}
+
+export function fillSelectedRangeDown(app) {
+  var selectionRange = getSelectionRangeState(app);
+  if (!selectionRange || selectionRange.startRow >= selectionRange.endRow) {
+    return false;
+  }
+  var state = createFillState('fill-down', 'fill-down');
+  for (var row = selectionRange.startRow + 1; row <= selectionRange.endRow; row++) {
+    for (var col = selectionRange.startCol; col <= selectionRange.endCol; col++) {
+      var sourceCellId = app.formatCellId(col, selectionRange.startRow);
+      var targetCellId = app.formatCellId(col, row);
+      var targetInput =
+        typeof app.getCellInput === 'function'
+          ? app.getCellInput(targetCellId)
+          : app.inputById[targetCellId];
+      if (!targetInput) continue;
+      var rowOffset = row - selectionRange.startRow;
+      var rawValue = transformFilledFormula(
+        app,
+        app.getRawCellValue(sourceCellId),
+        rowOffset,
+        0,
+      );
+      applyFillValueToCell(app, state, targetCellId, rawValue);
+    }
+  }
+  return finishFillOperation(app, state);
+}
+
+export function fillSelectedRangeRight(app) {
+  var selectionRange = getSelectionRangeState(app);
+  if (!selectionRange || selectionRange.startCol >= selectionRange.endCol) {
+    return false;
+  }
+  var state = createFillState('fill-right', 'fill-right');
+  for (var row = selectionRange.startRow; row <= selectionRange.endRow; row++) {
+    for (var col = selectionRange.startCol + 1; col <= selectionRange.endCol; col++) {
+      var sourceCellId = app.formatCellId(selectionRange.startCol, row);
+      var targetCellId = app.formatCellId(col, row);
+      var targetInput =
+        typeof app.getCellInput === 'function'
+          ? app.getCellInput(targetCellId)
+          : app.inputById[targetCellId];
+      if (!targetInput) continue;
+      var colOffset = col - selectionRange.startCol;
+      var rawValue = transformFilledFormula(
+        app,
+        app.getRawCellValue(sourceCellId),
+        0,
+        colOffset,
+      );
+      applyFillValueToCell(app, state, targetCellId, rawValue);
+    }
+  }
+  return finishFillOperation(app, state);
 }

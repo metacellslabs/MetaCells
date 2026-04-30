@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { getRegisteredFormulaManifest } from '../../engine/formulas/index.js';
+import { getDiscoveredFormulaManifest } from '../../engine/formulas/index.js';
 
 function getAppRoot() {
   const pwd = process.env.PWD;
@@ -40,7 +40,7 @@ function isVirtualFormulaManifestFile(fileName) {
 }
 
 export function validateDiscoveredFormulasOnServer() {
-  const manifest = getRegisteredFormulaManifest();
+  const manifest = getDiscoveredFormulaManifest();
   const formulasDir = getFormulaDirectory();
 
   if (!fs.existsSync(formulasDir)) {

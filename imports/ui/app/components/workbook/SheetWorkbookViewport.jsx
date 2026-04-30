@@ -15,6 +15,7 @@ import { WorkbookSelectionOverlay } from './WorkbookSelectionOverlay.jsx';
 import {
   WorkbookAddTabMenu,
   WorkbookContextMenu,
+  WorkbookBrainstormSessionDialog,
   WorkbookFormulaTrackerPanel,
   WorkbookScheduleRunsDialog,
 } from './WorkbookPanels.jsx';
@@ -131,6 +132,10 @@ export function SheetWorkbookViewport({
       <WorkbookAddTabMenu workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookContextMenu workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookScheduleRunsDialog workbookUiState={workbookUiState} appRef={appRef} />
+      <WorkbookBrainstormSessionDialog
+        workbookUiState={workbookUiState}
+        appRef={appRef}
+      />
       <WorkbookReportShell
         workbookUiState={workbookUiState}
         appRef={appRef}

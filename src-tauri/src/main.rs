@@ -1,3 +1,4 @@
+use serde::Serialize;
 use serde_json::json;
 use std::{
   fs,
@@ -14,6 +15,9 @@ use std::os::unix::fs as unix_fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use tauri::{Manager, RunEvent, WebviewWindow};
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_updater::UpdaterExt;
+use uuid::Uuid;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(unix)]
@@ -50,6 +54,106 @@ struct SqlitePaths {
   state_path: PathBuf,
   runtime_path: PathBuf,
   legacy_path: PathBuf,
+}
+
+#[derive(Serialize)]
+struct DesktopUpdateStatus {
+  available: bool,
+  current_version: String,
+  version: String,
+  date: String,
+  body: String,
+  download_url: String,
+  rollout_id: String,
+}
+
+#[tauri::command]
+async fn desktop_check_for_update(app: tauri::AppHandle) -> Result<DesktopUpdateStatus, String> {
+  let rollout_id = desktop_install_id(&app)?;
+  let updater = desktop_updater(&app, &rollout_id)?;
+  let current_version = app.package_info().version.to_string();
+  match updater
+    .check()
+    .await
+    .map_err(|error| format!("Failed to check for desktop update: {error}"))?
+  {
+    Some(update) => Ok(DesktopUpdateStatus {
+      available: true,
+      current_version: update.current_version,
+      version: update.version,
+      date: update
+        .date
+        .map(|value| value.to_string())
+        .unwrap_or_default(),
+      body: update.body.unwrap_or_default(),
+      download_url: update.download_url.to_string(),
+      rollout_id,
+    }),
+    None => Ok(DesktopUpdateStatus {
+      available: false,
+      current_version,
+      version: String::new(),
+      date: String::new(),
+      body: String::new(),
+      download_url: String::new(),
+      rollout_id,
+    }),
+  }
+}
+
+#[tauri::command]
+async fn desktop_install_update(app: tauri::AppHandle) -> Result<(), String> {
+  let rollout_id = desktop_install_id(&app)?;
+  let updater = desktop_updater(&app, &rollout_id)?;
+  let update = updater
+    .check()
+    .await
+    .map_err(|error| format!("Failed to check for desktop update: {error}"))?
+    .ok_or_else(|| String::from("No desktop update is available"))?;
+
+  update
+    .download_and_install(|_chunk_length, _content_length| {}, || {})
+    .await
+    .map_err(|error| format!("Failed to download and install desktop update: {error}"))?;
+  app.request_restart();
+  Ok(())
+}
+
+fn desktop_install_id(app: &tauri::AppHandle) -> Result<String, String> {
+  let path = app_data_root(app)?.join("desktop-install-id");
+  if let Ok(value) = fs::read_to_string(&path) {
+    let normalized = value.trim();
+    if !normalized.is_empty() {
+      return Ok(normalized.to_string());
+    }
+  }
+
+  let value = Uuid::new_v4().to_string();
+  fs::write(&path, format!("{value}\n")).map_err(|error| {
+    format!(
+      "Failed to write desktop updater install id {}: {error}",
+      path.display()
+    )
+  })?;
+  Ok(value)
+}
+
+fn desktop_updater(
+  app: &tauri::AppHandle,
+  rollout_id: &str,
+) -> Result<tauri_plugin_updater::Updater, String> {
+  let builder = app
+    .updater_builder()
+    .header("x-metacells-install-id", rollout_id)
+    .map_err(|error| format!("Failed to configure desktop updater install id: {error}"))?
+    .header("x-metacells-rollout-channel", "stable")
+    .map_err(|error| format!("Failed to configure desktop updater channel: {error}"))?
+    .header("x-metacells-updater-schema", "tauri-v2")
+    .map_err(|error| format!("Failed to configure desktop updater schema: {error}"))?;
+
+  builder
+    .build()
+    .map_err(|error| format!("Failed to initialize desktop updater: {error}"))
 }
 
 fn clipboard_command_error(program: &str, error: impl std::fmt::Display) -> String {
@@ -187,11 +291,86 @@ fn clipboard_read_text() -> Result<String, String> {
   read_system_clipboard_text()
 }
 
+fn ensure_external_url_allowed(url: &str) -> Result<(), String> {
+  let parsed = tauri::Url::parse(url).map_err(|_| String::from("Invalid URL"))?;
+  match parsed.scheme() {
+    "https" | "http" => Ok(()),
+    _ => Err(String::from("Only HTTP(S) URLs can be opened externally")),
+  }
+}
+
+#[cfg(target_os = "macos")]
+fn open_system_url(url: &str) -> Result<(), String> {
+  Command::new("open")
+    .arg(url)
+    .status()
+    .map_err(|error| format!("Failed to open browser: {error}"))
+    .and_then(|status| {
+      if status.success() {
+        Ok(())
+      } else {
+        Err(String::from("Browser open command failed"))
+      }
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn open_system_url(url: &str) -> Result<(), String> {
+  Command::new("rundll32")
+    .args(["url.dll,FileProtocolHandler", url])
+    .status()
+    .map_err(|error| format!("Failed to open browser: {error}"))
+    .and_then(|status| {
+      if status.success() {
+        Ok(())
+      } else {
+        Err(String::from("Browser open command failed"))
+      }
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn open_system_url(url: &str) -> Result<(), String> {
+  Command::new("xdg-open")
+    .arg(url)
+    .status()
+    .map_err(|error| format!("Failed to open browser: {error}"))
+    .and_then(|status| {
+      if status.success() {
+        Ok(())
+      } else {
+        Err(String::from("Browser open command failed"))
+      }
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn open_system_url(_url: &str) -> Result<(), String> {
+  Err(String::from("Opening external URLs is not supported on this desktop platform"))
+}
+
+#[tauri::command]
+fn desktop_open_url(url: String) -> Result<(), String> {
+  ensure_external_url_allowed(&url)?;
+  open_system_url(&url)
+}
+
 fn main() {
   let app = tauri::Builder::default()
+    .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+      if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+      }
+    }))
+    .plugin(tauri_plugin_deep_link::init())
+    .plugin(tauri_plugin_updater::Builder::new().build())
     .invoke_handler(tauri::generate_handler![
       clipboard_read_text,
-      clipboard_write_text
+      clipboard_write_text,
+      desktop_check_for_update,
+      desktop_install_update,
+      desktop_open_url
     ])
     .manage(Arc::new(RuntimeState::default()))
     .setup(|app| {
@@ -200,6 +379,7 @@ fn main() {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "main window missing"))?;
       let app_handle = app.handle().clone();
       let runtime_state = app.state::<Arc<RuntimeState>>().inner().clone();
+      let _ = app.deep_link().register_all();
 
       thread::spawn(move || {
         if let Err(error) = bootstrap_window(&app_handle, &window, &runtime_state) {
