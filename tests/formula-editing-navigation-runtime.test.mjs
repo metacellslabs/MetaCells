@@ -8,8 +8,10 @@ import {
 } from '../imports/ui/metacell/runtime/editing-input-runtime.js';
 import { applyFormulaMentionPreview } from '../imports/ui/metacell/runtime/formula-mention-runtime.js';
 import {
+  applyFormulaAutocompleteSelection,
   getFormulaAutocompleteContext,
 } from '../imports/ui/metacell/runtime/formula-autocomplete-runtime.js';
+import { syncFormulaBarDraft } from '../imports/ui/metacell/runtime/editor-controller-runtime.js';
 
 function createMockInput(id, value) {
   const listeners = new Map();
@@ -43,6 +45,7 @@ function createMockInput(id, value) {
       this.selectionStart = start;
       this.selectionEnd = end;
     },
+    focus() {},
   };
 }
 
@@ -62,6 +65,33 @@ function createKeyEvent(key, options = {}) {
     },
     stopPropagation() {},
     stopImmediatePropagation() {},
+  };
+}
+
+function createMockClassList() {
+  const values = new Set();
+  return {
+    add(name) {
+      values.add(name);
+    },
+    remove(name) {
+      values.delete(name);
+    },
+    contains(name) {
+      return values.has(name);
+    },
+    toggle(name, force) {
+      if (force === false) {
+        values.delete(name);
+        return false;
+      }
+      if (force === true || !values.has(name)) {
+        values.add(name);
+        return true;
+      }
+      values.delete(name);
+      return false;
+    },
   };
 }
 
@@ -256,6 +286,163 @@ test('formula bar paste fallback inserts when native paste does not change input
   });
 });
 
+test('formula autocomplete selection from formula bar keeps active cell editing', () => {
+  const formulaInput = createMockInput('formula-input', '=SU');
+  formulaInput.setSelectionRange(3, 3);
+  const activeInput = createMockInput('B2', '');
+  activeInput.parentElement = {
+    children: [],
+    classList: createMockClassList(),
+    style: {
+      removeProperty() {},
+    },
+  };
+
+  const editingCalls = [];
+  const app = {
+    activeSheetId: 'sheet-1',
+    formulaInput,
+    activeInput,
+    editStartRawByCell: {},
+    editingSession: {
+      sheetId: '',
+      cellId: '',
+      draftRaw: '',
+      origin: '',
+      startedAt: 0,
+    },
+    formulaAutocompleteState: {
+      input: formulaInput,
+      inputId: 'formula-input',
+      start: 1,
+      end: 3,
+      query: 'SU',
+      items: [
+        {
+          name: 'SUM',
+          signature: 'SUM(value)',
+          signatureSuffix: '(value)',
+          summary: '',
+          aliases: [],
+        },
+      ],
+      activeIndex: 0,
+    },
+    formulaAutocompleteUiState: { visible: true },
+    grid: {
+      setEditing(input, editing) {
+        editingCalls.push({ id: input.id, editing });
+      },
+    },
+    getActiveCellInput() {
+      return activeInput;
+    },
+    getCrossSheetPickContext() {
+      return null;
+    },
+    getVisibleSheetId() {
+      return this.activeSheetId;
+    },
+    getEditingOwnerSheetId() {
+      return this.activeSheetId;
+    },
+    getRawCellValue() {
+      return '';
+    },
+    getEditingSessionDraft() {
+      return null;
+    },
+    isEditingCell(input) {
+      return (
+        this.editingSession.sheetId === this.activeSheetId &&
+        this.editingSession.cellId === String(input.id || '').toUpperCase()
+      );
+    },
+    parseAttachmentSource() {
+      return null;
+    },
+    syncFormulaBarDraft(input, raw, options) {
+      return syncFormulaBarDraft(this, input, raw, options);
+    },
+    syncCrossTabMentionSourceValue() {},
+    syncAIDraftLock() {},
+    syncAIModeUI() {},
+    syncEditorOverlay() {},
+    publishUiState() {},
+    setEditorSelectionRange(start, end, target) {
+      target.setSelectionRange(start, end);
+    },
+  };
+
+  applyFormulaAutocompleteSelection(app, 0);
+
+  assert.equal(formulaInput.value, '=SUM()');
+  assert.equal(activeInput.value, '=SUM()');
+  assert.deepEqual(editingCalls, [{ id: 'B2', editing: true }]);
+  assert.equal(app.editingSession.cellId, 'B2');
+  assert.equal(app.editingSession.draftRaw, '=SUM()');
+  assert.equal(activeInput.parentElement.classList.contains('formula-bar-editing'), true);
+});
+
+test('formula autocomplete selection from cell editor stays in draft editing', () => {
+  const input = createMockInput('C3', '=SU');
+  input.setSelectionRange(3, 3);
+
+  const draftCalls = [];
+  const rawWrites = [];
+  const app = {
+    activeSheetId: 'sheet-1',
+    formulaInput: null,
+    editorOverlayInput: null,
+    activeInput: input,
+    formulaAutocompleteState: {
+      input,
+      inputId: 'C3',
+      start: 1,
+      end: 3,
+      query: 'SU',
+      items: [
+        {
+          name: 'SUM',
+          signature: 'SUM(value)',
+          signatureSuffix: '(value)',
+          summary: '',
+          aliases: [],
+        },
+      ],
+      activeIndex: 0,
+    },
+    formulaAutocompleteUiState: { visible: true },
+    handleCellInputDraft(target, options) {
+      draftCalls.push({
+        id: target.id,
+        origin: options.origin,
+        rawValue: options.rawValue,
+      });
+      target.value = options.rawValue;
+      return { status: 'synced', raw: options.rawValue };
+    },
+    setRawCellValue(cellId, rawValue) {
+      rawWrites.push({ cellId, rawValue });
+    },
+    setEditorSelectionRange(start, end, target) {
+      target.setSelectionRange(start, end);
+    },
+    publishUiState() {},
+  };
+
+  applyFormulaAutocompleteSelection(app, 0);
+
+  assert.equal(input.value, '=SUM()');
+  assert.equal(input.selectionStart, 5);
+  assert.equal(input.selectionEnd, 5);
+  assert.deepEqual(draftCalls, [
+    { id: 'C3', origin: 'cell', rawValue: '=SUM()' },
+  ]);
+  assert.deepEqual(rawWrites, []);
+  assert.equal(app.formulaAutocompleteState, null);
+});
+
 test('cell editor arrows start formula mention navigation at an operator boundary', () => {
   const input = createMockInput('C3', '=A1+');
   input.setSelectionRange(4, 4);
@@ -324,6 +511,28 @@ test('formula mention preview after equals does not insert a leading space', () 
   });
   assert.equal(input.selectionStart, 4);
   assert.equal(input.selectionEnd, 4);
+});
+
+test('formula mention preview uses editable surface fallback without app selection helpers', () => {
+  const input = createMockInput('C3', '=SUM(');
+  input.setSelectionRange(5, 5);
+
+  const app = {
+    formulaMentionPreview: null,
+    updateEditingSessionDraft(raw, options) {
+      this.lastDraft = { raw, options };
+    },
+  };
+
+  applyFormulaMentionPreview(app, input, '@B3');
+
+  assert.equal(input.value, '=SUM(@B3');
+  assert.equal(input.selectionStart, 8);
+  assert.equal(input.selectionEnd, 8);
+  assert.deepEqual(app.lastDraft, {
+    raw: '=SUM(@B3',
+    options: { origin: 'cell' },
+  });
 });
 
 test('cell editor arrows commit plain text and move active cell', () => {

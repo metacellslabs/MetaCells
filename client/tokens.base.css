@@ -178,9 +178,13 @@
   --info-bg: color-mix(in srgb, var(--info) 10%, var(--panel));
   --info-surface: color-mix(in srgb, var(--info) 12%, white 88%);
   --info-border: color-mix(in srgb, var(--info) 24%, var(--panel));
-  --sheet-ai-answer-fg: var(--success-strong);
+  --sheet-ai-result-green-base: #1f6a50;
+  --sheet-ai-result-blue-base: #365fae;
+  --sheet-ai-answer-fg: color-mix(in srgb, var(--sheet-ai-result-green-base) 86%, var(--text-ink) 14%);
   --sheet-ai-answer-bg: color-mix(in srgb, var(--success-bg) 72%, var(--panel) 28%);
-  --sheet-spill-fg: var(--info-strong);
+  --sheet-ai-result-value-fg: var(--sheet-ai-answer-fg);
+  --sheet-ai-result-matrix-fg: color-mix(in srgb, var(--sheet-ai-result-blue-base) 86%, var(--text-ink) 14%);
+  --sheet-spill-fg: var(--sheet-ai-result-matrix-fg);
   --sheet-spill-bg: color-mix(in srgb, var(--info-bg) 72%, var(--panel) 28%);
   --selection-accent: var(--info);
   --selection-accent-soft: var(--info-accent);

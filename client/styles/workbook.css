@@ -407,15 +407,15 @@ td.empty-named-cell .cell-output {
 }
 
 td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-output {
-  color: var(--sheet-ai-answer-fg);
+  color: var(--sheet-ai-result-value-fg);
 }
 
 td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-formula-badge {
-  color: var(--sheet-ai-answer-fg);
+  color: var(--sheet-ai-result-value-fg);
 }
 
 td.has-generated-spill-value:not(.has-attachment):not(.has-error) .cell-output {
-  color: var(--sheet-spill-fg);
+  color: var(--sheet-ai-result-matrix-fg);
   font-weight: 500;
 }
 

@@ -7,7 +7,6 @@ import {
   publishFormulaAutocompleteUiState,
   syncFormulaAutocompleteUiToAnchor,
 } from './formula-autocomplete-facade.js';
-import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 
 var REGISTERED_FORMULA_ITEMS = getRegisteredFormulas()
   .map(function (formula) {
@@ -612,12 +611,6 @@ export function applyFormulaAutocompleteSelection(app, index) {
     if (typeof app.handleCellInputDraft === 'function') {
       app.handleCellInputDraft(input, {
         origin: 'cell',
-        rawValue: nextValue,
-      });
-    }
-    if (input === app.activeInput) {
-      applyActiveSourceCellEdit(app, {
-        cellId: input.id,
         rawValue: nextValue,
       });
     }

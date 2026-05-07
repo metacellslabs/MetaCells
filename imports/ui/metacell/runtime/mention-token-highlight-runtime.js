@@ -11,13 +11,18 @@ function escapeHtmlWithBreaks(value) {
   return escapeHtml(value).replace(/\r\n?/g, '\n').replace(/\n/g, '<br>');
 }
 
-export function renderMentionTokensHtml(value) {
+function getControlText(control) {
+  if (!control) return '';
+  if ('value' in control) return String(control.value == null ? '' : control.value);
+  return String(control.textContent == null ? '' : control.textContent);
+}
+
+export function collectMentionTokenRanges(value) {
   var text = String(value == null ? '' : value);
-  if (!text) return '';
+  if (!text) return [];
   var pattern =
     /(^|[^@A-Za-z0-9_])(@@?)(\$?[A-Za-z]+\$?[0-9]+(?::\$?[A-Za-z]+\$?[0-9]+)?|[A-Za-z_][A-Za-z0-9_-]*)/g;
-  var html = '';
-  var lastIndex = 0;
+  var ranges = [];
   var match;
   while ((match = pattern.exec(text))) {
     var start = match.index;
@@ -25,14 +30,69 @@ export function renderMentionTokensHtml(value) {
     var marker = String(match[2] || '');
     var tokenBody = String(match[3] || '');
     var tokenStart = start + leading.length;
-    html += escapeHtmlWithBreaks(text.slice(lastIndex, tokenStart));
+    ranges.push({
+      start: tokenStart,
+      end: tokenStart + marker.length + tokenBody.length,
+      token: marker + tokenBody,
+      marker: marker,
+      body: tokenBody,
+      kind: marker === '@@' ? 'hidden-context' : 'mention',
+    });
+  }
+  return ranges;
+}
+
+export function buildMentionTokenParts(value) {
+  var text = String(value == null ? '' : value);
+  var ranges = collectMentionTokenRanges(text);
+  if (!ranges.length) return text ? [{ type: 'text', text: text }] : [];
+  var parts = [];
+  var lastIndex = 0;
+  for (var i = 0; i < ranges.length; i++) {
+    var range = ranges[i];
+    if (range.start > lastIndex) {
+      parts.push({
+        type: 'text',
+        text: text.slice(lastIndex, range.start),
+      });
+    }
+    parts.push({
+      type: 'mention',
+      text: text.slice(range.start, range.end),
+      start: range.start,
+      end: range.end,
+      kind: range.kind,
+    });
+    lastIndex = range.end;
+  }
+  if (lastIndex < text.length) {
+    parts.push({
+      type: 'text',
+      text: text.slice(lastIndex),
+    });
+  }
+  return parts;
+}
+
+export function renderMentionTokensHtml(value, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var parts = buildMentionTokenParts(value);
+  if (!parts.length) return '';
+  var html = '';
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (part.type !== 'mention') {
+      html += escapeHtmlWithBreaks(part.text);
+      continue;
+    }
+    if (opts.hideHiddenContext === true && part.kind === 'hidden-context') {
+      continue;
+    }
     html +=
       "<span class='mention-token-highlight'>" +
-      escapeHtml(marker + tokenBody) +
+      escapeHtml(part.text) +
       '</span>';
-    lastIndex = tokenStart + marker.length + tokenBody.length;
   }
-  html += escapeHtmlWithBreaks(text.slice(lastIndex));
   return html;
 }
 
@@ -77,8 +137,9 @@ export function syncMentionTokenHighlight(control) {
   var visible = shouldShowControlMirror(control);
   mirror.hidden = !visible;
   if (!visible) return true;
-  mirror.innerHTML = renderMentionTokensHtml(control.value || '');
-  mirror.dataset.empty = String(control.value || '') ? 'false' : 'true';
+  var text = getControlText(control);
+  mirror.innerHTML = renderMentionTokensHtml(text);
+  mirror.dataset.empty = text ? 'false' : 'true';
   if (typeof control.scrollTop === 'number') {
     mirror.scrollTop = control.scrollTop;
   }
@@ -91,7 +152,9 @@ export function syncMentionTokenHighlight(control) {
 export function bindMentionTokenHighlight(control) {
   if (!control || control.__metacellsMentionTokenHighlightBound) return;
   control.__metacellsMentionTokenHighlightBound = true;
-  control.classList.add('mention-token-highlight-control');
+  if (control.classList && typeof control.classList.add === 'function') {
+    control.classList.add('mention-token-highlight-control');
+  }
   var sync = function () {
     syncMentionTokenHighlight(control);
   };

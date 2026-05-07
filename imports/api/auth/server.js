@@ -1,4 +1,5 @@
 import {
+  APP_AUTH_APPLE_CALLBACK_PATH,
   APP_AUTH_GOOGLE_CALLBACK_PATH,
   appendAppAuthResultToReturnTarget,
   authenticateAccessToken,
@@ -6,21 +7,34 @@ import {
   exchangeOneTimeAccessToken,
   getAppAuthConfig,
   getPublicAppAuthConfig,
+  issueAppOauthState,
   isAppAuthEnabled,
   issueAppAuthSession,
   issueGoogleOauthState,
   normalizeAppAuthClientType,
+  readApplePrivateKey,
   refreshAppAuthSession,
   resolveAppAuthReturnTarget,
   sanitizeAppUser,
+  upsertAppleUser,
   upsertGoogleUser,
+  verifyAppOauthState,
   verifyGoogleOauthState,
 } from './index.js';
+import crypto from 'node:crypto';
 
 const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
+const APPLE_AUTHORIZE_URL = 'https://appleid.apple.com/auth/authorize';
+const APPLE_TOKEN_URL = 'https://appleid.apple.com/auth/token';
+const APPLE_ISSUER = 'https://appleid.apple.com';
+const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 const UNAUTHORIZED_STATUS = 401;
+let appleJwksCache = {
+  fetchedAt: 0,
+  keys: [],
+};
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
@@ -29,6 +43,114 @@ function normalizeText(value) {
 function parseBooleanEnv(value) {
   const normalized = normalizeText(value).toLowerCase();
   return ['1', 'true', 'yes', 'on'].includes(normalized);
+}
+
+function decodeBase64UrlJson(value) {
+  const normalized = normalizeText(value);
+  if (!normalized) {
+    throw new Error('JWT part is missing');
+  }
+  const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
+  return JSON.parse(Buffer.from(padded, 'base64url').toString('utf8'));
+}
+
+function signJwtES256(payload, privateKey, keyId) {
+  const header = {
+    alg: 'ES256',
+    kid: normalizeText(keyId),
+    typ: 'JWT',
+  };
+  const encode = (source) => Buffer.from(JSON.stringify(source)).toString('base64url');
+  const unsigned = `${encode(header)}.${encode(payload)}`;
+  const signature = crypto
+    .sign('sha256', Buffer.from(unsigned), {
+      key: privateKey,
+      dsaEncoding: 'ieee-p1363',
+    })
+    .toString('base64url');
+  return `${unsigned}.${signature}`;
+}
+
+async function fetchAppleJwks() {
+  const now = Date.now();
+  if (Array.isArray(appleJwksCache.keys) && appleJwksCache.keys.length > 0) {
+    if (now - Number(appleJwksCache.fetchedAt || 0) < 60 * 60 * 1000) {
+      return appleJwksCache.keys;
+    }
+  }
+  const response = await fetch(APPLE_JWKS_URL, { headers: { Accept: 'application/json' } });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(`Apple JWKS request failed with HTTP ${response.status}`);
+  }
+  const keys = Array.isArray(payload && payload.keys) ? payload.keys : [];
+  if (keys.length === 0) {
+    throw new Error('Apple JWKS response did not include signing keys');
+  }
+  appleJwksCache = {
+    fetchedAt: now,
+    keys,
+  };
+  return keys;
+}
+
+async function findAppleJwk(keyId) {
+  let keys = await fetchAppleJwks();
+  let jwk = keys.find((item) => normalizeText(item && item.kid) === normalizeText(keyId));
+  if (!jwk) {
+    appleJwksCache = {
+      fetchedAt: 0,
+      keys: [],
+    };
+    keys = await fetchAppleJwks();
+    jwk = keys.find((item) => normalizeText(item && item.kid) === normalizeText(keyId));
+  }
+  return jwk || null;
+}
+
+async function verifyAppleIdentityToken(identityToken) {
+  const normalizedToken = normalizeText(identityToken);
+  const parts = normalizedToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Apple identity token is invalid');
+  }
+  const header = decodeBase64UrlJson(parts[0]);
+  const payload = decodeBase64UrlJson(parts[1]);
+  if (normalizeText(header.alg) !== 'RS256') {
+    throw new Error('Apple identity token uses an unsupported algorithm');
+  }
+  const jwk = await findAppleJwk(header.kid);
+  if (!jwk) {
+    throw new Error('Apple identity token signing key was not found');
+  }
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  verifier.end();
+  const valid = verifier.verify(
+    crypto.createPublicKey({
+      key: jwk,
+      format: 'jwk',
+    }),
+    Buffer.from(parts[2], 'base64url'),
+  );
+  if (!valid) {
+    throw new Error('Apple identity token signature is invalid');
+  }
+  const config = getAppAuthConfig();
+  if (normalizeText(payload.iss) !== APPLE_ISSUER) {
+    throw new Error('Apple identity token issuer is invalid');
+  }
+  const allowedAudiences = [config.appleClientId, config.appleBundleId]
+    .map((item) => normalizeText(item))
+    .filter(Boolean);
+  if (!allowedAudiences.includes(normalizeText(payload.aud))) {
+    throw new Error('Apple identity token audience is invalid');
+  }
+  const exp = Number(payload.exp || 0);
+  if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) {
+    throw new Error('Apple identity token is expired');
+  }
+  return payload;
 }
 
 function isLoopbackHost(value) {
@@ -203,7 +325,7 @@ async function fetchGoogleUserProfile(accessToken) {
 
 function buildGoogleAuthorizeUrl({ clientType, returnTo, req }) {
   const config = getAppAuthConfig();
-  if (!config.configured) {
+  if (!config.googleConfigured) {
     throw new Error('Google auth is not configured');
   }
   const normalizedClientType = normalizeAppAuthClientType(clientType);
@@ -228,6 +350,121 @@ function buildGoogleAuthorizeUrl({ clientType, returnTo, req }) {
     returnTo: resolvedReturnTo,
     redirectUri,
   };
+}
+
+function buildAppleCallbackUrl(req) {
+  return buildAppAuthCallbackUrl(req).replace(
+    APP_AUTH_GOOGLE_CALLBACK_PATH,
+    APP_AUTH_APPLE_CALLBACK_PATH,
+  );
+}
+
+function buildAppleClientSecret() {
+  const config = getAppAuthConfig();
+  if (!config.appleWebConfigured) {
+    throw new Error('Apple auth is not configured');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  return signJwtES256(
+    {
+      iss: config.appleTeamId,
+      iat: now,
+      exp: now + 30 * 24 * 60 * 60,
+      aud: APPLE_ISSUER,
+      sub: config.appleClientId,
+    },
+    readApplePrivateKey(config),
+    config.appleKeyId,
+  );
+}
+
+function buildAppleAuthorizeUrl({ clientType, returnTo, req }) {
+  const config = getAppAuthConfig();
+  if (!config.appleWebConfigured) {
+    throw new Error('Apple auth is not configured');
+  }
+  const normalizedClientType = normalizeAppAuthClientType(clientType);
+  const resolvedReturnTo = resolveAppAuthReturnTarget(returnTo, normalizedClientType, req);
+  const redirectUri = buildAppleCallbackUrl(req);
+  const state = issueAppOauthState({
+    provider: 'apple',
+    clientType: normalizedClientType,
+    returnTo: resolvedReturnTo,
+    redirectUri,
+  });
+
+  const url = new URL(APPLE_AUTHORIZE_URL);
+  url.searchParams.set('client_id', config.appleClientId);
+  url.searchParams.set('redirect_uri', redirectUri);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('response_mode', 'form_post');
+  url.searchParams.set('scope', 'name email');
+  url.searchParams.set('state', state);
+  return {
+    authUrl: url.toString(),
+    state,
+    returnTo: resolvedReturnTo,
+    redirectUri,
+  };
+}
+
+async function exchangeAppleCodeForTokens(code, redirectUri) {
+  const config = getAppAuthConfig();
+  if (!config.appleWebConfigured) {
+    throw new Error('Apple auth is not configured');
+  }
+
+  const response = await fetch(APPLE_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: new URLSearchParams({
+      code: normalizeText(code),
+      client_id: config.appleClientId,
+      client_secret: buildAppleClientSecret(),
+      redirect_uri: normalizeText(redirectUri),
+      grant_type: 'authorization_code',
+    }).toString(),
+  });
+  const text = normalizeText(await response.text());
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch (_error) {
+    payload = null;
+  }
+  if (!response.ok) {
+    throw new Error(
+      normalizeText(
+        (payload && (payload.error_description || payload.error)) ||
+          text ||
+          `Apple token exchange failed with HTTP ${response.status}`,
+      ) || 'Apple token exchange failed',
+    );
+  }
+  const identityToken = normalizeText(payload && (payload.id_token || payload.idToken));
+  if (!identityToken) {
+    throw new Error('Apple token response did not include an identity token');
+  }
+  return {
+    identityToken,
+    claims: await verifyAppleIdentityToken(identityToken),
+  };
+}
+
+function parseAppleUserName(rawUser) {
+  const normalized = normalizeText(rawUser);
+  if (!normalized) return '';
+  let payload = null;
+  try {
+    payload = JSON.parse(normalized);
+  } catch (_error) {
+    return '';
+  }
+  const name = payload && typeof payload.name === 'object' ? payload.name : {};
+  return [normalizeText(name.firstName), normalizeText(name.lastName)].filter(Boolean).join(' ');
 }
 
 function buildAuthErrorRedirect(target, message) {
@@ -396,7 +633,7 @@ export function registerAppAuthRoutes(app) {
       });
       return;
     }
-    if (!getAppAuthConfig().configured) {
+    if (!getAppAuthConfig().configured || !getAppAuthConfig().googleConfigured) {
       res.status(503).json({
         error: 'Google auth is not configured',
         errorType: 'auth-misconfigured',
@@ -415,6 +652,40 @@ export function registerAppAuthRoutes(app) {
     } catch (error) {
       res.status(400).json({
         error: normalizeText(error && error.message) || 'Failed to start Google sign-in',
+        errorType: 'auth-start-failed',
+        statusCode: 400,
+      });
+    }
+  });
+
+  app.get('/api/auth/apple/start', (req, res) => {
+    if (!getAppAuthConfig().enabled) {
+      res.status(404).json({
+        error: 'Authentication is disabled',
+        errorType: 'auth-disabled',
+        statusCode: 404,
+      });
+      return;
+    }
+    if (!getAppAuthConfig().configured || !getAppAuthConfig().appleWebConfigured) {
+      res.status(503).json({
+        error: 'Apple auth is not configured',
+        errorType: 'auth-misconfigured',
+        statusCode: 503,
+      });
+      return;
+    }
+
+    try {
+      const { authUrl } = buildAppleAuthorizeUrl({
+        clientType: req.query && req.query.clientType,
+        returnTo: req.query && req.query.returnTo,
+        req,
+      });
+      res.redirect(302, authUrl);
+    } catch (error) {
+      res.status(400).json({
+        error: normalizeText(error && error.message) || 'Failed to start Apple sign-in',
         errorType: 'auth-start-failed',
         statusCode: 400,
       });
@@ -470,6 +741,116 @@ export function registerAppAuthRoutes(app) {
           returnTarget,
           normalizeText(error && error.message) || 'Google sign-in failed',
         ),
+      );
+    }
+  });
+
+  const handleAppleCallback = async (req, res) => {
+    if (!getAppAuthConfig().enabled) {
+      res.status(404).end('Authentication is disabled');
+      return;
+    }
+
+    const source =
+      req.method === 'POST' && req.body && typeof req.body === 'object' ? req.body : req.query;
+    const state = normalizeText(source && source.state);
+    let decodedState = null;
+    try {
+      decodedState = verifyAppOauthState(state, 'apple');
+    } catch (_error) {
+      const fallbackTarget = resolveAppAuthReturnTarget('', 'web', req);
+      res.redirect(302, buildAuthErrorRedirect(fallbackTarget, 'Sign-in session is invalid or expired'));
+      return;
+    }
+
+    const returnTarget = resolveAppAuthReturnTarget(
+      decodedState && decodedState.returnTo,
+      decodedState && decodedState.clientType,
+      req,
+    );
+    const oauthError = normalizeText(source && source.error);
+    if (oauthError) {
+      res.redirect(302, buildAuthErrorRedirect(returnTarget, oauthError));
+      return;
+    }
+
+    const code = normalizeText(source && source.code);
+    if (!code) {
+      res.redirect(302, buildAuthErrorRedirect(returnTarget, 'Apple did not return an authorization code'));
+      return;
+    }
+
+    try {
+      const tokens = await exchangeAppleCodeForTokens(
+        code,
+        normalizeText(decodedState && decodedState.redirectUri) || buildAppleCallbackUrl(req),
+      );
+      const claims = tokens.claims || {};
+      const user = await upsertAppleUser({
+        sub: claims.sub,
+        email: claims.email,
+        email_verified: claims.email_verified,
+        name: parseAppleUserName(source && source.user),
+      });
+      const session = await issueAppAuthSession(user);
+      res.redirect(302, buildAuthSuccessRedirect(returnTarget, session));
+    } catch (error) {
+      res.redirect(
+        302,
+        buildAuthErrorRedirect(
+          returnTarget,
+          normalizeText(error && error.message) || 'Apple sign-in failed',
+        ),
+      );
+    }
+  };
+
+  app.get(APP_AUTH_APPLE_CALLBACK_PATH, handleAppleCallback);
+  app.post(APP_AUTH_APPLE_CALLBACK_PATH, handleAppleCallback);
+
+  app.post('/api/auth/apple/native', async (req, res) => {
+    if (!getAppAuthConfig().enabled) {
+      res.status(404).json({
+        error: 'Authentication is disabled',
+        errorType: 'auth-disabled',
+        statusCode: 404,
+      });
+      return;
+    }
+    if (!getAppAuthConfig().configured || !getAppAuthConfig().appleNativeConfigured) {
+      res.status(503).json({
+        error: 'Apple native auth is not configured',
+        errorType: 'auth-misconfigured',
+        statusCode: 503,
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const identityToken = normalizeText(body.identityToken || body.identity_token);
+    if (!identityToken) {
+      res.status(400).json({
+        error: 'Apple identity token is required',
+        errorType: 'apple-identity-token-required',
+        statusCode: 400,
+      });
+      return;
+    }
+
+    try {
+      const claims = await verifyAppleIdentityToken(identityToken);
+      const user = await upsertAppleUser({
+        sub: claims.sub,
+        email: normalizeText(body.email) || claims.email,
+        email_verified: claims.email_verified,
+        name: body.name,
+      });
+      const session = await issueAppAuthSession(user);
+      res.json(session);
+    } catch (error) {
+      sendUnauthorized(
+        res,
+        normalizeText(error && error.message) || 'Apple sign-in failed',
       );
     }
   });

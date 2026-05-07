@@ -84,7 +84,7 @@ function resolveAttachmentForRender(app, model, modelOptions, sheetId, cellId) {
   );
 }
 
-function buildRenderSignature(app, model) {
+export function buildRenderSignature(app, model) {
   if (!model) return '';
   var availableChannelLabels = Array.isArray(app && app.availableChannels)
     ? app.availableChannels
@@ -102,6 +102,7 @@ function buildRenderSignature(app, model) {
         : '',
     isEditing: !!model.isEditing,
     isFormula: !!model.isFormula,
+    raw: String(model.raw == null ? '' : model.raw),
     displayValue: String(model.displayValue == null ? '' : model.displayValue),
     errorHint: String(model.errorHint || ''),
     cellState: String(model.cellState || ''),
@@ -262,7 +263,11 @@ export function applyComputedCellRender(app, input, options) {
     focusProxy.dataset.cellId = normalizedCellId;
     focusProxy.dataset.sheetId = normalizedSheetId;
   }
-  if (cell && cell.dataset.renderSignature === renderSignature) {
+  var inputValueMatchesRender =
+    model.isEditing ||
+    String(!input || input.value == null ? '' : input.value) ===
+      String(model.displayValue == null ? '' : model.displayValue);
+  if (cell && cell.dataset.renderSignature === renderSignature && inputValueMatchesRender) {
     repairSkippedEditingProgressInput(input, model);
     model.renderSkipped = true;
     return model;
@@ -289,6 +294,12 @@ export function applyComputedCellRender(app, input, options) {
     !!String(model.aiResultMode || '').trim() &&
       !String(model.generatedBy || '').trim(),
   );
+  var aiResultMode = String(model.aiResultMode || '').trim();
+  if (aiResultMode) {
+    input.parentElement.setAttribute('data-ai-result-mode', aiResultMode);
+  } else {
+    input.parentElement.removeAttribute('data-ai-result-mode');
+  }
   input.parentElement.classList.toggle(
     'empty-mentioned-cell',
     model.highlightEmptyMentioned,
@@ -346,6 +357,7 @@ export function applyComputedCellRender(app, input, options) {
       borders: model.formatMeta.borders,
       locked: !!model.isLocked,
       highlightMentions: !!(model.showFormulas || model.isFormula || model.aiResultMode),
+      hideHiddenContextMentions: !model.showFormulas,
       hasSchedule: !!model.cellSchedule,
       scheduleTitle: model.scheduleTitle,
       confirmationRequestLink:
@@ -375,6 +387,7 @@ export function clearComputedCellRenderState(input, app) {
   input.parentElement.classList.remove('manual-formula');
   input.parentElement.classList.remove('has-formula');
   input.parentElement.classList.remove('has-ai-answer');
+  input.parentElement.removeAttribute('data-ai-result-mode');
   input.parentElement.classList.remove('empty-mentioned-cell');
   input.parentElement.classList.remove('empty-named-cell');
   input.parentElement.classList.remove('has-display-value');

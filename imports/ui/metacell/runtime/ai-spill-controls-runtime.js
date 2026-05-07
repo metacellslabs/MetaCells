@@ -3,6 +3,7 @@ import { removeAllDirectGridCellChildren } from './grid-cell-runtime.js';
 import { getAIResultMode } from '../../../lib/ai-formula.js';
 import { applyDocumentCellSource } from './document-cell-facade.js';
 import { applyComputedCellRender } from './compute-render-runtime.js';
+import { getVisibleAIFormulaPrompt } from './cell-render-model.js';
 
 function getSheetId(app) {
   return String((app && app.activeSheetId) || '');
@@ -617,9 +618,27 @@ function renderSourcePromptCell(app, sourceCellId) {
   var input =
     typeof app.getCellInput === 'function' ? app.getCellInput(sourceCellId) : null;
   if (!input) return;
+  var raw = getSourceRaw(app, sourceCellId);
+  var meta = getSourceMeta(app, sourceCellId);
+  if (app.displayMode !== 'formulas') {
+    var visiblePrompt = getVisibleAIFormulaPrompt(app, raw, meta);
+    applyComputedCellRender(app, input, {
+      showFormulas: false,
+      raw: raw,
+      storedDisplay: visiblePrompt,
+      storedComputed: visiblePrompt,
+      cellState:
+        app.storage && typeof app.storage.getCellState === 'function'
+          ? app.storage.getCellState(getSheetId(app), sourceCellId)
+          : '',
+      errorHint: '',
+      generatedBy: '',
+    });
+    return;
+  }
   applyComputedCellRender(app, input, {
     showFormulas: true,
-    raw: getSourceRaw(app, sourceCellId),
+    raw: raw,
   });
 }
 

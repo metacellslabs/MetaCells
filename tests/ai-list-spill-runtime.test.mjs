@@ -52,3 +52,25 @@ test('AI list cache hit keeps data rows in runtime spill matrix', () => {
     ['five'],
   ]);
 });
+
+test('AI table parser preserves commas inside plain text cells', () => {
+  const storage = {
+    getAIMode() {
+      return 'auto';
+    },
+    getCacheValue() {
+      return undefined;
+    },
+    setCacheValue() {},
+  };
+  const aiService = new AIService(storage, () => {}, {});
+
+  assert.deepEqual(
+    aiService.parseTableResponse('Alpha, beta, and gamma are one answer.', 3, 5),
+    [['Alpha, beta, and gamma are one answer.']],
+  );
+  assert.deepEqual(aiService.parseTableResponse('Name,Value\nAlpha,1', 3, 5), [
+    ['Name', 'Value'],
+    ['Alpha', '1'],
+  ]);
+});

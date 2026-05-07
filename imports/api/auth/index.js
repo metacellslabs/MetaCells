@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 
 import { AppError } from '../../../lib/app-error.js';
 import { registerMethods } from '../../../lib/rpc.js';
@@ -11,6 +12,7 @@ export const AppAuthOneTimeTokens = defineModel('app_auth_one_time_tokens');
 
 export const APP_AUTH_LOGIN_CALLBACK_PATH = '/auth/callback';
 export const APP_AUTH_GOOGLE_CALLBACK_PATH = '/api/auth/google/callback';
+export const APP_AUTH_APPLE_CALLBACK_PATH = '/api/auth/apple/callback';
 const APP_AUTH_ISSUER = 'metacells-app';
 const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -45,6 +47,14 @@ export function getAppAuthConfig() {
   const secret = normalizeText(process.env.METACELLS_AUTH_SECRET);
   const googleClientId = normalizeText(process.env.METACELLS_GOOGLE_CLIENT_ID);
   const googleClientSecret = normalizeText(process.env.METACELLS_GOOGLE_CLIENT_SECRET);
+  const appleClientId = normalizeText(
+    process.env.METACELLS_APPLE_CLIENT_ID || process.env.METACELLS_APPLE_SERVICE_ID,
+  );
+  const appleBundleId = normalizeText(process.env.METACELLS_APPLE_BUNDLE_ID) || 'com.metacells.app';
+  const appleTeamId = normalizeText(process.env.METACELLS_APPLE_TEAM_ID);
+  const appleKeyId = normalizeText(process.env.METACELLS_APPLE_KEY_ID);
+  const applePrivateKeyPath = normalizeText(process.env.METACELLS_APPLE_PRIVATE_KEY_PATH);
+  const applePrivateKey = normalizeText(process.env.METACELLS_APPLE_PRIVATE_KEY);
   const metaAppId = normalizeText(
     process.env.METACELLS_META_APP_ID || process.env.METACELLS_FACEBOOK_APP_ID,
   );
@@ -62,7 +72,20 @@ export function getAppAuthConfig() {
   const redditClientId = normalizeText(process.env.METACELLS_REDDIT_CLIENT_ID);
   const redditClientSecret = normalizeText(process.env.METACELLS_REDDIT_CLIENT_SECRET);
   const required = parseBooleanEnv(process.env.METACELLS_AUTH_REQUIRED, false);
-  const configured = !!(secret && googleClientId && googleClientSecret);
+  const googleConfigured = !!(googleClientId && googleClientSecret);
+  const appleWebConfigured = !!(
+    appleClientId &&
+    appleTeamId &&
+    appleKeyId &&
+    (applePrivateKey || applePrivateKeyPath)
+  );
+  const appleNativeConfigured = !!appleBundleId;
+  const appleConfigured = appleWebConfigured || appleNativeConfigured;
+  const configured = !!(secret && (googleConfigured || appleConfigured));
+  const providers = [
+    ...(googleConfigured ? ['google'] : []),
+    ...(appleConfigured ? ['apple'] : []),
+  ];
   return {
     enabled: required || configured,
     required,
@@ -70,6 +93,17 @@ export function getAppAuthConfig() {
     secret,
     googleClientId,
     googleClientSecret,
+    googleConfigured,
+    appleClientId,
+    appleBundleId,
+    appleTeamId,
+    appleKeyId,
+    applePrivateKey,
+    applePrivateKeyPath,
+    appleConfigured,
+    appleWebConfigured,
+    appleNativeConfigured,
+    providers,
     metaAppId,
     metaAppSecret,
     facebookAppId: metaAppId,
@@ -108,8 +142,19 @@ export function getPublicAppAuthConfig() {
     enabled: config.enabled,
     required: config.required,
     configured: config.configured,
-    provider: config.configured ? 'google' : '',
-    loginPath: '/api/auth/google/start',
+    provider: config.configured ? config.providers[0] || '' : '',
+    providers: config.configured ? config.providers : [],
+    loginPath: config.configured
+      ? config.googleConfigured
+        ? '/api/auth/google/start'
+        : config.appleWebConfigured
+          ? '/api/auth/apple/start'
+          : ''
+      : '',
+    loginPaths: {
+      ...(config.configured && config.googleConfigured ? { google: '/api/auth/google/start' } : {}),
+      ...(config.configured && config.appleWebConfigured ? { apple: '/api/auth/apple/start' } : {}),
+    },
     callbackPath: APP_AUTH_LOGIN_CALLBACK_PATH,
   };
 }
@@ -171,6 +216,71 @@ export async function upsertGoogleUser(profile) {
         $set: nextDoc,
       },
     );
+  } else {
+    await AppUsers.insertAsync(nextDoc);
+  }
+
+  return AppUsers.findOneAsync({ _id: userId });
+}
+
+export function readApplePrivateKey(config = getAppAuthConfig()) {
+  const inlineKey = normalizeText(config.applePrivateKey);
+  if (inlineKey) {
+    return inlineKey.replace(/\\n/g, '\n');
+  }
+  const keyPath = normalizeText(config.applePrivateKeyPath);
+  if (!keyPath) {
+    throw new Error('Apple auth private key is missing');
+  }
+  return fs.readFileSync(keyPath, 'utf8');
+}
+
+export function buildAppleFallbackEmail(appleSub) {
+  const safeSub = normalizeText(appleSub)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return `apple-${safeSub || 'user'}@appleid.metacells.local`;
+}
+
+export async function upsertAppleUser(profile) {
+  const source = profile && typeof profile === 'object' ? profile : {};
+  const appleSub = normalizeText(source.sub || source.id);
+  if (!appleSub) {
+    throw new Error('Apple user id is missing');
+  }
+  const email = normalizeText(source.email).toLowerCase();
+  const fallbackEmail = buildAppleFallbackEmail(appleSub);
+  const userId = `apple:${appleSub}`;
+  const existing = await AppUsers.findOneAsync({ _id: userId });
+  if (source.email_verified === false || source.email_verified === 'false') {
+    throw new Error('Apple account email is not verified');
+  }
+
+  const now = new Date();
+  const loginCount = existing ? Math.max(1, Number(existing.loginCount || 1)) + 1 : 1;
+  const existingEmail = normalizeText(existing && existing.email).toLowerCase();
+  const nextDoc = {
+    _id: userId,
+    authProvider: 'apple',
+    appleSub,
+    email: email || existingEmail || fallbackEmail,
+    name:
+      normalizeText(source.name) ||
+      normalizeText(existing && existing.name) ||
+      (email || existingEmail || 'Apple user').split('@')[0],
+    avatarUrl: normalizeText(existing && existing.avatarUrl),
+    role: normalizeText(existing && existing.role) || 'user',
+    firstLoginAt:
+      (existing && (existing.firstLoginAt || existing.createdAt || existing.lastLoginAt)) ||
+      now,
+    lastLoginAt: now,
+    loginCount,
+  };
+
+  if (existing) {
+    await AppUsers.updateAsync({ _id: userId }, { $set: nextDoc });
   } else {
     await AppUsers.insertAsync(nextDoc);
   }
@@ -518,9 +628,24 @@ export function issueGoogleOauthState({
   returnTo,
   redirectUri,
 }) {
+  return issueAppOauthState({
+    provider: 'google',
+    clientType,
+    returnTo,
+    redirectUri,
+  });
+}
+
+export function issueAppOauthState({
+  provider,
+  clientType,
+  returnTo,
+  redirectUri,
+}) {
   return buildSignedToken(
     {
-      type: 'google_oauth_state',
+      type: 'app_oauth_state',
+      provider: normalizeText(provider),
       clientType: normalizeAppAuthClientType(clientType),
       returnTo: normalizeText(returnTo),
       redirectUri: normalizeText(redirectUri),
@@ -530,7 +655,24 @@ export function issueGoogleOauthState({
 }
 
 export function verifyGoogleOauthState(state) {
-  return verifySignedToken(state, 'google_oauth_state');
+  const payload = verifySignedToken(state);
+  if (payload.type === 'google_oauth_state') return payload;
+  if (payload.type === 'app_oauth_state' && normalizeText(payload.provider) === 'google') {
+    return payload;
+  }
+  throw new Error('Invalid token type');
+}
+
+export function verifyAppOauthState(state, provider) {
+  const payload = verifySignedToken(state);
+  if (payload.type !== 'app_oauth_state') {
+    throw new Error('Invalid token type');
+  }
+  const expectedProvider = normalizeText(provider);
+  if (expectedProvider && normalizeText(payload.provider) !== expectedProvider) {
+    throw new Error('Invalid OAuth provider');
+  }
+  return payload;
 }
 
 registerMethods({

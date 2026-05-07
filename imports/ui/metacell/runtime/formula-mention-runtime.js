@@ -1,5 +1,11 @@
 import { getSelectionRangeState } from './selection-range-facade.js';
 import { isAIFormula } from '../../../lib/ai-formula.js';
+import {
+  getEditableSurfaceSelection,
+  getEditableSurfaceText,
+  setEditableSurfaceSelection,
+  setEditableSurfaceText,
+} from './editable-surface-runtime.js';
 
 export function canInsertFormulaMention(app, raw) {
   var text = String(raw == null ? '' : raw).trim();
@@ -18,16 +24,7 @@ function hasFormulaMentionPreview(app, input) {
 
 function getInputSelectionRange(input) {
   if (!input) return null;
-  if (
-    typeof input.selectionStart !== 'number' ||
-    typeof input.selectionEnd !== 'number'
-  ) {
-    return null;
-  }
-  return {
-    start: input.selectionStart,
-    end: input.selectionEnd,
-  };
+  return getEditableSurfaceSelection(input);
 }
 
 function shouldPrefixMentionWithSpace(value, start) {
@@ -56,7 +53,7 @@ export function shouldStartFormulaMentionNavigation(app, input, raw) {
   var selection = getInputSelectionRange(input);
   if (!selection || selection.start !== selection.end) return false;
 
-  var value = String(input.value == null ? '' : input.value);
+  var value = getEditableSurfaceText(input);
   var caret = selection.start;
   var trimmedRaw = String(raw == null ? '' : raw).trim();
   if (!trimmedRaw) return false;
@@ -128,31 +125,25 @@ export function buildMentionTokenForSelection(
 
 export function insertTextIntoInputAtCursor(app, input, text) {
   if (!input) return;
-  var value = String(input.value == null ? '' : input.value);
+  var value = getEditableSurfaceText(input);
   var insertion = String(text == null ? '' : text);
   if (!insertion) return;
 
-  var start =
+  var range =
     app && typeof app.getEditorSelectionRange === 'function'
-      ? app.getEditorSelectionRange(input).start
-      : typeof input.selectionStart === 'number'
-        ? input.selectionStart
-        : value.length;
-  var end =
-    app && typeof app.getEditorSelectionRange === 'function'
-      ? app.getEditorSelectionRange(input).end
-      : typeof input.selectionEnd === 'number'
-        ? input.selectionEnd
-        : value.length;
+      ? app.getEditorSelectionRange(input)
+      : getEditableSurfaceSelection(input);
+  var start = range.start;
+  var end = range.end;
   var needsSpace = shouldPrefixMentionWithSpace(value, start);
   var prefix = needsSpace ? ' ' : '';
   var nextValue = value.slice(0, start) + prefix + insertion + value.slice(end);
-  input.value = nextValue;
+  setEditableSurfaceText(input, nextValue);
   var cursor = start + prefix.length + insertion.length;
   if (app && typeof app.setEditorSelectionRange === 'function') {
     app.setEditorSelectionRange(cursor, cursor, input);
-  } else if (typeof input.setSelectionRange === 'function') {
-    input.setSelectionRange(cursor, cursor);
+  } else {
+    setEditableSurfaceSelection(input, cursor, cursor);
   }
 }
 
@@ -160,20 +151,11 @@ export function applyFormulaMentionPreview(app, input, token) {
   if (!input) return;
   var text = String(token == null ? '' : token);
   if (!text) return;
-  var value = String(input.value == null ? '' : input.value);
+  var value = getEditableSurfaceText(input);
   var range =
     app && typeof app.getEditorSelectionRange === 'function'
       ? app.getEditorSelectionRange(input)
-      : {
-          start:
-            typeof input.selectionStart === 'number'
-              ? input.selectionStart
-              : value.length,
-          end:
-            typeof input.selectionEnd === 'number'
-              ? input.selectionEnd
-              : value.length,
-        };
+      : getEditableSurfaceSelection(input);
   var caretStart = range.start;
   var caretEnd = range.end;
 
@@ -196,7 +178,7 @@ export function applyFormulaMentionPreview(app, input, token) {
     var end = app.formulaMentionPreview.end;
     if (start >= 0 && end >= start && end <= value.length) {
       value = value.slice(0, start) + text + value.slice(end);
-      input.value = value;
+      setEditableSurfaceText(input, value);
       app.formulaMentionPreview.start = start;
       app.formulaMentionPreview.end = start + text.length;
       if (app && typeof app.setEditorSelectionRange === 'function') {
@@ -205,14 +187,17 @@ export function applyFormulaMentionPreview(app, input, token) {
           app.formulaMentionPreview.end,
           input,
         );
-      } else if (typeof input.setSelectionRange === 'function') {
-        input.setSelectionRange(
+      } else {
+        setEditableSurfaceSelection(
+          input,
           app.formulaMentionPreview.end,
           app.formulaMentionPreview.end,
         );
       }
       if (typeof app.updateEditingSessionDraft === 'function') {
-        app.updateEditingSessionDraft(input.value, { origin: 'cell' });
+        app.updateEditingSessionDraft(getEditableSurfaceText(input), {
+          origin: 'cell',
+        });
       }
       return;
     }
@@ -224,7 +209,7 @@ export function applyFormulaMentionPreview(app, input, token) {
   var prefix = needsSpace ? ' ' : '';
   var inserted = prefix + text;
   var nextValue = value.slice(0, startPos) + inserted + value.slice(endPos);
-  input.value = nextValue;
+  setEditableSurfaceText(input, nextValue);
 
   app.formulaMentionPreview = {
     inputId: input.id,
@@ -237,14 +222,17 @@ export function applyFormulaMentionPreview(app, input, token) {
       app.formulaMentionPreview.end,
       input,
     );
-  } else if (typeof input.setSelectionRange === 'function') {
-    input.setSelectionRange(
+  } else {
+    setEditableSurfaceSelection(
+      input,
       app.formulaMentionPreview.end,
       app.formulaMentionPreview.end,
     );
   }
   if (typeof app.updateEditingSessionDraft === 'function') {
-    app.updateEditingSessionDraft(input.value, { origin: 'cell' });
+    app.updateEditingSessionDraft(getEditableSurfaceText(input), {
+      origin: 'cell',
+    });
   }
 }
 

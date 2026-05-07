@@ -17,8 +17,16 @@ import {
   hasRuntimeCellFields,
 } from '../imports/api/sheets/cell-record-helpers.js';
 import { buildAttachmentSourceValue, parseAttachmentSourceValue } from '../imports/api/artifacts/index.js';
-import { encodeWorkbookForDocument } from '../imports/api/sheets/workbook-codec.js';
+import {
+  decodeWorkbookDocument,
+  encodeWorkbookForDocument,
+} from '../imports/api/sheets/workbook-codec.js';
 import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
+import {
+  attachCalcGraphRuntimeSnapshot,
+  buildCalcGraphRuntimeSnapshot,
+  readCalcGraphRuntimeSnapshot,
+} from '../imports/api/sheets/calc-graph/in-memory-calc-graph.js';
 import { connectToDatabase } from '../lib/db.js';
 import { WorkbookStorageAdapter } from '../imports/engine/workbook-storage-adapter.js';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
@@ -60,6 +68,36 @@ test('buildRuntimeWorkbookSnapshot preserves named cells for runtime dependency 
     metacells: { sheetId: 'sheet-1', cellId: 'A2' },
   });
   assert.equal(runtime.sheets['sheet-1'].cells.A2.value, 'MetaCells project context');
+});
+
+test('buildRuntimeWorkbookSnapshot preserves runtime CalcGraph cache only', () => {
+  const workbook = {
+    version: 1,
+    sheets: {},
+    caches: {
+      calcGraph: JSON.stringify({
+        documentId: 'doc-1',
+        documentRevision: 'rev-1',
+        graphRevision: '3',
+        nodes: {},
+        edges: [],
+        dependenciesByNode: {},
+        indexes: {},
+      }),
+      volatileSearch: 'must-not-persist',
+    },
+  };
+
+  const runtime = buildRuntimeWorkbookSnapshot(workbook);
+  assert.equal(typeof runtime.caches.calcGraph, 'string');
+  assert.equal(Object.prototype.hasOwnProperty.call(runtime.caches, 'volatileSearch'), false);
+  assert.equal(
+    readCalcGraphRuntimeSnapshot(runtime, {
+      documentId: 'doc-1',
+      documentRevision: 'rev-1',
+    }).graphRevision,
+    '3',
+  );
 });
 
 test('pending AI cache reconcile rejects technical and prompt fallback values', () => {
@@ -530,6 +568,14 @@ test('applyRuntimeWorkbookMutation does not publish stale patches for unchanged 
     displayValue: '',
     state: 'stale',
   };
+  const nextWorkbookWithCalcGraph = attachCalcGraphRuntimeSnapshot(
+    nextWorkbook,
+    buildCalcGraphRuntimeSnapshot(nextWorkbook, {
+      documentId: sheetDocumentId,
+      documentRevision: 'rev-runtime-cache',
+      graphRevision: '5',
+    }),
+  );
 
   const events = [];
   const unsubscribe = subscribeWorkbookEvents((event) => {
@@ -541,7 +587,7 @@ test('applyRuntimeWorkbookMutation does not publish stale patches for unchanged 
       sheetDocumentId,
       activeSheetId: 'sheet-1',
       previousWorkbook,
-      nextWorkbook,
+      nextWorkbook: nextWorkbookWithCalcGraph,
     });
 
     assert.deepStrictEqual(mutation.changedCellIds, ['A1']);
@@ -553,6 +599,13 @@ test('applyRuntimeWorkbookMutation does not publish stale patches for unchanged 
       mutation.workbook?.sheets?.['sheet-1']?.cells?.D5?.displayValue,
       'd5.mp4',
     );
+    assert.equal(typeof mutation.workbook?.caches?.calcGraph, 'string');
+    const persisted = await Sheets.findOneAsync(
+      { _id: sheetDocumentId },
+      { fields: { runtimeWorkbook: 1 } },
+    );
+    const persistedRuntime = decodeWorkbookDocument(persisted.runtimeWorkbook || {});
+    assert.equal(typeof persistedRuntime.caches.calcGraph, 'string');
 
     const runtimeEvent = events.find((event) => event.type === 'workbook.runtime.updated');
     assert.ok(runtimeEvent);

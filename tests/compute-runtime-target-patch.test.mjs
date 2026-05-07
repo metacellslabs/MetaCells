@@ -13,15 +13,25 @@ import {
   startUncomputedMonitor,
 } from '../imports/ui/metacell/runtime/compute-runtime.js';
 import {
+  buildRenderSignature,
   repairSkippedEditingProgressInput,
 } from '../imports/ui/metacell/runtime/compute-render-runtime.js';
 import {
   buildCellRenderModel,
+  getVisibleAIFormulaPrompt,
 } from '../imports/ui/metacell/runtime/cell-render-model.js';
+import { installLocalComputeMethods } from '../imports/ui/metacell/runtime/app-methods-local-compute.js';
 import {
   GridManager,
   shouldReplaceEditingProgressInput,
 } from '../imports/ui/metacell/runtime/grid-manager.js';
+import { computeSheetSnapshot } from '../imports/api/sheets/server/compute.js';
+import {
+  attachCalcGraphRuntimeSnapshot,
+  buildCalcGraphRuntimeSnapshot,
+  readCalcGraphRuntimeSnapshot,
+} from '../imports/api/sheets/calc-graph/in-memory-calc-graph.js';
+import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
@@ -244,6 +254,364 @@ test('computeGrid can omit values while keeping runtime patch response hints', a
     assert.equal(Object.prototype.hasOwnProperty.call(result, 'values'), false);
     assert.deepStrictEqual(result.changedCellIds, []);
     assert.equal(result.runtimePatchBySheet?.['sheet-1']?.B2?.displayValue, 'hello');
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('computeGrid raw edit uses server downstream closure instead of narrow client targets', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Server closure raw edit computeGrid',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '1',
+          sourceType: 'raw',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+        B1: {
+          source: '=A1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature:
+            '{"cells":[{"sheetId":"sheet-1","cellId":"A1","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+        },
+        C1: {
+          source: '=B1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature:
+            '{"cells":[{"sheetId":"sheet-1","cellId":"B1","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+        },
+      },
+    },
+  };
+  workbook.dependencyGraph = {
+    byCell: {
+      'sheet-1:B1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+      'sheet-1:C1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'B1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+    },
+    dependentsByCell: {
+      'sheet-1:A1': ['sheet-1:B1'],
+      'sheet-1:B1': ['sheet-1:C1'],
+    },
+    dependentsByNamedRef: {},
+    dependentsByChannel: {},
+    dependentsByAttachment: {},
+    meta: {
+      authoritative: true,
+      version: 1,
+      reason: 'test',
+    },
+  };
+  const clientWorkbook = structuredClone(workbook);
+  clientWorkbook.sheets['sheet-1'].cells.A1.source = '2';
+  clientWorkbook.sheets['sheet-1'].cells.A1.value = '2';
+  clientWorkbook.sheets['sheet-1'].cells.A1.displayValue = '2';
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const result = await invokeMethod(
+      'sheets.computeGrid',
+      sheetDocumentId,
+      'sheet-1',
+      {
+        includeValues: false,
+        computeReason: 'raw-edit',
+        computeLocalMutation: true,
+        targetCellIds: ['A1'],
+        workbookSnapshot: clientWorkbook,
+      },
+    );
+
+    assert.equal(result.runtimePatchBySheet?.['sheet-1']?.B1?.value, '2');
+    assert.equal(result.runtimePatchBySheet?.['sheet-1']?.C1?.value, '2');
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('computeGrid forwards calcGraphAuthoritative mode to server compute', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'CalcGraph authoritative computeGrid',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '1',
+          sourceType: 'raw',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+        B1: {
+          source: '=A1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature:
+            '{"cells":[{"sheetId":"sheet-1","cellId":"A1","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+        },
+        C1: {
+          source: '=B1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature:
+            '{"cells":[{"sheetId":"sheet-1","cellId":"B1","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+        },
+      },
+    },
+  };
+  workbook.dependencyGraph = {
+    byCell: {
+      'sheet-1:B1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+      'sheet-1:C1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'B1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+    },
+    dependentsByCell: {
+      'sheet-1:A1': ['sheet-1:B1'],
+      'sheet-1:B1': ['sheet-1:C1'],
+    },
+    dependentsByNamedRef: {},
+    dependentsByChannel: {},
+    dependentsByAttachment: {},
+    meta: {
+      authoritative: true,
+      version: 1,
+      reason: 'test',
+    },
+  };
+  const clientWorkbook = structuredClone(workbook);
+  clientWorkbook.sheets['sheet-1'].cells.A1.source = '3';
+  clientWorkbook.sheets['sheet-1'].cells.A1.value = '3';
+  clientWorkbook.sheets['sheet-1'].cells.A1.displayValue = '3';
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const result = await invokeMethod(
+      'sheets.computeGrid',
+      sheetDocumentId,
+      'sheet-1',
+      {
+        includeValues: false,
+        computeReason: 'manual-update',
+        computePolicy: {
+          reason: 'manual-update',
+          authorityMode: 'calcGraphAuthoritative',
+          targetPolicy: 'changed-closure',
+        },
+        targetCellIds: ['A1'],
+        workbookSnapshot: clientWorkbook,
+      },
+    );
+
+    assert.equal(result.runtimePatchBySheet?.['sheet-1']?.B1?.value, '3');
+    assert.equal(result.runtimePatchBySheet?.['sheet-1']?.C1?.value, '3');
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('computeGrid calcGraphAuthoritative reuses persisted runtime CalcGraph snapshot', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'CalcGraph persisted runtime snapshot reuse',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '1',
+          sourceType: 'raw',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+        B1: {
+          source: '=A1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature:
+            '{"cells":[{"sheetId":"sheet-1","cellId":"A1","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+        },
+        C1: {
+          source: '=B1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature:
+            '{"cells":[{"sheetId":"sheet-1","cellId":"B1","sourceVersion":1,"computedVersion":1,"dependencyVersion":1}],"namedRefs":[],"channelLabels":[],"attachments":[]}',
+        },
+      },
+    },
+  };
+  workbook.dependencyGraph = {
+    byCell: {
+      'sheet-1:B1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+      'sheet-1:C1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'B1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+    },
+    dependentsByCell: {
+      'sheet-1:A1': ['sheet-1:B1'],
+      'sheet-1:B1': ['sheet-1:C1'],
+    },
+    dependentsByNamedRef: {},
+    dependentsByChannel: {},
+    dependentsByAttachment: {},
+    meta: {
+      authoritative: true,
+      version: 1,
+      reason: 'test',
+    },
+  };
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const firstClientWorkbook = structuredClone(workbook);
+    firstClientWorkbook.sheets['sheet-1'].cells.A1.source = '2';
+    firstClientWorkbook.sheets['sheet-1'].cells.A1.value = '2';
+    firstClientWorkbook.sheets['sheet-1'].cells.A1.displayValue = '2';
+
+    await invokeMethod(
+      'sheets.computeGrid',
+      sheetDocumentId,
+      'sheet-1',
+      {
+        includeValues: false,
+        computeReason: 'manual-update',
+        computePolicy: {
+          reason: 'manual-update',
+          authorityMode: 'calcGraphAuthoritative',
+          targetPolicy: 'changed-closure',
+        },
+        targetCellIds: ['A1'],
+        workbookSnapshot: firstClientWorkbook,
+      },
+    );
+    const secondClientWorkbook = structuredClone(firstClientWorkbook);
+    secondClientWorkbook.sheets['sheet-1'].cells.A1.source = '3';
+    secondClientWorkbook.sheets['sheet-1'].cells.A1.value = '3';
+    secondClientWorkbook.sheets['sheet-1'].cells.A1.displayValue = '3';
+
+    const secondResult = await invokeMethod(
+      'sheets.computeGrid',
+      sheetDocumentId,
+      'sheet-1',
+      {
+        includeValues: false,
+        includeComputeMetrics: true,
+        computeReason: 'manual-update',
+        computePolicy: {
+          reason: 'manual-update',
+          authorityMode: 'calcGraphAuthoritative',
+          targetPolicy: 'changed-closure',
+        },
+        targetCellIds: ['A1'],
+        workbookSnapshot: secondClientWorkbook,
+      },
+    );
+
+    assert.equal(secondResult.runtimePatchBySheet?.['sheet-1']?.A1?.value, '3');
+    assert.equal(
+      secondResult.computeMetrics.details.calcGraphIndexResolutions.length,
+      2,
+    );
+    assert.equal(
+      secondResult.computeMetrics.details.calcGraphIndexResolutions.some(
+        (item) => item.source === 'runtimeSnapshot',
+      ),
+      true,
+    );
   } finally {
     await Sheets.removeAsync({ _id: sheetDocumentId });
   }
@@ -541,6 +909,493 @@ test('AI render model prefers stored result over stale asking placeholder', () =
   assert.equal(model.showAISkeleton, false);
 });
 
+test('AI render signature changes when prompt source changes with same answer', () => {
+  const app = {
+    displayMode: 'values',
+    getCellMeta() {
+      return { ai: { resultMode: 'list' } };
+    },
+    storage: {
+      getCellValue(_sheetId, cellId) {
+        return cellId === 'A8'
+          ? '@@A6 shot list for @A5 for further generation with AI'
+          : '@@A4 shot list for @A5 for further generation with AI';
+      },
+      getCellDisplayValue() {
+        return 'Dynamic wide shot of dancers';
+      },
+      getCellComputedValue() {
+        return 'Dynamic wide shot of dancers';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+  const oldModel = buildCellRenderModel(app, 'sheet-1', 'B8', {
+    raw: '@@A4 shot list for @A5 for further generation with AI',
+  });
+  const nextModel = buildCellRenderModel(app, 'sheet-1', 'A8', {
+    raw: '@@A6 shot list for @A5 for further generation with AI',
+  });
+
+  assert.equal(oldModel.displayValue, nextModel.displayValue);
+  assert.notEqual(
+    buildRenderSignature(app, oldModel),
+    buildRenderSignature(app, nextModel),
+  );
+});
+
+test('visible AI prompt hides hidden context mentions', () => {
+  assert.equal(
+    getVisibleAIFormulaPrompt(
+      null,
+      '@@A6 shot list for @A5 for further generation with AI',
+      { ai: { resultMode: 'list' } },
+    ),
+    'shot list for @A5 for further generation with AI',
+  );
+});
+
+test('visible AI prompt resolves normal cell mentions from display values', () => {
+  const app = {
+    activeSheetId: 'sheet-1',
+    storage: {
+      getCellDisplayValue(sheetId, cellId) {
+        if (sheetId === 'sheet-1' && cellId === 'A5') {
+          return 'resolved A5 display';
+        }
+        return '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellValue() {
+        return '';
+      },
+    },
+  };
+
+  assert.equal(
+    getVisibleAIFormulaPrompt(
+      app,
+      '@@A6 shot list for @A5 for further generation with AI',
+      { ai: { resultMode: 'list' } },
+    ),
+    'shot list for resolved A5 display for further generation with AI',
+  );
+});
+
+test('client recompute pending marker uses transient overlay instead of storage mutation', () => {
+  function TestApp() {}
+  installLocalComputeMethods(TestApp);
+  const runtimeWrites = [];
+  const app = new TestApp();
+  app.activeSheetId = 'sheet-1';
+  app.transientComputeOverlayByCell = {};
+  app.parseDependencySourceKey = (key) => {
+    const parts = String(key || '').split(':');
+    return parts.length === 2
+      ? { sheetId: parts[0], cellId: parts[1].toUpperCase() }
+      : null;
+  };
+  app.isFormulaLikeRawValue = (raw) => String(raw || '').charAt(0) === '=';
+  app.isExplicitAsyncFormulaRaw = () => true;
+  app.aiService = {
+    getMode() {
+      return 'auto';
+    },
+  };
+  app.storage = {
+    getCellValue() {
+      return '=askAI("x")';
+    },
+    setCellRuntimeState(sheetId, cellId, patch) {
+      runtimeWrites.push({ sheetId, cellId, patch });
+    },
+  };
+
+  assert.equal(app.markClientRecomputeTargetsPending(['sheet-1:A1']), true);
+  assert.equal(runtimeWrites.length, 0);
+  assert.equal(
+    app.getTransientComputeOverlayForCell('sheet-1', 'A1')?.state,
+    'pending',
+  );
+});
+
+test('render model prefers transient compute overlay for presentation only', () => {
+  const app = {
+    displayMode: 'values',
+    getCellMeta() {
+      return null;
+    },
+    getTransientComputeOverlayForCell() {
+      return {
+        value: '...',
+        displayValue: '...',
+        state: 'pending',
+        error: '',
+      };
+    },
+    storage: {
+      getCellValue() {
+        return '=A1';
+      },
+      getCellDisplayValue() {
+        return 'old';
+      },
+      getCellComputedValue() {
+        return 'old';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+  const model = buildCellRenderModel(app, 'sheet-1', 'B1', {});
+  assert.equal(model.cellState, 'pending');
+  assert.equal(model.displayValue, '...');
+});
+
+test('server async settle recomputes downstream closure outside explicit targets', async () => {
+  const originalRequestChat = AIService.prototype.requestChat;
+  const promptSuffix = String(Date.now());
+  AIService.prototype.requestChat = async () => `ai-${promptSuffix}`;
+  try {
+    const workbook = createEmptyWorkbook();
+    workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+    workbook.activeTabId = 'sheet-1';
+    workbook.aiMode = 'auto';
+    workbook.sheets = {
+      'sheet-1': {
+        name: 'Sheet 1',
+        cells: {
+          A1: {
+            source: `=askAI("targeted chain ${promptSuffix}")`,
+            sourceType: 'formula',
+            value: '',
+            displayValue: '',
+            state: 'stale',
+            error: '',
+            sourceVersion: 1,
+            computedVersion: 0,
+            dependencyVersion: 0,
+          },
+          B1: {
+            source: '=A1',
+            sourceType: 'formula',
+            value: '',
+            displayValue: '',
+            state: 'stale',
+            error: '',
+            sourceVersion: 1,
+            computedVersion: 0,
+            dependencyVersion: 0,
+          },
+          C1: {
+            source: '=B1',
+            sourceType: 'formula',
+            value: '',
+            displayValue: '',
+            state: 'stale',
+            error: '',
+            sourceVersion: 1,
+            computedVersion: 0,
+            dependencyVersion: 0,
+          },
+        },
+      },
+    };
+    workbook.dependencyGraph = {
+      byCell: {
+        'sheet-1:B1': {
+          cells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+          namedRefs: [],
+          channelLabels: [],
+          attachments: [],
+        },
+        'sheet-1:C1': {
+          cells: [{ sheetId: 'sheet-1', cellId: 'B1' }],
+          namedRefs: [],
+          channelLabels: [],
+          attachments: [],
+        },
+      },
+      dependentsByCell: {
+        'sheet-1:A1': ['sheet-1:B1'],
+        'sheet-1:B1': ['sheet-1:C1'],
+      },
+      dependentsByNamedRef: {},
+      dependentsByChannel: {},
+      dependentsByAttachment: {},
+      meta: {
+        authoritative: true,
+        version: 1,
+        reason: 'test',
+      },
+    };
+
+    const result = await computeSheetSnapshot({
+      sheetDocumentId: 'sheet-doc-targeted-ai-chain',
+      workbookData: workbook,
+      activeSheetId: 'sheet-1',
+      changedSignals: [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'A1' }],
+      explicitTargetCellMap: { 'sheet-1': { A1: true } },
+      computeReasonAI: 'edit-commit',
+      waitForPendingAI: true,
+    });
+
+    const cells = result.workbook.sheets['sheet-1'].cells;
+    assert.equal(cells.A1.state, 'resolved');
+    assert.equal(cells.B1.state, 'resolved');
+    assert.equal(cells.C1.state, 'resolved');
+    assert.equal(cells.B1.value, `ai-${promptSuffix}`);
+    assert.equal(cells.C1.value, `ai-${promptSuffix}`);
+    assert.equal(result.valuesBySheet['sheet-1'].B1, `ai-${promptSuffix}`);
+    assert.equal(result.valuesBySheet['sheet-1'].C1, `ai-${promptSuffix}`);
+  } finally {
+    AIService.prototype.requestChat = originalRequestChat;
+  }
+});
+
+test('computeSheetSnapshot can use calcGraphAuthoritative closure over explicit targets', async () => {
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '2',
+          sourceType: 'raw',
+          value: '2',
+          displayValue: '2',
+          state: 'resolved',
+          sourceVersion: 2,
+          computedVersion: 2,
+          dependencyVersion: 2,
+        },
+        B1: {
+          source: '=A1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'stale',
+          sourceVersion: 1,
+          computedVersion: 0,
+          dependencyVersion: 0,
+        },
+        C1: {
+          source: '=B1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'stale',
+          sourceVersion: 1,
+          computedVersion: 0,
+          dependencyVersion: 0,
+        },
+      },
+    },
+  };
+  workbook.dependencyGraph = {
+    byCell: {
+      'sheet-1:B1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+      'sheet-1:C1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'B1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+    },
+    dependentsByCell: {
+      'sheet-1:A1': ['sheet-1:B1'],
+      'sheet-1:B1': ['sheet-1:C1'],
+    },
+    dependentsByNamedRef: {},
+    dependentsByChannel: {},
+    dependentsByAttachment: {},
+    meta: { authoritative: true, version: 1, reason: 'test' },
+  };
+  const workbookWithStaleCalcGraph = attachCalcGraphRuntimeSnapshot(
+    workbook,
+    buildCalcGraphRuntimeSnapshot(workbook, {
+      documentId: 'sheet-doc-calc-graph-authoritative',
+      documentRevision: 'rev-1',
+      graphRevision: '9',
+    }),
+  );
+  const computeMetrics = {};
+
+  const result = await computeSheetSnapshot({
+    sheetDocumentId: 'sheet-doc-calc-graph-authoritative',
+    workbookData: workbookWithStaleCalcGraph,
+    activeSheetId: 'sheet-1',
+    documentRevision: 'rev-2',
+    changedSignals: [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'A1' }],
+    explicitTargetCellMap: { 'sheet-1': { A1: true } },
+    computeAuthorityMode: 'calcGraphAuthoritative',
+    computeMetrics,
+    waitForPendingAI: false,
+  });
+
+  const cells = result.workbook.sheets['sheet-1'].cells;
+  assert.equal(cells.B1.value, '2');
+  assert.equal(cells.C1.value, '2');
+  assert.equal(result.valuesBySheet['sheet-1'].B1, 2);
+  assert.equal(result.valuesBySheet['sheet-1'].C1, 2);
+  assert.equal(
+    computeMetrics.counts.calcGraphRuntimeSnapshotFallbackCount >= 1,
+    true,
+  );
+  assert.equal(
+    computeMetrics.details.calcGraphIndexResolutions.some(
+      (item) => item.fallbackReason === 'documentRevisionMismatch',
+    ),
+    true,
+  );
+});
+
+test('computeSheetSnapshot changed-closure policy ignores narrow explicit targets', async () => {
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '4',
+          sourceType: 'raw',
+          value: '4',
+          displayValue: '4',
+          state: 'resolved',
+          sourceVersion: 2,
+          computedVersion: 2,
+          dependencyVersion: 2,
+        },
+        B1: {
+          source: '=A1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'stale',
+          sourceVersion: 1,
+          computedVersion: 0,
+          dependencyVersion: 0,
+        },
+        C1: {
+          source: '=B1',
+          sourceType: 'formula',
+          value: '1',
+          displayValue: '1',
+          state: 'stale',
+          sourceVersion: 1,
+          computedVersion: 0,
+          dependencyVersion: 0,
+        },
+      },
+    },
+  };
+  workbook.dependencyGraph = {
+    byCell: {
+      'sheet-1:B1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+      'sheet-1:C1': {
+        cells: [{ sheetId: 'sheet-1', cellId: 'B1' }],
+        namedRefs: [],
+        channelLabels: [],
+        attachments: [],
+      },
+    },
+    dependentsByCell: {
+      'sheet-1:A1': ['sheet-1:B1'],
+      'sheet-1:B1': ['sheet-1:C1'],
+    },
+    dependentsByNamedRef: {},
+    dependentsByChannel: {},
+    dependentsByAttachment: {},
+    meta: { authoritative: true, version: 1, reason: 'test' },
+  };
+
+  const result = await computeSheetSnapshot({
+    sheetDocumentId: 'sheet-doc-policy-changed-closure',
+    workbookData: workbook,
+    activeSheetId: 'sheet-1',
+    changedSignals: [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'A1' }],
+    explicitTargetCellMap: { 'sheet-1': { A1: true } },
+    computePolicy: {
+      reason: 'manual-update',
+      targetPolicy: 'changed-closure',
+    },
+    waitForPendingAI: false,
+  });
+
+  const cells = result.workbook.sheets['sheet-1'].cells;
+  assert.equal(cells.B1.value, '4');
+  assert.equal(cells.C1.value, '4');
+  assert.equal(result.valuesBySheet['sheet-1'].B1, 4);
+  assert.equal(result.valuesBySheet['sheet-1'].C1, 4);
+  const calcGraph = readCalcGraphRuntimeSnapshot(result.workbook, {
+    documentId: 'sheet-doc-policy-changed-closure',
+  });
+  assert.equal(calcGraph.documentId, 'sheet-doc-policy-changed-closure');
+  assert.equal(
+    calcGraph.indexes.dependentsByCell['sheet-1:A1'][0],
+    'sheet-1:B1',
+  );
+});
+
 test('empty named cell render model shows its name as muted placeholder', () => {
   const app = {
     displayMode: 'values',
@@ -729,4 +1584,41 @@ test('grid billing error render shows top-up link', () => {
   assert.match(output.innerHTML, /href='\/billing\/top-up'/);
   assert.match(output.innerHTML, /Balance low/);
   assert.match(output.innerHTML, />Top up</);
+});
+
+test('grid value render hides hidden-context mentions outside formula view', () => {
+  const output = createMockNode('cell-output');
+  const cell = createMockNode('');
+  cell.dataset = {};
+  cell.children = [output];
+  const input = {
+    value: '',
+    style: createStyle(),
+    parentElement: cell,
+  };
+
+  GridManager.prototype.renderCellValue.call(
+    {
+      escapeHtml(value) {
+        return String(value || '');
+      },
+      escapeForDoubleQuotedString(value) {
+        return String(value || '');
+      },
+      renderMarkdown(value) {
+        return String(value || '');
+      },
+    },
+    input,
+    '@@A6 shot list for @A5',
+    false,
+    true,
+    {
+      highlightMentions: true,
+      hideHiddenContextMentions: true,
+    },
+  );
+
+  assert.doesNotMatch(output.innerHTML, /@@A6/);
+  assert.match(output.innerHTML, /@A5/);
 });

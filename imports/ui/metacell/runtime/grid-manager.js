@@ -582,7 +582,9 @@ export class GridManager {
       } else {
         var renderCellText = () => {
           if (opts.highlightMentions) {
-            return renderMentionTokensHtml(normalizedValue);
+            return renderMentionTokensHtml(normalizedValue, {
+              hideHiddenContext: opts.hideHiddenContextMentions === true,
+            });
           }
           return opts.literal
             ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')

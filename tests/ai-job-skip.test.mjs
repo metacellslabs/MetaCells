@@ -97,6 +97,9 @@ test('technical object string is not reusable as a computed AI result', () => {
     getCellDisplayValue() {
       return '[object Object]';
     },
+    getCellError() {
+      return '';
+    },
     getCellVersionInfo() {
       return { dependencySignature: 'deps-v1' };
     },
@@ -108,6 +111,50 @@ test('technical object string is not reusable as a computed AI result', () => {
       'sheet-1',
       'D4',
       '@@notion_pr_viral value prompt',
+      'deps-v1',
+      false,
+      false,
+    ),
+    false,
+  );
+});
+
+test('resolved AI cell is not reusable when source version is newer than computed result', () => {
+  const storageService = {
+    getGeneratedCellSource() {
+      return '';
+    },
+    getCellMeta() {
+      return { ai: { resultMode: 'table' } };
+    },
+    getCellState() {
+      return 'resolved';
+    },
+    getCellComputedValue() {
+      return 'old provider table';
+    },
+    getCellDisplayValue() {
+      return 'old provider table';
+    },
+    getCellError() {
+      return '';
+    },
+    getCellVersionInfo() {
+      return {
+        sourceVersion: 7,
+        computedVersion: 2,
+        dependencyVersion: 7,
+        dependencySignature: 'deps-v1',
+      };
+    },
+  };
+
+  assert.equal(
+    canReuseComputedCell(
+      storageService,
+      'sheet-1',
+      'A18',
+      'describe actors @A9:A13',
       'deps-v1',
       false,
       false,

@@ -4830,6 +4830,78 @@ describe('metacells', function () {
       assert.strictEqual(reconciled.error, 'advance job failed');
     });
 
+    it('does not fail running runs for queued advance jobs that have not started', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { Jobs, DeadLetterJobs } = await import('../imports/api/jobs/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await Jobs.removeAsync({});
+      await DeadLetterJobs.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Reconcile Queued Advance Run' },
+          definition: {
+            id: 'runtime-reconcile-queued-advance-run',
+            name: 'RUNTIME_RECONCILE_QUEUED_ADVANCE_RUN',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  dependsOn: ['capture-inputs'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-reconcile-queued-advance-run',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'A1',
+      });
+      await VirtualFormulaRuns.updateAsync(run._id, {
+        $set: {
+          status: 'running',
+          statusText: 'capture-inputs',
+          currentStepId: 'eval-output-source',
+          currentPhase: 'capture-inputs',
+          updatedAt: new Date(),
+        },
+      });
+
+      await Jobs.insertAsync({
+        type: 'virtual_formulas.advance_run',
+        status: 'queued',
+        attempts: 0,
+        maxAttempts: 20,
+        createdAt: new Date(Date.now() - 30_000),
+        updatedAt: new Date(Date.now() - 30_000),
+        timeoutMs: 120_000,
+        payload: {
+          runId: run._id,
+          reason: 'start-run',
+          stopAtStepIds: [],
+        },
+      });
+
+      const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
+      assert.strictEqual(reconciled.status, 'running');
+      assert.strictEqual(reconciled.error || '', '');
+    });
+
     it('processes await-external and derives runtime materialized output from eval-cell output', async function () {
       const {
         VirtualFormulaDefinitions,

@@ -1654,10 +1654,30 @@ export class AIService {
     }
 
     if (!rows.length) {
+      var commaDelimited =
+        source.length > 1 &&
+        source.every(function (line) {
+          return (String(line || '').match(/,/g) || []).length > 0;
+        });
+      var commaCount = commaDelimited
+        ? (String(source[0] || '').match(/,/g) || []).length
+        : 0;
+      if (commaDelimited) {
+        commaDelimited = source.every(function (line) {
+          return (String(line || '').match(/,/g) || []).length === commaCount;
+        });
+      }
       rows = source
         .map(function (line) {
-          return String(line || '')
-            .split(/\t|,/)
+          var rawLine = String(line || '');
+          var delimiter = /\t/.test(rawLine) ? /\t/ : commaDelimited ? /,/ : null;
+          if (!delimiter) {
+            return [rawLine.trim()].filter(function (cell) {
+              return cell !== '';
+            });
+          }
+          return rawLine
+            .split(delimiter)
             .map(function (cell) {
               return cell.trim();
             })

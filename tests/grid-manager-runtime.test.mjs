@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { GridManager } from '../imports/ui/metacell/runtime/grid-manager.js';
+import { ensureGridCapacityForCellIds } from '../imports/ui/metacell/runtime/grid-capacity-runtime.js';
 
 function createCell(width, height) {
   return {
@@ -125,4 +126,40 @@ test('grid surface coordinates are recomputed after column size changes', () => 
 
   assert.equal(beforeResize && beforeResize.colIndex, 2);
   assert.equal(afterResize && afterResize.colIndex, 1);
+});
+
+test('grid capacity can expand during bootstrap before editor bindings are installed', () => {
+  const app = {
+    gridRows: 1,
+    gridCols: 1,
+    activeCellId: 'A1',
+    inputs: [],
+    table: { rows: [] },
+    grid: {
+      rows: 1,
+      cols: 1,
+      appendColumns() {},
+      appendRows() {},
+      fitRowHeaderColumnWidth() {},
+      stabilizeHeaderMetrics() {},
+    },
+    formulaEngine: {
+      columnLabelToIndex(label) {
+        return label === 'B' ? 2 : 1;
+      },
+    },
+    setupColumnSort() {},
+    setupGridResizing() {},
+    applyActiveSheetLayout() {},
+    updateSortIcons() {},
+    getFirstAvailableInput() {
+      return null;
+    },
+    setActiveInput() {},
+    renderCurrentSheetFromStorage() {},
+  };
+
+  assert.doesNotThrow(() => ensureGridCapacityForCellIds(app, ['B2']));
+  assert.equal(app.gridRows, 2);
+  assert.equal(app.gridCols, 2);
 });

@@ -351,7 +351,83 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     function markClientRecomputeTargetsPending(sourceKeys) {
       var targets = Array.isArray(sourceKeys) ? sourceKeys : [];
       if (!targets.length) return false;
-      this.markServerRecomputeTargetsStale(targets);
+      if (!this.transientComputeOverlayByCell) {
+        this.transientComputeOverlayByCell = {};
+      }
+      var requestId = 'client-recompute:' + Date.now() + ':' + Math.random();
+      var expiresAt = Date.now() + 30000;
+      for (var i = 0; i < targets.length; i++) {
+        var parsed = this.parseDependencySourceKey(targets[i]);
+        if (!parsed) continue;
+        var raw = String(this.storage.getCellValue(parsed.sheetId, parsed.cellId) || '');
+        if (!this.isFormulaLikeRawValue(raw)) continue;
+        var key =
+          String(parsed.sheetId || '') +
+          ':' +
+          String(parsed.cellId || '').toUpperCase();
+        var placeholder = this.isExplicitAsyncFormulaRaw(raw)
+          ? getAsyncFormulaPlaceholder(this)
+          : '...';
+        this.transientComputeOverlayByCell[key] = {
+          requestId: requestId,
+          sheetId: parsed.sheetId,
+          cellId: parsed.cellId,
+          value: placeholder,
+          displayValue: placeholder,
+          state: this.isExplicitAsyncFormulaRaw(raw) ? 'pending' : 'stale',
+          error: '',
+          createdAt: Date.now(),
+          expiresAt: expiresAt,
+        };
+      }
+      return true;
+    };
+
+  SpreadsheetApp.prototype.getTransientComputeOverlayForCell =
+    function getTransientComputeOverlayForCell(sheetId, cellId) {
+      var overlays =
+        this.transientComputeOverlayByCell &&
+        typeof this.transientComputeOverlayByCell === 'object'
+          ? this.transientComputeOverlayByCell
+          : null;
+      if (!overlays) return null;
+      var key = String(sheetId || '') + ':' + String(cellId || '').toUpperCase();
+      var overlay =
+        overlays[key] && typeof overlays[key] === 'object' ? overlays[key] : null;
+      if (!overlay) return null;
+      if (Number(overlay.expiresAt || 0) && Number(overlay.expiresAt || 0) < Date.now()) {
+        delete overlays[key];
+        if (!this.transientComputeOverlayDiagnostics) {
+          this.transientComputeOverlayDiagnostics = [];
+        }
+        this.transientComputeOverlayDiagnostics.push({
+          sheetId: String(sheetId || ''),
+          cellId: String(cellId || '').toUpperCase(),
+          requestId: String(overlay.requestId || ''),
+          expiredAt: Date.now(),
+        });
+        if (this.transientComputeOverlayDiagnostics.length > 50) {
+          this.transientComputeOverlayDiagnostics.splice(
+            0,
+            this.transientComputeOverlayDiagnostics.length - 50,
+          );
+        }
+        return null;
+      }
+      return overlay;
+    };
+
+  SpreadsheetApp.prototype.clearTransientComputeOverlayForCell =
+    function clearTransientComputeOverlayForCell(sheetId, cellId) {
+      var overlays =
+        this.transientComputeOverlayByCell &&
+        typeof this.transientComputeOverlayByCell === 'object'
+          ? this.transientComputeOverlayByCell
+          : null;
+      if (!overlays) return false;
+      var key = String(sheetId || '') + ':' + String(cellId || '').toUpperCase();
+      if (!overlays[key]) return false;
+      delete overlays[key];
       return true;
     };
 

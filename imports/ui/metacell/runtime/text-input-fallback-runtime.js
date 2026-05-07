@@ -1,49 +1,19 @@
-function dispatchSyntheticInputEvent(input) {
-  if (!input || typeof input.dispatchEvent !== 'function') return;
-  var syntheticEvent = null;
-  if (typeof Event === 'function') {
-    syntheticEvent = new Event('input', { bubbles: true });
-  } else {
-    syntheticEvent = {
-      type: 'input',
-      bubbles: true,
-      defaultPrevented: false,
-    };
-  }
-  input.dispatchEvent(syntheticEvent);
-}
+import {
+  getEditableSurface,
+  getEditableSurfaceSelection,
+  getEditableSurfaceText,
+} from './editable-surface-runtime.js';
 
 export function insertTextIntoTextControl(input, text, options) {
   if (!input) return false;
-  var currentValue = String(input.value == null ? '' : input.value);
+  var currentValue = getEditableSurfaceText(input);
   var opts = options && typeof options === 'object' ? options : {};
-  var start =
-    typeof opts.start === 'number'
-      ? opts.start
-      : typeof input.selectionStart === 'number'
-        ? input.selectionStart
-        : currentValue.length;
-  var end =
-    typeof opts.end === 'number'
-      ? opts.end
-      : typeof input.selectionEnd === 'number'
-        ? input.selectionEnd
-        : start;
+  var selection = getEditableSurfaceSelection(input);
+  var start = typeof opts.start === 'number' ? opts.start : selection.start;
+  var end = typeof opts.end === 'number' ? opts.end : selection.end;
   start = Math.max(0, Math.min(start, currentValue.length));
   end = Math.max(start, Math.min(end, currentValue.length));
-  var insertedText = String(text == null ? '' : text);
-  var nextValue =
-    currentValue.slice(0, start) + insertedText + currentValue.slice(end);
-  input.value = nextValue;
-  var caret = start + insertedText.length;
-  if (typeof input.setSelectionRange === 'function') {
-    input.setSelectionRange(caret, caret);
-  } else {
-    input.selectionStart = caret;
-    input.selectionEnd = caret;
-  }
-  dispatchSyntheticInputEvent(input);
-  return true;
+  return getEditableSurface(input).replaceRange(start, end, text);
 }
 
 function getBeforeInputText(event) {
@@ -63,22 +33,17 @@ export function bindDeferredTextInsertionFallback(input) {
   input.addEventListener('beforeinput', function (event) {
     var text = getBeforeInputText(event);
     if (!text) return;
-    var beforeValue = String(input.value == null ? '' : input.value);
-    var start =
-      typeof input.selectionStart === 'number'
-        ? input.selectionStart
-        : beforeValue.length;
-    var end =
-      typeof input.selectionEnd === 'number'
-        ? input.selectionEnd
-        : start;
+    var beforeValue = getEditableSurfaceText(input);
+    var selection = getEditableSurfaceSelection(input);
+    var start = selection.start;
+    var end = selection.end;
     var token = {};
     input.__metacellsPendingTextInsertionFallback = token;
     setTimeout(function () {
       if (input.__metacellsPendingTextInsertionFallback !== token) return;
       input.__metacellsPendingTextInsertionFallback = null;
-      if (String(input.value == null ? '' : input.value) !== beforeValue) return;
-      insertTextIntoTextControl(input, text, { start: start, end: end });
+      if (getEditableSurfaceText(input) !== beforeValue) return;
+      getEditableSurface(input).replaceRange(start, end, text);
     }, 0);
   });
 

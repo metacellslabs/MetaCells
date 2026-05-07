@@ -1,0 +1,219 @@
+:root {
+  color: #172026;
+  background: #f4f6f7;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  border: 1px solid #c9d2d8;
+  background: #ffffff;
+  color: #172026;
+  cursor: pointer;
+  border-radius: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+button:hover {
+  border-color: #7d909b;
+}
+
+.review-console {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  height: 100vh;
+  min-width: 860px;
+}
+
+.sidebar {
+  background: #ffffff;
+  border-right: 1px solid #dce3e7;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.sidebar-header {
+  align-items: center;
+  border-bottom: 1px solid #e3e8ec;
+  display: flex;
+  justify-content: space-between;
+  padding: 12px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #43525a;
+}
+
+input,
+textarea {
+  border: 1px solid #c9d2d8;
+  border-radius: 6px;
+  color: #172026;
+  min-width: 0;
+  padding: 9px 10px;
+  resize: vertical;
+}
+
+.app-list,
+.task-list {
+  display: grid;
+  gap: 8px;
+  overflow: auto;
+  padding: 10px;
+}
+
+.app-list {
+  border-bottom: 1px solid #e3e8ec;
+  max-height: 220px;
+}
+
+.app-item,
+.task-item {
+  align-items: start;
+  display: grid;
+  gap: 4px;
+  height: auto;
+  justify-items: start;
+  padding: 10px;
+  text-align: left;
+}
+
+.app-item {
+  font-weight: 700;
+}
+
+.app-item.selected,
+.task-item.selected {
+  border-color: #2f6f7e;
+  background: #e9f5f7;
+}
+
+.task-item span {
+  font-weight: 700;
+}
+
+.muted {
+  color: #64747d;
+}
+
+.workspace {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.task-header {
+  align-items: center;
+  background: #ffffff;
+  border-bottom: 1px solid #dce3e7;
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+}
+
+.task-header p {
+  color: #64747d;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.task-header a {
+  border: 1px solid #c9d2d8;
+  border-radius: 6px;
+  color: #172026;
+  min-height: 36px;
+  padding: 8px 12px;
+  text-decoration: none;
+}
+
+.preview-shell {
+  min-height: 0;
+  padding: 8px;
+}
+
+iframe {
+  background: #ffffff;
+  border: 1px solid #c9d2d8;
+  border-radius: 4px;
+  height: 100%;
+  width: 100%;
+}
+
+.review-panel {
+  background: #ffffff;
+  border-top: 1px solid #dce3e7;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 10px 12px;
+}
+
+code {
+  background: #f0f3f5;
+  border-radius: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 2px 5px;
+}
+
+.actions {
+  align-items: end;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.primary {
+  background: #1f6d7a;
+  border-color: #1f6d7a;
+  color: #ffffff;
+}
+
+.message {
+  grid-column: 1 / -1;
+  color: #1f6d7a;
+  font-size: 13px;
+}
+
+.empty-state {
+  align-self: center;
+  color: #64747d;
+  justify-self: center;
+}

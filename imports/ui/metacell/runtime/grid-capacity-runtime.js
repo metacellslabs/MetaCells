@@ -178,8 +178,12 @@ function ensureGridCapacityForBounds(app, maxRow, maxCol) {
     startColumnIndex: previousCols + 1,
     startRowIndex: previousRows + 1,
   });
-  app.bindGridInputEvents();
-  app.bindHeaderSelectionEvents();
+  if (typeof app.bindGridInputEvents === 'function') {
+    app.bindGridInputEvents();
+  }
+  if (typeof app.bindHeaderSelectionEvents === 'function') {
+    app.bindHeaderSelectionEvents();
+  }
   app.applyActiveSheetLayout();
   app.updateSortIcons();
 

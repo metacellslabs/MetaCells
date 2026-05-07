@@ -28,10 +28,22 @@ import {
   createEmptyWorkbook,
 } from '../../../engine/server-workbook-storage-adapter.js';
 import {
+  attachCalcGraphRuntimeSnapshot,
+  buildCalcGraphRuntimeSnapshot,
+  calcGraphClosureToTargetCellMap,
+  diffTargetCellMaps,
+  getCalcGraphDownstreamClosure,
+  InMemoryCalcGraphAdapter,
+  readCalcGraphRuntimeSnapshot,
+  resolveCalcGraphRuntimeIndex,
+} from '../calc-graph/in-memory-calc-graph.js';
+import {
   getAIResultMode,
   isExplicitAsyncAIFormula,
   isGeneratedAIResultSource,
 } from '../../../lib/ai-formula.js';
+import { deriveCellComputeRuntimeStatus } from '../../../lib/compute-runtime-status.js';
+import { normalizeComputePolicy } from '../../../lib/compute-policy.js';
 import { debugLog } from '../../../lib/debug-log.js';
 
 function columnIndexToLabel(index) {
@@ -1057,6 +1069,122 @@ function addTargetCellToMap(targetMap, sheetId, cellId) {
   targetMap[normalizedSheetId][normalizedCellId] = true;
 }
 
+function countTargetCellMapCells(targetMap) {
+  const source = targetMap && typeof targetMap === 'object' ? targetMap : null;
+  if (!source) return 0;
+  return Object.keys(source).reduce(
+    (count, sheetId) =>
+      count +
+      Object.keys(
+        source[sheetId] && typeof source[sheetId] === 'object'
+          ? source[sheetId]
+          : {},
+      ).length,
+    0,
+  );
+}
+
+function buildCalcGraphShadowTargetCellMap(workbookData, changedSignals, options = {}) {
+  const signals = Array.isArray(changedSignals) ? changedSignals : [];
+  if (!signals.length) return null;
+  const resolution = resolveCalcGraphRuntimeIndex(workbookData, options);
+  if (typeof options.onResolution === 'function') {
+    options.onResolution(resolution);
+  }
+  const calcGraph = resolution.graph;
+  return calcGraphClosureToTargetCellMap(
+    getCalcGraphDownstreamClosure(calcGraph, signals),
+  );
+}
+
+function buildIncrementalCalcGraphShadowTargetCellMap({
+  workbookData,
+  changedSignals,
+  formulaEngine,
+  storageService,
+  channelPayloads,
+  documentId = '',
+  documentRevision = '',
+  onResolution = null,
+} = {}) {
+  const signals = Array.isArray(changedSignals) ? changedSignals : [];
+  if (!signals.length || !formulaEngine || !storageService) return null;
+  const formulaSignals = signals.filter((signal) => {
+    if (!signal || signal.kind !== 'cell') return false;
+    const sheetId = String(signal.sheetId || '');
+    const cellId = String(signal.cellId || '').toUpperCase();
+    if (!sheetId || !cellId) return false;
+    const rawValue = String(storageService.getCellValue(sheetId, cellId) || '');
+    const meta =
+      typeof storageService.getCellMeta === 'function'
+        ? storageService.getCellMeta(sheetId, cellId)
+        : null;
+    return !!rawValue && (getAIResultMode(rawValue, meta) || /^=/.test(rawValue));
+  });
+  if (!formulaSignals.length) return null;
+  const resolution = resolveCalcGraphRuntimeIndex(workbookData, {
+    documentId,
+    documentRevision,
+  });
+  if (typeof onResolution === 'function') {
+    onResolution(resolution);
+  }
+  const adapter = new InMemoryCalcGraphAdapter(resolution.graph);
+  adapter.workbookData =
+    workbookData && typeof workbookData === 'object' ? workbookData : {};
+  let updated = false;
+
+  for (let index = 0; index < formulaSignals.length; index += 1) {
+    const signal = formulaSignals[index] || {};
+    const sheetId = String(signal.sheetId || '');
+    const cellId = String(signal.cellId || '').toUpperCase();
+    if (!sheetId || !cellId) continue;
+    const rawValue = String(storageService.getCellValue(sheetId, cellId) || '');
+    const dependencyCollector = createDependencyCollector();
+    try {
+      formulaEngine.evaluateCell(
+        sheetId,
+        cellId,
+        {},
+        {
+          collectDependenciesOnly: true,
+          forceRefreshAI: false,
+          channelPayloads,
+          dependencyCollector,
+        },
+      );
+    } catch (_error) {}
+    const versionInfo =
+      typeof storageService.getCellVersionInfo === 'function'
+        ? storageService.getCellVersionInfo(sheetId, cellId) || {}
+        : {};
+    adapter.updateNodeDependencies({
+      sheetId,
+      cellId,
+      sourceVersion: Number(versionInfo.sourceVersion || 0),
+      dependencies: dependencyCollector.snapshot(),
+    });
+    updated = true;
+  }
+
+  if (!updated) return null;
+  return calcGraphClosureToTargetCellMap(
+    adapter.getDownstreamClosure({ changedSignals: signals }),
+  );
+}
+
+function normalizeComputeAuthorityMode(value) {
+  const normalized = String(value || '').trim();
+  if (
+    normalized === 'workbookGraph' ||
+    normalized === 'calcGraphShadow' ||
+    normalized === 'calcGraphAuthoritative'
+  ) {
+    return normalized;
+  }
+  return 'workbookGraph';
+}
+
 function buildExecutionTargetCellMap(workbookData, changedSignals) {
   const signals = Array.isArray(changedSignals) ? changedSignals : [];
   if (!signals.length) return null;
@@ -1625,10 +1753,22 @@ export function canReuseComputedCell(
     }
   }
   const versionInfo = storageService.getCellVersionInfo(sheetId, cellId);
-  return (
-    String(versionInfo.dependencySignature || '') ===
-    String(dependencySignature || '')
-  );
+  const derivedStatus = deriveCellComputeRuntimeStatus({
+    rawValue: raw,
+    metaValue: meta,
+    persistedState: state,
+    error:
+      storageService && typeof storageService.getCellError === 'function'
+        ? storageService.getCellError(sheetId, cellId)
+        : '',
+    sourceVersion: versionInfo.sourceVersion,
+    computedVersion: versionInfo.computedVersion,
+    dependencyVersion: versionInfo.dependencyVersion,
+    dependencySignature: versionInfo.dependencySignature,
+    expectedDependencySignature: dependencySignature,
+  });
+  if (!derivedStatus || derivedStatus.status !== 'resolved') return false;
+  return true;
 }
 
 function parseExpectedDriveSearchGeneratedCellCount(displayValue) {
@@ -1713,6 +1853,9 @@ export async function computeSheetSnapshot({
   explicitTargetCellMap = null,
   waitForPendingAI = true,
   computeMetrics = null,
+  computeAuthorityMode = 'workbookGraph',
+  computePolicy = null,
+  documentRevision = '',
 }) {
   const metrics =
     computeMetrics && typeof computeMetrics === 'object'
@@ -1751,6 +1894,71 @@ export async function computeSheetSnapshot({
     if (metrics.details[name].length >= limit) return;
     metrics.details[name].push(value);
   };
+  const buildRuntimeCalcGraphSnapshot = (workbookForGraph, reason = '') => {
+    const workbook =
+      workbookForGraph && typeof workbookForGraph === 'object'
+        ? workbookForGraph
+        : {};
+    const existingGraph = readCalcGraphRuntimeSnapshot(workbook, {
+      documentId: sheetDocumentId,
+      documentRevision,
+    });
+    const previousRevision = Number(existingGraph && existingGraph.graphRevision);
+    const graph = buildCalcGraphRuntimeSnapshot(workbook, {
+      documentId: sheetDocumentId,
+      documentRevision,
+      graphRevision:
+        Number.isFinite(previousRevision) && previousRevision > 0
+          ? String(previousRevision + 1)
+          : '1',
+      authoritative: false,
+    });
+    appendMetricDetail('calcGraphRuntimeSnapshots', {
+      reason: String(reason || ''),
+      graphRevision: graph ? graph.graphRevision : '',
+      nodeCount:
+        graph && graph.nodes && typeof graph.nodes === 'object'
+          ? Object.keys(graph.nodes).length
+          : 0,
+      edgeCount: graph && Array.isArray(graph.edges) ? graph.edges.length : 0,
+      rebuiltFromWorkbookGraph: !existingGraph,
+    });
+    return graph;
+  };
+  const attachRuntimeCalcGraphSnapshot = (workbookForGraph, reason = '') =>
+    attachCalcGraphRuntimeSnapshot(
+      workbookForGraph,
+      buildRuntimeCalcGraphSnapshot(workbookForGraph, reason),
+    );
+  const recordCalcGraphIndexResolution = (phase, resolution) => {
+    const source =
+      resolution && typeof resolution === 'object' ? resolution : {};
+    appendMetricDetail('calcGraphIndexResolutions', {
+      phase: String(phase || ''),
+      source: String(source.source || ''),
+      fallbackReason: String(source.fallbackReason || ''),
+      graphRevision: String(source.graph && source.graph.graphRevision || ''),
+      documentRevision: String(source.graph && source.graph.documentRevision || ''),
+      nodeCount:
+        source.graph && source.graph.nodes && typeof source.graph.nodes === 'object'
+          ? Object.keys(source.graph.nodes).length
+          : 0,
+      edgeCount:
+        source.graph && Array.isArray(source.graph.edges)
+          ? source.graph.edges.length
+          : 0,
+    });
+    if (source.source === 'runtimeSnapshot') return;
+    incrementMetric('calcGraphRuntimeSnapshotFallbackCount');
+    debugLog('computeAuthority', '[compute-authority][server]', {
+      traceId: settleTraceId,
+      phase: 'calc-graph-index-fallback',
+      comparePhase: String(phase || ''),
+      fallbackReason: String(source.fallbackReason || ''),
+      graphRevision: String(source.graph && source.graph.graphRevision || ''),
+      documentRevision: String(source.graph && source.graph.documentRevision || ''),
+    });
+  };
   const recordChannelFormulaInvocationMetric = (sheetId, cellId, invocation) => {
     const source = String(storageService.getCellValue(sheetId, cellId) || '');
     const payload =
@@ -1762,6 +1970,143 @@ export async function computeSheetSnapshot({
       connectorId: String(payload.connectorId || ''),
       kind: String(payload.kind || ''),
       channelLabel: String(payload.channelLabel || ''),
+    });
+  };
+  const recordDerivedStatusShadow = (
+    sheetId,
+    cellId,
+    rawValue,
+    expectedDependencySignature,
+  ) => {
+    const persistedState = String(storageService.getCellState(sheetId, cellId) || '');
+    const versionInfo = storageService.getCellVersionInfo(sheetId, cellId) || {};
+    const derived = deriveCellComputeRuntimeStatus({
+      rawValue,
+      metaValue:
+        typeof storageService.getCellMeta === 'function'
+          ? storageService.getCellMeta(sheetId, cellId)
+          : null,
+      persistedState,
+      error: storageService.getCellError(sheetId, cellId),
+      sourceVersion: versionInfo.sourceVersion,
+      computedVersion: versionInfo.computedVersion,
+      dependencyVersion: versionInfo.dependencyVersion,
+      dependencySignature: versionInfo.dependencySignature,
+      expectedDependencySignature,
+    });
+    if (!derived || !derived.status || derived.status === persistedState) return;
+    incrementMetric('derivedStatusMismatchCount');
+    appendMetricDetail('derivedStatusMismatches', {
+      sheetId: String(sheetId || ''),
+      cellId: String(cellId || '').toUpperCase(),
+      persistedState,
+      derivedStatus: derived.status,
+      reason: String(derived.reason || ''),
+    });
+    debugLog('computeAuthority', '[compute-authority][server]', {
+      traceId: settleTraceId,
+      phase: 'derived-status-shadow',
+      sheetId: String(sheetId || ''),
+      cellId: String(cellId || '').toUpperCase(),
+      persistedState,
+      derivedStatus: derived.status,
+      reason: String(derived.reason || ''),
+    });
+  };
+  const recordCalcGraphShadow = (
+    phase,
+    workbookForGraph,
+    signalsForClosure,
+    authoritativeTargetCellMap,
+  ) => {
+    const signals = Array.isArray(signalsForClosure) ? signalsForClosure : [];
+    if (!signals.length || !authoritativeTargetCellMap) return;
+    const shadowTargetCellMap = buildCalcGraphShadowTargetCellMap(
+      workbookForGraph,
+      signals,
+      {
+        documentId: sheetDocumentId,
+        documentRevision,
+        onResolution: (resolution) =>
+          recordCalcGraphIndexResolution(`${phase}:shadow`, resolution),
+      },
+    );
+    if (!shadowTargetCellMap) return;
+    const diff = diffTargetCellMaps(authoritativeTargetCellMap, shadowTargetCellMap);
+    appendMetricDetail('calcGraphShadowClosures', {
+      phase: String(phase || ''),
+      changedSignalCount: signals.length,
+      authoritativeCount: countTargetCellMapCells(authoritativeTargetCellMap),
+      shadowCount: countTargetCellMapCells(shadowTargetCellMap),
+      mismatch: !diff.equal,
+    });
+    if (diff.equal) return;
+    incrementMetric('calcGraphShadowMismatchCount');
+    appendMetricDetail('calcGraphShadowMismatches', {
+      phase: String(phase || ''),
+      changedSignalCount: signals.length,
+      onlyAuthoritative: diff.onlyLeft.slice(0, 25),
+      onlyShadow: diff.onlyRight.slice(0, 25),
+    });
+    debugLog('computeAuthority', '[compute-authority][server]', {
+      traceId: settleTraceId,
+      phase: 'calc-graph-shadow-mismatch',
+      comparePhase: String(phase || ''),
+      changedSignalCount: signals.length,
+      authoritativeCount: countTargetCellMapCells(authoritativeTargetCellMap),
+      shadowCount: countTargetCellMapCells(shadowTargetCellMap),
+      onlyAuthoritative: diff.onlyLeft.slice(0, 25),
+      onlyShadow: diff.onlyRight.slice(0, 25),
+    });
+  };
+  const recordIncrementalCalcGraphShadow = (
+    phase,
+    workbookForGraph,
+    signalsForClosure,
+    authoritativeTargetCellMap,
+  ) => {
+    const signals = Array.isArray(signalsForClosure) ? signalsForClosure : [];
+    if (!signals.length || !authoritativeTargetCellMap) return;
+    const incrementalTargetCellMap = buildIncrementalCalcGraphShadowTargetCellMap({
+      workbookData: workbookForGraph,
+      changedSignals: signals,
+      formulaEngine,
+      storageService,
+      channelPayloads,
+      documentId: sheetDocumentId,
+      documentRevision,
+      onResolution: (resolution) =>
+        recordCalcGraphIndexResolution(`${phase}:incremental`, resolution),
+    });
+    if (!incrementalTargetCellMap) return;
+    const diff = diffTargetCellMaps(
+      authoritativeTargetCellMap,
+      incrementalTargetCellMap,
+    );
+    appendMetricDetail('calcGraphIncrementalShadowClosures', {
+      phase: String(phase || ''),
+      changedSignalCount: signals.length,
+      authoritativeCount: countTargetCellMapCells(authoritativeTargetCellMap),
+      shadowCount: countTargetCellMapCells(incrementalTargetCellMap),
+      mismatch: !diff.equal,
+    });
+    if (diff.equal) return;
+    incrementMetric('calcGraphIncrementalShadowMismatchCount');
+    appendMetricDetail('calcGraphIncrementalShadowMismatches', {
+      phase: String(phase || ''),
+      changedSignalCount: signals.length,
+      onlyAuthoritative: diff.onlyLeft.slice(0, 25),
+      onlyShadow: diff.onlyRight.slice(0, 25),
+    });
+    debugLog('computeAuthority', '[compute-authority][server]', {
+      traceId: settleTraceId,
+      phase: 'calc-graph-incremental-shadow-mismatch',
+      comparePhase: String(phase || ''),
+      changedSignalCount: signals.length,
+      authoritativeCount: countTargetCellMapCells(authoritativeTargetCellMap),
+      shadowCount: countTargetCellMapCells(incrementalTargetCellMap),
+      onlyAuthoritative: diff.onlyLeft.slice(0, 25),
+      onlyShadow: diff.onlyRight.slice(0, 25),
     });
   };
   const measureAsync = async (name, callback) => {
@@ -1867,7 +2212,10 @@ export async function computeSheetSnapshot({
     try {
       incrementMetric('persistSnapshotCount');
       await measureAsync('persistSnapshotMs', async () =>
-        persistWorkbook(rawStorage.snapshot(), persistOptions),
+        persistWorkbook(
+          attachRuntimeCalcGraphSnapshot(rawStorage.snapshot(), 'persist-snapshot'),
+          persistOptions,
+        ),
       );
     } catch (error) {
       if (isConflictError(error)) {
@@ -1879,6 +2227,7 @@ export async function computeSheetSnapshot({
 
   const queuedAIInvalidationSignals = new Map();
   let queuedAIInvalidationPromise = null;
+  let lastAsyncCompletionTargetCellMap = null;
 
   const enqueueAIInvalidationSignal = (queueMeta) => {
     const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
@@ -2135,9 +2484,93 @@ export async function computeSheetSnapshot({
         !isDependencyGraphAuthoritative(rawStorage.snapshot())
           ? getRebuiltWorkbook(rawStorage.snapshot())
           : rawStorage.snapshot();
+      const asyncGraphAuthoritative =
+        isDependencyGraphAuthoritative(asyncTargetWorkbook);
+      const asyncCalcGraphTargetCellMap =
+        activeComputeAuthorityMode === 'calcGraphAuthoritative' &&
+        activeComputePolicy.targetPolicy !== 'full'
+          ? buildIncrementalCalcGraphShadowTargetCellMap({
+              workbookData: asyncTargetWorkbook,
+              changedSignals: asyncChangedSignals,
+              formulaEngine,
+              storageService,
+              channelPayloads,
+              documentId: sheetDocumentId,
+              documentRevision,
+              onResolution: (resolution) =>
+                recordCalcGraphIndexResolution(
+                  'async-completion:authoritative',
+                  resolution,
+                ),
+            }) ||
+            buildCalcGraphShadowTargetCellMap(
+              asyncTargetWorkbook,
+              asyncChangedSignals,
+              {
+                documentId: sheetDocumentId,
+                documentRevision,
+                onResolution: (resolution) =>
+                  recordCalcGraphIndexResolution(
+                    'async-completion:authoritative',
+                    resolution,
+                  ),
+              },
+            )
+          : null;
       const asyncTargetCellMap =
-        explicitTargetCellMap ||
-        buildTargetCellMap(asyncTargetWorkbook, asyncChangedSignals);
+        activeComputePolicy.targetPolicy === 'full'
+          ? null
+          : asyncCalcGraphTargetCellMap ||
+            buildTargetCellMap(
+              asyncTargetWorkbook,
+              asyncChangedSignals,
+            );
+      lastAsyncCompletionTargetCellMap = asyncTargetCellMap;
+      appendMetricDetail('computeAuthorityDecisions', {
+        phase: 'async-completion',
+        mode: activeComputePolicy.targetPolicy === 'full'
+          ? 'fullPolicy'
+          : asyncCalcGraphTargetCellMap
+          ? 'calcGraphAuthoritative'
+          : asyncGraphAuthoritative
+            ? 'workbookGraph'
+            : 'signatureScanFallback',
+        authorityMode: activeComputeAuthorityMode,
+        targetPolicy: activeComputePolicy.targetPolicy,
+        changedSignalCount: asyncChangedSignals.length,
+        closureSize: countTargetCellMapCells(asyncTargetCellMap),
+        explicitTargetCount: countTargetCellMapCells(explicitTargetCellMap),
+        fullWorkbookFallback: !asyncTargetCellMap,
+      });
+      debugLog('computeAuthority', '[compute-authority][server]', {
+        traceId: settleTraceId,
+        phase: 'async-completion',
+        mode: activeComputePolicy.targetPolicy === 'full'
+          ? 'fullPolicy'
+          : asyncCalcGraphTargetCellMap
+          ? 'calcGraphAuthoritative'
+          : asyncGraphAuthoritative
+            ? 'workbookGraph'
+            : 'signatureScanFallback',
+        authorityMode: activeComputeAuthorityMode,
+        targetPolicy: activeComputePolicy.targetPolicy,
+        changedSignalCount: asyncChangedSignals.length,
+        closureSize: countTargetCellMapCells(asyncTargetCellMap),
+        explicitTargetCount: countTargetCellMapCells(explicitTargetCellMap),
+        fullWorkbookFallback: !asyncTargetCellMap,
+      });
+      recordCalcGraphShadow(
+        'async-completion',
+        asyncTargetWorkbook,
+        asyncChangedSignals,
+        asyncTargetCellMap,
+      );
+      recordIncrementalCalcGraphShadow(
+        'async-completion',
+        asyncTargetWorkbook,
+        asyncChangedSignals,
+        asyncTargetCellMap,
+      );
       for (let i = 0; i < orderedSheetIds.length; i += 1) {
         const sheetId = orderedSheetIds[i];
         const evaluationPlan =
@@ -2465,6 +2898,20 @@ export async function computeSheetSnapshot({
   const errorsBySheet = {};
   const dependenciesBySheet = {};
   const processedEventIdsBySheet = {};
+  const activeComputePolicy = normalizeComputePolicy({
+    ...(computePolicy && typeof computePolicy === 'object' ? computePolicy : {}),
+    reason:
+      computeReasonAI ||
+      (computePolicy && typeof computePolicy === 'object' ? computePolicy.reason : '') ||
+      'unknown',
+    forceRefreshAI,
+    manualTriggerAI,
+    hasExplicitTargets: !!explicitTargetCellMap,
+    computeAuthorityMode,
+  });
+  const activeComputeAuthorityMode = normalizeComputeAuthorityMode(
+    activeComputePolicy.authorityMode || computeAuthorityMode,
+  );
   const targetWorkbookData =
     !forceRefreshAI &&
     !isDependencyGraphAuthoritative(workbookData)
@@ -2476,17 +2923,97 @@ export async function computeSheetSnapshot({
   const shouldNarrowAsyncExecutionToSourceOnly =
     normalizedComputeReasonAI === 'edit-commit' ||
     normalizedComputeReasonAI === 'raw-edit';
+  const hasChangedSignals = Array.isArray(changedSignals) && changedSignals.length > 0;
+  const targetPolicyUsesFullWorkbook = activeComputePolicy.targetPolicy === 'full';
+  const targetPolicyUsesServerChangedClosure =
+    (activeComputePolicy.targetPolicy === 'changed-closure' ||
+      activeComputePolicy.targetPolicy === 'repair') &&
+    hasChangedSignals;
+  const policyExplicitTargetCellMap =
+    targetPolicyUsesFullWorkbook || targetPolicyUsesServerChangedClosure
+      ? null
+      : explicitTargetCellMap;
   const executionTargetCellMap =
     !forceRefreshAI &&
     !manualTriggerAI &&
+    !targetPolicyUsesFullWorkbook &&
     shouldNarrowAsyncExecutionToSourceOnly
       ? buildExecutionTargetCellMap(targetWorkbookData, changedSignals)
       : null;
-  const targetCellMap = forceRefreshAI
+  const calcGraphAuthoritativeTargetCellMap =
+    activeComputeAuthorityMode === 'calcGraphAuthoritative' &&
+    !forceRefreshAI &&
+    !targetPolicyUsesFullWorkbook
+      ? buildIncrementalCalcGraphShadowTargetCellMap({
+          workbookData: targetWorkbookData,
+          changedSignals,
+          formulaEngine,
+          storageService,
+          channelPayloads,
+          documentId: sheetDocumentId,
+          documentRevision,
+          onResolution: (resolution) =>
+            recordCalcGraphIndexResolution('initial:authoritative', resolution),
+        }) ||
+        buildCalcGraphShadowTargetCellMap(targetWorkbookData, changedSignals, {
+          documentId: sheetDocumentId,
+          documentRevision,
+          onResolution: (resolution) =>
+            recordCalcGraphIndexResolution('initial:authoritative', resolution),
+        })
+      : null;
+  const targetCellMap = forceRefreshAI || targetPolicyUsesFullWorkbook
     ? null
-    : executionTargetCellMap ||
-      explicitTargetCellMap ||
+    : calcGraphAuthoritativeTargetCellMap ||
+      executionTargetCellMap ||
+      policyExplicitTargetCellMap ||
       buildTargetCellMap(targetWorkbookData, changedSignals);
+  const targetMapMode = forceRefreshAI
+    ? 'fullRefresh'
+    : targetPolicyUsesFullWorkbook
+      ? 'fullPolicy'
+    : calcGraphAuthoritativeTargetCellMap
+      ? 'calcGraphAuthoritative'
+      : executionTargetCellMap
+      ? 'executionSourceOnly'
+      : policyExplicitTargetCellMap
+        ? 'explicitTargets'
+        : isDependencyGraphAuthoritative(targetWorkbookData)
+          ? 'workbookGraph'
+          : 'signatureScanFallback';
+  appendMetricDetail('computeAuthorityDecisions', {
+    phase: 'initial',
+    mode: targetMapMode,
+    authorityMode: activeComputeAuthorityMode,
+    targetPolicy: activeComputePolicy.targetPolicy,
+    changedSignalCount: Array.isArray(changedSignals) ? changedSignals.length : 0,
+    closureSize: countTargetCellMapCells(targetCellMap),
+    explicitTargetCount: countTargetCellMapCells(explicitTargetCellMap),
+    fullWorkbookFallback: !targetCellMap,
+  });
+  debugLog('computeAuthority', '[compute-authority][server]', {
+    traceId: settleTraceId,
+    phase: 'initial',
+    mode: targetMapMode,
+    authorityMode: activeComputeAuthorityMode,
+    targetPolicy: activeComputePolicy.targetPolicy,
+    changedSignalCount: Array.isArray(changedSignals) ? changedSignals.length : 0,
+    closureSize: countTargetCellMapCells(targetCellMap),
+    explicitTargetCount: countTargetCellMapCells(explicitTargetCellMap),
+    fullWorkbookFallback: !targetCellMap,
+  });
+  recordCalcGraphShadow(
+    'initial',
+    targetWorkbookData,
+    changedSignals,
+    targetCellMap,
+  );
+  recordIncrementalCalcGraphShadow(
+    'initial',
+    targetWorkbookData,
+    changedSignals,
+    targetCellMap,
+  );
   const shouldSkipUntargetedManualAI =
     manualTriggerAI &&
     !forceRefreshAI &&
@@ -2498,7 +3025,10 @@ export async function computeSheetSnapshot({
     return {
       values: {},
       valuesBySheet,
-      workbook: rawStorage.snapshot(),
+      workbook: attachRuntimeCalcGraphSnapshot(
+        rawStorage.snapshot(),
+        'manual-skip',
+      ),
     };
   }
 
@@ -2637,7 +3167,7 @@ export async function computeSheetSnapshot({
     );
   }
 
-  const evaluateWorkbook = async () => {
+  const evaluateWorkbook = async (targetMapOverride = targetCellMap) => {
     for (
       let sheetIndex = 0;
       sheetIndex < orderedSheetIds.length;
@@ -2652,12 +3182,18 @@ export async function computeSheetSnapshot({
         typeof formulaEngine.buildEvaluationPlan === 'function'
           ? formulaEngine.buildEvaluationPlan(sheetId)
           : formulaEngine.cellIds;
+      const currentTargetCellMap =
+        targetMapOverride && typeof targetMapOverride === 'object'
+          ? targetMapOverride
+          : null;
       const targetCells =
-        targetCellMap && targetCellMap[sheetId] ? targetCellMap[sheetId] : null;
+        currentTargetCellMap && currentTargetCellMap[sheetId]
+          ? currentTargetCellMap[sheetId]
+          : null;
 
       for (let i = 0; i < evaluationPlan.length; i += 1) {
         const cellId = evaluationPlan[i];
-        if (targetCellMap && !targetCells?.[cellId]) {
+        if (currentTargetCellMap && !targetCells?.[cellId]) {
           continue;
         }
         const rawValue = storageService.getCellValue(sheetId, cellId);
@@ -2689,6 +3225,12 @@ export async function computeSheetSnapshot({
           channelPayloads,
           dependencySignatureCache,
           channelPayloadSignature,
+        );
+        recordDerivedStatusShadow(
+          sheetId,
+          cellId,
+          rawValue,
+          storedDependencySignature,
         );
         if (
           canReuseComputedCell(
@@ -2944,7 +3486,10 @@ export async function computeSheetSnapshot({
     return {
       values: valuesBySheet[activeSheetId] || {},
       valuesBySheet,
-      workbook: rawStorage.snapshot(),
+      workbook: attachRuntimeCalcGraphSnapshot(
+        rawStorage.snapshot(),
+        'final-no-wait',
+      ),
     };
   }
 
@@ -2969,7 +3514,11 @@ export async function computeSheetSnapshot({
       round: aiSettleRound,
       elapsedMs: 0,
     });
+    lastAsyncCompletionTargetCellMap = null;
     await aiService.waitForPendingRequests();
+    if (queuedAIInvalidationPromise) {
+      await queuedAIInvalidationPromise;
+    }
     debugLog('aiSettleLoop', '[ai-settle][server]', {
       traceId: settleTraceId,
       step: 'settle.wait.done',
@@ -2986,13 +3535,25 @@ export async function computeSheetSnapshot({
     // Re-run evaluateWorkbook() so valuesBySheet gets the correct (non-'...') values.
     // This also ensures rawStorage is updated for shared-request cases.
     const reevaluateStartedAt = Date.now();
+    const settleTargetCellMap =
+      lastAsyncCompletionTargetCellMap ||
+      (!forceRefreshAI
+        ? buildTargetCellMap(rawStorage.snapshot(), changedSignals)
+        : null) ||
+      targetCellMap;
     debugLog('aiSettleLoop', '[ai-settle][server]', {
       traceId: settleTraceId,
       step: 'settle.reevaluate.start',
       round: aiSettleRound,
       elapsedMs: 0,
+      targetMode: lastAsyncCompletionTargetCellMap
+        ? 'async-completion-closure'
+        : targetCellMap
+          ? 'initial-target-map'
+          : 'full-workbook',
+      targetCount: countTargetCellMapCells(settleTargetCellMap),
     });
-    await evaluateWorkbook();
+    await evaluateWorkbook(settleTargetCellMap);
     debugLog('aiSettleLoop', '[ai-settle][server]', {
       traceId: settleTraceId,
       step: 'settle.reevaluate.done',
@@ -3005,6 +3566,6 @@ export async function computeSheetSnapshot({
   return {
     values: valuesBySheet[activeSheetId] || {},
     valuesBySheet,
-    workbook: rawStorage.snapshot(),
+    workbook: attachRuntimeCalcGraphSnapshot(rawStorage.snapshot(), 'final'),
   };
 }

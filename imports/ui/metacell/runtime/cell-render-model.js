@@ -20,6 +20,10 @@ var LOCAL_MENTION_REFERENCE_PATTERN = new RegExp(
   `@(${CELL_REFERENCE_SOURCE})`,
   'g',
 );
+var HIDDEN_CONTEXT_MENTION_PATTERN = new RegExp(
+  `@@(?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!${CELL_REFERENCE_SOURCE}|@@${CELL_REFERENCE_SOURCE}|@@[A-Za-z_][A-Za-z0-9_]*`,
+  'g',
+);
 
 var dateFormatterCache = {};
 var numberFormatterCache = {};
@@ -209,13 +213,85 @@ function stripLeadingShortcutMarkers(text) {
   return String(text == null ? '' : text).trim();
 }
 
+function stripHiddenContextMentions(text) {
+  return String(text == null ? '' : text)
+    .replace(HIDDEN_CONTEXT_MENTION_PATTERN, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getPromptVisibleSheetId(app) {
+  if (!app) return '';
+  if (typeof app.getVisibleSheetId === 'function') {
+    return String(app.getVisibleSheetId() || '');
+  }
+  return String(app.activeSheetId || '');
+}
+
+function getPromptSheetIdByName(app, sheetName) {
+  if (!app || typeof app.findSheetIdByName !== 'function') return '';
+  return String(app.findSheetIdByName(sheetName) || '');
+}
+
+function readPromptMentionDisplayValue(app, sheetId, cellId) {
+  if (!app || !app.storage || !sheetId || !cellId) return null;
+  var normalizedCellId = normalizeCellReference(cellId);
+  if (!normalizedCellId) return null;
+  var storage = app.storage;
+  var displayValue =
+    typeof storage.getCellDisplayValue === 'function'
+      ? storage.getCellDisplayValue(sheetId, normalizedCellId)
+      : '';
+  if (String(displayValue == null ? '' : displayValue) !== '') {
+    return String(displayValue);
+  }
+  var computedValue =
+    typeof storage.getCellComputedValue === 'function'
+      ? storage.getCellComputedValue(sheetId, normalizedCellId)
+      : '';
+  if (String(computedValue == null ? '' : computedValue) !== '') {
+    return String(computedValue);
+  }
+  var rawValue =
+    typeof storage.getCellValue === 'function'
+      ? storage.getCellValue(sheetId, normalizedCellId)
+      : '';
+  if (String(rawValue == null ? '' : rawValue) !== '') {
+    return String(rawValue);
+  }
+  return null;
+}
+
+function resolveVisiblePromptMentions(app, text) {
+  var source = String(text == null ? '' : text);
+  if (!source || !app || !app.storage) return source;
+  var visibleSheetId = getPromptVisibleSheetId(app);
+  var withSheetRefs = source.replace(
+    SHEET_MENTION_REFERENCE_PATTERN,
+    function (match, quoted, plain, cellId) {
+      var sheetId = getPromptSheetIdByName(app, quoted || plain || '');
+      var value = readPromptMentionDisplayValue(app, sheetId, cellId);
+      return value == null ? match : value;
+    },
+  );
+  return withSheetRefs.replace(LOCAL_MENTION_REFERENCE_PATTERN, function (
+    match,
+    cellId,
+  ) {
+    var value = readPromptMentionDisplayValue(app, visibleSheetId, cellId);
+    return value == null ? match : value;
+  });
+}
+
 export function getVisibleAIFormulaPrompt(app, rawValue, metaValue) {
-  void app;
   var raw = String(rawValue == null ? '' : rawValue);
   if (!raw) return '';
   var mode = getAIResultMode(raw, metaValue);
   if (mode === 'value' || mode === 'list' || mode === 'table') {
-    return stripChannelMentions(stripLeadingShortcutMarkers(raw));
+    var visiblePrompt = stripHiddenContextMentions(
+      stripChannelMentions(stripLeadingShortcutMarkers(raw)),
+    );
+    return resolveVisiblePromptMentions(app, visiblePrompt);
   }
   return '';
 }
@@ -506,6 +582,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     ? opts.raw
     : app.storage.getCellValue(targetSheetId, normalizedCellId);
   var raw = String(rawSource == null ? '' : rawSource);
+  var showFormulas = opts.showFormulas === true;
   var storedDisplaySource = Object.prototype.hasOwnProperty.call(
     opts,
     'storedDisplay',
@@ -537,6 +614,30 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     ? opts.errorHint
     : app.storage.getCellError(targetSheetId, normalizedCellId);
   var errorHint = String(errorHintSource == null ? '' : errorHintSource);
+  var transientComputeOverlay =
+    !showFormulas &&
+    app &&
+    typeof app.getTransientComputeOverlayForCell === 'function'
+      ? app.getTransientComputeOverlayForCell(targetSheetId, normalizedCellId)
+      : null;
+  if (transientComputeOverlay) {
+    if (Object.prototype.hasOwnProperty.call(transientComputeOverlay, 'displayValue')) {
+      storedDisplay = String(transientComputeOverlay.displayValue == null
+        ? ''
+        : transientComputeOverlay.displayValue);
+    }
+    if (Object.prototype.hasOwnProperty.call(transientComputeOverlay, 'value')) {
+      storedComputed = String(transientComputeOverlay.value == null
+        ? ''
+        : transientComputeOverlay.value);
+    }
+    if (Object.prototype.hasOwnProperty.call(transientComputeOverlay, 'state')) {
+      cellState = String(transientComputeOverlay.state || cellState);
+    }
+    if (Object.prototype.hasOwnProperty.call(transientComputeOverlay, 'error')) {
+      errorHint = String(transientComputeOverlay.error || '');
+    }
+  }
   var generatedBySource = Object.prototype.hasOwnProperty.call(
     opts,
     'generatedBy',
@@ -553,7 +654,6 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
       ? app.isEditingCell(app.inputById[normalizedCellId] || null)
       : false;
   var literalDisplay = false;
-  var showFormulas = opts.showFormulas === true;
   var isChannelCommand = isChannelSendCommandRaw(raw);
   var displayValue = showFormulas
     ? String(raw || '')

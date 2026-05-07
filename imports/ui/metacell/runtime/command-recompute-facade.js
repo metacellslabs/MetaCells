@@ -1,4 +1,5 @@
 import { debugLog } from '../../../lib/debug-log.js';
+import { normalizeComputePolicy } from '../../../lib/compute-policy.js';
 
 function hasPendingPersistence(app) {
   return !!(app && typeof app.hasPendingPersistence === 'function' && app.hasPendingPersistence());
@@ -224,6 +225,10 @@ export function requestRecompute(app, options) {
         typeof opts.computeOptions === 'object' &&
         opts.computeOptions.skipExpectedRevision
       ),
+      computeAuthorityMode:
+        opts.computeOptions && typeof opts.computeOptions === 'object'
+          ? String(opts.computeOptions.computeAuthorityMode || '')
+          : '',
       targetCellIds:
         opts.computeOptions &&
         typeof opts.computeOptions === 'object' &&
@@ -248,6 +253,24 @@ export function requestRecompute(app, options) {
         ? computeOptionsSource.computeReasonAI
         : reason,
   };
+  var initialTargetCellIds = Array.isArray(computeOptions.targetCellIds)
+    ? computeOptions.targetCellIds
+    : [];
+  var computePolicy = normalizeComputePolicy({
+    ...(computeOptions.computePolicy && typeof computeOptions.computePolicy === 'object'
+      ? computeOptions.computePolicy
+      : {}),
+    reason: computeOptions.computeReason || computeOptions.computeReasonAI || reason,
+    localMutation,
+    forceRefreshAI: !!computeOptions.forceRefreshAI,
+    manualTriggerAI: !!computeOptions.manualTriggerAI,
+    hasExplicitTargets: initialTargetCellIds.length > 0,
+    computeAuthorityMode: computeOptions.computeAuthorityMode,
+  });
+  computeOptions.computePolicy = computePolicy;
+  if (!String(computeOptions.computeAuthorityMode || '').trim()) {
+    computeOptions.computeAuthorityMode = computePolicy.authorityMode;
+  }
   var preferServerRefresh =
     shouldPreferServerRefresh(
       reason,
@@ -284,6 +307,8 @@ export function requestRecompute(app, options) {
     manualTriggerAI: !!computeOptions.manualTriggerAI,
     bypassPendingEdit: !!computeOptions.bypassPendingEdit,
     skipExpectedRevision: !!computeOptions.skipExpectedRevision,
+    computeAuthorityMode: String(computeOptions.computeAuthorityMode || ''),
+    targetPolicy: String(computePolicy.targetPolicy || ''),
     targetCellIds: targetCellIds.length,
   });
   if (
@@ -300,6 +325,8 @@ export function requestRecompute(app, options) {
       targetCellIds: targetCellIds,
       forceRefreshAI: !!computeOptions.forceRefreshAI,
       manualTriggerAI: !!computeOptions.manualTriggerAI,
+      computeAuthorityMode: String(computeOptions.computeAuthorityMode || ''),
+      targetPolicy: String(computePolicy.targetPolicy || ''),
       ts: Date.now(),
     });
     var refreshResult = app.refreshVisibleSheetFromServer(computeOptions);
@@ -315,6 +342,8 @@ export function requestRecompute(app, options) {
     targetCellIds: targetCellIds,
     forceRefreshAI: !!computeOptions.forceRefreshAI,
     manualTriggerAI: !!computeOptions.manualTriggerAI,
+    computeAuthorityMode: String(computeOptions.computeAuthorityMode || ''),
+    targetPolicy: String(computePolicy.targetPolicy || ''),
     ts: Date.now(),
   });
   var computeResult = app.computeAll(computeOptions);

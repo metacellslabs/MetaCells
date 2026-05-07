@@ -425,6 +425,12 @@ For the current production app deployment:
 
 - public app origin: `https://app.metacells.dev`
 - backend/origin host: `app.metacells.dev`
+- server deploy path: `/opt/MetaCells` (this directory is the `apps/app`
+  application root, not the workspace root)
+- SSH transport may use the operator host alias `metacells.prod`, but
+  production env values such as `APP_DOMAIN`, `ROOT_URL`, and
+  `METACELLS_PUBLIC_APP_URL` must stay on the public `app.metacells.dev`
+  origin
 - Google OAuth callback:
   `https://app.metacells.dev/api/auth/google/callback`
 

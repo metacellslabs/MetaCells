@@ -1026,6 +1026,34 @@ function summarizeResultPatch(resultPatch, rootCellRef) {
   };
 }
 
+function buildMobileTextFromOutputCells(output) {
+  const cells = asPlainObject(asPlainObject(output).cells);
+  const entries = sortCellEntries(Object.entries(cells));
+  if (!entries.length) return '';
+  return entries
+    .map(([cellRef, value]) => `${cellRef}: ${String(value == null ? '' : value)}`)
+    .join('\n');
+}
+
+function resolveMobileSummaryResultText(summary, fallbackStatusText = '') {
+  const source = asPlainObject(summary);
+  const direct = normalizeMobileText(source.resultText);
+  if (direct) return direct;
+  const cellsText = buildMobileTextFromOutputCells(source.output);
+  if (cellsText) return cellsText;
+  const statusText = normalizeMobileText(fallbackStatusText);
+  const generic = ['completed', 'complete', 'done', 'finalize', 'finalized'].includes(
+    statusText.toLowerCase(),
+  );
+  return generic ? '' : statusText;
+}
+
+function buildMobileTextFromRunResultPatch(run) {
+  const patch = asPlainObject(run && run.resultPatch);
+  const cells = asPlainObject(patch.cells);
+  return buildMobileTextFromOutputCells({ cells });
+}
+
 function escapeHtmlForPdf(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;')
@@ -2576,7 +2604,9 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         output: attachmentResult.output,
       };
     }
-    const summaryText = normalizeMobileText(summary.resultText);
+    const summaryText =
+      resolveMobileSummaryResultText(summary, latestRun && latestRun.statusText) ||
+      buildMobileTextFromRunResultPatch(latestRun);
     const statusText = normalizeMobileText(latestRun && latestRun.statusText);
     if (!summaryText && looksLikeStepLabel(statusText)) {
       shouldCleanupSheet = true;
@@ -2592,11 +2622,12 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       runId: String(latestRun._id || ''),
       status: normalizeMobileText(latestRun.status).toLowerCase() || 'completed',
       statusText: normalizeMobileText(summary.statusText) || statusText,
+      resultPatch: asPlainObject(latestRun && latestRun.resultPatch),
       run: latestRun,
       usedRunner: 'virtual-formulas',
       resultText: attachmentResult
         ? normalizeMobileText(attachmentResult.resultText)
-        : summaryText || statusText || 'Automation completed.',
+        : summaryText || 'Automation completed.',
       resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
       resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
       resultFiles:
@@ -2607,7 +2638,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         definitionRecord,
         attachmentResult
           ? normalizeMobileText(attachmentResult.resultText)
-          : summaryText || statusText || 'Automation completed.',
+          : summaryText || 'Automation completed.',
         attachmentResult && Array.isArray(attachmentResult.resultFiles)
           ? attachmentResult.resultFiles
           : [],
@@ -2664,6 +2695,9 @@ async function buildMobileRunStatusResult(runId) {
   }
 
   const summary = await summarizeCompletedRunForMobile(run, '');
+  const summaryText =
+    resolveMobileSummaryResultText(summary, run && run.statusText) ||
+    buildMobileTextFromRunResultPatch(run);
   const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
   if (attachmentResult && attachmentResult.pending) {
     return {
@@ -2703,7 +2737,8 @@ async function buildMobileRunStatusResult(runId) {
     statusText: normalizeMobileText(summary.statusText) || normalizeMobileText(run.statusText) || 'Completed',
     resultText: attachmentResult
       ? normalizeMobileText(attachmentResult.resultText)
-      : normalizeMobileText(summary.resultText),
+      : summaryText,
+    resultPatch: asPlainObject(run && run.resultPatch),
     resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
     resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
     resultFiles:
@@ -2714,7 +2749,7 @@ async function buildMobileRunStatusResult(runId) {
       definitionRecord,
       attachmentResult
         ? normalizeMobileText(attachmentResult.resultText)
-        : normalizeMobileText(summary.resultText),
+        : summaryText,
       attachmentResult && Array.isArray(attachmentResult.resultFiles)
         ? attachmentResult.resultFiles
         : [],

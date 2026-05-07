@@ -1,7 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { renderMentionTokensHtml } from '../imports/ui/metacell/runtime/mention-token-highlight-runtime.js';
+import {
+  buildMentionTokenParts,
+  collectMentionTokenRanges,
+  renderMentionTokensHtml,
+} from '../imports/ui/metacell/runtime/mention-token-highlight-runtime.js';
+
+test('collectMentionTokenRanges returns plain-text offsets for mentions', () => {
+  assert.deepEqual(collectMentionTokenRanges('Use @A4 and @@brief'), [
+    {
+      start: 4,
+      end: 7,
+      token: '@A4',
+      marker: '@',
+      body: 'A4',
+      kind: 'mention',
+    },
+    {
+      start: 12,
+      end: 19,
+      token: '@@brief',
+      marker: '@@',
+      body: 'brief',
+      kind: 'hidden-context',
+    },
+  ]);
+});
+
+test('buildMentionTokenParts preserves text between mention tokens', () => {
+  assert.deepEqual(buildMentionTokenParts('Use @A4, then @D4:E4'), [
+    { type: 'text', text: 'Use ' },
+    { type: 'mention', text: '@A4', start: 4, end: 7, kind: 'mention' },
+    { type: 'text', text: ', then ' },
+    { type: 'mention', text: '@D4:E4', start: 14, end: 20, kind: 'mention' },
+  ]);
+});
 
 test('renderMentionTokensHtml highlights cell and named mentions', () => {
   var html = renderMentionTokensHtml('Use @A4, @@brief, and @D4:E4');

@@ -251,6 +251,9 @@ function applyServerRuntimePatch(app, sheetId, sheetPatch) {
     if (!patch) return false;
     if (patch.clear === true) {
       if (!app.storage.applyServerCellPatch(sheetId, cellId, patch)) return false;
+      if (typeof app.clearTransientComputeOverlayForCell === 'function') {
+        app.clearTransientComputeOverlayForCell(sheetId, cellId);
+      }
       continue;
     }
     var localSource = String(app.getRawCellValue(cellId) || '');
@@ -267,6 +270,9 @@ function applyServerRuntimePatch(app, sheetId, sheetPatch) {
       return false;
     }
     if (!app.storage.applyServerCellPatch(sheetId, cellId, patch)) return false;
+    if (typeof app.clearTransientComputeOverlayForCell === 'function') {
+      app.clearTransientComputeOverlayForCell(sheetId, cellId);
+    }
   }
   return true;
 }
@@ -616,6 +622,7 @@ export function computeAll(app) {
     activeSheetId: activeSheetId,
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
+    computeAuthorityMode: String(options.computeAuthorityMode || ''),
     targetCellIds: Array.isArray(options.targetCellIds)
       ? options.targetCellIds.length
       : 0,
@@ -627,6 +634,7 @@ export function computeAll(app) {
     activeSheetId: String(activeSheetId || ''),
     forceRefreshAI: !!options.forceRefreshAI,
     manualTriggerAI: isManualTrigger,
+    computeAuthorityMode: String(options.computeAuthorityMode || ''),
     targetCellIds: hintedTargetCellIds,
     ts: Date.now(),
   });
@@ -636,6 +644,11 @@ export function computeAll(app) {
     includeValues: false,
     traceId: trace && trace.id ? trace.id : '',
     computeReason: String(options.computeReason || options.computeReasonAI || ''),
+    computeAuthorityMode: String(options.computeAuthorityMode || ''),
+    computePolicy:
+      options.computePolicy && typeof options.computePolicy === 'object'
+        ? options.computePolicy
+        : null,
     computeDispatchStrategy: String(options.computeDispatchStrategy || 'computeAll'),
     computeLocalMutation: options.computeLocalMutation === true,
     computePreferServerRefresh: options.computePreferServerRefresh === true,
@@ -842,6 +855,7 @@ export function refreshVisibleSheetFromServer(app) {
     activeSheetId: String(activeSheetId || ''),
     forceRefreshAI: !!forceRefreshAI,
     manualTriggerAI: false,
+    computeAuthorityMode: String(options.computeAuthorityMode || ''),
     targetCellIds: hintedChangedCellIds,
     ts: Date.now(),
   });
@@ -850,6 +864,11 @@ export function refreshVisibleSheetFromServer(app) {
     manualTriggerAI: false,
     includeValues: false,
     computeReason: String(options.computeReason || options.computeReasonAI || ''),
+    computeAuthorityMode: String(options.computeAuthorityMode || ''),
+    computePolicy:
+      options.computePolicy && typeof options.computePolicy === 'object'
+        ? options.computePolicy
+        : null,
     computeDispatchStrategy: String(
       options.computeDispatchStrategy || 'refreshVisibleSheetFromServer'
     ),

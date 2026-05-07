@@ -33,6 +33,7 @@ import {
   hydrateVirtualFormulaRunRecord,
   hydrateVirtualFormulaRunStepRecord,
 } from './payload-store.js';
+import { getAdvanceJobTimeoutDecision } from './advance-reconcile.js';
 
 export const VirtualFormulaDefinitions = defineModel(
   'virtual_formula_definitions',
@@ -66,7 +67,6 @@ const VIRTUAL_FORMULAS_EVENT_SCOPE = 'virtual-formulas';
 const VIRTUAL_FORMULA_ADVANCE_JOB_TYPE = 'virtual_formulas.advance_run';
 const VIRTUAL_FORMULA_RUN_LEASE_MS = 60_000;
 const VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS = 30_000;
-const VIRTUAL_FORMULA_ADVANCE_TIMEOUT_GRACE_MS = 5_000;
 const virtualFormulaMonitorCache = new Map();
 
 const ACTIVE_JOB_STATUSES = new Set(['queued', 'leased', 'running', 'retrying']);
@@ -468,9 +468,12 @@ async function getLatestAdvanceJobsForRun(runId) {
         status: 1,
         lastError: 1,
         createdAt: 1,
+        startedAt: 1,
         updatedAt: 1,
         completedAt: 1,
         failedAt: 1,
+        timeoutMs: 1,
+        heartbeatAt: 1,
       },
     },
   ).fetchAsync();
@@ -3054,17 +3057,12 @@ async function reconcileAdvanceRun(run) {
   const advanceJobs = await getLatestAdvanceJobsForRun(latestRun._id);
   const activeJob = advanceJobs.activeJob;
   if (activeJob) {
-    const startedAt = getDateValue(activeJob.startedAt || activeJob.createdAt);
-    const timeoutMs = Math.max(1_000, Number(activeJob.timeoutMs) || 0);
-    if (
-      startedAt &&
-      Date.now() - startedAt.getTime() >
-        timeoutMs + VIRTUAL_FORMULA_ADVANCE_TIMEOUT_GRACE_MS
-    ) {
+    const timeoutDecision = getAdvanceJobTimeoutDecision(activeJob);
+    if (timeoutDecision.timedOut) {
       return updateRunLifecycleState(latestRun, {
         status: 'failed',
         statusText: 'Virtual formula advance job timed out',
-        error: `Advance job ${String(activeJob._id || '')} exceeded ${timeoutMs} ms`,
+        error: `Advance job ${String(activeJob._id || '')} exceeded ${timeoutDecision.timeoutMs} ms`,
         currentPhase: 'failed',
         waitingOn: [],
         failedAt: nowDate(),

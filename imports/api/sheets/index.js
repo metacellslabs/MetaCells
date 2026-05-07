@@ -34,6 +34,8 @@ import {
   hydrateWorkbookCacheEntriesAsync,
 } from '../workbook-cache/index.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
+import { normalizeComputePolicy } from '../../lib/compute-policy.js';
+import { readCalcGraphRuntimeSnapshot } from './calc-graph/in-memory-calc-graph.js';
 import { decodeStorageMap } from './storage-codec.js';
 import { getAIResultMode, isExplicitAsyncAIFormula } from '../../lib/ai-formula.js';
 import {
@@ -2207,7 +2209,9 @@ async function normalizeSheetDocument(sheetId) {
     ),
   );
   const encodedRuntimeWorkbook = encodeWorkbookForDocument(
-    stripWorkbookCachesForPersist(compactRuntimeWorkbook),
+    stripWorkbookCachesForPersist(compactRuntimeWorkbook, {
+      preserveRuntimeCalcGraph: true,
+    }),
   );
   const shouldUpdateWorkbook =
     JSON.stringify(sheetDocument.workbook || null) !==
@@ -2254,7 +2258,9 @@ function mergeRuntimeWorkbook(documentWorkbookValue, runtimeWorkbookValue) {
 async function hydrateWorkbookRuntimePayloads(workbookValue) {
   return hydrateWorkbookCellTextPayloads(
     await backfillWorkbookImageAttachmentThumbnails(
-      await hydrateWorkbookAttachmentArtifacts(workbookValue),
+      await hydrateWorkbookCacheEntriesAsync(
+        await hydrateWorkbookAttachmentArtifacts(workbookValue),
+      ),
     ),
   );
 }
@@ -2611,9 +2617,22 @@ function stripDependencyGraphFromDocumentWorkbook(workbookValue, reason) {
   return nextWorkbook;
 }
 
-function stripWorkbookCachesForPersist(workbookValue) {
+function buildRuntimeCacheSnapshot(cachesValue) {
+  const caches =
+    cachesValue && typeof cachesValue === 'object' ? cachesValue : {};
+  const nextCaches = {};
+  if (typeof caches.calcGraph !== 'undefined') {
+    nextCaches.calcGraph = caches.calcGraph;
+  }
+  return nextCaches;
+}
+
+function stripWorkbookCachesForPersist(workbookValue, options = {}) {
   const workbook = decodeWorkbookDocument(workbookValue || {});
-  workbook.caches = {};
+  workbook.caches =
+    options && options.preserveRuntimeCalcGraph
+      ? buildRuntimeCacheSnapshot(workbook.caches)
+      : {};
   return workbook;
 }
 
@@ -2636,7 +2655,7 @@ export function buildRuntimeWorkbookSnapshot(workbookValue) {
       workbook.dependencyGraph && typeof workbook.dependencyGraph === 'object'
         ? workbook.dependencyGraph
         : createEmptyRuntimeDependencyGraph('runtime-snapshot'),
-    caches: {},
+    caches: buildRuntimeCacheSnapshot(workbook.caches),
     globals: {
       ...(workbook.globals || {}),
     },
@@ -2964,7 +2983,9 @@ export async function migrateSheetRuntimeWorkbookCompaction(
     stripWorkbookCachesForPersist(nextDocumentWorkbook),
   );
   const encodedRuntimeWorkbook = encodeWorkbookForDocument(
-    stripWorkbookCachesForPersist(nextRuntimeWorkbook),
+    stripWorkbookCachesForPersist(nextRuntimeWorkbook, {
+      preserveRuntimeCalcGraph: true,
+    }),
   );
   const afterWorkbookBytes = getStoredWorkbookByteLength(nextDocumentWorkbook);
   const afterRuntimeBytes = getStoredWorkbookByteLength(nextRuntimeWorkbook);
@@ -7179,6 +7200,7 @@ export async function applyRuntimeWorkbookMutation({
         runtimeWorkbook: encodeWorkbookForDocument(
           stripWorkbookCachesForPersist(
             buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
+            { preserveRuntimeCalcGraph: true },
           ),
         ),
         ...buildSheetChannelIndexFields(compactedNextWorkbook),
@@ -7323,6 +7345,57 @@ function buildSheetCellTargetMap(workbookValue, sheetId) {
       acc[cellId] = true;
       return acc;
     }, {}),
+  };
+}
+
+function selectComputeTargetCellMapForPolicy({
+  computePolicy,
+  explicitTargetCellMap,
+  idleActiveSheetTargetCellMap,
+  changedSignals,
+}) {
+  const targetPolicy = String(computePolicy && computePolicy.targetPolicy || '').trim();
+  const hasChangedSignals = Array.isArray(changedSignals) && changedSignals.length > 0;
+  if (targetPolicy === 'full') {
+    return { targetCellMap: null, targetAuthority: 'full-workbook' };
+  }
+  if (targetPolicy === 'active-sheet') {
+    return {
+      targetCellMap: idleActiveSheetTargetCellMap || explicitTargetCellMap || null,
+      targetAuthority: idleActiveSheetTargetCellMap
+        ? 'idle-active-sheet'
+        : explicitTargetCellMap
+          ? 'client-explicit-targets'
+          : 'full-workbook',
+    };
+  }
+  if (targetPolicy === 'explicit-targets') {
+    return {
+      targetCellMap: explicitTargetCellMap || idleActiveSheetTargetCellMap || null,
+      targetAuthority: explicitTargetCellMap
+        ? 'client-explicit-targets'
+        : idleActiveSheetTargetCellMap
+          ? 'idle-active-sheet'
+          : 'full-workbook',
+    };
+  }
+  if (targetPolicy === 'changed-closure' || targetPolicy === 'repair') {
+    return {
+      targetCellMap: hasChangedSignals ? null : idleActiveSheetTargetCellMap,
+      targetAuthority: hasChangedSignals
+        ? 'server-changed-closure'
+        : idleActiveSheetTargetCellMap
+          ? 'idle-active-sheet'
+          : 'server-changed-closure',
+    };
+  }
+  return {
+    targetCellMap: explicitTargetCellMap || idleActiveSheetTargetCellMap || null,
+    targetAuthority: explicitTargetCellMap
+      ? 'client-explicit-targets'
+      : idleActiveSheetTargetCellMap
+        ? 'idle-active-sheet'
+        : 'server-changed-closure',
   };
 }
 
@@ -7894,6 +7967,7 @@ registerMethods({
         encodeWorkbookForDocument(
           stripWorkbookCachesForPersist(
             buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
+            { preserveRuntimeCalcGraph: true },
           ),
         ),
     );
@@ -8057,6 +8131,10 @@ registerMethods({
       activeSheetId: String(activeSheetId || ''),
       forceRefreshAI: !!(options && options.forceRefreshAI),
       manualTriggerAI: !!(options && options.manualTriggerAI),
+      computeAuthorityMode:
+        options && typeof options === 'object'
+          ? String(options.computeAuthorityMode || '')
+          : '',
       targetCellIds:
         options &&
         typeof options === 'object' &&
@@ -8097,6 +8175,11 @@ registerMethods({
       typeof options === 'object' &&
       options.includeValues === false
     );
+    const includeComputeMetrics = !!(
+      options &&
+      typeof options === 'object' &&
+      options.includeComputeMetrics
+    );
 
     const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
     recordPhase('requireAccessibleSheetDocument');
@@ -8136,6 +8219,33 @@ registerMethods({
       bulkTargetCellIds.length
         ? buildExplicitTargetCellMap(activeSheetId, bulkTargetCellIds)
         : null;
+    const computeReason = String(
+      options && typeof options === 'object'
+        ? options.computeReason || options.computeReasonAI || ''
+        : '',
+    )
+      .trim()
+      .toLowerCase();
+    const requestedComputePolicy =
+      options &&
+      typeof options === 'object' &&
+      options.computePolicy &&
+      typeof options.computePolicy === 'object'
+        ? options.computePolicy
+        : {};
+    const computePolicy = normalizeComputePolicy({
+      ...requestedComputePolicy,
+      reason: requestedComputePolicy.reason || computeReason,
+      localMutation: !!(options && options.computeLocalMutation),
+      forceRefreshAI: !!(options && options.forceRefreshAI),
+      manualTriggerAI: !!(options && options.manualTriggerAI),
+      hasExplicitTargets: bulkTargetCellIds.length > 0,
+      computeAuthorityMode:
+        options && typeof options === 'object'
+          ? String(options.computeAuthorityMode || '')
+          : '',
+    });
+    const computeAuthorityMode = computePolicy.authorityMode;
     const forceRefreshRequested = !!(options && options.forceRefreshAI);
     if (profiler) profiler.step('merge.done');
     let repairedWorkbook = isDependencyGraphAuthoritative(sourceWorkbook)
@@ -8269,10 +8379,19 @@ registerMethods({
       !changedSignals.length
         ? buildSheetCellTargetMap(hydratedWorkbook, activeSheetId)
         : null;
-    const computeExplicitTargetCellMap =
-      explicitTargetCellMap || idleActiveSheetTargetCellMap;
+    const policyActiveSheetTargetCellMap =
+      computePolicy.targetPolicy === 'active-sheet'
+        ? buildSheetCellTargetMap(hydratedWorkbook, activeSheetId)
+        : idleActiveSheetTargetCellMap;
+    const computeTargetSelection = selectComputeTargetCellMapForPolicy({
+      computePolicy,
+      explicitTargetCellMap,
+      idleActiveSheetTargetCellMap: policyActiveSheetTargetCellMap,
+      changedSignals,
+    });
+    const computeExplicitTargetCellMap = computeTargetSelection.targetCellMap;
     const channelTargetCellMap =
-      forceRefreshRequested
+      forceRefreshRequested || computePolicy.targetPolicy === 'full'
         ? null
         : computeExplicitTargetCellMap ||
           buildTargetCellMap(
@@ -8286,6 +8405,30 @@ registerMethods({
         hydratedWorkbook,
         channelTargetCellMap,
       );
+    const runtimeCalcGraphSnapshot = readCalcGraphRuntimeSnapshot(
+      hydratedWorkbook,
+      {
+        documentId: sheetId,
+        documentRevision,
+      },
+    );
+    if (!computeMetrics.details || typeof computeMetrics.details !== 'object') {
+      computeMetrics.details = {};
+    }
+    if (!Array.isArray(computeMetrics.details.computeGridRuntimeCalcGraphSnapshots)) {
+      computeMetrics.details.computeGridRuntimeCalcGraphSnapshots = [];
+    }
+    computeMetrics.details.computeGridRuntimeCalcGraphSnapshots.push({
+      available: !!runtimeCalcGraphSnapshot,
+      graphRevision: String(
+        runtimeCalcGraphSnapshot && runtimeCalcGraphSnapshot.graphRevision || '',
+      ),
+      cacheKeys: Object.keys(
+        hydratedWorkbook.caches && typeof hydratedWorkbook.caches === 'object'
+          ? hydratedWorkbook.caches
+          : {},
+      ),
+    });
     if (profiler) profiler.step('channel_payloads.done');
     logComputePhase('sheets.computeGrid.channel_payloads.done', {
       narrowedChannelPayloads: !!channelTargetCellMap,
@@ -8327,6 +8470,8 @@ registerMethods({
       activeSheetId,
       forceRefreshAI: !!(options && options.forceRefreshAI),
       manualTriggerAI: !!(options && options.manualTriggerAI),
+      computeAuthorityMode,
+      computePolicy,
       localMutation: !!(options && options.computeLocalMutation),
       preferServerRefresh: !!(options && options.computePreferServerRefresh),
       targetCellIds:
@@ -8337,6 +8482,11 @@ registerMethods({
         options && typeof options === 'object' && Array.isArray(options.targetCellIds)
           ? options.targetCellIds.length
           : 0,
+      targetAuthority: computeTargetSelection.targetAuthority,
+      calcGraphRuntimeSnapshotAvailable: !!runtimeCalcGraphSnapshot,
+      calcGraphRuntimeGraphRevision: String(
+        runtimeCalcGraphSnapshot && runtimeCalcGraphSnapshot.graphRevision || '',
+      ),
       changedSignalCount: changedSignals.length,
       idleActiveSheetTargetCount:
         idleActiveSheetTargetCellMap && idleActiveSheetTargetCellMap[activeSheetId]
@@ -8377,6 +8527,9 @@ registerMethods({
             ? options.computeReason || options.computeReasonAI || ''
             : '',
         ),
+        computeAuthorityMode,
+        computePolicy,
+        documentRevision,
         waitForPendingAI: false,
         changedSignals,
         explicitTargetCellMap: computeExplicitTargetCellMap,
@@ -8551,6 +8704,9 @@ registerMethods({
         result.runtimeRevision = String(runtimeRevision || '');
         result.changedCellIds = changedCellIds;
         result.runtimePatchBySheet = runtimePatchBySheet;
+        if (includeComputeMetrics) {
+          result.computeMetrics = computeMetrics;
+        }
         if (!includeWorkbookSnapshot && Object.prototype.hasOwnProperty.call(result, 'workbook')) {
           delete result.workbook;
         }

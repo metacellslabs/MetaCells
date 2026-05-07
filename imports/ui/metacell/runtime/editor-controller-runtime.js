@@ -194,6 +194,12 @@ export function syncFormulaBarDraft(app, input, rawValue, options) {
   var raw = String(rawValue == null ? '' : rawValue);
   var wasEditing = app.isEditingCell(input);
   if (!wasEditing) {
+    if (app.grid && typeof app.grid.setEditing === 'function') {
+      app.grid.setEditing(input, true);
+    }
+    if (input.parentElement) {
+      input.parentElement.classList.add('formula-bar-editing');
+    }
     ensureEditStartSnapshot(app, input);
     notifyLocalEditStarted(app, input);
     app.formulaRefCursorId = input.id;
@@ -206,6 +212,9 @@ export function syncFormulaBarDraft(app, input, rawValue, options) {
       origin: String(opts.origin || 'formula-bar'),
     });
   }
+  input.value = getFormulaBarDisplayValue(app, raw, input.id);
+  syncDraftCellPrefixStrip(app, input, raw);
+  if (typeof app.publishUiState === 'function') app.publishUiState();
   return { status: wasEditing ? 'synced' : 'started', raw: raw };
 }
 
