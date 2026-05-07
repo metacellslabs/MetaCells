@@ -677,6 +677,17 @@ function buildFailedGeneratedImageAttachmentSource(fileName, message) {
   });
 }
 
+function buildFailedGeneratedVideoAttachmentSource(fileName, message) {
+  return buildAttachmentSourceValue({
+    name: sanitizeGeneratedImageFileName(fileName || 'video', 'mp4'),
+    type: 'video/mp4',
+    content: '',
+    generated: true,
+    pending: false,
+    error: String(message || 'Video generation failed').trim() || 'Video generation failed',
+  });
+}
+
 function createNonRetryableJobError(message, extras = {}) {
   const error = new Error(String(message || 'Job failed').trim() || 'Job failed');
   error.retryable = false;
@@ -2972,6 +2983,16 @@ function extractPreparedPromptText(payloadMeta) {
   return '';
 }
 
+export function isInvalidResolvedCellText(value) {
+  const normalized = String(value == null ? '' : value).trim();
+  return (
+    normalized === '[object Object]' ||
+    normalized === '[object Promise]' ||
+    normalized === '[object AsyncFunction]' ||
+    normalized === '[object Function]'
+  );
+}
+
 export function isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta) {
   const normalizedCurrentValue = String(currentValue || '').trim();
   if (!normalizedCurrentValue) return false;
@@ -2983,6 +3004,7 @@ async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null) {
   if (!queueMeta || queueMeta.forceRefresh === true) return false;
   const currentValue = String(await getResolvedSourceCellValue(queueMeta) || '').trim();
   if (!currentValue) return false;
+  if (isInvalidResolvedCellText(currentValue)) return false;
   if (isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta)) return false;
   const attachment = parseAttachmentSourceValue(currentValue);
   if (attachment) {
@@ -4680,6 +4702,7 @@ async function runAIVideoJob(job) {
       : null;
   const durationSeconds = Number(task.payload && task.payload.durationSeconds);
 
+  try {
   if (!prompt) {
     throw new Error('Video prompt is required');
   }
@@ -5148,6 +5171,53 @@ async function runAIVideoJob(job) {
     },
     attachmentSource,
   );
+  } catch (error) {
+    const message = error && error.message ? error.message : String(error || '');
+    if (
+      task.queueMeta &&
+      task.queueMeta.sheetDocumentId &&
+      typeof applyQueuedSheetFailureHook === 'function'
+    ) {
+      try {
+        await applyQueuedSheetFailureHook(
+          {
+            ...task.queueMeta,
+            dedupeKey: String(task.key || '').trim(),
+          },
+          {
+            message: String(message || 'Video generation failed').trim(),
+            cacheKey: cacheKey,
+            cacheKind: 'ask',
+            content: buildFailedGeneratedVideoAttachmentSource(
+              requestedFileName || 'video',
+              message,
+            ),
+          },
+        );
+      } catch (hookError) {
+        log('method.ai.generateVideo.apply_failure.error', {
+          message:
+            hookError && hookError.message
+              ? hookError.message
+              : String(hookError),
+          sourceCellId: String(task.queueMeta.sourceCellId || '').trim().toUpperCase(),
+        });
+      }
+      const changedCellIds = await collectChangedCellIdsForQueueMeta(
+        task.queueMeta,
+      );
+      publishWorkbookEvent({
+        type: 'workbook.ai.failed',
+        sheetDocumentId: task.queueMeta.sheetDocumentId,
+        activeSheetId: task.queueMeta.activeSheetId,
+        changedCellIds: changedCellIds,
+        sourceCellId: task.queueMeta.sourceCellId,
+        formulaKind: task.queueMeta.formulaKind,
+        status: 'failed',
+      });
+    }
+    throw error;
+  }
 }
 
 async function runAIAudioJob(job) {

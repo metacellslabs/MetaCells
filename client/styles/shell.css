@@ -700,6 +700,7 @@
 }
 
 .formula-input-combo {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: inline-flex;

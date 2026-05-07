@@ -18,6 +18,7 @@ import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
+import { syncMentionTokenHighlight } from './mention-token-highlight-runtime.js';
 import {
   beginEditingSession as beginEditingSessionRuntime,
   updateEditingSessionDraft as updateEditingSessionDraftRuntime,
@@ -90,9 +91,11 @@ export function installEditorMethods(SpreadsheetApp) {
     var displayValue = getFormulaBarDisplayValue(this, next, activeCellId);
     if (this.activeInput) {
       this.activeInput.value = displayValue;
+      syncMentionTokenHighlight(this.activeInput);
     }
     if (opts.syncFormula !== false && this.formulaInput) {
       this.formulaInput.value = displayValue;
+      syncMentionTokenHighlight(this.formulaInput);
     }
     if (
       opts.syncOverlay !== false &&
@@ -100,6 +103,7 @@ export function installEditorMethods(SpreadsheetApp) {
       (this.isEditingCell(this.activeInput) || this.isOverlayEditorFocused())
     ) {
       this.editorOverlayInput.value = displayValue;
+      syncMentionTokenHighlight(this.editorOverlayInput);
     }
   };
 

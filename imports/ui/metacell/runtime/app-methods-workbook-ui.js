@@ -40,12 +40,12 @@ function loadWorkbookUiRuntime() {
 export function installWorkbookUiMethods(SpreadsheetApp) {
   SpreadsheetApp.prototype.setupButtons = function () {
     var app = this;
-    if (app.undoButton) {
+    if (!app.useReactShellControls && app.undoButton) {
       app.undoButton.addEventListener('click', function () {
         app.undo();
       });
     }
-    if (app.redoButton) {
+    if (!app.useReactShellControls && app.redoButton) {
       app.redoButton.addEventListener('click', function () {
         app.redo();
       });

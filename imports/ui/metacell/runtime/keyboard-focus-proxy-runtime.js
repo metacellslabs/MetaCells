@@ -10,6 +10,23 @@ function isArrowKey(key) {
   );
 }
 
+function isSpaceKey(event) {
+  if (!event) return false;
+  return event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space';
+}
+
+function isEditCellShortcut(event) {
+  if (!event) return false;
+  if (event.key === 'F2') return true;
+  return (
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    String(event.key || '').toLowerCase() === 'e'
+  );
+}
+
 function focusCellByCoords(app, rowIndex, colIndex) {
   if (!app || !app.grid || typeof app.grid.getInputByCoords !== 'function') {
     return false;
@@ -59,6 +76,43 @@ function focusSheetEdge(app, key) {
   return focusCellByCoords(app, rowIndex, colIndex);
 }
 
+function restoreShortcutActiveCell(app, input) {
+  if (!app || !input) return;
+  if (typeof app.setSelectionAnchor === 'function') {
+    app.setSelectionAnchor(input.id);
+  }
+  if (typeof app.setActiveInput === 'function') {
+    app.extendSelectionNav = true;
+    app.setActiveInput(input);
+    app.extendSelectionNav = false;
+  }
+  focusGridCellInput(input);
+}
+
+function selectEntireRowFromShortcut(app, input, rowIndex) {
+  if (!app || !input || typeof app.selectEntireRow !== 'function') return;
+  app.selectEntireRow(rowIndex, rowIndex);
+  restoreShortcutActiveCell(app, input);
+}
+
+function selectEntireColumnFromShortcut(app, input, colIndex) {
+  if (!app || !input || typeof app.selectEntireColumn !== 'function') return;
+  app.selectEntireColumn(colIndex, colIndex);
+  restoreShortcutActiveCell(app, input);
+}
+
+function isFillDownShortcut(event) {
+  if (!event || event.altKey || event.shiftKey) return false;
+  if (!(event.metaKey || event.ctrlKey)) return false;
+  return String(event.key || '').toLowerCase() === 'd';
+}
+
+function isFillRightShortcut(event) {
+  if (!event || event.altKey || event.shiftKey) return false;
+  if (!event.ctrlKey || event.metaKey) return false;
+  return String(event.key || '').toLowerCase() === 'r';
+}
+
 export function bindCellFocusProxyEvents(app, input) {
   var proxy =
     app.grid && typeof app.grid.getFocusProxy === 'function'
@@ -69,6 +123,43 @@ export function bindCellFocusProxyEvents(app, input) {
 
   proxy.addEventListener('keydown', function (e) {
     var targetInput = input;
+    if (
+      !app.isEditingCell(targetInput) &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.shiftKey &&
+      isSpaceKey(e)
+    ) {
+      e.preventDefault();
+      var parsedForRow = app.parseCellId(targetInput.id);
+      if (parsedForRow) {
+        selectEntireRowFromShortcut(app, targetInput, parsedForRow.row);
+      }
+      return;
+    }
+    if (
+      !app.isEditingCell(targetInput) &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.ctrlKey &&
+      isSpaceKey(e)
+    ) {
+      e.preventDefault();
+      var parsedForCol = app.parseCellId(targetInput.id);
+      if (parsedForCol) {
+        selectEntireColumnFromShortcut(app, targetInput, parsedForCol.col);
+      }
+      return;
+    }
+    if (!app.isEditingCell(targetInput) && isEditCellShortcut(e)) {
+      e.preventDefault();
+      if (typeof app.startEditingCell === 'function') {
+        app.startEditingCell(targetInput);
+      } else {
+        app.handleCellEditingEnter(targetInput, { origin: 'cell' });
+      }
+      return;
+    }
     if (app.isEditingCell(targetInput) && app.isDirectTypeKey(e)) {
       var editorInput =
         (typeof app.getActiveEditorInput === 'function'
@@ -150,47 +241,10 @@ export function bindCellFocusProxyEvents(app, input) {
       });
       return;
     }
-    if (!app.isEditingCell(targetInput) && e.key === 'F2') {
-      e.preventDefault();
-      if (typeof app.startEditingCell === 'function') {
-        app.startEditingCell(targetInput);
-      } else {
-        app.handleCellEditingEnter(targetInput, { origin: 'cell' });
-      }
-      return;
-    }
     if (!e.metaKey && !e.ctrlKey && e.key === 'Enter') {
       e.preventDefault();
       app.handleCellEditingEnter(targetInput, { origin: 'cell' });
       app.clearSelectionRange();
-      return;
-    }
-    if (
-      !app.isEditingCell(targetInput) &&
-      !e.metaKey &&
-      !e.altKey &&
-      e.shiftKey &&
-      e.key === ' '
-    ) {
-      e.preventDefault();
-      var parsedForRow = app.parseCellId(targetInput.id);
-      if (parsedForRow && typeof app.selectEntireRow === 'function') {
-        app.selectEntireRow(parsedForRow.row, parsedForRow.row);
-      }
-      return;
-    }
-    if (
-      !app.isEditingCell(targetInput) &&
-      !e.metaKey &&
-      !e.altKey &&
-      e.ctrlKey &&
-      e.key === ' '
-    ) {
-      e.preventDefault();
-      var parsedForCol = app.parseCellId(targetInput.id);
-      if (parsedForCol && typeof app.selectEntireColumn === 'function') {
-        app.selectEntireColumn(parsedForCol.col, parsedForCol.col);
-      }
       return;
     }
     if (!app.isEditingCell(targetInput) && (e.key === 'Home' || e.key === 'End')) {
@@ -202,13 +256,10 @@ export function bindCellFocusProxyEvents(app, input) {
     }
     if (
       !app.isEditingCell(targetInput) &&
-      e.ctrlKey &&
-      !e.metaKey &&
-      !e.altKey &&
-      (e.key === 'd' || e.key === 'D' || e.key === 'r' || e.key === 'R')
+      (isFillDownShortcut(e) || isFillRightShortcut(e))
     ) {
       e.preventDefault();
-      if (e.key === 'd' || e.key === 'D') {
+      if (isFillDownShortcut(e)) {
         if (typeof app.fillSelectedRangeDown === 'function') {
           app.fillSelectedRangeDown();
         }
@@ -247,6 +298,13 @@ export function bindCellFocusProxyEvents(app, input) {
     if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) {
       e.preventDefault();
       app.copySelectedRangeToClipboard();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'v' || e.key === 'V')) {
+      e.preventDefault();
+      if (typeof app.pasteFromClipboard === 'function') {
+        app.pasteFromClipboard();
+      }
       return;
     }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'x' || e.key === 'X')) {

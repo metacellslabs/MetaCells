@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { isNewFormulaDefinitionRaw } from './sheetPageWorkbookHelpers.js';
+import { notifyAppError } from '../notifications.js';
 import publishPreviewGifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 let publishPreviewDepsPromise = null;
@@ -168,7 +169,7 @@ export function useSheetPublishFlow({
           : [],
       });
     } catch (error) {
-      window.alert(
+      notifyAppError(
         error && (error.reason || error.message)
           ? error.reason || error.message
           : 'Failed to prepare formula publish dialog',
@@ -226,7 +227,7 @@ export function useSheetPublishFlow({
         dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
       });
     } catch (error) {
-      window.alert(
+      notifyAppError(
         error && error.message ? error.message : 'Failed to publish virtual formula',
       );
     } finally {
@@ -257,9 +258,7 @@ export function useSheetPublishFlow({
         dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
       });
     } catch (error) {
-      window.alert(
-        error.reason || error.message || 'Failed to publish workbook to hub',
-      );
+      notifyAppError(error.reason || error.message || 'Failed to publish workbook to hub');
     } finally {
       setIsPublishingWorkbook(false);
     }
@@ -277,9 +276,7 @@ export function useSheetPublishFlow({
       setPublishDialogInitialImages(previewImage ? [previewImage] : []);
     } catch (error) {
       setPublishDialogInitialImages([]);
-      window.alert(
-        error.message || 'Failed to generate the current sheet preview GIF',
-      );
+      notifyAppError(error.message || 'Failed to generate the current sheet preview GIF');
     } finally {
       setIsPreparingPublishDialog(false);
       setIsPublishDialogOpen(true);

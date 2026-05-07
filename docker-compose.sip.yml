@@ -1,0 +1,18 @@
+services:
+  sip-proxy:
+    build:
+      context: ./ops/sip
+      dockerfile: Dockerfile
+    image: metacells-sip-proxy:server
+    container_name: metacells-sip-proxy
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./ops/sip/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
+      - ./ops/sip/tls.cfg:/etc/kamailio/tls.cfg:ro
+    command:
+      - kamailio
+      - -DD
+      - -E
+      - -f
+      - /etc/kamailio/kamailio.cfg

@@ -3,6 +3,10 @@ import {
   collectCellDebugSourceKeysForReport,
   getClientCellDebugSnapshot,
 } from './drag-debug-runtime.js';
+import {
+  notifyRuntimeError,
+  notifyRuntimeMessage,
+} from './app-notification-runtime.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 
 function getPromptWindow() {
@@ -138,7 +142,11 @@ export function buildActiveCellDebugTicketPayload(app, problemText) {
 export async function openActiveCellDebugTicketPrompt(app) {
   var activeCellId = getActiveSourceCellId(app);
   if (!activeCellId) {
-    window.alert('Select a cell first.');
+    notifyRuntimeMessage({
+      tone: 'info',
+      title: 'Select a cell',
+      body: 'Select a cell first.',
+    });
     return false;
   }
   var sourceWindow = getPromptWindow();
@@ -150,17 +158,23 @@ export async function openActiveCellDebugTicketPrompt(app) {
   if (!normalized) return true;
   var payload = buildActiveCellDebugTicketPayload(app, normalized);
   if (!payload) {
-    window.alert('Select a cell first.');
+    notifyRuntimeMessage({
+      tone: 'info',
+      title: 'Select a cell',
+      body: 'Select a cell first.',
+    });
     return false;
   }
   try {
     var result = await rpc('tickets.createCellDebugTicket', payload);
     var ticketId = String((result && result.ticketId) || '').trim();
-    window.alert(ticketId ? 'Ticket saved: ' + ticketId : 'Ticket saved.');
+    notifyRuntimeMessage({
+      tone: 'success',
+      title: 'Ticket saved',
+      body: ticketId ? 'Ticket saved: ' + ticketId : 'Ticket saved.',
+    });
   } catch (error) {
-    window.alert(
-      (error && (error.reason || error.message)) || 'Failed to save ticket',
-    );
+    notifyRuntimeError(error, 'Failed to save ticket');
   }
   return true;
 }

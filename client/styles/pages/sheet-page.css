@@ -226,6 +226,7 @@ body.route-sheet .formula-bar {
     display: inline-flex;
   }
 
+  #retry-stuck-cells,
   #update-ai {
     min-width: 0;
     padding: 0 12px;
@@ -396,6 +397,11 @@ body.route-sheet .formula-bar {
   .formula-input-prefix {
     min-width: 34px;
     padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .formula-input-mention-mirror {
+    left: 34px;
     font-size: 12px;
   }
 
@@ -752,10 +758,11 @@ body.report-active .tabs-bar {
   display: block;
 }
 
-.workbook-account-popover {
+.overlay-dropdown-popover.workbook-account-popover {
   left: auto;
   right: 0;
-  min-width: min(280px, calc(100vw - 24px));
+  width: min(280px, calc(100vw - 24px));
+  min-width: min(220px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   gap: 2px;
   padding: 10px;

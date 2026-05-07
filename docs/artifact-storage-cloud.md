@@ -4,7 +4,7 @@
 
 This document covers binary artifact storage for `apps/app`: workbook file attachments, generated media artifacts, thumbnails, and any runtime feature that writes through `createBinaryArtifact()` or the direct-upload artifact RPCs.
 
-Text artifacts stay in SQLite. Binary artifacts use the storage adapter in `apps/app/imports/api/artifacts/storage.js`.
+Text artifacts stay in Postgres-backed document storage. Binary artifacts use the storage adapter in `apps/app/imports/api/artifacts/storage.js`.
 
 ## Drivers
 
@@ -49,7 +49,7 @@ The adapter does not yet cover:
 
 - `apps/hub` marketplace uploads; Hub still writes to `apps/hub/uploads` through `UPLOADS_BASE_DIR`
 - direct browser uploads from the workbook attachment UI; the RPC contract exists, but the UI still uses the base64 extraction path
-- SQLite workbook/state storage
+- Postgres-backed workbook/state storage
 - NATS/JetStream job/event state
 - search model cache, app logs, backups, or Terraform-managed infrastructure buckets
 

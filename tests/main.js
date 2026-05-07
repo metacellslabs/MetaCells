@@ -13278,6 +13278,126 @@ describe('app auth and artifact storage seams', function () {
     }
   });
 
+  it('publishes LinkedIn image posts by uploading media before creating UGC content', async function () {
+    const { sendLinkedInMessage } = await import(
+      '../imports/api/channels/server/handlers/linkedin.js'
+    );
+    const originalFetch = global.fetch;
+    const fetchCalls = [];
+
+    global.fetch = async (url, options = {}) => {
+      const href = String(url || '');
+      const method = String(options.method || 'GET');
+      fetchCalls.push({
+        url: href,
+        method,
+        headers: options.headers || {},
+        body: options.body,
+      });
+
+      if (href === 'https://api.linkedin.com/v2/assets?action=registerUpload') {
+        const body = JSON.parse(String(options.body || '{}'));
+        assert.deepStrictEqual(body.registerUploadRequest.recipes, [
+          'urn:li:digitalmediaRecipe:feedshare-image',
+        ]);
+        assert.strictEqual(body.registerUploadRequest.owner, 'urn:li:person:test-member');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          async text() {
+            return JSON.stringify({
+              value: {
+                asset: 'urn:li:digitalmediaAsset:test-image',
+                uploadMechanism: {
+                  'com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest': {
+                    uploadUrl: 'https://www.linkedin.com/dms-uploads/test-image',
+                  },
+                },
+              },
+            });
+          },
+        };
+      }
+
+      if (href === 'https://cdn.example.test/post.jpg') {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers({
+            'content-type': 'image/jpeg',
+            'content-length': '4',
+          }),
+          async arrayBuffer() {
+            return Uint8Array.from([1, 2, 3, 4]).buffer;
+          },
+        };
+      }
+
+      if (href === 'https://www.linkedin.com/dms-uploads/test-image') {
+        assert.strictEqual(method, 'PUT');
+        assert.strictEqual(options.headers.Authorization, 'Bearer linkedin-access-token');
+        assert.strictEqual(options.headers['Content-Type'], 'image/jpeg');
+        assert.ok(Buffer.isBuffer(options.body));
+        assert.strictEqual(options.body.length, 4);
+        return {
+          ok: true,
+          status: 201,
+          statusText: 'Created',
+          async text() {
+            return '';
+          },
+        };
+      }
+
+      if (href === 'https://api.linkedin.com/v2/ugcPosts') {
+        const body = JSON.parse(String(options.body || '{}'));
+        assert.strictEqual(body.author, 'urn:li:person:test-member');
+        const content = body.specificContent['com.linkedin.ugc.ShareContent'];
+        assert.strictEqual(content.shareMediaCategory, 'IMAGE');
+        assert.strictEqual(content.media[0].media, 'urn:li:digitalmediaAsset:test-image');
+        assert.strictEqual(content.shareCommentary.text, 'Launch update');
+        return {
+          ok: true,
+          status: 201,
+          statusText: 'Created',
+          async text() {
+            return JSON.stringify({ id: 'ugc-post-id' });
+          },
+        };
+      }
+
+      throw new Error(`Unexpected fetch URL in LinkedIn media test: ${href}`);
+    };
+
+    try {
+      const result = await sendLinkedInMessage({
+        settings: {
+          accessToken: 'linkedin-access-token',
+          authorUrn: 'urn:li:person:test-member',
+          apiBaseUrl: 'https://api.linkedin.com',
+        },
+        body: 'Launch update',
+        imageUrl: 'https://cdn.example.test/post.jpg',
+      });
+
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.postId, 'ugc-post-id');
+      assert.strictEqual(result.mediaAsset, 'urn:li:digitalmediaAsset:test-image');
+      assert.ok(
+        fetchCalls.some(
+          (call) => call.url === 'https://api.linkedin.com/v2/assets?action=registerUpload',
+        ),
+      );
+      assert.ok(
+        fetchCalls.some((call) => call.url === 'https://www.linkedin.com/dms-uploads/test-image'),
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it('starts X OAuth with PKCE, shared app credentials, and the shared app callback URL', async function () {
     const {
       AppSettings,

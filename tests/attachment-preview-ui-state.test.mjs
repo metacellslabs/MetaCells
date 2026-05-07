@@ -319,7 +319,52 @@ test('attachment hover preview stays open when pointer moves from anchor into pr
   });
 });
 
-test('attachment hover preview closes when pointer leaves preview surface entirely', () => {
+test('attachment hover preview tolerates the gap between anchor and preview surface', async () => {
+  installDomGlobals();
+  const app = buildStubApp();
+  app.publishUiState = function () {};
+  const anchor = createAnchorElement();
+  const previewRoot = {
+    contains(node) {
+      return node === this;
+    },
+    closest(selector) {
+      if (selector === '.floating-attachment-preview') return this;
+      return null;
+    },
+  };
+  const previewChild = createFloatingPreviewChild(previewRoot);
+
+  setupAttachmentLinkPreview(app);
+  app.attachmentPreviewAnchor = anchor;
+  app.floatingAttachmentPreviewUiState = {
+    open: true,
+    left: 80,
+    top: 40,
+    previewUrl: '/preview.png',
+    sourceUrl: '/source.png',
+    previewKind: 'image',
+    previewName: 'Preview.png',
+  };
+
+  app.handleAttachmentPreviewMouseOut({
+    target: anchor,
+    relatedTarget: null,
+  });
+
+  assert.ok(app.attachmentPreviewHideTimer);
+  assert.equal(app.floatingAttachmentPreviewUiState.open, true);
+
+  app.handleAttachmentPreviewMouseOver({
+    target: previewChild,
+  });
+
+  assert.equal(app.attachmentPreviewHideTimer, null);
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  assert.equal(app.floatingAttachmentPreviewUiState.open, true);
+});
+
+test('attachment hover preview closes when pointer leaves preview surface entirely', async () => {
   installDomGlobals();
   const app = buildStubApp();
   app.publishUiState = function () {};
@@ -352,6 +397,8 @@ test('attachment hover preview closes when pointer leaves preview surface entire
     relatedTarget: null,
   });
 
+  assert.ok(app.attachmentPreviewHideTimer);
+  await new Promise((resolve) => setTimeout(resolve, 180));
   assert.equal(app.floatingAttachmentPreviewUiState, null);
   assert.equal(app.attachmentPreviewAnchor, null);
 });

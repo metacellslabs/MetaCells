@@ -23,6 +23,10 @@ export function destroySpreadsheetAppRuntime(app) {
     clearTimeout(app.attachmentPreviewTimer);
     app.attachmentPreviewTimer = null;
   }
+  if (app.attachmentPreviewHideTimer) {
+    clearTimeout(app.attachmentPreviewHideTimer);
+    app.attachmentPreviewHideTimer = null;
+  }
   if (app.startupRecomputeTimerId) {
     clearTimeout(app.startupRecomputeTimerId);
     app.startupRecomputeTimerId = null;

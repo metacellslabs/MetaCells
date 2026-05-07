@@ -6,6 +6,8 @@ import {
 } from './attachment-render-runtime.js';
 import { resolveCellAttachment } from './attachment-cell-facade.js';
 
+const FLOATING_ATTACHMENT_PREVIEW_HIDE_DELAY_MS = 160;
+
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
     ? String(app.getVisibleSheetId() || '')
@@ -45,6 +47,21 @@ function publishAttachmentUiState(app) {
   if (app && typeof app.publishUiState === 'function') {
     app.publishUiState();
   }
+}
+
+function clearAttachmentPreviewHideTimer(app) {
+  if (!app || !app.attachmentPreviewHideTimer) return;
+  clearTimeout(app.attachmentPreviewHideTimer);
+  app.attachmentPreviewHideTimer = null;
+}
+
+function scheduleFloatingAttachmentPreviewHide(app) {
+  if (!app) return;
+  clearAttachmentPreviewHideTimer(app);
+  app.attachmentPreviewHideTimer = setTimeout(function () {
+    app.attachmentPreviewHideTimer = null;
+    hideFloatingAttachmentPreview(app);
+  }, FLOATING_ATTACHMENT_PREVIEW_HIDE_DELAY_MS);
 }
 
 function bumpAttachmentContentBodyVersion(app) {
@@ -237,7 +254,12 @@ export function setupAttachmentLinkPreview(app) {
   }
   app.handleAttachmentPreviewMouseOver = function (event) {
     var target = resolveAttachmentPreviewAnchor(event && event.target);
+    if (!target && resolveFloatingAttachmentPreviewRoot(event && event.target)) {
+      clearAttachmentPreviewHideTimer(app);
+      return;
+    }
     if (!target) return;
+    clearAttachmentPreviewHideTimer(app);
     if (app.attachmentPreviewTimer) clearTimeout(app.attachmentPreviewTimer);
     app.attachmentPreviewTimer = setTimeout(function () {
       app.attachmentPreviewTimer = null;
@@ -257,13 +279,13 @@ export function setupAttachmentLinkPreview(app) {
         app.attachmentPreviewTimer = null;
       }
       if (app.attachmentPreviewAnchor === target) {
-        hideFloatingAttachmentPreview(app);
+        scheduleFloatingAttachmentPreviewHide(app);
       }
       return;
     }
     if (isWithinPreviewHoverSurface(app, related, app.attachmentPreviewAnchor)) return;
     if (app.floatingAttachmentPreviewUiState) {
-      hideFloatingAttachmentPreview(app);
+      scheduleFloatingAttachmentPreviewHide(app);
     }
   };
 
@@ -280,6 +302,7 @@ export function setupAttachmentLinkPreview(app) {
 
 export function showFloatingAttachmentPreview(app, anchor) {
   if (!anchor) return;
+  clearAttachmentPreviewHideTimer(app);
   var previewUrl = String(anchor.getAttribute('data-preview-url') || '');
   var previewKind = String(anchor.getAttribute('data-preview-kind') || '');
   var previewName = String(
@@ -331,9 +354,10 @@ export function positionFloatingAttachmentPreview(app, anchor) {
 }
 
 export function hideFloatingAttachmentPreview(app) {
+  if (!app) return;
+  clearAttachmentPreviewHideTimer(app);
   app.attachmentPreviewAnchor = null;
   app.attachmentPreviewSourceUrl = '';
-  if (!app) return;
   app.floatingAttachmentPreviewUiState = null;
   publishAttachmentUiState(app);
 }

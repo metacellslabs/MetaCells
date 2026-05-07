@@ -26,6 +26,7 @@ test('switchToSheet clears attachment previews and pending hover timer', () => {
         { id: 'sheet-2', type: 'sheet' },
       ],
       attachmentPreviewTimer: 99,
+      attachmentPreviewHideTimer: 77,
       findTabById(tabId) {
         return this.tabs.find((tab) => String(tab.id || '') === String(tabId || ''));
       },
@@ -62,8 +63,9 @@ test('switchToSheet clears attachment previews and pending hover timer', () => {
 
     switchToSheet(app, 'sheet-2');
 
-    assert.deepEqual(clearedTimers, [99]);
+    assert.deepEqual(clearedTimers, [99, 77]);
     assert.equal(app.attachmentPreviewTimer, null);
+    assert.equal(app.attachmentPreviewHideTimer, null);
     assert.equal(floatingPreviewHideCount, 1);
     assert.equal(contentOverlayHideCount, 1);
     assert.equal(app.activeSheetId, 'sheet-2');

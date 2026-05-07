@@ -401,14 +401,15 @@ function collectSelectionUiState(app, activeCellId) {
     }
   }
   var fillHandleRect = null;
-  if (activeRect) {
+  var fillHandleSourceRect = rangeRect || activeRect;
+  if (fillHandleSourceRect) {
     fillHandleRect = {
       left:
-        Number(activeRect.left || 0) +
-        Math.max(0, Number(activeRect.width || 0) - 8),
+        Number(fillHandleSourceRect.left || 0) +
+        Math.max(0, Number(fillHandleSourceRect.width || 0) - 8),
       top:
-        Number(activeRect.top || 0) +
-        Math.max(0, Number(activeRect.height || 0) - 8),
+        Number(fillHandleSourceRect.top || 0) +
+        Math.max(0, Number(fillHandleSourceRect.height || 0) - 8),
       width: 7,
       height: 7,
     };

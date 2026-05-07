@@ -24,6 +24,7 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.activeCellId = '';
   app.selectionModel = ensureSelectionModel(app);
   app.fillDrag = null;
+  app.copiedRangeCellIds = [];
   app.selectionDrag = null;
   app.selectionDragJustFinished = false;
   app.sortStateBySheet = {};
@@ -148,6 +149,7 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.attachmentContentBody = '';
   app.attachmentContentBodyVersion = 0;
   app.attachmentPreviewTimer = null;
+  app.attachmentPreviewHideTimer = null;
   app.attachmentPreviewAnchor = null;
   app.handleAttachmentPreviewMouseOver = null;
   app.handleAttachmentPreviewMouseOut = null;

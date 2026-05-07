@@ -18,6 +18,7 @@ import {
   externalizeWorkbookCacheEntriesAsync,
   getWorkbookCacheValueSync,
   hydrateWorkbookCacheEntriesAsync,
+  isInvalidWorkbookCacheValue,
   parseWorkbookCacheRef,
   removeWorkbookCacheValueSync,
   setWorkbookCacheValueSync,
@@ -76,6 +77,52 @@ test('WorkbookStorageAdapter resolves cache values by key when workbook snapshot
   });
 
   assert.equal(adapter.getCacheValue('AI_CACHE_TEST'), 'fallback-value');
+});
+
+test('workbook cache rejects technical object-string values', async () => {
+  await connectTestDb();
+
+  assert.equal(isInvalidWorkbookCacheValue('[object Object]'), true);
+  assert.equal(isInvalidWorkbookCacheValue({ text: 'not cache text' }), true);
+  assert.equal(isInvalidWorkbookCacheValue('provider answer'), false);
+
+  const syncRef = setWorkbookCacheValueSync(
+    'AI_CACHE_BAD_SYNC',
+    '[object Object]',
+    {
+      ownerId: 'bad-cache-test',
+      sheetDocumentId: 'bad-cache-test',
+    },
+  );
+  assert.equal(syncRef, '');
+  assert.equal(
+    getWorkbookCacheValueSync('AI_CACHE_BAD_SYNC', {
+      ownerId: 'bad-cache-test',
+    }),
+    undefined,
+  );
+
+  const compactedWorkbook = await externalizeWorkbookCacheEntriesAsync(
+    {
+      ...createEmptyWorkbook(),
+      caches: {
+        AI_CACHE_BAD_ASYNC: '[object Object]',
+        AI_CACHE_GOOD_ASYNC: 'provider answer',
+      },
+    },
+    {
+      sheetDocumentId: 'bad-cache-test',
+    },
+  );
+
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(
+      compactedWorkbook.caches,
+      'AI_CACHE_BAD_ASYNC',
+    ),
+    false,
+  );
+  assert.ok(parseWorkbookCacheRef(compactedWorkbook.caches.AI_CACHE_GOOD_ASYNC));
 });
 
 test('async workbook cache externalization does not depend on the sync cache backend', async () => {

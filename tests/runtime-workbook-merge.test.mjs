@@ -5,7 +5,9 @@ import path from 'node:path';
 import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../imports/api/sheets/runtime-workbook-merge.js';
 import {
   applyRuntimeWorkbookMutation,
+  buildRuntimeWorkbookSnapshot,
   checkAsyncCellRunCurrentForWorkbook,
+  isValidPendingAIReconcileValue,
   mergeWorkbookDocument,
   Sheets,
 } from '../imports/api/sheets/index.js';
@@ -30,6 +32,57 @@ async function connectTestDb() {
     legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
   });
 }
+
+test('buildRuntimeWorkbookSnapshot preserves named cells for runtime dependency checks', () => {
+  const runtime = buildRuntimeWorkbookSnapshot({
+    version: 1,
+    namedCells: {
+      metacells: { sheetId: 'sheet-1', cellId: 'A2' },
+    },
+    sheets: {
+      'sheet-1': {
+        cells: {
+          A2: {
+            source: 'project context',
+            sourceVersion: 2,
+            value: 'MetaCells project context',
+            displayValue: 'MetaCells project context',
+            state: 'resolved',
+            computedVersion: 3,
+            dependencyVersion: 2,
+          },
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(runtime.namedCells, {
+    metacells: { sheetId: 'sheet-1', cellId: 'A2' },
+  });
+  assert.equal(runtime.sheets['sheet-1'].cells.A2.value, 'MetaCells project context');
+});
+
+test('pending AI cache reconcile rejects technical and prompt fallback values', () => {
+  assert.equal(isValidPendingAIReconcileValue('[object Object]'), false);
+  assert.equal(
+    isValidPendingAIReconcileValue({
+      skipped: true,
+      reason: 'runtime-cell-token-superseded',
+    }),
+    false,
+  );
+  assert.equal(
+    isValidPendingAIReconcileValue(
+      '@@notion_pr_viral prompt echo',
+      '@@notion_pr_viral prompt echo',
+    ),
+    false,
+  );
+  assert.equal(
+    isValidPendingAIReconcileValue('Readable provider answer'),
+    true,
+  );
+});
 
 test('mergeRuntimeWorkbookIntoDocumentWorkbook keeps runtime state but hides runtime source for non-generated cells', () => {
   const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(

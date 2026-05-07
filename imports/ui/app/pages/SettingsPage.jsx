@@ -57,6 +57,10 @@ import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import {
+  notifyAppError,
+  notifyAppMessage,
+} from '../notifications.js';
 import { BillingSettingsSection } from './BillingPage.jsx';
 import './settings-page.css';
 
@@ -83,6 +87,20 @@ const CHANNEL_OAUTH_PROVIDERS = [
   { id: 'twitter', label: 'X' },
   { id: 'reddit', label: 'Reddit' },
 ];
+
+function notifyChannelOauthResult(providerResult) {
+  const status = String((providerResult && providerResult.status) || '').trim();
+  const label = String((providerResult && providerResult.label) || 'Channel').trim() || 'Channel';
+  const message = String((providerResult && providerResult.message) || '').trim();
+  const success = status === 'success';
+  notifyAppMessage({
+    tone: success ? 'success' : 'error',
+    title: success ? `${label} account connected` : `${label} connection failed`,
+    body: message || (success ? `${label} account connected.` : `${label} connection failed.`),
+    technicalText: success ? '' : message,
+  });
+}
+
 const PROVIDER_TEST_DEPENDENT_FIELDS = new Set([
   'baseUrl',
   'apiKey',
@@ -255,6 +273,7 @@ export function SettingsPage() {
   const [savingChannelId, setSavingChannelId] = useState('');
   const [testingChannelId, setTestingChannelId] = useState('');
   const [removingChannelId, setRemovingChannelId] = useState('');
+  const [removeChannelDialog, setRemoveChannelDialog] = useState(null);
   const [connectingOauthChannelId, setConnectingOauthChannelId] = useState('');
   const [pollingNow, setPollingNow] = useState(false);
   const [jobSettingsDraft, setJobSettingsDraft] = useState(() =>
@@ -301,6 +320,7 @@ export function SettingsPage() {
   const [removingInstallationId, setRemovingInstallationId] = useState('');
   const [formulaUninstallDialog, setFormulaUninstallDialog] = useState(null);
   const [removingChannelPackageId, setRemovingChannelPackageId] = useState('');
+  const [removeChannelPackageDialog, setRemoveChannelPackageDialog] = useState(null);
   const [installingBlueprintId, setInstallingBlueprintId] = useState('');
   const [publishingBlueprintId, setPublishingBlueprintId] = useState('');
   const canPublishCurrentSessionToHub = canPublishToHub(auth);
@@ -412,12 +432,7 @@ export function SettingsPage() {
       console.error('Failed to reload settings after channel OAuth', error);
     });
     window.setTimeout(() => {
-      window.alert(
-        providerResult.message ||
-          (providerResult.status === 'success'
-            ? `${providerResult.label} account connected.`
-            : `${providerResult.label} connection failed.`),
-      );
+      notifyChannelOauthResult(providerResult);
     }, 0);
     setConnectingOauthChannelId('');
     const nextUrl = new URL(window.location.href);
@@ -786,7 +801,11 @@ export function SettingsPage() {
     if (fetchingModelsForId) return;
     const draft = providerDrafts[providerId];
     if (!draft || !String(draft.baseUrl || '').trim()) {
-      window.alert('Please enter a Base URL first.');
+      notifyAppMessage({
+        tone: 'info',
+        title: 'Base URL required',
+        body: 'Please enter a Base URL first.',
+      });
       return;
     }
     setFetchingModelsForId(providerId);
@@ -804,7 +823,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setFetchingModelsForId('');
-        window.alert(error.reason || error.message || 'Failed to fetch models');
+        notifyAppError(error.reason || error.message || 'Failed to fetch models');
       });
   };
 
@@ -812,7 +831,11 @@ export function SettingsPage() {
     if (testingProviderId) return;
     const draft = providerDrafts[providerId];
     if (!draft || !String(draft.baseUrl || '').trim()) {
-      window.alert('Please enter a Base URL first.');
+      notifyAppMessage({
+        tone: 'info',
+        title: 'Base URL required',
+        body: 'Please enter a Base URL first.',
+      });
       return;
     }
     setTestingProviderId(providerId);
@@ -835,13 +858,15 @@ export function SettingsPage() {
           },
         }));
         setTestingProviderId('');
-        window.alert('Provider connection OK');
+        notifyAppMessage({
+          tone: 'success',
+          title: 'Provider connection OK',
+          body: 'Provider connection OK',
+        });
       })
       .catch((error) => {
         setTestingProviderId('');
-        window.alert(
-          error.reason || error.message || 'Failed to test AI provider',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to test AI provider');
       });
   };
 
@@ -851,7 +876,11 @@ export function SettingsPage() {
     if (!draft) return;
     const nextProvider = normalizeProviderDraft(draft);
     if (!providerHasMatchingTest(nextProvider) && !providerLooksConfigured(nextProvider)) {
-      window.alert('Run Test successfully or complete the provider configuration before saving this provider.');
+      notifyAppMessage({
+        tone: 'info',
+        title: 'Provider test required',
+        body: 'Run Test successfully or complete the provider configuration before saving this provider.',
+      });
       return;
     }
     setSavingProviderId(providerId);
@@ -865,7 +894,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingProviderId('');
-        window.alert(error.reason || error.message || 'Failed to save AI provider');
+        notifyAppError(error.reason || error.message || 'Failed to save AI provider');
       });
   };
 
@@ -875,7 +904,11 @@ export function SettingsPage() {
     if (!draft) return;
     const nextProvider = normalizeProviderDraft(draft);
     if (!providerHasMatchingTest(nextProvider) && !providerLooksConfigured(nextProvider)) {
-      window.alert('Run Test successfully or complete the provider configuration before saving this provider.');
+      notifyAppMessage({
+        tone: 'info',
+        title: 'Provider test required',
+        body: 'Run Test successfully or complete the provider configuration before saving this provider.',
+      });
       return;
     }
     setSavingProviderId(providerId);
@@ -887,7 +920,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingProviderId('');
-        window.alert(error.reason || error.message || 'Failed to save AI provider');
+        notifyAppError(error.reason || error.message || 'Failed to save AI provider');
       });
   };
 
@@ -929,9 +962,7 @@ export function SettingsPage() {
       .then(() => setAddingChannel(''))
       .catch((error) => {
         setAddingChannel('');
-        window.alert(
-          error.reason || error.message || 'Failed to add communication channel',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to add communication channel');
       });
   };
 
@@ -948,7 +979,7 @@ export function SettingsPage() {
       .then(() => setAddingChannel(''))
       .catch((error) => {
         setAddingChannel('');
-        window.alert(
+        notifyAppError(
           error.reason || error.message || 'Failed to add communication channel from package',
         );
       });
@@ -989,9 +1020,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingChannelId('');
-        window.alert(
-          error.reason || error.message || 'Failed to save communication channel',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to save communication channel');
       });
   };
 
@@ -1001,13 +1030,17 @@ export function SettingsPage() {
     rpc('settings.testCommunicationChannel', channelId)
       .then((result) => {
         setTestingChannelId('');
-        if (result && result.message) window.alert(result.message);
+        if (result && result.message) {
+          notifyAppMessage({
+            tone: 'success',
+            title: 'Channel test complete',
+            body: result.message,
+          });
+        }
       })
       .catch((error) => {
         setTestingChannelId('');
-        window.alert(
-          error.reason || error.message || 'Failed to test communication channel',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to test communication channel');
       });
   };
 
@@ -1046,7 +1079,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setConnectingOauthChannelId('');
-        window.alert(error.reason || error.message || 'Failed to start channel connect flow');
+        notifyAppError(error.reason || error.message || 'Failed to start channel connect flow');
       });
   };
 
@@ -1054,17 +1087,29 @@ export function SettingsPage() {
     const normalizedChannelId = String(channelId || '').trim();
     if (!normalizedChannelId || removingChannelId) return;
     const displayLabel = String(label || '').trim() || normalizedChannelId;
-    if (!window.confirm(`Disconnect channel "${displayLabel}"?`)) return;
+    setRemoveChannelDialog({
+      channelId: normalizedChannelId,
+      label: displayLabel,
+    });
+  };
+
+  const confirmRemoveChannel = () => {
+    if (!removeChannelDialog || removingChannelId) return;
+    const normalizedChannelId = String(removeChannelDialog.channelId || '').trim();
+    if (!normalizedChannelId) return;
     setRemovingChannelId(normalizedChannelId);
     rpc('settings.removeCommunicationChannel', normalizedChannelId)
       .then(() => {
         invalidateSettingsCache();
         return reloadSettings();
       })
-      .then(() => setRemovingChannelId(''))
+      .then(() => {
+        setRemovingChannelId('');
+        setRemoveChannelDialog(null);
+      })
       .catch((error) => {
         setRemovingChannelId('');
-        window.alert(
+        notifyAppError(
           error.reason || error.message || 'Failed to disconnect communication channel',
         );
       });
@@ -1093,14 +1138,17 @@ export function SettingsPage() {
               .filter(Boolean)
               .join('\n')
           : '';
-        window.alert(
-          `Poll complete.\nChannels: ${total}\nPolled: ${polled}\nNew events: ${events}\nFailed: ${failed}` +
+        notifyAppMessage({
+          tone: failed ? 'warning' : 'success',
+          title: 'Poll complete',
+          body:
+            `Channels: ${total}\nPolled: ${polled}\nNew events: ${events}\nFailed: ${failed}` +
             (details ? `\n\n${details}` : ''),
-        );
+        });
       })
       .catch((error) => {
         setPollingNow(false);
-        window.alert(error.reason || error.message || 'Failed to poll channels');
+        notifyAppError(error.reason || error.message || 'Failed to poll channels');
       });
   };
 
@@ -1135,9 +1183,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingGeneralSettings(false);
-        window.alert(
-          error.reason || error.message || 'Failed to save public base URL',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to save public base URL');
       });
   };
 
@@ -1166,9 +1212,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingShortenerSettings(false);
-        window.alert(
-          error.reason || error.message || 'Failed to save shortener settings',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to save shortener settings');
       });
   };
 
@@ -1199,9 +1243,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingWorkbookUiSettings(false);
-        window.alert(
-          error.reason || error.message || 'Failed to save workbook UI settings',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to save workbook UI settings');
       });
   };
 
@@ -1230,9 +1272,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingBillingSettings(false);
-        window.alert(
-          error.reason || error.message || 'Failed to save billing settings',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to save billing settings');
       });
   };
 
@@ -1270,9 +1310,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingCapabilityDefaults(false);
-        window.alert(
-          error.reason || error.message || 'Failed to save capability defaults',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to save capability defaults');
       });
   };
 
@@ -1320,7 +1358,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setSavingJobSettings(false);
-        window.alert(error.reason || error.message || 'Failed to save job settings');
+        notifyAppError(error.reason || error.message || 'Failed to save job settings');
       });
   };
 
@@ -1400,9 +1438,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setRemovingInstallationId('');
-        window.alert(
-          error.reason || error.message || 'Failed to uninstall formula',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to uninstall formula');
       });
   };
 
@@ -1410,18 +1446,26 @@ export function SettingsPage() {
     const normalizedPackageId = String(packageId || '').trim();
     if (!normalizedPackageId || removingChannelPackageId) return;
     const label = String(packageName || 'this channel package').trim() || 'this channel package';
-    if (!window.confirm(`Remove ${label} from local installed channel packages?`)) {
-      return;
-    }
+    setRemoveChannelPackageDialog({
+      packageId: normalizedPackageId,
+      label,
+    });
+  };
+
+  const confirmRemoveChannelPackage = () => {
+    if (!removeChannelPackageDialog || removingChannelPackageId) return;
+    const normalizedPackageId = String(removeChannelPackageDialog.packageId || '').trim();
+    if (!normalizedPackageId) return;
     setRemovingChannelPackageId(normalizedPackageId);
     rpc('channelPackages.removePackage', normalizedPackageId)
       .then(() => reloadInstalledChannelPackages())
       .then(() => {
         setRemovingChannelPackageId('');
+        setRemoveChannelPackageDialog(null);
       })
       .catch((error) => {
         setRemovingChannelPackageId('');
-        window.alert(
+        notifyAppError(
           error.reason || error.message || 'Failed to remove installed channel package',
         );
       });
@@ -1444,7 +1488,7 @@ export function SettingsPage() {
       })
       .catch((error) => {
         setInstallingBlueprintId('');
-        window.alert(
+        notifyAppError(
           error.reason || error.message || 'Failed to install channel blueprint locally',
         );
       });
@@ -1454,7 +1498,11 @@ export function SettingsPage() {
     const normalizedBlueprintId = String(blueprintId || '').trim();
     if (!normalizedBlueprintId || publishingBlueprintId) return;
     if (!canPublishCurrentSessionToHub) {
-      window.alert(hubPublishBlockedReason);
+      notifyAppMessage({
+        tone: 'info',
+        title: 'Hub sign-in required',
+        body: hubPublishBlockedReason,
+      });
       navigate('/hub');
       return;
     }
@@ -1491,13 +1539,15 @@ export function SettingsPage() {
     })
       .then((result) => {
         setPublishingBlueprintId('');
-        window.alert(
-          `Published to Hub: ${String((result && result.slug) || title).trim() || title}`,
-        );
+        notifyAppMessage({
+          tone: 'success',
+          title: 'Published to Hub',
+          body: `Published to Hub: ${String((result && result.slug) || title).trim() || title}`,
+        });
       })
       .catch((error) => {
         setPublishingBlueprintId('');
-        window.alert(
+        notifyAppError(
           error.reason || error.message || 'Failed to publish channel blueprint to Hub',
         );
       });
@@ -1777,6 +1827,100 @@ export function SettingsPage() {
                 disabled={!!removingInstallationId}
               >
                 {removingInstallationId ? 'Uninstalling...' : 'Uninstall'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {removeChannelDialog ? (
+        <div
+          className="app-dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !removingChannelId) {
+              setRemoveChannelDialog(null);
+            }
+          }}
+        >
+          <div
+            className="app-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-channel-dialog-title"
+          >
+            <div className="app-dialog-header">
+              <h2 id="remove-channel-dialog-title" className="app-dialog-title">
+                Disconnect channel?
+              </h2>
+              <p className="app-dialog-description">
+                This will disconnect "
+                {removeChannelDialog.label}
+                " from this workspace. Existing workbook formulas that use it may stop resolving until a channel is connected again.
+              </p>
+            </div>
+            <div className="app-dialog-actions">
+              <button
+                type="button"
+                className="app-dialog-button"
+                onClick={() => setRemoveChannelDialog(null)}
+                disabled={!!removingChannelId}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="app-dialog-button app-dialog-button-primary is-danger"
+                onClick={confirmRemoveChannel}
+                disabled={!!removingChannelId}
+              >
+                {removingChannelId ? 'Disconnecting...' : 'Disconnect'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {removeChannelPackageDialog ? (
+        <div
+          className="app-dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !removingChannelPackageId) {
+              setRemoveChannelPackageDialog(null);
+            }
+          }}
+        >
+          <div
+            className="app-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-channel-package-dialog-title"
+          >
+            <div className="app-dialog-header">
+              <h2 id="remove-channel-package-dialog-title" className="app-dialog-title">
+                Remove channel package?
+              </h2>
+              <p className="app-dialog-description">
+                This will remove "
+                {removeChannelPackageDialog.label}
+                " from local installed channel packages. Installed channels created from it will stay in your settings.
+              </p>
+            </div>
+            <div className="app-dialog-actions">
+              <button
+                type="button"
+                className="app-dialog-button"
+                onClick={() => setRemoveChannelPackageDialog(null)}
+                disabled={!!removingChannelPackageId}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="app-dialog-button app-dialog-button-primary is-danger"
+                onClick={confirmRemoveChannelPackage}
+                disabled={!!removingChannelPackageId}
+              >
+                {removingChannelPackageId ? 'Removing...' : 'Remove'}
               </button>
             </div>
           </div>

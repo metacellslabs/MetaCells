@@ -215,6 +215,18 @@ async function markJobCompletedFromDelivery(job, resultValue) {
   await compactStoredJobPayload(completedJob);
 }
 
+function buildSkippedJobResultEnvelope(reason, details = {}) {
+  return {
+    __jobResultEnvelope: true,
+    result: '',
+    resultMeta: {
+      skipped: true,
+      reason: String(reason || '') || 'stale-cell-job',
+      ...details,
+    },
+  };
+}
+
 async function markJobRetryingFromDelivery(job, error, delayMs) {
   const nextRetryAt = new Date(Date.now() + delayMs);
   await Jobs.updateAsync(
@@ -353,9 +365,12 @@ export async function executeJetStreamDeliveredJob(type, delivery, handler, opti
         staleReason: String(newerCellJob.reason || ''),
       });
       await markJobCompletedFromDelivery(runningJob, {
-        skipped: true,
-        reason: String(newerCellJob.reason || '') || 'stale-cell-job',
-        newerJobId: String(newerCellJob._id || ''),
+        ...buildSkippedJobResultEnvelope(
+          String(newerCellJob.reason || '') || 'stale-cell-job',
+          {
+            newerJobId: String(newerCellJob._id || ''),
+          },
+        ),
       });
       delivery.ack();
       return;

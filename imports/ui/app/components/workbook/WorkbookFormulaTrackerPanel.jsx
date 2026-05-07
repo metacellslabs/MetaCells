@@ -5,6 +5,10 @@ import {
   getHubPublishBlockedReason,
   useAuth,
 } from '../../auth.jsx';
+import {
+  notifyAppError,
+  notifyAppMessage,
+} from '../../notifications.js';
 import { VirtualFormulaPublishDialog } from './VirtualFormulaPublishDialog.jsx';
 import './workbook-formula-tracker-panel.css';
 
@@ -29,9 +33,7 @@ function reportTrackerError(app, error, fallbackMessage = 'Failed to prepare for
     (error && (error.reason || error.message)) || fallbackMessage,
   ).trim();
   setTrackerNotice(app, 'error', message);
-  if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-    window.alert(message);
-  }
+  notifyAppError(message);
 }
 
 async function exportRuntimeVirtualFormulaEntry(app, sheetId, cellId) {
@@ -254,10 +256,12 @@ export function WorkbookFormulaTrackerPanel({ workbookUiState, appRef }) {
   const hubPublishBlockedReason = getHubPublishBlockedReason(auth);
 
   const redirectToHubSignIn = () => {
-    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-      window.alert(hubPublishBlockedReason);
-      window.location.assign('/hub');
-    }
+    notifyAppMessage({
+      tone: 'info',
+      title: 'Hub sign-in required',
+      body: hubPublishBlockedReason,
+    });
+    if (typeof window !== 'undefined') window.location.assign('/hub');
   };
 
   const handleClose = () => {

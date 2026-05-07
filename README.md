@@ -6,7 +6,7 @@ This directory contains the standalone MetaCells runtime:
 - Express server
 - workbook UI/runtime
 - workbook compute engine
-- SQLite-backed persistence
+- Postgres-backed document persistence
 - AI queue and job worker
 - channels, files, artifacts, schedules
 - virtual formulas
@@ -180,7 +180,7 @@ Desktop packaging still follows the same standalone model:
 - bundled web server
 - bundled worker
 - bundled NATS/JetStream
-- local writable app-data directories for SQLite and broker state
+- local writable app-data directories for Postgres and broker state
 
 The new app auth layer does not change that packaging model.
 
@@ -191,7 +191,7 @@ Default standalone behavior stays the same:
 
 If you later want desktop sign-in against Google as well, use the same auth env in the bundled runtime and register the desktop callback/return target appropriately.
 
-Important: this runtime is SQLite-backed, not Meteor/Mongo-backed. When tracing workbook state, RPC behavior, jobs, or recompute paths, use the code under `app/`.
+Important: this runtime is Postgres-backed, not Meteor/Mongo-backed. When tracing workbook state, RPC behavior, jobs, or recompute paths, use the code under `app/`.
 
 ## Top-Level Orientation
 
@@ -350,22 +350,16 @@ Local role-specific commands:
   - starts local NATS with JetStream and Postgres via `docker compose`
   - starts both the web runtime and the worker runtime against the local broker and Postgres document store
   - shuts the local compose stack down when the dev process exits
-- `npm run sqlite`
-  - builds the frontend bundle first
-  - starts the web runtime against local SQLite storage
-  - uses the SQLite jobs backend and in-memory runtime event bus
-  - does not require Docker
 
 Database implementation notes:
 
-- SQLite guidance for feature work, transaction scope, store placement, and lock-retry rules:
-  - [docs/sqlite-database-guidelines.md](docs/sqlite-database-guidelines.md)
+- Postgres-backed document storage is the supported runtime path for local, desktop, and server deployments.
 
 ## Jobs Backends
 
 The durable jobs layer is split into:
 
-- persisted job state in SQLite
+- persisted job state in Postgres document storage
 - a backend selector under `imports/api/jobs/backend/`
 - delivery semantics exposed to the worker through a named contract:
   - `ack()`
@@ -380,11 +374,6 @@ The durable jobs layer is split into:
 
 Available backends:
 
-- `sqlite`
-  - local fallback backend
-  - durable state remains in SQLite
-  - wakes the local executor directly through the backend contract
-  - fallback DB-driven worker orchestration path
 - `inline`
   - in-process contract test backend
   - useful for portability checks and narrow tests
@@ -392,21 +381,19 @@ Available backends:
 - `jetstream`
   - NATS JetStream-backed execution plane
   - delivery/claim/retry/heartbeat semantics come from the broker
-  - scheduled jobs project `notBeforeAt` in SQLite and defer execution with backend retry semantics
-  - retry timing projects `nextRetryAt` in SQLite for observability only; broker delivery remains the control plane
-  - worker startup republishes active SQLite jobs into JetStream by default
+  - scheduled jobs project `notBeforeAt` in Postgres and defer execution with backend retry semantics
+  - retry timing projects `nextRetryAt` in Postgres for observability only; broker delivery remains the control plane
+  - worker startup republishes active jobs into JetStream by default
   - set `METACELLS_JETSTREAM_REPUBLISH_ON_STARTUP=false` to opt out
 
 Backend selection:
 
-- `METACELLS_JOBS_BACKEND=sqlite`
 - `METACELLS_JOBS_BACKEND=inline`
 - `METACELLS_JOBS_BACKEND=jetstream`
 
 Compatibility aliases:
 
 - `nats` -> `jetstream`
-- `mongo` -> `sqlite`
 - `memory` / `in-memory` -> `inline`
 
 ## Workbook Persistence Model
@@ -714,9 +701,7 @@ Important collections/models include:
 - `VirtualFormulaRunSteps`
 - `VirtualFormulaWatchers`
 
-When changing persistence or execution-state writes, read:
-
-- [docs/sqlite-database-guidelines.md](docs/sqlite-database-guidelines.md)
+When changing persistence or execution-state writes, inspect the document-store backend and the focused jobs/runtime tests for the touched path.
 
 ## Jobs, Background Work, And Async Continuations
 
@@ -741,8 +726,6 @@ When debugging workbook state, async AI behavior, sync races, or client/server d
 
 - `npm run dev`
   - starts the app in local development mode with Postgres persistence
-- `npm run sqlite`
-  - starts the app in local development mode with SQLite persistence and no Docker dependency
 - `npm run check`
   - runs repo-specific static guards for unsafe workbook/runtime patterns
 - `npm run start:server`

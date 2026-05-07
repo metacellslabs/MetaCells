@@ -10,6 +10,10 @@ import {
   bindDeferredTextInsertionFallback,
   insertTextIntoTextControl,
 } from './text-input-fallback-runtime.js';
+import {
+  bindMentionTokenHighlight,
+  syncMentionTokenHighlight,
+} from './mention-token-highlight-runtime.js';
 
 function getCurrentEditingRaw(app, input) {
   if (!app || !input) return '';
@@ -206,6 +210,7 @@ export function bindCellInputEditingEvents(app, input) {
   if (!input || input.dataset.boundEditing === 'true') return;
   input.dataset.boundEditing = 'true';
   bindDeferredTextInsertionFallback(input);
+  bindMentionTokenHighlight(input);
 
   input.addEventListener('focus', function (e) {
     app.setActiveInput(e.target);
@@ -256,6 +261,7 @@ export function bindCellInputEditingEvents(app, input) {
     if (!e.metaKey && !e.ctrlKey && e.altKey && e.key === 'Enter') {
       e.preventDefault();
       insertTextIntoEditor(input, '\n');
+      syncMentionTokenHighlight(input);
       return;
     }
     if (
@@ -313,6 +319,7 @@ export function bindCellInputEditingEvents(app, input) {
   input.addEventListener('input', function () {
     if (!app.isEditingCell(input)) return;
     app.handleCellInputDraft(input, { origin: 'cell' });
+    syncMentionTokenHighlight(input);
     if (typeof app.updateFormulaAutocomplete === 'function') {
       app.updateFormulaAutocomplete(input);
     }
@@ -397,6 +404,7 @@ export function bindOverlayEditingInputEvents(app) {
   var overlayInput = app.editorOverlayInput;
   app.editorOverlayInputBound = true;
   bindDeferredTextInsertionFallback(overlayInput);
+  bindMentionTokenHighlight(overlayInput);
 
   var getSourceInput = function () {
     return app.activeInput || null;
@@ -498,6 +506,7 @@ export function bindOverlayEditingInputEvents(app) {
     if (!e.metaKey && !e.ctrlKey && e.altKey && e.key === 'Enter') {
       e.preventDefault();
       insertTextIntoEditor(overlayInput, '\n');
+      syncMentionTokenHighlight(overlayInput);
       return;
     }
     if (
@@ -544,6 +553,7 @@ export function bindOverlayEditingInputEvents(app) {
       mentionInput: overlayInput,
       rawValue: overlayRaw,
     });
+    syncMentionTokenHighlight(overlayInput);
     if (typeof app.updateFormulaAutocomplete === 'function') {
       app.updateFormulaAutocomplete(overlayInput);
     }

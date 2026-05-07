@@ -24,6 +24,7 @@ import {
 } from './command-recompute-facade.js';
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import { readClipboardText, writeClipboardText } from './browser-runtime.js';
+import { isAIFormula } from '../../../lib/ai-formula.js';
 
 export {
   clearFillRangeHighlight,
@@ -45,7 +46,14 @@ function getActiveCellId(app) {
 
 function transformFilledFormula(app, rawValue, rowOffset, colOffset) {
   var raw = String(rawValue == null ? '' : rawValue);
-  if (!raw || raw.charAt(0) !== '=') return raw;
+  if (
+    !raw ||
+    (raw.charAt(0) !== '=' &&
+      !isAIFormula(raw, null) &&
+      !/(^|[^@A-Za-z0-9_])@@?[A-Z]+[0-9]+\b/.test(raw))
+  ) {
+    return raw;
+  }
   if (!app || typeof app.shiftFormulaReferences !== 'function') return raw;
   return app.shiftFormulaReferences(raw, rowOffset, colOffset);
 }
@@ -137,13 +145,60 @@ export function getSelectedCellIds(app) {
   return ids;
 }
 
+export function clearCopiedRangeHighlight(app) {
+  if (!app || !Array.isArray(app.copiedRangeCellIds)) {
+    if (app) app.copiedRangeCellIds = [];
+    return false;
+  }
+  var cleared = false;
+  for (var i = 0; i < app.copiedRangeCellIds.length; i++) {
+    var cellId = String(app.copiedRangeCellIds[i] || '').toUpperCase();
+    var input =
+      typeof app.getCellInput === 'function'
+        ? app.getCellInput(cellId)
+        : app.inputById && app.inputById[cellId];
+    if (input && input.parentElement && input.parentElement.classList) {
+      input.parentElement.classList.remove('copied-range');
+      cleared = true;
+    }
+  }
+  app.copiedRangeCellIds = [];
+  return cleared;
+}
+
+export function highlightCopiedRange(app, cellIds) {
+  if (!app) return;
+  clearCopiedRangeHighlight(app);
+  var ids = Array.isArray(cellIds) ? cellIds : [];
+  var copiedIds = [];
+  for (var i = 0; i < ids.length; i++) {
+    var cellId = String(ids[i] || '').toUpperCase();
+    if (!cellId) continue;
+    var input =
+      typeof app.getCellInput === 'function'
+        ? app.getCellInput(cellId)
+        : app.inputById && app.inputById[cellId];
+    if (!input || !input.parentElement || !input.parentElement.classList) {
+      continue;
+    }
+    input.parentElement.classList.add('copied-range');
+    copiedIds.push(cellId);
+  }
+  app.copiedRangeCellIds = copiedIds;
+}
+
 export function copySelectedRangeToClipboard(app) {
   var text = getSelectedRangeText(app);
   if (!text) return;
+  var copiedCellIds = getSelectedCellIds(app);
   app.internalClipboardState = {
     text: text,
     sourceStartCellId: String(getSelectionStartCellId(app) || '').toUpperCase(),
+    sourceCellIds: copiedCellIds.map(function (cellId) {
+      return String(cellId || '').toUpperCase();
+    }),
   };
+  highlightCopiedRange(app, copiedCellIds);
   var focusedElement = document.activeElement;
   writeClipboardText(text).then(function (copied) {
     if (!copied) {
@@ -238,9 +293,15 @@ export function copyTextFallback(app, text, previouslyFocused) {
 
 export function applyPastedText(app, text) {
   var startCellId = getSelectionStartCellId(app);
-  if (!startCellId) return;
+  if (!startCellId) {
+    clearCopiedRangeHighlight(app);
+    return;
+  }
   var start = app.parseCellId(startCellId);
-  if (!start) return;
+  if (!start) {
+    clearCopiedRangeHighlight(app);
+    return;
+  }
   var clipboardState =
     app && app.internalClipboardState && typeof app.internalClipboardState === 'object'
       ? app.internalClipboardState
@@ -264,7 +325,10 @@ export function applyPastedText(app, text) {
   var rows = String(text || '')
     .replace(/\r/g, '')
     .split('\n');
-  if (!rows.length) return;
+  if (!rows.length) {
+    clearCopiedRangeHighlight(app);
+    return;
+  }
   var matrix = rows.map((row) => row.split('\t'));
   var changed = {};
   var blocked = {};
@@ -340,7 +404,10 @@ export function applyPastedText(app, text) {
   if (blockedIds.length && typeof app.showLockedCellsNotice === 'function') {
     app.showLockedCellsNotice(blockedIds);
   }
-  if (!Object.keys(changed).length) return;
+  if (!Object.keys(changed).length) {
+    clearCopiedRangeHighlight(app);
+    return;
+  }
 
   var activeCellId = String(getActiveCellId(app) || '');
   if (activeCellId && changed[activeCellId]) {
@@ -358,6 +425,7 @@ export function applyPastedText(app, text) {
       ),
     },
   });
+  clearCopiedRangeHighlight(app);
 }
 
 export function clearSelectedCells(app) {

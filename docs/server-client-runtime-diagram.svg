@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920" role="img" aria-labelledby="title desc">
   <title id="title">MetaCells client and server runtime interaction</title>
-  <desc id="desc">Diagram showing how the browser client runtime, Express RPC server, worker, and SQLite persistence interact in MetaCells.</desc>
+  <desc id="desc">Diagram showing how the browser client runtime, Express RPC server, worker, and Postgres persistence interact in MetaCells.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#f6efe5"/>
@@ -51,7 +51,7 @@
   <rect x="0" y="0" width="1440" height="920" fill="url(#bg)"/>
 
   <text x="72" y="72" class="title">MetaCells Runtime Interaction</text>
-  <text x="72" y="102" class="subtitle">How the browser client, Express RPC server, worker, and SQLite-backed workbook state cooperate during page load, edits, compute, and AI execution.</text>
+  <text x="72" y="102" class="subtitle">How the browser client, Express RPC server, worker, and Postgres-backed workbook state cooperate during page load, edits, compute, and AI execution.</text>
 
   <rect x="60" y="140" width="560" height="620" rx="28" fill="url(#clientGrad)" class="strokeClient" filter="url(#shadow)"/>
   <text x="88" y="182" class="panelTitle">Client Runtime</text>
@@ -89,7 +89,7 @@
 
   <rect x="820" y="140" width="560" height="620" rx="28" fill="url(#serverGrad)" class="strokeServer" filter="url(#shadow)"/>
   <text x="848" y="182" class="panelTitle">Server Runtime</text>
-  <text x="848" y="208" class="small">Express + RPC handlers + SQLite persistence</text>
+  <text x="848" y="208" class="small">Express + RPC handlers + Postgres persistence</text>
 
   <rect x="848" y="240" width="504" height="104" rx="20" fill="#fdfefe" class="strokeServer"/>
   <text x="870" y="273" class="boxTitle">Express RPC endpoint</text>
@@ -138,7 +138,7 @@
   <text x="676" y="568" class="small">persist</text>
 
   <rect x="430" y="792" width="580" height="92" rx="24" fill="url(#dbGrad)" class="strokeDb" filter="url(#shadow)"/>
-  <text x="458" y="832" class="panelTitle">SQLite persistence</text>
+  <text x="458" y="832" class="panelTitle">Postgres persistence</text>
   <text x="458" y="858" class="boxText">Workbook document, cell records, runtime values, job state, AI cache, documentRevision, runtimeRevision</text>
 
   <line x1="720" y1="140" x2="720" y2="760" class="divider"/>
@@ -183,5 +183,5 @@
   <rect x="664" y="164" width="112" height="34" rx="17" fill="#f5efff" stroke="#9a83db" stroke-width="2"/>
   <text x="691" y="186" class="label">WORKER</text>
 
-  <text x="72" y="900" class="muted">Main flow: open page -&gt; sheets.one -&gt; client snapshot -&gt; edit -&gt; sheets.saveWorkbook -&gt; server compute / AI queue -&gt; worker execution -&gt; SQLite persistence -&gt; next client refresh merges revisions.</text>
+  <text x="72" y="900" class="muted">Main flow: open page -&gt; sheets.one -&gt; client snapshot -&gt; edit -&gt; sheets.saveWorkbook -&gt; server compute / AI queue -&gt; worker execution -&gt; Postgres persistence -&gt; next client refresh merges revisions.</text>
 </svg>

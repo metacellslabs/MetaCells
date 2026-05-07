@@ -37,6 +37,7 @@ import {
   setGridRowHeight,
   updateGridTableSize,
 } from './grid-size-runtime.js';
+import { renderMentionTokensHtml } from './mention-token-highlight-runtime.js';
 
 function isProgressDisplayText(value) {
   var normalizedValue = value == null ? '' : String(value);
@@ -579,6 +580,14 @@ export class GridManager {
             '</span>';
         }
       } else {
+        var renderCellText = () => {
+          if (opts.highlightMentions) {
+            return renderMentionTokensHtml(normalizedValue);
+          }
+          return opts.literal
+            ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
+            : this.renderMarkdown(value);
+        };
         if (formulaBadgeMatch) {
           output.innerHTML =
             "<span class='cell-formula-badge'>FX:" +
@@ -587,16 +596,12 @@ export class GridManager {
         } else if (isConfirmationDisplayValue && confirmationRequestLinkHtml) {
           output.innerHTML =
             "<span class='cell-confirmation-request-text'>" +
-            (opts.literal
-              ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
-              : this.renderMarkdown(value)) +
+            renderCellText() +
             '</span>';
         } else if (isProgressDisplayValue) {
           output.innerHTML =
             "<span class='cell-waiting-text'>" +
-            (opts.literal
-              ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
-              : this.renderMarkdown(value)) +
+            renderCellText() +
             '</span>' +
             confirmationRequestLinkHtml +
             "<span class='cell-waiting-spinner' aria-hidden='true'>" +
@@ -613,9 +618,7 @@ export class GridManager {
             "'>Top up</a>";
         } else {
           output.innerHTML =
-            (opts.literal
-              ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
-              : this.renderMarkdown(value)) +
+            renderCellText() +
             confirmationRequestLinkHtml;
         }
       }

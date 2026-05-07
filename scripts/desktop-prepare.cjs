@@ -50,6 +50,9 @@ const NODE_MODULES_PRUNE_FILE_PATTERNS = [
   /\.md$/i,
   /\.markdown$/i,
   /\.pdf$/i,
+  /(?:^|\/)[^/]*\.test\.[cm]?js$/i,
+  /(?:^|\/)[^/]*test[^/]*\.js$/i,
+  /(?:^|\/)tests\.js$/i,
   /(?:^|\/)\.ds_store$/i,
   /(?:^|\/)\.gitignore$/i,
   /(?:^|\/)\.npmignore$/i,
@@ -501,6 +504,10 @@ export function getRegisteredChannelConnectors() {
 }
 
 export function getRegisteredChannelConnectorManifest() {
+  return CONNECTOR_MANIFEST.slice();
+}
+
+export function getDiscoveredChannelConnectorManifest() {
   return CONNECTOR_MANIFEST.slice();
 }
 

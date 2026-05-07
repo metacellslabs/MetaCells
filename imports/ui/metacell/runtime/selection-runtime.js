@@ -238,6 +238,7 @@ export function clearSelectionRange(app) {
 export function clearSelectionHighlight(app) {
   app.inputs.forEach((input) => {
     input.parentElement.classList.remove('selected-range');
+    input.parentElement.classList.remove('selection-fill-handle-cell');
   });
   clearHeaderSelectionHighlight(app);
 }
@@ -284,6 +285,12 @@ export function highlightSelectionRange(app) {
     )
       return;
     input.parentElement.classList.add('selected-range');
+    if (
+      parsed.col === selectionRange.endCol &&
+      parsed.row === selectionRange.endRow
+    ) {
+      input.parentElement.classList.add('selection-fill-handle-cell');
+    }
   });
 
   if (

@@ -169,6 +169,8 @@ export function SheetFormulaBarMainRow({
   sheetName,
   workbookUiState,
   onUpdateAI,
+  onRetryStuckCells,
+  retryStuckUiState,
   onOpenHelp,
   onToggleAIModePicker,
   onApplyAIMode,
@@ -216,6 +218,16 @@ export function SheetFormulaBarMainRow({
     toolbarUi.displayModeUi && typeof toolbarUi.displayModeUi === 'object'
       ? toolbarUi.displayModeUi
       : {};
+  const retryUi =
+    retryStuckUiState && typeof retryStuckUiState === 'object'
+      ? retryStuckUiState
+      : {};
+  const retryActive = retryUi.active === true;
+  const retryProgress = Math.max(
+    0,
+    Math.min(100, Number(retryUi.progress) || 0),
+  );
+  const retryRemainingCount = Math.max(0, Number(retryUi.remainingCount) || 0);
   const surfaceStatusUi =
     ui.surfaceStatusUi && typeof ui.surfaceStatusUi === 'object'
       ? ui.surfaceStatusUi
@@ -233,6 +245,7 @@ export function SheetFormulaBarMainRow({
   const showLocalSettingsAction = showAccountMenu && auth.enabled !== true;
   const showInlineHelp = isVisible('help') && !isAccountMenuVisible;
   const showUpdateAction = isVisible('updateAi');
+  const showRetryAction = isVisible('retryStuck');
   const showBrandZone = isVisible('home') || isVisible('workbookName');
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
   const showPrimaryActions =
@@ -241,7 +254,8 @@ export function SheetFormulaBarMainRow({
     showLocalSettingsAction ||
     typeof onOpenApprovals === 'function' ||
     isAccountMenuVisible;
-  const showActionsZone = showModesZone || showPrimaryActions || showUpdateAction;
+  const showActionsZone =
+    showModesZone || showPrimaryActions || showUpdateAction || showRetryAction;
 
   const clearWorkbookPickerCloseTimer = () => {
     if (workbookPickerCloseTimerRef.current != null) {
@@ -810,23 +824,54 @@ export function SheetFormulaBarMainRow({
                 ) : null}
               </div>
             ) : null}
-            {showUpdateAction ? (
+            {showUpdateAction || showRetryAction ? (
               <div className="formula-bar-main-tray-secondary">
-                <button
-                  id="update-ai"
-                  type="button"
-                  data-testid="update-ai-button"
-                  onClick={onUpdateAI}
-                  disabled={aiModeUi.updateButtonDisabled === true}
-                  className={aiModeUi.updateButtonLoading ? 'is-loading' : ''}
-                  aria-busy={aiModeUi.updateButtonLoading ? 'true' : 'false'}
-                  style={{
-                    display:
-                      aiModeUi.showUpdateButton === false ? 'none' : undefined,
-                  }}
-                >
-                  {aiModeUi.updateButtonLoading ? 'Updating...' : 'Update'}
-                </button>
+                {showRetryAction ? (
+                  <button
+                    id="retry-stuck-cells"
+                    type="button"
+                    data-testid="retry-stuck-cells-button"
+                    onClick={onRetryStuckCells}
+                    disabled={retryActive}
+                    className={retryActive ? 'is-loading' : ''}
+                    aria-busy={retryActive ? 'true' : 'false'}
+                    title="Retry cells that are not final"
+                  >
+                    <span className="retry-stuck-cells-label">
+                      {retryActive
+                        ? retryRemainingCount > 0
+                          ? `Retrying ${retryRemainingCount}`
+                          : 'Checking'
+                        : 'Retry'}
+                    </span>
+                    <span
+                      className="retry-stuck-cells-progress"
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="retry-stuck-cells-progress-fill"
+                        style={{ width: `${retryProgress}%` }}
+                      />
+                    </span>
+                  </button>
+                ) : null}
+                {showUpdateAction ? (
+                  <button
+                    id="update-ai"
+                    type="button"
+                    data-testid="update-ai-button"
+                    onClick={onUpdateAI}
+                    disabled={aiModeUi.updateButtonDisabled === true}
+                    className={aiModeUi.updateButtonLoading ? 'is-loading' : ''}
+                    aria-busy={aiModeUi.updateButtonLoading ? 'true' : 'false'}
+                    style={{
+                      display:
+                        aiModeUi.showUpdateButton === false ? 'none' : undefined,
+                    }}
+                  >
+                    {aiModeUi.updateButtonLoading ? 'Updating...' : 'Update'}
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -1017,6 +1062,10 @@ export function SheetFormulaBarGridInputRow({
             <span className="formula-input-prefix" aria-hidden="true">
               Fx
             </span>
+            <div
+              className="mention-token-input-mirror formula-input-mention-mirror"
+              aria-hidden="true"
+            />
             <input
               id="formula-input"
               type="text"

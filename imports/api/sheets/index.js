@@ -1066,6 +1066,30 @@ async function materializeExpiredPendingExplicitAIForSheetDocument(
   return { materializedSheets, materializedCells, workbook: nextWorkbook };
 }
 
+export function isValidPendingAIReconcileValue(value, sourceValue = '') {
+  if (value && typeof value === 'object') return false;
+  const normalizedValue = String(value == null ? '' : value).trim();
+  if (
+    !normalizedValue ||
+    normalizedValue === '...' ||
+    normalizedValue === '(manual: click Update)'
+  ) {
+    return false;
+  }
+  if (
+    normalizedValue === '[object Object]' ||
+    normalizedValue === '[object Promise]' ||
+    normalizedValue === '[object AsyncFunction]' ||
+    normalizedValue === '[object Function]'
+  ) {
+    return false;
+  }
+  const normalizedSource = String(sourceValue == null ? '' : sourceValue).trim();
+  if (normalizedSource && normalizedValue === normalizedSource) return false;
+  if (/^@@?[A-Za-z_][A-Za-z0-9_]*(\s|$)/.test(normalizedValue)) return false;
+  return true;
+}
+
 async function reconcilePendingExplicitAIFromCacheForSheetDocument(
   sheetDocumentId,
   workbook,
@@ -1186,14 +1210,8 @@ async function reconcilePendingExplicitAIFromCacheForSheetDocument(
       } finally {
         fallbackAIService.suppressRequests = previousSuppressRequests;
       }
-      const normalizedFallbackValue = String(
-        fallbackValue == null ? '' : fallbackValue,
-      );
-      if (
-        !normalizedFallbackValue ||
-        normalizedFallbackValue === '...' ||
-        normalizedFallbackValue === '(manual: click Update)'
-      ) {
+      const sourceValue = latestStorageService.getCellValue(activeSheetId, sourceCellId);
+      if (!isValidPendingAIReconcileValue(fallbackValue, sourceValue)) {
         continue;
       }
       latestStorageService.setComputedCellValue(
@@ -2605,11 +2623,15 @@ function omitWorkbookCachesForClient(workbookValue) {
   return workbook;
 }
 
-function buildRuntimeWorkbookSnapshot(workbookValue) {
+export function buildRuntimeWorkbookSnapshot(workbookValue) {
   const workbook = decodeWorkbookDocument(workbookValue || {});
   const nextWorkbook = {
     version: workbook.version,
     sheets: {},
+    namedCells:
+      workbook.namedCells && typeof workbook.namedCells === 'object'
+        ? { ...workbook.namedCells }
+        : {},
     dependencyGraph:
       workbook.dependencyGraph && typeof workbook.dependencyGraph === 'object'
         ? workbook.dependencyGraph

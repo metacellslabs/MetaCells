@@ -78,10 +78,14 @@ services:
     env_file:
       - .env
     environment:
+      METACELLS_DB_BACKEND: postgres
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env before starting server compose}
       METACELLS_SEARCH_API_URL: ${METACELLS_SEARCH_API_URL:-http://search:8000}
     volumes:
       - metacells_app_data:/app/.data
     depends_on:
+      postgres:
+        condition: service_healthy
       nats:
         condition: service_healthy
       search:
@@ -112,11 +116,15 @@ services:
       - .env
     environment:
       METACELLS_ROLE: worker
+      METACELLS_DB_BACKEND: postgres
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env before starting server compose}
       METACELLS_SEARCH_API_URL: ${METACELLS_SEARCH_API_URL:-http://search:8000}
     command: ["node", "worker.js"]
     volumes:
       - metacells_app_data:/app/.data
     depends_on:
+      postgres:
+        condition: service_healthy
       nats:
         condition: service_healthy
       search:
@@ -148,6 +156,28 @@ services:
     cpus: 1
     mem_limit: 1g
 
+  postgres:
+    image: postgres:16-alpine
+    init: true
+    restart: unless-stopped
+    shm_size: 512m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-metacells}
+      POSTGRES_USER: ${POSTGRES_USER:-metacells}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env before starting server compose}
+    volumes:
+      - metacells_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    cpus: 2
+    mem_limit: 4g
+
   autoheal:
     image: willfarrell/autoheal:1.2.0
     restart: unless-stopped
@@ -164,6 +194,7 @@ volumes:
   caddy_config:
   metacells_app_data:
   metacells_nats_data:
+  metacells_postgres_data:
   metacells_search_model_cache:
 
 networks:

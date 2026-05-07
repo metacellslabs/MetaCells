@@ -3,6 +3,7 @@ import { buildAppRoutes } from './routes.jsx';
 import { Routes } from './router.jsx';
 import { fetchSettingsCachedLazy } from './pages/load-ui-data-cache.js';
 import { AuthGate, useAuth } from './auth.jsx';
+import { AppNotificationCenter } from './components/AppNotificationCenter.jsx';
 import '../../../client/styles/pages/app-pages.css';
 
 const HelpOverlay = lazy(() =>
@@ -74,6 +75,7 @@ export const App = () => {
           <HelpOverlay isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
         </Suspense>
       ) : null}
+      <AppNotificationCenter />
       <Suspense
         fallback={
           <main className="home-page">

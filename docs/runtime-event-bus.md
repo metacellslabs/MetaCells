@@ -45,8 +45,7 @@ METACELLS_NATS_EVENTS_MAX_AGE_MS=86400000
 ```
 
 `scripts/dev-watch.mjs --postgres` starts web and worker with
-`METACELLS_EVENTS_BACKEND=jetstream`. `scripts/dev-watch.mjs --sqlite` uses the
-in-memory runtime event bus for a Docker-free local run.
+`METACELLS_EVENTS_BACKEND=jetstream`.
 
 For local/server worker scaling, `scripts/dev-watch.mjs` also supports:
 

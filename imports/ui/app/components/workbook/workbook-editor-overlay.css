@@ -14,13 +14,12 @@
   position: absolute;
   width: min(520px, calc(100vw - 40px));
   display: grid;
-  gap: 14px;
-  padding: 18px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-lg);
-  background:
-    linear-gradient(180deg, var(--surface-alpha-3), var(--surface-alpha-3));
-  box-shadow: 0 24px 72px var(--ink-alpha-2);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: 0 18px 48px var(--ink-alpha-2);
   pointer-events: auto;
 }
 
@@ -35,7 +34,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   cursor: grab;
   user-select: none;
   touch-action: none;
@@ -54,29 +53,29 @@
 .cell-editor-overlay-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   flex: 0 0 auto;
 }
 
 .cell-editor-overlay-save {
-  min-width: 88px;
-  height: 34px;
-  padding: 0 14px;
-  font-size: var(--type-md);
+  --ui-button-height: 32px;
+  --ui-button-padding: 0 12px;
+  --ui-button-size: var(--type-sm);
+  min-width: 64px;
 }
 
 .cell-editor-overlay-fullscreen {
-  min-width: 36px;
-  height: 36px;
-  padding: 0 12px;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-alpha-2);
-  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
   font-size: var(--type-sm);
   font-weight: 700;
 }
@@ -87,13 +86,10 @@
   flex: 0 0 auto;
 }
 
-.cell-editor-overlay-fullscreen-label {
-  white-space: nowrap;
-}
-
 .cell-editor-overlay-fullscreen:hover {
-  background: var(--panel);
-  border-color: var(--border-strong);
+  background: var(--surface-alpha-2);
+  border-color: var(--border);
+  color: var(--text);
 }
 
 .cell-editor-overlay-label {
@@ -101,27 +97,28 @@
   display: inline-flex;
   align-items: center;
   justify-self: start;
-  min-height: 24px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: var(--ink-alpha-1);
-  color: var(--accent);
+  min-height: 20px;
+  color: var(--text-muted);
   font-size: var(--type-sm);
   font-weight: 700;
   line-height: var(--line-sm);
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
   white-space: nowrap;
   pointer-events: none;
 }
 
 .cell-editor-overlay-close {
-  min-width: 82px;
-  height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-alpha-2);
-  color: var(--text);
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
   font-size: var(--type-md);
   font-weight: 700;
   line-height: var(--line-sm);
@@ -130,8 +127,15 @@
 }
 
 .cell-editor-overlay-close:hover {
-  background: var(--panel);
-  border-color: var(--border-strong);
+  background: var(--surface-alpha-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.cell-editor-overlay-close svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
 }
 
 .cell-editor-overlay-fullscreen:disabled,
@@ -143,19 +147,13 @@
 
 .cell-editor-overlay-body {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
 }
 
 .cell-editor-overlay-foot {
   display: grid;
   gap: 8px;
-}
-
-.cell-editor-overlay-hint {
-  color: var(--text-muted);
-  font-size: var(--type-sm);
-  line-height: var(--line-sm);
 }
 
 .cell-editor-overlay-progress {
@@ -188,40 +186,39 @@
 
 .cell-editor-overlay-controls {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   overflow: visible;
 }
 
 .cell-editor-overlay-field {
   display: grid;
-  gap: 4px;
+  gap: 0;
   min-width: 0;
 }
 
-.cell-editor-overlay-field-label {
-  color: var(--text-muted);
-  font-size: var(--type-sm);
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
 .cell-editor-overlay-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: inline-grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  justify-self: start;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-1);
 }
 
 .cell-editor-overlay-mode-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  min-height: 32px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--accent-alpha-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-alpha-2);
-  color: var(--text);
+  min-width: 72px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--text-muted);
   font-size: var(--type-sm);
   font-weight: 700;
   line-height: 1;
@@ -233,15 +230,16 @@
 }
 
 .cell-editor-overlay-mode-chip:hover:not(:disabled) {
-  background: var(--panel);
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
+  background: var(--surface-alpha-2);
+  border-color: var(--border);
+  color: var(--text);
+  transform: none;
 }
 
 .cell-editor-overlay-mode-chip.is-active {
-  border-color: color-mix(in srgb, var(--accent) 64%, transparent);
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface-alpha-2));
-  color: var(--accent-strong);
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--panel);
 }
 
 .cell-editor-overlay-mode-chip:disabled {
@@ -249,32 +247,20 @@
   opacity: 0.6;
 }
 
-.cell-editor-overlay-mode-chip-shortcut {
-  display: inline-flex;
-  align-items: center;
-  min-height: 20px;
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
-  background: var(--ink-alpha-1);
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-}
-
 .cell-editor-overlay-input {
-  position: static;
-  z-index: auto;
+  position: relative;
+  z-index: var(--z-mid);
   pointer-events: auto;
   margin: 0;
-  min-height: 172px;
-  padding: 14px 16px;
-  border: 1px solid var(--accent-alpha-3);
+  width: 100%;
+  min-height: 156px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   outline: none;
   box-shadow: var(--shadow-none);
   appearance: none;
-  background: var(--surface-alpha-3);
+  background: var(--panel);
   color: var(--text);
   caret-color: var(--text);
   resize: none;
@@ -282,13 +268,50 @@
   font-size: var(--type-md);
 }
 
+.cell-editor-overlay-input-shell {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.cell-editor-overlay-mention-mirror {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-low);
+  overflow: hidden;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  white-space: pre-wrap;
+  line-height: var(--line-lg);
+  font-size: var(--type-md);
+  background: var(--panel);
+}
+
+.cell-editor-overlay-input.mention-token-highlight-control {
+  background: transparent;
+  caret-color: var(--text);
+}
+
+.cell-editor-overlay-input.mention-token-highlight-control::placeholder {
+  color: var(--text-muted);
+}
+
 .cell-editor-overlay.is-mention-mode .cell-editor-overlay-input {
   background: var(--surface-alpha-2);
   border-color: var(--accent-alpha-3);
 }
 
+.cell-editor-overlay.is-mention-mode
+  .cell-editor-overlay-input.mention-token-highlight-control {
+  background: transparent;
+}
+
 .cell-editor-overlay-input:focus {
+  outline: none;
   caret-color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-none);
 }
 
 .cell-editor-overlay-mention {
@@ -323,5 +346,16 @@
 @media (max-width: 900px) {
   .cell-editor-overlay-controls {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 420px) {
+  .cell-editor-overlay-chip-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-self: stretch;
+  }
+
+  .cell-editor-overlay-mode-chip {
+    min-width: 0;
   }
 }

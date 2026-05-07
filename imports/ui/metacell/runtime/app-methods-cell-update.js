@@ -5,6 +5,7 @@ import {
   shouldProfileCellUpdatesClient,
   traceCellUpdateClient,
 } from '../../../lib/cell-update-profile.js';
+import { notifyRuntimeMessage } from './app-notification-runtime.js';
 
 export function installCellUpdateMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
@@ -14,11 +15,13 @@ export function installCellUpdateMethods(SpreadsheetApp) {
       var ids = Array.isArray(cellIds) ? cellIds.filter(Boolean) : [];
       var label = ids.slice(0, 3).join(', ');
       var suffix = ids.length > 3 ? ' +' + String(ids.length - 3) : '';
-      window.alert(
-        ids.length
+      notifyRuntimeMessage({
+        tone: 'info',
+        title: 'Locked cells',
+        body: ids.length
           ? 'Locked cells cannot be changed: ' + label + suffix
           : 'Locked cells cannot be changed.',
-      );
+      });
     };
 
   SpreadsheetApp.prototype.getLockedSourceCellIds =

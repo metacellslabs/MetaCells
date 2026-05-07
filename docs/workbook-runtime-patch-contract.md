@@ -219,10 +219,15 @@ When a cell is stuck or toggling:
    - `runtime_revision_older_than_known`
    - `patch_already_applied`
 7. If server output is correct but UI is stale, verify client render targets include the patched cell.
+8. For visible cells that are not in a final state, use the toolbar `Retry`
+   action or `retryStuckCells()` runtime method before full-workbook recompute.
+   It collects only non-final visible cells and calls targeted compute with
+   `forceRefreshAI: false`.
 
 ## Related Docs
 
 - `docs/workbook-payload-externalization-plan.md`
 - `docs/workbook-compute-performance-findings-2026-04.md`
+- `docs/targeted-stuck-cell-retry.md`
 - `docs/runtime-queue-formulas-topic.md`
 - `docs/runtime-conversation-contract.md`

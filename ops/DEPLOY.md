@@ -7,7 +7,7 @@ Scope:
 - single server
 - Caddy reverse proxy in front of the app
 - public HTTPS endpoint on the host
-- SQLite or fresh Postgres for app state
+- Postgres for app state
 - NATS JetStream for jobs and runtime events
 
 ## Files
@@ -15,8 +15,12 @@ Scope:
 - `Caddyfile.server`
 - `Dockerfile`
 - `docker-compose.server.yml`
+- `docker-compose.sip.yml`
 - `docker-compose.postgres.yml`
 - `.env.server.example`
+- `ops/sip/Dockerfile`
+- `ops/sip/kamailio.cfg`
+- `ops/sip/tls.cfg`
 
 ## Recommended Host
 
@@ -80,7 +84,7 @@ Also run the strongest focused checks for the changed surface:
 
 If the deployment uses a local working tree instead of a committed release,
 record that explicitly in the final rollout notes. Keep `.env`, `.data`,
-`node_modules`, build output, local SQLite databases, and WAL/SHM files out of
+`node_modules`, build output, local databases, and transient database files out of
 sync operations.
 
 ## Prepare Environment
@@ -303,6 +307,9 @@ Recommended DNS records:
 - `app.example.com`
   - `A` record to the Hetzner server IP
   - `Proxied`
+- `sip.example.com`, when the Zadarma/OpenAI SIP bridge is enabled
+  - `A` record to the same server IP
+  - `DNS only`, not proxied. Cloudflare HTTP proxy does not proxy SIP.
 
 Recommended SSL/TLS mode:
 
@@ -312,6 +319,107 @@ Recommended origin app settings:
 
 - `ROOT_URL=https://app.example.com`
 - `METACELLS_PUBLIC_APP_URL=https://app.example.com`
+
+## SIP Proxy
+
+The optional SIP proxy is a separate Kamailio compose stack used while routing
+Zadarma SIP traffic to OpenAI Realtime SIP and observing call setup. It is
+deliberately separate from `docker-compose.server.yml` so app/web/worker deploys
+do not restart the SIP listener.
+
+Start or update it from the server deploy directory:
+
+```bash
+docker compose -f docker-compose.sip.yml up -d --build
+```
+
+Verify the listener:
+
+```bash
+docker ps --filter name=metacells-sip-proxy --format "{{.Names}} {{.Status}}"
+ss -lntu | grep -E ':5060'
+docker logs --tail 100 metacells-sip-proxy
+```
+
+The current proxy listens on UDP/TCP `5060`, allows localhost, the host IP, and
+Zadarma source ranges, accepts `OPTIONS` and `REGISTER`, and relays `INVITE` to
+the configured OpenAI SIP project over TLS. It is intended as a focused bridge
+and diagnostic surface, not as a general-purpose public PBX.
+
+DNS requirements for `sip.metacells.dev`:
+
+- create only an `A` record to the production server IP
+- set it to `DNS only`
+- do not proxy it through Cloudflare
+- do not leave a Cloudflare-proxied `AAAA` record for the same name
+
+For Zadarma external-line testing, configure:
+
+- server host: `sip.metacells.dev`
+- port: `5060`
+- connection type: server, where Zadarma connects to MetaCells
+- login/password: any non-secret placeholder unless SIP auth is added later
+- SIP domain: empty or `sip.metacells.dev`
+
+For Zadarma PBX extension forwarding tests, use one of:
+
+```text
+metacells@sip.metacells.dev:5060
+sip.metacells.dev:5060
+```
+
+Do not point extension forwarding directly at
+`sip.api.openai.com` when testing the MetaCells SIP proxy path; that bypasses
+Kamailio and removes proxy observability.
+
+Production treats Zadarma as a system-level voice provider, not as a
+user-configured Settings channel. Keep these server env values set on the
+production app stack:
+
+```text
+METACELLS_SYSTEM_VOICE_PROVIDER=zadarma
+METACELLS_VOICE_SIP_DESTINATION_URI=sip:metacells@sip.metacells.dev:5060
+ZADARMA_FROM_NUMBER=<verified caller id in E.164 format>
+ZADARMA_CALLBACK_FROM=100
+ZADARMA_SIP_ID=997105
+METACELLS_ZADARMA_CALLBACK_PREDICTED=1
+```
+
+The Settings UI intentionally hides the `voice` connector; `=call(...)` resolves
+the system provider from env and only falls back to user `communicationChannels`
+for non-production/custom setups.
+
+Production verification sequence:
+
+```bash
+getent ahostsv4 sip.metacells.dev
+docker ps --filter name=metacells-sip-proxy --format "{{.Names}} {{.Status}}"
+ss -lntu | grep -E ':5060'
+docker logs --since 10m metacells-sip-proxy | grep -E 'metacells-sip|INVITE|REGISTER|rejected|relay'
+docker compose -f docker-compose.server.yml logs --since=10m web worker | grep -E 'voice.call|openai|zadarma|realtime.call|webhook|SIP'
+```
+
+Interpretation:
+
+- `REGISTER` in Kamailio logs confirms Zadarma can reach the SIP proxy.
+- `INVITE` is required for an actual call attempt to reach the proxy.
+- `metacells-sip relaying INVITE to OpenAI` is the first proxy-side evidence
+  that the call was handed to OpenAI.
+- no `INVITE` after a successful `=call(...)` result means the remaining issue
+  is Zadarma PBX/callback routing, not Caddy, Postgres, or the OpenAI HTTP
+  webhook.
+
+Observed 2026-04-30 state:
+
+- production app runs with `METACELLS_DB_BACKEND=postgres`
+- `ZADARMA_SIP_ID=997105`
+- `ZADARMA_CALLBACK_FROM=100` was the latest routing attempt
+- Zadarma PBX registered to the SIP proxy from `185.45.152.184`
+- one `INVITE` from `172.110.223.159` reached the proxy and that source is
+  temporarily allowlisted in `ops/sip/kamailio.cfg`
+- later `=call(...)` runs returned Zadarma API `success` but produced only
+  `REGISTER`, not `INVITE`; continue from Zadarma PBX routing/extension `100`
+  setup in the next session
 
 For the current production app deployment:
 
@@ -422,14 +530,13 @@ Persistent Docker volumes:
 - `caddy_config`
   - Caddy runtime state
 - `metacells_app_data`
-  - SQLite files under `/app/.data/sqlite`
   - artifacts under `/app/.data/artifacts`
 - `metacells_nats_data`
   - JetStream storage under `/data`
 - `metacells_search_model_cache`
   - cached Hugging Face model snapshots for the `search` service
 - `metacells_postgres_data`
-  - Postgres data when the optional `docker-compose.postgres.yml` override is used
+  - Postgres data when `docker-compose.postgres.yml` is used
 
 The default server env example already points `METACELLS_SEARCH_API_URL` at
 `http://search:8000`, so the bundled `web` and `worker` containers talk to the
@@ -440,14 +547,13 @@ checks the local cache and downloads the model if it is missing. The cache is
 stored in the dedicated Docker volume so later restarts do not have to download
 the model again.
 
-## Fresh Postgres Server
+## Postgres Server
 
-For a new server with Postgres and no SQLite data migration, use the compose
-override:
-
-```bash
-COMPOSE_FILES=docker-compose.server.yml,docker-compose.postgres.yml ./ops/deploy.sh up
-```
+Production `docker-compose.server.yml` includes the bundled Postgres service and
+passes the Postgres backend env to `web` and `worker`. The Postgres service uses
+`shm_size: 512m`; keep this above Docker's default `64m` so larger JSONB
+workbook/admin queries do not fail with `No space left on device` while resizing
+Postgres shared-memory segments.
 
 Set these values in `.env` first:
 
@@ -462,46 +568,51 @@ METACELLS_EVENTS_BACKEND=jetstream
 METACELLS_NATS_URL=nats://nats:4222
 ```
 
-This creates a fresh Postgres document store and initializes the app tables at
-startup. It does not migrate existing SQLite data.
+This creates a Postgres document store and initializes the app tables at startup.
 
-For a managed external Postgres database, do not use the override. Set
-`METACELLS_DB_BACKEND=postgres` and the provider `DATABASE_URL` in `.env`, then
-run the normal server compose file.
+Start or update production with the server compose file:
 
-## SQLite To Postgres Migration Policy
+```bash
+docker compose -f docker-compose.server.yml up -d --build
+```
 
-Treat SQLite-to-Postgres as a data migration, not as a deploy flag change.
+After a successful deploy and verification, clean up old Docker artifacts so
+rebuilds do not keep consuming disk:
 
-Allowed paths:
+```bash
+docker system df
+docker container prune -f
+docker image prune -f
+docker builder prune -f --filter until=168h
+docker system df
+```
 
-- Fresh production:
-  - start with `docker-compose.postgres.yml`
-  - document that no SQLite data is being migrated
-- Existing production with user data:
-  - back up `metacells_app_data` and `metacells_nats_data`
-  - build and test an explicit export/import script on a cloned dataset
-  - compare table/document counts and representative workbook/user/job records
-  - cut over during a short write-stop or maintenance window
-  - keep the old SQLite volume intact until owner acceptance
-- Managed external Postgres:
-  - use the provider `DATABASE_URL`
-  - do not start the bundled `postgres` service
-  - still follow the same export/import and rollback discipline for existing data
+This cleanup is intentionally limited to stopped containers, dangling images,
+and build cache older than seven days. Do not run `docker volume prune`,
+`docker system prune --volumes`, or any cleanup that can delete named volumes
+such as Postgres, NATS, Caddy, search model cache, or app artifact volumes.
+Do not add `--remove-orphans` automatically; `metacells-sip-proxy` and other
+intentionally separate sidecars may look like Compose orphans.
 
-Minimum migration verification:
+For a managed external Postgres database, keep the same app env variables but
+replace the bundled `postgres` service/dependency with the provider connection
+before deploying.
+
+## Postgres Verification
+
+Minimum verification:
 
 - app starts with `METACELLS_DB_BACKEND=postgres`
 - Postgres contains `documents_state` and `documents_runtime`
+- Postgres shared memory is sized correctly:
+  `docker exec metacells-postgres-1 df -h /dev/shm` should show `512M`, not
+  Docker's default `64M`
 - `/api/auth/config` returns `200`
 - Google sign-in works
 - a representative workbook opens
 - a formula recompute completes
 - artifact or attachment access works if existing data includes artifacts
 - the worker can complete at least one durable job
-
-Until an explicit migration script exists, switching an existing user-facing
-SQLite production to Postgres is out of scope for routine deploy.
 
 ## Health Checks
 
@@ -543,8 +654,9 @@ git pull
 ./ops/deploy.sh up
 ```
 
-For the current Postgres-backed production stack, include the Postgres override
-and keep the Compose project name stable:
+If the running production web container has `METACELLS_DB_BACKEND=postgres`
+and `DATABASE_URL` set, include the Postgres override and keep the Compose
+project name stable:
 
 ```bash
 docker compose -p metacells \
@@ -552,6 +664,12 @@ docker compose -p metacells \
   -f docker-compose.postgres.yml \
   up -d --build
 ```
+
+If the running web container does not have those Postgres env vars, fix `.env`
+before recreating the stack.
+
+Do not add the Postgres override only because a `metacells-postgres-1`
+container exists; it may be an orphan from an earlier run.
 
 If you want to rebuild from scratch:
 
@@ -693,13 +811,6 @@ docker compose -f docker-compose.server.yml exec web \
   curl -s http://nats:8222/healthz
 ```
 
-Check sqlite files exist:
-
-```bash
-docker compose -f docker-compose.server.yml exec web \
-  ls -la /app/.data/sqlite
-```
-
 Check artifacts directory:
 
 ```bash
@@ -749,8 +860,7 @@ Push notifications fail:
 
 This runbook does not cover:
 
-- implementing a SQLite-to-Postgres export/import migration script
 - multi-node clustering
 
-The current deploy is a single-server operational model around Caddy, SQLite or
-fresh Postgres, and JetStream.
+The current deploy is a single-server operational model around Caddy, Postgres,
+and JetStream.

@@ -20,7 +20,7 @@ Runtime metadata density and workbook/runtimeWorkbook duplication are tracked se
    - canonical home for attachment text, generated content, provider payloads, and other large cell bodies
    - workbook stores `artifactId` or compact payload refs only
 2. Workbook cache backend:
-   - default backend is runtime SQLite
+   - default backend is Postgres-backed runtime document storage
    - backend is hidden behind an adapter boundary so Redis or another store can be plugged in later
    - workbook stores cache refs, not inline `cached_values`
 
@@ -68,7 +68,7 @@ Runtime metadata density and workbook/runtimeWorkbook duplication are tracked se
 ## Remaining Runtime Gap
 
 - `assistant_conversations.uploads` already store only metadata plus `contentArtifactId` / `binaryArtifactId`; no extra workbook payload migration is needed there.
-- `virtual_formula_runs`, `virtual_formula_run_steps`, and `virtual_formula_run_checkpoints` now use a runtime SQLite payload store for terminal heavy JSON.
+- `virtual_formula_runs`, `virtual_formula_run_steps`, and `virtual_formula_run_checkpoints` now use runtime document storage for terminal heavy JSON.
 - Direct readers still need to keep using the hydration helpers rather than raw runtime docs. That includes:
   - run monitor RPCs
   - mobile/server completed-run summaries
@@ -139,5 +139,5 @@ Planned follow-ups:
 - Non-id collection `findOneAndUpdate`, `updateAsync`, and `removeAsync` first use SQL-filtered candidate rows for simple selectors (`sheetDocumentId`, `status`, `$in`, date bounds, etc.) and only fall back to full loads for unsupported complex selectors.
 - Legacy sheet ownership claiming is now guarded by `app_settings.migrations.legacySheetOwnerClaimedAt`, so `sheets.computeGrid`, `sheets.saveWorkbook`, and `sheets.one` no longer rescan all users/sheets on every accessible workbook read.
 - Simple top-level `$or` selectors now execute as separate SQL-filtered branches with dedupe/sort/limit in the collection layer; this covers channel event history and newer queued AI job lookups without full collection scans.
-- `jobs.listActive` no longer relies on a raw SQL `OR` over `jobs`; it uses `UNION ALL` branches so SQLite picks the status/lease indexes for active job views.
+- `jobs.listActive` no longer relies on a raw SQL `OR` over `jobs`; it uses narrower indexed branches for active job views.
 - Channel event window reads no longer use `RegExp` selectors; new events store `labelNormalized`, and channel history/window lookups use exact indexed label branches plus the created-at range.

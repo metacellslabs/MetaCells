@@ -71,14 +71,20 @@
 }
 
 .toolbar-ai-result-popover {
+  --toolbar-popover-left: 0;
+  --toolbar-popover-right: auto;
+  --toolbar-popover-width: min(320px, calc(100vw - 24px));
+  --toolbar-popover-min-width: min(280px, calc(100vw - 24px));
+  --toolbar-popover-max-width: min(360px, calc(100vw - 24px));
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
   z-index: var(--z-popover);
   display: grid;
   gap: 8px;
-  min-width: 320px;
-  max-width: 360px;
+  width: min(320px, calc(100vw - 24px));
+  min-width: min(280px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
   padding: 10px;
   border: 1px solid var(--ink-alpha-1);
   border-radius: var(--radius-md);
@@ -193,14 +199,20 @@
 }
 
 .toolbar-provider-popover {
+  --toolbar-popover-left: 0;
+  --toolbar-popover-right: auto;
+  --toolbar-popover-width: min(272px, calc(100vw - 24px));
+  --toolbar-popover-min-width: min(240px, calc(100vw - 24px));
+  --toolbar-popover-max-width: min(320px, calc(100vw - 24px));
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
   z-index: var(--z-popover);
   display: grid;
   gap: 8px;
-  min-width: 272px;
-  max-width: 320px;
+  width: min(272px, calc(100vw - 24px));
+  min-width: min(240px, calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - 24px));
   padding: 10px;
   border: 1px solid var(--ink-alpha-1);
   border-radius: var(--radius-md);

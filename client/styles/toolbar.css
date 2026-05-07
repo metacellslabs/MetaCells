@@ -445,6 +445,8 @@
 }
 
 #formula-input {
+  position: relative;
+  z-index: var(--z-low);
   flex: 1 1 auto;
   width: 100%;
   min-width: 220px;
@@ -453,6 +455,36 @@
   border: 0;
   border-radius: var(--radius-none);
   box-shadow: var(--shadow-none);
+}
+
+.formula-input-prefix {
+  position: relative;
+  z-index: var(--z-mid);
+}
+
+.formula-input-mention-mirror {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 40px;
+  z-index: var(--z-low);
+  overflow: hidden;
+  padding: 6px 10px;
+  white-space: pre;
+  line-height: 22px;
+  font-size: var(--type-md);
+  background: var(--panel);
+}
+
+.formula-input-combo #formula-input.mention-token-highlight-control {
+  z-index: var(--z-mid);
+  background: transparent;
+  caret-color: var(--text);
+}
+
+.formula-input-combo #formula-input.mention-token-highlight-control::placeholder {
+  color: var(--text-muted);
 }
 
 .formula-input-combo:focus-within {
@@ -718,6 +750,15 @@
   overflow-x: hidden;
 }
 
+.overlay-dropdown-popover.named-cell-jump-popover {
+  --toolbar-popover-left: auto;
+  --toolbar-popover-right: 0;
+  --toolbar-popover-width: min(240px, calc(100vw - 24px));
+  --toolbar-popover-min-width: min(220px, calc(100vw - 24px));
+  width: min(240px, calc(100vw - 24px));
+  min-width: min(220px, calc(100vw - 24px));
+}
+
 .workbook-picker-popover {
   right: 0;
   left: auto;
@@ -751,12 +792,22 @@
 }
 
 .named-cell-jump-name {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text);
   font-size: var(--type-md);
   font-weight: 650;
 }
 
 .named-cell-jump-location {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--type-md);
   font-weight: 500;
@@ -847,6 +898,9 @@
 }
 
 .ai-mode-popover {
+  --toolbar-popover-left: 50%;
+  --toolbar-popover-right: auto;
+  --toolbar-popover-min-width: 140px;
   position: absolute;
   top: calc(100% + 8px);
   left: 50%;
@@ -895,6 +949,9 @@
 }
 
 .cell-format-popover {
+  --toolbar-popover-left: 0;
+  --toolbar-popover-right: auto;
+  --toolbar-popover-min-width: 152px;
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
@@ -972,6 +1029,9 @@
 }
 
 .display-mode-popover {
+  --toolbar-popover-left: 50%;
+  --toolbar-popover-right: auto;
+  --toolbar-popover-min-width: 152px;
   position: absolute;
   top: calc(100% + 8px);
   left: 50%;
@@ -1107,6 +1167,9 @@
 }
 
 .cell-font-family-popover {
+  --toolbar-popover-left: 50%;
+  --toolbar-popover-right: auto;
+  --toolbar-popover-min-width: 152px;
   position: absolute;
   top: calc(100% + 8px);
   left: 50%;
@@ -1540,6 +1603,7 @@ button:hover {
   color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
 }
 
+#retry-stuck-cells,
 #update-ai {
   height: 34px;
   display: inline-flex;
@@ -1556,6 +1620,51 @@ button:hover {
   box-shadow: var(--shadow-md);
 }
 
+#retry-stuck-cells {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border-color: var(--border);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-none);
+}
+
+#retry-stuck-cells.is-loading {
+  color: var(--text);
+  cursor: default;
+}
+
+.retry-stuck-cells-label {
+  position: relative;
+  z-index: var(--z-mid);
+}
+
+.retry-stuck-cells-progress {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  left: 6px;
+  z-index: var(--z-low);
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-round);
+  background: var(--ink-alpha-1);
+  opacity: 0;
+  pointer-events: none;
+}
+
+#retry-stuck-cells.is-loading .retry-stuck-cells-progress {
+  opacity: 1;
+}
+
+.retry-stuck-cells-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 180ms ease;
+}
+
 #update-ai.is-loading::before {
   content: '';
   width: 12px;
@@ -1569,6 +1678,17 @@ button:hover {
 #update-ai:not(:disabled):hover {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
+}
+
+#retry-stuck-cells:not(:disabled):hover {
+  background: var(--ink-alpha-1);
+  border-color: var(--border-strong);
+}
+
+#retry-stuck-cells:disabled {
+  background: var(--bg-soft);
+  border-color: var(--border);
+  box-shadow: var(--shadow-none);
 }
 
 #update-ai:disabled {

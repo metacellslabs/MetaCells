@@ -1,0 +1,126 @@
+.app-notification-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-dialog) + 40);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--ink-alpha-3);
+  backdrop-filter: blur(var(--blur-sm));
+}
+
+.app-notification-modal {
+  width: min(560px, 100%);
+  max-height: min(82vh, 720px);
+  overflow: auto;
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+
+.app-notification-modal--success .app-notification-kicker {
+  color: var(--success);
+}
+
+.app-notification-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.app-notification-kicker {
+  margin: 0 0 6px;
+  color: var(--danger);
+  font-size: var(--type-xs);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.app-notification-header h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--type-xl);
+  line-height: var(--line-sm);
+}
+
+.app-notification-close {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-2);
+  color: var(--text-muted);
+  font-size: var(--type-md);
+  line-height: 1;
+}
+
+.app-notification-close:hover {
+  border-color: var(--control-border-hover);
+  background: var(--hover-surface);
+  color: var(--text);
+}
+
+.app-notification-body {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--type-md);
+  line-height: var(--line-lg);
+}
+
+.app-notification-details {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-1);
+}
+
+.app-notification-details summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 700;
+}
+
+.app-notification-details pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
+.app-notification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .app-notification-overlay {
+    align-items: end;
+    padding: 12px;
+  }
+
+  .app-notification-modal {
+    max-height: 88vh;
+    padding: 18px;
+  }
+
+  .app-notification-actions > * {
+    flex: 1 1 160px;
+  }
+}

@@ -33,6 +33,11 @@
       "enabled": true
     },
     {
+      "id": "metacells.channels.linkedin",
+      "version": "local",
+      "enabled": true
+    },
+    {
       "id": "metacells.channels.voice",
       "version": "local",
       "enabled": true

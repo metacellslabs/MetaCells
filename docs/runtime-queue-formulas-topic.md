@@ -57,7 +57,7 @@ The rough direction for the future RFC is:
 1. define formula-level semantics for queue operations
 2. define runtime/checkpoint semantics for `RUN`-scoped queues
 3. define storage and provider abstraction for local and global queues
-4. keep provider choice behind a server-side contract so UI and formulas do not depend on Kafka, JetStream, SQLite, or any other transport by name
+4. keep provider choice behind a server-side contract so UI and formulas do not depend on Kafka, JetStream, Postgres, or any other transport by name
 
 ## Process-Oriented Framing
 
@@ -309,7 +309,7 @@ Recommended answer:
 Reason:
 
 - exactly-once across portable backends is not a realistic starting point
-- at-least-once is easier to preserve across SQLite and future brokers
+- at-least-once is easier to preserve across Postgres and future brokers
 
 ### 10. Should queue formulas reuse the jobs backend directly?
 
@@ -337,13 +337,13 @@ Open question:
 
 Recommended answer:
 
-- v1 local/default provider should be SQLite-backed durable queue state
+- v1 local/default provider should be Postgres-backed durable queue state
 - provider interface should be designed so a future Kafka-backed provider can implement the same logical operations
 - Kafka should remain a server-side transport detail, not a formula-level concept
 
 Reason:
 
-- SQLite matches current local/runtime direction
+- Postgres matches current local/runtime direction
 - Kafka is attractive later for cloud-scale event flow, but the formula contract should not depend on Kafka vocabulary
 
 ### 12. Who may access global queues?

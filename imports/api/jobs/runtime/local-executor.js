@@ -382,6 +382,18 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
     await compactStoredJobPayload(completedJob);
   }
 
+  function buildSkippedJobResultEnvelope(reason, details = {}) {
+    return {
+      __jobResultEnvelope: true,
+      result: '',
+      resultMeta: {
+        skipped: true,
+        reason: String(reason || '') || 'stale-cell-job',
+        ...details,
+      },
+    };
+  }
+
   async function requeueDeferredJob(job, outcome) {
     const delayMs = Math.max(
       250,
@@ -560,11 +572,15 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
           newerStatus: String(newerCellJob.status || ''),
           staleReason: String(newerCellJob.reason || ''),
         });
-        await markJobCompleted(runningJob, {
-          skipped: true,
-          reason: String(newerCellJob.reason || '') || 'stale-cell-job',
-          newerJobId: String(newerCellJob._id || ''),
-        });
+        await markJobCompleted(
+          runningJob,
+          buildSkippedJobResultEnvelope(
+            String(newerCellJob.reason || '') || 'stale-cell-job',
+            {
+              newerJobId: String(newerCellJob._id || ''),
+            },
+          ),
+        );
         log('skipped.stale', {
           jobId: String(runningJob._id || ''),
           type,

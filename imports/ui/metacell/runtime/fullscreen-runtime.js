@@ -14,6 +14,10 @@ import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
+import {
+  bindMentionTokenHighlight,
+  syncMentionTokenHighlight,
+} from './mention-token-highlight-runtime.js';
 import { bindDeferredTextInsertionFallback } from './text-input-fallback-runtime.js';
 import { focusGridCellInput } from './grid-cell-runtime.js';
 
@@ -90,6 +94,7 @@ function syncFullscreenModeButtons(app) {
 function syncFullscreenEditorFromMode(app) {
   if (!app.fullscreenEditor) return;
   app.fullscreenEditor.value = getFullscreenDraftValue(app);
+  syncMentionTokenHighlight(app.fullscreenEditor);
   syncFullscreenModeButtons(app);
   syncFullscreenPreview(app);
 }
@@ -116,6 +121,7 @@ function updateFullscreenDraftValue(app, value) {
   }
   if (app.fullscreenEditor) {
     app.fullscreenEditor.value = nextValue;
+    syncMentionTokenHighlight(app.fullscreenEditor);
   }
   syncFullscreenPreview(app);
   publishFullscreenUi(app);
@@ -126,6 +132,16 @@ function getFullscreenTargetSheetId(app) {
     return String(app.getVisibleSheetId() || app.activeSheetId || '');
   }
   return String((app && app.activeSheetId) || '');
+}
+
+function isFormulaRawValue(app, cellId, raw) {
+  var value = String(raw == null ? '' : raw);
+  if (!value) return false;
+  var meta =
+    app && typeof app.getCellMeta === 'function'
+      ? app.getCellMeta(cellId)
+      : null;
+  return !!(isAIFormula(value, meta) || value.charAt(0) === '=');
 }
 
 function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
@@ -142,6 +158,9 @@ function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
     app && app.storage && typeof app.storage.getCellComputedValue === 'function'
       ? String(app.storage.getCellComputedValue(sheetId, cellId) || '')
       : '';
+  if (isFormulaRawValue(app, cellId, raw)) {
+    return String(storedComputed || storedDisplay || renderedValue || raw || '');
+  }
   return String(storedComputed || raw || storedDisplay || renderedValue || '');
 }
 
@@ -154,6 +173,7 @@ function applyFullscreenHydratedValue(app, requestCellId, fullValue) {
   app.fullscreenValueDraft = nextValue;
   if (app.fullscreenEditMode === 'value' && app.fullscreenEditor) {
     app.fullscreenEditor.value = nextValue;
+    syncMentionTokenHighlight(app.fullscreenEditor);
     syncFullscreenPreview(app);
   }
   publishFullscreenUi(app);
@@ -165,6 +185,10 @@ function loadHydratedCellValue(app, sheetId, cellId, initialValue, raw) {
     sheetId,
     cellId,
     String(initialValue || raw || ''),
+    '',
+    {
+      preferDisplayValue: true,
+    },
   );
 }
 
@@ -220,6 +244,7 @@ function runFullscreenMarkdownCommand(app, command) {
   } else if (command === 'code') {
     wrapSelection(app.fullscreenEditor, '`', '`', 'code');
   }
+  syncMentionTokenHighlight(app.fullscreenEditor);
   updateFullscreenDraft(app);
   syncFullscreenPreview(app);
 }
@@ -366,8 +391,10 @@ export function setupFullscreenOverlay(app) {
   });
   if (app.fullscreenEditor) {
     bindDeferredTextInsertionFallback(app.fullscreenEditor);
+    bindMentionTokenHighlight(app.fullscreenEditor);
     app.fullscreenEditor.addEventListener('input', function () {
       updateFullscreenDraft(app);
+      syncMentionTokenHighlight(app.fullscreenEditor);
       syncFullscreenPreview(app);
       if (app.fullscreenIsEditing && typeof app.updateMentionAutocomplete === 'function') {
         app.updateMentionAutocomplete(app.fullscreenEditor);
@@ -465,7 +492,10 @@ export function openFullscreenCell(app, input) {
 export function closeFullscreenCell(app) {
   if (!app.fullscreenOverlay || !app.fullscreenOverlayContent) return;
   var targetCellId = String(app.fullscreenCellId || '').toUpperCase();
-  if (app.fullscreenEditor) app.fullscreenEditor.value = '';
+  if (app.fullscreenEditor) {
+    app.fullscreenEditor.value = '';
+    syncMentionTokenHighlight(app.fullscreenEditor);
+  }
   if (app.fullscreenPreview) app.fullscreenPreview.innerHTML = '';
   app.fullscreenCellId = '';
   app.fullscreenEditMode = 'value';

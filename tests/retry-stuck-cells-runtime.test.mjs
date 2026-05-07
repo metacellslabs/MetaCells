@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  collectTargetedRetryCellIds,
+  isCellNonFinalForTargetedRetry,
+  runTargetedStuckCellRetry,
+} from '../imports/ui/metacell/runtime/retry-stuck-cells-runtime.js';
+
+function createInput(cellId, outputText = '') {
+  return {
+    id: cellId,
+    parentElement: {
+      querySelector(selector) {
+        if (selector !== '.cell-output') return null;
+        return { textContent: outputText };
+      },
+    },
+  };
+}
+
+function createRetryTestApp(cells) {
+  var refreshCalls = [];
+  var app = {
+    activeSheetId: 'sheet-1',
+    sheetDocumentId: 'doc-1',
+    inputs: Object.keys(cells).map((cellId) => createInput(cellId)),
+    storage: {
+      getCellValue(_sheetId, cellId) {
+        return (cells[cellId] && cells[cellId].raw) || '';
+      },
+      getCellComputedValue(_sheetId, cellId) {
+        return (cells[cellId] && cells[cellId].computed) || '';
+      },
+      getCellDisplayValue(_sheetId, cellId) {
+        return (cells[cellId] && cells[cellId].display) || '';
+      },
+      getCellState(_sheetId, cellId) {
+        return (cells[cellId] && cells[cellId].state) || '';
+      },
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    isFormulaLikeRawValue(raw) {
+      return String(raw || '').charAt(0) === '=';
+    },
+    isExplicitAsyncFormulaRaw(raw) {
+      return /^=?(ASK|IMAGE|VIDEO|AUDIO|BRAINSTORM)\b/i.test(String(raw || ''));
+    },
+    parseAttachmentSource(value) {
+      var raw = String(value == null ? '' : value);
+      if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
+      return JSON.parse(raw.substring('__ATTACHMENT__:'.length));
+    },
+    getRawCellValue(cellId) {
+      return (cells[cellId] && cells[cellId].raw) || '';
+    },
+    hasPendingPersistence() {
+      return false;
+    },
+    refreshVisibleSheetFromServer(options) {
+      refreshCalls.push(options);
+      return Promise.resolve({ ok: true });
+    },
+    getRefreshCalls() {
+      return refreshCalls;
+    },
+  };
+  return app;
+}
+
+test('targeted retry collector includes only non-final visible cells', () => {
+  const pendingAttachment =
+    '__ATTACHMENT__:' +
+    JSON.stringify({
+      name: 'image.png',
+      pending: true,
+      converting: false,
+    });
+  const app = createRetryTestApp({
+    A1: { raw: '=ASK("x")', display: 'Done', computed: 'Done', state: 'resolved' },
+    B1: { raw: '=ASK("y")', display: '...', computed: '...', state: 'pending' },
+    C1: { raw: '=A1', display: '', computed: '', state: '' },
+    D1: { raw: pendingAttachment, display: '', computed: '', state: '' },
+    E1: { raw: 'plain text', display: 'plain text', computed: 'plain text', state: '' },
+    F1: { raw: '=ASK("z")', display: 'Loading', computed: 'Loading', state: '' },
+  });
+  app.inputs = app.inputs.map((input) =>
+    input.id === 'F1' ? createInput('F1', '...') : input,
+  );
+
+  assert.deepStrictEqual(collectTargetedRetryCellIds(app), ['B1', 'C1', 'D1', 'F1']);
+  assert.equal(isCellNonFinalForTargetedRetry(app, 'sheet-1', 'A1'), false);
+  assert.equal(isCellNonFinalForTargetedRetry(app, 'sheet-1', 'B1'), true);
+});
+
+test('targeted retry dispatches a server refresh for collected cell ids only', () => {
+  const app = createRetryTestApp({
+    A1: { raw: '=ASK("x")', display: '...', computed: '...', state: 'stale' },
+    B1: { raw: '=1+1', display: '2', computed: '2', state: 'resolved' },
+  });
+
+  const result = runTargetedStuckCellRetry(app);
+  assert.equal(result.dispatched, true);
+  assert.equal(typeof result.request.then, 'function');
+  assert.deepStrictEqual(result.targetCellIds, ['A1']);
+  assert.equal(app.getRefreshCalls().length, 1);
+  assert.deepStrictEqual(app.getRefreshCalls()[0].targetCellIds, ['A1']);
+  assert.equal(app.getRefreshCalls()[0].forceRefreshAI, false);
+  assert.equal(app.getRefreshCalls()[0].bypassPendingEdit, true);
+  assert.equal(app.getRefreshCalls()[0].skipExpectedRevision, true);
+});

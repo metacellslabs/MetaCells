@@ -535,7 +535,7 @@ Use this section as the implementation checklist after the priority workstreams 
 
 ### Repository and Operational Hygiene
 
-- [ ] Runtime SQLite databases are tracked.
+- [ ] Runtime database files are tracked.
 - [ ] Debug log artifacts are tracked.
 - [ ] Local generated files are tracked.
 - [ ] Root `credentials/` contains private keys and service account files.

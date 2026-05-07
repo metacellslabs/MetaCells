@@ -12,6 +12,10 @@ import {
   bindDeferredTextInsertionFallback,
   insertTextIntoTextControl,
 } from './text-input-fallback-runtime.js';
+import {
+  bindMentionTokenHighlight,
+  syncMentionTokenHighlight,
+} from './mention-token-highlight-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -84,9 +88,15 @@ function clearPendingFormulaBarPasteFallback(app, token) {
 function scheduleFormulaBarPasteFallback(app) {
   if (!app || !canReadClipboardText()) return false;
   clearPendingFormulaBarPasteFallback(app);
+  var beforeValue = app.formulaInput ? String(app.formulaInput.value || '') : '';
+  var beforeSelectionStart = app.formulaInput ? app.formulaInput.selectionStart : null;
+  var beforeSelectionEnd = app.formulaInput ? app.formulaInput.selectionEnd : null;
   var token = 'formula-paste-' + Date.now() + '-' + Math.random().toString(36).slice(2);
   app._pendingFormulaBarPasteFallback = {
     token: token,
+    beforeValue: beforeValue,
+    beforeSelectionStart: beforeSelectionStart,
+    beforeSelectionEnd: beforeSelectionEnd,
     timerId: setTimeout(function () {
       if (
         !app._pendingFormulaBarPasteFallback ||
@@ -94,9 +104,19 @@ function scheduleFormulaBarPasteFallback(app) {
       ) {
         return;
       }
+      var pending = app._pendingFormulaBarPasteFallback;
       app._pendingFormulaBarPasteFallback = null;
       readClipboardText().then(function (text) {
+        if (
+          !app.formulaInput ||
+          String(app.formulaInput.value || '') !== pending.beforeValue ||
+          app.formulaInput.selectionStart !== pending.beforeSelectionStart ||
+          app.formulaInput.selectionEnd !== pending.beforeSelectionEnd
+        ) {
+          return;
+        }
         insertTextIntoFormulaBar(app.formulaInput, String(text == null ? '' : text));
+        syncMentionTokenHighlight(app.formulaInput);
       });
     }, 0),
   };
@@ -133,6 +153,7 @@ export function commitFormulaBarValue(app, options) {
 
 export function bindFormulaBarEvents(app) {
   bindDeferredTextInsertionFallback(app.formulaInput);
+  bindMentionTokenHighlight(app.formulaInput);
 
   if (app.formulaBar) {
     app.formulaBar.addEventListener('mousedown', function (e) {
@@ -191,6 +212,7 @@ export function bindFormulaBarEvents(app) {
     if (typeof app.syncEditorOverlay === 'function') {
       app.syncEditorOverlay();
     }
+    syncMentionTokenHighlight(app.formulaInput);
     var normalizedDisplay = getFormulaBarDisplayValue(app, raw, activeInput.id);
     if (
       String(app.formulaInput.value || '') !== normalizedDisplay &&

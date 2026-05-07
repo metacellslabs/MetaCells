@@ -45,6 +45,158 @@ function canUseWorkbookActiveCellShortcut(app, activeEl, isEditableTarget) {
   return activeEl === app.activeInput || activeEl === app.formulaInput;
 }
 
+function isSpaceKey(event) {
+  if (!event) return false;
+  return event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space';
+}
+
+function isArrowKey(key) {
+  return (
+    key === 'ArrowUp' ||
+    key === 'ArrowDown' ||
+    key === 'ArrowLeft' ||
+    key === 'ArrowRight'
+  );
+}
+
+function isReportActive(app) {
+  return !!(app && typeof app.isReportActive === 'function' && app.isReportActive());
+}
+
+function elementHasClass(element, className) {
+  if (!element || !className) return false;
+  if (
+    element.classList &&
+    typeof element.classList.contains === 'function' &&
+    element.classList.contains(className)
+  ) {
+    return true;
+  }
+  return String(element.className || '')
+    .split(/\s+/)
+    .includes(className);
+}
+
+function isGridKeyboardTarget(element) {
+  if (!element) return false;
+  if (
+    elementHasClass(element, 'cell-focus-proxy') ||
+    elementHasClass(element, 'cell-anchor-input')
+  ) {
+    return true;
+  }
+  return !!(
+    element.closest &&
+    element.closest('td') &&
+    (element.closest('.cell-focus-proxy') ||
+      element.closest('.cell-anchor-input'))
+  );
+}
+
+function restoreActiveInputAfterShortcutSelection(app, input) {
+  if (!app || !input) return;
+  if (typeof app.setSelectionAnchor === 'function') {
+    app.setSelectionAnchor(input.id);
+  }
+  if (typeof app.setActiveInput === 'function') {
+    app.extendSelectionNav = true;
+    app.setActiveInput(input);
+    app.extendSelectionNav = false;
+  }
+  if (typeof app.focusCellProxy === 'function') {
+    app.focusCellProxy(input);
+  }
+}
+
+function handleRowColumnSpaceShortcut(app, event, isEditableTarget) {
+  if (!app || !event || isEditableTarget || isReportActive(app) || !app.activeInput) {
+    return false;
+  }
+  if (event.altKey || !isSpaceKey(event)) return false;
+  var isRowShortcut = event.shiftKey && !event.metaKey && !event.ctrlKey;
+  var isColumnShortcut =
+    !event.shiftKey && (event.metaKey || event.ctrlKey);
+  if (!isRowShortcut && !isColumnShortcut) return false;
+  var originalInput = app.activeInput;
+  var parsed =
+    typeof app.parseCellId === 'function'
+      ? app.parseCellId(originalInput.id)
+      : null;
+  if (!parsed) return false;
+  event.preventDefault();
+  if (isRowShortcut && typeof app.selectEntireRow === 'function') {
+    app.selectEntireRow(parsed.row, parsed.row);
+    restoreActiveInputAfterShortcutSelection(app, originalInput);
+    return true;
+  }
+  if (isColumnShortcut && typeof app.selectEntireColumn === 'function') {
+    app.selectEntireColumn(parsed.col, parsed.col);
+    restoreActiveInputAfterShortcutSelection(app, originalInput);
+    return true;
+  }
+  return true;
+}
+
+function resolveKeyboardNavigationInput(app) {
+  if (!app) return null;
+  if (app.activeInput && app.activeInput.id) return app.activeInput;
+  var activeCellId = String(app.activeCellId || '').toUpperCase();
+  if (activeCellId && typeof app.getCellInput === 'function') {
+    var activeCellInput = app.getCellInput(activeCellId);
+    if (activeCellInput) {
+      if (typeof app.setActiveInput === 'function') {
+        app.setActiveInput(activeCellInput);
+      }
+      return activeCellInput;
+    }
+  }
+  if (typeof app.ensureActiveCell === 'function') {
+    app.ensureActiveCell();
+  }
+  return app.activeInput && app.activeInput.id ? app.activeInput : null;
+}
+
+function handleGlobalArrowNavigation(app, event, isEditableTarget) {
+  var eventTarget = event && event.target ? event.target : null;
+  var activeElement =
+    typeof document !== 'undefined' && document ? document.activeElement : null;
+  if (
+    !app ||
+    !event ||
+    !isArrowKey(event.key) ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    isEditableTarget ||
+    isReportActive(app) ||
+    isGridKeyboardTarget(eventTarget) ||
+    isGridKeyboardTarget(activeElement) ||
+    !app.grid ||
+    typeof app.grid.focusCellByArrow !== 'function'
+  ) {
+    return false;
+  }
+  var navigationInput = resolveKeyboardNavigationInput(app);
+  if (!navigationInput) return false;
+  if (
+    typeof app.isEditingCell === 'function' &&
+    app.isEditingCell(navigationInput)
+  ) {
+    return false;
+  }
+  event.preventDefault();
+  if (event.shiftKey && typeof app.moveSelectionByArrow === 'function') {
+    app.moveSelectionByArrow(navigationInput, event.key);
+    return true;
+  }
+  if (event.shiftKey) return true;
+  if (typeof app.clearSelectionRange === 'function') {
+    app.clearSelectionRange();
+  }
+  app.grid.focusCellByArrow(navigationInput, event.key);
+  return true;
+}
+
 export function handleWorkbookGlobalClick(app, e) {
   if (!app.addTabMenu || app.addTabMenu.style.display === 'none') return;
   if (e.target === app.addTabButton) return;
@@ -159,6 +311,16 @@ export function handleWorkbookGlobalKeydown(app, e) {
       return true;
     }
   }
+  if (
+    e &&
+    e.key === 'Escape' &&
+    app &&
+    typeof app.clearCopiedRangeHighlight === 'function' &&
+    app.clearCopiedRangeHighlight()
+  ) {
+    e.preventDefault();
+    return true;
+  }
   var isEditableTarget = !!(
     activeEl &&
     ((activeEl.tagName === 'INPUT' && !activeEl.readOnly && !activeEl.disabled) ||
@@ -174,12 +336,18 @@ export function handleWorkbookGlobalKeydown(app, e) {
         activeEl !== app.cellNameInput) ||
       activeEl.isContentEditable)
   );
+  if (handleRowColumnSpaceShortcut(app, e, isEditableTarget)) {
+    return true;
+  }
+  if (handleGlobalArrowNavigation(app, e, isEditableTarget)) {
+    return true;
+  }
   if (
     !e.metaKey &&
     !e.ctrlKey &&
     (e.key === 'Delete' || e.key === 'Backspace') &&
     !isEditableTarget &&
-    !app.isReportActive() &&
+    !isReportActive(app) &&
     app.activeInput
   ) {
     e.preventDefault();
@@ -203,19 +371,26 @@ export function handleWorkbookGlobalKeydown(app, e) {
       e.code === 'Backquote' ||
       e.code === 'Slash' ||
       e.code === 'NumpadDivide';
-    if (!isEditableTarget && !app.isReportActive() && key === 'c' && app.activeInput) {
+    if (!isEditableTarget && !isReportActive(app) && key === 'c' && app.activeInput) {
       e.preventDefault();
       app.copySelectedRangeToClipboard();
       return true;
     }
-    if (!isEditableTarget && !app.isReportActive() && key === 'x' && app.activeInput) {
+    if (!isEditableTarget && !isReportActive(app) && key === 'v' && app.activeInput) {
+      e.preventDefault();
+      if (typeof app.pasteFromClipboard === 'function') {
+        app.pasteFromClipboard();
+      }
+      return true;
+    }
+    if (!isEditableTarget && !isReportActive(app) && key === 'x' && app.activeInput) {
       e.preventDefault();
       if (typeof app.cutSelectedRangeToClipboard === 'function') {
         app.cutSelectedRangeToClipboard();
       }
       return true;
     }
-    if (!isEditableTarget && !app.isReportActive() && key === 'd' && app.activeInput) {
+    if (!isEditableTarget && !isReportActive(app) && key === 'd' && app.activeInput) {
       e.preventDefault();
       if (typeof app.fillSelectedRangeDown === 'function') {
         app.fillSelectedRangeDown();
@@ -224,10 +399,10 @@ export function handleWorkbookGlobalKeydown(app, e) {
     }
     if (
       !isEditableTarget &&
-      !app.isReportActive() &&
+      !isReportActive(app) &&
+      key === 'r' &&
       e.ctrlKey &&
       !e.metaKey &&
-      key === 'r' &&
       app.activeInput
     ) {
       e.preventDefault();
@@ -252,7 +427,7 @@ export function handleWorkbookGlobalKeydown(app, e) {
       app.setDisplayMode(app.displayMode === 'formulas' ? 'values' : 'formulas');
       return true;
     }
-    if (!isReportEditing && key === 'k' && !app.isReportActive()) {
+    if (!isReportEditing && key === 'k' && !isReportActive(app)) {
       e.preventDefault();
       if (typeof app.runManualAIUpdate === 'function') {
         app.runManualAIUpdate();
@@ -293,7 +468,7 @@ export function handleWorkbookGlobalKeydown(app, e) {
         return true;
       }
     }
-    if (!isReportEditing && key === '7' && !app.isReportActive()) {
+    if (!isReportEditing && key === '7' && !isReportActive(app)) {
       e.preventDefault();
       if (e.shiftKey) {
         if (typeof app.copySelectedRangeDebugToClipboard === 'function') {
@@ -314,7 +489,7 @@ export function handleWorkbookGlobalKeydown(app, e) {
       );
       return true;
     }
-    if (!isReportEditing && key === '8' && !app.isReportActive()) {
+    if (!isReportEditing && key === '8' && !isReportActive(app)) {
       e.preventDefault();
       if (e.shiftKey) {
         if (typeof app.copySelectedRangeDebugToClipboard === 'function') {
@@ -327,7 +502,7 @@ export function handleWorkbookGlobalKeydown(app, e) {
       }
       return true;
     }
-    if (!isReportEditing && key === 'b' && app.activeInput && !app.isReportActive()) {
+    if (!isReportEditing && key === 'b' && app.activeInput && !isReportActive(app)) {
       e.preventDefault();
       var boldCellId = getActiveSourceCellId(app);
       if (!boldCellId) return true;
@@ -338,7 +513,7 @@ export function handleWorkbookGlobalKeydown(app, e) {
       applyPresentationToSelection(app, { bold: !currentBold.bold }, 'cell-bold');
       return true;
     }
-    if (!isReportEditing && key === 'i' && app.activeInput && !app.isReportActive()) {
+    if (!isReportEditing && key === 'i' && app.activeInput && !isReportActive(app)) {
       e.preventDefault();
       var italicCellId = getActiveSourceCellId(app);
       if (!italicCellId) return true;

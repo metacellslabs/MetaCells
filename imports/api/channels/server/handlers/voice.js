@@ -14,9 +14,23 @@ const VOICE_CONNECTOR_ID = 'voice';
 const DEFAULT_TWILIO_API_BASE_URL = 'https://api.twilio.com/2010-04-01';
 const DEFAULT_ZADARMA_API_BASE_URL = 'https://api.zadarma.com';
 const OPENAI_MONITOR_CLOSE_MS = 75 * 60 * 1000;
+const ZADARMA_CALL_POLL_DELAYS_MS = [90 * 1000, 180 * 1000, 300 * 1000];
+const ZADARMA_STATISTICS_MIN_REFRESH_AGE_MS = 60 * 1000;
+const ZADARMA_STATISTICS_LOOKAHEAD_MS = 10 * 60 * 1000;
+const ZADARMA_PBX_FORWARDING_SETTLE_MS = Number.parseInt(
+  process.env.METACELLS_ZADARMA_PBX_FORWARDING_SETTLE_MS || '15000',
+  10,
+);
+const ZADARMA_CALLBACK_PREDICTED_ENABLED =
+  process.env.METACELLS_ZADARMA_CALLBACK_PREDICTED !== '0';
+const VOICE_WEBHOOK_DEBUG_ENABLED = process.env.METACELLS_VOICE_WEBHOOK_DEBUG === '1';
 
 export const VoiceFormulaState = defineModel('voice_formula_state');
 const ACTIVE_OPENAI_CALL_MONITORS = new Map();
+const ACTIVE_ZADARMA_CALL_POLLS = new Map();
+const ACTIVE_VOICE_FORMULA_ACTIONS = new Map();
+const SYSTEM_ZADARMA_CHANNEL_ID = 'voice-zadarma-system';
+let activeZadarmaPbxForwardingLaunch = Promise.resolve();
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -76,6 +90,59 @@ function normalizeProvider(value) {
   return normalizeText(value || 'twilio').toLowerCase();
 }
 
+function isSystemZadarmaVoiceProviderEnabled() {
+  return normalizeText(
+    process.env.METACELLS_SYSTEM_VOICE_PROVIDER ||
+      process.env.METACELLS_VOICE_PROVIDER,
+  ).toLowerCase() === 'zadarma';
+}
+
+function buildSystemZadarmaVoiceChannel() {
+  if (!isSystemZadarmaVoiceProviderEnabled()) return null;
+  return {
+    id: SYSTEM_ZADARMA_CHANNEL_ID,
+    connectorId: VOICE_CONNECTOR_ID,
+    type: 'voice',
+    label: 'voice',
+    enabled: true,
+    status: 'connected',
+    authState: 'connected',
+    systemLevel: true,
+    settings: {
+      systemLevel: true,
+      provider: 'zadarma',
+      fromNumber: process.env.ZADARMA_FROM_NUMBER || '',
+      zadarmaApiKeyRef: 'ZADARMA_API_KEY',
+      zadarmaApiSecretRef: 'ZADARMA_API_SECRET',
+      zadarmaSipId: process.env.ZADARMA_SIP_ID || '',
+      zadarmaCallbackFrom: process.env.ZADARMA_CALLBACK_FROM || '',
+      publicBaseUrl:
+        process.env.METACELLS_PUBLIC_BASE_URL ||
+        process.env.METACELLS_PUBLIC_APP_URL ||
+        '',
+      sipDestinationUri:
+        process.env.METACELLS_VOICE_SIP_DESTINATION_URI ||
+        process.env.OPENAI_SIP_DESTINATION_URI ||
+        '',
+      openaiApiKeyRef: 'OPENAI_API_KEY',
+      openaiWebhookSecretRef: 'OPENAI_WEBHOOK_SECRET',
+      defaultModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime',
+      defaultVoice: process.env.OPENAI_REALTIME_VOICE || 'marin',
+      defaultInstructions:
+        process.env.METACELLS_VOICE_DEFAULT_INSTRUCTIONS ||
+        'You are a concise voice agent for this workbook.',
+    },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+async function findConfiguredOrSystemVoiceChannel(options = {}) {
+  const systemChannel = buildSystemZadarmaVoiceChannel();
+  if (systemChannel) return systemChannel;
+  return findConfiguredChannelByConnectorId(VOICE_CONNECTOR_ID, options);
+}
+
 function buildVoiceRuntimeSettings(settingsInput = {}) {
   const settings = asPlainObject(settingsInput);
   const provider = normalizeProvider(settings.provider);
@@ -128,7 +195,6 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
   const zadarmaCallbackFrom = firstNonEmpty(
     settings.zadarmaCallbackFrom,
     process.env.ZADARMA_CALLBACK_FROM,
-    sipDestinationUri,
     zadarmaSipId,
     fromNumber,
   );
@@ -213,6 +279,10 @@ function buildStateId(input = {}) {
   ].join(':');
 }
 
+function buildVoiceCallJobId() {
+  return `voice-job-${crypto.randomUUID()}`;
+}
+
 async function loadVoiceFormulaState(input = {}) {
   const _id = buildStateId(input);
   const state = await VoiceFormulaState.findOneAsync(_id);
@@ -228,8 +298,70 @@ async function saveVoiceFormulaState(_id, patch = {}) {
   return VoiceFormulaState.createAsync({ _id, ...asPlainObject(patch) });
 }
 
+async function withVoiceFormulaActionLock(actionId, fn) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId) return fn();
+  const previous = ACTIVE_VOICE_FORMULA_ACTIONS.get(normalizedActionId);
+  if (previous) {
+    try {
+      await previous;
+    } catch (_error) {
+      // The waiting caller should still re-read state and decide for itself.
+    }
+  }
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  ACTIVE_VOICE_FORMULA_ACTIONS.set(normalizedActionId, current);
+  try {
+    return await fn();
+  } finally {
+    if (ACTIVE_VOICE_FORMULA_ACTIONS.get(normalizedActionId) === current) {
+      ACTIVE_VOICE_FORMULA_ACTIONS.delete(normalizedActionId);
+    }
+    release();
+  }
+}
+
+function wait(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, Number(ms) || 0));
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+}
+
+async function withZadarmaPbxForwardingLaunchLock(settings, fn) {
+  const needsLock = Boolean(
+    settings &&
+    settings.sipDestinationUri &&
+    /sip\.metacells\.dev/i.test(normalizeText(settings.sipDestinationUri)) &&
+    isZadarmaPbxExtension(settings.zadarmaCallbackFrom),
+  );
+  if (!needsLock) return fn();
+
+  const previous = activeZadarmaPbxForwardingLaunch;
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const queued = previous.catch(() => {}).then(() => current);
+  activeZadarmaPbxForwardingLaunch = queued;
+  await previous.catch(() => {});
+  try {
+    const result = await fn();
+    await wait(ZADARMA_PBX_FORWARDING_SETTLE_MS);
+    return result;
+  } finally {
+    release();
+    if (activeZadarmaPbxForwardingLaunch === queued) {
+      activeZadarmaPbxForwardingLaunch = Promise.resolve();
+    }
+  }
+}
+
 async function resolveVoiceChannelContext(preferredLabel = '', contextOrOptions = null) {
-  const channel = await findConfiguredChannelByConnectorId(VOICE_CONNECTOR_ID, {
+  const channel = await findConfiguredOrSystemVoiceChannel({
     preferredLabel,
     contextOrOptions,
     includeDisabled: false,
@@ -391,6 +523,56 @@ function appendSipHeaders(sipUri, headers = {}) {
   return `${sipUri}${sipUri.includes('?') ? '&' : '?'}${entries.join('&')}`;
 }
 
+function encodeSipActionToken(actionId) {
+  const normalized = normalizeText(actionId);
+  return normalized ? `mca-${Buffer.from(normalized).toString('base64url')}` : '';
+}
+
+function decodeSipActionToken(value) {
+  const token = normalizeText(value);
+  if (!token.startsWith('mca-')) return '';
+  try {
+    return Buffer.from(token.slice(4), 'base64url').toString('utf8');
+  } catch (_error) {
+    return '';
+  }
+}
+
+function normalizeZadarmaSipUri(value) {
+  const uri = normalizeSipUri(value)
+    .replace(/^sip:/i, '')
+    .replace(/\?.*$/, '');
+  return uri;
+}
+
+function buildZadarmaForwardingDestination(settings, actionToken = '') {
+  const destination = normalizeZadarmaSipUri(settings && settings.sipDestinationUri);
+  const token = normalizeText(actionToken);
+  if (!destination || !token || !/sip\.metacells\.dev/i.test(destination)) {
+    return destination;
+  }
+  const atIndex = destination.indexOf('@');
+  const hostPart = atIndex >= 0 ? destination.slice(atIndex + 1) : destination;
+  return `${token}@${hostPart}`;
+}
+
+function isZadarmaPbxExtension(value) {
+  return /^\d{2,6}$/.test(normalizeText(value));
+}
+
+async function configureZadarmaPbxSipForwarding(settings, actionToken = '') {
+  if (!settings.sipDestinationUri || !isZadarmaPbxExtension(settings.zadarmaCallbackFrom)) {
+    return;
+  }
+  await callZadarmaApi(settings, 'POST', '/v1/pbx/redirection/', {
+    pbx_number: settings.zadarmaCallbackFrom,
+    status: 'on',
+    type: 'sip_uri',
+    destination: buildZadarmaForwardingDestination(settings, actionToken),
+    condition: 'always',
+  });
+}
+
 function buildSipDialTwiml(settings, actionId) {
   const sipUri = appendSipHeaders(settings.sipDestinationUri, {
     'x-metacells-action-id': actionId,
@@ -502,12 +684,19 @@ async function startTwilioCall({ channel, settings, phone, callTask, actionId = 
   return { payload, eventDoc };
 }
 
-async function startZadarmaCall({ channel, settings, phone, callTask, actionId = '' }) {
-  const payload = await callZadarmaApi(settings, 'GET', '/v1/request/callback/', {
-    from: settings.zadarmaCallbackFrom,
-    to: phone,
-    sip: settings.zadarmaSipId,
-    predicted: 1,
+async function startZadarmaCall({ channel, settings, phone, callTask, actionId = '', jobId = '' }) {
+  const actionToken = encodeSipActionToken(jobId || actionId);
+  const startedAt = new Date().toISOString();
+  const payload = await withZadarmaPbxForwardingLaunchLock(settings, async () => {
+    await configureZadarmaPbxSipForwarding(settings, actionToken);
+    return callZadarmaApi(settings, 'GET', '/v1/request/callback/', {
+      from: settings.zadarmaCallbackFrom,
+      to: phone,
+      sip: settings.sipDestinationUri || isZadarmaPbxExtension(settings.zadarmaCallbackFrom)
+        ? ''
+        : settings.zadarmaSipId,
+      predicted: ZADARMA_CALLBACK_PREDICTED_ENABLED ? 1 : '',
+    });
   });
   const callId = firstNonEmpty(
     payload.pbx_call_id,
@@ -515,7 +704,10 @@ async function startZadarmaCall({ channel, settings, phone, callTask, actionId =
     payload.id,
     `${Date.now()}`,
   );
-  const status = normalizeText(payload.status) || 'queued';
+  const providerStatus = normalizeText(payload.status);
+  const status = providerStatus === 'success'
+    ? 'calling'
+    : providerStatus || 'queued';
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.call.started',
     messageId: callId,
@@ -528,17 +720,32 @@ async function startZadarmaCall({ channel, settings, phone, callTask, actionId =
     provider: settings.provider,
     data: {
       actionId,
+      jobId,
       callId,
+      providerStatus,
       zadarmaSipId: settings.zadarmaSipId,
+      actionToken: actionToken ? 'configured' : '',
+      predicted: ZADARMA_CALLBACK_PREDICTED_ENABLED ? 'enabled' : 'disabled',
       callbackFrom: settings.zadarmaCallbackFrom ? 'configured' : '',
       sipDestinationUri: settings.sipDestinationUri ? 'configured' : '',
     },
+  });
+  startZadarmaCallStatusPoll({
+    channel,
+    settings,
+    actionId,
+    jobId,
+    callId,
+    phone,
+    startedAt,
   });
   return {
     payload: {
       ...payload,
       sid: callId,
+      jobId,
       status,
+      providerStatus,
     },
     eventDoc,
   };
@@ -551,7 +758,7 @@ async function startCall({ channel, settings, to, task, actionId = '' }) {
   if (!callTask) throw new Error('Call task is required');
 
   if (settings.provider === 'zadarma') {
-    return startZadarmaCall({ channel, settings, phone, callTask, actionId });
+    return startZadarmaCall({ channel, settings, phone, callTask, actionId, jobId: buildVoiceCallJobId() });
   }
   return startTwilioCall({ channel, settings, phone, callTask, actionId });
 }
@@ -581,7 +788,10 @@ function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
 }
 
 function buildResolvedCallResult(channel, settings, input, payload, eventDoc) {
-  const status = normalizeText(payload.status) || 'queued';
+  const providerStatus = firstNonEmpty(payload.providerStatus, payload.status);
+  const status = providerStatus === 'success'
+    ? 'calling'
+    : providerStatus || 'queued';
   const callId = normalizeText(payload.sid);
   return {
     pending: false,
@@ -592,15 +802,17 @@ function buildResolvedCallResult(channel, settings, input, payload, eventDoc) {
     record: {
       type: 'voice.call_result',
       callId,
+      jobId: normalizeText(payload.jobId),
       status,
       outcome: status,
-      summary: `Call ${status}`,
+      summary: status === 'calling' ? 'Call started' : `Call ${status}`,
       result: {},
       transcript: [],
       task: normalizeText(input.task),
       to: normalizePhoneNumber(input.phone || input.to),
       from: settings.fromNumber,
       provider: settings.provider,
+      providerStatus,
       channelId: normalizeText(channel && channel.id),
       eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : '',
       startedAt: new Date().toISOString(),
@@ -717,7 +929,6 @@ function buildOpenAIAcceptPayload(settings, record) {
   return {
     type: 'realtime',
     model: settings.defaultModel,
-    voice: settings.defaultVoice,
     instructions: buildOpenAICallInstructions(settings, record),
     tools: [buildSubmitCallReportTool()],
     tool_choice: 'auto',
@@ -1061,6 +1272,10 @@ export function validateOpenAIWebhookSignature({ rawBody, headers, secret }) {
     });
 }
 
+function decodedSipActionTokenValue(payload) {
+  return decodeSipActionToken(getSipHeaderValue(payload, 'x-metacells-action-token'));
+}
+
 function getSipHeaderValue(eventPayload, headerName) {
   const target = normalizeText(headerName).toLowerCase();
   const headers = Array.isArray(eventPayload && eventPayload.data && eventPayload.data.sip_headers)
@@ -1070,6 +1285,34 @@ function getSipHeaderValue(eventPayload, headerName) {
     (item) => normalizeText(item && item.name).toLowerCase() === target,
   );
   return normalizeText(found && found.value);
+}
+
+async function findVoiceFormulaStateByJobId(jobId) {
+  const normalizedJobId = normalizeText(jobId);
+  if (!normalizedJobId) return null;
+  return VoiceFormulaState.findOneAsync({ 'record.jobId': normalizedJobId });
+}
+
+async function findPendingZadarmaOpenAICallState() {
+  const candidates = await VoiceFormulaState.find(
+    {
+      status: { $in: ['calling', 'queued', 'starting'] },
+      'record.provider': 'zadarma',
+    },
+    { sort: { updatedAt: -1 }, limit: 5 },
+  ).fetchAsync();
+  const now = Date.now();
+  const fresh = candidates.filter((state) => {
+    const record = asPlainObject(state && state.record);
+    const startedAt = new Date(normalizeText(record.startedAt));
+    return (
+      normalizeText(record.jobId) &&
+      !normalizeText(record.openaiCallId) &&
+      Number.isFinite(startedAt.getTime()) &&
+      now - startedAt.getTime() <= 30 * 60 * 1000
+    );
+  });
+  return fresh.length === 1 ? fresh[0] : null;
 }
 
 async function callOpenAIRealtimeCallApi(settings, callId, action, body = {}) {
@@ -1099,17 +1342,53 @@ async function callOpenAIRealtimeCallApi(settings, callId, action, body = {}) {
   return text ? JSON.parse(text) : {};
 }
 
-async function processOpenAISipWebhook(req) {
+export async function processOpenAISipWebhook(req) {
   const rawBody = getRawBodyText(req);
   const payload = req && req.body && typeof req.body === 'object'
     ? req.body
     : JSON.parse(rawBody || '{}');
-  const actionId = getSipHeaderValue(payload, 'x-metacells-action-id');
-  const existingState = actionId ? await VoiceFormulaState.findOneAsync(actionId) : null;
+  const decodedTokenValue = decodedSipActionTokenValue(payload);
+  const decodedSessionValue = decodeSipActionToken(getSipHeaderValue(payload, 'x-sessionid'));
+  const headerJobId = firstNonEmpty(
+    getSipHeaderValue(payload, 'x-metacells-job-id'),
+    normalizeText(decodedTokenValue).startsWith('voice-job-') ? decodedTokenValue : '',
+    normalizeText(decodedSessionValue).startsWith('voice-job-') ? decodedSessionValue : '',
+    getSipHeaderValue(payload, 'x-sessionid'),
+  );
+  const headerActionId = firstNonEmpty(
+    getSipHeaderValue(payload, 'x-metacells-action-id'),
+    normalizeText(decodedTokenValue).startsWith('voice:') ? decodedTokenValue : '',
+  );
+  if (normalizeText(payload.type) !== 'realtime.call.incoming') {
+    return { ok: true, ignored: true };
+  }
+
+  const existingState = (
+    (headerJobId ? await findVoiceFormulaStateByJobId(headerJobId) : null) ||
+    (headerActionId ? await VoiceFormulaState.findOneAsync(headerActionId) : null) ||
+    (await findPendingZadarmaOpenAICallState())
+  );
+  const existingRecord = asPlainObject(existingState && existingState.record);
+  const actionId = normalizeText(existingState && existingState._id) || headerActionId;
+  const jobId = firstNonEmpty(headerJobId, existingRecord.jobId);
+
+  if (!actionId) {
+    const sampleCallId = normalizeText(payload && payload.data && payload.data.call_id);
+    return {
+      ok: true,
+      ignored: true,
+      reason: 'missing_action_id',
+      ...(sampleCallId ? { callId: sampleCallId } : {}),
+    };
+  }
+
+  const callId = normalizeText(payload && payload.data && payload.data.call_id);
+  if (!callId) throw new Error('OpenAI SIP webhook is missing call_id');
+
   const channelId = normalizeText(existingState && existingState.channelId);
   const channel =
     (channelId ? await findConfiguredChannelById(channelId) : null) ||
-    (await findConfiguredChannelByConnectorId(VOICE_CONNECTOR_ID, {
+    (await findConfiguredOrSystemVoiceChannel({
       includeDisabled: false,
     }));
   if (!channel) throw new Error('Voice communication channel is not configured');
@@ -1131,18 +1410,11 @@ async function processOpenAISipWebhook(req) {
     throw error;
   }
 
-  if (normalizeText(payload.type) !== 'realtime.call.incoming') {
-    return { ok: true, ignored: true };
-  }
-
-  const callId = normalizeText(payload && payload.data && payload.data.call_id);
-  if (!callId) throw new Error('OpenAI SIP webhook is missing call_id');
-  const record = asPlainObject(existingState && existingState.record);
   await callOpenAIRealtimeCallApi(
     settings,
     callId,
     'accept',
-    buildOpenAIAcceptPayload(settings, record),
+    buildOpenAIAcceptPayload(settings, existingRecord),
   );
 
   const eventDoc = await insertVoiceEvent(channel, {
@@ -1152,6 +1424,7 @@ async function processOpenAISipWebhook(req) {
     status: 'accepted',
     data: {
       actionId,
+      jobId,
       callId,
       openaiEventId: normalizeText(payload.id),
     },
@@ -1160,13 +1433,19 @@ async function processOpenAISipWebhook(req) {
   if (existingState && actionId) {
     await VoiceFormulaState.updateAsync(actionId, {
       $set: {
+        status: 'accepted',
+        computedValue: 'accepted',
+        displayValue: 'accepted',
         openaiCallId: callId,
         openaiMonitorStatus: 'starting',
         record: {
-          ...record,
+          ...existingRecord,
+          jobId: jobId || existingRecord.jobId,
           openaiCallId: callId,
           status: 'accepted',
-          eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : record.eventsViewUrl,
+          outcome: 'accepted',
+          summary: 'OpenAI call accepted',
+          eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : existingRecord.eventsViewUrl,
         },
       },
     });
@@ -1179,7 +1458,7 @@ async function processOpenAISipWebhook(req) {
     actionId,
   });
 
-  return { ok: true, callId };
+  return { ok: true, callId, ...(jobId ? { jobId } : {}) };
 }
 
 async function resolveVoiceFormulaInvocation(source) {
@@ -1204,23 +1483,35 @@ async function resolveVoiceFormulaInvocation(source) {
       settingsContext,
     );
     const runtimeSettings = buildVoiceRuntimeSettings(settings);
-    const { _id, state } = await loadVoiceFormulaState(input);
+    const _id = buildStateId(input);
     const requestSignature = buildVoiceFormulaRequestSignature({
       ...input,
       channelId: normalizeText(channel && channel.id),
     });
 
+    return await withVoiceFormulaActionLock(_id, async () => {
+      const state = asPlainObject(await VoiceFormulaState.findOneAsync(_id));
+
     if (
       normalizeText(state.requestSignature) === requestSignature &&
       normalizeText(state.status)
     ) {
+      const refreshedState = normalizeProvider(runtimeSettings.provider) === 'zadarma'
+        ? await refreshZadarmaCallingState({
+            channel,
+            settings: runtimeSettings,
+            actionId: _id,
+            state,
+          })
+        : state;
+      const resolvedState = refreshedState || state;
       return {
         pending: false,
         state: 'resolved',
         error: '',
-        computedValue: normalizeText(state.computedValue || state.status),
-        displayValue: normalizeText(state.displayValue || state.status),
-        record: asPlainObject(state.record),
+        computedValue: normalizeText(resolvedState.computedValue || resolvedState.status),
+        displayValue: normalizeText(resolvedState.displayValue || resolvedState.status),
+        record: asPlainObject(resolvedState.record),
       };
     }
 
@@ -1269,6 +1560,7 @@ async function resolveVoiceFormulaInvocation(source) {
     }
 
     throw new Error(`Unsupported voice formula kind: ${kind}`);
+    });
   } catch (error) {
     return {
       pending: false,
@@ -1363,6 +1655,241 @@ function normalizeZadarmaCallStatus(payload = {}) {
   return normalizeText(source.status) || 'status';
 }
 
+function formatZadarmaStatisticsDate(date) {
+  const source = date instanceof Date ? date : new Date(date);
+  if (!Number.isFinite(source.getTime())) return '';
+  const timeZone = normalizeText(process.env.ZADARMA_STATISTICS_TIMEZONE) || 'Europe/Helsinki';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(source);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`;
+}
+
+async function findRecentZadarmaCallStat(settings, phone, startedAt) {
+  const started = new Date(startedAt);
+  const start = new Date(started.getTime() - 60 * 1000);
+  // Zadarma statistics can report callstart slightly ahead of our UTC server
+  // clock/account window. Keep the lookup bounded but tolerant of that skew.
+  const end = new Date(Date.now() + ZADARMA_STATISTICS_LOOKAHEAD_MS);
+  const payload = await callZadarmaApi(settings, 'GET', '/v1/statistics/', {
+    start: formatZadarmaStatisticsDate(start),
+    end: formatZadarmaStatisticsDate(end),
+    limit: 100,
+  });
+  const targetTo = normalizePhoneNumber(phone).replace(/\D/g, '');
+  const targetFrom = normalizePhoneNumber(settings.fromNumber).replace(/\D/g, '');
+  const stats = Array.isArray(payload && payload.stats) ? payload.stats : [];
+  return stats
+    .filter((item) => {
+      const row = asPlainObject(item);
+      const to = normalizeText(row.to).replace(/\D/g, '');
+      const from = normalizeText(row.from).replace(/\D/g, '');
+      const callStart = new Date(`${normalizeText(row.callstart).replace(' ', 'T')}Z`);
+      const targetPhoneMatched = to === targetTo || from === targetTo;
+      const channelPhoneMatched = !targetFrom || to === targetFrom || from === targetFrom;
+      return (
+        targetPhoneMatched &&
+        channelPhoneMatched &&
+        Number.isFinite(callStart.getTime()) &&
+        callStart.getTime() >= start.getTime()
+      );
+    })
+    .sort((left, right) => normalizeText(right.callstart).localeCompare(normalizeText(left.callstart)))[0] || null;
+}
+
+async function updateZadarmaCallStateFromStat({
+  channel,
+  actionId,
+  callId,
+  existing,
+  phone,
+  settings,
+  stat,
+}) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!existing || !stat || !normalizedActionId) return null;
+  const status = normalizeZadarmaCallStatus(stat);
+  const eventDoc = await insertVoiceEvent(channel, {
+    event: `voice.call.zadarma.statistics_${status}`,
+    messageId: normalizeText(stat.id) || callId,
+    threadId: callId,
+    from: normalizeText(stat.from) || settings.fromNumber,
+    to: normalizeText(stat.to) || phone,
+    status,
+    direction: 'outbound',
+    provider: 'zadarma',
+    data: {
+      actionId: normalizedActionId,
+      callId,
+      zadarmaStatId: normalizeText(stat.id),
+      disposition: normalizeText(stat.disposition),
+      hangupcause: normalizeText(stat.hangupcause),
+      billseconds: normalizeText(stat.billseconds),
+      callstart: normalizeText(stat.callstart),
+    },
+  });
+  const record = asPlainObject(existing.record);
+  await VoiceFormulaState.updateAsync(normalizedActionId, {
+    $set: {
+      status,
+      computedValue: status,
+      displayValue: status,
+      record: {
+        ...record,
+        status,
+        outcome: status,
+        summary: status === 'completed' ? 'Call completed' : `Call ${status}`,
+        endedAt: new Date().toISOString(),
+        durationSeconds: Number(stat.billseconds) || record.durationSeconds || 0,
+        zadarmaStatId: normalizeText(stat.id),
+        eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : record.eventsViewUrl,
+      },
+    },
+  });
+  return VoiceFormulaState.findOneAsync(normalizedActionId);
+}
+
+async function markZadarmaCallStatusUnknown({ actionId, existing }) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!existing || !normalizedActionId) return null;
+  const record = asPlainObject(existing.record);
+  await VoiceFormulaState.updateAsync(normalizedActionId, {
+    $set: {
+      status: 'status_unknown',
+      computedValue: 'status_unknown',
+      displayValue: 'status_unknown',
+      record: {
+        ...record,
+        status: 'status_unknown',
+        outcome: 'status_unknown',
+        summary: 'Call status unknown',
+        endedAt: new Date().toISOString(),
+      },
+    },
+  });
+  return VoiceFormulaState.findOneAsync(normalizedActionId);
+}
+
+async function refreshZadarmaCallingState({ channel, settings, actionId, state }) {
+  const currentStatus = normalizeText(state && state.status);
+  if (!['calling', 'queued', 'accepted', 'starting'].includes(currentStatus)) return state;
+  const record = asPlainObject(state.record);
+  const startedAt = normalizeText(record.startedAt);
+  const phone = normalizeText(record.to);
+  if (!startedAt || !phone) return state;
+  const started = new Date(startedAt);
+  const startedMs = started.getTime();
+  const ageMs = Number.isFinite(startedMs) ? Date.now() - startedMs : 0;
+  if (ageMs < ZADARMA_STATISTICS_MIN_REFRESH_AGE_MS) return state;
+  let stat = null;
+  try {
+    stat = await findRecentZadarmaCallStat(settings, phone, startedAt);
+  } catch (error) {
+    console.warn('[voice.zadarma.refresh] statistics lookup failed', {
+      actionId,
+      message: formatNestedError(error),
+    });
+    return state;
+  }
+  if (stat) {
+    return updateZadarmaCallStateFromStat({
+      channel,
+      settings,
+      actionId,
+      callId: normalizeText(record.callId),
+      existing: state,
+      phone,
+      stat,
+    });
+  }
+  if (Number.isFinite(startedMs) && ageMs > 6 * 60 * 1000) {
+    return markZadarmaCallStatusUnknown({ actionId, existing: state });
+  }
+  return state;
+}
+
+function startZadarmaCallStatusPoll({
+  channel,
+  settings,
+  actionId,
+  callId,
+  phone,
+  startedAt,
+  attempt = 0,
+}) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId || ACTIVE_ZADARMA_CALL_POLLS.has(normalizedActionId)) return null;
+  const delayMs = ZADARMA_CALL_POLL_DELAYS_MS[attempt] || 0;
+  if (!delayMs) return null;
+  const timer = setTimeout(async () => {
+    ACTIVE_ZADARMA_CALL_POLLS.delete(normalizedActionId);
+    try {
+      const existing = await VoiceFormulaState.findOneAsync(normalizedActionId);
+      const currentStatus = normalizeText(existing && existing.status);
+      if (!existing || !['calling', 'queued', 'accepted', 'starting'].includes(currentStatus)) return;
+      let stat = null;
+      try {
+        stat = await findRecentZadarmaCallStat(settings, phone, startedAt);
+      } catch (error) {
+        console.warn('[voice.zadarma.poll] statistics lookup failed', {
+          actionId: normalizedActionId,
+          message: formatNestedError(error),
+        });
+        startZadarmaCallStatusPoll({
+          channel,
+          settings,
+          actionId: normalizedActionId,
+          callId,
+          phone,
+          startedAt,
+          attempt: attempt + 1,
+        });
+        return;
+      }
+      if (!stat) {
+        const nextPoll = startZadarmaCallStatusPoll({
+          channel,
+          settings,
+          actionId: normalizedActionId,
+          callId,
+          phone,
+          startedAt,
+          attempt: attempt + 1,
+        });
+        if (!nextPoll) {
+          await markZadarmaCallStatusUnknown({ actionId: normalizedActionId, existing });
+        }
+        return;
+      }
+      await updateZadarmaCallStateFromStat({
+        channel,
+        settings,
+        actionId: normalizedActionId,
+        callId,
+        existing,
+        phone,
+        stat,
+      });
+    } catch (error) {
+      console.warn('[voice.zadarma.poll] failed', {
+        actionId: normalizedActionId,
+        message: formatNestedError(error),
+      });
+    }
+  }, delayMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  ACTIVE_ZADARMA_CALL_POLLS.set(normalizedActionId, timer);
+  return timer;
+}
+
 async function processZadarmaStatusWebhook(req) {
   if (req && req.query && Object.prototype.hasOwnProperty.call(req.query, 'zd_echo')) {
     return { echo: normalizeText(req.query.zd_echo) };
@@ -1374,7 +1901,7 @@ async function processZadarmaStatusWebhook(req) {
   const channelId = normalizeText(existingState && existingState.channelId);
   const channel =
     (channelId ? await findConfiguredChannelById(channelId) : null) ||
-    (await findConfiguredChannelByConnectorId(VOICE_CONNECTOR_ID, {
+    (await findConfiguredOrSystemVoiceChannel({
       includeDisabled: false,
       preferChannel: (candidate) => normalizeProvider(candidate && candidate.settings && candidate.settings.provider) === 'zadarma',
     }));
@@ -1578,9 +2105,26 @@ function createVoiceMiddleware() {
 
   router.post('/channels/voice/openai/webhook', async (req, res) => {
     try {
+      if (VOICE_WEBHOOK_DEBUG_ENABLED) {
+        console.warn('[voice.openai.webhook] received', {
+          type: req && req.body && req.body.type,
+          callId: req && req.body && req.body.data && req.body.data.call_id,
+          hasWebhookId: Boolean(req.get('webhook-id')),
+          hasWebhookSignature: Boolean(req.get('webhook-signature')),
+        });
+      }
       const result = await processOpenAISipWebhook(req);
+      if (VOICE_WEBHOOK_DEBUG_ENABLED) {
+        console.warn('[voice.openai.webhook] processed', result);
+      }
       res.json(result);
     } catch (error) {
+      if (VOICE_WEBHOOK_DEBUG_ENABLED) {
+        console.warn('[voice.openai.webhook] failed', {
+          statusCode: error && error.statusCode,
+          message: formatNestedError(error) || 'OpenAI SIP webhook failed',
+        });
+      }
       res.status(error.statusCode || 400).json({
         ok: false,
         error: formatNestedError(error) || 'OpenAI SIP webhook failed',

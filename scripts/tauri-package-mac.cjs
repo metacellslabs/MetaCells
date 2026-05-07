@@ -345,6 +345,16 @@ async function codesignFile(targetPath, identity, extraArgs = []) {
   ]);
 }
 
+async function adHocCodesignFile(targetPath, extraArgs = []) {
+  await run('codesign', [
+    '--force',
+    '--sign',
+    '-',
+    ...extraArgs,
+    targetPath,
+  ]);
+}
+
 async function codesignEmbeddedBinaries(appBundlePath, identity) {
   const embeddedBinaries = listEmbeddedMachOBinaries(appBundlePath)
     .filter((filePath) => filePath !== path.join(appBundlePath, 'Contents', 'MacOS', 'metacells_tauri'))
@@ -391,6 +401,55 @@ async function codesignApp(appBundlePath, identity) {
   ]);
 
   debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] codesign complete', { appBundlePath });
+  return true;
+}
+
+async function adHocCodesignEmbeddedBinaries(appBundlePath) {
+  const embeddedBinaries = listEmbeddedMachOBinaries(appBundlePath)
+    .filter((filePath) => filePath !== path.join(appBundlePath, 'Contents', 'MacOS', 'metacells_tauri'))
+    .sort((left, right) => {
+      const leftIsLibrary = left.endsWith('.dylib') ? 0 : 1;
+      const rightIsLibrary = right.endsWith('.dylib') ? 0 : 1;
+      if (leftIsLibrary !== rightIsLibrary) return leftIsLibrary - rightIsLibrary;
+      return left.localeCompare(right);
+    });
+
+  for (const binaryPath of embeddedBinaries) {
+    const extraArgs = ['--options', 'runtime'];
+    if (
+      binaryPath.endsWith(`${path.sep}.desktop-runtime${path.sep}node${path.sep}node`) &&
+      fs.existsSync(nodeRuntimeEntitlementsPath)
+    ) {
+      extraArgs.push('--entitlements', nodeRuntimeEntitlementsPath);
+    }
+    await adHocCodesignFile(binaryPath, extraArgs);
+  }
+
+  if (embeddedBinaries.length) {
+    debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] embedded binary ad-hoc codesign complete', {
+      count: embeddedBinaries.length,
+    });
+  }
+}
+
+async function adHocCodesignApp(appBundlePath) {
+  await adHocCodesignEmbeddedBinaries(appBundlePath);
+
+  await adHocCodesignFile(appBundlePath, [
+    '--deep',
+    '--options',
+    'runtime',
+  ]);
+
+  await run('codesign', [
+    '--verify',
+    '--deep',
+    '--strict',
+    '--verbose=2',
+    appBundlePath,
+  ]);
+
+  debugLog('desktopDistTauriMac', '[desktop:dist:tauri:mac] ad-hoc codesign complete', { appBundlePath });
   return true;
 }
 
@@ -465,6 +524,8 @@ async function main() {
   const identity = resolveCodesignIdentity();
   if (identity) {
     await codesignApp(appBundlePath, identity);
+  } else {
+    await adHocCodesignApp(appBundlePath);
   }
 
   const dmgDir = path.join(

@@ -1,5 +1,6 @@
 import {
   applyPastedText as applyPastedTextRuntime,
+  clearCopiedRangeHighlight as clearCopiedRangeHighlightRuntime,
   clearFillRangeHighlight as clearFillRangeHighlightRuntime,
   clearSelectedCells as clearSelectedCellsRuntime,
   copySelectedRangeDebugToClipboard as copySelectedRangeDebugToClipboardRuntime,
@@ -51,6 +52,10 @@ export function installClipboardMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.clearSelectedCells = function () {
     clearSelectedCellsRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.clearCopiedRangeHighlight = function () {
+    return clearCopiedRangeHighlightRuntime(this);
   };
 
   SpreadsheetApp.prototype.fillSelectedRangeDown = function () {

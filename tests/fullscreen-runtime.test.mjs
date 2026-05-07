@@ -173,6 +173,93 @@ test('fullscreen falls back to sheets.cellContent when no payload ref is present
   }
 });
 
+test('fullscreen value mode initializes formula cells from the visible display value', () => {
+  const app = createFullscreenApp({
+    storage: {
+      getCellDisplayValue() {
+        return 'Visible formula answer';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      storage: {
+        getCellRecord() {
+          return null;
+        },
+      },
+    },
+  });
+  const input = {
+    id: 'A1',
+    parentElement: {
+      dataset: {
+        computedValue: 'Rendered formula answer',
+      },
+    },
+  };
+
+  openFullscreenCell(app, input);
+
+  assert.equal(app.fullscreenValueDraft, 'Visible formula answer');
+  assert.equal(app.fullscreenEditor.value, 'Visible formula answer');
+  assert.equal(app.fullscreenFormulaDraft, '=AI("prompt")');
+});
+
+test('fullscreen hydration prefers displayValue from cell content fallback', async () => {
+  const originalCellPayload = getMethodHandler('sheets.cellPayload');
+  const originalCellContent = getMethodHandler('sheets.cellContent');
+
+  registerMethods({
+    'sheets.cellPayload': async function () {
+      return { value: 'Hydrated from payload ref' };
+    },
+    'sheets.cellContent': async function () {
+      return {
+        value: '=AI("prompt")',
+        displayValue: 'Hydrated visible formula answer',
+      };
+    },
+  });
+
+  try {
+    const app = createFullscreenApp({
+      sheetDocumentId: 'sheet-doc-1',
+      storage: {
+        getCellDisplayValue() {
+          return 'Visible formula answer';
+        },
+        getCellComputedValue() {
+          return '';
+        },
+        storage: {
+          getCellRecord() {
+            return null;
+          },
+        },
+      },
+    });
+    const input = {
+      id: 'A1',
+      parentElement: {
+        dataset: {
+          computedValue: 'Rendered formula answer',
+        },
+      },
+    };
+
+    openFullscreenCell(app, input);
+    await tick();
+
+    assert.equal(app.fullscreenValueDraft, 'Hydrated visible formula answer');
+    assert.equal(app.fullscreenEditor.value, 'Hydrated visible formula answer');
+  } finally {
+    registerMethods({
+      'sheets.cellPayload': originalCellPayload || undefined,
+      'sheets.cellContent': originalCellContent || undefined,
+    });
+  }
+});
+
 test('copy cell value prefers payload hydration when the local cell has a payload ref', async () => {
   const originalCellPayload = getMethodHandler('sheets.cellPayload');
   const originalCellContent = getMethodHandler('sheets.cellContent');

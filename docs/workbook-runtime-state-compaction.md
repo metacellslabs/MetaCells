@@ -220,5 +220,4 @@ This plan does not change:
 
 - [workbook-payload-externalization-plan.md](/Users/zentelechia/projects/MetaCells/apps/app/docs/workbook-payload-externalization-plan.md)
 - [workbook-runtime-patch-contract.md](/Users/zentelechia/projects/MetaCells/apps/app/docs/workbook-runtime-patch-contract.md)
-- [sqlite-database-guidelines.md](/Users/zentelechia/projects/MetaCells/apps/app/docs/sqlite-database-guidelines.md)
 - [workbook-runtime-state-compaction-implementation-plan.md](/Users/zentelechia/projects/MetaCells/apps/app/docs/workbook-runtime-state-compaction-implementation-plan.md)

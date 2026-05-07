@@ -147,6 +147,8 @@ function buildRenderSignature(app, model) {
         ? String(model.attachment.binaryArtifactId)
         : '',
     showAISkeleton: !!model.showAISkeleton,
+    emptyNamedCellDisplayName: String(model.emptyNamedCellDisplayName || ''),
+    isEmptyNamedCellPlaceholder: !!model.isEmptyNamedCellPlaceholder,
     aiSkeletonVariant: String(model.aiSkeletonVariant || ''),
     aiResultMode: String(model.aiResultMode || ''),
     isLocked: !!model.isLocked,
@@ -292,6 +294,10 @@ export function applyComputedCellRender(app, input, options) {
     model.highlightEmptyMentioned,
   );
   input.parentElement.classList.toggle(
+    'empty-named-cell',
+    !!model.isEmptyNamedCellPlaceholder,
+  );
+  input.parentElement.classList.toggle(
     'has-display-value',
     String(model.displayValue == null ? '' : model.displayValue) !== '',
   );
@@ -339,6 +345,7 @@ export function applyComputedCellRender(app, input, options) {
       fontSize: !model.showFormulas ? model.formatMeta.fontSize : 14,
       borders: model.formatMeta.borders,
       locked: !!model.isLocked,
+      highlightMentions: !!(model.showFormulas || model.isFormula || model.aiResultMode),
       hasSchedule: !!model.cellSchedule,
       scheduleTitle: model.scheduleTitle,
       confirmationRequestLink:
@@ -369,6 +376,7 @@ export function clearComputedCellRenderState(input, app) {
   input.parentElement.classList.remove('has-formula');
   input.parentElement.classList.remove('has-ai-answer');
   input.parentElement.classList.remove('empty-mentioned-cell');
+  input.parentElement.classList.remove('empty-named-cell');
   input.parentElement.classList.remove('has-display-value');
   input.parentElement.classList.remove('has-attachment');
   input.parentElement.classList.remove('has-generated-spill-value');

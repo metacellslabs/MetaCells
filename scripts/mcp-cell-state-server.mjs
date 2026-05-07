@@ -22,8 +22,14 @@ const AUTH_SESSION_JSON_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_JSON';
 const AUTH_SESSION_FILE_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_FILE';
 const BROWSER_PROFILE_DIR_ENV_NAME = 'METACELLS_CELL_STATE_BROWSER_PROFILE_DIR';
 
+let outputFraming = 'content-length';
+
 function writeMessage(message) {
   const body = JSON.stringify(message);
+  if (outputFraming === 'json-lines') {
+    process.stdout.write(`${body}\n`);
+    return;
+  }
   process.stdout.write(`Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`);
 }
 
@@ -678,44 +684,76 @@ function exitWhenIdle() {
   }
 }
 
+function dispatchMessage(message) {
+  pendingRequests += 1;
+  Promise.resolve(handleRequest(message))
+    .catch((error) => {
+      const id = Object.prototype.hasOwnProperty.call(message || {}, 'id') ? message.id : null;
+      sendError(
+        id,
+        -32603,
+        error instanceof Error ? error.message : String(error || 'Internal error'),
+      );
+    })
+    .finally(() => {
+      pendingRequests = Math.max(0, pendingRequests - 1);
+      exitWhenIdle();
+    });
+}
+
+function processContentLengthFrame(headerEnd) {
+  const headerText = inputBuffer.slice(0, headerEnd).toString('utf8');
+  const contentLengthMatch = headerText.match(/Content-Length:\s*(\d+)/i);
+  if (!contentLengthMatch) {
+    inputBuffer = Buffer.alloc(0);
+    return false;
+  }
+  const contentLength = Number(contentLengthMatch[1]);
+  const frameEnd = headerEnd + 4 + contentLength;
+  if (inputBuffer.length < frameEnd) return false;
+  const body = inputBuffer.slice(headerEnd + 4, frameEnd).toString('utf8');
+  inputBuffer = inputBuffer.slice(frameEnd);
+  let message = null;
+  try {
+    message = JSON.parse(body);
+  } catch (error) {
+    sendError(null, -32700, 'Parse error', {
+      detail: error instanceof Error ? error.message : String(error || ''),
+    });
+    return true;
+  }
+  outputFraming = 'content-length';
+  dispatchMessage(message);
+  return true;
+}
+
+function processJsonLineFrame(lineEnd) {
+  const body = inputBuffer.slice(0, lineEnd).toString('utf8').trim();
+  inputBuffer = inputBuffer.slice(lineEnd + 1);
+  if (!body) return true;
+  let message = null;
+  try {
+    message = JSON.parse(body);
+  } catch (error) {
+    sendError(null, -32700, 'Parse error', {
+      detail: error instanceof Error ? error.message : String(error || ''),
+    });
+    return true;
+  }
+  outputFraming = 'json-lines';
+  dispatchMessage(message);
+  return true;
+}
+
 function processBuffer() {
   while (true) {
     const headerEnd = inputBuffer.indexOf('\r\n\r\n');
-    if (headerEnd === -1) return;
-    const headerText = inputBuffer.slice(0, headerEnd).toString('utf8');
-    const contentLengthMatch = headerText.match(/Content-Length:\s*(\d+)/i);
-    if (!contentLengthMatch) {
-      inputBuffer = Buffer.alloc(0);
-      return;
-    }
-    const contentLength = Number(contentLengthMatch[1]);
-    const frameEnd = headerEnd + 4 + contentLength;
-    if (inputBuffer.length < frameEnd) return;
-    const body = inputBuffer.slice(headerEnd + 4, frameEnd).toString('utf8');
-    inputBuffer = inputBuffer.slice(frameEnd);
-    let message = null;
-    try {
-      message = JSON.parse(body);
-    } catch (error) {
-      sendError(null, -32700, 'Parse error', {
-        detail: error instanceof Error ? error.message : String(error || ''),
-      });
-      continue;
-    }
-    pendingRequests += 1;
-    Promise.resolve(handleRequest(message))
-      .catch((error) => {
-        const id = Object.prototype.hasOwnProperty.call(message || {}, 'id') ? message.id : null;
-        sendError(
-          id,
-          -32603,
-          error instanceof Error ? error.message : String(error || 'Internal error'),
-        );
-      })
-      .finally(() => {
-        pendingRequests = Math.max(0, pendingRequests - 1);
-        exitWhenIdle();
-      });
+    if (headerEnd !== -1 && !processContentLengthFrame(headerEnd)) return;
+    if (headerEnd !== -1) continue;
+
+    const lineEnd = inputBuffer.indexOf('\n');
+    if (lineEnd === -1) return;
+    processJsonLineFrame(lineEnd);
   }
 }
 

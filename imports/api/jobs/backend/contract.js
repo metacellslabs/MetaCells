@@ -45,8 +45,7 @@ export function normalizeJobsBackendKind(value) {
   if (explicit === 'inline' || explicit === 'memory' || explicit === 'in-memory') {
     return 'inline';
   }
-  if (explicit === 'mongo') return 'sqlite';
-  return 'sqlite';
+  return 'jetstream';
 }
 
 export function createDeliveryHandle({
@@ -87,7 +86,7 @@ export function createDeliveryHandle({
 
 export function createJobsBackendCapabilities(overrides = {}) {
   return {
-    kind: String(overrides.kind || 'sqlite').trim() || 'sqlite',
+    kind: String(overrides.kind || 'jetstream').trim() || 'jetstream',
     durable: overrides.durable !== false,
     delayedDelivery: overrides.delayedDelivery !== false,
     claims: overrides.claims !== false,

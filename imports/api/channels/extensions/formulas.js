@@ -1,6 +1,7 @@
 import { cardsChannelFormulaDefinitions } from './cards/formulas.js';
 import { googleDriveChannelFormulaDefinitions } from './googledrive/formulas.js';
 import { instagramChannelFormulaDefinitions } from './instagram/formulas.js';
+import { linkedinChannelFormulaDefinitions } from './linkedin/formulas.js';
 import { revolutCardsChannelFormulaDefinitions } from './revolut-cards/formulas.js';
 import { voiceChannelFormulaDefinitions } from './voice/formulas.js';
 import { wiseCardsChannelFormulaDefinitions } from './wise-cards/formulas.js';
@@ -10,6 +11,7 @@ const CHANNEL_FORMULAS = [
   ...cardsChannelFormulaDefinitions,
   ...googleDriveChannelFormulaDefinitions,
   ...instagramChannelFormulaDefinitions,
+  ...linkedinChannelFormulaDefinitions,
   ...revolutCardsChannelFormulaDefinitions,
   ...voiceChannelFormulaDefinitions,
   ...wiseCardsChannelFormulaDefinitions,

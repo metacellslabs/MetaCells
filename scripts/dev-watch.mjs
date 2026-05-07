@@ -17,7 +17,6 @@ const POSTGRES_PORT = 5433;
 const STDIO_MCP_MODE = process.env.METACELLS_STDIO_MCP_MODE === 'true';
 const DEV_MODE = (() => {
   const args = new Set(process.argv.slice(2));
-  if (args.has('--sqlite')) return 'sqlite';
   if (args.has('--postgres')) return 'postgres';
   return 'postgres';
 })();
@@ -246,7 +245,6 @@ function assertDockerReady() {
     console.error('[dev] Docker is required for npm run dev because dev uses Postgres in Docker.');
     console.error(`[dev] Docker check failed: ${detail}`);
     console.error('[dev] Restart Docker Desktop, then verify `docker version` works before rerunning `npm run dev`.');
-    console.error('[dev] For a Docker-free local run, use `npm run sqlite`.');
     process.exit(1);
   }
 }
@@ -288,10 +286,6 @@ async function waitForPostgres(connectionString, attempts = 60, delayMs = 500) {
 }
 
 async function ensureComposeServices() {
-  if (DEV_MODE === 'sqlite') {
-    debugLog('devWatch', '[dev] compose.skip', { mode: DEV_MODE });
-    return;
-  }
   const services = DEV_MODE === 'postgres' ? ['nats', 'postgres'] : ['nats'];
   debugLog('devWatch', '[dev] compose.start', {
     composeFile: DOCKER_COMPOSE_FILE,
@@ -418,11 +412,7 @@ const runtimeEnv = DEV_MODE === 'postgres'
       METACELLS_NATS_URL: NATS_URL,
       NATS_URL,
     }
-  : {
-      METACELLS_DB_BACKEND: 'sqlite',
-      METACELLS_JOBS_BACKEND: 'sqlite',
-      METACELLS_EVENTS_BACKEND: 'memory',
-    };
+  : {};
 
 debugLog('devWatch', '[dev] starting web', { mode: DEV_MODE });
 spawnManagedProcess('web', process.execPath, ['server.js'], {

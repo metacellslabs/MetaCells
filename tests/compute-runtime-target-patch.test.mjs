@@ -8,6 +8,7 @@ import { Sheets } from '../imports/api/sheets/index.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 import {
   hasUncomputedCells,
+  isComputeConflictRpcError,
   mergeComputeResultRenderCellIds,
   startUncomputedMonitor,
 } from '../imports/ui/metacell/runtime/compute-runtime.js';
@@ -128,6 +129,33 @@ test('computeGrid returns runtime patch for explicit target cells even when unch
   } finally {
     await Sheets.removeAsync({ _id: sheetDocumentId });
   }
+});
+
+test('compute conflict RPC errors are classified as recoverable refresh races', () => {
+  assert.equal(
+    isComputeConflictRpcError({
+      error: 'conflict',
+      statusCode: 400,
+      reason: 'Workbook changed on the server',
+    }),
+    true,
+  );
+  assert.equal(
+    isComputeConflictRpcError({
+      statusCode: 400,
+      message:
+        'RPC sheets.computeGrid failed [400] conflict: Workbook changed on the server',
+    }),
+    true,
+  );
+  assert.equal(
+    isComputeConflictRpcError({
+      statusCode: 500,
+      error: 'server-error',
+      reason: 'Something else failed',
+    }),
+    false,
+  );
 });
 
 test('computeGrid runtime patch externalizes long text payloads for explicit target cells', async () => {
@@ -511,6 +539,56 @@ test('AI render model prefers stored result over stale asking placeholder', () =
   const model = buildCellRenderModel(app, 'sheet-1', 'C2', {});
   assert.equal(model.displayValue, '782');
   assert.equal(model.showAISkeleton, false);
+});
+
+test('empty named cell render model shows its name as muted placeholder', () => {
+  const app = {
+    displayMode: 'values',
+    getCellMeta() {
+      return null;
+    },
+    storage: {
+      getCellValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellState() {
+        return '';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getCellNameFor(sheetId, cellId) {
+        return sheetId === 'sheet-1' && cellId === 'B4' ? 'campaignBrief' : '';
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+  const model = buildCellRenderModel(app, 'sheet-1', 'B4', {});
+  assert.equal(model.displayValue, 'campaignBrief');
+  assert.equal(model.isEmptyNamedCellPlaceholder, true);
+  assert.equal(model.formatMeta.fontSize, 12);
 });
 
 test('IMAGE formula render model shows raw formula in formula view after attachment result', () => {

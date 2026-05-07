@@ -1,5 +1,13 @@
+import crypto from 'node:crypto';
+import net from 'node:net';
+
+import { defineModel } from '../../../../../lib/orm.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
+import {
+  findConfiguredChannelByConnectorId,
+  getChannelSettingsContextFromSource,
+} from '../../configured-channels.js';
 import { getAppAuthConfig } from '../../../auth/index.js';
 import { upsertOauthAccount, upsertOauthGrant } from '../../../oauth/index.js';
 import {
@@ -24,6 +32,14 @@ const LINKEDIN_AUTHORIZE_URL = 'https://www.linkedin.com/oauth/v2/authorization'
 const LINKEDIN_TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken';
 const LINKEDIN_OAUTH_CALLBACK_PATH = '/channels/linkedin/oauth/callback';
 const LINKEDIN_OAUTH_SESSION_TTL_MS = 15 * 60 * 1000;
+const LINKEDIN_MEDIA_FETCH_TIMEOUT_MS = 30 * 1000;
+const LINKEDIN_MAX_MEDIA_BYTES = 100 * 1024 * 1024;
+const LINKEDIN_CONNECTOR_ID = 'linkedin';
+const LINKEDIN_DEFAULT_OAUTH_SCOPES = 'openid profile w_member_social';
+const LINKEDIN_DEFAULT_MARKETING_VERSION =
+  process.env.METACELLS_LINKEDIN_VERSION || '202602';
+
+export const LinkedInFormulaState = defineModel('linkedin_formula_state');
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -44,16 +60,78 @@ function logLinkedIn(event, payload) {
   logChannelServerMessage('channels.linkedin', event, payload);
 }
 
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function normalizePublicImageUrl(value) {
+  const text = normalizeText(value);
+  if (!text) return '';
+  try {
+    const url = new URL(text);
+    if (!['http:', 'https:'].includes(url.protocol)) return '';
+    return url.toString();
+  } catch (_error) {
+    return '';
+  }
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(String(value || '')).digest('hex');
+}
+
 function normalizeLinkedInSettings(settings) {
   const source = settings && typeof settings === 'object' ? settings : {};
   return {
     accessToken: normalizeText(source.accessToken),
     authorUrn: normalizeText(source.authorUrn),
-    oauthScopes: normalizeScopeList(source.oauthScopes || 'openid profile w_member_social'),
+    oauthScopes: normalizeScopeList(source.oauthScopes || LINKEDIN_DEFAULT_OAUTH_SCOPES),
     apiBaseUrl: normalizeText(source.apiBaseUrl || 'https://api.linkedin.com').replace(
       /\/+$/,
       '',
     ),
+    linkedinVersion: normalizeText(source.linkedinVersion || LINKEDIN_DEFAULT_MARKETING_VERSION),
+  };
+}
+
+function buildLinkedInPostRequestSignature(source) {
+  const payload = asPlainObject(source);
+  return sha256(
+    JSON.stringify({
+      channelId: normalizeText(payload.channelId),
+      body: normalizeText(payload.body),
+      imageUrl: normalizeText(payload.imageUrl),
+      videoUrl: normalizeText(payload.videoUrl),
+      authorUrn: normalizeLinkedInAuthorUrn(payload.authorUrn || payload.author, {
+        allowEmpty: true,
+      }),
+    }),
+  );
+}
+
+function buildLinkedInFormulaStateId(source) {
+  const payload = asPlainObject(source);
+  return [
+    LINKEDIN_CONNECTOR_ID,
+    normalizeText(payload.sheetDocumentId) || 'no-doc',
+    normalizeText(payload.activeSheetId) || 'no-sheet',
+    normalizeText(payload.rootCellId).toUpperCase() || 'no-cell',
+    normalizeText(payload.kind).toLowerCase() || 'post',
+  ].join(':');
+}
+
+async function resolveLinkedInChannelContext(channelLabel, contextOrOptions = null) {
+  const channel = await findConfiguredChannelByConnectorId(LINKEDIN_CONNECTOR_ID, {
+    preferredLabel: channelLabel || LINKEDIN_CONNECTOR_ID,
+    contextOrOptions,
+    includeDisabled: false,
+  });
+  if (!channel) {
+    throw new Error('LinkedIn channel is not configured');
+  }
+  return {
+    channel,
+    settings: asPlainObject(channel.settings),
   };
 }
 
@@ -143,13 +221,22 @@ function buildLinkedInErrorMessage(payload, fallback) {
   );
 }
 
-async function callLinkedInApi({ accessToken, apiBaseUrl }, path, options = {}) {
+async function callLinkedInApi(settings, path, options = {}) {
+  const { accessToken, apiBaseUrl } = settings;
+  const linkedinVersion = normalizeText(
+    options.linkedinVersion ||
+      (settings && settings.linkedinVersion) ||
+      LINKEDIN_DEFAULT_MARKETING_VERSION,
+  );
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: String(options.method || 'GET'),
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
       'X-Restli-Protocol-Version': '2.0.0',
+      ...(String(path || '').startsWith('/rest/') && linkedinVersion
+        ? { 'Linkedin-Version': linkedinVersion }
+        : {}),
       ...(options.headers || {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
@@ -173,6 +260,215 @@ async function callLinkedInApi({ accessToken, apiBaseUrl }, path, options = {}) 
   }
 
   return payload;
+}
+
+function normalizeLinkedInAuthorUrn(value, options = {}) {
+  const text = normalizeText(value);
+  if (!text && options && options.allowEmpty) return '';
+  if (/^urn:li:(?:person|organization|organizationBrand):[A-Za-z0-9_-]+$/i.test(text)) {
+    return text;
+  }
+  if (/^\d+$/.test(text)) {
+    return `urn:li:organization:${text}`;
+  }
+  throw new Error(
+    'LinkedIn author must be a person or organization URN, such as urn:li:organization:12345',
+  );
+}
+
+function normalizeLinkedInMediaKind(value) {
+  const normalized = normalizeText(value).toLowerCase();
+  if (normalized === 'video' || normalized.startsWith('video/')) return 'video';
+  if (normalized === 'image' || normalized.startsWith('image/')) return 'image';
+  return '';
+}
+
+function resolveLinkedInMediaInput(source) {
+  const payload = asPlainObject(source);
+  const directVideoUrl = firstNonEmpty(payload.videoUrl);
+  if (directVideoUrl) {
+    return {
+      kind: 'video',
+      url: directVideoUrl,
+      title: firstNonEmpty(payload.mediaTitle, payload.title),
+      description: firstNonEmpty(payload.mediaDescription, payload.description),
+    };
+  }
+  const directImageUrl = firstNonEmpty(payload.imageUrl);
+  if (directImageUrl) {
+    return {
+      kind: 'image',
+      url: directImageUrl,
+      title: firstNonEmpty(payload.mediaTitle, payload.title),
+      description: firstNonEmpty(payload.mediaDescription, payload.description),
+    };
+  }
+
+  const attachments = Array.isArray(payload.attachments)
+    ? payload.attachments.filter((item) => item && typeof item === 'object')
+    : [];
+  if (!attachments.length) return null;
+  const attachment = attachments[0];
+  const url = firstNonEmpty(attachment.url, attachment.downloadUrl, attachment.previewUrl);
+  if (!url) return null;
+  const kind =
+    normalizeLinkedInMediaKind(attachment.type) ||
+    normalizeLinkedInMediaKind(attachment.mimeType) ||
+    normalizeLinkedInMediaKind(attachment.contentType);
+  return {
+    kind: kind || 'image',
+    url,
+    title: firstNonEmpty(payload.mediaTitle, payload.title, attachment.name),
+    description: firstNonEmpty(
+      payload.mediaDescription,
+      payload.description,
+      attachment.description,
+    ),
+  };
+}
+
+function validateFetchableLinkedInMediaUrl(value) {
+  const text = normalizeText(value);
+  if (!text) throw new Error('LinkedIn media URL is required');
+  let url = null;
+  try {
+    url = new URL(text);
+  } catch (_error) {
+    throw new Error('LinkedIn media URL must be a valid URL');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error('LinkedIn media URL must use http or https');
+  }
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname === 'metadata.google.internal'
+  ) {
+    throw new Error('LinkedIn media URL host is not allowed');
+  }
+  const ipKind = net.isIP(hostname);
+  if (ipKind === 4) {
+    const parts = hostname.split('.').map((part) => Number(part));
+    if (
+      parts[0] === 10 ||
+      parts[0] === 127 ||
+      (parts[0] === 169 && parts[1] === 254) ||
+      (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+      (parts[0] === 192 && parts[1] === 168) ||
+      parts[0] === 0
+    ) {
+      throw new Error('LinkedIn media URL host is not allowed');
+    }
+  } else if (ipKind === 6) {
+    if (
+      hostname === '::1' ||
+      hostname.startsWith('fc') ||
+      hostname.startsWith('fd') ||
+      hostname.startsWith('fe80:')
+    ) {
+      throw new Error('LinkedIn media URL host is not allowed');
+    }
+  }
+  return url.toString();
+}
+
+async function fetchLinkedInMediaBinary(media) {
+  const url = validateFetchableLinkedInMediaUrl(media && media.url);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), LINKEDIN_MEDIA_FETCH_TIMEOUT_MS);
+  let response = null;
+  try {
+    response = await fetch(url, { method: 'GET', signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!response || !response.ok) {
+    throw new Error('Failed to download LinkedIn media URL');
+  }
+  if (response.url) {
+    validateFetchableLinkedInMediaUrl(response.url);
+  }
+  const contentLength = Number(response.headers && response.headers.get('content-length')) || 0;
+  if (contentLength > LINKEDIN_MAX_MEDIA_BYTES) {
+    throw new Error('LinkedIn media file is too large');
+  }
+  const arrayBuffer = await response.arrayBuffer();
+  if (arrayBuffer.byteLength > LINKEDIN_MAX_MEDIA_BYTES) {
+    throw new Error('LinkedIn media file is too large');
+  }
+  const contentType = normalizeText(
+    response.headers && response.headers.get('content-type'),
+  );
+  return {
+    buffer: Buffer.from(arrayBuffer),
+    contentType:
+      contentType ||
+      (media && media.kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+  };
+}
+
+async function registerLinkedInUpload(settings, owner, media) {
+  const kind = media && media.kind === 'video' ? 'video' : 'image';
+  const payload = await callLinkedInApi(settings, '/v2/assets?action=registerUpload', {
+    method: 'POST',
+    body: {
+      registerUploadRequest: {
+        recipes: [`urn:li:digitalmediaRecipe:feedshare-${kind}`],
+        owner,
+        serviceRelationships: [
+          {
+            relationshipType: 'OWNER',
+            identifier: 'urn:li:userGeneratedContent',
+          },
+        ],
+      },
+    },
+  });
+  const value = asPlainObject(payload && payload.value);
+  const asset = normalizeText(value.asset);
+  const mechanism = asPlainObject(value.uploadMechanism);
+  const uploadRequest = asPlainObject(
+    mechanism['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest'],
+  );
+  const uploadUrl = normalizeText(uploadRequest.uploadUrl);
+  if (!asset || !uploadUrl) {
+    throw new Error('LinkedIn media upload registration did not return an upload URL');
+  }
+  return { asset, uploadUrl };
+}
+
+async function uploadLinkedInMediaBinary(settings, uploadUrl, mediaBinary) {
+  const response = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${settings.accessToken}`,
+      'Content-Type': mediaBinary.contentType,
+    },
+    body: mediaBinary.buffer,
+  });
+  if (!response.ok) {
+    const text = normalizeText(await response.text());
+    throw new Error(text || response.statusText || 'LinkedIn media upload failed');
+  }
+}
+
+async function prepareLinkedInShareMedia(settings, owner, media) {
+  const normalized = {
+    ...media,
+    kind: media && media.kind === 'video' ? 'video' : 'image',
+  };
+  const [upload, binary] = await Promise.all([
+    registerLinkedInUpload(settings, owner, normalized),
+    fetchLinkedInMediaBinary(normalized),
+  ]);
+  await uploadLinkedInMediaBinary(settings, upload.uploadUrl, binary);
+  return {
+    kind: normalized.kind,
+    asset: upload.asset,
+    title: normalizeText(normalized.title),
+    description: normalizeText(normalized.description),
+  };
 }
 
 async function exchangeLinkedInCodeForToken(settings, code, redirectUri) {
@@ -222,6 +518,130 @@ async function resolveLinkedInAuthor(settings, channel = null) {
   return `urn:li:person:${sub}`;
 }
 
+function parseLinkedInPageInput(value) {
+  const text = normalizeText(value);
+  if (!text) return null;
+  if (/^urn:li:(?:organization|organizationBrand):\d+$/i.test(text)) {
+    return { author: text, label: text };
+  }
+  if (/^\d+$/.test(text)) {
+    return { author: `urn:li:organization:${text}`, label: text };
+  }
+  try {
+    const parsed = JSON.parse(text);
+    const source = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (source && typeof source === 'object') {
+      const author = firstNonEmpty(
+        source.author,
+        source.urn,
+        source.organizationUrn,
+        source.organization,
+        source.organizationTarget,
+      );
+      if (author) {
+        return {
+          author,
+          label: firstNonEmpty(source.name, source.localizedName, source.label, author),
+        };
+      }
+      const id = firstNonEmpty(source.id, source.organizationId);
+      if (id && /^\d+$/.test(id)) {
+        return {
+          author: `urn:li:organization:${id}`,
+          label: firstNonEmpty(source.name, source.localizedName, id),
+        };
+      }
+    }
+  } catch (_error) {}
+  return null;
+}
+
+async function resolveLinkedInPostAuthor(settings, channel = null, authorInput = '') {
+  const page = parseLinkedInPageInput(authorInput);
+  if (page && page.author) return page.author;
+  return resolveLinkedInAuthor(settings, channel);
+}
+
+function normalizeLinkedInOrganizationName(value) {
+  const source = asPlainObject(value);
+  const localizedName = normalizeText(source.localizedName);
+  if (localizedName) return localizedName;
+  const name = source.name;
+  if (typeof name === 'string') return normalizeText(name);
+  const localized = asPlainObject(name && name.localized);
+  const preferred = asPlainObject(name && name.preferredLocale);
+  const preferredKey = [preferred.language, preferred.country]
+    .map((item) => normalizeText(item))
+    .filter(Boolean)
+    .join('_');
+  return (
+    normalizeText(localized[preferredKey]) ||
+    normalizeText(Object.values(localized).find((item) => normalizeText(item))) ||
+    normalizeText(source.vanityName)
+  );
+}
+
+function normalizeLinkedInPageAcl(item) {
+  const source = asPlainObject(item);
+  const organization = firstNonEmpty(source.organization, source.organizationTarget);
+  if (!organization) return null;
+  const role = normalizeText(source.role);
+  const organizationDetails = asPlainObject(source['organization~']);
+  const name = normalizeLinkedInOrganizationName(organizationDetails);
+  const idMatch = /:(\d+)$/.exec(organization);
+  return {
+    id: idMatch ? idMatch[1] : organization,
+    urn: organization,
+    author: organization,
+    organizationUrn: organization,
+    name: name || organization,
+    role,
+    state: normalizeText(source.state),
+  };
+}
+
+function assertLinkedInOrganizationPageScopes(channel) {
+  const grantedScopes = normalizeScopeList(channel && channel.grantedScopes);
+  if (!grantedScopes.length) return;
+  const granted = new Set(grantedScopes);
+  const missingScopes = ['r_organization_social', 'rw_organization_admin'].filter(
+    (scope) => !granted.has(scope),
+  );
+  if (!missingScopes.length) return;
+  throw new Error(
+    `LinkedIn organization pages are not enabled for this LinkedIn app. Ask LinkedIn to approve organization page access, then add these OAuth scopes and reconnect: ${missingScopes.join(', ')}`,
+  );
+}
+
+function assertLinkedInOrganizationPublishScopes(channel, author) {
+  if (!/^urn:li:(?:organization|organizationBrand):/i.test(normalizeText(author))) return;
+  const grantedScopes = normalizeScopeList(channel && channel.grantedScopes);
+  if (!grantedScopes.length) return;
+  const granted = new Set(grantedScopes);
+  if (granted.has('w_organization_social')) return;
+  throw new Error(
+    'LinkedIn organization page publishing requires Community Management API access and reconnecting LinkedIn with w_organization_social.',
+  );
+}
+
+export async function listLinkedInPages(settings, channel = null) {
+  assertLinkedInOrganizationPageScopes(channel);
+  const validated = await buildLinkedInRuntimeSettings(settings, channel);
+  const allowedRoles = new Set([
+    'ADMINISTRATOR',
+    'DIRECT_SPONSORED_CONTENT_POSTER',
+    'RECRUITING_POSTER',
+  ]);
+  const payload = await callLinkedInApi(
+    validated,
+    '/v2/organizationAcls?q=roleAssignee&state=APPROVED&projection=(elements*(*,organization~(localizedName,vanityName,name)))',
+  );
+  const elements = Array.isArray(payload && payload.elements) ? payload.elements : [];
+  return elements
+    .map((item) => normalizeLinkedInPageAcl(item))
+    .filter((item) => item && (!item.role || allowedRoles.has(item.role)));
+}
+
 async function updateLinkedInChannelAfterOauth({
   session,
   validated,
@@ -237,6 +657,7 @@ async function updateLinkedInChannelAfterOauth({
     authorUrn,
     session.label,
   );
+  const avatarUrl = normalizePublicImageUrl(profile && profile.picture);
   const grantedScopes = normalizeScopeList(
     decodeURIComponent(normalizeText(tokenPayload && tokenPayload.scope)) ||
       validated.oauthScopes,
@@ -257,6 +678,7 @@ async function updateLinkedInChannelAfterOauth({
       connectorId: 'linkedin',
       channelId: session.channelId,
       authorUrn,
+      avatarUrl,
     },
     status: 'active',
   });
@@ -277,6 +699,7 @@ async function updateLinkedInChannelAfterOauth({
       connectorId: 'linkedin',
       channelId: session.channelId,
       authorUrn,
+      avatarUrl,
     },
     status: 'active',
     lastUsedAt: new Date(),
@@ -296,6 +719,8 @@ async function updateLinkedInChannelAfterOauth({
       oauthGrantId: String(grant && grant._id ? grant._id : ''),
       accountKey: authorUrn,
       accountLabel: name,
+      accountAvatarUrl: avatarUrl,
+      profilePictureUrl: avatarUrl,
       externalAccountId: authorUrn,
       lastTestAt: new Date(),
       lastTestMessage: message,
@@ -305,6 +730,8 @@ async function updateLinkedInChannelAfterOauth({
   await markOauthChannelConnected(session.channelId, {
     accountKey: authorUrn,
     accountLabel: name,
+    accountAvatarUrl: avatarUrl,
+    profilePictureUrl: avatarUrl,
     externalAccountId: authorUrn,
     grantedScopes,
     requiredScopes,
@@ -496,18 +923,21 @@ export async function sendLinkedInMessage(payload) {
       : {};
   const validated = await buildLinkedInRuntimeSettings(settings, source.channel || null);
   const body = normalizeText(source.body);
-  const attachments = Array.isArray(source.attachments)
-    ? source.attachments.filter((item) => item && typeof item === 'object')
-    : [];
+  const mediaInput = resolveLinkedInMediaInput(source);
 
   if (!body) {
     throw new Error('LinkedIn send requires a message body');
   }
-  if (attachments.length) {
-    throw new Error('LinkedIn send does not support attachments yet');
-  }
 
-  const author = await resolveLinkedInAuthor(settings, source.channel || null);
+  const author = await resolveLinkedInPostAuthor(
+    settings,
+    source.channel || null,
+    source.authorUrn || source.author || source.page || source.organization,
+  );
+  assertLinkedInOrganizationPublishScopes(source.channel || null, author);
+  const media = mediaInput
+    ? await prepareLinkedInShareMedia(validated, author, mediaInput)
+    : null;
   const response = await callLinkedInApi(validated, '/v2/ugcPosts', {
     method: 'POST',
     body: {
@@ -518,7 +948,25 @@ export async function sendLinkedInMessage(payload) {
           shareCommentary: {
             text: body,
           },
-          shareMediaCategory: 'NONE',
+          shareMediaCategory: media
+            ? media.kind === 'video'
+              ? 'VIDEO'
+              : 'IMAGE'
+            : 'NONE',
+          ...(media
+            ? {
+                media: [
+                  {
+                    status: 'READY',
+                    media: media.asset,
+                    title: media.title ? { text: media.title } : undefined,
+                    description: media.description
+                      ? { text: media.description }
+                      : undefined,
+                  },
+                ],
+              }
+            : {}),
         },
       },
       visibility: {
@@ -533,7 +981,206 @@ export async function sendLinkedInMessage(payload) {
     ok: true,
     postId: id,
     author,
+    mediaAsset: media ? media.asset : '',
   };
+}
+
+async function resolveLinkedInFormulaInvocation(source) {
+  const input = asPlainObject(source);
+  const kind = normalizeText(input.kind).toLowerCase();
+  const channelLabel = normalizeText(input.channelLabel || LINKEDIN_CONNECTOR_ID);
+  const stateId = buildLinkedInFormulaStateId(input);
+
+  if (!kind) {
+    return {
+      pending: false,
+      state: 'error',
+      error: 'LinkedIn formula invocation is missing kind',
+      computedValue: '#ERROR',
+      displayValue: '#ERROR',
+    };
+  }
+
+  try {
+    if (kind !== 'post' && kind !== 'pages') {
+      throw new Error(`Unsupported LinkedIn formula invocation kind: ${kind}`);
+    }
+
+    const settingsContext = await getChannelSettingsContextFromSource(input);
+    const { channel, settings } = await resolveLinkedInChannelContext(
+      channelLabel,
+      settingsContext,
+    );
+
+    if (kind === 'pages') {
+      const pages = await listLinkedInPages(settings, channel);
+      const spillMatrix = pages.map((page) => [
+        normalizeText(page.author || page.organizationUrn || page.urn),
+        normalizeText(page.name),
+        normalizeText(page.role),
+        normalizeText(page.state),
+      ]);
+      const displayValue =
+        spillMatrix.length > 0 ? normalizeText(spillMatrix[0][0]) : 'No LinkedIn pages found';
+      await LinkedInFormulaState.upsertAsync({ _id: stateId }, {
+        $set: {
+          _id: stateId,
+          kind,
+          connectorId: LINKEDIN_CONNECTOR_ID,
+          sheetDocumentId: normalizeText(input.sheetDocumentId),
+          activeSheetId: normalizeText(input.activeSheetId),
+          rootCellId: normalizeText(input.rootCellId).toUpperCase(),
+          record: {
+            stateId,
+            channelId: normalizeText(channel && channel.id),
+            channelLabel,
+            pages,
+            listedAt: new Date().toISOString(),
+          },
+        },
+      });
+      return {
+        pending: false,
+        state: 'resolved',
+        computedValue: displayValue,
+        displayValue,
+        spillMatrix,
+        record: {
+          stateId,
+          channelId: normalizeText(channel && channel.id),
+          channelLabel,
+          pages,
+        },
+      };
+    }
+
+    const authorInput = normalizeText(
+      input.authorUrn || input.author || input.page || input.organization,
+    );
+    const author = authorInput
+      ? (parseLinkedInPageInput(authorInput) || {}).author || authorInput
+      : '';
+    assertLinkedInOrganizationPublishScopes(channel, author);
+    const requestSignature = buildLinkedInPostRequestSignature({
+      channelId: normalizeText(channel && channel.id),
+      body: input.body,
+      imageUrl: input.imageUrl,
+      videoUrl: input.videoUrl,
+      authorUrn: author,
+    });
+    const previous = await LinkedInFormulaState.findOneAsync(stateId);
+    const previousRecord = asPlainObject(previous && previous.record);
+    const previousSignature = normalizeText(previous && previous.requestSignature);
+    const previousPostId = normalizeText(previousRecord.postId || previous && previous.postId);
+
+    if (previousSignature && previousSignature === requestSignature && previousPostId) {
+      logLinkedIn('formula.post.reused', {
+        stateId,
+        channelId: normalizeText(channel && channel.id),
+        postId: previousPostId,
+      });
+      return {
+        pending: false,
+        state: 'resolved',
+        computedValue: previousPostId,
+        displayValue: previousPostId,
+        record: {
+          ...previousRecord,
+          stateId,
+          channelId: normalizeText(channel && channel.id),
+          channelLabel,
+          postId: previousPostId,
+        },
+      };
+    }
+
+    const result = await sendLinkedInMessage({
+      settings,
+      channel,
+      body: input.body,
+      imageUrl: input.imageUrl,
+      videoUrl: input.videoUrl,
+      attachments: input.attachments,
+      authorUrn: author,
+    });
+    const postId = normalizeText(result && result.postId) || 'published';
+    const record = {
+      stateId,
+      channelId: normalizeText(channel && channel.id),
+      channelLabel,
+      body: normalizeText(input.body),
+      imageUrl: normalizeText(input.imageUrl),
+      videoUrl: normalizeText(input.videoUrl),
+      author: normalizeText(result && result.author),
+      postId,
+      mediaAsset: normalizeText(result && result.mediaAsset),
+      publishedAt: new Date().toISOString(),
+    };
+
+    await LinkedInFormulaState.upsertAsync({ _id: stateId }, {
+      $set: {
+        _id: stateId,
+        kind,
+        connectorId: LINKEDIN_CONNECTOR_ID,
+        sheetDocumentId: normalizeText(input.sheetDocumentId),
+        activeSheetId: normalizeText(input.activeSheetId),
+        rootCellId: normalizeText(input.rootCellId).toUpperCase(),
+        requestSignature,
+        postId,
+        record,
+      },
+    });
+
+    logLinkedIn('formula.post.published', {
+      stateId,
+      channelId: normalizeText(channel && channel.id),
+      postId,
+    });
+
+    return {
+      pending: false,
+      state: 'resolved',
+      computedValue: postId,
+      displayValue: postId,
+      record,
+    };
+  } catch (error) {
+    const message = formatNestedError(error) || 'LinkedIn formula invocation failed';
+    logLinkedIn('formula.failed', {
+      stateId,
+      kind,
+      channelLabel,
+      message,
+    });
+    await LinkedInFormulaState.upsertAsync({ _id: stateId }, {
+      $set: {
+        _id: stateId,
+        kind,
+        connectorId: LINKEDIN_CONNECTOR_ID,
+        sheetDocumentId: normalizeText(input.sheetDocumentId),
+        activeSheetId: normalizeText(input.activeSheetId),
+        rootCellId: normalizeText(input.rootCellId).toUpperCase(),
+        error: message,
+        record: {
+          stateId,
+          channelLabel,
+          error: message,
+        },
+      },
+    });
+    return {
+      pending: false,
+      state: 'error',
+      error: message,
+      computedValue: '#ERROR',
+      displayValue: '#ERROR',
+      record: {
+        stateId,
+        channelLabel,
+        error: message,
+      },
+    };
+  }
 }
 
 const LINKEDIN_HANDLER = defineChannelHandler({
@@ -555,7 +1202,7 @@ const LINKEDIN_HANDLER = defineChannelHandler({
     poll: false,
     normalizeEvent: false,
     search: false,
-    attachments: false,
+    attachments: true,
     oauth: true,
     actions: ['test', 'post'],
     entities: ['member', 'post'],
@@ -563,6 +1210,7 @@ const LINKEDIN_HANDLER = defineChannelHandler({
   testConnection: async ({ channel, settings }) => testLinkedInConnection(settings, channel),
   send: async ({ channel, settings, payload }) =>
     sendLinkedInMessage({ ...(payload || {}), settings, channel }),
+  resolveFormulaInvocation: async (input) => resolveLinkedInFormulaInvocation(input),
   getConnectUrl: async (input) =>
     beginLinkedInOAuthConnect({
       channelId: String(input && input.channelId ? input.channelId : ''),

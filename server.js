@@ -43,6 +43,7 @@ import {
   AIUsageEvents,
   BillingAccounts,
   acceptStripeBillingWebhook,
+  creditBillingAccountForUser,
 } from './imports/api/billing/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -440,6 +441,70 @@ app.get('/api/admin/data', async (req, res) => {
     res.status(500).json({
       error: error && error.message ? error.message : 'Failed to build admin data.',
       errorType: 'admin-data-failed',
+    });
+  }
+});
+
+app.post('/api/admin/users/:userId/billing/credit', async (req, res) => {
+  try {
+    if (!requireAdminDataToken(req, res)) return;
+    const userId = normalizeText(req.params.userId);
+    const amountCents = adminCents(req.body && req.body.amountCents);
+    const reason = normalizeText(req.body && req.body.reason).slice(0, 240);
+    if (!userId) {
+      res.status(400).json({
+        error: 'userId is required.',
+        errorType: 'admin-credit-user-required',
+      });
+      return;
+    }
+    if (amountCents <= 0) {
+      res.status(400).json({
+        error: 'amountCents must be a positive integer.',
+        errorType: 'admin-credit-amount-invalid',
+      });
+      return;
+    }
+    const user = await AppUsers.findOneAsync({ _id: userId });
+    if (!user) {
+      res.status(404).json({
+        error: 'User not found.',
+        errorType: 'admin-credit-user-not-found',
+      });
+      return;
+    }
+    const ledger = await creditBillingAccountForUser(userId, amountCents, {
+      source: 'admin_credit',
+      idempotencyKey: `admin-credit:${userId}:${crypto.randomUUID()}`,
+      metadata: {
+        reason,
+        actor: 'admin-data-api',
+      },
+    });
+    const account = await BillingAccounts.findOneAsync({ userId });
+    res.status(201).json({
+      user: {
+        id: userId,
+        email: normalizeText(user.email),
+        name: normalizeText(user.name),
+      },
+      ledger: {
+        id: normalizeText(ledger && ledger._id),
+        amountCents: adminCents(ledger && ledger.amountCents),
+        currency: normalizeText(ledger && ledger.currency).toLowerCase() || 'eur',
+        createdAt: adminIsoDate(ledger && ledger.createdAt),
+      },
+      account: {
+        id: normalizeText(account && account._id),
+        balanceCents: adminCents(account && account.availableCents),
+        reservedCents: adminCents(account && account.reservedCents),
+        currency: normalizeText(account && account.currency).toLowerCase() || 'eur',
+      },
+    });
+  } catch (error) {
+    res.status(400).json({
+      error: error && error.message ? error.message : 'Failed to credit user balance.',
+      errorType: 'admin-credit-failed',
     });
   }
 });

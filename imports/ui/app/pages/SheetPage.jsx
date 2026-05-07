@@ -22,6 +22,10 @@ import { Link, useNavigate, useParams } from '../router.jsx';
 import {
   preserveMoreCompleteLocalAttachments,
 } from './sheetPageWorkbookHelpers.js';
+import {
+  notifyAppError,
+  notifyAppMessage,
+} from '../notifications.js';
 import { useSheetDocumentLoader } from './useSheetDocumentLoader.js';
 import { useSheetApprovals } from './useSheetApprovals.js';
 import { useSheetPublishFlow } from './useSheetPublishFlow.js';
@@ -55,6 +59,8 @@ const WorkbookTabBar = lazy(() =>
 
 let workbookBootstrapDepsPromise = null;
 let workbookInteractiveDepsPromise = null;
+const RETRY_STUCK_CHECK_INTERVAL_MS = 3000;
+const RETRY_STUCK_MAX_CHECKS = 20;
 
 function loadWorkbookBootstrapDeps() {
   if (!workbookBootstrapDepsPromise) {
@@ -110,10 +116,19 @@ export function SheetPage({
   const storageRef = useRef(null);
   const syncControllerRef = useRef(null);
   const channelRefreshTimerRef = useRef(null);
+  const retryStuckTimerRef = useRef(null);
+  const retryStuckRunIdRef = useRef(0);
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [bgColorCustomValue, setBgColorCustomValue] = useState('#fff7cc');
+  const [retryStuckUiState, setRetryStuckUiState] = useState({
+    active: false,
+    progress: 0,
+    remainingCount: 0,
+    totalCount: 0,
+    checkCount: 0,
+  });
   const { isLoading, sheet, settings, loadErrorText, setSheet } =
     useSheetDocumentLoader(sheetId);
   const canPublishCurrentSessionToHub = canPublishToHub(auth);
@@ -124,7 +139,11 @@ export function SheetPage({
   }
 
   const redirectToHubSignIn = () => {
-    window.alert(hubPublishBlockedReason);
+    notifyAppMessage({
+      tone: 'info',
+      title: 'Hub sign-in required',
+      body: hubPublishBlockedReason,
+    });
     navigate('/hub');
   };
 
@@ -473,9 +492,7 @@ export function SheetPage({
       .catch((error) => {
         setIsRenaming(false);
         setWorkbookName(currentName);
-        window.alert(
-          error.reason || error.message || 'Failed to rename metacell',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to rename metacell');
       });
   };
 
@@ -762,6 +779,16 @@ export function SheetPage({
     }
   }, [isLoading, sheet]);
 
+  useEffect(() => {
+    return () => {
+      retryStuckRunIdRef.current += 1;
+      if (retryStuckTimerRef.current) {
+        window.clearTimeout(retryStuckTimerRef.current);
+        retryStuckTimerRef.current = null;
+      }
+    };
+  }, []);
+
   if (isLoading) {
     return <main className="sheet-loading">Loading metacell...</main>;
   }
@@ -793,6 +820,130 @@ export function SheetPage({
       return;
     }
     appRef.current.runManualAIUpdate();
+  };
+
+  const clearRetryStuckTimer = () => {
+    if (retryStuckTimerRef.current) {
+      window.clearTimeout(retryStuckTimerRef.current);
+      retryStuckTimerRef.current = null;
+    }
+  };
+
+  const getRetryProgress = (totalCount, remainingCount, checkCount) => {
+    const total = Math.max(0, Number(totalCount) || 0);
+    const remaining = Math.max(0, Number(remainingCount) || 0);
+    if (!total) return 100;
+    const resolvedProgress = Math.round(((total - remaining) / total) * 100);
+    const checkProgress = Math.round(
+      (Math.max(0, Number(checkCount) || 0) / RETRY_STUCK_MAX_CHECKS) * 100,
+    );
+    return Math.max(8, Math.min(99, Math.max(resolvedProgress, checkProgress)));
+  };
+
+  const finishRetryStuckLoop = (runId, nextState = {}) => {
+    if (retryStuckRunIdRef.current !== runId) return;
+    clearRetryStuckTimer();
+    setRetryStuckUiState((current) => ({
+      ...current,
+      active: false,
+      progress: nextState.progress == null ? current.progress : nextState.progress,
+      remainingCount:
+        nextState.remainingCount == null
+          ? current.remainingCount
+          : nextState.remainingCount,
+      checkCount:
+        nextState.checkCount == null ? current.checkCount : nextState.checkCount,
+    }));
+  };
+
+  const scheduleRetryStuckCheck = (runId, totalCount, checkCount) => {
+    clearRetryStuckTimer();
+    retryStuckTimerRef.current = window.setTimeout(() => {
+      retryStuckTimerRef.current = null;
+      if (retryStuckRunIdRef.current !== runId) return;
+      const app = appRef.current;
+      if (!app || typeof app.getTargetedRetryCellIds !== 'function') {
+        finishRetryStuckLoop(runId, { remainingCount: 0, progress: 100 });
+        return;
+      }
+      const remainingCellIds = app.getTargetedRetryCellIds();
+      const remainingCount = remainingCellIds.length;
+      const nextCheckCount = checkCount + 1;
+      if (!remainingCount) {
+        finishRetryStuckLoop(runId, {
+          remainingCount: 0,
+          progress: 100,
+          checkCount: nextCheckCount,
+        });
+        return;
+      }
+      if (nextCheckCount >= RETRY_STUCK_MAX_CHECKS) {
+        finishRetryStuckLoop(runId, {
+          remainingCount,
+          progress: 100,
+          checkCount: nextCheckCount,
+        });
+        return;
+      }
+      setRetryStuckUiState({
+        active: true,
+        totalCount,
+        remainingCount,
+        checkCount: nextCheckCount,
+        progress: getRetryProgress(totalCount, remainingCount, nextCheckCount),
+      });
+      if (typeof app.retryStuckCells !== 'function') {
+        scheduleRetryStuckCheck(runId, totalCount, nextCheckCount);
+        return;
+      }
+      const retryResult = app.retryStuckCells();
+      Promise.resolve(retryResult && retryResult.request)
+        .catch(() => null)
+        .finally(() => {
+          if (retryStuckRunIdRef.current !== runId) return;
+          scheduleRetryStuckCheck(runId, totalCount, nextCheckCount);
+        });
+    }, RETRY_STUCK_CHECK_INTERVAL_MS);
+  };
+
+  const handleRetryStuckCells = () => {
+    if (
+      !appRef.current ||
+      typeof appRef.current.retryStuckCells !== 'function'
+    ) {
+      return;
+    }
+    retryStuckRunIdRef.current += 1;
+    const runId = retryStuckRunIdRef.current;
+    clearRetryStuckTimer();
+    const retryResult = appRef.current.retryStuckCells();
+    const targetCellIds =
+      retryResult && Array.isArray(retryResult.targetCellIds)
+        ? retryResult.targetCellIds
+        : [];
+    if (!targetCellIds.length) {
+      setRetryStuckUiState({
+        active: false,
+        progress: 100,
+        remainingCount: 0,
+        totalCount: 0,
+        checkCount: 0,
+      });
+      return;
+    }
+    setRetryStuckUiState({
+      active: true,
+      progress: getRetryProgress(targetCellIds.length, targetCellIds.length, 0),
+      remainingCount: targetCellIds.length,
+      totalCount: targetCellIds.length,
+      checkCount: 0,
+    });
+    Promise.resolve(retryResult && retryResult.request)
+      .catch(() => null)
+      .finally(() => {
+        if (retryStuckRunIdRef.current !== runId) return;
+        scheduleRetryStuckCheck(runId, targetCellIds.length, 0);
+      });
   };
 
   const handleExportPdf = () => {
@@ -1165,6 +1316,8 @@ export function SheetPage({
               sheetName={sheet && sheet.name ? sheet.name : ''}
               workbookUiState={workbookUiState}
               onUpdateAI={handleUpdateAI}
+              onRetryStuckCells={handleRetryStuckCells}
+              retryStuckUiState={retryStuckUiState}
               onOpenHelp={onOpenHelp}
               onToggleNamedCellJumpPicker={handleToggleNamedCellJumpPicker}
               onNavigateToNamedCell={handleNavigateToNamedCell}

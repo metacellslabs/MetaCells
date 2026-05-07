@@ -11,6 +11,10 @@ import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
+import {
+  notifyAppError,
+  notifyAppMessage,
+} from '../notifications.js';
 import './marketplace-page.css';
 import './settings-page.css';
 
@@ -396,7 +400,7 @@ export function MarketplacePage() {
       .catch((error) => {
         console.error('Failed to load marketplace', error);
         setIsLoading(false);
-        window.alert(error.reason || error.message || 'Failed to load marketplace');
+        notifyAppError(error.reason || error.message || 'Failed to load marketplace');
       });
   }, [searchQuery, selectedType]);
 
@@ -470,7 +474,11 @@ export function MarketplacePage() {
       auth.login('/hub');
       return;
     }
-    window.alert(hubPublishBlockedReason);
+    notifyAppMessage({
+      tone: 'info',
+      title: 'Hub sign-in required',
+      body: hubPublishBlockedReason,
+    });
   };
 
   const handleImport = (item) => {
@@ -584,7 +592,7 @@ export function MarketplacePage() {
       })
       .catch((error) => {
         setImportingSlug('');
-        window.alert(
+        notifyAppError(
           error.reason ||
             error.message ||
             (itemType === 'formulas'

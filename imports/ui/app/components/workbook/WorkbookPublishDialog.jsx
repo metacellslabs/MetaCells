@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { notifyAppError } from '../../notifications.js';
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -57,7 +58,7 @@ export function WorkbookPublishDialog({
       );
       setImages((current) => current.concat(nextImages));
     } catch (error) {
-      window.alert(error.message || 'Failed to load selected image');
+      notifyAppError(error.message || 'Failed to load selected image');
     } finally {
       if (event.target) {
         event.target.value = '';

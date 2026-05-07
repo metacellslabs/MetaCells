@@ -26,6 +26,10 @@ import {
 import { requestRecompute } from './command-recompute-facade.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
 import {
+  collectTargetedRetryCellIds,
+  runTargetedStuckCellRetry,
+} from './retry-stuck-cells-runtime.js';
+import {
   buildChannelSendAttachmentsFromPreparedPrompt,
   buildChannelSendBodyFromPreparedPrompt,
   parseChannelSendCommand,
@@ -822,6 +826,14 @@ export class SpreadsheetApp {
     );
   }
 
+  retryStuckCells(options) {
+    return runTargetedStuckCellRetry(this, options);
+  }
+
+  getTargetedRetryCellIds(options) {
+    return collectTargetedRetryCellIds(this, options);
+  }
+
   destroy() {
     destroySpreadsheetAppRuntimeRuntime(this);
   }
@@ -905,7 +917,53 @@ export class SpreadsheetApp {
   shiftFormulaReferences(rawValue, dRow, dCol) {
     if (!rawValue) return rawValue;
     var prefix = rawValue.charAt(0);
-    if (prefix !== '=') return rawValue;
+    var shiftRef = (colDollar, col, rowDollar, row) => {
+      var parsed = this.parseCellId(col + row);
+      if (!parsed) return colDollar + col + rowDollar + row;
+      var nextCol = colDollar
+        ? parsed.col
+        : Math.max(1, parsed.col + dCol);
+      var nextRow = rowDollar
+        ? parsed.row
+        : Math.max(1, parsed.row + dRow);
+      return (
+        colDollar +
+        this.columnIndexToLabel(nextCol) +
+        rowDollar +
+        nextRow
+      );
+    };
+    if (prefix !== '=') {
+      return String(rawValue).replace(
+        /(^|[^@A-Za-z0-9_])(@@?)(\$?)([A-Za-z]+)(\$?)([0-9]+)(:(\$?)([A-Za-z]+)(\$?)([0-9]+))?/g,
+        (
+          _,
+          leading,
+          marker,
+          colDollar1,
+          col1,
+          rowDollar1,
+          row1,
+          rangePart,
+          colDollar2,
+          col2,
+          rowDollar2,
+          row2,
+        ) => {
+          var left = shiftRef(colDollar1, col1, rowDollar1, row1);
+          if (rangePart && col2) {
+            return (
+              leading +
+              marker +
+              left +
+              ':' +
+              shiftRef(colDollar2, col2, rowDollar2, row2)
+            );
+          }
+          return leading + marker + left;
+        },
+      );
+    }
     var body = rawValue.substring(1);
     var replaced = body.replace(
       /((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!)?(\$?)([A-Za-z]+)(\$?)([0-9]+)(:(\$?)([A-Za-z]+)(\$?)([0-9]+))?/g,
@@ -922,23 +980,6 @@ export class SpreadsheetApp {
         rowDollar2,
         row2,
       ) => {
-        var shiftRef = (colDollar, col, rowDollar, row) => {
-          var parsed = this.parseCellId(col + row);
-          if (!parsed) return colDollar + col + rowDollar + row;
-          var nextCol = colDollar
-            ? parsed.col
-            : Math.max(1, parsed.col + dCol);
-          var nextRow = rowDollar
-            ? parsed.row
-            : Math.max(1, parsed.row + dRow);
-          return (
-            colDollar +
-            this.columnIndexToLabel(nextCol) +
-            rowDollar +
-            nextRow
-          );
-        };
-
         var left = shiftRef(colDollar1, col1, rowDollar1, row1);
         if (rangePart && col2) {
           return (

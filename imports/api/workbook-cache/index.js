@@ -23,6 +23,17 @@ function buildChecksum(value) {
     .digest('hex');
 }
 
+export function isInvalidWorkbookCacheValue(value) {
+  if (value && typeof value === 'object') return true;
+  const normalized = String(value == null ? '' : value).trim();
+  return (
+    normalized === '[object Object]' ||
+    normalized === '[object Promise]' ||
+    normalized === '[object AsyncFunction]' ||
+    normalized === '[object Function]'
+  );
+}
+
 function buildWorkbookCacheEntryId(cacheKey, ownerId = '') {
   return crypto
     .createHash('sha256')
@@ -80,6 +91,7 @@ export function getWorkbookCacheValueSync(cacheKey, options = {}) {
   );
   const doc = readCacheEntryByIdSync(entryId);
   if (!doc) return undefined;
+  if (isInvalidWorkbookCacheValue(doc.value)) return undefined;
   return String(doc.value == null ? '' : doc.value);
 }
 
@@ -92,6 +104,7 @@ export async function getWorkbookCacheValueAsync(cacheKey, options = {}) {
   );
   const doc = await readCacheEntryByIdAsync(entryId);
   if (!doc) return undefined;
+  if (isInvalidWorkbookCacheValue(doc.value)) return undefined;
   return String(doc.value == null ? '' : doc.value);
 }
 
@@ -102,6 +115,7 @@ export function resolveWorkbookCacheRefValueSync(refValue, cacheKey = '') {
   if (!entryId) return undefined;
   const doc = readCacheEntryByIdSync(entryId);
   if (!doc) return undefined;
+  if (isInvalidWorkbookCacheValue(doc.value)) return undefined;
   return String(doc.value == null ? '' : doc.value);
 }
 
@@ -112,12 +126,14 @@ export async function resolveWorkbookCacheRefValueAsync(refValue, cacheKey = '')
   if (!entryId) return undefined;
   const doc = await readCacheEntryByIdAsync(entryId);
   if (!doc) return undefined;
+  if (isInvalidWorkbookCacheValue(doc.value)) return undefined;
   return String(doc.value == null ? '' : doc.value);
 }
 
 export function setWorkbookCacheValueSync(cacheKey, value, options = {}) {
   const normalizedCacheKey = normalizeText(cacheKey);
   if (!normalizedCacheKey) return '';
+  if (isInvalidWorkbookCacheValue(value)) return '';
   const normalizedValue = String(value == null ? '' : value);
   const checksum = buildChecksum(normalizedValue);
   const ownerId = normalizeText(options.ownerId || options.sheetDocumentId);
@@ -146,6 +162,7 @@ export function setWorkbookCacheValueSync(cacheKey, value, options = {}) {
 export async function setWorkbookCacheValueAsync(cacheKey, value, options = {}) {
   const normalizedCacheKey = normalizeText(cacheKey);
   if (!normalizedCacheKey) return '';
+  if (isInvalidWorkbookCacheValue(value)) return '';
   const normalizedValue = String(value == null ? '' : value);
   const checksum = buildChecksum(normalizedValue);
   const ownerId = normalizeText(options.ownerId || options.sheetDocumentId);
@@ -201,6 +218,7 @@ export function externalizeWorkbookCacheEntries(workbookValue, options = {}) {
   const nextCaches = {};
   Object.keys(caches).forEach((cacheKey) => {
     const rawValue = caches[cacheKey];
+    if (isInvalidWorkbookCacheValue(rawValue)) return;
     const existingRef = parseWorkbookCacheRef(rawValue);
     if (existingRef) {
       nextCaches[cacheKey] = buildWorkbookCacheRef(existingRef);
@@ -229,6 +247,7 @@ export async function externalizeWorkbookCacheEntriesAsync(workbookValue, option
   const nextCaches = {};
   for (const cacheKey of Object.keys(caches)) {
     const rawValue = caches[cacheKey];
+    if (isInvalidWorkbookCacheValue(rawValue)) continue;
     const existingRef = parseWorkbookCacheRef(rawValue);
     if (existingRef) {
       nextCaches[cacheKey] = buildWorkbookCacheRef(existingRef);
@@ -257,6 +276,7 @@ export async function hydrateWorkbookCacheEntriesAsync(workbookValue) {
   const nextCaches = {};
   for (const cacheKey of Object.keys(caches)) {
     const rawValue = caches[cacheKey];
+    if (isInvalidWorkbookCacheValue(rawValue)) continue;
     if (!parseWorkbookCacheRef(rawValue)) {
       nextCaches[cacheKey] = String(rawValue == null ? '' : rawValue);
       continue;
@@ -282,6 +302,7 @@ export function hydrateWorkbookCacheEntriesSync(workbookValue) {
   const nextCaches = {};
   Object.keys(caches).forEach((cacheKey) => {
     const rawValue = caches[cacheKey];
+    if (isInvalidWorkbookCacheValue(rawValue)) return;
     if (!parseWorkbookCacheRef(rawValue)) {
       nextCaches[cacheKey] = String(rawValue == null ? '' : rawValue);
       return;

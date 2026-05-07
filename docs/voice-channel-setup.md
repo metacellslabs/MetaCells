@@ -59,11 +59,57 @@ For Zadarma, create a configured channel with:
 - Zadarma API key env: `ZADARMA_API_KEY`
 - Zadarma API secret env: `ZADARMA_API_SECRET`
 - Zadarma SIP ID: for example `997105`
-- Zadarma callback from: blank to use OpenAI SIP URI, then SIP ID, then from number
+- Zadarma callback from: a PBX extension, for example `100`, when the extension
+  forwards to OpenAI SIP; otherwise blank falls back to SIP ID and then from number
 - public base URL: blank to use `METACELLS_PUBLIC_BASE_URL`
 - OpenAI SIP URI: `sip:proj_...@sip.api.openai.com;transport=tls`
 - OpenAI API key env: `OPENAI_API_KEY`
 - OpenAI webhook secret env: `OPENAI_WEBHOOK_SECRET`
+
+For direct Zadarma to OpenAI SIP testing on 2026-04-30, extension `100` can be
+configured in Zadarma with call forwarding to:
+
+```text
+proj_...@sip.api.openai.com;transport=tls
+```
+
+MetaCells configures the extension forwarding through `/v1/pbx/redirection/`
+before starting the callback. For the MetaCells SIP proxy path, keep the voice
+channel setting stable:
+
+```text
+metacells@sip.metacells.dev:5060
+```
+
+At call time MetaCells rewrites the PBX forwarding destination to a per-run
+tokenized URI:
+
+```text
+mca-<base64url voice-job-id>@sip.metacells.dev:5060
+```
+
+Each `=call(...)` run creates a server-side `voice-job-...` id stored in
+`voice_formula_state.record.jobId`, so changing the formula text later does not
+change how the OpenAI call is correlated. The SIP proxy forwards that token as
+`x-metacells-action-token`/`X-SessionId`; the OpenAI webhook decodes it and maps
+the incoming call back to the `voice-job-...` record.
+
+The callback request is then sent as:
+
+```text
+GET /v1/request/callback/?from=100&to=<callee>&predicted=1
+```
+
+`predicted=1` makes Zadarma call the formula callee first. Only after the
+callee answers does Zadarma connect the PBX/SIP side, which then reaches
+MetaCells SIP and OpenAI. This is the production mode for real phone-leg tests.
+Set `METACELLS_ZADARMA_CALLBACK_PREDICTED=0` only for low-level SIP debugging
+where OpenAI should be called even if the human phone leg is not answered.
+
+Do not append query parameters such as `?x-metacells-action-id=...` to the
+OpenAI SIP URI in Zadarma settings. Zadarma rejects that URI in the UI. For the
+direct OpenAI path, OpenAI call correlation comes from the OpenAI webhook event
+and the current formula state.
 
 ## Workbook Formulas
 
@@ -73,6 +119,18 @@ For Zadarma, create a configured channel with:
 ```
 
 Both formulas are external actions. Recomputing the same formula in the same cell with the same normalized inputs reuses the recorded result instead of sending another SMS or placing another call.
+
+For Zadarma calls, the immediate API response only means the callback was
+accepted by Zadarma. MetaCells stores that initial state as `calling`, not as a
+final success. It then polls `/v1/statistics/` on a bounded schedule and also
+refreshes the state when the formula is recomputed. Final states such as
+`no_answer`, `completed`, `failed`, or `status_unknown` come from Zadarma
+statistics or PBX notifications.
+
+Zadarma statistics can report `callstart` a few minutes ahead of the production
+server UTC clock/account window. The statistics lookup intentionally includes a
+small forward buffer so rows like `disposition=no answer`, `hangupcause=19`,
+and `billseconds=0` are matched back to the formula call.
 
 ## Twilio Callback URL
 
@@ -94,6 +152,73 @@ https://your-public-app.example.com/channels/voice/zadarma/status
 
 Zadarma validates the URL by calling it with `zd_echo`; MetaCells echoes that value.
 For call status updates, MetaCells validates the `Signature` header with `ZADARMA_API_SECRET` and records `NOTIFY_OUT_START`, `NOTIFY_ANSWER`, and `NOTIFY_OUT_END` events.
+
+## Zadarma To OpenAI SIP Bridge
+
+Production can run a small Kamailio SIP proxy in front of OpenAI Realtime SIP.
+This is useful when Zadarma cannot call OpenAI directly or when SIP setup needs
+to be inspected before the OpenAI webhook receives `realtime.call.incoming`.
+
+Current production reference:
+
+- public SIP host: `sip.metacells.dev`
+- DNS: `A` record to the app production server, `DNS only`; do not proxy through
+  Cloudflare and do not leave a Cloudflare `AAAA` record for this host
+- inbound SIP listener: UDP/TCP `5060`
+- SIP proxy compose: `docker-compose.sip.yml`
+- SIP proxy container: `metacells-sip-proxy`
+- Kamailio config: `ops/sip/kamailio.cfg`
+- OpenAI SIP target format:
+  `sip:proj_...@sip.api.openai.com;transport=tls`
+
+Start or update the SIP proxy from the production deploy directory:
+
+```bash
+docker compose -f docker-compose.sip.yml up -d --build
+```
+
+Check the listener and logs:
+
+```bash
+docker ps --filter name=metacells-sip-proxy --format "{{.Names}} {{.Status}}"
+ss -lntu | grep -E ':5060'
+docker logs --tail 100 metacells-sip-proxy
+```
+
+Useful log lines:
+
+```text
+metacells-sip inbound REGISTER ...
+metacells-sip accepted REGISTER ...
+metacells-sip inbound INVITE ...
+metacells-sip relaying INVITE to OpenAI ...
+```
+
+`REGISTER` only means Zadarma can reach and register with the proxy. A real
+call still needs an `INVITE`. If `=call(...)` returns `success` but the proxy
+logs only `REGISTER`, Zadarma accepted the callback API request but did not
+route the callback leg to the SIP proxy.
+
+Known production troubleshooting notes from 2026-04-30:
+
+- `sip.metacells.dev` must be DNS-only. When it resolved to Cloudflare edge IPs,
+  Zadarma/browser checks produced Cloudflare `525` errors and SIP did not reach
+  Kamailio.
+- The proxy saw regular Zadarma PBX `REGISTER` from `185.45.152.184`.
+- A live `INVITE` was observed from `172.110.223.159` to `sip:100@178.104.211.23`
+  and was initially rejected by the source whitelist; that source is now
+  temporarily allowlisted in `ops/sip/kamailio.cfg`.
+- With `ZADARMA_CALLBACK_FROM=997105`, Zadarma returned API `success` but did
+  not send an `INVITE` to the proxy.
+- With `ZADARMA_CALLBACK_FROM=100` and `predicted=1`, Zadarma returned API
+  `success` but did not send an `INVITE` to the SIP proxy until the callee leg
+  answered. That made OpenAI unreachable for no-answer tests.
+- The working SIP-debug path is non-predicted callback plus per-call PBX
+  forwarding. Production phone-leg tests use `predicted=1` with the same
+  forwarding:
+  `mca-<voice-job-token>@sip.metacells.dev:5060`. In this mode Zadarma sends an
+  `INVITE` after the callee answers, Kamailio forwards it to OpenAI, and OpenAI
+  replies `200 OK`.
 
 ## OpenAI SIP Webhook URL
 

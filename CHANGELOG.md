@@ -92,7 +92,7 @@
   - topbar entry point
   - floating chat panel
   - provider selection
-  - persisted conversation history in SQLite
+  - persisted conversation history in default database
   - workbook/tool-aware server orchestration
 - Assistant file uploads with extracted-content context and tools to place uploaded files into workbook cells.
 - Assistant mutation tools for:

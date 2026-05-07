@@ -13,6 +13,7 @@ import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
+import { notifyAppError } from '../notifications.js';
 import { useAuth } from '../auth.jsx';
 import '../../../../client/styles/pages/home.css';
 import './settings-page.css';
@@ -647,9 +648,7 @@ export function HomePage({ mode = 'run' }) {
       })
       .catch((error) => {
         setIsCreating(false);
-        window.alert(
-          error.reason || error.message || 'Failed to create metacell',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to create metacell');
       });
   };
 
@@ -678,9 +677,7 @@ export function HomePage({ mode = 'run' }) {
         removedSheetIdsRef.current.delete(sheetId);
         loadSheets();
         setDeletingSheetId('');
-        window.alert(
-          error.reason || error.message || 'Failed to delete metacell',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to delete metacell');
       });
   };
 
@@ -995,9 +992,7 @@ export function HomePage({ mode = 'run' }) {
     try {
       await rpc('automationTriggers.remove', normalizedTriggerId);
     } catch (error) {
-      window.alert(
-        error.reason || error.message || 'Failed to remove automation trigger',
-      );
+      notifyAppError(error.reason || error.message || 'Failed to remove automation trigger');
     }
   }, []);
 
@@ -1018,9 +1013,7 @@ export function HomePage({ mode = 'run' }) {
       })
       .catch((error) => {
         setInstallingHubAutomationId('');
-        window.alert(
-          error.reason || error.message || 'Failed to install automation from Hub',
-        );
+        notifyAppError(error.reason || error.message || 'Failed to install automation from Hub');
       });
   }, [installingHubAutomationId, loadAutomations]);
 

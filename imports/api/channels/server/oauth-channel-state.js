@@ -14,13 +14,6 @@ function normalizeStringList(values) {
     .filter(Boolean);
 }
 
-function buildChannelSetPatch(patch) {
-  const source = patch && typeof patch === 'object' ? patch : {};
-  return Object.fromEntries(
-    Object.keys(source).map((key) => [`communicationChannels.$.${key}`, source[key]]),
-  );
-}
-
 export async function updateOauthChannelState(channelId, patch = {}) {
   const normalizedChannelId = normalizeText(channelId);
   if (!normalizedChannelId) {
@@ -30,14 +23,24 @@ export async function updateOauthChannelState(channelId, patch = {}) {
   if (!settingsDoc) {
     throw new Error('Communication channel not found');
   }
+  const channels = Array.isArray(settingsDoc.communicationChannels)
+    ? settingsDoc.communicationChannels
+    : [];
+  const nextChannels = channels.map((channel) =>
+    channel && String(channel.id || '') === normalizedChannelId
+      ? {
+          ...channel,
+          ...(patch && typeof patch === 'object' ? patch : {}),
+        }
+      : channel,
+  );
   await AppSettings.updateAsync(
     {
       _id: String((settingsDoc && settingsDoc._id) || DEFAULT_SETTINGS_ID),
-      'communicationChannels.id': normalizedChannelId,
     },
     {
       $set: {
-        ...buildChannelSetPatch(patch),
+        communicationChannels: nextChannels,
         updatedAt: new Date(),
       },
     },

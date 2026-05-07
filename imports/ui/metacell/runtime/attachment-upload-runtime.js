@@ -26,6 +26,7 @@ import {
 import { ensureAttachFileInputBinding } from './attachment-picker-facade.js';
 import { applyComputedCellRender } from './compute-render-runtime.js';
 import { isAttachmentFormulaRaw } from './attachment-formula-runtime.js';
+import { notifyRuntimeError } from './app-notification-runtime.js';
 import {
   ensureGridCellChrome,
   getDirectGridCellChild,
@@ -474,9 +475,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
     syncActiveAttachmentValue(app, ctx.cellId, ctx.previousValue);
     revealAttachmentCell(app, ctx.sheetId, ctx.cellId);
     refreshAttachmentUi(app, ctx.sheetId);
-    window.alert(
-      error && error.message ? error.message : 'Failed to read file',
-    );
+    notifyRuntimeError(error, 'Failed to read file');
     return false;
   }
 }

@@ -86,9 +86,8 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef: _appRef }) {
             width: `${Math.max(0, Number(fillRangeRect.width || 0))}px`,
             height: `${Math.max(0, Number(fillRangeRect.height || 0))}px`,
             boxSizing: 'border-box',
-            border: '1px dashed rgba(15, 106, 78, 0.55)',
-            background:
-              'color-mix(in srgb, var(--selection-accent) 16%, transparent)',
+            border: '2px dashed var(--selection-accent)',
+            background: 'transparent',
             pointerEvents: 'none',
           }}
         />
@@ -135,8 +134,8 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef: _appRef }) {
           className="selection-overlay-fill-handle"
           style={{
             position: 'absolute',
-            left: `${Number(activeRect?.left || 0) + Math.max(0, Number(activeRect?.width || 0)) - horizontalLineShift - activeHandleOuterSize / 2}px`,
-            top: `${Number(activeRect?.top || 0) + Math.max(0, Number(activeRect?.height || 0)) - activeHandleOuterSize / 2}px`,
+            left: `${Number(fillHandleRect.left || 0) - horizontalLineShift - activeHandleOuterSize / 2 + Number(fillHandleRect.width || 0)}px`,
+            top: `${Number(fillHandleRect.top || 0) - activeHandleOuterSize / 2 + Number(fillHandleRect.height || 0)}px`,
             width: `${activeHandleOuterSize}px`,
             height: `${activeHandleOuterSize}px`,
             borderRadius: '999px',

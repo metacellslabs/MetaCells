@@ -229,27 +229,29 @@ export async function updateChannelOauthMetadata(channelId, settingsPatch = {}, 
   if (!normalizedChannelId) return;
   const settingsDoc = await findSettingsDocByChannelId(normalizedChannelId);
   if (!settingsDoc) return;
-  const settingsSet = Object.fromEntries(
-    Object.keys(asPlainObject(settingsPatch)).map((key) => [
-      `communicationChannels.$.settings.${key}`,
-      settingsPatch[key],
-    ]),
-  );
-  const metaSet = Object.fromEntries(
-    Object.keys(asPlainObject(metaPatch)).map((key) => [
-      `communicationChannels.$.${key}`,
-      metaPatch[key],
-    ]),
-  );
+  const settingsSource = asPlainObject(settingsPatch);
+  const metaSource = asPlainObject(metaPatch);
+  const channels = Array.isArray(settingsDoc.communicationChannels)
+    ? settingsDoc.communicationChannels
+    : [];
+  const nextChannels = channels.map((channel) => {
+    if (!channel || String(channel.id || '') !== normalizedChannelId) return channel;
+    return {
+      ...channel,
+      ...metaSource,
+      settings: {
+        ...asPlainObject(channel.settings),
+        ...settingsSource,
+      },
+    };
+  });
   await AppSettings.updateAsync(
     {
       _id: String((settingsDoc && settingsDoc._id) || DEFAULT_SETTINGS_ID),
-      'communicationChannels.id': normalizedChannelId,
     },
     {
       $set: {
-        ...settingsSet,
-        ...metaSet,
+        communicationChannels: nextChannels,
         updatedAt: new Date(),
       },
     },

@@ -642,6 +642,12 @@ select.settings-input {
   text-transform: uppercase;
 }
 
+.settings-channel-browser-badge-error {
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  color: var(--danger);
+}
+
 .settings-provider-browser-badge {
   display: inline-flex;
   align-items: center;
@@ -806,6 +812,142 @@ select.settings-input {
 
 .settings-channel-connected-list .settings-channel-browser-item {
   min-height: 64px;
+}
+
+.settings-channel-account-list {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-channel-account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-accent-alpha-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-1);
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+.settings-channel-account-row.active {
+  border-color: color-mix(in srgb, var(--ui-accent) 48%, transparent);
+  background: var(--surface-alpha-3);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 18%, transparent);
+}
+
+.settings-channel-account-main {
+  display: grid;
+  grid-template-columns: 36px minmax(180px, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  box-shadow: none;
+}
+
+.settings-channel-account-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border: 1px solid var(--ui-accent-alpha-3);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ui-accent) 12%, var(--surface));
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.settings-channel-account-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.settings-channel-account-main:hover:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-channel-account-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  align-self: center;
+}
+
+.settings-channel-account-copy strong {
+  color: var(--text);
+  font-size: var(--settings-item-text-size);
+  line-height: var(--settings-item-line-height);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-channel-account-copy .settings-provider-subtitle,
+.settings-channel-account-copy .settings-provider-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-channel-account-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: max-content;
+}
+
+.settings-channel-account-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.settings-channel-state-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-accent-alpha-3);
+  background: var(--surface-alpha-2);
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.settings-channel-state-pill-on {
+  border-color: color-mix(in srgb, var(--success-strong) 26%, transparent);
+  background: color-mix(in srgb, var(--success-bg) 72%, var(--panel));
+  color: var(--success-strong);
+}
+
+.settings-channel-state-pill-off {
+  color: var(--text-muted);
 }
 
 .settings-checkbox-row {
@@ -1051,6 +1193,14 @@ select.settings-input {
 .settings-status-saved,
 .settings-status-pending {
   color: var(--info-strong);
+}
+
+.settings-status-connected {
+  color: var(--success-strong);
+}
+
+.settings-status-error {
+  color: var(--danger);
 }
 
 .settings-live-feed {
@@ -1440,6 +1590,25 @@ select.settings-input {
     align-items: stretch;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .settings-channel-account-row,
+  .settings-channel-account-main {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-channel-account-main {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .settings-channel-account-state {
+    grid-column: 1 / -1;
+    padding-left: 48px;
+  }
+
+  .settings-channel-account-state,
+  .settings-channel-account-actions {
+    justify-content: flex-start;
   }
 
   .settings-channel-browser {

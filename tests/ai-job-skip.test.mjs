@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  isInvalidResolvedCellText,
   isResolvedValueOnlyPreparedPrompt,
 } from '../imports/api/ai/index.js';
 import {
@@ -32,6 +33,12 @@ test('AI job skip guard does not treat prepared prompt text as provider result',
     }),
     false,
   );
+});
+
+test('AI job skip guard rejects technical object string results', () => {
+  assert.equal(isInvalidResolvedCellText('[object Object]'), true);
+  assert.equal(isInvalidResolvedCellText('[object Promise]'), true);
+  assert.equal(isInvalidResolvedCellText('Real provider answer'), false);
 });
 
 test('AI value prompt echo is not reusable as a computed provider result', () => {
@@ -65,6 +72,42 @@ test('AI value prompt echo is not reusable as a computed provider result', () =>
       'sheet-1',
       'B5',
       'in russian: @F20',
+      'deps-v1',
+      false,
+      false,
+    ),
+    false,
+  );
+});
+
+test('technical object string is not reusable as a computed AI result', () => {
+  const storageService = {
+    getGeneratedCellSource() {
+      return '';
+    },
+    getCellMeta() {
+      return { ai: { resultMode: 'value' } };
+    },
+    getCellState() {
+      return 'resolved';
+    },
+    getCellComputedValue() {
+      return '[object Object]';
+    },
+    getCellDisplayValue() {
+      return '[object Object]';
+    },
+    getCellVersionInfo() {
+      return { dependencySignature: 'deps-v1' };
+    },
+  };
+
+  assert.equal(
+    canReuseComputedCell(
+      storageService,
+      'sheet-1',
+      'D4',
+      '@@notion_pr_viral value prompt',
       'deps-v1',
       false,
       false,

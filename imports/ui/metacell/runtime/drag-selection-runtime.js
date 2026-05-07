@@ -9,6 +9,7 @@ import {
 import { applyActiveSourceCellEdit } from './source-edit-facade.js';
 import { buildFormulaBarRawValue } from './formula-bar-display-runtime.js';
 import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.js';
+import { isAIFormula } from '../../../lib/ai-formula.js';
 
 function getActiveCellId(app) {
   return typeof app.getSelectionActiveCellId === 'function'
@@ -26,6 +27,112 @@ function resolveSpillSourceInput(app, input) {
   return (typeof app.getCellInput === 'function'
     ? app.getCellInput(sourceCellId)
     : app.inputById && app.inputById[sourceCellId]) || input;
+}
+
+function cloneSelectionRange(range) {
+  if (!range) return null;
+  return {
+    startCol: Number(range.startCol || 0),
+    endCol: Number(range.endCol || 0),
+    startRow: Number(range.startRow || 0),
+    endRow: Number(range.endRow || 0),
+  };
+}
+
+function publishFillRangeUi(app) {
+  if (!app || typeof app.publishUiState !== 'function') return;
+  if (app.__fillRangePublishFrame) return;
+  var schedule =
+    typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame
+      : function (callback) {
+          return setTimeout(callback, 16);
+        };
+  app.__fillRangePublishFrame = schedule(function () {
+    app.__fillRangePublishFrame = null;
+    if (typeof app.publishUiState === 'function') {
+      app.publishUiState({ immediate: true });
+    }
+  });
+}
+
+function isParsedCellInRange(parsed, range) {
+  if (!parsed || !range) return false;
+  return (
+    parsed.col >= range.startCol &&
+    parsed.col <= range.endCol &&
+    parsed.row >= range.startRow &&
+    parsed.row <= range.endRow
+  );
+}
+
+function positiveModulo(value, size) {
+  if (!size) return 0;
+  return ((value % size) + size) % size;
+}
+
+function getFillDragSourceRange(app, fillDrag) {
+  if (!app || !fillDrag) return null;
+  var range = cloneSelectionRange(fillDrag.sourceRange);
+  if (range && range.startCol && range.endCol && range.startRow && range.endRow) {
+    return range;
+  }
+  var source = app.parseCellId(fillDrag.sourceId);
+  if (!source) return null;
+  return {
+    startCol: source.col,
+    endCol: source.col,
+    startRow: source.row,
+    endRow: source.row,
+  };
+}
+
+function getFillSourceCellId(app, sourceRange, row, col) {
+  var width = Math.max(1, sourceRange.endCol - sourceRange.startCol + 1);
+  var height = Math.max(1, sourceRange.endRow - sourceRange.startRow + 1);
+  var sourceCol =
+    sourceRange.startCol + positiveModulo(col - sourceRange.startCol, width);
+  var sourceRow =
+    sourceRange.startRow + positiveModulo(row - sourceRange.startRow, height);
+  return app.formatCellId(sourceCol, sourceRow);
+}
+
+function shouldShiftFillReferences(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
+  return (
+    raw.charAt(0) === '=' ||
+    isAIFormula(raw, null) ||
+    /(^|[^@A-Za-z0-9_])@@?[A-Z]+[0-9]+\b/.test(raw)
+  );
+}
+
+function cloneFillCellMeta(app, cellId) {
+  if (!app || typeof app.getCellMeta !== 'function') return null;
+  var meta = app.getCellMeta(String(cellId || '').toUpperCase());
+  if (!meta || typeof meta !== 'object') return { ai: null };
+  var aiMeta = meta.ai && typeof meta.ai === 'object' ? meta.ai : null;
+  if (!aiMeta) return { ai: null };
+  var filters =
+    aiMeta.filters && typeof aiMeta.filters === 'object'
+      ? { ...aiMeta.filters }
+      : null;
+  var sort =
+    aiMeta.sort && typeof aiMeta.sort === 'object'
+      ? {
+          column: String(aiMeta.sort.column || ''),
+          direction: String(aiMeta.sort.direction || ''),
+        }
+      : null;
+  return {
+    ai: {
+      resultMode: String(aiMeta.resultMode || ''),
+      search: String(aiMeta.search || ''),
+      sort: sort,
+      filters: filters,
+      providerId: String(aiMeta.providerId || ''),
+      modelId: String(aiMeta.modelId || ''),
+    },
+  };
 }
 
 function getPointTargetElements(clientX, clientY) {
@@ -81,6 +188,7 @@ export function clearFillRangeHighlight(app) {
     input.parentElement.classList.remove('fill-range');
     input.parentElement.classList.remove('fill-range-overwrite');
   }, { includeDetached: false });
+  publishFillRangeUi(app);
 }
 
 export function highlightFillRange(app, sourceId, targetId) {
@@ -88,11 +196,25 @@ export function highlightFillRange(app, sourceId, targetId) {
   var source = app.parseCellId(sourceId);
   var target = app.parseCellId(targetId);
   if (!source || !target) return;
+  var sourceRange =
+    app.fillDrag &&
+    String(app.fillDrag.sourceId || '').toUpperCase() ===
+      String(sourceId || '').toUpperCase()
+      ? getFillDragSourceRange(app, app.fillDrag)
+      : null;
+  if (!sourceRange) {
+    sourceRange = {
+      startCol: source.col,
+      endCol: source.col,
+      startRow: source.row,
+      endRow: source.row,
+    };
+  }
 
-  var minCol = Math.min(source.col, target.col);
-  var maxCol = Math.max(source.col, target.col);
-  var minRow = Math.min(source.row, target.row);
-  var maxRow = Math.max(source.row, target.row);
+  var minCol = Math.min(sourceRange.startCol, target.col);
+  var maxCol = Math.max(sourceRange.endCol, target.col);
+  var minRow = Math.min(sourceRange.startRow, target.row);
+  var maxRow = Math.max(sourceRange.endRow, target.row);
   var nextRange = {
     startCol: minCol,
     endCol: maxCol,
@@ -102,6 +224,7 @@ export function highlightFillRange(app, sourceId, targetId) {
     targetId: String(targetId || '').toUpperCase(),
   };
   setSelectionFillRangeState(app, nextRange);
+  publishFillRangeUi(app);
 
   var iterate =
     typeof app.forEachInput === 'function'
@@ -114,7 +237,7 @@ export function highlightFillRange(app, sourceId, targetId) {
     if (!parsed) return;
     if (parsed.col < minCol || parsed.col > maxCol) return;
     if (parsed.row < minRow || parsed.row > maxRow) return;
-    if (input.id === sourceId) return;
+    if (isParsedCellInRange(parsed, sourceRange)) return;
     if (!input.parentElement) return;
     input.parentElement.classList.add('fill-range');
     var existingRaw = String(app.getRawCellValue(input.id) || '');
@@ -131,10 +254,17 @@ export function highlightFillRange(app, sourceId, targetId) {
 }
 
 export function startFillDrag(app, sourceInput, event) {
+  var sourceParsed = app.parseCellId(sourceInput.id);
+  var selectionRange = getSelectionRangeState(app);
+  var sourceRange =
+    sourceParsed && isParsedCellInRange(sourceParsed, selectionRange)
+      ? cloneSelectionRange(selectionRange)
+      : null;
   app.setActiveInput(sourceInput);
   app.fillDrag = {
     sourceId: sourceInput.id,
     sourceRaw: app.getRawCellValue(sourceInput.id),
+    sourceRange: sourceRange,
     targetId: sourceInput.id,
   };
 
@@ -365,30 +495,35 @@ export function finishFillDrag(app) {
   if (!app.fillDrag) return;
   app.captureHistorySnapshot('fill:' + app.activeSheetId);
 
-  var source = app.parseCellId(app.fillDrag.sourceId);
+  var sourceRange = getFillDragSourceRange(app, app.fillDrag);
   var target = app.parseCellId(app.fillDrag.targetId);
-  var sourceRaw = app.fillDrag.sourceRaw;
   var changed = {};
 
-  if (source && target && sourceRaw !== '') {
-    var minCol = Math.min(source.col, target.col);
-    var maxCol = Math.max(source.col, target.col);
-    var minRow = Math.min(source.row, target.row);
-    var maxRow = Math.max(source.row, target.row);
+  if (sourceRange && target) {
+    var minCol = Math.min(sourceRange.startCol, target.col);
+    var maxCol = Math.max(sourceRange.endCol, target.col);
+    var minRow = Math.min(sourceRange.startRow, target.row);
+    var maxRow = Math.max(sourceRange.endRow, target.row);
 
     for (var row = minRow; row <= maxRow; row++) {
       for (var col = minCol; col <= maxCol; col++) {
+        var parsedCell = { col: col, row: row };
+        if (isParsedCellInRange(parsedCell, sourceRange)) continue;
         var cellId = app.formatCellId(col, row);
-        if (cellId === app.fillDrag.sourceId) continue;
-        var dRow = row - source.row;
-        var dCol = col - source.col;
-        var nextValue =
-          sourceRaw.charAt(0) === '=' || isAIFormula(sourceRaw, null)
-            ? app.shiftFormulaReferences(sourceRaw, dRow, dCol)
-            : sourceRaw;
+        var sourceCellId = getFillSourceCellId(app, sourceRange, row, col);
+        var sourceParsed = app.parseCellId(sourceCellId);
+        if (!cellId || !sourceCellId || !sourceParsed) continue;
+        var sourceRaw = String(app.getRawCellValue(sourceCellId) || '');
+        if (sourceRaw === '') continue;
+        var dRow = row - sourceParsed.row;
+        var dCol = col - sourceParsed.col;
+        var nextValue = shouldShiftFillReferences(sourceRaw)
+          ? app.shiftFormulaReferences(sourceRaw, dRow, dCol)
+          : sourceRaw;
         var didApply = applyActiveSourceCellEdit(app, {
           cellId: cellId,
           rawValue: nextValue,
+          meta: cloneFillCellMeta(app, sourceCellId),
           alert: false,
         });
         if (didApply) changed[cellId] = true;
@@ -410,4 +545,3 @@ export function finishFillDrag(app) {
     },
   });
 }
-import { isAIFormula } from '../../../lib/ai-formula.js';

@@ -127,3 +127,51 @@ test('loadHydratedCellText invalidates cached payload text when the payload ref 
     });
   }
 });
+
+test('loadHydratedCellText can prefer displayValue from cell content fallback', async () => {
+  const originalCellPayload = getMethodHandler('sheets.cellPayload');
+  const originalCellContent = getMethodHandler('sheets.cellContent');
+  let contentCalls = 0;
+
+  registerMethods({
+    'sheets.cellPayload': originalCellPayload || undefined,
+    'sheets.cellContent': async function () {
+      contentCalls += 1;
+      return {
+        value: '=AI("prompt")',
+        displayValue: 'Visible formula answer',
+      };
+    },
+  });
+
+  try {
+    const app = createPayloadApp({
+      storage: {
+        storage: {
+          getCellRecord() {
+            return null;
+          },
+        },
+      },
+    });
+
+    const value = await loadHydratedCellText(
+      app,
+      'sheet-1',
+      'A1',
+      '=AI("prompt")',
+      '',
+      {
+        preferDisplayValue: true,
+      },
+    );
+
+    assert.equal(value, 'Visible formula answer');
+    assert.equal(contentCalls, 1);
+  } finally {
+    registerMethods({
+      'sheets.cellPayload': originalCellPayload || undefined,
+      'sheets.cellContent': originalCellContent || undefined,
+    });
+  }
+});

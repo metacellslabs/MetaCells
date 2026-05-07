@@ -8,10 +8,6 @@ This document fixes the operational model for the durable jobs stack in desktop 
   - primary durable execution backend
   - owns delivery, retry, claim, and heartbeat semantics
   - requires a local NATS server with JetStream enabled
-- `sqlite`
-  - fallback backend
-  - keeps durable job state in SQLite
-  - wakes the local executor directly without a separate signal bus
 - `inline`
   - contract/test backend
   - not durable across process restarts
@@ -20,7 +16,7 @@ This document fixes the operational model for the durable jobs stack in desktop 
 
 The control plane is split in two:
 
-- SQLite stores the job read model and user-visible projection
+- Postgres stores the job read model and user-visible projection
 - the selected backend owns delivery semantics
 
 For `jetstream`:
@@ -29,46 +25,38 @@ For `jetstream`:
 - `nextRetryAt` is a projection for observability
 - broker ack/retry/fail/heartbeat remains the execution control plane
 
-For `sqlite`:
-
-- lease fields such as `lockToken`, `lockUntil`, and `heartbeatAt` are internal to the local fallback executor
-- they are not part of the portable backend contract
-
 ## Desktop Bootstrap
 
 Desktop packaging should treat NATS/JetStream as a bundled runtime dependency, not as an external prerequisite.
 
 Boot order:
 
-1. start SQLite
+1. start bundled Postgres
 2. start bundled NATS with JetStream enabled
 3. wait for broker health
 4. start the web runtime
 5. start the worker runtime
 
-Recommended fallback:
-
-- if bundled NATS fails to start within the startup timeout, switch to `METACELLS_JOBS_BACKEND=sqlite`
-- log the fallback explicitly
-- keep the app usable in degraded local mode
+If bundled NATS fails to start within the startup timeout, log the failure
+explicitly and keep the runtime in a clear degraded state rather than switching
+to a different persistence mode.
 
 ## Recovery
 
 When the desktop app restarts:
 
 - `jetstream` should recover durable consumers from the broker state
-- the worker should republish active SQLite jobs into JetStream by default
+- the worker should republish active jobs into JetStream by default
 - set `METACELLS_JETSTREAM_REPUBLISH_ON_STARTUP=false` to disable that recovery path
-- `sqlite` fallback should run interrupted-job recovery through the local executor
 
 ## Storage
 
 Desktop bundle layout should keep these stores separate:
 
-- SQLite database under the app data directory
+- Postgres data directory under the app data directory
 - JetStream file storage under the app data directory, in a dedicated broker subdirectory
 
-Do not mix JetStream storage files into the SQLite path.
+Do not mix JetStream storage files into the database path.
 
 ## Packaging Notes
 
@@ -102,7 +90,7 @@ Before release, verify:
 
 1. `jetstream` startup from a clean app data directory
 2. restart with existing JetStream state
-3. broker failure leading to `sqlite` fallback
+3. broker failure reports a degraded runtime clearly
 4. scheduled jobs across restart
 5. retry/fail behavior across restart
 6. desktop shutdown without corrupted JetStream storage

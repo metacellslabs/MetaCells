@@ -2,7 +2,7 @@
 
 MetaCells organizes automation using a spreadsheet-inspired computational model.
 
-Implementation note: the current `app/` runtime uses an Express server with SQLite-backed persistence. Operational debugging should follow the SQLite/RPC code paths, not legacy MongoDB or Meteor assumptions.
+Implementation note: the current `app/` runtime uses an Express server with Postgres-backed persistence. Operational debugging should follow the app RPC and document-store code paths, not legacy MongoDB or Meteor assumptions.
 
 For the current automation-runtime direction around virtual formulas, mobile runs, schedules, and durable execution ownership, see [automation-runtime-architecture-direction.md](/Users/zentelechia/projects/MetaCells/app/docs/automation-runtime-architecture-direction.md).
 
@@ -150,7 +150,7 @@ This allows workflows to incorporate:
 
 # Background job execution
 
-The `app/` runtime persists job metadata and results in SQLite, but execution is routed through a backend selector.
+The `app/` runtime persists job metadata and results in Postgres-backed document storage, but execution is routed through a backend selector.
 
 The worker does not depend directly on one broker API. It consumes a named delivery contract:
 
@@ -161,9 +161,6 @@ The worker does not depend directly on one broker API. It consumes a named deliv
 
 Current backends:
 
-- `sqlite`
-  - local fallback backend
-  - keeps the DB-driven execution path available
 - `inline`
   - in-process backend used to verify backend portability and contract behavior
 - `jetstream`

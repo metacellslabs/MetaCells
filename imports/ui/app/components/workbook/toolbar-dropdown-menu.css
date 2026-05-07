@@ -52,9 +52,11 @@
 .overlay-dropdown-popover {
   position: absolute;
   top: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  min-width: 100%;
+  left: var(--toolbar-popover-left, 0);
+  right: var(--toolbar-popover-right, 0);
+  width: var(--toolbar-popover-width, auto);
+  min-width: var(--toolbar-popover-min-width, 100%);
+  max-width: var(--toolbar-popover-max-width, none);
   display: grid;
   gap: 6px;
   padding: 8px;

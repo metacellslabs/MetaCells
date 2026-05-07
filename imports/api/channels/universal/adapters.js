@@ -695,7 +695,7 @@ const ADAPTER_DEFINITIONS = {
           required: true,
           sensitive: true,
           placeholder: 'LinkedIn member access token',
-          description: 'Paste the token that can publish on behalf of the connected member.',
+          description: 'Paste the token that can publish on behalf of the connected member or managed organization pages.',
         }),
         field({
           name: 'authorUrn',
@@ -709,7 +709,7 @@ const ADAPTER_DEFINITIONS = {
       helpLinks: [{ label: 'Open LinkedIn app setup', url: 'https://www.linkedin.com/developers/apps' }],
       setupSteps: [
         'Open your LinkedIn app and generate an access token.',
-        'Make sure the app has member social publishing permission.',
+        'Make sure the app has member social publishing and organization page permissions.',
         'Paste the token and optional author ID into MetaCells.',
       ],
     }),

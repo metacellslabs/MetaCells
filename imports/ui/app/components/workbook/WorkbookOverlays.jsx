@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { getFormulaBarDisplayValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
+import { syncMentionTokenHighlight } from '../../../metacell/runtime/mention-token-highlight-runtime.js';
 import { OverlayDropdown } from './WorkbookOverlayDropdown.jsx';
 import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
 import './workbook-attachment-overlays.css';
@@ -224,6 +225,9 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
     if (editor && String(editor.value || '') !== draftValue) {
       editor.value = draftValue;
     }
+    if (editor) {
+      syncMentionTokenHighlight(editor);
+    }
     if (preview) {
       preview.innerHTML =
         app && typeof app.renderMarkdown === 'function'
@@ -394,32 +398,38 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
         <div className="fullscreen-content">
           <div className="fullscreen-pane fullscreen-pane-editor">
             <div className="fullscreen-pane-title">Markdown</div>
-            <textarea
-              ref={editorRef}
-              className="fullscreen-editor"
-              spellCheck={false}
-              defaultValue={draftValue}
-              onInput={(event) => {
-                const app = appRef?.current;
-                const nextValue = String(event.currentTarget.value || '');
-                if (app && typeof app.setFullscreenDraft === 'function') {
-                  app.setFullscreenDraft(nextValue);
-                }
-                if (
-                  app &&
-                  app.fullscreenIsEditing === true &&
-                  typeof app.updateMentionAutocomplete === 'function'
-                ) {
-                  app.updateMentionAutocomplete(event.currentTarget);
-                }
-              }}
-              onBlur={() => {
-                const app = appRef?.current;
-                if (app && typeof app.hideMentionAutocompleteSoon === 'function') {
-                  app.hideMentionAutocompleteSoon();
-                }
-              }}
-            />
+            <div className="mention-token-textarea-shell fullscreen-editor-shell">
+              <div
+                className="mention-token-input-mirror fullscreen-editor-mention-mirror"
+                aria-hidden="true"
+              />
+              <textarea
+                ref={editorRef}
+                className="fullscreen-editor"
+                spellCheck={false}
+                defaultValue={draftValue}
+                onInput={(event) => {
+                  const app = appRef?.current;
+                  const nextValue = String(event.currentTarget.value || '');
+                  if (app && typeof app.setFullscreenDraft === 'function') {
+                    app.setFullscreenDraft(nextValue);
+                  }
+                  if (
+                    app &&
+                    app.fullscreenIsEditing === true &&
+                    typeof app.updateMentionAutocomplete === 'function'
+                  ) {
+                    app.updateMentionAutocomplete(event.currentTarget);
+                  }
+                }}
+                onBlur={() => {
+                  const app = appRef?.current;
+                  if (app && typeof app.hideMentionAutocompleteSoon === 'function') {
+                    app.hideMentionAutocompleteSoon();
+                  }
+                }}
+              />
+            </div>
           </div>
           <div className="fullscreen-pane fullscreen-pane-preview">
             <div className="fullscreen-pane-title">Preview</div>

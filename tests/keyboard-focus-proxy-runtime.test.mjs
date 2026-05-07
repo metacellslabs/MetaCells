@@ -206,6 +206,12 @@ test('focus proxy supports spreadsheet navigation and selection shortcuts', () =
     selectEntireColumn(colStart, colEnd) {
       calls.push(['col', colStart, colEnd]);
     },
+    setSelectionAnchor(cellId) {
+      calls.push(['anchor', cellId]);
+    },
+    setActiveInput(target) {
+      calls.push(['active', target.id, this.extendSelectionNav === true]);
+    },
     startEditingCell(target) {
       calls.push(['edit', target.id]);
     },
@@ -214,6 +220,12 @@ test('focus proxy supports spreadsheet navigation and selection shortcuts', () =
     },
     fillSelectedRangeRight() {
       calls.push(['fillRight']);
+    },
+    copySelectedRangeToClipboard() {
+      calls.push(['copy']);
+    },
+    pasteFromClipboard() {
+      calls.push(['paste']);
     },
     grid: {
       getGridBounds() {
@@ -259,18 +271,113 @@ test('focus proxy supports spreadsheet navigation and selection shortcuts', () =
   proxy.listeners.keydown(ctrlD);
   const ctrlR = event({ key: 'r', ctrlKey: true });
   proxy.listeners.keydown(ctrlR);
+  const cmdR = event({ key: 'r', metaKey: true });
+  proxy.listeners.keydown(cmdR);
+  const cmdC = event({ key: 'c', metaKey: true });
+  proxy.listeners.keydown(cmdC);
+  const cmdV = event({ key: 'v', metaKey: true });
+  proxy.listeners.keydown(cmdV);
+  const ctrlE = event({ key: 'e', ctrlKey: true });
+  proxy.listeners.keydown(ctrlE);
 
   assert.deepEqual(calls, [
     ['edit', 'B2'],
     ['row', 2, 2],
+    ['anchor', 'B2'],
+    ['active', 'B2', true],
     ['col', 2, 2],
+    ['anchor', 'B2'],
+    ['active', 'B2', true],
     ['clear'],
     ['range', 'B2', 'C2'],
     ['fillDown'],
     ['fillRight'],
+    ['copy'],
+    ['paste'],
+    ['edit', 'B2'],
   ]);
   assert.deepEqual(focused, ['A1', 'C2']);
   assert.equal(f2.preventDefaultCalled, true);
   assert.equal(ctrlHome.preventDefaultCalled, true);
   assert.equal(shiftEnd.preventDefaultCalled, true);
+  assert.equal(ctrlR.preventDefaultCalled, true);
+  assert.equal(cmdR.preventDefaultCalled, false);
+});
+
+test('focus proxy handles row and column space shortcuts before direct typing', () => {
+  const proxy = createProxy();
+  const input = {
+    id: 'B2',
+    parentElement: {
+      querySelector(selector) {
+        if (selector === '.cell-focus-proxy') return proxy;
+        return null;
+      },
+    },
+  };
+  const calls = [];
+  const focused = [];
+  const app = {
+    isEditingCell() {
+      return false;
+    },
+    isDirectTypeKey(event) {
+      return event.key.length === 1;
+    },
+    parseCellId() {
+      return { col: 2, row: 2 };
+    },
+    selectEntireRow(rowStart, rowEnd) {
+      calls.push(['row', rowStart, rowEnd]);
+    },
+    selectEntireColumn(colStart, colEnd) {
+      calls.push(['col', colStart, colEnd]);
+    },
+    setSelectionAnchor(cellId) {
+      calls.push(['anchor', cellId]);
+    },
+    setActiveInput(target) {
+      calls.push(['active', target.id, this.extendSelectionNav === true]);
+    },
+    handleCellDirectType() {
+      calls.push(['directType']);
+    },
+    grid: {
+      getFocusProxy() {
+        return proxy;
+      },
+    },
+  };
+  bindCellFocusProxyEvents(app, input);
+
+  const shiftSpace = {
+    key: ' ',
+    code: 'Space',
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: true,
+    preventDefault() {},
+  };
+  proxy.listeners.keydown(shiftSpace);
+  const ctrlSpace = {
+    key: 'Spacebar',
+    code: 'Space',
+    metaKey: false,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    preventDefault() {},
+  };
+  proxy.listeners.keydown(ctrlSpace);
+
+  assert.deepEqual(calls, [
+    ['row', 2, 2],
+    ['anchor', 'B2'],
+    ['active', 'B2', true],
+    ['col', 2, 2],
+    ['anchor', 'B2'],
+    ['active', 'B2', true],
+  ]);
+  assert.deepEqual(focused, []);
 });

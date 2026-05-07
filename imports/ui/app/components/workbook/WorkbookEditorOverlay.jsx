@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildFormulaBarRawValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
 import { resolveEditorSelectionRange } from '../../../metacell/runtime/editor-selection-runtime.js';
+import { syncMentionTokenHighlight } from '../../../metacell/runtime/mention-token-highlight-runtime.js';
 import { resolveEditorOverlayModalPosition } from './editorOverlayPosition.js';
 import { resolveEditorOverlayShortcutAction } from './editorOverlayShortcut.js';
 import './workbook-editor-overlay.css';
@@ -149,8 +150,12 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
-    if (document.activeElement === input) return;
+    if (document.activeElement === input) {
+      syncMentionTokenHighlight(input);
+      return;
+    }
     input.value = overlayValue;
+    syncMentionTokenHighlight(input);
     setDraftValue(String(overlayValue || ''));
   }, [overlayValue, overlayUi && overlayUi.visible]);
 
@@ -272,6 +277,39 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     if (!app || typeof app.applyAIResultMode !== 'function') return;
     app.applyAIResultMode(String(nextMode || 'none'));
   };
+  const handleOverlayShortcutKeyDown = (event) => {
+    if (!(overlayUi && overlayUi.visible)) return;
+    const shortcutAction = resolveEditorOverlayShortcutAction(event);
+    if (shortcutAction && shortcutAction.type === 'mode') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!overlaySaving && !aiResultModeDisabled) {
+        handleAIResultModeSelect(shortcutAction.value);
+      }
+      return;
+    }
+    if (shortcutAction && shortcutAction.type === 'fullscreen') {
+      event.preventDefault();
+      event.stopPropagation();
+      handleOpenFullscreen();
+      return;
+    }
+    if (shortcutAction && shortcutAction.type === 'save') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!overlaySaving && appRef?.current?.commitEditorOverlay) {
+        appRef.current.commitEditorOverlay();
+      }
+      return;
+    }
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (overlaySaving) return;
+    if (appRef?.current?.dismissEditorOverlay) {
+      appRef.current.dismissEditorOverlay();
+    }
+  };
 
   return (
     <div
@@ -280,7 +318,11 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
       aria-hidden={overlayUi && overlayUi.visible ? 'false' : 'true'}
       data-cell-id={overlayCellId}
     >
-      <div className="cell-editor-overlay-modal" style={modalStyle}>
+      <div
+        className="cell-editor-overlay-modal"
+        style={modalStyle}
+        onKeyDown={handleOverlayShortcutKeyDown}
+      >
         <div
           className="cell-editor-overlay-head"
           onPointerDown={(event) => {
@@ -303,7 +345,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
         >
           <div className="cell-editor-overlay-head-main">
             <div className="cell-editor-overlay-label">
-              {overlayCellId ? `Current cell: ${overlayCellId}` : 'Current cell'}
+              {overlayCellId || 'Cell'}
             </div>
           </div>
           <div className="cell-editor-overlay-head-actions">
@@ -329,9 +371,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
                 <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
               </svg>
-              <span className="cell-editor-overlay-fullscreen-label">
-                Fullscreen
-              </span>
             </button>
             <button
               type="button"
@@ -339,7 +378,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               disabled={!saveReady}
               {...commitOverlayHandlers}
             >
-              {overlaySaving ? 'Saving...' : 'Save and close'}
+              {overlaySaving ? 'Saving...' : 'Save'}
             </button>
             <button
               type="button"
@@ -349,105 +388,89 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               disabled={overlaySaving}
               {...dismissOverlayHandlers}
             >
-              Discard and close
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M6 6l12 12" />
+                <path d="M18 6L6 18" />
+              </svg>
             </button>
           </div>
         </div>
         <div className="cell-editor-overlay-body">
-          <textarea
-            ref={inputRef}
-            id={
-              overlayCellId
-                ? `editor-overlay-input-${String(overlayCellId).toUpperCase()}`
-                : 'editor-overlay-input'
-            }
-            className="cell-editor-overlay-input app-dialog-input"
-            spellCheck={false}
-            rows={4}
-            readOnly={overlaySaving}
-            onKeyDownCapture={(event) => {
-              const app = appRef?.current;
-              if (!app) return;
-              const input = event.currentTarget;
-              if (
-                app.mentionAutocompleteState &&
-                app.handleMentionAutocompleteKeydown &&
-                app.handleMentionAutocompleteKeydown(event.nativeEvent || event, input)
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
+          <div className="mention-token-textarea-shell cell-editor-overlay-input-shell">
+            <div
+              className="mention-token-input-mirror cell-editor-overlay-mention-mirror"
+              aria-hidden="true"
+            />
+            <textarea
+              ref={inputRef}
+              id={
+                overlayCellId
+                  ? `editor-overlay-input-${String(overlayCellId).toUpperCase()}`
+                  : 'editor-overlay-input'
               }
-            }}
-            onKeyDown={(event) => {
-              const shortcutAction = resolveEditorOverlayShortcutAction(event);
-              if (shortcutAction && shortcutAction.type === 'mode') {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!overlaySaving && !aiResultModeDisabled) {
-                  handleAIResultModeSelect(shortcutAction.value);
+              className="cell-editor-overlay-input app-dialog-input"
+              spellCheck={false}
+              rows={4}
+              readOnly={overlaySaving}
+              onKeyDownCapture={(event) => {
+                const app = appRef?.current;
+                if (!app) return;
+                const input = event.currentTarget;
+                if (
+                  app.mentionAutocompleteState &&
+                  app.handleMentionAutocompleteKeydown &&
+                  app.handleMentionAutocompleteKeydown(event.nativeEvent || event, input)
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
                 }
-                return;
-              }
-              if (shortcutAction && shortcutAction.type === 'fullscreen') {
-                event.preventDefault();
-                event.stopPropagation();
-                handleOpenFullscreen();
-                return;
-              }
-              if (shortcutAction && shortcutAction.type === 'save') {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!overlaySaving && appRef?.current?.commitEditorOverlay) {
-                  appRef.current.commitEditorOverlay();
+              }}
+              onInput={(event) => {
+                if (overlaySaving) return;
+                const nextDisplayValue = String(event.currentTarget.value || '');
+                setDraftValue(nextDisplayValue);
+                const app = appRef?.current;
+                if (!app) return;
+                const sourceInput =
+                  typeof app.getActiveCellInput === 'function'
+                    ? app.getActiveCellInput()
+                    : app.activeInput;
+                if (!sourceInput || !app.isEditingCell || !app.isEditingCell(sourceInput)) {
+                  return;
                 }
-                return;
-              }
-              if (event.key !== 'Escape') return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (overlaySaving) return;
-              if (appRef?.current?.dismissEditorOverlay) {
-                appRef.current.dismissEditorOverlay();
-              }
-            }}
-            onInput={(event) => {
-              if (overlaySaving) return;
-              const nextDisplayValue = String(event.currentTarget.value || '');
-              setDraftValue(nextDisplayValue);
-              const app = appRef?.current;
-              if (!app) return;
-              const sourceInput =
-                typeof app.getActiveCellInput === 'function'
-                  ? app.getActiveCellInput()
-                  : app.activeInput;
-              if (!sourceInput || !app.isEditingCell || !app.isEditingCell(sourceInput)) {
-                return;
-              }
-              const nextRaw = buildFormulaBarRawValue(app, nextDisplayValue, {
-                cellId: sourceInput.id,
-                baseRawValue:
-                  typeof app.getEditingSessionDraft === 'function'
-                    ? app.getEditingSessionDraft(sourceInput.id)
-                    : null,
-              });
-              if (typeof app.syncActiveEditorValue === 'function') {
-                app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
-              }
-              if (typeof app.handleCellInputDraft === 'function') {
-                app.handleCellInputDraft(sourceInput, {
-                  origin: 'cell',
-                  mentionInput: event.currentTarget,
-                  rawValue: nextRaw,
+                const nextRaw = buildFormulaBarRawValue(app, nextDisplayValue, {
+                  cellId: sourceInput.id,
+                  baseRawValue:
+                    typeof app.getEditingSessionDraft === 'function'
+                      ? app.getEditingSessionDraft(sourceInput.id)
+                      : null,
                 });
-              }
-            }}
-            onPointerDown={(event) => {
-              event.stopPropagation();
-            }}
-          />
+                if (typeof app.syncActiveEditorValue === 'function') {
+                  app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
+                }
+                if (typeof app.handleCellInputDraft === 'function') {
+                  app.handleCellInputDraft(sourceInput, {
+                    origin: 'cell',
+                    mentionInput: event.currentTarget,
+                    rawValue: nextRaw,
+                  });
+                }
+              }}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+              }}
+            />
+          </div>
           <div className="cell-editor-overlay-controls">
             <div className="cell-editor-overlay-field">
-              <span className="cell-editor-overlay-field-label">Prompt type</span>
               <div
                 className="cell-editor-overlay-chip-row"
                 role="group"
@@ -471,9 +494,6 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                     >
                       <span className="cell-editor-overlay-mode-chip-label">
                         {option.label}
-                      </span>
-                      <span className="cell-editor-overlay-mode-chip-shortcut">
-                        {option.shortcut}
                       </span>
                     </button>
                   );
@@ -508,11 +528,8 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               </div>
             </div>
           ) : null}
-          <div className="cell-editor-overlay-foot">
-            <span className="cell-editor-overlay-hint">
-              Cmd/Ctrl+Enter to save and close
-            </span>
-            {overlaySaving ? (
+          {overlaySaving ? (
+            <div className="cell-editor-overlay-foot">
               <div
                 className="cell-editor-overlay-progress"
                 role="progressbar"
@@ -521,8 +538,8 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
               >
                 <span className="cell-editor-overlay-progress-bar" />
               </div>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

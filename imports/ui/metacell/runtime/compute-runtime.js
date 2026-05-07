@@ -135,6 +135,17 @@ function isUnauthorizedRpcError(error) {
   return String(error.error || '').trim().toLowerCase() === 'unauthorized';
 }
 
+export function isComputeConflictRpcError(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (String(error.error || '').trim().toLowerCase() === 'conflict') return true;
+  if (Number(error.statusCode || 0) !== 400) return false;
+  const reason = String(error.reason || error.message || '').toLowerCase();
+  return (
+    reason.includes('workbook changed on the server') ||
+    reason.includes('workbook changed during compute')
+  );
+}
+
 function clearUncomputedMonitorFailure(app) {
   if (!app || typeof app !== 'object') return;
   app.uncomputedMonitorFailureCount = 0;
@@ -768,10 +779,11 @@ export function computeAll(app) {
       });
     })
     .catch(function (error) {
-      console.error('[sheet] computeAll failed', error);
-      recordUncomputedMonitorFailure(app, error);
-      if (error && String(error.error || '').toLowerCase() === 'conflict') {
+      if (isComputeConflictRpcError(error)) {
         handleComputeConflict(app, options);
+      } else {
+        console.error('[sheet] computeAll failed', error);
+        recordUncomputedMonitorFailure(app, error);
       }
       finishManualUpdate();
       app.syncAIModeUI();
@@ -960,14 +972,14 @@ export function refreshVisibleSheetFromServer(app) {
       return result;
     })
     .catch(function (error) {
-      console.error('[sheet] refreshVisibleSheetFromServer failed', error);
-      recordUncomputedMonitorFailure(app, error);
-      if (error && String(error.error || '').toLowerCase() === 'conflict') {
+      if (isComputeConflictRpcError(error)) {
         return handleComputeConflict(app, {
           forceRefreshAI: forceRefreshAI,
           targetCellIds: hintedChangedCellIds,
         });
       }
+      console.error('[sheet] refreshVisibleSheetFromServer failed', error);
+      recordUncomputedMonitorFailure(app, error);
       return null;
     })
     .finally(function () {

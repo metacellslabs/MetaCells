@@ -257,6 +257,38 @@ export function shouldHighlightEmptyMentionedCell(app, sheetId, cellId, rawValue
   return false;
 }
 
+export function getEmptyNamedCellDisplayName(app, sheetId, cellId, rawValue) {
+  if (
+    !app ||
+    !app.storage ||
+    String(rawValue == null ? '' : rawValue).trim() !== ''
+  ) {
+    return '';
+  }
+  var targetSheetId = String(sheetId || '');
+  var targetCellId = String(cellId || '').toUpperCase();
+  if (!targetSheetId || !targetCellId) return '';
+  if (typeof app.storage.getCellNameFor === 'function') {
+    return String(
+      app.storage.getCellNameFor(targetSheetId, targetCellId) || '',
+    ).trim();
+  }
+  if (typeof app.storage.readNamedCells !== 'function') return '';
+  var namedCells = app.storage.readNamedCells();
+  for (var name in namedCells) {
+    if (!Object.prototype.hasOwnProperty.call(namedCells, name)) continue;
+    var ref = namedCells[name];
+    if (!ref || String(ref.sheetId || '') !== targetSheetId) continue;
+    if (String(ref.cellId || '').toUpperCase() === targetCellId) {
+      return String(name || '').trim();
+    }
+    if (String(ref.startCellId || '').toUpperCase() === targetCellId) {
+      return String(name || '').trim();
+    }
+  }
+  return '';
+}
+
 export function resolveRenderableAttachment(
   app,
   rawValue,
@@ -675,6 +707,20 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   );
 
   var formatMeta = getCellFormatMeta(app, targetSheetId, normalizedCellId);
+  var emptyNamedCellDisplayName =
+    !showAISkeleton &&
+    !attachment &&
+    !errorHint &&
+    String(displayValue == null ? '' : displayValue).trim() === ''
+      ? getEmptyNamedCellDisplayName(app, targetSheetId, normalizedCellId, raw)
+      : '';
+  if (emptyNamedCellDisplayName) {
+    displayValue = emptyNamedCellDisplayName;
+    formatMeta = {
+      ...formatMeta,
+      fontSize: Math.max(10, Math.min(formatMeta.fontSize - 2, 12)),
+    };
+  }
   aiResultMode = aiResultMode || getAIResultModeToken(raw, cellMeta);
   var channelBinding =
     app && typeof app.getCellChannelBinding === 'function'
@@ -699,6 +745,8 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     literalDisplay: literalDisplay,
     showFormulas: showFormulas,
     attachment: attachment,
+    emptyNamedCellDisplayName: emptyNamedCellDisplayName,
+    isEmptyNamedCellPlaceholder: !!emptyNamedCellDisplayName,
     showAISkeleton: showAISkeleton,
     aiSkeletonVariant: getAISkeletonVariant(raw, cellMeta),
     aiResultMode: aiResultMode,

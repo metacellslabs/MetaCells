@@ -1,99 +1,81 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 
-import { setActiveInput } from '../imports/ui/metacell/runtime/selection-runtime.js';
+import { highlightSelectionRange } from '../imports/ui/metacell/runtime/selection-runtime.js';
+import { setSelectionRangeModel } from '../imports/ui/metacell/runtime/selection-model.js';
 
-function createClassList(initialNames = []) {
-  const values = new Set(initialNames);
+function createClassList() {
+  var classes = new Set();
   return {
-    add(name) {
-      values.add(String(name || ''));
+    add(className) {
+      classes.add(className);
     },
-    remove(name) {
-      values.delete(String(name || ''));
+    remove(className) {
+      classes.delete(className);
     },
-    contains(name) {
-      return values.has(String(name || ''));
+    contains(className) {
+      return classes.has(className);
     },
   };
+}
+
+function createCell() {
+  return { classList: createClassList() };
 }
 
 function createInput(id) {
   return {
     id,
-    parentElement: {
-      classList: createClassList(),
-    },
+    parentElement: createCell(),
   };
 }
 
-function createTable(rows, cols) {
-  const tableRows = [];
-  for (let rowIndex = 0; rowIndex <= rows; rowIndex += 1) {
-    const row = { cells: [] };
-    for (let colIndex = 0; colIndex <= cols; colIndex += 1) {
-      row.cells.push({ classList: createClassList() });
+function createTable(rowCount, colCount) {
+  var rows = [];
+  for (var row = 0; row <= rowCount; row++) {
+    var cells = [];
+    for (var col = 0; col <= colCount; col++) {
+      cells.push(createCell());
     }
-    tableRows.push(row);
+    rows.push({ cells });
   }
-  return { rows: tableRows };
+  return { rows };
 }
 
-test('setActiveInput hides stale floating cell actions when switching cells', () => {
-  const previousInput = createInput('A1');
-  const nextInput = createInput('E6');
-  const floatingRoot = {
-    classList: createClassList(['is-visible']),
-    querySelector() {
-      return null;
-    },
-    style: {},
-  };
-  const app = {
-    activeInput: previousInput,
-    extendSelectionNav: true,
-    inputs: [previousInput, nextInput],
-    table: createTable(6, 5),
-    floatingCellActionsInput: previousInput,
-    floatingCellActionsRoot: floatingRoot,
-    storage: {
-      getCellDependencies() {
-        return {};
-      },
-      resolveNamedCell() {
-        return null;
-      },
-    },
-    getRawCellValue() {
-      return '';
-    },
-    parseAttachmentSource() {
-      return null;
-    },
+test('highlightSelectionRange puts fill handle on range bottom-right cell', () => {
+  var inputs = ['A1', 'B1', 'C1', 'A2', 'B2', 'C2'].map(createInput);
+  var inputById = Object.fromEntries(inputs.map((input) => [input.id, input]));
+  var app = {
+    inputs,
+    inputById,
+    activeInput: inputById.A1,
+    table: createTable(2, 3),
     parseCellId(cellId) {
-      if (cellId === 'A1') return { col: 1, row: 1 };
-      if (cellId === 'E6') return { col: 5, row: 6 };
-      return null;
+      var match = /^([A-Z]+)([0-9]+)$/.exec(String(cellId || '').toUpperCase());
+      if (!match) return null;
+      return {
+        col: match[1].charCodeAt(0) - 64,
+        row: Number(match[2]),
+      };
     },
-    setSelectionActiveCellId(cellId) {
-      this.activeCellId = cellId;
-    },
-    syncActiveEditorValue() {},
-    syncCellNameInput() {},
-    syncCellFormatControl() {},
-    syncCellPresentationControls() {},
-    syncAIDraftLock() {},
-    syncAttachButtonState() {},
-    syncChannelBindingControl() {},
-    syncAISpillMatrixOutline() {},
-    publishUiState() {},
-    updateAxisHeaderHighlight() {},
-    applyDependencyHighlight() {},
   };
+  setSelectionRangeModel(app, {
+    startCol: 1,
+    endCol: 3,
+    startRow: 1,
+    endRow: 2,
+  });
 
-  setActiveInput(app, nextInput);
+  highlightSelectionRange(app);
 
-  assert.equal(app.floatingCellActionsInput, null);
-  assert.equal(floatingRoot.classList.contains('is-visible'), false);
-  assert.equal(app.activeInput, nextInput);
+  assert.equal(inputById.A1.parentElement.classList.contains('selected-range'), true);
+  assert.equal(
+    inputById.A1.parentElement.classList.contains('selection-fill-handle-cell'),
+    false,
+  );
+  assert.equal(inputById.C2.parentElement.classList.contains('selected-range'), true);
+  assert.equal(
+    inputById.C2.parentElement.classList.contains('selection-fill-handle-cell'),
+    true,
+  );
 });

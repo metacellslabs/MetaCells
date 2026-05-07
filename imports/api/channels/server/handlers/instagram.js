@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
+import { getPublicAppBaseUrl } from '../../../../../lib/service-defaults.js';
 import { defineModel } from '../../../../../lib/orm.js';
 import { AppError } from '../../../../../lib/app-error.js';
 import { check, Match } from '../../../../../lib/check.js';
@@ -90,6 +91,18 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function normalizePublicImageUrl(value) {
+  const text = normalizeText(value);
+  if (!text) return '';
+  try {
+    const url = new URL(text);
+    if (!['http:', 'https:'].includes(url.protocol)) return '';
+    return url.toString();
+  } catch (_error) {
+    return '';
+  }
+}
+
 function normalizeInteger(value, fallback) {
   const parsed = parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -165,6 +178,7 @@ async function resolveInstagramPublicBaseUrl(settings, req = null, contextOrOpti
       settingsDoc && settingsDoc.general && settingsDoc.general.publicBaseUrl,
       settings && settings.publicBaseUrl,
       buildRequestBaseUrl(req),
+      getPublicAppBaseUrl(),
     ),
   );
 }
@@ -184,6 +198,25 @@ function extractWebhookVerifyToken(req) {
 
 function extractWebhookChallenge(req) {
   return normalizeText(req && req.query && req.query['hub.challenge']);
+}
+
+function getSystemInstagramWebhookVerifyToken() {
+  return firstNonEmpty(
+    process.env.METACELLS_INSTAGRAM_WEBHOOK_VERIFY_TOKEN,
+    process.env.METACELLS_META_WEBHOOK_VERIFY_TOKEN,
+    process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN,
+  );
+}
+
+function isValidSystemInstagramWebhookVerifyToken(verifyToken) {
+  const configuredToken = normalizeText(getSystemInstagramWebhookVerifyToken());
+  const candidateToken = normalizeText(verifyToken);
+  if (!configuredToken || !candidateToken) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(candidateToken), Buffer.from(configuredToken));
+  } catch (_error) {
+    return false;
+  }
 }
 
 function verifyWebhookSignature(req, secret) {
@@ -652,7 +685,7 @@ async function fetchInstagramOauthProfile(accessToken) {
     throw new Error('Instagram access token is required for profile lookup');
   }
   const url = new URL('https://graph.instagram.com/me');
-  url.searchParams.set('fields', 'id,username');
+  url.searchParams.set('fields', 'id,username,profile_picture_url');
   url.searchParams.set('access_token', normalizedAccessToken);
 
   const response = await fetch(url.toString(), {
@@ -666,6 +699,20 @@ async function fetchInstagramOauthProfile(accessToken) {
     payload = null;
   }
   if (!response.ok) {
+    const fallbackUrl = new URL('https://graph.instagram.com/me');
+    fallbackUrl.searchParams.set('fields', 'id,username');
+    fallbackUrl.searchParams.set('access_token', normalizedAccessToken);
+    const fallbackResponse = await fetch(fallbackUrl.toString(), {
+      method: 'GET',
+    });
+    const fallbackText = normalizeText(await fallbackResponse.text());
+    let fallbackPayload = null;
+    try {
+      fallbackPayload = fallbackText ? JSON.parse(fallbackText) : null;
+    } catch (_error) {
+      fallbackPayload = null;
+    }
+    if (fallbackResponse.ok) return fallbackPayload;
     throw new Error(
       buildInstagramErrorMessage(payload, text || 'Instagram profile lookup failed'),
     );
@@ -692,15 +739,6 @@ async function loadConfiguredInstagramChannels() {
         : [],
     )
     .filter((channel) => channel && String(channel.connectorId || '') === 'instagram');
-}
-
-async function findConfiguredInstagramChannelsByVerifyToken(verifyToken) {
-  const channels = await loadConfiguredInstagramChannels();
-  const target = normalizeText(verifyToken);
-  return channels.filter((channel) => {
-    const settings = asPlainObject(channel && channel.settings);
-    return normalizeText(settings.webhookVerifyToken) === target;
-  });
 }
 
 async function findConfiguredInstagramChannelsByWebhookPayload(payload) {
@@ -1351,6 +1389,7 @@ async function updateInstagramChannelAfterOauth({
       ? new Date(Date.now() + Number(expiresInSeconds) * 1000).toISOString()
       : '';
   const username = normalizeText(profile && profile.username);
+  const avatarUrl = normalizePublicImageUrl(profile && profile.profile_picture_url);
   const nextLabel = (() => {
     const currentLabel = normalizeText(label || existingChannel.label || '');
     const normalizedCurrent = currentLabel.toLowerCase();
@@ -1376,6 +1415,7 @@ async function updateInstagramChannelAfterOauth({
       connectorId: 'instagram',
       channelId: normalizeText(channelId),
       instagramUserId: normalizeText(instagramUserId),
+      avatarUrl,
     },
   });
   const requiredScopes = normalizeText(settings && settings.oauthScopes)
@@ -1400,6 +1440,7 @@ async function updateInstagramChannelAfterOauth({
       channelId: normalizeText(channelId),
       instagramUserId: normalizeText(instagramUserId),
       connectedUsername: username,
+      avatarUrl,
     },
     status: 'active',
     lastUsedAt: new Date(),
@@ -1410,6 +1451,8 @@ async function updateInstagramChannelAfterOauth({
     accessToken: '',
     instagramUserId,
     connectedUsername: username,
+    profilePictureUrl: avatarUrl,
+    accountAvatarUrl: avatarUrl,
     accessTokenExpiresAt: '',
   });
   const storedSettings = buildStoredInstagramSettings(nextSettings);
@@ -1427,6 +1470,8 @@ async function updateInstagramChannelAfterOauth({
     authUpdatedAt: new Date(),
     authError: '',
     accountLabel: username,
+    accountAvatarUrl: avatarUrl,
+    profilePictureUrl: avatarUrl,
     externalAccountId: instagramUserId,
     oauthProvider: 'instagram',
     oauthAccountId: String(account && account._id ? account._id : ''),
@@ -1453,6 +1498,8 @@ async function updateInstagramChannelAfterOauth({
     enabled: enabled !== false,
     accountKey: normalizeText(firstNonEmpty(profile && profile.id, username)),
     accountLabel: username,
+    accountAvatarUrl: avatarUrl,
+    profilePictureUrl: avatarUrl,
     externalAccountId: instagramUserId,
     oauthProvider: 'instagram',
     oauthAccountId: String(account && account._id ? account._id : ''),
@@ -2780,8 +2827,7 @@ const INSTAGRAM_HANDLER = defineChannelHandler({
             res.end('Invalid Instagram webhook verification request');
             return;
           }
-          const channels = await findConfiguredInstagramChannelsByVerifyToken(verifyToken);
-          if (!channels.length) {
+          if (!isValidSystemInstagramWebhookVerifyToken(verifyToken)) {
             res.statusCode = 403;
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
             res.end('Invalid Instagram webhook verify token');

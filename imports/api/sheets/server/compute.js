@@ -1577,6 +1577,15 @@ export function canReuseComputedCell(
     storageService.getCellComputedValue(sheetId, cellId) || '',
   );
   if (!value) return false;
+  const normalizedValue = String(value || '').trim();
+  if (
+    normalizedValue === '[object Object]' ||
+    normalizedValue === '[object Promise]' ||
+    normalizedValue === '[object AsyncFunction]' ||
+    normalizedValue === '[object Function]'
+  ) {
+    return false;
+  }
   if (value.indexOf('#AI_ERROR:') === 0) return false;
   const valueAttachment = parseAttachmentSource(value);
   if (
@@ -1598,7 +1607,6 @@ export function canReuseComputedCell(
   }
   const aiResultMode = getAIResultMode(raw, meta);
   if (aiResultMode) {
-    const normalizedValue = String(value || '').trim();
     const normalizedRaw = String(raw || '').trim();
     const normalizedPrompt = getVisibleAIPromptForReuse(raw, meta);
     const normalizedExpandedPrompt = getExpandedVisibleAIPromptForReuse(

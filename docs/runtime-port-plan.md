@@ -5,7 +5,7 @@
 The `/vite` app already has:
 
 - Vite + React shell
-- SQLite-backed server and RPC transport
+- Postgres-backed server and RPC transport
 - workbook storage and formula engine copies
 - a legacy DOM-driven spreadsheet runtime under `vite/imports/ui/metacell/runtime`
 
@@ -94,7 +94,7 @@ Keep these as the platform shell for now:
 - `vite/client/main.jsx`
 - `vite/imports/ui/metacell/sheetDocStorage.js`
 - `vite/lib/rpc-client.js`
-- SQLite-backed server and RPC handlers
+- Postgres-backed server and RPC handlers
 
 These files already define the right host:
 
@@ -249,7 +249,7 @@ Reason:
 
 During the port:
 
-- keep `/vite` RPC and SQLite storage semantics
+- keep `/vite` RPC and Postgres-backed storage semantics
 - do not port Meteor imports
 - do not port server transport assumptions from the root app
 - do not try to preserve the old `/vite` grid internals once the new grid slice lands

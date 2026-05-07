@@ -113,6 +113,8 @@ const CHANNEL_FORMULA_CONNECTOR_BY_NAME = {
   INSTAGRAN_POST: 'instagram',
   INSTAGRAM_COMMENTS: 'instagram',
   INSTAGRAM_COMMENT: 'instagram',
+  LINKEDIN_PAGES: 'linkedin',
+  LINKEDIN_POST: 'linkedin',
 
   REVOLUT_CARDS: 'revolut-cards',
   REVOLUT_CARD_DETAILS: 'revolut-cards',
@@ -169,6 +171,7 @@ const EXTENSION_PROFILES = {
       'metacells.formulas.ai-workflows',
       'metacells.formulas.documents',
       'metacells.channels.instagram',
+      'metacells.channels.linkedin',
       'metacells.channels.voice',
     ],
   },

@@ -25,7 +25,14 @@ function createMockInput(id, value) {
       listeners.set(type, bucket);
     },
     dispatchEvent(event) {
-      event.target = this;
+      try {
+        event.target = this;
+      } catch (_error) {
+        Object.defineProperty(event, 'target', {
+          value: this,
+          configurable: true,
+        });
+      }
       const bucket = listeners.get(event.type) || [];
       for (const listener of bucket) {
         listener.call(this, event);
@@ -39,18 +46,95 @@ function createMockInput(id, value) {
   };
 }
 
-function createKeyEvent(key) {
+function createKeyEvent(key, options = {}) {
   return {
     type: 'keydown',
     key,
     bubbles: true,
     cancelable: true,
+    altKey: !!options.altKey,
+    ctrlKey: !!options.ctrlKey,
+    metaKey: !!options.metaKey,
+    shiftKey: !!options.shiftKey,
     defaultPrevented: false,
     preventDefault() {
       this.defaultPrevented = true;
     },
     stopPropagation() {},
     stopImmediatePropagation() {},
+  };
+}
+
+function wait(ms = 0) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withNavigatorClipboard(text, fn) {
+  const hadNavigator = Object.prototype.hasOwnProperty.call(globalThis, 'navigator');
+  const original = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      clipboard: {
+        readText: async () => text,
+      },
+    },
+    configurable: true,
+  });
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (hadNavigator) {
+        Object.defineProperty(globalThis, 'navigator', {
+          value: original,
+          configurable: true,
+        });
+      } else {
+        delete globalThis.navigator;
+      }
+    });
+}
+
+function createFormulaBarApp(formulaInput, activeInput) {
+  return {
+    formulaBar: null,
+    formulaInput,
+    activeInput,
+    editorOverlayInput: null,
+    editorOverlay: null,
+    mentionAutocomplete: null,
+    getActiveCellInput() {
+      return activeInput;
+    },
+    getCrossSheetPickContext() {
+      return null;
+    },
+    isCellLocked() {
+      return false;
+    },
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    handleCellMentionNavigation() {},
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+    commitFormulaBarValue() {},
+    cancelCellEditing() {},
+    restoreFocusAfterEditingExit() {},
+    syncAIDraftLock() {},
+    syncAIModeUI() {},
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+    updateMentionAutocomplete() {},
+    updateFormulaAutocomplete() {},
+    syncEditorOverlay() {},
+    syncFormulaBarDraft(_input, raw) {
+      activeInput.value = raw;
+    },
+    syncCrossTabMentionSourceValue() {},
   };
 }
 
@@ -133,6 +217,43 @@ test('formula bar arrows start formula mention navigation at a formula boundary'
       options: { jump: false, extendRange: false, origin: 'formula-bar' },
     },
   ]);
+});
+
+test('formula bar paste fallback does not duplicate native paste', async () => {
+  const formulaInput = createMockInput('formula-input', '');
+  const activeInput = createMockInput('B2', '');
+  const app = createFormulaBarApp(formulaInput, activeInput);
+
+  await withNavigatorClipboard('=call("+358406214516","hello")', async () => {
+    bindFormulaBarEvents(app);
+
+    const event = createKeyEvent('v', { metaKey: true });
+    formulaInput.dispatchEvent(event);
+    formulaInput.value = '=call("+358406214516","hello")';
+    formulaInput.setSelectionRange(formulaInput.value.length, formulaInput.value.length);
+    formulaInput.dispatchEvent({ type: 'input' });
+
+    await wait(5);
+
+    assert.equal(formulaInput.value, '=call("+358406214516","hello")');
+  });
+});
+
+test('formula bar paste fallback inserts when native paste does not change input', async () => {
+  const formulaInput = createMockInput('formula-input', '');
+  const activeInput = createMockInput('B2', '');
+  const app = createFormulaBarApp(formulaInput, activeInput);
+
+  await withNavigatorClipboard('=call("+358406214516","hello")', async () => {
+    bindFormulaBarEvents(app);
+
+    const event = createKeyEvent('v', { metaKey: true });
+    formulaInput.dispatchEvent(event);
+
+    await wait(5);
+
+    assert.equal(formulaInput.value, '=call("+358406214516","hello")');
+  });
 });
 
 test('cell editor arrows start formula mention navigation at an operator boundary', () => {

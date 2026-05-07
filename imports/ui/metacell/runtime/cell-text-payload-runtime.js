@@ -120,8 +120,10 @@ export function loadHydratedCellText(
   cellId,
   fallbackValue,
   preferredFieldKey,
+  options,
 ) {
   var fallback = String(fallbackValue == null ? '' : fallbackValue);
+  var opts = options && typeof options === 'object' ? options : {};
   var normalizedSheetId = String(sheetId || '');
   var normalizedCellId = String(cellId || '').toUpperCase();
   if (!app || !app.sheetDocumentId || !normalizedSheetId || !normalizedCellId) {
@@ -201,6 +203,14 @@ export function loadHydratedCellText(
   )
     .then(function (cellContent) {
       if (!cellContent) return fallback;
+      if (
+        String(preferredFieldKey || '') === 'displayValue' ||
+        opts.preferDisplayValue === true
+      ) {
+        return String(
+          cellContent.displayValue || cellContent.value || fallback || '',
+        );
+      }
       return String(
         cellContent.value || cellContent.displayValue || fallback || '',
       );

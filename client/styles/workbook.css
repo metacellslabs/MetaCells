@@ -179,6 +179,42 @@ td.active-cell .cell-react-shell::after {
   z-index: var(--z-low);
 }
 
+.mention-token-highlight {
+  border-radius: 3px;
+  background: var(--info-bg);
+  color: var(--info-strong);
+  font-weight: 800;
+}
+
+.mention-token-input-mirror {
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+  color: transparent;
+}
+
+.mention-token-input-mirror .mention-token-highlight {
+  color: transparent;
+  font-weight: inherit;
+}
+
+.cell-edit-mention-mirror {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-low);
+  overflow: hidden;
+  padding: 2px 8px;
+  white-space: pre-wrap;
+  line-height: normal;
+  background: var(--panel);
+}
+
+.table-wrap td .cell-anchor-input.editing.mention-token-highlight-control {
+  z-index: var(--z-mid);
+  caret-color: var(--text);
+  background: transparent;
+}
+
 .table-wrap td .cell-anchor-input.editing.overlay-editing {
   margin: 0;
   border: 1px solid var(--ink-alpha-2);
@@ -357,6 +393,10 @@ td.has-formula::before {
 
 .cell-output.formula-value {
   color: var(--data-accent-strong);
+}
+
+td.empty-named-cell .cell-output {
+  color: var(--muted);
 }
 
 .cell-formula-badge {
@@ -1796,11 +1836,20 @@ td.active-cell .fill-handle {
   display: block;
 }
 
+td.selected-range.active-cell:not(.selection-fill-handle-cell) .fill-handle {
+  display: none;
+}
+
+td.selection-fill-handle-cell .fill-handle {
+  display: block;
+}
+
 td.active-cell .fill-handle:hover {
   outline: none;
 }
 
-.table-wrap.recording-region-active td.active-cell .fill-handle {
+.table-wrap.recording-region-active td.active-cell .fill-handle,
+.table-wrap.recording-region-active td.selection-fill-handle-cell .fill-handle {
   display: none;
 }
 
@@ -1810,11 +1859,11 @@ td.spill-covered + td.spill-covered {
 }
 
 td.fill-range {
-  background-color: color-mix(in srgb, var(--selection-accent) 12%, transparent);
+  box-shadow: none;
 }
 
 td.fill-range.fill-range-overwrite {
-  background-color: color-mix(in srgb, var(--selection-accent) 20%, transparent);
+  box-shadow: none;
 }
 
 td.fill-range::before,
@@ -1827,7 +1876,6 @@ td.fill-range.has-formula::before {
 td.fill-range .cell-output,
 td.fill-range .cell-output.spill-overflow,
 td.fill-range.has-attachment .cell-output {
-  background-color: transparent !important;
   box-shadow: none !important;
   border-radius: var(--radius-none) !important;
 }
@@ -1877,6 +1925,24 @@ td.selected-range input.editing {
 
 td.selected-range::after {
   content: none;
+}
+
+td.copied-range {
+  position: relative;
+  z-index: calc(var(--z-mid) + 1);
+}
+
+td.copied-range::after,
+td.copied-range.has-display-value::after,
+td.copied-range.has-formula::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  pointer-events: none;
+  z-index: var(--z-high);
+  border: 2px dashed var(--ui-accent);
+  border-radius: var(--radius-none);
+  box-shadow: none;
 }
 
 td.dependency-ref {
