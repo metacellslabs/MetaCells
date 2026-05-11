@@ -1010,16 +1010,17 @@ function summarizeResultPatch(resultPatch, rootCellRef) {
   const directMatch = normalizedRootCellRef ? cells[normalizedRootCellRef] : undefined;
   if (directMatch != null && !Array.isArray(directMatch) && typeof directMatch !== 'object') {
     return {
-      resultText: String(directMatch),
+      resultText: mobileValueContainsAttachment(directMatch)
+        ? collectMobileTextFromValue(directMatch)
+        : String(directMatch),
       output: {
         cells,
       },
     };
   }
 
-  const lines = entries.map(([cellRef, value]) => `${cellRef}: ${String(value == null ? '' : value)}`);
   return {
-    resultText: lines.join('\n'),
+    resultText: buildMobileTextFromOutputCells({ cells }),
     output: {
       cells,
     },
@@ -1030,15 +1031,25 @@ function buildMobileTextFromOutputCells(output) {
   const cells = asPlainObject(asPlainObject(output).cells);
   const entries = sortCellEntries(Object.entries(cells));
   if (!entries.length) return '';
+  const seenText = new Set();
   return entries
-    .map(([cellRef, value]) => `${cellRef}: ${String(value == null ? '' : value)}`)
-    .join('\n');
+    .map(([, value]) => {
+      const text = mobileValueContainsAttachment(value)
+        ? collectMobileTextFromValue(value)
+        : String(value == null ? '' : value);
+      const normalized = normalizeMobileText(text);
+      if (!normalized || seenText.has(normalized)) return '';
+      seenText.add(normalized);
+      return normalized;
+    })
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function resolveMobileSummaryResultText(summary, fallbackStatusText = '') {
   const source = asPlainObject(summary);
   const direct = normalizeMobileText(source.resultText);
-  if (direct) return direct;
+  if (direct && !mobileValueContainsAttachment(direct)) return direct;
   const cellsText = buildMobileTextFromOutputCells(source.output);
   if (cellsText) return cellsText;
   const statusText = normalizeMobileText(fallbackStatusText);
@@ -1054,6 +1065,153 @@ function buildMobileTextFromRunResultPatch(run) {
   return buildMobileTextFromOutputCells({ cells });
 }
 
+function isMobileAttachmentObject(value) {
+  const source = asPlainObject(value);
+  if (!Object.keys(source).length) return false;
+  const hasFileIdentity =
+    !!normalizeMobileText(source.name) ||
+    !!normalizeMobileText(source.type) ||
+    !!normalizeMobileText(source.mimeType);
+  return !!(
+    hasFileIdentity &&
+    (
+      source.generated === true ||
+      source.pending === true ||
+      source.converting === true ||
+      normalizeMobileText(source.generatedAs) ||
+      normalizeMobileText(source.binaryArtifactId) ||
+      normalizeMobileText(source.contentArtifactId) ||
+      normalizeMobileText(source.downloadUrl) ||
+      normalizeMobileText(source.previewUrl) ||
+      String(source.content || '').trim()
+    )
+  );
+}
+
+function collectMobileAttachmentsFromValue(value, options = {}) {
+  const attachments = [];
+  const seenObjects = new WeakSet();
+  const maxDepth = Math.max(1, Math.min(16, Number(options.maxDepth) || 10));
+  const maxAttachments = Math.max(1, Math.min(100, Number(options.maxAttachments) || 50));
+
+  function visit(candidate, depth) {
+    if (attachments.length >= maxAttachments || depth > maxDepth) return;
+    if (candidate == null) return;
+    if (typeof candidate === 'string') {
+      const parsed = parseAttachmentSourceValue(candidate);
+      if (parsed) attachments.push(parsed);
+      return;
+    }
+    if (typeof candidate !== 'object') return;
+    if (seenObjects.has(candidate)) return;
+    seenObjects.add(candidate);
+    if (isMobileAttachmentObject(candidate)) {
+      attachments.push(candidate);
+      return;
+    }
+    if (Array.isArray(candidate)) {
+      candidate.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    const source = asPlainObject(candidate);
+    [
+      source.cells,
+      source.values,
+      source.rows,
+      source.columns,
+      source.files,
+      source.attachments,
+      source.attachment,
+      source.runtimeOutput,
+      source.computedValue,
+      source.displayValue,
+      source.value,
+      source.source,
+      source.output,
+      source.result,
+    ].forEach((item) => visit(item, depth + 1));
+    Object.values(source).forEach((item) => visit(item, depth + 1));
+  }
+
+  visit(value, 0);
+  return attachments;
+}
+
+function mobileValueContainsAttachment(value) {
+  return collectMobileAttachmentsFromValue(value, {
+    maxDepth: 8,
+    maxAttachments: 1,
+  }).length > 0;
+}
+
+function collectMobileTextFromValue(value, options = {}) {
+  const lines = [];
+  const seenObjects = new WeakSet();
+  const seenLines = new Set();
+  const maxDepth = Math.max(1, Math.min(16, Number(options.maxDepth) || 8));
+  const maxLines = Math.max(1, Math.min(200, Number(options.maxLines) || 100));
+
+  function addLine(valueToAdd) {
+    const text = normalizeMobileText(valueToAdd);
+    if (!text || parseAttachmentSourceValue(text) || seenLines.has(text)) return;
+    seenLines.add(text);
+    lines.push(text);
+  }
+
+  function visit(candidate, depth) {
+    if (lines.length >= maxLines || depth > maxDepth || candidate == null) return;
+    if (typeof candidate === 'string' || typeof candidate === 'number' || typeof candidate === 'boolean') {
+      addLine(candidate);
+      return;
+    }
+    if (typeof candidate !== 'object') return;
+    if (seenObjects.has(candidate)) return;
+    seenObjects.add(candidate);
+    if (isMobileAttachmentObject(candidate)) return;
+    if (Array.isArray(candidate)) {
+      candidate.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    const source = asPlainObject(candidate);
+    [
+      source.text,
+      source.displayValue,
+      source.value,
+      source.result,
+      source.output,
+      source.cells,
+      source.values,
+      source.rows,
+      source.columns,
+    ].forEach((item) => visit(item, depth + 1));
+    Object.values(source).forEach((item) => visit(item, depth + 1));
+  }
+
+  visit(value, 0);
+  return lines.join('\n\n').trim();
+}
+
+function stripAttachmentCellsFromMobileOutput(output) {
+  const source = asPlainObject(output);
+  const cells = asPlainObject(source.cells);
+  const filteredCells = {};
+  Object.entries(cells).forEach(([cellRef, value]) => {
+    if (mobileValueContainsAttachment(value)) return;
+    filteredCells[cellRef] = value;
+  });
+  return {
+    ...source,
+    cells: filteredCells,
+  };
+}
+
+async function buildMobileAttachmentResultFromOutput(output = {}) {
+  const normalizedOutput = asPlainObject(output);
+  const cells = asPlainObject(normalizedOutput.cells);
+  if (!Object.keys(cells).length) return null;
+  return buildMobileAttachmentResult('', normalizedOutput);
+}
+
 function escapeHtmlForPdf(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;')
@@ -1061,6 +1219,15 @@ function escapeHtmlForPdf(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function escapeXmlText(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function sanitizeAttachmentFileName(name, fallback = 'attachment') {
@@ -1141,9 +1308,63 @@ async function buildServerDocxBase64FromMarkdown(content) {
     );
     const binary = await fs.promises.readFile(outputPath);
     return Buffer.from(binary).toString('base64');
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || /spawn pandoc ENOENT/i.test(String(error.message || '')))) {
+      return buildFallbackDocxBase64(normalizedContent);
+    }
+    throw error;
   } finally {
     await fs.promises.rm(tempDir, { recursive: true, force: true });
   }
+}
+
+async function buildFallbackDocxBase64(content) {
+  const JSZipModule = await import(pathToFileURL(runtimeRequire.resolve('jszip')).href);
+  const JSZip = JSZipModule.default || JSZipModule;
+  const zip = new JSZip();
+  const paragraphs = String(content == null ? '' : content)
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+  const paragraphXml = (paragraphs.length ? paragraphs : [''])
+    .map((paragraph) => {
+      const lines = paragraph.split(/\n/);
+      const runs = lines
+        .map((line, index) =>
+          `${index ? '<w:br/>' : ''}<w:t xml:space="preserve">${escapeXmlText(line)}</w:t>`,
+        )
+        .join('');
+      return `<w:p><w:r>${runs}</w:r></w:p>`;
+    })
+    .join('');
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '</Types>',
+  );
+  zip.folder('_rels').file(
+    '.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships>',
+  );
+  zip.folder('word').file(
+    'document.xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      `<w:body>${paragraphXml}<w:sectPr/></w:body>` +
+      '</w:document>',
+  );
+  const buffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+  });
+  return Buffer.from(buffer).toString('base64');
 }
 
 async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
@@ -1211,10 +1432,11 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
   const normalizedOutput = asPlainObject(output);
   const cells = asPlainObject(normalizedOutput.cells);
   const attachments = [
-    parseAttachmentSourceValue(rawValue),
-    ...Object.values(cells).map((value) =>
-      parseAttachmentSourceValue(String(value == null ? '' : value)),
-    ),
+    ...collectMobileAttachmentsFromValue(rawValue),
+    ...collectMobileAttachmentsFromValue(cells),
+    ...collectMobileAttachmentsFromValue(normalizedOutput.runtimeOutput),
+    ...collectMobileAttachmentsFromValue(normalizedOutput.attachments),
+    ...collectMobileAttachmentsFromValue(normalizedOutput.attachment),
   ].filter(Boolean);
   if (!attachments.length) return null;
   const dedupedAttachments = [];
@@ -1281,6 +1503,23 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
           ownerType: 'mobile_automation_result',
           ownerId: normalizedDocxName,
           scope: 'generated_docx',
+        },
+      });
+      binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+    }
+    if (
+      !binaryArtifactId &&
+      attachmentContent.trim() &&
+      normalizeMobileText(attachment.encoding).toLowerCase() === 'base64'
+    ) {
+      const artifact = await createBinaryArtifact({
+        base64Data: attachmentContent,
+        mimeType,
+        fileName: sanitizeAttachmentFileName(attachmentName, 'attachment'),
+        owner: {
+          ownerType: 'mobile_automation_result',
+          ownerId: attachmentName,
+          scope: 'inline_base64_attachment',
         },
       });
       binaryArtifactId = normalizeMobileText(artifact && artifact._id);
@@ -1492,14 +1731,17 @@ async function summarizeCompletedRunForMobile(run, rootCellRef) {
     ? evalOutput.displayValue
     : null;
   const runtimeOutput = asPlainObject(evalOutput.runtimeOutput);
-
-  if (parseAttachmentSourceValue(String(computedValue == null ? '' : computedValue))) {
-    return {
-      resultText: String(computedValue),
-      output: {
+  const outputWithRuntime = Object.keys(runtimeOutput).length
+    ? {
         ...patchSummary.output,
         runtimeOutput,
-      },
+      }
+    : patchSummary.output;
+
+  if (mobileValueContainsAttachment(computedValue)) {
+    return {
+      resultText: collectMobileTextFromValue(computedValue),
+      output: outputWithRuntime,
     };
   }
 
@@ -1510,10 +1752,7 @@ async function summarizeCompletedRunForMobile(run, rootCellRef) {
   ) {
     return {
       resultText: String(displayValue),
-      output: {
-        ...patchSummary.output,
-        runtimeOutput,
-      },
+      output: outputWithRuntime,
     };
   }
 
@@ -1525,7 +1764,7 @@ async function summarizeCompletedRunForMobile(run, rootCellRef) {
         ok: diagnostic.ok,
         statusText: diagnostic.text,
         output: {
-          ...patchSummary.output,
+          ...outputWithRuntime,
           runtimeOutput,
           diagnostic: {
             code: diagnostic.code,
@@ -1536,7 +1775,10 @@ async function summarizeCompletedRunForMobile(run, rootCellRef) {
     }
   }
 
-  return patchSummary;
+  return {
+    ...patchSummary,
+    output: outputWithRuntime,
+  };
 }
 
 function formatPortableRef(ref) {
@@ -1766,7 +2008,74 @@ function formatMobileExtractedFileListsForPrompt(extractedFiles, extractedFileLi
     .join('\n\n');
 }
 
-function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []) {
+function normalizeMobileOutputCellKey(sheetId, cellId) {
+  const normalizedSheetId = normalizeMobileText(sheetId);
+  const normalizedCellId = normalizeMobileText(cellId).toUpperCase();
+  return normalizedSheetId && normalizedCellId ? `${normalizedSheetId}:${normalizedCellId}` : '';
+}
+
+function getMobileOutputTargetForIndex(definition, index) {
+  const defaults = asPlainObject(definition && definition.defaults);
+  const portableOutputRefs = Array.isArray(defaults.portableOutputRefs)
+    ? defaults.portableOutputRefs
+    : defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
+      ? [defaults.portableOutputRef]
+      : [];
+  const runtimeOutputs = Array.isArray(defaults.runtimeOutputs)
+    ? defaults.runtimeOutputs
+    : defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
+      ? [defaults.runtimeOutput]
+      : [];
+  return asPlainObject(portableOutputRefs[index] || runtimeOutputs[index]);
+}
+
+function selectMobileOutputCellsForTarget(cells, target) {
+  const source = asPlainObject(cells);
+  const normalizedTarget = asPlainObject(target);
+  const kind = normalizeMobileText(normalizedTarget.kind).toLowerCase();
+  const sheetId = normalizeMobileText(normalizedTarget.sheetId) || 'sheet-1';
+  let cellIds = [];
+  if (kind === 'local-region' || kind === 'sheet-region' || normalizeMobileText(normalizedTarget.startCellId)) {
+    cellIds = listWorkbookRegionCellIds(
+      normalizedTarget.startCellId,
+      normalizedTarget.endCellId,
+    );
+  } else {
+    const cellId = normalizeMobileText(normalizedTarget.cellId).toUpperCase();
+    if (cellId) cellIds = [cellId];
+  }
+  const selected = {};
+  cellIds.forEach((cellId) => {
+    const key = normalizeMobileOutputCellKey(sheetId, cellId);
+    if (!key || !Object.prototype.hasOwnProperty.call(source, key)) return;
+    selected[key] = source[key];
+  });
+  return selected;
+}
+
+function filterMobileFilesForOutputCells(resultFiles, cells) {
+  const files = Array.isArray(resultFiles) ? resultFiles : [];
+  if (!files.length) return [];
+  const attachments = collectMobileAttachmentsFromValue(cells);
+  if (!attachments.length) return [];
+  const names = new Set(
+    attachments
+      .map((attachment) => normalizeMobileText(attachment && attachment.name))
+      .filter(Boolean),
+  );
+  const mimeTypes = new Set(
+    attachments
+      .map((attachment) => normalizeMobileText(attachment && (attachment.type || attachment.mimeType)))
+      .filter(Boolean),
+  );
+  return files.filter((file) => {
+    const name = normalizeMobileText(file && file.name);
+    const mimeType = normalizeMobileText(file && (file.mimeType || file.type));
+    return (name && names.has(name)) || (mimeType && mimeTypes.has(mimeType));
+  });
+}
+
+function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = [], output = {}) {
   const definition =
     definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
       ? definitionRecord.definition
@@ -1774,9 +2083,14 @@ function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []
   const outputs = Array.isArray(definition.outputs) ? definition.outputs : [];
   if (!outputs.length) return [];
   const files = Array.isArray(resultFiles) ? resultFiles : [];
+  const outputCells = asPlainObject(asPlainObject(output).cells);
   return outputs.map((entry, index) => {
     const output = asPlainObject(entry);
     const mobile = asPlainObject(output.mobile);
+    const target = getMobileOutputTargetForIndex(definition, index);
+    const selectedCells = selectMobileOutputCellsForTarget(outputCells, target);
+    const selectedText = buildMobileTextFromOutputCells({ cells: selectedCells });
+    const selectedFiles = filterMobileFilesForOutputCells(files, selectedCells);
     const kind =
       normalizeMobileText(mobile.kind || output.type || output.kind).toLowerCase() ||
       'text';
@@ -1784,8 +2098,8 @@ function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []
       id: normalizeMobileText(output.id) || `output-${index + 1}`,
       label: normalizeMobileText(output.name || output.label) || `Output ${index + 1}`,
       kind,
-      text: index === 0 ? normalizeMobileText(resultText) : '',
-      files: index === 0 ? files : [],
+      text: selectedText || (index === 0 ? normalizeMobileText(resultText) : ''),
+      files: selectedFiles.length ? selectedFiles : index === 0 && !Object.keys(outputCells).length ? files : [],
     };
   });
 }
@@ -2311,6 +2625,55 @@ function getWorkbookCellRecord(workbook, sheetId, cellId) {
   return cell && typeof cell === 'object' ? cell : null;
 }
 
+function parseWorkbookCellId(cellId) {
+  const match = /^([A-Z]+)([0-9]+)$/.exec(normalizeMobileText(cellId).toUpperCase());
+  if (!match) return null;
+  let col = 0;
+  for (let index = 0; index < match[1].length; index += 1) {
+    col = col * 26 + (match[1].charCodeAt(index) - 64);
+  }
+  const row = Number.parseInt(match[2], 10);
+  if (!col || !Number.isFinite(row) || row <= 0) return null;
+  return { col, row };
+}
+
+function workbookColumnIndexToLabel(index) {
+  let result = '';
+  let value = Number(index) || 0;
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    result = String.fromCharCode(65 + remainder) + result;
+    value = Math.floor((value - 1) / 26);
+  }
+  return result;
+}
+
+function listWorkbookRegionCellIds(startCellId, endCellId) {
+  const start = parseWorkbookCellId(startCellId);
+  const end = parseWorkbookCellId(endCellId);
+  if (!start || !end) return [];
+  const rowStart = Math.min(start.row, end.row);
+  const rowEnd = Math.max(start.row, end.row);
+  const colStart = Math.min(start.col, end.col);
+  const colEnd = Math.max(start.col, end.col);
+  const cellIds = [];
+  for (let row = rowStart; row <= rowEnd; row += 1) {
+    for (let col = colStart; col <= colEnd; col += 1) {
+      cellIds.push(`${workbookColumnIndexToLabel(col)}${row}`);
+    }
+  }
+  return cellIds;
+}
+
+function isWorkbookCellRunnable(cell) {
+  const source = asPlainObject(cell);
+  return !!(
+    normalizeMobileText(source.source) ||
+    normalizeMobileText(source.displayValue) ||
+    normalizeMobileText(source.value)
+  );
+}
+
 function getWorkbookCellAttachment(cell) {
   const source = asPlainObject(cell);
   return (
@@ -2477,25 +2840,34 @@ async function resolveRuntimeWorkbookAvailability(
     'sheet-1';
   const outputCellId = normalizeMobileText(runtimeOutput.cellId).toUpperCase();
   const outputSourceCellId = normalizeMobileText(runtimeOutput.sourceCellId).toUpperCase();
-  const evalTargetCellId = outputSourceCellId || outputCellId;
+  const runtimeOutputSourceCellId = normalizeMobileText(
+    defaults.runtimeOutputSourceCellId,
+  ).toUpperCase();
+  const evalTargetCellId = outputSourceCellId || runtimeOutputSourceCellId || outputCellId;
   const evalTargetCell = evalTargetCellId
     ? getWorkbookCellRecord(workbook, outputSheetId, evalTargetCellId)
     : null;
+  const regionCellIds =
+    normalizeMobileText(runtimeOutput.kind).toLowerCase() === 'region'
+      ? listWorkbookRegionCellIds(runtimeOutput.startCellId, runtimeOutput.endCellId)
+      : [];
+  const runnableRegionCellId = regionCellIds.find((cellId) =>
+    isWorkbookCellRunnable(getWorkbookCellRecord(workbook, outputSheetId, cellId)),
+  );
+  const hasRunnableOutputTarget =
+    isWorkbookCellRunnable(evalTargetCell) || !!runnableRegionCellId;
 
   return {
     sourceWorkbookId,
     sourceWorkbookPresent: true,
-    hasRunnableOutputTarget: !!(
-      evalTargetCell &&
-      (
-        normalizeMobileText(evalTargetCell.source) ||
-        normalizeMobileText(evalTargetCell.displayValue) ||
-        normalizeMobileText(evalTargetCell.value)
-      )
-    ),
-    reason: evalTargetCellId
-      ? `runtime execution target ${outputSheetId}:${evalTargetCellId} is missing from source workbook ${sourceWorkbookId}`
-      : 'runtime package is missing defaults.runtimeOutput.sourceCellId and defaults.runtimeOutput.cellId',
+    hasRunnableOutputTarget,
+    reason: hasRunnableOutputTarget
+      ? ''
+      : evalTargetCellId
+        ? `runtime execution target ${outputSheetId}:${evalTargetCellId} is missing from source workbook ${sourceWorkbookId}`
+        : regionCellIds.length
+          ? `runtime execution region ${outputSheetId}:${normalizeMobileText(runtimeOutput.startCellId).toUpperCase()}:${normalizeMobileText(runtimeOutput.endCellId).toUpperCase()} has no runnable cells in source workbook ${sourceWorkbookId}`
+          : 'runtime package is missing defaults.runtimeOutput.sourceCellId, defaults.runtimeOutput.cellId, and region bounds',
   };
 }
 
@@ -2576,7 +2948,9 @@ async function runVirtualFormulaForMobile(payload, installResult) {
     }
 
     const summary = await summarizeCompletedRunForMobile(latestRun, rootCellRef);
-    const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+    const attachmentResult =
+      (await buildMobileAttachmentResult(summary.resultText, summary.output)) ||
+      (await buildMobileAttachmentResultFromOutput(summary.output));
     if (attachmentResult && attachmentResult.pending) {
       return {
         ok: true,
@@ -2626,7 +3000,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       run: latestRun,
       usedRunner: 'virtual-formulas',
       resultText: attachmentResult
-        ? normalizeMobileText(attachmentResult.resultText)
+        ? normalizeMobileText(attachmentResult.resultText) || summaryText || 'Automation completed.'
         : summaryText || 'Automation completed.',
       resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
       resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
@@ -2642,8 +3016,14 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         attachmentResult && Array.isArray(attachmentResult.resultFiles)
           ? attachmentResult.resultFiles
           : [],
+        summary.output,
       ),
-      output: attachmentResult ? attachmentResult.output : summary.output,
+      output: attachmentResult
+        ? {
+            ...stripAttachmentCellsFromMobileOutput(summary.output),
+            ...attachmentResult.output,
+          }
+        : summary.output,
     };
   } finally {
     if (shouldCleanupSheet) {
@@ -2698,7 +3078,9 @@ async function buildMobileRunStatusResult(runId) {
   const summaryText =
     resolveMobileSummaryResultText(summary, run && run.statusText) ||
     buildMobileTextFromRunResultPatch(run);
-  const attachmentResult = await buildMobileAttachmentResult(summary.resultText, summary.output);
+  const attachmentResult =
+    (await buildMobileAttachmentResult(summary.resultText, summary.output)) ||
+    (await buildMobileAttachmentResultFromOutput(summary.output));
   if (attachmentResult && attachmentResult.pending) {
     return {
       ok: true,
@@ -2736,7 +3118,7 @@ async function buildMobileRunStatusResult(runId) {
     status: 'completed',
     statusText: normalizeMobileText(summary.statusText) || normalizeMobileText(run.statusText) || 'Completed',
     resultText: attachmentResult
-      ? normalizeMobileText(attachmentResult.resultText)
+      ? normalizeMobileText(attachmentResult.resultText) || summaryText
       : summaryText,
     resultPatch: asPlainObject(run && run.resultPatch),
     resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
@@ -2753,8 +3135,14 @@ async function buildMobileRunStatusResult(runId) {
       attachmentResult && Array.isArray(attachmentResult.resultFiles)
         ? attachmentResult.resultFiles
         : [],
+      summary.output,
     ),
-    output: attachmentResult ? attachmentResult.output : summary.output,
+    output: attachmentResult
+      ? {
+          ...stripAttachmentCellsFromMobileOutput(summary.output),
+          ...attachmentResult.output,
+        }
+      : summary.output,
   };
 }
 

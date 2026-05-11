@@ -3146,6 +3146,37 @@ describe('metacells', function () {
       );
     });
 
+    it('exports row-shorthand NEWFORMULA outputs as regions', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Row Shorthand Output');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              B15: { source: 'sun' },
+              F20: {
+                source: '=NEWFORMULA("mega_poetry_2",@B15,@B19:22)',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F20',
+      );
+
+      assert.strictEqual(pkg.definition.name, 'MEGA_POETRY_2');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutput.kind, 'region');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutput.startCellId, 'B19');
+      assert.strictEqual(pkg.definition.defaults.runtimeOutput.endCellId, 'B22');
+      assert.strictEqual(pkg.definition.outputs[0].type, 'region');
+      assert.strictEqual(pkg.definition.outputs[0].sourceRef.startCellId, 'B19');
+      assert.strictEqual(pkg.definition.outputs[0].sourceRef.endCellId, 'B22');
+    });
+
     it('exports multi-output runtime NEWFORMULA definitions with publish metadata', async function () {
       const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Multi Output');
       await invokeRpc('sheets.saveWorkbook', sheetId, {

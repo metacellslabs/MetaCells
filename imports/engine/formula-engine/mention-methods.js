@@ -10,9 +10,27 @@ var EXPLICIT_MENTION_PATTERN = new RegExp(
   'g',
 );
 
+function expandRowOnlyMentionRanges(text) {
+  return String(text == null ? '' : text).replace(
+    /(_)?@((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!)?(\$?[A-Za-z]+)(\$?[0-9]+):\$?([0-9]+)\b/g,
+    function (_match, rawPrefix, sheetPrefix, columnLabel, startRow, endRow) {
+      return (
+        (rawPrefix || '') +
+        '@' +
+        (sheetPrefix || '') +
+        columnLabel +
+        startRow +
+        ':' +
+        columnLabel +
+        endRow
+      );
+    },
+  );
+}
+
 export const mentionMethods = {
   collectExplicitMentionTokens(text) {
-    var source = String(text == null ? '' : text);
+    var source = expandRowOnlyMentionRanges(text);
     if (!source) return [];
 
     var pattern = EXPLICIT_MENTION_PATTERN;
