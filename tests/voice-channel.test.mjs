@@ -10,17 +10,22 @@ import {
   DEFAULT_SETTINGS_ID,
   ensureDefaultSettings,
 } from '../imports/api/settings/index.js';
+import { AppUsers } from '../imports/api/auth/index.js';
+import { invokeMethodWithContext } from '../lib/rpc.js';
 import { resolveChannelFormulaInvocation } from '../imports/api/channels/formula-runtime.js';
 import {
   processOpenAISipWebhook,
+  processTelnyxStatusWebhook,
   startOpenAICallMonitor,
   validateOpenAIWebhookSignature,
+  validateTelnyxWebhookSignature,
   validateTwilioWebhookSignature,
   validateZadarmaWebhookSignature,
   VoiceFormulaState,
 } from '../imports/api/channels/server/handlers/voice.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+process.env.METACELLS_VOICE_CALLS_ENABLED ||= '1';
 
 async function connectTestDb() {
   await connectToDatabase({
@@ -208,6 +213,121 @@ test('voice SMS formula invokes Twilio once for the same cell inputs', async () 
   }
 });
 
+test('voice call formula is disabled until deployment feature flag is enabled', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv(['METACELLS_VOICE_CALLS_ENABLED']);
+  const stateId = 'voice:sheet-voice-test:sheet-1:A2:call';
+  const fetchCalls = [];
+
+  process.env.METACELLS_VOICE_CALLS_ENABLED = '0';
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url: String(url || ''), body: String(options.body || '') });
+    throw new Error('provider fetch must not be called when voice calls are disabled');
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    const result = await resolveChannelFormulaInvocation({
+      connectorId: 'voice',
+      kind: 'call',
+      channelLabel: 'voice-test',
+      phone: '+15551234567',
+      text: 'Call only when enabled',
+      sheetDocumentId: 'sheet-voice-test',
+      activeSheetId: 'sheet-1',
+      rootCellId: 'A2',
+    });
+
+    assert.equal(result.state, 'resolved');
+    assert.equal(result.displayValue, 'voice_calls_disabled');
+    assert.equal(fetchCalls.length, 0);
+    const state = await VoiceFormulaState.findOneAsync(stateId);
+    assert.equal(state.status, 'voice_calls_disabled');
+    assert.equal(state.record.outcome, 'voice_calls_disabled');
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('settings verifies handoff phone with Telnyx SMS code', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv([
+    'METACELLS_VOICE_CALLS_ENABLED',
+    'TELNYX_API_KEY',
+    'TELNYX_SMS_FROM_NUMBER',
+    'METACELLS_AUTH_SECRET',
+  ]);
+  const userId = 'settings-handoff-user-test';
+  let sentCode = '';
+  const fetchCalls = [];
+
+  process.env.METACELLS_VOICE_CALLS_ENABLED = '1';
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_SMS_FROM_NUMBER = '+358942721719';
+  process.env.METACELLS_AUTH_SECRET = 'handoff-test-secret';
+
+  global.fetch = async (url, options = {}) => {
+    const payload = JSON.parse(String(options.body || '{}'));
+    fetchCalls.push({ url: String(url || ''), payload });
+    const match = String(payload.text || '').match(/\b(\d{6})\b/);
+    sentCode = match ? match[1] : '';
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({ data: { id: 'sms-test' } });
+      },
+    };
+  };
+
+  try {
+    await AppUsers.removeAsync({ _id: userId });
+    await AppUsers.insertAsync({
+      _id: userId,
+      email: 'settings-handoff@example.test',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const pending = await invokeMethodWithContext(
+      { userId },
+      'settings.sendHandoffPhoneVerification',
+      '+358401234567',
+    );
+
+    assert.equal(pending.status, 'pending');
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, 'https://api.telnyx.com/v2/messages');
+    assert.equal(fetchCalls[0].payload.from, '+358942721719');
+    assert.equal(fetchCalls[0].payload.to, '+358401234567');
+    assert.match(sentCode, /^\d{6}$/);
+
+    const verified = await invokeMethodWithContext(
+      { userId },
+      'settings.verifyHandoffPhoneCode',
+      sentCode,
+    );
+
+    assert.equal(verified.status, 'verified');
+    assert.equal(verified.verified, true);
+    assert.equal(verified.last4, '4567');
+    const user = await AppUsers.findOneAsync({ _id: userId });
+    assert.equal(user.handoffPhone.verified, true);
+    assert.equal(user.handoffPhone.phoneNumber, '+358401234567');
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await AppUsers.removeAsync({ _id: userId });
+  }
+});
+
 test('voice call formula creates Twilio call with escaped task TwiML', async () => {
   await connectTestDb();
 
@@ -350,6 +470,522 @@ test('voice handler validates Zadarma webhook signatures', () => {
     }),
     false,
   );
+});
+
+test('voice handler validates Telnyx webhook signatures', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const rawPublicKey = publicKey.export({ format: 'der', type: 'spki' }).slice(-32).toString('base64');
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const rawBody = JSON.stringify({
+    data: {
+      event_type: 'call.initiated',
+      payload: { call_leg_id: 'telnyx-leg-1' },
+    },
+  });
+  const signature = crypto
+    .sign(null, Buffer.from(`${timestamp}|${rawBody}`), privateKey)
+    .toString('base64');
+
+  assert.equal(
+    validateTelnyxWebhookSignature({
+      rawBody,
+      signature,
+      timestamp,
+      publicKey: rawPublicKey,
+    }),
+    true,
+  );
+  assert.equal(
+    validateTelnyxWebhookSignature({
+      rawBody,
+      signature,
+      timestamp,
+      publicKey: crypto.generateKeyPairSync('ed25519').publicKey
+        .export({ format: 'der', type: 'spki' })
+        .slice(-32)
+        .toString('base64'),
+    }),
+    false,
+  );
+});
+
+test('voice call formula creates Telnyx PSTN leg before OpenAI bridge', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY', 'TELNYX_CONNECTION_ID']);
+  const stateId = 'voice:sheet-voice-test:sheet-1:T1:call';
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+
+  const fetchCalls = [];
+  global.fetch = async (url, options = {}) => {
+    const href = String(url || '');
+    assert.equal(href, 'https://api.telnyx.com/v2/calls');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer test-telnyx-key');
+    const body = JSON.parse(String(options.body || '{}'));
+    fetchCalls.push(body);
+    assert.equal(body.connection_id, 'telnyx-connection-1');
+    assert.equal(body.from, '+15557654321');
+    assert.ok(body.webhook_url.startsWith('https://metacells.test/channels/voice/telnyx/status?'));
+
+    assert.equal(body.to, '+15551234567');
+    assert.match(body.command_id, /-phone$/);
+    assert.equal(Object.prototype.hasOwnProperty.call(body, 'link_to'), false);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          data: {
+            call_control_id: 'telnyx-phone-control-1',
+            call_leg_id: 'telnyx-phone-leg-1',
+            call_session_id: 'telnyx-session-1',
+          },
+        });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'call',
+          channelLabel: 'voice-telnyx-test',
+          phone: '+15551234567',
+          task: 'Ask a question',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'T1',
+        });
+
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.displayValue, 'calling');
+        assert.equal(result.record.provider, 'telnyx');
+        assert.equal(result.record.callId, 'telnyx-phone-leg-1');
+        assert.match(result.record.jobId, /^voice-job-/);
+        assert.equal(fetchCalls.length, 1);
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('voice call formula blocks parallel Telnyx calls from different cells in one workbook', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY', 'TELNYX_CONNECTION_ID']);
+  const firstStateId = 'voice:sheet-voice-parallel-test:sheet-1:T3:call';
+  const secondStateId = 'voice:sheet-voice-parallel-test:sheet-1:T4:call';
+  const fetchCalls = [];
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+
+  global.fetch = async (url, options = {}) => {
+    const href = String(url || '');
+    assert.equal(href, 'https://api.telnyx.com/v2/calls');
+    const body = JSON.parse(String(options.body || '{}'));
+    fetchCalls.push(body);
+    await wait(30);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          data: {
+            call_control_id: 'telnyx-phone-control-parallel-1',
+            call_leg_id: 'telnyx-phone-leg-parallel-1',
+            call_session_id: 'telnyx-session-parallel-1',
+          },
+        });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: firstStateId });
+    await VoiceFormulaState.removeAsync({ _id: secondStateId });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-parallel-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-parallel-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const baseInput = {
+          connectorId: 'voice',
+          kind: 'call',
+          channelLabel: 'voice-telnyx-parallel-test',
+          phone: '+15551234567',
+          task: 'Ask a question',
+          sheetDocumentId: 'sheet-voice-parallel-test',
+          activeSheetId: 'sheet-1',
+        };
+        const [firstResult, secondResult] = await Promise.all([
+          resolveChannelFormulaInvocation({ ...baseInput, rootCellId: 'T3' }),
+          resolveChannelFormulaInvocation({ ...baseInput, rootCellId: 'T4' }),
+        ]);
+
+        assert.equal(fetchCalls.length, 1);
+        assert.deepEqual(
+          [firstResult.displayValue, secondResult.displayValue].sort(),
+          ['blocked_by_active_call', 'calling'],
+        );
+        const blockedResult = [firstResult, secondResult]
+          .find((result) => result.displayValue === 'blocked_by_active_call');
+        assert.equal(blockedResult.record.activeCallId, 'telnyx-phone-leg-parallel-1');
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: firstStateId });
+    await VoiceFormulaState.removeAsync({ _id: secondStateId });
+  }
+});
+
+test('voice call formula reuses completed Telnyx state with legacy signature mismatch', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY', 'TELNYX_CONNECTION_ID']);
+  const stateId = 'voice:sheet-voice-test:sheet-1:T5:call';
+  const fetchCalls = [];
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url: String(url || ''), body: String(options.body || '') });
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({ data: { call_leg_id: 'unexpected-call' } });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      kind: 'call',
+      channelId: 'voice-telnyx-legacy-signature-test-channel',
+      requestSignature: 'legacy-signature',
+      status: 'completed',
+      computedValue: 'Call already completed',
+      displayValue: 'Call already completed',
+      record: {
+        type: 'voice.call_result',
+        provider: 'telnyx',
+        status: 'completed',
+        outcome: 'confirmed',
+        summary: 'Call already completed',
+        to: '+15551234567',
+        from: '+15557654321',
+        task: 'Ask a question',
+        jobId: 'voice-job-legacy-signature-1',
+        callId: 'telnyx-completed-leg-1',
+        endedAt: new Date().toISOString(),
+      },
+    });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-legacy-signature-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-legacy-signature-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'call',
+          channelLabel: 'voice-telnyx-legacy-signature-test',
+          phone: '+15551234567',
+          task: 'Ask a question',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'T5',
+        });
+
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.displayValue, 'Call already completed');
+        assert.equal(result.record.callId, 'telnyx-completed-leg-1');
+        assert.equal(fetchCalls.length, 0);
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('voice call formula never redials a terminal Telnyx state for the same cell', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY', 'TELNYX_CONNECTION_ID']);
+  const stateId = 'voice:sheet-voice-test:sheet-1:T6:call';
+  const fetchCalls = [];
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url: String(url || ''), body: String(options.body || '') });
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({ data: { call_leg_id: 'unexpected-redial' } });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      kind: 'call',
+      channelId: 'voice-telnyx-terminal-redial-test-channel',
+      requestSignature: 'old-signature',
+      status: 'completed',
+      computedValue: 'Original terminal result',
+      displayValue: 'Original terminal result',
+      record: {
+        type: 'voice.call_result',
+        provider: 'telnyx',
+        status: 'completed',
+        outcome: 'confirmed',
+        summary: 'Original terminal result',
+        to: '+15551234567',
+        from: '+15557654321',
+        task: 'Original task',
+        jobId: 'voice-job-terminal-redial-1',
+        callId: 'telnyx-terminal-leg-1',
+        endedAt: new Date().toISOString(),
+      },
+    });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-terminal-redial-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-terminal-redial-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'call',
+          channelLabel: 'voice-telnyx-terminal-redial-test',
+          phone: '+15559990000',
+          task: 'Changed task that would otherwise redial',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'T6',
+        });
+
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.displayValue, 'Original terminal result');
+        assert.equal(result.record.callId, 'telnyx-terminal-leg-1');
+        assert.equal(fetchCalls.length, 0);
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('Telnyx answered webhook starts OpenAI SIP bridge', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY', 'TELNYX_CONNECTION_ID']);
+  const stateId = 'voice:sheet-voice-test:sheet-1:T2:call';
+  const jobId = 'voice-job-telnyx-bridge-1';
+  const clientState = Buffer.from(JSON.stringify({ actionId: stateId, jobId })).toString('base64');
+  const fetchCalls = [];
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+
+  global.fetch = async (url, options = {}) => {
+    const href = String(url || '');
+    assert.equal(href, 'https://api.telnyx.com/v2/calls');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer test-telnyx-key');
+    const body = JSON.parse(String(options.body || '{}'));
+    fetchCalls.push(body);
+    assert.equal(body.to, 'sip:proj_test@sip.api.openai.com;transport=tls');
+    assert.equal(body.from, '+15557654321');
+    assert.equal(body.link_to, 'telnyx-phone-control-2');
+    assert.equal(body.bridge_intent, true);
+    assert.equal(body.bridge_on_answer, true);
+    assert.equal(body.sip_transport_protocol, 'TLS');
+    assert.deepEqual(body.sip_headers, [
+      { name: 'User-to-User', value: `mca-${Buffer.from(jobId).toString('base64url')}` },
+    ]);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          data: {
+            call_control_id: 'telnyx-openai-control-2',
+            call_leg_id: 'telnyx-openai-leg-2',
+            call_session_id: 'telnyx-session-2',
+          },
+        });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      channelId: 'voice-telnyx-bridge-test-channel',
+      status: 'calling',
+      record: {
+        type: 'voice.call_result',
+        provider: 'telnyx',
+        jobId,
+        callId: 'telnyx-phone-leg-2',
+        telnyxCallControlId: 'telnyx-phone-control-2',
+        task: 'Ask a question',
+        status: 'calling',
+      },
+    });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-bridge-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-bridge-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await processTelnyxStatusWebhook({
+          query: { actionId: stateId },
+          rawBody: Buffer.from('{}'),
+          body: {
+            data: {
+              id: 'evt-telnyx-answered-1',
+              event_type: 'call.answered',
+              payload: {
+                call_control_id: 'telnyx-phone-control-2',
+                call_leg_id: 'telnyx-phone-leg-2',
+                call_session_id: 'telnyx-session-2',
+                client_state: clientState,
+                from: '+15557654321',
+                to: '+15551234567',
+                direction: 'outgoing',
+                state: 'answered',
+              },
+            },
+          },
+          get() {
+            return '';
+          },
+        });
+        const state = await VoiceFormulaState.findOneAsync(stateId);
+        assert.equal(result.ok, true);
+        assert.equal(fetchCalls.length, 1);
+        assert.equal(state.status, 'bridging');
+        assert.equal(state.record.telnyxOpenAiCallControlId, 'telnyx-openai-control-2');
+        assert.equal(state.record.telnyxOpenAiCallLegId, 'telnyx-openai-leg-2');
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
 });
 
 test('voice call formula can start a Zadarma callback call', async () => {
@@ -1124,18 +1760,18 @@ test('OpenAI SIP webhook decodes action token from proxy header', async () => {
   }
 });
 
-test('OpenAI SIP webhook maps incoming call by voice job id', async () => {
+test('OpenAI SIP webhook maps incoming Telnyx call by User-to-User job token', async () => {
   await connectTestDb();
 
   const originalFetch = global.fetch;
-  const originalEnv = snapshotEnv(['OPENAI_API_KEY', 'ZADARMA_API_KEY', 'ZADARMA_API_SECRET']);
+  const originalEnv = snapshotEnv(['OPENAI_API_KEY', 'TELNYX_API_KEY', 'TELNYX_CONNECTION_ID']);
   const stateId = 'voice:sheet-voice-test:sheet-1:J1:call';
   const jobId = 'voice-job-test-openai-1';
   const calls = [];
 
   process.env.OPENAI_API_KEY = 'test-openai-key';
-  process.env.ZADARMA_API_KEY = 'test-zadarma-key';
-  process.env.ZADARMA_API_SECRET = 'test-zadarma-secret';
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
   global.fetch = async (url, options = {}) => {
     calls.push({ url: String(url || ''), body: String(options.body || '') });
     return {
@@ -1156,7 +1792,7 @@ test('OpenAI SIP webhook maps incoming call by voice job id', async () => {
       status: 'calling',
       record: {
         type: 'voice.call_result',
-        provider: 'zadarma',
+        provider: 'telnyx',
         jobId,
         task: 'Ask a question',
         status: 'calling',
@@ -1171,11 +1807,11 @@ test('OpenAI SIP webhook maps incoming call by voice job id', async () => {
         enabled: true,
         status: 'connected',
         settings: {
-          provider: 'zadarma',
+          provider: 'telnyx',
           fromNumber: '+15557654321',
-          zadarmaApiKeyRef: 'ZADARMA_API_KEY',
-          zadarmaApiSecretRef: 'ZADARMA_API_SECRET',
-          zadarmaCallbackFrom: '100',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
           openaiApiKeyRef: 'OPENAI_API_KEY',
         },
         createdAt: new Date(),
@@ -1190,8 +1826,8 @@ test('OpenAI SIP webhook maps incoming call by voice job id', async () => {
               call_id: 'call_job_test',
               sip_headers: [
                 {
-                  name: 'x-metacells-job-id',
-                  value: jobId,
+                  name: 'User-to-User',
+                  value: `mca-${Buffer.from(jobId).toString('base64url')}`,
                 },
               ],
             },
@@ -1330,6 +1966,286 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     assert.equal(state.record.transcript.length, 2);
     assert.equal(state.record.usage.total_tokens, 42);
   } finally {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('OpenAI transfer_to_user tool transfers Telnyx call to verified user phone', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const stateId = 'voice:sheet-voice-test:sheet-1:D2:call';
+  const userId = 'voice-handoff-user-test';
+  const fetchCalls = [];
+
+  class FakeWebSocket extends EventEmitter {
+    constructor() {
+      super();
+      this.sent = [];
+      FakeWebSocket.instance = this;
+    }
+
+    send(payload) {
+      this.sent.push(String(payload || ''));
+    }
+
+    close() {
+      this.emit('close');
+    }
+  }
+
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url: String(url || ''), options });
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          data: {
+            result: 'ok',
+          },
+        });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await AppUsers.removeAsync({ _id: userId });
+    await AppUsers.insertAsync({
+      _id: userId,
+      email: 'handoff@example.test',
+      handoffPhone: {
+        phoneNumber: '+358401234567',
+        verified: true,
+        verifiedAt: new Date().toISOString(),
+        handoffEnabled: true,
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      status: 'accepted',
+      record: {
+        type: 'voice.call_result',
+        provider: 'telnyx',
+        callId: 'telnyx-call-id',
+        telnyxCallControlId: 'telnyx-control-id',
+        openaiCallId: 'call_openai_transfer_test',
+        ownerUserId: userId,
+        jobId: 'job-transfer-test',
+        status: 'accepted',
+        task: 'Transfer if a human is requested.',
+      },
+    });
+
+    startOpenAICallMonitor({
+      channel: {
+        id: 'voice-transfer-test-channel',
+        label: 'voice-transfer-test',
+      },
+      settings: {
+        provider: 'telnyx',
+        apiBaseUrl: 'https://api.telnyx.test/v2',
+        telnyxApiKey: 'test-telnyx-key',
+        fromNumber: '+358942721719',
+        openaiApiKey: 'test-openai-key',
+      },
+      callId: 'call_openai_transfer_test',
+      actionId: stateId,
+      WebSocketClass: FakeWebSocket,
+    });
+
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'response.done',
+        response: {
+          id: 'resp-transfer',
+          status: 'completed',
+          output: [
+            {
+              type: 'function_call',
+              name: 'transfer_to_user',
+              call_id: 'tool-transfer-1',
+              arguments: JSON.stringify({
+                reason: 'The callee asked for a human.',
+                priority: 'urgent',
+              }),
+            },
+          ],
+        },
+      }),
+    );
+    await wait();
+    FakeWebSocket.instance.emit('close');
+    await wait();
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(
+      fetchCalls[0].url,
+      'https://api.telnyx.test/v2/calls/telnyx-control-id/actions/transfer',
+    );
+    const payload = JSON.parse(String(fetchCalls[0].options.body || '{}'));
+    assert.equal(payload.to, '+358401234567');
+    assert.equal(payload.from, '+358942721719');
+    assert.equal(payload.command_id, 'job-transfer-test-handoff');
+    const toolOutputMessage = FakeWebSocket.instance.sent
+      .map((payloadText) => JSON.parse(payloadText))
+      .find((message) => message.type === 'conversation.item.create');
+    assert.equal(toolOutputMessage.item.type, 'function_call_output');
+    assert.equal(JSON.parse(toolOutputMessage.item.output).status, 'transferred');
+
+    const state = await VoiceFormulaState.findOneAsync(stateId);
+    assert.equal(state.status, 'transferred');
+    assert.equal(state.record.outcome, 'transferred_to_user');
+    assert.equal(state.record.handoff.targetPhoneLast4, '4567');
+    assert.equal(state.record.systemEvents.length, 1);
+    assert.equal(state.record.systemEvents[0].type, 'transfer_to_user');
+  } finally {
+    global.fetch = originalFetch;
+    await AppUsers.removeAsync({ _id: userId });
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('OpenAI end_call tool hangs up Telnyx call and logs system event', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const stateId = 'voice:sheet-voice-test:sheet-1:D3:call';
+  const fetchCalls = [];
+
+  class FakeWebSocket extends EventEmitter {
+    constructor() {
+      super();
+      this.sent = [];
+      FakeWebSocket.instance = this;
+    }
+
+    send(payload) {
+      this.sent.push(String(payload || ''));
+    }
+
+    close() {
+      this.emit('close');
+    }
+  }
+
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url: String(url || ''), options });
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          data: {
+            result: 'ok',
+          },
+        });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      status: 'bridging',
+      record: {
+        type: 'voice.call_result',
+        provider: 'telnyx',
+        callId: 'telnyx-call-end-id',
+        telnyxCallControlId: 'telnyx-phone-control-end',
+        telnyxOpenAiCallControlId: 'telnyx-openai-control-end',
+        openaiCallId: 'call_openai_end_test',
+        jobId: 'job-end-test',
+        status: 'bridging',
+        task: 'Ask one question and end when answered.',
+      },
+    });
+
+    startOpenAICallMonitor({
+      channel: {
+        id: 'voice-end-test-channel',
+        label: 'voice-end-test',
+      },
+      settings: {
+        provider: 'telnyx',
+        apiBaseUrl: 'https://api.telnyx.test/v2',
+        telnyxApiKey: 'test-telnyx-key',
+        fromNumber: '+358942721719',
+        openaiApiKey: 'test-openai-key',
+      },
+      callId: 'call_openai_end_test',
+      actionId: stateId,
+      WebSocketClass: FakeWebSocket,
+    });
+
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'response.done',
+        response: {
+          id: 'resp-end',
+          status: 'completed',
+          output: [
+            {
+              type: 'function_call',
+              name: 'submit_call_report',
+              arguments: JSON.stringify({
+                outcome: 'confirmed',
+                summary: 'The callee confirmed the appointment.',
+                answered: true,
+                needsFollowup: false,
+                result: { appointmentConfirmed: true },
+              }),
+            },
+            {
+              type: 'function_call',
+              name: 'end_call',
+              call_id: 'tool-end-1',
+              arguments: JSON.stringify({
+                reason: 'The appointment was confirmed.',
+                outcome: 'confirmed',
+              }),
+            },
+          ],
+        },
+      }),
+    );
+    await wait();
+    FakeWebSocket.instance.emit('close');
+    await wait();
+
+    assert.equal(fetchCalls.length, 2);
+    assert.deepEqual(
+      fetchCalls.map((call) => call.url),
+      [
+        'https://api.telnyx.test/v2/calls/telnyx-phone-control-end/actions/hangup',
+        'https://api.telnyx.test/v2/calls/telnyx-openai-control-end/actions/hangup',
+      ],
+    );
+    const firstPayload = JSON.parse(String(fetchCalls[0].options.body || '{}'));
+    assert.equal(firstPayload.command_id, 'job-end-test-end');
+    const toolOutputMessage = FakeWebSocket.instance.sent
+      .map((payloadText) => JSON.parse(payloadText))
+      .find((message) => message.type === 'conversation.item.create');
+    assert.equal(toolOutputMessage.item.type, 'function_call_output');
+    assert.equal(JSON.parse(toolOutputMessage.item.output).status, 'completed');
+
+    const state = await VoiceFormulaState.findOneAsync(stateId);
+    assert.equal(state.status, 'completed');
+    assert.equal(state.record.outcome, 'confirmed');
+    assert.equal(state.record.result.appointmentConfirmed, true);
+    assert.equal(state.record.endCall.outcome, 'confirmed');
+    assert.equal(state.record.systemEvents.length, 1);
+    assert.equal(state.record.systemEvents[0].type, 'end_call');
+  } finally {
+    global.fetch = originalFetch;
     await VoiceFormulaState.removeAsync({ _id: stateId });
   }
 });

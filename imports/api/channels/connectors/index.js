@@ -7,6 +7,7 @@ import _FACEBOOK from './FACEBOOK.js';
 import _GITHUB from './GITHUB.js';
 import _GMAIL from './GMAIL.js';
 import _GOOGLEDRIVE from './GOOGLEDRIVE.js';
+import _GOOGLE_PLACES from './GOOGLE_PLACES.js';
 import _IMAP from './IMAP.js';
 import _INSTAGRAM from './INSTAGRAM.js';
 import _LINKEDIN from './LINKEDIN.js';
@@ -28,6 +29,7 @@ const ALL_MODULES = {
   './GITHUB.js': { default: _GITHUB },
   './GMAIL.js': { default: _GMAIL },
   './GOOGLEDRIVE.js': { default: _GOOGLEDRIVE },
+  './GOOGLE_PLACES.js': { default: _GOOGLE_PLACES },
   './IMAP.js': { default: _IMAP },
   './INSTAGRAM.js': { default: _INSTAGRAM },
   './LINKEDIN.js': { default: _LINKEDIN },

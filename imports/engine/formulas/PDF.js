@@ -35,6 +35,10 @@ export default defineFormula({
   signature: 'PDF(name, content)',
   summary:
     'Creates a PDF file attachment from content. Equivalent to FILE(name, content, "PDF").',
+  effectPolicy: {
+    operation: 'content:pdf',
+    oncePerInput: true,
+  },
   examples: ['`=PDF("invoice.pdf", A1)`', '`=PDF("report.pdf", B2)`'],
   execute: ({ args, helpers }) => {
     const hasExplicitContentArg = Array.isArray(args) && args.length > 1;

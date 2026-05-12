@@ -37,6 +37,7 @@ import {
   setGridRowHeight,
   updateGridTableSize,
 } from './grid-size-runtime.js';
+import { isTauriDesktopApp } from './browser-runtime.js';
 import { renderMentionTokensHtml } from './mention-token-highlight-runtime.js';
 
 function isProgressDisplayText(value) {
@@ -60,6 +61,29 @@ function getBillingTopUpPathFromText(value) {
   }
   var match = text.match(/\/billing\/top-up[^\s"'<>)]*/);
   return match ? String(match[0] || '') : '/billing/top-up';
+}
+
+function isDesktopAIProviderSetupError(value, errorTitle) {
+  if (!isTauriDesktopApp()) return false;
+  var lower = [value, errorTitle]
+    .map(function (entry) {
+      return String(entry == null ? '' : entry);
+    })
+    .join(' ')
+    .toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.indexOf("didn't provide an api key") !== -1 ||
+    lower.indexOf('did not provide an api key') !== -1 ||
+    lower.indexOf('no api key') !== -1 ||
+    lower.indexOf('missing api key') !== -1 ||
+    lower.indexOf('incorrect api key') !== -1 ||
+    lower.indexOf('invalid api key') !== -1 ||
+    lower.indexOf('authorization header using bearer') !== -1 ||
+    lower.indexOf('bearer your_key') !== -1 ||
+    (lower.indexOf('provider') !== -1 && lower.indexOf('not configured') !== -1) ||
+    (lower.indexOf('api key') !== -1 && lower.indexOf('401') !== -1)
+  );
 }
 
 function isFiniteNumber(value) {
@@ -612,6 +636,10 @@ export class GridManager {
             "<span class='cell-waiting-dot cell-waiting-dot-c'></span>" +
             "<span class='cell-waiting-dot cell-waiting-dot-d'></span>" +
             '</span>';
+        } else if (isDesktopAIProviderSetupError(value, opts.errorTitle)) {
+          output.innerHTML =
+            "<span class='cell-billing-error-text'>AI provider setup needed</span>" +
+            "<a class='cell-billing-top-up-link' href='/settings?tab=ai'>Setup AI provider</a>";
         } else if (billingTopUpPath) {
           output.innerHTML =
             "<span class='cell-billing-error-text'>Balance low</span>" +

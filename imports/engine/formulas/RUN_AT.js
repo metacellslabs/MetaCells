@@ -65,6 +65,10 @@ export default defineFormula({
   signature: 'RUN_AT(when, target, [with_confirmation])',
   summary:
     'Registers an explicit scheduled invocation at a specific date/time without executing the target during formula evaluation.',
+  effectPolicy: {
+    operation: 'schedule-run-at',
+    oncePerInput: true,
+  },
   examples: [
     '`=RUN_AT("2026-04-20 09:00", @A1)`',
     '`=RUN_AT("2026-04-20T09:00:00+03:00", @A1, false)`',

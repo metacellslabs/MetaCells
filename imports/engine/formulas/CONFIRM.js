@@ -64,12 +64,17 @@ function parseDeferredActionSource(rawValue) {
 
 export default defineFormula({
   name: 'CONFIRM',
-  signature: 'CONFIRM(message, media, channel_action)',
+  signature: 'CONFIRM(message, [media], [channel_action])',
   summary:
     'Requests a human confirmation, optionally defers a supported channel formula until approval, and returns either TRUE/FALSE or the deferred action result.',
+  effectPolicy: {
+    operation: 'confirm-action',
+    oncePerInput: true,
+  },
   examples: [
     '`=CONFIRM("Publish this post?", @B1)`',
     '`=CONFIRM("Publish this post?", @B1, INSTAGRAM_POST(@B1, C1))`',
+    '`=CONFIRM("Place this call?", CALL(A2, "Ask if they are available"))`',
   ],
   execute: ({ args, helpers, engine, options, sheetId, cellId }) => {
     const normalizedArgs = Array.isArray(args) ? args : [];

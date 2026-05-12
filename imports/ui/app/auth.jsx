@@ -18,6 +18,7 @@ import {
 import { closeWorkbookEventSocket } from '../../../lib/transport/ws-client.js';
 import { useLocation, useNavigate } from './router.jsx';
 import { MetaCellsLogo } from './components/MetaCellsLogo.jsx';
+import { isTauriDesktopApp } from '../metacell/runtime/browser-runtime.js';
 
 const AuthContext = createContext(null);
 
@@ -87,6 +88,7 @@ function isSafeRelativeAppPath(value) {
 }
 
 function buildFirstSignInBillingPath(returnTo) {
+  if (isTauriDesktopApp()) return '/settings?tab=ai';
   const normalizedReturnTo = isSafeRelativeAppPath(returnTo) ? normalizeText(returnTo) : '/';
   const pathname = normalizedReturnTo.split('?')[0].split('#')[0] || '/';
   if (pathname === '/billing' || pathname.startsWith('/billing/')) {
@@ -99,6 +101,7 @@ function buildFirstSignInBillingPath(returnTo) {
 }
 
 function shouldShowFirstSignInBilling(user, returnTo) {
+  if (isTauriDesktopApp()) return false;
   if (!(user && user.firstSignIn === true)) return false;
   const normalizedReturnTo = isSafeRelativeAppPath(returnTo) ? normalizeText(returnTo) : '/';
   const pathname = normalizedReturnTo.split('?')[0].split('#')[0] || '/';

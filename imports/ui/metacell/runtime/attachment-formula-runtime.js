@@ -1,6 +1,6 @@
 function parseNamedAttachmentFormula(rawValue) {
   var text = String(rawValue || '').trim();
-  var match = /^\s*=\s*(PDF|DOCX|FILE)\s*\(\s*(["'])(.*?)\2/i.exec(text);
+  var match = /^\s*=\s*(PDF|DOCX|XLS|XSL|FILE)\s*\(\s*(["'])(.*?)\2/i.exec(text);
   if (!match) return null;
   return {
     kind: String(match[1] || '').toUpperCase(),
@@ -50,6 +50,17 @@ export function inferAttachmentFromFormulaRaw(rawValue) {
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       generated: true,
       generatedAs: 'DOCX_MD',
+      content: '',
+      encoding: 'utf8',
+    };
+  }
+
+  if (kind === 'XLS' || kind === 'XSL') {
+    return {
+      name: name || 'Attached file.xlsx',
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      generated: true,
+      generatedAs: 'XLSX',
       content: '',
       encoding: 'utf8',
     };

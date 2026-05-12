@@ -1258,7 +1258,7 @@ async function executeDeferredAction(request) {
   );
   const storageService = new StorageService(
     new WorkbookStorageAdapter(workbook, {
-      sheetDocumentId: String(sheetDocumentId || ''),
+      sheetDocumentId: normalizeId(current.sheetDocumentId),
     }),
   );
   const aiService = {
@@ -2674,17 +2674,19 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
     if (!waitStep) continue;
     const pendingInvocation = asPlainObject(asPlainObject(waitStep.output).pendingInvocation);
     const rawInteraction = pendingInvocation.interaction || pendingInvocation.interactionSpec;
-    if (!rawInteraction || typeof rawInteraction !== 'object') continue;
-    const interaction = ensureInteractAssistantOpener({
-      ...normalizeInteractPayload(rawInteraction),
-      sourceKind:
-        normalizeText(rawInteraction.sourceKind) || 'runtime-step',
-      control: {
-        kind: 'virtual-formula-run',
-        runId,
-        stepId: normalizeText(waitStep.stepId) || 'await-external',
-      },
-    });
+    const interaction =
+      rawInteraction && typeof rawInteraction === 'object'
+        ? ensureInteractAssistantOpener({
+            ...normalizeInteractPayload(rawInteraction),
+            sourceKind:
+              normalizeText(rawInteraction.sourceKind) || 'runtime-step',
+            control: {
+              kind: 'virtual-formula-run',
+              runId,
+              stepId: normalizeText(waitStep.stepId) || 'await-external',
+            },
+          })
+        : null;
     try {
       await ensureActionRequest({
         actorId: normalizedActorId,
@@ -2711,7 +2713,9 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
           normalizeText(pendingInvocation.statusText) ||
           'Review this runtime step before execution continues.',
         originLabel: `${normalizeId(run.activeSheetId)}!${normalizeText(run.rootCellId).toUpperCase()}`,
-        interactionSpec: interaction,
+        media: pendingInvocation.media,
+        deferredAction: pendingInvocation.deferredAction,
+        ...(interaction ? { interactionSpec: interaction } : {}),
       });
       materializedCount += 1;
     } catch (error) {
@@ -3049,7 +3053,7 @@ export async function listPendingActionRequestsForActor(actorId, options = {}) {
     sort,
     limit: Math.max(limit * 4, 50),
   }).fetchAsync()).filter(matchesActor);
-  if (!rows.length && opts.materialize === true) {
+  if (!rows.length && opts.materialize !== false) {
     await maybeMaterializePendingActionRequestsForActor(normalizedActorId, opts);
     rows = (await ActionRequests.find(query, {
       sort,

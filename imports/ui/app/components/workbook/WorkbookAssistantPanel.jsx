@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isTauriDesktopApp } from '../../../metacell/runtime/browser-runtime.js';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
 
 function parseBillingTopUpMessage(content) {
@@ -11,9 +12,17 @@ function parseBillingTopUpMessage(content) {
     return null;
   }
   const match = text.match(/\/billing\/top-up[^\s"'<>)]*/);
+  if (isTauriDesktopApp()) {
+    return {
+      text: 'Configure your AI provider key',
+      path: '/settings?tab=ai',
+      label: 'Open AI Providers',
+    };
+  }
   return {
     text: 'Balance low',
     path: match ? String(match[0] || '') : '/billing/top-up',
+    label: 'Top up',
   };
 }
 
@@ -24,7 +33,7 @@ function AssistantMessageBody({ content }) {
       <>
         <span>{billing.text}</span>
         <a className="assistant-chat-billing-link" href={billing.path}>
-          Top up
+          {billing.label}
         </a>
       </>
     );

@@ -14,6 +14,7 @@ use std::{
 use std::os::unix::fs as unix_fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, HELP_SUBMENU_ID};
 use tauri::{Manager, RunEvent, WebviewWindow};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -357,6 +358,27 @@ fn desktop_open_url(url: String) -> Result<(), String> {
 
 fn main() {
   let app = tauri::Builder::default()
+    .menu(|app| {
+      let menu = Menu::default(app)?;
+      let about_metadata = AboutMetadata {
+        name: Some(String::from("MetaCells")),
+        version: Some(app.package_info().version.to_string()),
+        copyright: Some(String::from(
+          "Created by Yury Zubarovskiy 2026, all rights reserved",
+        )),
+        authors: Some(vec![String::from("Yury Zuabrovskiy")]),
+        ..Default::default()
+      };
+      let about = PredefinedMenuItem::about(app, Some("About"), Some(about_metadata))?;
+      for item in menu.items()? {
+        if let Some(submenu) = item.as_submenu() {
+          if submenu.id().as_ref() == HELP_SUBMENU_ID {
+            submenu.append(&about)?;
+          }
+        }
+      }
+      Ok(menu)
+    })
     .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
       if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -705,6 +727,8 @@ fn start_bundled_backend(
 
   let mut web_extra_env = vec![
     ("METACELLS_ROLE", "web".to_string()),
+    ("METACELLS_DESKTOP_RUNTIME", "true".to_string()),
+    ("METACELLS_BILLING_DISABLED", "true".to_string()),
     ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
     ("METACELLS_NATS_URL", nats_url.clone()),
     ("NATS_URL", nats_url.clone()),
@@ -732,6 +756,8 @@ fn start_bundled_backend(
   if !worker_entry.as_os_str().is_empty() {
     let mut worker_extra_env = vec![
       ("METACELLS_ROLE", "worker".to_string()),
+      ("METACELLS_DESKTOP_RUNTIME", "true".to_string()),
+      ("METACELLS_BILLING_DISABLED", "true".to_string()),
       ("METACELLS_JOBS_BACKEND", "jetstream".to_string()),
       ("METACELLS_NATS_URL", nats_url.clone()),
       ("NATS_URL", nats_url.clone()),

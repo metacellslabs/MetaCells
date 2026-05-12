@@ -273,7 +273,7 @@ export function buildAttachmentHref(grid, attachment) {
   var contentArtifactId = String(meta.contentArtifactId || '').trim();
   if (
     contentArtifactId &&
-    (generatedAs === 'DOCX_MD' || generatedAs === 'PDF')
+    (generatedAs === 'DOCX_MD' || generatedAs === 'PDF' || generatedAs === 'XLSX')
   ) {
     return buildGeneratedAttachmentServerHref({
       name: String(meta.name || '').trim(),
@@ -313,6 +313,17 @@ export function buildAttachmentHref(grid, attachment) {
       ';base64,' +
       buildSimplePdfBase64(String(content))
     );
+  }
+  if (generatedAs === 'XLSX') {
+    return buildGeneratedAttachmentServerHref({
+      name: String(meta.name || '').trim(),
+      type: mimeType,
+      content: String(content),
+      contentArtifactId: contentArtifactId,
+      encoding: encoding || 'utf8',
+      generated: meta.generated === true,
+      generatedAs: 'XLSX',
+    });
   }
   if (encoding === 'base64') {
     return 'data:' + mimeType + ';base64,' + String(content);

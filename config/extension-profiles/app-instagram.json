@@ -38,6 +38,11 @@
       "enabled": true
     },
     {
+      "id": "metacells.channels.google-places",
+      "version": "local",
+      "enabled": true
+    },
+    {
       "id": "metacells.channels.voice",
       "version": "local",
       "enabled": true

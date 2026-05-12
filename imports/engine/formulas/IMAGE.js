@@ -19,6 +19,10 @@ export default defineFormula({
   signature: 'IMAGE(prompt)',
   summary:
     'Generates an image attachment from text when the active AI provider supports image generation.',
+  effectPolicy: {
+    operation: 'ai:image',
+    oncePerInput: true,
+  },
   examples: ['`=IMAGE(@text)`', '`=IMAGE("minimal product photo on white background")`'],
   execute: ({ args, engine, sheetId, cellId, helpers, options }) => {
     const prompt = String(
@@ -43,6 +47,7 @@ export default defineFormula({
         ...(options && options.interactionQueueMeta
           ? { interaction: options.interactionQueueMeta }
           : {}),
+        forceRefresh: !!(options && options.forceRefreshAI),
         formulaKind: 'image',
         triggeredBy:
           options && options.manualTriggerAI

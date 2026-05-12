@@ -25,6 +25,7 @@ import { getWorkbookCellRecord } from '../sheets/cell-record-helpers.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { getCardProviderBlueprintById } from '../channels/extensions/card-provider/registry.js';
 import { getSocialProviderBlueprintById } from '../channels/extensions/social-provider/registry.js';
+import { sendMobilePushForAutomationRun } from '../push/index.js';
 import {
   externalizeVirtualFormulaCheckpointPayloadValue,
   externalizeVirtualFormulaPayloadValue,
@@ -2368,6 +2369,45 @@ function isStepReady(step, completedStepIds) {
   return dependsOn.every((item) => completedStepIds.has(String(item || '').trim()));
 }
 
+async function maybeSendMobileAutomationRunCompletedPush(runId) {
+  const normalizedRunId = String(runId || '').trim();
+  if (!normalizedRunId) return;
+  const run = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+  if (!run || run.mobileCompletionPushSentAt) return;
+  const userId = String(run.mobileClientUserId || '').trim();
+  const jobId = String(run.mobileClientJobId || '').trim();
+  if (!userId || !jobId) return;
+
+  await VirtualFormulaRuns.updateAsync(
+    {
+      _id: normalizedRunId,
+      mobileCompletionPushSentAt: { $exists: false },
+    },
+    {
+      $set: {
+        mobileCompletionPushSentAt: new Date(),
+      },
+    },
+  );
+
+  try {
+    await sendMobilePushForAutomationRun({
+      runId: normalizedRunId,
+      jobId,
+      userId,
+      title: String(run.mobileAutomationTitle || '').trim() || 'Formula completed',
+      body: String(run.statusText || '').trim() || 'Open the result in MetaCells.',
+    });
+  } catch (error) {
+    await VirtualFormulaRuns.updateAsync(normalizedRunId, {
+      $set: {
+        mobileCompletionPushErrorAt: new Date(),
+        mobileCompletionPushError: String(error && error.message ? error.message : error || '').trim(),
+      },
+    });
+  }
+}
+
 async function completeRunStepInternal(run, step, patch) {
   const next = asPlainObject(patch);
   const nextStatus = String(next.status || 'completed').trim().toLowerCase() || 'completed';
@@ -2460,6 +2500,9 @@ async function completeRunStepInternal(run, step, patch) {
     ).trim(),
   });
   if (nextRun && isTerminalRunStatus(nextRun.status)) {
+    if (String(nextRun.status || '').trim().toLowerCase() === 'completed') {
+      await maybeSendMobileAutomationRunCompletedPush(nextRun._id);
+    }
     await compactRunArtifacts(nextRun._id);
     return {
       run: await getVirtualFormulaRunByIdHydrated(nextRun._id),

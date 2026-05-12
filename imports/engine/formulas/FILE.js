@@ -64,6 +64,10 @@ export default defineFormula({
   name: 'FILE',
   signature: 'FILE(name, content, [type])',
   summary: 'Creates a downloadable file attachment from content.',
+  effectPolicy: {
+    operation: 'content:file',
+    oncePerInput: true,
+  },
   examples: [
     '`=FILE("report.txt", A1)`',
     '`=FILE("report.pdf", A1, "PDF")`',

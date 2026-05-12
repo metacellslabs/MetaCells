@@ -112,6 +112,11 @@ Fill at least:
 - `METACELLS_GOOGLE_CLIENT_ID`
 - `METACELLS_GOOGLE_CLIENT_SECRET`
 
+Enable server-side scheduled formula runs so `=RUN_AT` and `=RUN_ON` can enqueue
+durable jobs from workbook and mobile formula execution:
+
+- `METACELLS_ENABLE_SERVER_SCHEDULES=true`
+
 If mobile push is enabled, also fill:
 
 - `METACELLS_FIREBASE_*`
@@ -385,9 +390,26 @@ ZADARMA_SIP_ID=997105
 METACELLS_ZADARMA_CALLBACK_PREDICTED=1
 ```
 
-The Settings UI intentionally hides the `voice` connector; `=call(...)` resolves
-the system provider from env and only falls back to user `communicationChannels`
-for non-production/custom setups.
+Telnyx can also run as the system-level `=call(...)` provider. It uses Telnyx
+Call Control to create an OpenAI SIP leg first, then creates and bridges the
+PSTN leg to the target phone number:
+
+```text
+METACELLS_SYSTEM_VOICE_PROVIDER=telnyx
+METACELLS_VOICE_CALLS_ENABLED=1
+METACELLS_VOICE_SIP_DESTINATION_URI=sip:proj_...@sip.api.openai.com;transport=tls
+TELNYX_API_KEY=<secret>
+TELNYX_CONNECTION_ID=<Call Control App connection_id>
+TELNYX_FROM_NUMBER=+358942721719
+TELNYX_SMS_FROM_NUMBER=+358942721719
+TELNYX_PUBLIC_KEY=<Mission Control webhook public key>
+OPENAI_API_KEY=<secret>
+OPENAI_WEBHOOK_SECRET=<secret>
+```
+
+The Settings UI intentionally hides the `voice` connector; production `=call(...)`
+is inert unless `METACELLS_VOICE_CALLS_ENABLED=1` is set, then resolves the
+system provider from env.
 
 Production verification sequence:
 
@@ -396,7 +418,7 @@ getent ahostsv4 sip.metacells.dev
 docker ps --filter name=metacells-sip-proxy --format "{{.Names}} {{.Status}}"
 ss -lntu | grep -E ':5060'
 docker logs --since 10m metacells-sip-proxy | grep -E 'metacells-sip|INVITE|REGISTER|rejected|relay'
-docker compose -f docker-compose.server.yml logs --since=10m web worker | grep -E 'voice.call|openai|zadarma|realtime.call|webhook|SIP'
+docker compose -f docker-compose.server.yml logs --since=10m web worker | grep -E 'voice.call|openai|zadarma|telnyx|realtime.call|webhook|SIP'
 ```
 
 Interpretation:
@@ -424,7 +446,8 @@ Observed 2026-04-30 state:
 For the current production app deployment:
 
 - public app origin: `https://app.metacells.dev`
-- backend/origin host: `app.metacells.dev`
+- use root@178.104.211.23 for server access and deploys
+- backend/origin host: `app.metacells.dev` (under CloudFlare proxy)
 - server deploy path: `/opt/MetaCells` (this directory is the `apps/app`
   application root, not the workspace root)
 - SSH transport may use the operator host alias `metacells.prod`, but

@@ -56,6 +56,10 @@ export default defineFormula({
   name: 'SET_NAME',
   signature: 'SET_NAME(cell_ref, name)',
   summary: 'Assigns or clears a workbook name for a target cell or range.',
+  effectPolicy: {
+    operation: 'set-name',
+    oncePerInput: true,
+  },
   examples: [
     '`=SET_NAME(@C4, "customer_total")`',
     '`=SET_NAME(@C4, @A4)`',

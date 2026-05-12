@@ -49,6 +49,10 @@ export const googleDriveChannelFormulaDefinitions = [
     signature: 'DRIVE_SEARCH(query, [channelLabel], [limit])',
     summary:
       'Searches Google Drive files and spills `id`, `name`, `mimeType`, and `url` into the sheet.',
+    effectPolicy: {
+      operation: 'channel:google-drive:search',
+      oncePerInput: true,
+    },
     examples: [
       '`=DRIVE_SEARCH("invoice")`',
       '`=DRIVE_SEARCH("quarterly report", "drive")`',
@@ -74,6 +78,10 @@ export const googleDriveChannelFormulaDefinitions = [
     signature: 'DRIVE_FILE(fileId, [channelLabel])',
     summary:
       'Downloads a Google Drive file as a workbook attachment so `@thatCell` resolves to its content.',
+    effectPolicy: {
+      operation: 'channel:google-drive:file',
+      oncePerInput: true,
+    },
     examples: [
       '`=DRIVE_FILE(A2)`',
       '`=DRIVE_FILE("1AbCdEfGh", "drive")`',
@@ -95,6 +103,10 @@ export const googleDriveChannelFormulaDefinitions = [
     aliases: ['GOOGLE_DRIVE_FILE_TEXT'],
     signature: 'DRIVE_FILE_TEXT(fileId, [channelLabel])',
     summary: 'Downloads a Google Drive file and returns extracted text content.',
+    effectPolicy: {
+      operation: 'channel:google-drive:file-text',
+      oncePerInput: true,
+    },
     examples: [
       '`=DRIVE_FILE_TEXT(A2)`',
       '`=DRIVE_FILE_TEXT("1AbCdEfGh", "drive")`',

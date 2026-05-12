@@ -102,3 +102,31 @@ test('billing checks managed provider balance and triggers configured top-up web
     restoreEnv(previous);
   }
 });
+
+test('billing disabled runtime skips managed provider balance checks even when forced', async () => {
+  await connectTestDb();
+  const envKeys = [
+    'METACELLS_BILLING_DISABLED',
+    'BILLING_MANAGED_PROVIDER_IDS',
+    'BILLING_PROVIDER_BALANCE_CHECK_ENABLED',
+  ];
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  process.env.METACELLS_BILLING_DISABLED = 'true';
+  process.env.BILLING_MANAGED_PROVIDER_IDS = 'deepseek';
+  process.env.BILLING_PROVIDER_BALANCE_CHECK_ENABLED = 'true';
+  try {
+    const result = await checkManagedProviderBalances({
+      force: true,
+      fetchImpl: async () => {
+        throw new Error('fetch should not be called when billing is disabled');
+      },
+    });
+
+    assert.equal(result.checked, 0);
+    assert.equal(result.skipped, true);
+    assert.equal(result.reason, 'billing_disabled');
+    assert.deepEqual(result.providers, []);
+  } finally {
+    restoreEnv(previous);
+  }
+});

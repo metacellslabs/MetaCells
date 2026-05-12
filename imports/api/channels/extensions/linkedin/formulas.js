@@ -101,6 +101,10 @@ export const linkedinChannelFormulaDefinitions = [
     signature: 'LINKEDIN_PAGES([channel])',
     summary:
       'Lists LinkedIn company pages available to the connected account. Use the first column as the page author for LINKEDIN_POST.',
+    effectPolicy: {
+      operation: 'channel:linkedin:pages',
+      oncePerInput: true,
+    },
     examples: [
       '`=LINKEDIN_PAGES()`',
       '`=LINKEDIN_POST(A2, @page)`',
@@ -120,6 +124,10 @@ export const linkedinChannelFormulaDefinitions = [
     signature: 'LINKEDIN_POST(text, [mediaUrl], [author])',
     summary:
       'Publishes a LinkedIn post from workbook text, optionally with a public media URL or company page author.',
+    effectPolicy: {
+      operation: 'channel:linkedin:post',
+      oncePerInput: true,
+    },
     examples: [
       '`=LINKEDIN_POST("Our launch update is live.")`',
       '`=LINKEDIN_POST(A2)`',

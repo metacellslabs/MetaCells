@@ -2071,6 +2071,18 @@ export function SettingsGeneralSection({
   desktopUpdateState,
   onCheckDesktopUpdate,
   onInstallDesktopUpdate,
+  voiceCallsEnabled,
+  handoffPhone,
+  handoffPhoneDraft,
+  onHandoffPhoneDraftChange,
+  handoffCodeDraft,
+  onHandoffCodeDraftChange,
+  onSendHandoffPhoneCode,
+  sendingHandoffCode,
+  onVerifyHandoffPhoneCode,
+  verifyingHandoffCode,
+  onClearHandoffPhone,
+  clearingHandoffPhone,
 }) {
   const showDesktopUpdater = desktopUpdateState && desktopUpdateState.supported;
   const desktopUpdateAvailable =
@@ -2137,6 +2149,81 @@ export function SettingsGeneralSection({
           >
             {savingWorkbookUiSettings ? 'Saving...' : 'Save UI settings'}
           </button>
+        </div>
+      </div>
+
+      <div className="settings-provider-card settings-general-card">
+        <div className="settings-provider-head">
+          <strong>Call handoff phone</strong>
+          <span className="settings-status">
+            {voiceCallsEnabled
+              ? handoffPhone?.verified
+                ? 'verified'
+                : 'verification required'
+              : 'disabled'}
+          </span>
+        </div>
+        <div className="settings-field-grid settings-field-grid-two">
+          <div className="settings-field">
+            <label className="settings-label" htmlFor="handoff-phone-number">
+              Phone number
+            </label>
+            <input
+              id="handoff-phone-number"
+              className="settings-input"
+              type="tel"
+              value={String(handoffPhoneDraft || '')}
+              onChange={(event) => onHandoffPhoneDraftChange(event.target.value)}
+              placeholder="+358401234567"
+              disabled={!voiceCallsEnabled}
+            />
+          </div>
+          <div className="settings-field">
+            <label className="settings-label" htmlFor="handoff-phone-code">
+              SMS code
+            </label>
+            <input
+              id="handoff-phone-code"
+              className="settings-input"
+              type="text"
+              inputMode="numeric"
+              value={String(handoffCodeDraft || '')}
+              onChange={(event) => onHandoffCodeDraftChange(event.target.value)}
+              placeholder="6 digits"
+              disabled={!voiceCallsEnabled}
+            />
+          </div>
+        </div>
+        <p className="settings-provider-note">
+          OpenAI voice calls can transfer to this verified phone when the agent calls
+          the handoff tool. Verification uses Telnyx SMS and is available only when
+          production voice calls are enabled.
+        </p>
+        <div className="settings-actions">
+          <button
+            type="button"
+            onClick={onSendHandoffPhoneCode}
+            disabled={!voiceCallsEnabled || !!sendingHandoffCode}
+          >
+            {sendingHandoffCode ? 'Sending...' : 'Send SMS code'}
+          </button>
+          <button
+            type="button"
+            onClick={onVerifyHandoffPhoneCode}
+            disabled={!voiceCallsEnabled || !!verifyingHandoffCode || !String(handoffCodeDraft || '').trim()}
+          >
+            {verifyingHandoffCode ? 'Verifying...' : 'Verify phone'}
+          </button>
+          {handoffPhone?.phoneNumber ? (
+            <button
+              type="button"
+              className="settings-danger-button"
+              onClick={onClearHandoffPhone}
+              disabled={!voiceCallsEnabled || !!clearingHandoffPhone}
+            >
+              {clearingHandoffPhone ? 'Removing...' : 'Remove'}
+            </button>
+          ) : null}
         </div>
       </div>
 

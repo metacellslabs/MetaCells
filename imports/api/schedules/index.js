@@ -478,6 +478,215 @@ function buildRunOnInvocationDoc(
   };
 }
 
+function buildRuntimeScheduleInvocationDoc({
+  sheetDocumentId,
+  workbook,
+  sheetId,
+  cellId,
+  cell,
+  registration,
+  normalizedSchedule,
+}) {
+  const sourceRegistration = isPlainObject(registration) ? registration : {};
+  const formulaName = normalizeText(sourceRegistration.formulaName).toUpperCase();
+  const target = sourceRegistration.target || null;
+  if (!sheetDocumentId || !sheetId || !cellId || !formulaName || !target || !normalizedSchedule) {
+    return null;
+  }
+  const now = new Date();
+  const registrationKind =
+    formulaName === 'RUN_ON' ? 'formula-run-on' : 'formula-run-at';
+  const scheduleInput =
+    formulaName === 'RUN_ON'
+      ? {
+          kind: 'description',
+          raw: String(sourceRegistration.description || ''),
+        }
+      : {
+          kind: 'datetime',
+          raw: String(sourceRegistration.when || ''),
+        };
+  const doc = {
+    _id: scheduledInvocationIdForCell(sheetDocumentId, sheetId, cellId),
+    ...buildCellOwnerSelector(sheetDocumentId, sheetId, cellId),
+    sheetName: findSheetNameById(workbook, sheetId),
+    registrationKind,
+    formulaName,
+    scheduleInput,
+    scheduleSpec: normalizedSchedule,
+    target,
+    withConfirmation: sourceRegistration.withConfirmation !== false,
+    timezone: String(normalizedSchedule.timezone || '').trim(),
+    status: 'active',
+    nextRunAt: computeCellScheduleNextRun(normalizedSchedule, now),
+    lastRunAt: null,
+    lastRunId: '',
+    lastKnownSource: getCellSourceText(cell),
+    lastKnownValue: getCellRuntimeValueText(cell),
+    updatedAt: now,
+  };
+  if (formulaName === 'RUN_ON') {
+    doc.cellRunToken = buildCellRunToken({
+      sheetDocumentId,
+      workbook,
+      activeSheetId: sheetId,
+      sourceCellId: cellId,
+    });
+  }
+  return doc;
+}
+
+async function upsertScheduledInvocationDoc(invocationDoc) {
+  if (!invocationDoc || !invocationDoc._id) return null;
+  const existingDoc = await ScheduledInvocations.findOneAsync(invocationDoc._id);
+  const existingNextRunAt =
+    existingDoc && existingDoc.nextRunAt instanceof Date
+      ? existingDoc.nextRunAt
+      : null;
+  const existingStatus = normalizeScheduleStatus(existingDoc && existingDoc.status);
+  const invocationChanged =
+    JSON.stringify(
+      existingDoc
+        ? {
+            scheduleInput: existingDoc.scheduleInput || null,
+            scheduleSpec: existingDoc.scheduleSpec || null,
+            target: existingDoc.target || null,
+            withConfirmation: existingDoc.withConfirmation !== false,
+          }
+        : null,
+    ) !==
+    JSON.stringify({
+      scheduleInput: invocationDoc.scheduleInput || null,
+      scheduleSpec: invocationDoc.scheduleSpec || null,
+      target: invocationDoc.target || null,
+      withConfirmation: invocationDoc.withConfirmation !== false,
+    });
+  let shouldEnqueue = !existingDoc || invocationChanged || !existingNextRunAt;
+  if (existingStatus === 'disabled' && invocationChanged) {
+    invocationDoc.status = 'active';
+  } else if (existingStatus !== 'active') {
+    invocationDoc.status = existingStatus;
+    invocationDoc.nextRunAt = null;
+    shouldEnqueue = false;
+  } else if (
+    !invocationChanged &&
+    existingNextRunAt &&
+    existingNextRunAt.getTime() > Date.now()
+  ) {
+    invocationDoc.nextRunAt = existingNextRunAt;
+    shouldEnqueue = false;
+  }
+  if (invocationChanged && existingDoc) {
+    await removePendingScheduledInvocationJobs([existingDoc._id]);
+  }
+  await ScheduledInvocations.upsertAsync(
+    { _id: invocationDoc._id },
+    {
+      $set: {
+        ...invocationDoc,
+        lastRunAt:
+          existingDoc && existingDoc.lastRunAt instanceof Date
+            ? existingDoc.lastRunAt
+            : null,
+        lastRunId: String((existingDoc && existingDoc.lastRunId) || ''),
+      },
+      $setOnInsert: {
+        createdAt: new Date(),
+      },
+    },
+  );
+  if (shouldEnqueue && invocationDoc.nextRunAt instanceof Date) {
+    await enqueueNextScheduledInvocationRun(invocationDoc);
+  }
+  const updatedDoc = await ScheduledInvocations.findOneAsync(invocationDoc._id);
+  const effectiveDoc = updatedDoc || invocationDoc;
+  publishSchedulesEvent('schedules.invocation.updated', {
+    scheduleId: effectiveDoc._id,
+    sheetDocumentId: effectiveDoc.sheetDocumentId,
+    sheetId: effectiveDoc.sheetId,
+    cellId: effectiveDoc.cellId,
+    status: effectiveDoc.status,
+    nextRunAt: effectiveDoc.nextRunAt,
+    action: existingDoc ? 'runtime-update' : 'runtime-create',
+  });
+  await patchScheduledInvocationOwnerDisplay(effectiveDoc);
+  return effectiveDoc;
+}
+
+export async function registerRuntimeScheduleInvocation({
+  sheetDocumentId,
+  workbook,
+  sheetId,
+  cellId,
+  cell,
+  scheduleInvocation,
+  queueMeta,
+} = {}) {
+  if (!areServerSideSchedulesEnabled()) return null;
+  const source = isPlainObject(scheduleInvocation) ? scheduleInvocation : null;
+  if (!source) return null;
+  const formulaName = normalizeText(source.formulaName).toUpperCase();
+  if (formulaName !== 'RUN_AT' && formulaName !== 'RUN_ON') return null;
+  const ownerSheetDocumentId = normalizeText(sheetDocumentId);
+  const ownerSheetId = normalizeText(sheetId);
+  const ownerCellId = normalizeText(cellId).toUpperCase();
+  if (!ownerSheetDocumentId || !ownerSheetId || !ownerCellId) return null;
+  const target = resolveRunAtTargetForWorkbook(
+    workbook || {},
+    ownerSheetId,
+    source.targetRaw,
+  );
+  if (!target) {
+    throw new Error(`${formulaName} target could not be resolved`);
+  }
+  let normalizedSchedule = null;
+  if (formulaName === 'RUN_AT') {
+    normalizedSchedule = normalizeCellSchedule({
+      kind: 'once',
+      datetime: String(source.when || ''),
+    });
+  } else {
+    normalizedSchedule = await normalizeRunOnDescriptionToScheduleSpec(
+      source.description,
+      queueMeta || {},
+    );
+  }
+  if (!normalizedSchedule) {
+    throw new Error(`${formulaName} schedule could not be resolved`);
+  }
+  const invocationDoc = buildRuntimeScheduleInvocationDoc({
+    sheetDocumentId: ownerSheetDocumentId,
+    workbook: workbook || {},
+    sheetId: ownerSheetId,
+    cellId: ownerCellId,
+    cell: cell || getWorkbookCellRecord(workbook || {}, ownerSheetId, ownerCellId),
+    registration: {
+      ...source,
+      formulaName,
+      target,
+    },
+    normalizedSchedule,
+  });
+  const updatedDoc = await upsertScheduledInvocationDoc(invocationDoc);
+  if (!updatedDoc) return null;
+  return {
+    scheduleId: String(updatedDoc._id || ''),
+    sheetDocumentId: String(updatedDoc.sheetDocumentId || ''),
+    sheetId: String(updatedDoc.sheetId || ''),
+    cellId: String(updatedDoc.cellId || '').toUpperCase(),
+    formulaName: String(updatedDoc.formulaName || formulaName),
+    status: normalizeScheduleStatus(updatedDoc.status),
+    nextRunAt:
+      updatedDoc.nextRunAt instanceof Date
+        ? updatedDoc.nextRunAt.toISOString()
+        : updatedDoc.nextRunAt || null,
+    statusText: formatScheduledInvocationDisplayValue(
+      updatedDoc.status,
+      updatedDoc.nextRunAt,
+    ),
+  };
+}
+
 function buildScheduledInvocationOriginLabel(invocationDoc) {
   return `${normalizeText(
     (invocationDoc && invocationDoc.sheetName) || (invocationDoc && invocationDoc.sheetId),

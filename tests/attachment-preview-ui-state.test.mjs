@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  formatGeneratedXlsxContentPreview,
   getAttachmentContentOverlayBody,
   openAttachmentContentPreview,
   setupAttachmentLinkPreview,
@@ -177,6 +178,78 @@ test('attachment content overlay body is read from detached runtime state', () =
   app.attachmentContentBody = 'detached body';
 
   assert.equal(getAttachmentContentOverlayBody(app), 'detached body');
+});
+
+test('generated XLSX content preview renders table text instead of internal JSON', () => {
+  const body = formatGeneratedXlsxContentPreview(
+    JSON.stringify({
+      version: 1,
+      blocks: [
+        {
+          rows: [
+            [{ value: 'Region' }, { value: 'Revenue' }],
+            [{ value: 'North' }, { value: 12.5 }],
+          ],
+        },
+        {
+          rows: [[{ value: 'Notes' }]],
+        },
+      ],
+    }),
+  );
+
+  assert.equal(body, 'Region\tRevenue\nNorth\t12.5\n\nNotes');
+});
+
+test('attachment content preview formats generated XLSX payloads', async () => {
+  const app = buildStubApp();
+  app.publishUiState = function () {};
+  app.storage = {
+    getCellValue(sheetId, cellId) {
+      assert.equal(sheetId, 'sheet-1');
+      assert.equal(cellId, 'H11');
+      return (
+        '__ATTACHMENT__:' +
+        JSON.stringify({
+          name: 'report.xlsx',
+          type:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          generated: true,
+          generatedAs: 'XLSX',
+          encoding: 'utf8',
+          content: JSON.stringify({
+            version: 1,
+            blocks: [
+              {
+                rows: [[{ value: 1 }], [{ value: 2 }]],
+              },
+            ],
+          }),
+        })
+      );
+    },
+    getCellComputedValue() {
+      return '';
+    },
+    getCellDisplayValue() {
+      return 'report.xlsx';
+    },
+  };
+  app.parseAttachmentSource = function (value) {
+    var raw = String(value || '');
+    if (!raw.startsWith('__ATTACHMENT__:')) return null;
+    return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+  };
+
+  await openAttachmentContentPreview(app, 'sheet-1', 'H11');
+
+  assert.equal(getAttachmentContentOverlayBody(app), '1\n2');
+  assert.deepEqual(app.attachmentContentUiState, {
+    open: true,
+    title: 'report.xlsx',
+    status: 'ready',
+    bodyVersion: 2,
+  });
 });
 
 test('attachment content preview prefers artifact text over inline attachment placeholder', async () => {

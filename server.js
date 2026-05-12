@@ -112,6 +112,10 @@ import {
   registerJobsRuntimeHooks,
   startJobsWorker,
 } from './imports/api/jobs/index.js';
+import {
+  Jobs,
+  hydrateJobRecordPayload,
+} from './imports/api/jobs/store.js';
 
 // --- Import runtime role ---
 import {
@@ -1212,6 +1216,75 @@ async function buildMobileAttachmentResultFromOutput(output = {}) {
   return buildMobileAttachmentResult('', normalizedOutput);
 }
 
+function looksLikeGeneratedMediaFileName(value) {
+  return /\.(png|jpe?g|webp|gif|mp4|mov|m4v)$/i.test(normalizeMobileText(value));
+}
+
+async function enrichMobileOutputCellsWithCompletedMediaJobs(
+  output = {},
+  definitionRecord = null,
+) {
+  const normalizedOutput = asPlainObject(output);
+  const cells = asPlainObject(normalizedOutput.cells);
+  const mediaCellRefs = Object.entries(cells)
+    .map(([cellRef, value]) => {
+      const [sheetId, cellId] = String(cellRef || '').split(':');
+      const fileName = normalizeMobileText(value);
+      return sheetId && cellId && looksLikeGeneratedMediaFileName(fileName)
+        ? {
+            cellRef,
+            sheetId,
+            cellId: cellId.toUpperCase(),
+            fileName,
+          }
+        : null;
+    })
+    .filter(Boolean);
+  if (!mediaCellRefs.length) return normalizedOutput;
+
+  const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
+  const sourceWorkbookId = normalizeMobileText(metadata.sourceWorkbookId);
+  if (!sourceWorkbookId) return normalizedOutput;
+
+  const jobs = await Jobs.find(
+    {
+      type: 'ai.generate_image',
+      status: 'completed',
+    },
+    { sort: { updatedAt: -1, createdAt: -1 }, limit: 100 },
+  ).fetchAsync();
+  const nextCells = { ...cells };
+  for (let index = 0; index < mediaCellRefs.length; index += 1) {
+    const ref = mediaCellRefs[index];
+    const match = jobs.find((job) => {
+      const payload = asPlainObject(job && job.payload);
+      const queueMeta = asPlainObject(payload.queueMeta);
+      if (normalizeMobileText(queueMeta.sheetDocumentId) !== sourceWorkbookId) return false;
+      if (normalizeMobileText(queueMeta.activeSheetId) !== ref.sheetId) return false;
+      if (normalizeMobileText(queueMeta.sourceCellId).toUpperCase() !== ref.cellId) return false;
+      return true;
+    });
+    if (!match) continue;
+    const hydratedJob = await hydrateJobRecordPayload(match);
+    const result = normalizeMobileText(hydratedJob && hydratedJob.result);
+    const attachment = parseAttachmentSourceValue(result);
+    if (!attachment) continue;
+    if (
+      ref.fileName &&
+      normalizeMobileText(attachment.name) &&
+      normalizeMobileText(attachment.name) !== ref.fileName
+    ) {
+      continue;
+    }
+    nextCells[ref.cellRef] = result;
+  }
+
+  return {
+    ...normalizedOutput,
+    cells: nextCells,
+  };
+}
+
 function escapeHtmlForPdf(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;')
@@ -1367,6 +1440,133 @@ async function buildFallbackDocxBase64(content) {
   return Buffer.from(buffer).toString('base64');
 }
 
+function parseGeneratedXlsxPayload(content) {
+  const text = String(content == null ? '' : content);
+  if (!text.trim()) return { blocks: [] };
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.blocks)) {
+      return parsed;
+    }
+  } catch (_error) {
+    // Fall back to CSV-like rows for older/simple attachment payloads.
+  }
+  return {
+    blocks: [
+      {
+        rows: text.split(/\r?\n/).map((line) =>
+          String(line)
+            .split(',')
+            .map((value) => ({ value })),
+        ),
+      },
+    ],
+  };
+}
+
+function normalizeXlsxColor(value) {
+  const raw = normalizeMobileText(value).replace(/^#/, '').trim();
+  if (/^[0-9A-Fa-f]{6}$/.test(raw)) return `FF${raw.toUpperCase()}`;
+  if (/^[0-9A-Fa-f]{8}$/.test(raw)) return raw.toUpperCase();
+  return '';
+}
+
+function getExcelNumberFormat(presentation) {
+  const format = normalizeMobileText(presentation && presentation.format);
+  const decimalPlaces = Number.isInteger(presentation && presentation.decimalPlaces)
+    ? Math.max(0, Math.min(6, presentation.decimalPlaces))
+    : null;
+  const decimals =
+    decimalPlaces == null
+      ? format === 'number_2' || format === 'percent_2'
+        ? 2
+        : 0
+      : decimalPlaces;
+  const decimalPattern = decimals > 0 ? `.${'0'.repeat(decimals)}` : '';
+  if (format === 'date') return 'yyyy-mm-dd';
+  if (format === 'percent' || format === 'percent_2') return `0${decimalPattern}%`;
+  if (format === 'currency_usd') return `$#,##0${decimalPattern}`;
+  if (format === 'currency_eur') return `€#,##0${decimalPattern}`;
+  if (format === 'currency_gbp') return `£#,##0${decimalPattern}`;
+  if (format === 'number' || format === 'number_0' || format === 'number_2') {
+    return `#,##0${decimalPattern}`;
+  }
+  return '';
+}
+
+function applyGeneratedXlsxCellStyle(cell, presentation) {
+  const source = presentation && typeof presentation === 'object' ? presentation : {};
+  const numFmt = getExcelNumberFormat(source);
+  if (numFmt) cell.numFmt = numFmt;
+  const font = {};
+  if (source.bold === true) font.bold = true;
+  if (source.italic === true) font.italic = true;
+  if (Number.isFinite(source.fontSize)) {
+    font.size = Math.max(8, Math.min(72, Number(source.fontSize)));
+  }
+  const fontColor = normalizeXlsxColor(source.fontColor || source.color);
+  if (fontColor) font.color = { argb: fontColor };
+  if (Object.keys(font).length) cell.font = font;
+  const fillColor = normalizeXlsxColor(source.backgroundColor);
+  if (fillColor) {
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: fillColor },
+    };
+  }
+  const horizontal = normalizeMobileText(source.align);
+  if (horizontal || source.wrapText === true) {
+    cell.alignment = {
+      ...(horizontal ? { horizontal } : {}),
+      ...(source.wrapText === true ? { wrapText: true } : {}),
+    };
+  }
+}
+
+async function buildServerXlsxBase64(content) {
+  const ExcelJSModule = await import(pathToFileURL(runtimeRequire.resolve('exceljs')).href);
+  const ExcelJS = ExcelJSModule.default || ExcelJSModule;
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('Sheet 1');
+  const payload = parseGeneratedXlsxPayload(content);
+  const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+  let outputRow = 1;
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    if (blockIndex > 0) outputRow += 1;
+    const block = blocks[blockIndex] && typeof blocks[blockIndex] === 'object'
+      ? blocks[blockIndex]
+      : {};
+    const rows = Array.isArray(block.rows) ? block.rows : [];
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const sourceRow = Array.isArray(rows[rowIndex]) ? rows[rowIndex] : [rows[rowIndex]];
+      const worksheetRow = worksheet.getRow(outputRow);
+      for (let colIndex = 0; colIndex < sourceRow.length; colIndex += 1) {
+        const sourceCell =
+          sourceRow[colIndex] && typeof sourceRow[colIndex] === 'object'
+            ? sourceRow[colIndex]
+            : { value: sourceRow[colIndex] };
+        const targetCell = worksheetRow.getCell(colIndex + 1);
+        targetCell.value =
+          sourceCell.value == null || typeof sourceCell.value === 'undefined'
+            ? ''
+            : sourceCell.value;
+        applyGeneratedXlsxCellStyle(targetCell, sourceCell.presentation);
+      }
+      outputRow += 1;
+    }
+  }
+  worksheet.columns.forEach((column) => {
+    let maxLength = 10;
+    column.eachCell({ includeEmpty: false }, (cell) => {
+      maxLength = Math.max(maxLength, String(cell.value == null ? '' : cell.value).length);
+    });
+    column.width = Math.min(60, maxLength + 2);
+  });
+  const buffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(buffer).toString('base64');
+}
+
 async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
   const attachment =
     attachmentPayload && typeof attachmentPayload === 'object'
@@ -1396,6 +1596,17 @@ async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
       fileName: sanitizeAttachmentFileName(normalizedPdfName, 'generated.pdf'),
       mimeType: 'application/pdf',
       buffer: Buffer.from(pdfBase64, 'base64'),
+    };
+  }
+
+  if (generatedAs === 'XLSX') {
+    const normalizedXlsxName = /\.xlsx$/i.test(rawName) ? rawName : `${rawName}.xlsx`;
+    const xlsxBase64 = await buildServerXlsxBase64(content);
+    return {
+      fileName: sanitizeAttachmentFileName(normalizedXlsxName, 'generated.xlsx'),
+      mimeType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(xlsxBase64, 'base64'),
     };
   }
 
@@ -1503,6 +1714,24 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
           ownerType: 'mobile_automation_result',
           ownerId: normalizedDocxName,
           scope: 'generated_docx',
+        },
+      });
+      binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+    }
+    if (!binaryArtifactId && generatedAs === 'XLSX') {
+      const xlsxBase64 = await buildServerXlsxBase64(attachmentContent);
+      const normalizedXlsxName = /\.xlsx$/i.test(attachmentName)
+        ? attachmentName
+        : `${attachmentName}.xlsx`;
+      const artifact = await createBinaryArtifact({
+        base64Data: xlsxBase64,
+        mimeType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        fileName: sanitizeAttachmentFileName(normalizedXlsxName, 'generated.xlsx'),
+        owner: {
+          ownerType: 'mobile_automation_result',
+          ownerId: normalizedXlsxName,
+          scope: 'generated_xlsx',
         },
       });
       binaryArtifactId = normalizeMobileText(artifact && artifact._id);
@@ -2818,7 +3047,7 @@ async function resolveRuntimeWorkbookAvailability(
   }
 
   const sourceWorkbook = await invokeMethodWithContext(
-    rpcContext,
+    SYSTEM_METHOD_CONTEXT,
     'sheets.one',
     sourceWorkbookId,
   );
@@ -2919,6 +3148,11 @@ async function runVirtualFormulaForMobile(payload, installResult) {
     await VirtualFormulaRuns.updateAsync(run._id, {
       $set: {
         invocationArgs: inputPayload.invocationArgs,
+        mobileClientJobId: normalizeMobileText(request.clientJobId),
+        mobileClientUserId: normalizeMobileText(request.mobileUserId),
+        mobileAutomationTitle:
+          normalizeMobileText(automation.title || automation.slug || definition.name) ||
+          'Formula completed',
       },
     });
 
@@ -2948,6 +3182,10 @@ async function runVirtualFormulaForMobile(payload, installResult) {
     }
 
     const summary = await summarizeCompletedRunForMobile(latestRun, rootCellRef);
+    summary.output = await enrichMobileOutputCellsWithCompletedMediaJobs(
+      summary.output,
+      definitionRecord,
+    );
     const attachmentResult =
       (await buildMobileAttachmentResult(summary.resultText, summary.output)) ||
       (await buildMobileAttachmentResultFromOutput(summary.output));
@@ -3075,6 +3313,15 @@ async function buildMobileRunStatusResult(runId) {
   }
 
   const summary = await summarizeCompletedRunForMobile(run, '');
+  const definitionRecord = normalizeMobileText(run.definitionId)
+    ? await VirtualFormulaDefinitions.findOneAsync({
+        'definition.id': normalizeMobileText(run.definitionId),
+      })
+    : null;
+  summary.output = await enrichMobileOutputCellsWithCompletedMediaJobs(
+    summary.output,
+    definitionRecord,
+  );
   const summaryText =
     resolveMobileSummaryResultText(summary, run && run.statusText) ||
     buildMobileTextFromRunResultPatch(run);
@@ -3107,11 +3354,6 @@ async function buildMobileRunStatusResult(runId) {
     };
   }
   await cleanupMobileRunSheetById(run.sheetDocumentId);
-  const definitionRecord = normalizeMobileText(run.definitionId)
-    ? await VirtualFormulaDefinitions.findOneAsync({
-        'definition.id': normalizeMobileText(run.definitionId),
-      })
-    : null;
   return {
     ok: Object.prototype.hasOwnProperty.call(summary, 'ok') ? summary.ok !== false : true,
     runId: String(run._id || ''),
@@ -3415,10 +3657,16 @@ async function buildMobileAutomationResult(
 
     if (runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget) {
       shouldCleanupTempSheet = false;
-      return runVirtualFormulaForMobile(request, {
-        ...installResult,
-        invocationSheetDocumentId: tempSheetDocumentId,
-      });
+      return runVirtualFormulaForMobile(
+        {
+          ...request,
+          mobileUserId: normalizeMobileText(rpcContext && rpcContext.userId),
+        },
+        {
+          ...installResult,
+          invocationSheetDocumentId: tempSheetDocumentId,
+        },
+      );
     }
 
     const portableResult = await runPortableExecutionForMobile(

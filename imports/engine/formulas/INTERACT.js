@@ -487,6 +487,10 @@ export default defineFormula({
   signature: 'INTERACT(formula, [system_prompt])',
   summary:
     'Runs a formula through an interactive review chat before returning the final confirmed result.',
+  effectPolicy: {
+    operation: 'interactive-action',
+    oncePerInput: true,
+  },
   examples: [
     '`=INTERACT(IMAGE(@A1))`',
     '`=INTERACT(VIDEO(@A1, @B1, 6))`',

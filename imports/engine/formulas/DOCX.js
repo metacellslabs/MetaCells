@@ -5,6 +5,10 @@ export default defineFormula({
   signature: 'DOCX(name, content)',
   summary:
     'Creates a DOCX file attachment from Markdown content. Equivalent to FILE(name, content, "DOCX_MD").',
+  effectPolicy: {
+    operation: 'content:docx',
+    oncePerInput: true,
+  },
   examples: ['`=DOCX("report.docx", A1)`', '`=DOCX("summary.docx", B2)`'],
   execute: ({ args, helpers }) => {
     const name = String(

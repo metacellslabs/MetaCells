@@ -1,3 +1,5 @@
+import { isTauriDesktopApp } from '../metacell/runtime/browser-runtime.js';
+
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
@@ -46,6 +48,16 @@ function looksLikeStripeNotConfigured(text) {
   return (
     lower.includes('stripe top-up is not configured') ||
     lower.includes('stripe') && lower.includes('not configured')
+  );
+}
+
+function looksLikeBillingBalanceError(text) {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('billing-insufficient-balance') ||
+    lower.includes('top up your metacells balance') ||
+    lower.includes('/billing/top-up') ||
+    lower.includes('balance low')
   );
 }
 
@@ -125,6 +137,17 @@ export function humanizeAppError(input, options = {}) {
   }
 
   if (looksLikeStripeNotConfigured(text)) {
+    if (isTauriDesktopApp()) {
+      return {
+        tone: 'error',
+        title: 'AI provider setup needed',
+        body:
+          'Desktop uses your own AI provider keys. Open Settings > AI Providers, add the provider key you want to use, run Test, then save it.',
+        actionLabel: 'Open AI Providers',
+        actionHref: '/settings?tab=ai',
+        technicalText: text,
+      };
+    }
     return {
       tone: 'error',
       title: 'Payments are not ready',
@@ -132,6 +155,18 @@ export function humanizeAppError(input, options = {}) {
         'Stripe is not configured for this app server yet. Ask the workspace owner to set STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, and BILLING_PUBLIC_RETURN_BASE_URL, then restart the app.',
       actionLabel: 'Open Billing',
       actionHref: '/billing/top-up',
+      technicalText: text,
+    };
+  }
+
+  if (looksLikeBillingBalanceError(text) && isTauriDesktopApp()) {
+    return {
+      tone: 'error',
+      title: 'AI provider setup needed',
+      body:
+        'Desktop does not use MetaCells prepaid billing. Open Settings > AI Providers and configure your own provider key.',
+      actionLabel: 'Open AI Providers',
+      actionHref: '/settings?tab=ai',
       technicalText: text,
     };
   }

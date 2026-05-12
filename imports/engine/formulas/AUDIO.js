@@ -19,6 +19,10 @@ export default defineFormula({
   signature: 'AUDIO(text)',
   summary:
     'Generates an audio attachment from text using the local TTS service.',
+  effectPolicy: {
+    operation: 'ai:audio',
+    oncePerInput: true,
+  },
   examples: ['`=AUDIO(@text)`', '`=AUDIO("Welcome to the weekly update.")`'],
   execute: ({ args, engine, sheetId, cellId, helpers, options }) => {
     const text = String(

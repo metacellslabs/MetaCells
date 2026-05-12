@@ -124,6 +124,51 @@ export function getAttachmentContentOverlayBody(app) {
   return app ? String(app.attachmentContentBody || '') : '';
 }
 
+function normalizePreviewCellValue(value) {
+  var source =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? value.value
+      : value;
+  return String(source == null ? '' : source);
+}
+
+function formatDelimitedPreviewCell(value) {
+  var text = normalizePreviewCellValue(value);
+  if (/[",\n\t]/.test(text)) {
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+  return text;
+}
+
+export function formatGeneratedXlsxContentPreview(content) {
+  var payload = null;
+  try {
+    payload = JSON.parse(String(content == null ? '' : content));
+  } catch (_error) {
+    return String(content == null ? '' : content);
+  }
+  var blocks =
+    payload && typeof payload === 'object' && Array.isArray(payload.blocks)
+      ? payload.blocks
+      : [];
+  if (!blocks.length) return 'No table content is available for this attachment.';
+  var parts = [];
+  for (var blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    var block =
+      blocks[blockIndex] && typeof blocks[blockIndex] === 'object'
+        ? blocks[blockIndex]
+        : {};
+    var rows = Array.isArray(block.rows) ? block.rows : [];
+    var lines = [];
+    for (var rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      var row = Array.isArray(rows[rowIndex]) ? rows[rowIndex] : [rows[rowIndex]];
+      lines.push(row.map(formatDelimitedPreviewCell).join('\t'));
+    }
+    if (lines.length) parts.push(lines.join('\n'));
+  }
+  return parts.join('\n\n') || 'No table content is available for this attachment.';
+}
+
 async function loadAttachmentContentText(attachment) {
   var source = attachment && typeof attachment === 'object' ? attachment : {};
   var inlineContent = String(source.content || '');
@@ -158,6 +203,9 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
   publishAttachmentUiState(app);
   try {
     var text = await loadAttachmentContentText(attachment);
+    if (String(attachment.generatedAs || '').toUpperCase() === 'XLSX') {
+      text = formatGeneratedXlsxContentPreview(text);
+    }
     setAttachmentContentOverlayUiState(app, {
       open: true,
       title: name,

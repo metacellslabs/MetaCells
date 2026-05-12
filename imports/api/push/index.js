@@ -543,11 +543,15 @@ function buildPushRequestData(request) {
   return {
     type: normalizeText(request && request.pushEventType) || 'approval_request',
     requestId: normalizeText(request && request._id),
+    runId: normalizeText(request && request.runId),
+    jobId: normalizeText(request && request.jobId),
     screen: normalizeText(request && request.pushScreen) || 'approvals',
   };
 }
 
 function buildApnsPayload({ title, body, data }) {
+  const screen = normalizeText(data && data.screen);
+  const category = screen === 'results' ? 'AUTOMATION_RESULT' : 'APPROVAL_REQUEST';
   return {
     aps: {
       alert: {
@@ -555,7 +559,7 @@ function buildApnsPayload({ title, body, data }) {
         body,
       },
       sound: 'default',
-      category: 'APPROVAL_REQUEST',
+      category,
       badge: 1,
     },
     ...data,
@@ -563,6 +567,8 @@ function buildApnsPayload({ title, body, data }) {
 }
 
 function buildFcmMessagePayload({ token, title, body, data, androidChannelId, apnsTopic, request }) {
+  const screen = normalizeText(data && data.screen);
+  const category = screen === 'results' ? 'AUTOMATION_RESULT' : 'APPROVAL_REQUEST';
   return {
     message: {
       token,
@@ -577,7 +583,7 @@ function buildFcmMessagePayload({ token, title, body, data, androidChannelId, ap
           channel_id: androidChannelId,
           sound: 'default',
           tag: normalizeText(request && request._id),
-          click_action: 'OPEN_APPROVALS',
+          click_action: screen === 'results' ? 'OPEN_RESULTS' : 'OPEN_APPROVALS',
         },
       },
       apns: {
@@ -593,7 +599,7 @@ function buildFcmMessagePayload({ token, title, body, data, androidChannelId, ap
               body,
             },
             sound: 'default',
-            category: 'APPROVAL_REQUEST',
+            category,
             badge: 1,
           },
         },
@@ -1134,6 +1140,97 @@ export async function sendMobilePushForActionRequest(request) {
 
   console.log('[push] mobile push delivery result', {
     requestId,
+    attempted: devices.length,
+    sent,
+  });
+  return {
+    sent,
+    attempted: devices.length,
+  };
+}
+
+export async function sendMobilePushForAutomationRun(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const runId = normalizeText(source.runId || source._id);
+  const userId = normalizeText(source.userId || source.ownerUserId);
+  if (!isMobilePushConfigured()) {
+    console.warn('[push] skipped mobile push for automation run', {
+      runId,
+      reason: 'push-not-configured',
+    });
+    return {
+      sent: 0,
+      skipped: 'push-not-configured',
+    };
+  }
+  if (!userId) {
+    console.warn('[push] skipped mobile push for automation run', {
+      runId,
+      reason: 'no-user',
+    });
+    return {
+      sent: 0,
+      skipped: 'no-user',
+    };
+  }
+
+  const rows = await MobilePushDevices.find({
+    disabledAt: null,
+    userId,
+  }).fetchAsync();
+  const devices = Array.isArray(rows) ? rows : [];
+  if (!devices.length) {
+    console.warn('[push] skipped mobile push for automation run', {
+      runId,
+      reason: 'no-active-devices',
+      userId,
+    });
+    return {
+      sent: 0,
+      skipped: 'no-active-devices',
+    };
+  }
+
+  const request = {
+    _id: runId,
+    title: normalizeText(source.title) || 'Formula completed',
+    statusText: normalizeText(source.body) || 'Open the result in MetaCells.',
+    pushEventType: 'automation_run_completed',
+    pushScreen: 'results',
+    runId,
+    jobId: normalizeText(source.jobId),
+  };
+
+  let sent = 0;
+  for (let index = 0; index < devices.length; index += 1) {
+    const device = devices[index];
+    try {
+      const result = await sendPushMessageToDevice(device, request);
+      if (result.ok) {
+        sent += 1;
+      }
+    } catch (error) {
+      await MobilePushDevices.updateAsync(
+        { _id: device._id },
+        {
+          $set: {
+            lastErrorAt: nowDate(),
+            lastErrorText: normalizeText(error && error.message) || 'Automation run push failed',
+          },
+        },
+      );
+      console.error('[push] failed to send mobile push for automation run', {
+        runId,
+        deviceId: normalizeText(device && device._id),
+        provider: normalizeStoredPushDevice(device).provider,
+        errorCode: extractPushErrorCode(error && error.message ? error.message : String(error)),
+        message: error && error.message ? error.message : String(error),
+      });
+    }
+  }
+
+  console.log('[push] automation run push delivery result', {
+    runId,
     attempted: devices.length,
     sent,
   });

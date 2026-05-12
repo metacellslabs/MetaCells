@@ -15,6 +15,10 @@ export default defineFormula({
   signature: 'SHORT_STATS(shortlink, [full])',
   summary:
     'Returns total clicks for a short link through the configured shortener service.',
+  effectPolicy: {
+    operation: 'shortlink-stats',
+    oncePerInput: true,
+  },
   examples: [
     '`=SHORT_STATS(A2)`',
     '`=SHORT_STATS("https://link.metacells.dev/AbCdEfG")`',

@@ -72,6 +72,8 @@ const SETTINGS_TABS = [
   { id: 'general', label: 'General' },
 ];
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
+const DESKTOP_SETTINGS_TABS = SETTINGS_TABS.filter((tab) => tab.id !== 'billing');
+const DESKTOP_SETTINGS_TAB_IDS = DESKTOP_SETTINGS_TABS.map((tab) => tab.id);
 const DEFAULT_CAPABILITY_DEFAULTS = {
   text2text: { providerId: '', modelId: '' },
   image2text: { providerId: '', modelId: '' },
@@ -253,12 +255,15 @@ export function SettingsPage() {
     filterVisibleAIProviders(DEFAULT_AI_PROVIDERS),
   );
   const registeredChannelConnectors = DEFAULT_CHANNEL_CONNECTORS;
+  const isDesktopApp = isTauriDesktopApp();
+  const visibleSettingsTabs = isDesktopApp ? DESKTOP_SETTINGS_TABS : SETTINGS_TABS;
+  const visibleSettingsTabIds = isDesktopApp ? DESKTOP_SETTINGS_TAB_IDS : SETTINGS_TAB_IDS;
   const defaultProviderId = String(
     (registeredProviders[0] && registeredProviders[0].id) || '',
   );
   const initialTab = String(tabParam || '').trim();
   const [activeSettingsTab, setActiveSettingsTab] = useState(
-    SETTINGS_TAB_IDS.includes(initialTab) ? initialTab : SETTINGS_TAB_IDS[0],
+    visibleSettingsTabIds.includes(initialTab) ? initialTab : visibleSettingsTabIds[0],
   );
   const [activeProviderId, setActiveProviderId] = useState(defaultProviderId);
   const [selectedChipId, setSelectedChipId] = useState(() => defaultProviderId);
@@ -293,6 +298,11 @@ export function SettingsPage() {
   const [billingDraft, setBillingDraft] = useState(
     normalizeBillingSettings(DEFAULT_BILLING_SETTINGS),
   );
+  const [handoffPhoneDraft, setHandoffPhoneDraft] = useState('');
+  const [handoffCodeDraft, setHandoffCodeDraft] = useState('');
+  const [sendingHandoffCode, setSendingHandoffCode] = useState(false);
+  const [verifyingHandoffCode, setVerifyingHandoffCode] = useState(false);
+  const [clearingHandoffPhone, setClearingHandoffPhone] = useState(false);
   const [savingShortenerSettings, setSavingShortenerSettings] = useState(false);
   const [savingWorkbookUiSettings, setSavingWorkbookUiSettings] = useState(false);
   const [savingBillingSettings, setSavingBillingSettings] = useState(false);
@@ -390,17 +400,17 @@ export function SettingsPage() {
   useEffect(() => {
     const nextTab = String(tabParam || '').trim();
     setActiveSettingsTab(
-      SETTINGS_TAB_IDS.includes(nextTab) ? nextTab : SETTINGS_TAB_IDS[0],
+      visibleSettingsTabIds.includes(nextTab) ? nextTab : visibleSettingsTabIds[0],
     );
-  }, [tabParam]);
+  }, [tabParam, visibleSettingsTabIds]);
 
   useEffect(() => {
-    const nextTab = SETTINGS_TAB_IDS.includes(activeSettingsTab)
+    const nextTab = visibleSettingsTabIds.includes(activeSettingsTab)
       ? activeSettingsTab
-      : SETTINGS_TAB_IDS[0];
+      : visibleSettingsTabIds[0];
     if (tabParam === nextTab) return;
     setTabParam(nextTab, { replace: true });
-  }, [activeSettingsTab, setTabParam, tabParam]);
+  }, [activeSettingsTab, setTabParam, tabParam, visibleSettingsTabIds]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -762,6 +772,8 @@ export function SettingsPage() {
         settings.workbookUi.showTechnicalNotifications === true,
     });
     setBillingDraft(normalizeBillingSettings(settings && settings.billing));
+    setHandoffPhoneDraft(String((settings && settings.handoffPhone && settings.handoffPhone.phoneNumber) || ''));
+    setHandoffCodeDraft('');
     setCapabilityDefaultsDraft(
       normalizeCapabilityDefaults(settings && settings.defaultAIProviders),
     );
@@ -1276,6 +1288,61 @@ export function SettingsPage() {
       });
   };
 
+  const handleSendHandoffPhoneCode = () => {
+    if (sendingHandoffCode) return;
+    setSendingHandoffCode(true);
+    rpc('settings.sendHandoffPhoneVerification', String(handoffPhoneDraft || '').trim())
+      .then(() => reloadSettings())
+      .then(() => {
+        setSendingHandoffCode(false);
+        notifyAppMessage({
+          tone: 'success',
+          title: 'Verification code sent',
+          body: 'Enter the SMS code to enable call handoff.',
+        });
+      })
+      .catch((error) => {
+        setSendingHandoffCode(false);
+        notifyAppError(error.reason || error.message || 'Failed to send verification code');
+      });
+  };
+
+  const handleVerifyHandoffPhoneCode = () => {
+    if (verifyingHandoffCode) return;
+    setVerifyingHandoffCode(true);
+    rpc('settings.verifyHandoffPhoneCode', String(handoffCodeDraft || '').trim())
+      .then(() => reloadSettings())
+      .then(() => {
+        setVerifyingHandoffCode(false);
+        setHandoffCodeDraft('');
+        notifyAppMessage({
+          tone: 'success',
+          title: 'Phone verified',
+          body: 'AI calls can now transfer to this phone when handoff is requested.',
+        });
+      })
+      .catch((error) => {
+        setVerifyingHandoffCode(false);
+        notifyAppError(error.reason || error.message || 'Failed to verify phone');
+      });
+  };
+
+  const handleClearHandoffPhone = () => {
+    if (clearingHandoffPhone) return;
+    setClearingHandoffPhone(true);
+    rpc('settings.clearHandoffPhone')
+      .then(() => reloadSettings())
+      .then(() => {
+        setClearingHandoffPhone(false);
+        setHandoffPhoneDraft('');
+        setHandoffCodeDraft('');
+      })
+      .catch((error) => {
+        setClearingHandoffPhone(false);
+        notifyAppError(error.reason || error.message || 'Failed to remove handoff phone');
+      });
+  };
+
   const handleCapabilityDefaultChange = (capabilityKey, fieldKey, value) => {
     const normalizedCapabilityKey = String(capabilityKey || '').trim();
     setCapabilityDefaultsDraft((current) => {
@@ -1654,6 +1721,18 @@ export function SettingsPage() {
           desktopUpdateState={desktopUpdateState}
           onCheckDesktopUpdate={handleCheckDesktopUpdate}
           onInstallDesktopUpdate={handleInstallDesktopUpdate}
+          voiceCallsEnabled={settings && settings.voiceCallsEnabled === true}
+          handoffPhone={settings && settings.handoffPhone}
+          handoffPhoneDraft={handoffPhoneDraft}
+          onHandoffPhoneDraftChange={setHandoffPhoneDraft}
+          handoffCodeDraft={handoffCodeDraft}
+          onHandoffCodeDraftChange={setHandoffCodeDraft}
+          onSendHandoffPhoneCode={handleSendHandoffPhoneCode}
+          sendingHandoffCode={sendingHandoffCode}
+          onVerifyHandoffPhoneCode={handleVerifyHandoffPhoneCode}
+          verifyingHandoffCode={verifyingHandoffCode}
+          onClearHandoffPhone={handleClearHandoffPhone}
+          clearingHandoffPhone={clearingHandoffPhone}
         />
       );
     }
@@ -1766,7 +1845,7 @@ export function SettingsPage() {
         }
         sidebar={
           <SettingsTabs
-            tabs={SETTINGS_TABS}
+            tabs={visibleSettingsTabs}
             activeTab={activeSettingsTab}
             onSelect={setActiveSettingsTab}
           />

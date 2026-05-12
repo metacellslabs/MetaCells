@@ -49,6 +49,7 @@ import _VECLOOKUPS from './VECLOOKUPS.js';
 import _VECSEARCH from './VECSEARCH.js';
 import _VLOOKUP from './VLOOKUP.js';
 import _XLOOKUP from './XLOOKUP.js';
+import _XLS from './XLS.js';
 
 const ALL_MODULES = {
   './ABS.js': { default: _ABS },
@@ -97,6 +98,7 @@ const ALL_MODULES = {
   './VECSEARCH.js': { default: _VECSEARCH },
   './VLOOKUP.js': { default: _VLOOKUP },
   './XLOOKUP.js': { default: _XLOOKUP },
+  './XLS.js': { default: _XLS },
 };
 
 function shouldIgnoreFormulaFile(key) {
@@ -112,6 +114,21 @@ function buildDiscoveryHash(key, definition) {
     examples: Array.isArray(definition.examples) ? definition.examples : [],
   });
 
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function hashFormulaEffectPayload(value) {
+  let input = '';
+  try {
+    input = JSON.stringify(value == null ? null : value);
+  } catch (_error) {
+    input = String(value == null ? '' : value);
+  }
   let hash = 2166136261;
   for (let i = 0; i < input.length; i += 1) {
     hash ^= input.charCodeAt(i);
@@ -200,16 +217,78 @@ export function getDiscoveredFormulaManifest() {
 export function buildFormulaContext(engine, executionContext) {
   const context = {};
   const formulas = getRegisteredFormulas();
+  const runtimeContext =
+    executionContext && typeof executionContext === 'object'
+      ? executionContext
+      : {};
+  const sheetId = String(runtimeContext.sheetId || '');
+  const cellId = String(runtimeContext.cellId || '').toUpperCase();
+  const options =
+    runtimeContext.options && typeof runtimeContext.options === 'object'
+      ? runtimeContext.options
+      : {};
 
   formulas.forEach((definition) => {
     const handler = (...args) => {
       try {
-        return definition.execute({
-          args,
-          engine,
-          helpers: formulaHelpers,
-          ...executionContext,
-        });
+        const effectPolicy =
+          definition.effectPolicy && typeof definition.effectPolicy === 'object'
+            ? definition.effectPolicy
+            : null;
+        let effectClaim = null;
+        if (
+          effectPolicy &&
+          effectPolicy.oncePerInput !== false &&
+          !(options && options.collectDependenciesOnly) &&
+          !(options && options.forceFormulaEffects)
+        ) {
+          const operationName =
+            String(effectPolicy.operation || '').trim() ||
+            `formula:${definition.name}`;
+          const payloadHash = hashFormulaEffectPayload({
+            formula: definition.name,
+            args,
+          });
+          effectClaim =
+            engine && typeof engine.claimEffectfulFormulaOperation === 'function'
+              ? engine.claimEffectfulFormulaOperation(
+                  sheetId,
+                  cellId,
+                  operationName,
+                  { sheetId, cellId },
+                  payloadHash,
+                )
+              : { claimed: true };
+          if (!effectClaim.claimed) {
+            return engine &&
+              typeof engine.getEffectfulFormulaCachedResult === 'function'
+              ? engine.getEffectfulFormulaCachedResult(sheetId, cellId)
+              : '';
+          }
+        }
+        try {
+          return definition.execute({
+            args,
+            engine,
+            helpers: formulaHelpers,
+            ...runtimeContext,
+          });
+        } catch (error) {
+          if (
+            effectClaim &&
+            effectClaim.claimed &&
+            engine &&
+            typeof engine.releaseEffectfulFormulaOperation === 'function'
+          ) {
+            engine.releaseEffectfulFormulaOperation(
+              sheetId,
+              cellId,
+              effectClaim.key,
+              effectClaim.token,
+            );
+          }
+          throw error;
+        }
       } catch (error) {
         throw new Error(
           `${definition.name}: ${error && error.message ? error.message : error}`,

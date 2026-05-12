@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { defineModel } from '../../../lib/orm.js';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
@@ -26,12 +27,17 @@ import {
   INTERNAL_URL_PARSE_BASE,
   getPublicAppBaseUrl,
 } from '../../../lib/service-defaults.js';
+import {
+  getVoiceCallFeatureDisabledMessage,
+  isVoiceCallFeatureEnabled,
+} from '../channels/voice-config.js';
 
 export { DEFAULT_AI_PROVIDERS, DEFAULT_BILLING_SETTINGS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
 
 export const AppSettings = defineModel('app_settings');
 const SheetsForSettingsMigration = defineModel('sheets', { timestamps: false });
 const AppUsersForSettingsMigration = defineModel('app_users', { timestamps: false });
+const HandoffPhoneVerificationEvents = defineModel('handoff_phone_verification_events');
 
 export const DEFAULT_SETTINGS_ID = 'default';
 const USER_SETTINGS_ID_PREFIX = 'user:';
@@ -53,6 +59,8 @@ export const DEFAULT_WORKBOOK_UI_SETTINGS = {
   theme: 'minimal',
   showTechnicalNotifications: false,
 };
+const HANDOFF_CODE_TTL_MS = 10 * 60 * 1000;
+const HANDOFF_RESEND_COOLDOWN_MS = 60 * 1000;
 export const DEFAULT_AI_PROVIDER_DEFAULTS = {
   text2text: {
     providerId: String(
@@ -1462,6 +1470,99 @@ export function normalizeBillingSettings(billing) {
   };
 }
 
+function normalizePhoneNumber(value) {
+  return String(value == null ? '' : value).trim().replace(/[^\d+]/g, '');
+}
+
+function isValidE164(value) {
+  return /^\+[1-9]\d{6,14}$/.test(normalizePhoneNumber(value));
+}
+
+function requireSettingsUserId(context) {
+  const userId = getSettingsContextUserId(context);
+  if (!userId) {
+    throw new AppError('auth-required', 'Sign in is required');
+  }
+  return userId;
+}
+
+function buildHandoffPhonePublicState(user) {
+  const source = user && typeof user === 'object' ? user : {};
+  const handoff = source.handoffPhone && typeof source.handoffPhone === 'object'
+    ? source.handoffPhone
+    : {};
+  const phoneNumber = normalizePhoneNumber(handoff.phoneNumber);
+  const verified = handoff.verified === true && isValidE164(phoneNumber);
+  return {
+    phoneNumber,
+    verified,
+    status: verified
+      ? 'verified'
+      : phoneNumber
+        ? 'pending'
+        : 'empty',
+    last4: phoneNumber ? phoneNumber.slice(-4) : '',
+    verifiedAt: handoff.verifiedAt || '',
+    sentAt: handoff.verification && handoff.verification.sentAt
+      ? handoff.verification.sentAt
+      : '',
+    expiresAt: handoff.verification && handoff.verification.expiresAt
+      ? handoff.verification.expiresAt
+      : '',
+  };
+}
+
+function buildHandoffCodeHash(userId, phoneNumber, code) {
+  const secret = String(
+    process.env.METACELLS_AUTH_SECRET ||
+      process.env.METACELLS_HANDOFF_PHONE_SECRET ||
+      'metacells-local-handoff-phone',
+  );
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${String(userId || '')}\n${normalizePhoneNumber(phoneNumber)}\n${String(code || '')}`)
+    .digest('hex');
+}
+
+function generateHandoffCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+async function callTelnyxMessagesApi({ to, text }) {
+  const apiKey = readFirstEnv('TELNYX_API_KEY');
+  const from = readFirstEnv('TELNYX_SMS_FROM_NUMBER', 'TELNYX_FROM_NUMBER');
+  if (!apiKey) throw new AppError('telnyx-not-configured', 'Telnyx API key is required');
+  if (!isValidE164(from)) {
+    throw new AppError('telnyx-sms-from-invalid', 'Telnyx SMS from number must be E.164');
+  }
+  const response = await fetch('https://api.telnyx.com/v2/messages', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to,
+      text,
+    }),
+  });
+  const body = await response.text();
+  let payload = {};
+  try {
+    payload = body ? JSON.parse(body) : {};
+  } catch (_error) {
+    payload = { message: body };
+  }
+  if (!response.ok) {
+    const errors = Array.isArray(payload.errors) ? payload.errors : [];
+    const firstError = errors[0] && typeof errors[0] === 'object' ? errors[0] : {};
+    const message = String(firstError.detail || firstError.title || payload.message || response.status).trim();
+    throw new AppError('telnyx-sms-failed', `Telnyx SMS failed: ${message}`);
+  }
+  return payload;
+}
+
 function updateCachedJobSettings(jobSettings) {
   cachedJobSettings = normalizeJobSettings(jobSettings);
   return cachedJobSettings;
@@ -1852,7 +1953,14 @@ export async function initSettings() {
 registerMethods({
   async 'settings.get'() {
     const doc = await getSettingsDoc(this);
-    return redactOperatorManagedSettings(await getNormalizedSettingsDoc(doc));
+    const normalized = redactOperatorManagedSettings(await getNormalizedSettingsDoc(doc));
+    const userId = getSettingsContextUserId(this);
+    const user = userId ? await AppUsersForSettingsMigration.findOneAsync({ _id: userId }) : null;
+    return {
+      ...normalized,
+      voiceCallsEnabled: isVoiceCallFeatureEnabled(),
+      handoffPhone: buildHandoffPhonePublicState(user),
+    };
   },
 
   async 'settings.resetLMStudioBaseUrl'() {
@@ -2197,6 +2305,172 @@ registerMethods({
         aiProviderModelCatalogs: nextCatalogs,
       }),
     );
+  },
+
+  async 'settings.sendHandoffPhoneVerification'(phoneNumber) {
+    check(phoneNumber, String);
+    if (!isVoiceCallFeatureEnabled()) {
+      throw new AppError('voice-calls-disabled', getVoiceCallFeatureDisabledMessage());
+    }
+    const userId = requireSettingsUserId(this);
+    const normalizedPhone = normalizePhoneNumber(phoneNumber);
+    if (!isValidE164(normalizedPhone)) {
+      throw new AppError('handoff-phone-invalid', 'Phone number must be E.164, for example +358401234567');
+    }
+    const user = await AppUsersForSettingsMigration.findOneAsync({ _id: userId });
+    if (!user) throw new AppError('user-not-found', 'User not found');
+    const handoff = user.handoffPhone && typeof user.handoffPhone === 'object'
+      ? user.handoffPhone
+      : {};
+    const verification = handoff.verification && typeof handoff.verification === 'object'
+      ? handoff.verification
+      : {};
+    const sentAt = verification.sentAt ? new Date(verification.sentAt).getTime() : 0;
+    if (
+      normalizePhoneNumber(handoff.phoneNumber) === normalizedPhone &&
+      Number.isFinite(sentAt) &&
+      Date.now() - sentAt < HANDOFF_RESEND_COOLDOWN_MS
+    ) {
+      throw new AppError('handoff-phone-rate-limited', 'Wait before requesting another verification code');
+    }
+
+    const code = generateHandoffCode();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + HANDOFF_CODE_TTL_MS);
+    const codeHash = buildHandoffCodeHash(userId, normalizedPhone, code);
+    await callTelnyxMessagesApi({
+      to: normalizedPhone,
+      text: `MetaCells verification code: ${code}`,
+    });
+    const nextHandoff = {
+      phoneNumber: normalizedPhone,
+      verified: false,
+      verifiedAt: '',
+      verificationProvider: 'telnyx',
+      handoffEnabled: true,
+      verification: {
+        codeHash,
+        sentAt: now.toISOString(),
+        expiresAt: expiresAt.toISOString(),
+        attempts: 0,
+      },
+      updatedAt: now,
+    };
+    await AppUsersForSettingsMigration.updateAsync(
+      { _id: userId },
+      {
+        $set: {
+          handoffPhone: nextHandoff,
+          updatedAt: now,
+        },
+      },
+    );
+    await HandoffPhoneVerificationEvents.insertAsync({
+      userId,
+      phoneLast4: normalizedPhone.slice(-4),
+      provider: 'telnyx',
+      event: 'handoff_phone.verification_sent',
+      createdAt: now,
+    });
+    return buildHandoffPhonePublicState({ handoffPhone: nextHandoff });
+  },
+
+  async 'settings.verifyHandoffPhoneCode'(code) {
+    check(code, String);
+    if (!isVoiceCallFeatureEnabled()) {
+      throw new AppError('voice-calls-disabled', getVoiceCallFeatureDisabledMessage());
+    }
+    const userId = requireSettingsUserId(this);
+    const normalizedCode = String(code || '').trim();
+    if (!/^\d{6}$/.test(normalizedCode)) {
+      throw new AppError('handoff-code-invalid', 'Verification code must be 6 digits');
+    }
+    const user = await AppUsersForSettingsMigration.findOneAsync({ _id: userId });
+    if (!user) throw new AppError('user-not-found', 'User not found');
+    const handoff = user.handoffPhone && typeof user.handoffPhone === 'object'
+      ? user.handoffPhone
+      : {};
+    const phoneNumber = normalizePhoneNumber(handoff.phoneNumber);
+    const verification = handoff.verification && typeof handoff.verification === 'object'
+      ? handoff.verification
+      : {};
+    if (!isValidE164(phoneNumber) || !verification.codeHash) {
+      throw new AppError('handoff-code-missing', 'No handoff phone verification is pending');
+    }
+    const expiresAt = verification.expiresAt ? new Date(verification.expiresAt).getTime() : 0;
+    if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
+      throw new AppError('handoff-code-expired', 'Verification code expired');
+    }
+    const attempts = Math.max(0, Number(verification.attempts || 0));
+    if (attempts >= 5) {
+      throw new AppError('handoff-code-too-many-attempts', 'Too many verification attempts');
+    }
+    const expected = Buffer.from(String(verification.codeHash || ''), 'hex');
+    const actual = Buffer.from(buildHandoffCodeHash(userId, phoneNumber, normalizedCode), 'hex');
+    const matches = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    if (!matches) {
+      await AppUsersForSettingsMigration.updateAsync(
+        { _id: userId },
+        {
+          $set: {
+            'handoffPhone.verification.attempts': attempts + 1,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      throw new AppError('handoff-code-wrong', 'Verification code is incorrect');
+    }
+    const now = new Date();
+    const nextHandoff = {
+      phoneNumber,
+      verified: true,
+      verifiedAt: now.toISOString(),
+      verificationProvider: 'telnyx',
+      handoffEnabled: true,
+      verification: null,
+      updatedAt: now,
+    };
+    await AppUsersForSettingsMigration.updateAsync(
+      { _id: userId },
+      {
+        $set: {
+          handoffPhone: nextHandoff,
+          updatedAt: now,
+        },
+      },
+    );
+    await HandoffPhoneVerificationEvents.insertAsync({
+      userId,
+      phoneLast4: phoneNumber.slice(-4),
+      provider: 'telnyx',
+      event: 'handoff_phone.verified',
+      createdAt: now,
+    });
+    return buildHandoffPhonePublicState({ handoffPhone: nextHandoff });
+  },
+
+  async 'settings.clearHandoffPhone'() {
+    if (!isVoiceCallFeatureEnabled()) {
+      throw new AppError('voice-calls-disabled', getVoiceCallFeatureDisabledMessage());
+    }
+    const userId = requireSettingsUserId(this);
+    await AppUsersForSettingsMigration.updateAsync(
+      { _id: userId },
+      {
+        $set: {
+          handoffPhone: {
+            phoneNumber: '',
+            verified: false,
+            verifiedAt: '',
+            handoffEnabled: false,
+            verification: null,
+            updatedAt: new Date(),
+          },
+          updatedAt: new Date(),
+        },
+      },
+    );
+    return buildHandoffPhonePublicState(null);
   },
 
   async 'settings.addCommunicationChannel'(connectorId) {

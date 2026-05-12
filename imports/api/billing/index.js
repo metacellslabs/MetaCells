@@ -5,6 +5,7 @@ import { Match, check } from '../../../lib/check.js';
 import { defineModel } from '../../../lib/orm.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { getPublicAppBaseUrl, normalizeBaseUrl } from '../../../lib/service-defaults.js';
+import { isDesktopRuntime } from '../../../lib/runtime-env.js';
 import { registerStartupHook } from '../../../lib/startup-hooks.js';
 import {
   enqueueDurableJob,
@@ -69,7 +70,15 @@ function getContextUserId(context) {
 }
 
 function getBillingEnforcementEnabled() {
+  if (isBillingDisabledForRuntime()) return false;
   return /^(1|true|yes|on)$/i.test(normalizeText(process.env.BILLING_ENFORCEMENT_ENABLED));
+}
+
+export function isBillingDisabledForRuntime() {
+  return (
+    isDesktopRuntime() ||
+    /^(1|true|yes|on)$/i.test(normalizeText(process.env.METACELLS_BILLING_DISABLED))
+  );
 }
 
 function nowDate() {
@@ -131,7 +140,7 @@ function readProviderEnv(provider, suffix) {
 
 function getProviderBalanceMonitorSettings() {
   return {
-    enabled: envFlagEnabled('BILLING_PROVIDER_BALANCE_CHECK_ENABLED', false),
+    enabled: !isBillingDisabledForRuntime() && envFlagEnabled('BILLING_PROVIDER_BALANCE_CHECK_ENABLED', false),
     intervalMs: envPositiveInt(
       'BILLING_PROVIDER_BALANCE_CHECK_INTERVAL_MS',
       DEFAULT_PROVIDER_BALANCE_CHECK_INTERVAL_MS,
@@ -1056,6 +1065,7 @@ export async function recordAIUsageAndDebit({
   dedupeKey = '',
   queueMeta = null,
 }) {
+  if (isBillingDisabledForRuntime()) return null;
   const normalizedUserId = normalizeUserId(userId);
   if (!normalizedUserId) return null;
   const account = await ensureBillingAccountForUser(normalizedUserId);
@@ -1418,6 +1428,9 @@ async function checkProviderBalance(provider, settings, options = {}) {
 }
 
 export async function checkManagedProviderBalances(options = {}) {
+  if (isBillingDisabledForRuntime()) {
+    return { checked: 0, skipped: true, reason: 'billing_disabled', providers: [] };
+  }
   const settings = getProviderBalanceMonitorSettings();
   if (!settings.enabled && options.force !== true) {
     return { checked: 0, skipped: true, reason: 'disabled', providers: [] };
@@ -1500,6 +1513,7 @@ registerJobHandler('billing.check_provider_balances', {
 });
 
 registerStartupHook(async () => {
+  if (isBillingDisabledForRuntime()) return;
   if (!shouldEnableProviderPriceRefresh()) return;
   await enqueueProviderPriceRefreshJob();
   const intervalMs = getProviderPriceRefreshIntervalMs();

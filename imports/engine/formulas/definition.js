@@ -23,6 +23,10 @@ export function defineFormula(definition) {
     examples: Array.isArray(source.examples)
       ? source.examples.map((item) => String(item || '').trim()).filter(Boolean)
       : [],
+    effectPolicy:
+      source.effectPolicy && typeof source.effectPolicy === 'object'
+        ? { ...source.effectPolicy }
+        : null,
     execute: typeof source.execute === 'function' ? source.execute : () => '',
   };
 }

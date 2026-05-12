@@ -88,6 +88,10 @@ export default defineFormula({
   signature: 'PERSON(description, [materials])',
   summary:
     'Creates a reusable AI assistant profile/system prompt from a description and optional materials.',
+  effectPolicy: {
+    operation: 'ai:person',
+    oncePerInput: true,
+  },
   examples: [
     '`=PERSON(@A1, B1:B8)`',
     '`=PERSON("SaaS pricing strategist", [@pricingNotes, "Be skeptical"])`',

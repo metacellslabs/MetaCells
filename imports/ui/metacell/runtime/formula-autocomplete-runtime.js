@@ -8,6 +8,16 @@ import {
   syncFormulaAutocompleteUiToAnchor,
 } from './formula-autocomplete-facade.js';
 
+var COMMAND_FORMULA_ITEMS = [
+  {
+    name: 'APPEND',
+    signature: 'APPEND(cellRef, text)',
+    signatureSuffix: '(cellRef, text)',
+    summary: 'Appends text to the end of a regular text cell or AI prompt cell.',
+    aliases: [],
+  },
+];
+
 var REGISTERED_FORMULA_ITEMS = getRegisteredFormulas()
   .map(function (formula) {
     var name = String(formula.name || '').toUpperCase();
@@ -215,6 +225,7 @@ function getAvailableFormulaAutocompleteItems(app) {
     items.push(item);
   };
 
+  COMMAND_FORMULA_ITEMS.forEach(addItem);
   REGISTERED_FORMULA_ITEMS.forEach(addItem);
   buildRuntimeFormulaAutocompleteItems(app).forEach(addItem);
   (Array.isArray(getAutocompleteRuntimeCache(app).installedFormulaItems)

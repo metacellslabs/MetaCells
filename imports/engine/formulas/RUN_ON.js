@@ -60,6 +60,10 @@ export default defineFormula({
   signature: 'RUN_ON(description, target, [with_confirmation])',
   summary:
     'Registers an explicit scheduled invocation from a natural-language schedule description without executing the target during formula evaluation.',
+  effectPolicy: {
+    operation: 'schedule-run-on',
+    oncePerInput: true,
+  },
   examples: [
     '`=RUN_ON("every weekday at 09:00", @A1)`',
     '`=RUN_ON("tomorrow at 14:30", @A1, false)`',

@@ -189,6 +189,13 @@ export class StorageService {
     };
   }
 
+  getCellEffectVersionToken(sheetId, cellId, fallbackRaw) {
+    var versionInfo = this.getCellVersionInfo(sheetId, cellId);
+    var sourceVersion = Number(versionInfo && versionInfo.sourceVersion) || 0;
+    if (sourceVersion > 0) return 'v' + sourceVersion;
+    return 'raw:' + String(fallbackRaw == null ? '' : fallbackRaw);
+  }
+
   getCacheValue(key) {
     if (typeof this.storage.getCacheValue === 'function') {
       return this.storage.getCacheValue(key);

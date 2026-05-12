@@ -51,6 +51,7 @@ const FORMULA_PACKAGE_BY_NAME = {
   FILE: 'metacells.formulas.documents',
   PDF: 'metacells.formulas.documents',
   SHORT: 'metacells.formulas.documents',
+  XLS: 'metacells.formulas.documents',
 };
 
 const CHANNEL_PACKAGE_BY_CONNECTOR_ID = {
@@ -60,6 +61,7 @@ const CHANNEL_PACKAGE_BY_CONNECTOR_ID = {
   github: 'metacells.channels.github',
   gmail: 'metacells.channels.gmail',
   'google-drive': 'metacells.channels.google-drive',
+  'google-places': 'metacells.channels.google-places',
   'imap-email': 'metacells.channels.imap-email',
   instagram: 'metacells.channels.instagram',
   linkedin: 'metacells.channels.linkedin',
@@ -108,6 +110,10 @@ const CHANNEL_FORMULA_CONNECTOR_BY_NAME = {
   DRIVE_SEARCH: 'google-drive',
   DRIVE_FILE: 'google-drive',
   DRIVE_FILE_TEXT: 'google-drive',
+  PLACES: 'google-places',
+  GOOGLE_PLACES: 'google-places',
+  GOOGLE_MAP: 'google-places',
+  GOOGLE_MAPS: 'google-places',
 
   INSTAGRAM_POST: 'instagram',
   INSTAGRAN_POST: 'instagram',
@@ -172,6 +178,7 @@ const EXTENSION_PROFILES = {
       'metacells.formulas.documents',
       'metacells.channels.instagram',
       'metacells.channels.linkedin',
+      'metacells.channels.google-places',
       'metacells.channels.voice',
     ],
   },

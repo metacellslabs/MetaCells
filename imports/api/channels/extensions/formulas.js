@@ -1,5 +1,6 @@
 import { cardsChannelFormulaDefinitions } from './cards/formulas.js';
 import { googleDriveChannelFormulaDefinitions } from './googledrive/formulas.js';
+import { googlePlacesChannelFormulaDefinitions } from './google-places/formulas.js';
 import { instagramChannelFormulaDefinitions } from './instagram/formulas.js';
 import { linkedinChannelFormulaDefinitions } from './linkedin/formulas.js';
 import { revolutCardsChannelFormulaDefinitions } from './revolut-cards/formulas.js';
@@ -10,6 +11,7 @@ import { isChannelFormulaDefinitionAvailable } from '../../extensions/availabili
 const CHANNEL_FORMULAS = [
   ...cardsChannelFormulaDefinitions,
   ...googleDriveChannelFormulaDefinitions,
+  ...googlePlacesChannelFormulaDefinitions,
   ...instagramChannelFormulaDefinitions,
   ...linkedinChannelFormulaDefinitions,
   ...revolutCardsChannelFormulaDefinitions,

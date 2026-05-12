@@ -837,7 +837,7 @@ function extractJsonObjectFromText(text) {
   return null;
 }
 
-async function fetchTextProviderCompletion(messages, settingsContext, timeoutMs) {
+export async function fetchTextProviderCompletion(messages, settingsContext, timeoutMs) {
   const provider = await getAIProviderForCapability(
     'text2text',
     null,

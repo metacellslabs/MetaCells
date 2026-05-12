@@ -144,6 +144,10 @@ export default defineFormula({
   signature: 'BRAINSTORM(goal, [materials], participants, [config])',
   summary:
     'Runs a bounded AI brainstorm over a goal, optional materials, participant prompts, and config.',
+  effectPolicy: {
+    operation: 'ai:brainstorm',
+    oncePerInput: true,
+  },
   examples: [
     '`=BRAINSTORM(@B1, C1:F3, A2:A5, "rounds=2; outcome=decision memo")`',
     '`=BRAINSTORM("Choose launch angle", ["brief", @C4], A1:A3)`',

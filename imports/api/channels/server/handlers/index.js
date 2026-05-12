@@ -11,6 +11,7 @@ import onedriveHandler from './onedrive.js';
 import sasInstituteHandler from './sas-institute.js';
 import shellHandler from './shell.js';
 import googleDriveHandler from './googledrive.js';
+import googlePlacesHandler from './google-places.js';
 import sharePointHandler from './sharepoint.js';
 import voiceHandler from './voice.js';
 import { createCardProviderChannelHandler } from '../../extensions/card-provider/server-handler.js';
@@ -36,6 +37,7 @@ const ALL_CHANNEL_HANDLERS = [
   sasInstituteHandler,
   shellHandler,
   googleDriveHandler,
+  googlePlacesHandler,
   sharePointHandler,
   voiceHandler,
 ];

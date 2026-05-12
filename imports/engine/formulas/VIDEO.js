@@ -115,6 +115,10 @@ export default defineFormula({
   signature: 'VIDEO(prompt, [referenceImage], [durationSeconds])',
   summary:
     'Generates a video attachment from text, optionally using an image attachment as the first reference frame and a custom duration in seconds.',
+  effectPolicy: {
+    operation: 'ai:video',
+    oncePerInput: true,
+  },
   examples: [
     '`=VIDEO(@prompt)`',
     '`=VIDEO("animate this product shot", @A1)`',

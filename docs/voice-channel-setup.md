@@ -1,6 +1,6 @@
 # Voice Channel Setup
 
-This document covers the current Twilio and Zadarma MVP for the `voice` channel.
+This document covers the current Twilio, Zadarma, and Telnyx MVP for the `voice` channel.
 
 ## Capabilities
 
@@ -8,9 +8,13 @@ This document covers the current Twilio and Zadarma MVP for the `voice` channel.
 - `=call(phone, task, [channelLabel])`
 - Twilio status callback ingestion at `/channels/voice/twilio/status`
 - Zadarma PBX notification ingestion at `/channels/voice/zadarma/status`
+- Telnyx Call Control event ingestion at `/channels/voice/telnyx/status`
 
 The current call MVP places an outbound provider call. Twilio can either speak the task text with TwiML or bridge the call to OpenAI Realtime SIP.
 Zadarma starts outbound calls through the callback API and uses PBX notifications for status updates. To use Zadarma with OpenAI Realtime SIP, configure the callback `from` side to reach the OpenAI SIP URI or a PBX/SIP scenario that routes to it.
+Telnyx starts the outbound PSTN leg first. When Telnyx reports `call.answered`,
+MetaCells starts the OpenAI Realtime SIP leg and bridges it to the answered
+phone leg with `link_to`.
 
 ## Required Server Environment
 
@@ -25,12 +29,20 @@ ZADARMA_API_KEY=...
 ZADARMA_API_SECRET=...
 ZADARMA_SIP_ID=...
 ZADARMA_FROM_NUMBER=...
+TELNYX_API_KEY=...
+TELNYX_CONNECTION_ID=...
+TELNYX_FROM_NUMBER=...
+TELNYX_SMS_FROM_NUMBER=...
+TELNYX_PUBLIC_KEY=...
 METACELLS_PUBLIC_BASE_URL=https://your-public-app.example.com
 OPENAI_API_KEY=...
 OPENAI_WEBHOOK_SECRET=...
 ```
 
 `TWILIO_WEBHOOK_AUTH_TOKEN` may be the same secret used for Twilio webhook signature validation. Do not store these values in workbook cells.
+Outbound `=call(...)`, OpenAI SIP webhooks, Telnyx call events, and user handoff
+phone verification are disabled unless `METACELLS_VOICE_CALLS_ENABLED=1` is set
+in the production runtime environment.
 
 ## Channel Settings
 
@@ -65,6 +77,132 @@ For Zadarma, create a configured channel with:
 - OpenAI SIP URI: `sip:proj_...@sip.api.openai.com;transport=tls`
 - OpenAI API key env: `OPENAI_API_KEY`
 - OpenAI webhook secret env: `OPENAI_WEBHOOK_SECRET`
+
+For Telnyx, create a configured channel with:
+
+- connector id: `voice`
+- label: `voice`
+- provider: `telnyx`
+- from number: an E.164 Telnyx number, for example `+358942721719`
+- Telnyx API key env: `TELNYX_API_KEY`
+- Telnyx connection ID: your Call Control App `connection_id`
+- Telnyx webhook public key env: `TELNYX_PUBLIC_KEY`
+- public base URL: blank to use `METACELLS_PUBLIC_BASE_URL`
+- OpenAI SIP URI: `sip:proj_...@sip.api.openai.com;transport=tls`
+- OpenAI API key env: `OPENAI_API_KEY`
+- OpenAI webhook secret env: `OPENAI_WEBHOOK_SECRET`
+
+## Telnyx + OpenAI Quick Setup
+
+Use this setup when production `=call(...)` should use the Telnyx number
+`+358942721719` and OpenAI Realtime SIP.
+
+### 1. Create or Open a Telnyx Call Control App
+
+In Telnyx Mission Control:
+
+1. Open `Voice -> Programmable Voice -> Call Control Apps`.
+2. Create a Call Control App or open an existing one.
+3. Copy its `connection_id`. MetaCells needs this as `TELNYX_CONNECTION_ID`.
+4. Set the primary webhook URL to:
+
+```text
+https://app.metacells.dev/channels/voice/telnyx/status
+```
+
+5. Assign the Telnyx number `+358942721719` to this Call Control App.
+6. Open `Keys & Credentials -> Public Key` and copy the webhook public key.
+   MetaCells needs this as `TELNYX_PUBLIC_KEY`.
+
+### 2. Configure OpenAI Realtime SIP
+
+In the OpenAI project used by production:
+
+1. Create or reuse the Realtime SIP endpoint.
+2. Copy the SIP URI in this format:
+
+```text
+sip:proj_...@sip.api.openai.com;transport=tls
+```
+
+3. Add a webhook subscription for `realtime.call.incoming`.
+4. Set the OpenAI webhook URL to:
+
+```text
+https://app.metacells.dev/channels/voice/openai/webhook
+```
+
+5. Copy the OpenAI webhook secret. MetaCells needs this as
+   `OPENAI_WEBHOOK_SECRET`.
+
+### 3. Set Production Environment
+
+Set these values on the web and worker runtime:
+
+```text
+METACELLS_SYSTEM_VOICE_PROVIDER=telnyx
+METACELLS_VOICE_CALLS_ENABLED=1
+METACELLS_PUBLIC_BASE_URL=https://app.metacells.dev
+METACELLS_PUBLIC_APP_URL=https://app.metacells.dev
+
+TELNYX_API_KEY=<Telnyx API key>
+TELNYX_CONNECTION_ID=<Call Control App connection_id>
+TELNYX_FROM_NUMBER=+358942721719
+TELNYX_SMS_FROM_NUMBER=+358942721719
+TELNYX_PUBLIC_KEY=<Telnyx webhook public key>
+
+METACELLS_VOICE_SIP_DESTINATION_URI=sip:proj_...@sip.api.openai.com;transport=tls
+OPENAI_API_KEY=<OpenAI API key>
+OPENAI_WEBHOOK_SECRET=<OpenAI webhook secret>
+OPENAI_REALTIME_MODEL=gpt-realtime
+OPENAI_REALTIME_VOICE=marin
+METACELLS_VOICE_DEFAULT_INSTRUCTIONS=You are a concise voice agent for this workbook.
+```
+
+Do not commit real API keys or webhook secrets. Store them only in the server
+environment.
+
+### 4. Restart and Verify
+
+Restart the app containers or processes after changing env values. Then verify:
+
+```bash
+docker compose -f docker-compose.server.yml logs --since=10m web worker | grep -E 'voice.call|telnyx|openai|realtime.call|webhook'
+```
+
+Create a workbook cell with:
+
+```text
+=call("+358XXXXXXXXX", "Say hello, ask if they can hear you, then summarize the answer.")
+```
+
+Expected behavior:
+
+1. The formula result first becomes `calling`.
+2. MetaCells sends one Telnyx `/v2/calls` request to dial the callee.
+3. Telnyx sends call events to `/channels/voice/telnyx/status`.
+4. When the callee answers, MetaCells sends a second Telnyx `/v2/calls` request
+   to dial the OpenAI SIP URI and bridge it to the answered phone leg.
+5. OpenAI sends `realtime.call.incoming` to `/channels/voice/openai/webhook`.
+6. During the conversation, the OpenAI Realtime agent can call `transfer_to_user`
+   or `end_call`. MetaCells writes those operational events to the `=call`
+   result record under `systemEvents`.
+7. The final formula record stores the call summary and transcript when OpenAI
+   submits the call report or the monitor creates a fallback report.
+
+### 5. Common Failure Checks
+
+- `Telnyx connection ID is required`: `TELNYX_CONNECTION_ID` is missing or the
+  configured channel has an empty Telnyx connection ID.
+- `OpenAI SIP URI is required for Telnyx calls`: set
+  `METACELLS_VOICE_SIP_DESTINATION_URI`.
+- Telnyx API returns authorization errors: verify `TELNYX_API_KEY` and that the
+  number is assigned to the same Call Control App.
+- Telnyx webhooks fail with `Invalid Telnyx webhook signature`: verify
+  `TELNYX_PUBLIC_KEY` from Mission Control, not the API key.
+- OpenAI webhook receives events but no formula updates: verify the OpenAI SIP
+  URI is the same one configured in `METACELLS_VOICE_SIP_DESTINATION_URI` and
+  that Telnyx passes the `User-to-User` SIP header.
 
 For direct Zadarma to OpenAI SIP testing on 2026-04-30, extension `100` can be
 configured in Zadarma with call forwarding to:

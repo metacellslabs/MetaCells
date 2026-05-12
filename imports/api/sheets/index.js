@@ -1848,6 +1848,34 @@ function columnLabelToIndex(label) {
   return result;
 }
 
+function parseA1CellId(cellId) {
+  const match = /^([A-Za-z]+)([0-9]+)$/.exec(String(cellId || '').trim());
+  if (!match) return null;
+  const col = columnLabelToIndex(match[1]);
+  const row = parseInt(match[2], 10);
+  if (!col || Number.isNaN(row) || row <= 0) return null;
+  return { col, row };
+}
+
+function enumerateA1RegionCellIds(startCellId, endCellId) {
+  const start = parseA1CellId(startCellId);
+  const end = parseA1CellId(endCellId);
+  if (!start || !end) return [];
+  const rowStart = Math.min(start.row, end.row);
+  const rowEnd = Math.max(start.row, end.row);
+  const colStart = Math.min(start.col, end.col);
+  const colEnd = Math.max(start.col, end.col);
+  const rows = [];
+  for (let row = rowStart; row <= rowEnd; row += 1) {
+    const cells = [];
+    for (let col = colStart; col <= colEnd; col += 1) {
+      cells.push(`${columnIndexToLabel(col)}${row}`);
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
 function buildWorkbookCellIds(workbookValue) {
   const workbook =
     workbookValue && typeof workbookValue === 'object' ? workbookValue : {};
@@ -3638,6 +3666,39 @@ async function refreshRuntimeVirtualFormulaInvocationContext(input) {
   };
 }
 
+async function registerRuntimeScheduleFormulaInvocation(runtimeMeta, context = {}) {
+  const meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : {};
+  const scheduleInvocation =
+    meta.scheduleFormulaInvocation && typeof meta.scheduleFormulaInvocation === 'object'
+      ? meta.scheduleFormulaInvocation
+      : null;
+  if (!scheduleInvocation) return null;
+  const sheetDocumentId = normalizeText(context.sheetDocumentId);
+  const sheetId = normalizeText(context.sheetId);
+  const cellId = normalizeText(context.cellId).toUpperCase();
+  if (!sheetDocumentId || !sheetId || !cellId) return null;
+  const module = await import('../schedules/index.js');
+  if (!module || typeof module.registerRuntimeScheduleInvocation !== 'function') {
+    return null;
+  }
+  const result = await module.registerRuntimeScheduleInvocation({
+    sheetDocumentId,
+    workbook: context.workbook || {},
+    sheetId,
+    cellId,
+    cell:
+      context.cell ||
+      getWorkbookCellRecord(context.workbook || {}, sheetId, cellId) ||
+      null,
+    scheduleInvocation,
+    queueMeta: context.queueMeta || {},
+  });
+  if (result && normalizeText(result.statusText)) {
+    meta.displayValue = normalizeText(result.statusText);
+  }
+  return result;
+}
+
 async function evaluateRuntimeVirtualFormulaCell(input) {
   const source = input && typeof input === 'object' ? input : {};
   const sheetDocumentId = String(source.sheetDocumentId || '').trim();
@@ -3770,7 +3831,12 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
   let dependencyCollector = createDependencyCollector();
   let runtimeMeta = {};
   let computedValue = null;
-  const evaluateTargetCell = async (forceRefreshAI) => {
+  const scheduleInvocationResults = [];
+  const evaluateTargetCell = async (
+    forceRefreshAI,
+    nextTargetSheetId = targetSheetId,
+    nextTargetCellId = targetCellId,
+  ) => {
     const nextDependencyCollector = createDependencyCollector();
     const nextRuntimeMeta = {};
     dependencyCollector = nextDependencyCollector;
@@ -3778,8 +3844,8 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     const nextComputedValue = await evaluateCellWithSearchEmbeddings(
       formulaEngine,
       storageService,
-      targetSheetId,
-      targetCellId,
+      nextTargetSheetId,
+      nextTargetCellId,
       {},
       {
         forceRefreshAI,
@@ -3790,10 +3856,30 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         virtualFormulaQueueMeta: runtimeQueueMeta,
       },
     );
+    const scheduleResult = await registerRuntimeScheduleFormulaInvocation(
+      nextRuntimeMeta,
+      {
+        sheetDocumentId: evaluationSheetDocumentId,
+        workbook,
+        sheetId: nextTargetSheetId,
+        cellId: nextTargetCellId,
+        cell: getWorkbookCellRecord(workbook, nextTargetSheetId, nextTargetCellId),
+        queueMeta: {
+          ...runtimeQueueMeta,
+          sheetDocumentId: evaluationSheetDocumentId,
+          activeSheetId: nextTargetSheetId,
+          sourceCellId: nextTargetCellId,
+          queueIdentity: `${evaluationSheetDocumentId}:${nextTargetSheetId}:${nextTargetCellId}:runtime-schedule`,
+        },
+      },
+    );
+    if (scheduleResult) {
+      scheduleInvocationResults.push(scheduleResult);
+    }
     computedValue = nextComputedValue;
   };
-  try {
-    await evaluateTargetCell(shouldForceRefreshAI);
+  const evaluateAndSettleCell = async (nextTargetSheetId, nextTargetCellId) => {
+    await evaluateTargetCell(shouldForceRefreshAI, nextTargetSheetId, nextTargetCellId);
     const MAX_AI_SETTLE_ROUNDS = 10;
     let aiSettleRound = 0;
     while (
@@ -3803,8 +3889,95 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     ) {
       aiSettleRound += 1;
       await aiService.waitForPendingRequests();
-      await evaluateTargetCell(false);
+      await evaluateTargetCell(false, nextTargetSheetId, nextTargetCellId);
     }
+  };
+  try {
+    const runtimeOutput =
+      defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
+        ? defaults.runtimeOutput
+        : {};
+    const runtimeDefinitionCell =
+      defaults.runtimeDefinitionCell && typeof defaults.runtimeDefinitionCell === 'object'
+        ? defaults.runtimeDefinitionCell
+        : {};
+    const shouldEvaluateRegionOutputs = !!(
+      String(stepConfig.role || '').trim() === 'output-source' &&
+      String(runtimeOutput.kind || '').trim().toLowerCase() === 'region' &&
+      String(runtimeOutput.sheetId || targetSheetId || '').trim() &&
+      String(runtimeOutput.startCellId || '').trim() &&
+      String(runtimeOutput.endCellId || '').trim() &&
+      String(runtimeDefinitionCell.cellId || '').trim().toUpperCase() === targetCellId
+    );
+    if (shouldEvaluateRegionOutputs) {
+      const outputSheetId = String(runtimeOutput.sheetId || targetSheetId || '').trim();
+      const regionRows = enumerateA1RegionCellIds(
+        runtimeOutput.startCellId,
+        runtimeOutput.endCellId,
+      );
+      const spillMatrix = [];
+      for (let rowIndex = 0; rowIndex < regionRows.length; rowIndex += 1) {
+        const row = regionRows[rowIndex];
+        const matrixRow = [];
+        for (let colIndex = 0; colIndex < row.length; colIndex += 1) {
+          const outputCellId = row[colIndex];
+          await evaluateAndSettleCell(outputSheetId, outputCellId);
+          const evaluatedWorkbook = rawStorage.snapshot();
+          const evaluatedCellRecord =
+            getWorkbookCellRecord(evaluatedWorkbook, outputSheetId, outputCellId) || {};
+          const computedCandidate = Object.prototype.hasOwnProperty.call(
+            evaluatedCellRecord,
+            'computedValue',
+          )
+            ? evaluatedCellRecord.computedValue
+            : storageService.getCellComputedValue(outputSheetId, outputCellId);
+          const valueCandidate = Object.prototype.hasOwnProperty.call(
+            evaluatedCellRecord,
+            'value',
+          )
+            ? evaluatedCellRecord.value
+            : storageService.getCellValue(outputSheetId, outputCellId);
+          const displayCandidate = Object.prototype.hasOwnProperty.call(
+            evaluatedCellRecord,
+            'displayValue',
+          )
+            ? evaluatedCellRecord.displayValue
+            : storageService.getCellDisplayValue(outputSheetId, outputCellId);
+          const runtimeDisplayCandidate = normalizeText(runtimeMeta.displayValue);
+          if (parseAttachmentSourceValue(computedCandidate)) {
+            matrixRow.push(computedCandidate);
+          } else if (parseAttachmentSourceValue(valueCandidate)) {
+            matrixRow.push(valueCandidate);
+          } else if (runtimeDisplayCandidate) {
+            matrixRow.push(runtimeDisplayCandidate);
+          } else if (normalizeText(computedCandidate)) {
+            matrixRow.push(computedCandidate);
+          } else if (normalizeText(valueCandidate)) {
+            matrixRow.push(valueCandidate);
+          } else {
+            matrixRow.push(displayCandidate);
+          }
+        }
+        spillMatrix.push(matrixRow);
+      }
+      return {
+        pending: false,
+        statusText: '',
+        computedValue: null,
+        displayValue: '',
+        spillMatrix,
+        runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
+          ? defaults.runtimeOutputs.map((entry) =>
+              entry && typeof entry === 'object' ? { ...entry } : entry,
+            )
+          : [],
+        runtimeOutput: { ...runtimeOutput },
+        dependencySnapshot: dependencyCollector.snapshot(),
+        scheduleInvocations: scheduleInvocationResults,
+        pendingInvocation: null,
+      };
+    }
+    await evaluateAndSettleCell(targetSheetId, targetCellId);
   } catch (error) {
     return {
       pending: false,
@@ -3814,6 +3987,7 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       computedValue: null,
       displayValue: null,
       dependencySnapshot: dependencyCollector.snapshot(),
+      scheduleInvocations: scheduleInvocationResults,
       pendingInvocation: null,
     };
   }
@@ -4070,6 +4244,7 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         ? { ...defaults.runtimeOutput }
         : null,
     dependencySnapshot,
+    scheduleInvocations: scheduleInvocationResults,
     pendingInvocation:
       runtimeMeta.actionFormulaInvocation &&
       runtimeMeta.actionFormulaInvocation.pending
@@ -7177,6 +7352,15 @@ export async function applyRuntimeWorkbookMutation({
             { fields: { workbook: 1, runtimeWorkbook: 1 } },
           ),
         );
+    const previousDocumentWorkbook = stripWorkbookRuntimeStateForDocumentPersist(
+      normalizedPreviousWorkbook,
+    );
+    const nextDocumentWorkbook = stripWorkbookRuntimeStateForDocumentPersist(
+      compactedNextWorkbook,
+    );
+    const documentWorkbookChanged =
+      JSON.stringify(encodeWorkbookForDocument(previousDocumentWorkbook)) !==
+      JSON.stringify(encodeWorkbookForDocument(nextDocumentWorkbook));
     const previousWorkbookForRuntimeDiff =
       stripWorkbookAttachmentInlineData(normalizedPreviousWorkbook);
     const mergedNextWorkbook = mergeRuntimeWorkbookIntoDocumentWorkbook(
@@ -7195,21 +7379,46 @@ export async function applyRuntimeWorkbookMutation({
     const attachmentStrippedWorkbook =
       stripWorkbookAttachmentInlineData(compactedNextWorkbook);
     const persistedAt = new Date();
-    await updateSheetRuntimeFields(normalizedSheetDocumentId, {
-      set: {
-        runtimeWorkbook: encodeWorkbookForDocument(
-          stripWorkbookCachesForPersist(
-            buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
-            { preserveRuntimeCalcGraph: true },
+    if (documentWorkbookChanged) {
+      await updateSheetDocumentFields(normalizedSheetDocumentId, {
+        set: {
+          workbook: encodeWorkbookForDocument(
+            stripDependencyGraphFromDocumentWorkbook(
+              stripWorkbookCachesForPersist(nextDocumentWorkbook),
+              'runtime-source-mutation',
+            ),
           ),
-        ),
-        ...buildSheetChannelIndexFields(compactedNextWorkbook),
-        runtimeUpdatedAt: persistedAt,
-      },
-      unset: {
-        storage: '',
-      },
-    });
+          runtimeWorkbook: encodeWorkbookForDocument(
+            stripWorkbookCachesForPersist(
+              buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
+              { preserveRuntimeCalcGraph: true },
+            ),
+          ),
+          ...buildSheetChannelIndexFields(compactedNextWorkbook),
+          updatedAt: persistedAt,
+          runtimeUpdatedAt: persistedAt,
+        },
+        unset: {
+          storage: '',
+        },
+      });
+    } else {
+      await updateSheetRuntimeFields(normalizedSheetDocumentId, {
+        set: {
+          runtimeWorkbook: encodeWorkbookForDocument(
+            stripWorkbookCachesForPersist(
+              buildRuntimeWorkbookSnapshot(attachmentStrippedWorkbook),
+              { preserveRuntimeCalcGraph: true },
+            ),
+          ),
+          ...buildSheetChannelIndexFields(compactedNextWorkbook),
+          runtimeUpdatedAt: persistedAt,
+        },
+        unset: {
+          storage: '',
+        },
+      });
+    }
     const runtimeRevision = toWorkbookRevision(persistedAt);
     if (!suppressEvents && normalizedActiveSheetId && changedCellIds.length) {
       publishWorkbookRuntimeUpdatedEvent({

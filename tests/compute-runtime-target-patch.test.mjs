@@ -1586,6 +1586,62 @@ test('grid billing error render shows top-up link', () => {
   assert.match(output.innerHTML, />Top up</);
 });
 
+test('desktop grid AI provider key error render shows setup link', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    __TAURI__: {
+      core: {
+        invoke() {},
+      },
+    },
+  };
+  try {
+    const output = createMockNode('cell-output');
+    const lockNode = createMockNode('cell-lock-indicator');
+    const statusNode = createMockNode('cell-status');
+    const scheduleNode = createMockNode('cell-schedule-indicator');
+    const cell = createMockNode('');
+    cell.dataset = {};
+    cell.children = [output, lockNode, statusNode, scheduleNode];
+    const input = {
+      value: '',
+      style: createStyle(),
+      parentElement: cell,
+    };
+    const errorMessage = "OpenAI error: You didn't provide an API key.";
+
+    GridManager.prototype.renderCellValue.call(
+      {
+        escapeHtml(value) {
+          return String(value || '');
+        },
+        escapeForDoubleQuotedString(value) {
+          return String(value || '');
+        },
+        renderMarkdown(value) {
+          return String(value || '');
+        },
+      },
+      input,
+      '#ERROR',
+      false,
+      true,
+      {
+        error: true,
+        errorTitle: errorMessage,
+        state: 'error',
+      },
+    );
+
+    assert.match(output.innerHTML, /AI provider setup needed/);
+    assert.match(output.innerHTML, /href='\/settings\?tab=ai'/);
+    assert.match(output.innerHTML, />Setup AI provider</);
+  } finally {
+    if (typeof previousWindow === 'undefined') delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
 test('grid value render hides hidden-context mentions outside formula view', () => {
   const output = createMockNode('cell-output');
   const cell = createMockNode('');

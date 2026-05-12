@@ -39,6 +39,7 @@ export default defineChannelConnector({
       options: [
         { value: 'twilio', label: 'Twilio' },
         { value: 'zadarma', label: 'Zadarma' },
+        { value: 'telnyx', label: 'Telnyx' },
       ],
     },
     {
@@ -99,6 +100,27 @@ export default defineChannelConnector({
       type: 'text',
       placeholder: 'SIP ID, PBX extension, phone, or SIP URI',
       defaultValue: '',
+    },
+    {
+      key: 'telnyxApiKeyRef',
+      label: 'Telnyx API key env',
+      type: 'text',
+      placeholder: 'TELNYX_API_KEY',
+      defaultValue: 'TELNYX_API_KEY',
+    },
+    {
+      key: 'telnyxConnectionId',
+      label: 'Telnyx connection ID',
+      type: 'text',
+      placeholder: 'Call Control App connection_id',
+      defaultValue: '',
+    },
+    {
+      key: 'telnyxPublicKeyRef',
+      label: 'Telnyx webhook public key env',
+      type: 'text',
+      placeholder: 'TELNYX_PUBLIC_KEY',
+      defaultValue: 'TELNYX_PUBLIC_KEY',
     },
     {
       key: 'publicBaseUrl',
@@ -172,9 +194,9 @@ export default defineChannelConnector({
     '/voice:send:{"to":"+15551234567","body":"hello"}',
   ],
   help: [
-    'Configure a Twilio or Zadarma account, server-side auth environment variables, and from number.',
+    'Configure a Twilio, Zadarma, or Telnyx account, server-side auth environment variables, and from number.',
     'Use `=sms(phone, text)` to send an SMS once for the same formula inputs.',
     'Use `=call(phone, task)` to place a call. When OpenAI SIP URI is configured, supported providers bridge the call to OpenAI Realtime SIP.',
-    'Callbacks from Twilio are accepted at `/channels/voice/twilio/status`; Zadarma PBX notifications are accepted at `/channels/voice/zadarma/status`.',
+    'Callbacks from Twilio are accepted at `/channels/voice/twilio/status`; Zadarma PBX notifications are accepted at `/channels/voice/zadarma/status`; Telnyx call events are accepted at `/channels/voice/telnyx/status`.',
   ],
 });

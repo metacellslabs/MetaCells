@@ -116,6 +116,13 @@ function createFormulaDefinition(connectorId, definition) {
     signature: normalizeText(source.signature),
     summary: normalizeText(source.summary),
     examples: normalizeList(source.examples),
+    effectPolicy: {
+      operation: `channel:${connectorId}:${normalizeText(source.name).toLowerCase()}`,
+      oncePerInput: true,
+      ...(source.effectPolicy && typeof source.effectPolicy === 'object'
+        ? source.effectPolicy
+        : {}),
+    },
     execute: ({ args, helpers, engine, options }) => {
       const buildPayload =
         typeof source.buildPayload === 'function' ? source.buildPayload : null;

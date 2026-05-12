@@ -84,6 +84,10 @@ export const instagramChannelFormulaDefinitions = [
     signature: 'INSTAGRAM_POST(@MEDIA, text)',
     summary:
       'Publishes an Instagram image or video from a workbook file attachment and returns the published post URL. PNG workbook images are converted to JPEG before publish.',
+    effectPolicy: {
+      operation: 'channel:instagram:post',
+      oncePerInput: true,
+    },
     examples: [
       '`=INSTAGRAM_POST(@MEDIA, "Launch day")`',
       '`=INSTAGRAM_POST(@A2, B2)`',
@@ -111,6 +115,10 @@ export const instagramChannelFormulaDefinitions = [
     signature: 'INSTAGRAM_COMMENTS(@URL)',
     summary:
       'Appends new comments for an Instagram post URL to the current cell value and keeps previously seen comments out of the next run.',
+    effectPolicy: {
+      operation: 'channel:instagram:comments',
+      oncePerInput: true,
+    },
     examples: ['`=INSTAGRAM_COMMENTS(@URL)`', '`=INSTAGRAM_COMMENTS(A4)`'],
     execute: buildFormulaExecute(({ args, helpers, engine, options, sheetId, cellId }) => {
       const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, options, [
@@ -133,6 +141,10 @@ export const instagramChannelFormulaDefinitions = [
     name: 'INSTAGRAM_COMMENT',
     signature: 'INSTAGRAM_COMMENT(@URL, text)',
     summary: 'Publishes a comment to an Instagram post by URL.',
+    effectPolicy: {
+      operation: 'channel:instagram:comment',
+      oncePerInput: true,
+    },
     examples: [
       '`=INSTAGRAM_COMMENT(@URL, "Pinned for the launch queue")`',
       '`=INSTAGRAM_COMMENT(A4, B4)`',

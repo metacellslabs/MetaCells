@@ -82,6 +82,61 @@ test('CONFIRM accepts the preprocessed four-argument call shape', () => {
   });
 });
 
+test('CONFIRM accepts CALL as a deferred channel action', () => {
+  const runtimeMeta = {};
+
+  const result = CONFIRM.execute({
+    args: [
+      'Place this call?',
+      '',
+      '',
+      '__CONFIRM_DEFERRED__:00430041004c004c0028004000410032002c0020002200410073006b00200069006600200074006800650079002000610072006500200061007600610069006c00610062006c006500220029',
+    ],
+    helpers: {
+      firstScalar(value) {
+        return value;
+      },
+    },
+    engine: {
+      getRuntimeMeta() {
+        return runtimeMeta;
+      },
+    },
+    options: {},
+    sheetId: 'sheet-1',
+    cellId: 'C3',
+  });
+
+  assert.equal(result, false);
+  assert.deepEqual(runtimeMeta.actionFormulaInvocation.deferredAction, {
+    source: 'CALL(@A2, "Ask if they are available")',
+    kind: 'channel',
+    formulaName: 'CALL',
+    preview: 'call',
+  });
+});
+
+test('CONFIRM treats a two-argument channel formula as deferred action without media', () => {
+  const runtimeMeta = {};
+  const engine = buildFormulaEngine({
+    A2: '+15551234567',
+    C1: '=CONFIRM("Place this call?", CALL(@A2, "Ask if they are available"))',
+  });
+  engine.getRuntimeMeta = () => runtimeMeta;
+
+  const result = engine.evaluateCell('sheet-1', 'C1', {}, {});
+
+  assert.equal(result, false);
+  assert.equal(runtimeMeta.actionFormulaInvocation.media, '');
+  assert.deepEqual(runtimeMeta.actionFormulaInvocation.deferredAction, {
+    source: 'CALL(@A2, "Ask if they are available")',
+    kind: 'channel',
+    formulaName: 'CALL',
+    preview: 'call',
+  });
+  assert.equal(runtimeMeta.channelFormulaInvocation, undefined);
+});
+
 test('CONFIRM accepts the preprocessed media-only call shape', () => {
   const runtimeMeta = {};
   const attachmentSource =

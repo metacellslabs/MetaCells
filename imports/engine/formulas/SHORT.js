@@ -8,6 +8,10 @@ export default defineFormula({
   name: 'SHORT',
   signature: 'SHORT(url)',
   summary: 'Creates a short link through the configured shortener service.',
+  effectPolicy: {
+    operation: 'shortlink-create',
+    oncePerInput: true,
+  },
   examples: [
     '`=SHORT(A1)`',
     '`=SHORT("https://example.com/report")`',

@@ -383,7 +383,7 @@ export function resolveRenderableAttachment(
 
 export function shouldShowRawFormulaInFormulaView(rawValue, showFormulas) {
   if (showFormulas !== true) return false;
-  return /^\s*=\s*(IMAGE|VIDEO|PDF|FILE|DRIVE_FILE|GOOGLE_DRIVE_FILE)\s*\(/i.test(
+  return /^\s*=\s*(IMAGE|VIDEO|PDF|XLS|XSL|FILE|DRIVE_FILE|GOOGLE_DRIVE_FILE)\s*\(/i.test(
     String(rawValue || ''),
   );
 }
@@ -524,6 +524,12 @@ function inferAttachmentPreviewFromFormulaRaw(rawValue) {
     return {
       ...inferred,
       name: String(inferred.name || 'DOCX_MD'),
+    };
+  }
+  if (String(inferred.generatedAs || '').toUpperCase() === 'XLSX') {
+    return {
+      ...inferred,
+      name: String(inferred.name || 'XLSX'),
     };
   }
   return inferred;

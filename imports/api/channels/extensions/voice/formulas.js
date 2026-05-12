@@ -47,6 +47,10 @@ export const voiceChannelFormulaDefinitions = [
     name: 'SMS',
     signature: 'sms(phone, text, [channelLabel])',
     summary: 'Sends an SMS through the configured voice channel and returns the message status.',
+    effectPolicy: {
+      operation: 'channel:voice:sms',
+      oncePerInput: true,
+    },
     examples: [
       '`=sms(A2, "Thanks. Confirming Tuesday at 14:00.")`',
       '`=SMS("+15551234567", B2, "voice")`',
@@ -69,6 +73,10 @@ export const voiceChannelFormulaDefinitions = [
     name: 'CALL',
     signature: 'call(phone, task, [channelLabel])',
     summary: 'Places an outbound voice call that speaks the task text.',
+    effectPolicy: {
+      operation: 'channel:voice:call',
+      oncePerInput: true,
+    },
     examples: [
       '`=call(A2, "Ask whether they can meet this week.")`',
       '`=CALL("+15551234567", B2, "voice")`',

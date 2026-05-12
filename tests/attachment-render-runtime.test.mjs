@@ -89,6 +89,32 @@ test('buildAttachmentHref uses server download route for compact generated DOCX 
   }
 });
 
+test('buildAttachmentHref uses server download route for generated XLSX attachments', () => {
+  global.window = {
+    btoa(value) {
+      return Buffer.from(value, 'binary').toString('base64');
+    },
+  };
+  writeStoredAuthSession({ token: 'test-token' });
+
+  const href = buildAttachmentHref(null, {
+    name: 'report.xlsx',
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    content: '{"version":1,"blocks":[]}',
+    encoding: 'utf8',
+    generated: true,
+    generatedAs: 'XLSX',
+  });
+  assert.match(
+    href,
+    /^\/api\/generated-attachments\/download\?payload=/,
+  );
+  const payload = decodeGeneratedPayload(href);
+  assert.equal(payload.name, 'report.xlsx');
+  assert.equal(payload.generatedAs, 'XLSX');
+  assert.equal(payload.content, '{"version":1,"blocks":[]}');
+});
+
 test('buildAttachmentHref uses server download route for compact generated PDF attachments', () => {
   global.window = {
     btoa(value) {

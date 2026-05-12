@@ -10,6 +10,7 @@ import {
   assertBalanceAllowsAICall,
   ensureBillingAccountForUser,
   getBillingAccountSummaryForUser,
+  isBillingDisabledForRuntime,
   recordAIUsageAndDebit,
 } from '../imports/api/billing/index.js';
 
@@ -146,6 +147,50 @@ test('billing preflight throws standard insufficient balance error for managed p
       assertBalanceAllowsAICall({ userId, provider: { id: 'user-openai', type: 'openai' } }),
     );
   } finally {
+    if (previousManaged == null) delete process.env.BILLING_MANAGED_PROVIDER_IDS;
+    else process.env.BILLING_MANAGED_PROVIDER_IDS = previousManaged;
+    if (previousEnforcement == null) delete process.env.BILLING_ENFORCEMENT_ENABLED;
+    else process.env.BILLING_ENFORCEMENT_ENABLED = previousEnforcement;
+  }
+});
+
+test('billing disabled runtime bypasses AI preflight and billing ledger writes', async () => {
+  await connectTestDb();
+
+  const previousDisabled = process.env.METACELLS_BILLING_DISABLED;
+  const previousManaged = process.env.BILLING_MANAGED_PROVIDER_IDS;
+  const previousEnforcement = process.env.BILLING_ENFORCEMENT_ENABLED;
+  process.env.METACELLS_BILLING_DISABLED = 'true';
+  process.env.BILLING_MANAGED_PROVIDER_IDS = 'openai';
+  process.env.BILLING_ENFORCEMENT_ENABLED = 'true';
+  try {
+    const userId = `billing-disabled-test-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+    assert.equal(isBillingDisabledForRuntime(), true);
+    await assert.doesNotReject(() =>
+      assertBalanceAllowsAICall({ userId, provider: { id: 'openai', type: 'openai' } }),
+    );
+
+    const event = await recordAIUsageAndDebit({
+      userId,
+      provider: { id: 'openai', type: 'openai' },
+      modelId: 'gpt-4.1-mini',
+      responseData: {
+        usage: {
+          prompt_tokens: 1_000_000,
+          completion_tokens: 1_000_000,
+          total_tokens: 2_000_000,
+        },
+      },
+      jobId: 'job-disabled-1',
+    });
+
+    assert.equal(event, null);
+    assert.equal(await AIUsageEvents.find({ userId }).countAsync(), 0);
+    assert.equal(await BillingAccounts.find({ _id: `user:${userId}` }).countAsync(), 0);
+  } finally {
+    if (previousDisabled == null) delete process.env.METACELLS_BILLING_DISABLED;
+    else process.env.METACELLS_BILLING_DISABLED = previousDisabled;
     if (previousManaged == null) delete process.env.BILLING_MANAGED_PROVIDER_IDS;
     else process.env.BILLING_MANAGED_PROVIDER_IDS = previousManaged;
     if (previousEnforcement == null) delete process.env.BILLING_ENFORCEMENT_ENABLED;

@@ -2,6 +2,7 @@ import {
   CELL_REFERENCE_SOURCE,
   normalizeCellReference,
 } from '../../lib/cell-reference.js';
+import { getRegisteredChannelFormulaDefinitions } from '../../api/channels/extensions/formulas.js';
 
 var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
   `^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
@@ -54,6 +55,11 @@ var QUOTED_LOCAL_CELL_REFERENCE_PATTERN = new RegExp(
   `^["'](${CELL_REFERENCE_SOURCE})["']$`,
 );
 var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(`^(${CELL_REFERENCE_SOURCE})$`);
+var CHANNEL_FORMULA_NAMES = new Set(
+  getRegisteredChannelFormulaDefinitions().map((definition) =>
+    String(definition && definition.name ? definition.name : '').trim().toUpperCase(),
+  ),
+);
 var SET_NAME_SHEET_REGION_TARGET_PATTERN = new RegExp(
   `^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})$`,
 );
@@ -65,6 +71,14 @@ var SET_NAME_SHEET_CELL_TARGET_PATTERN = new RegExp(
 );
 var SET_NAME_LOCAL_CELL_TARGET_PATTERN = new RegExp(
   `^@(${CELL_REFERENCE_SOURCE})$`,
+);
+var XLS_SHEET_SINGLE_MENTION_PATTERN = new RegExp(
+  `(^|[^_@])@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})(?!\\s*:)`,
+  'g',
+);
+var XLS_LOCAL_SINGLE_MENTION_PATTERN = new RegExp(
+  `(^|[^_@])@(${CELL_REFERENCE_SOURCE})(?!\\s*:)`,
+  'g',
 );
 
 // Description: parser methods extracted from FormulaEngine for smaller logical modules.
@@ -84,6 +98,14 @@ export const parserMethods = {
       encoded += source.charCodeAt(i).toString(16).padStart(4, '0');
     }
     return '"__CONFIRM_DEFERRED__:' + encoded + '"';
+  },
+
+  isConfirmDeferredActionArgument(argumentText) {
+    var source = String(argumentText == null ? '' : argumentText).trim();
+    if (!source) return false;
+    var match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(source.replace(/^=\s*/, ''));
+    if (!match) return false;
+    return CHANNEL_FORMULA_NAMES.has(String(match[1] || '').trim().toUpperCase());
   },
 
   buildRunAtTargetRawArgument(argumentText) {
@@ -291,14 +313,23 @@ export const parserMethods = {
           var body = source.substring(openIndex + 1, endIndex);
           var args = this.splitFormulaArgumentList(body);
           if (args.length === 2) {
-            out +=
-              'CONFIRM(' +
-              args[0] +
-              ', ' +
-              args[1] +
-              ', ' +
-              this.buildConfirmMediaRawArgument(args[1]) +
-              ')';
+            if (this.isConfirmDeferredActionArgument(args[1])) {
+              out +=
+                'CONFIRM(' +
+                args[0] +
+                ', "", "", ' +
+                this.buildConfirmDeferredActionRawArgument(args[1]) +
+                ')';
+            } else {
+              out +=
+                'CONFIRM(' +
+                args[0] +
+                ', ' +
+                args[1] +
+                ', ' +
+                this.buildConfirmMediaRawArgument(args[1]) +
+                ')';
+            }
             i = endIndex + 1;
             continue;
           }
@@ -561,6 +592,27 @@ export const parserMethods = {
     ).trim();
   },
 
+  preprocessXlsSingleCellMentions(formula) {
+    var source = String(formula == null ? '' : formula);
+    if (!/^\s*=?\s*(?:XLS|XSL)\s*\(/i.test(source)) return source;
+    var withSheetCells = source.replace(
+      XLS_SHEET_SINGLE_MENTION_PATTERN,
+      function (_, prefix, quoted, plain, cellId) {
+        var sheetName = quoted || plain || '';
+        var sheetToken = quoted ? "'" + sheetName + "'" : sheetName;
+        var normalizedCellId = normalizeCellReference(cellId);
+        return prefix + '@' + sheetToken + '!' + normalizedCellId + ':' + normalizedCellId;
+      },
+    );
+    return withSheetCells.replace(
+      XLS_LOCAL_SINGLE_MENTION_PATTERN,
+      function (_, prefix, cellId) {
+        var normalizedCellId = normalizeCellReference(cellId);
+        return prefix + '@' + normalizedCellId + ':' + normalizedCellId;
+      },
+    );
+  },
+
   parseFormulaDisplayPlaceholder(text) {
     var source = String(text == null ? '' : text);
     var match = /^(.*?)(?:\s*:\[([^\]]*)\]\s*)$/.exec(source);
@@ -597,7 +649,9 @@ export const parserMethods = {
     var withNewFormulaCalls = this.preprocessNewFormulaCalls(withRunOnCalls);
     var withInlineAsk = this.preprocessInlineAskCalls(withNewFormulaCalls);
     var withStrippedDollars = this.stripAbsoluteReferenceMarkers(withInlineAsk);
-    var withSetNameCalls = this.preprocessSetNameCalls(withStrippedDollars);
+    var withXlsSingleCellMentions =
+      this.preprocessXlsSingleCellMentions(withStrippedDollars);
+    var withSetNameCalls = this.preprocessSetNameCalls(withXlsSingleCellMentions);
     var withUpdateTargets = this.preprocessUpdateTargets(
       withSetNameCalls,
       sourceCellId,

@@ -10,7 +10,9 @@ import { applyFormulaMentionPreview } from '../imports/ui/metacell/runtime/formu
 import {
   applyFormulaAutocompleteSelection,
   getFormulaAutocompleteContext,
+  getFormulaAutocompleteItems,
 } from '../imports/ui/metacell/runtime/formula-autocomplete-runtime.js';
+import { getRegisteredFormulas } from '../imports/engine/formulas/index.js';
 import { syncFormulaBarDraft } from '../imports/ui/metacell/runtime/editor-controller-runtime.js';
 
 function createMockInput(id, value) {
@@ -187,6 +189,19 @@ test('formula autocomplete waits for the first function character', () => {
   input.setSelectionRange(4, 4);
 
   assert.equal(getFormulaAutocompleteContext({}, input), null);
+});
+
+test('formula autocomplete includes APPEND command', () => {
+  const items = getFormulaAutocompleteItems({}, 'app');
+  const append = items.find((item) => item.name === 'APPEND');
+
+  assert.ok(append);
+  assert.equal(append.signature, 'APPEND(cellRef, text)');
+  assert.match(append.summary, /Appends text/);
+  assert.equal(
+    getRegisteredFormulas().some((formula) => formula.name === 'APPEND'),
+    false,
+  );
 });
 
 test('formula bar arrows start formula mention navigation at a formula boundary', () => {

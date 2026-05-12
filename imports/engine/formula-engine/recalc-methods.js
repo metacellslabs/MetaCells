@@ -9,6 +9,20 @@ var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
 );
 var LOCAL_CELL_REFERENCE_PATTERN = new RegExp(`^(${CELL_REFERENCE_SOURCE})$`);
 
+function hashFormulaEffectKey(parts) {
+  var input = parts.map((part) => String(part == null ? '' : part)).join('\u001f');
+  var hash = 2166136261;
+  for (var i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function createFormulaEffectKey(parts) {
+  return '__formulaEffect:' + hashFormulaEffectKey(parts);
+}
+
 // Description: recalc methods extracted from FormulaEngine for smaller logical modules.
 export const recalcMethods = {
   recalc(sheetId, sourceCellId, condition, targetCellRef, stack) {
@@ -60,6 +74,14 @@ export const recalcMethods = {
     );
     if (!target) return false;
     var nextRaw = String(newFormulaValue == null ? '' : newFormulaValue);
+    var operation = this.claimEffectfulFormulaOperation(
+      sourceSheetId,
+      sourceCellId,
+      'update',
+      target,
+      nextRaw,
+    );
+    if (!operation.claimed) return true;
     var prevRaw = this.storageService.getCellValue(
       target.sheetId,
       target.cellId,
@@ -95,9 +117,149 @@ export const recalcMethods = {
     }
 
     var nextRaw = prevRaw + String(appendedText == null ? '' : appendedText);
+    var operation = this.claimEffectfulFormulaOperation(
+      sourceSheetId,
+      sourceCellId,
+      'append',
+      target,
+      String(appendedText == null ? '' : appendedText),
+    );
+    if (!operation.claimed) return true;
     if (prevRaw === nextRaw) return true;
     this.storageService.setCellValue(target.sheetId, target.cellId, nextRaw);
     return true;
+  },
+
+  claimEffectfulFormulaOperation(
+    sourceSheetId,
+    sourceCellId,
+    operationName,
+    target,
+    payload,
+  ) {
+    var normalizedSourceSheetId = String(sourceSheetId || '');
+    var normalizedSourceCellId = normalizeCellReference(sourceCellId);
+    var sourceRaw =
+      this.storageService && typeof this.storageService.getCellValue === 'function'
+        ? this.storageService.getCellValue(
+            normalizedSourceSheetId,
+            normalizedSourceCellId,
+          )
+        : '';
+    var versionToken =
+      this.storageService &&
+      typeof this.storageService.getCellEffectVersionToken === 'function'
+        ? this.storageService.getCellEffectVersionToken(
+            normalizedSourceSheetId,
+            normalizedSourceCellId,
+            hashFormulaEffectKey([sourceRaw]),
+          )
+        : 'raw:' + hashFormulaEffectKey([sourceRaw]);
+    var payloadHash = hashFormulaEffectKey([payload]);
+    var effectKey = createFormulaEffectKey([
+      normalizedSourceSheetId,
+      normalizedSourceCellId,
+      versionToken,
+      operationName,
+      target && target.sheetId,
+      target && target.cellId,
+      payloadHash,
+    ]);
+    var processed =
+      this.storageService &&
+      typeof this.storageService.getCellProcessedChannelEventIds === 'function'
+        ? this.storageService.getCellProcessedChannelEventIds(
+            normalizedSourceSheetId,
+            normalizedSourceCellId,
+          )
+        : {};
+    var previousToken = String(
+      processed && Object.prototype.hasOwnProperty.call(processed, effectKey)
+        ? processed[effectKey]
+        : '',
+    );
+    if (previousToken === versionToken) {
+      return { claimed: false, key: effectKey, token: versionToken };
+    }
+    var nextProcessed =
+      processed && typeof processed === 'object' && !Array.isArray(processed)
+        ? { ...processed }
+        : {};
+    nextProcessed[effectKey] = versionToken;
+    if (
+      this.storageService &&
+      typeof this.storageService.setCellRuntimeState === 'function'
+    ) {
+      this.storageService.setCellRuntimeState(
+        normalizedSourceSheetId,
+        normalizedSourceCellId,
+        {
+          lastProcessedChannelEventIds: nextProcessed,
+        },
+      );
+    }
+    return { claimed: true, key: effectKey, token: versionToken };
+  },
+
+  releaseEffectfulFormulaOperation(sourceSheetId, sourceCellId, effectKey, token) {
+    var normalizedSourceSheetId = String(sourceSheetId || '');
+    var normalizedSourceCellId = normalizeCellReference(sourceCellId);
+    var normalizedEffectKey = String(effectKey || '');
+    if (!normalizedEffectKey) return false;
+    var processed =
+      this.storageService &&
+      typeof this.storageService.getCellProcessedChannelEventIds === 'function'
+        ? this.storageService.getCellProcessedChannelEventIds(
+            normalizedSourceSheetId,
+            normalizedSourceCellId,
+          )
+        : {};
+    if (
+      !processed ||
+      typeof processed !== 'object' ||
+      Array.isArray(processed) ||
+      !Object.prototype.hasOwnProperty.call(processed, normalizedEffectKey)
+    ) {
+      return false;
+    }
+    if (String(processed[normalizedEffectKey]) !== String(token || '')) {
+      return false;
+    }
+    var nextProcessed = { ...processed };
+    delete nextProcessed[normalizedEffectKey];
+    if (
+      this.storageService &&
+      typeof this.storageService.setCellRuntimeState === 'function'
+    ) {
+      this.storageService.setCellRuntimeState(
+        normalizedSourceSheetId,
+        normalizedSourceCellId,
+        {
+          lastProcessedChannelEventIds: nextProcessed,
+        },
+      );
+    }
+    return true;
+  },
+
+  getEffectfulFormulaCachedResult(sheetId, cellId) {
+    var computed =
+      this.storageService &&
+      typeof this.storageService.getCellComputedValue === 'function'
+        ? this.storageService.getCellComputedValue(sheetId, cellId)
+        : '';
+    if (computed !== undefined && computed !== null && String(computed) !== '') {
+      return computed;
+    }
+    var display =
+      this.storageService &&
+      typeof this.storageService.getCellDisplayValue === 'function'
+        ? this.storageService.getCellDisplayValue(sheetId, cellId)
+        : '';
+    if (display !== undefined && display !== null && String(display) !== '') {
+      return display;
+    }
+    return '...';
   },
 
   triggerRecalc(sheetId, targetCellId, stack) {
