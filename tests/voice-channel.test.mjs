@@ -253,6 +253,76 @@ test('voice call formula is disabled until deployment feature flag is enabled', 
   }
 });
 
+test('voice call formula stores current failure reason for invalid phone input', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv([
+    'METACELLS_VOICE_CALLS_ENABLED',
+    'METACELLS_CALLS_VOICE_ENABLED',
+    'TELNYX_API_KEY',
+  ]);
+  const stateId = 'voice:sheet-voice-test:sheet-1:A3:call';
+  const fetchCalls = [];
+
+  delete process.env.METACELLS_VOICE_CALLS_ENABLED;
+  process.env.METACELLS_CALLS_VOICE_ENABLED = '1';
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url: String(url || ''), body: String(options.body || '') });
+    throw new Error('provider fetch must not be called for invalid phone input');
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await withVoiceChannel(
+      {
+        id: 'voice-invalid-phone-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-invalid-phone-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'call',
+          channelLabel: 'voice-invalid-phone-test',
+          phone: '5551234567',
+          task: 'Ask a question',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'A3',
+        });
+
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.displayValue, 'failed');
+        assert.equal(result.error, 'Call phone number must be E.164');
+        assert.equal(fetchCalls.length, 0);
+        const state = await VoiceFormulaState.findOneAsync(stateId);
+        assert.equal(state.status, 'failed');
+        assert.equal(state.error, 'Call phone number must be E.164');
+        assert.equal(state.record.error, 'Call phone number must be E.164');
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
 test('settings verifies handoff phone with Telnyx SMS code', async () => {
   await connectTestDb();
 

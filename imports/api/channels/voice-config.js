@@ -12,6 +12,7 @@ function parseBooleanFlag(value) {
 export function isVoiceCallFeatureEnabled(env = process.env) {
   return parseBooleanFlag(
     env.METACELLS_VOICE_CALLS_ENABLED ||
+      env.METACELLS_CALLS_VOICE_ENABLED ||
       env.METACELLS_ENABLE_VOICE_CALLS,
   );
 }

@@ -2598,6 +2598,7 @@ async function resolveVoiceFormulaInvocation(source) {
             status: failedResult.displayValue,
             computedValue: failedResult.computedValue,
             displayValue: failedResult.displayValue,
+            error: failedResult.error,
             record: failedResult.record,
           });
           return failedResult;

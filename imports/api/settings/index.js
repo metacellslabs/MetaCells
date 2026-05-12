@@ -1478,6 +1478,20 @@ function isValidE164(value) {
   return /^\+[1-9]\d{6,14}$/.test(normalizePhoneNumber(value));
 }
 
+function normalizeTelnyxSmsSender(value) {
+  return String(value == null ? '' : value).trim();
+}
+
+function isValidTelnyxAlphanumericSender(value) {
+  const sender = normalizeTelnyxSmsSender(value);
+  return (
+    sender.length >= 1 &&
+    sender.length <= 11 &&
+    /^[A-Za-z0-9 ]+$/.test(sender) &&
+    /[A-Za-z]/.test(sender)
+  );
+}
+
 function requireSettingsUserId(context) {
   const userId = getSettingsContextUserId(context);
   if (!userId) {
@@ -1530,37 +1544,45 @@ function generateHandoffCode() {
 
 async function callTelnyxMessagesApi({ to, text }) {
   const apiKey = readFirstEnv('TELNYX_API_KEY');
-  const from = readFirstEnv('TELNYX_SMS_FROM_NUMBER', 'TELNYX_FROM_NUMBER');
+  const messagingProfileId = readFirstEnv('TELNYX_MESSAGING_PROFILE_ID');
+  const from = normalizeTelnyxSmsSender(readFirstEnv('TELNYX_SMS_FROM_NUMBER', 'TELNYX_FROM_NUMBER'));
   if (!apiKey) throw new AppError('telnyx-not-configured', 'Telnyx API key is required');
-  if (!isValidE164(from)) {
-    throw new AppError('telnyx-sms-from-invalid', 'Telnyx SMS from number must be E.164');
+  const isPhoneSender = isValidE164(from);
+  const isAlphaSender = isValidTelnyxAlphanumericSender(from);
+  if (!isPhoneSender && !(messagingProfileId && isAlphaSender)) {
+    throw new AppError(
+      'telnyx-sms-from-invalid',
+      'Telnyx SMS sender must be an E.164 number or an alphanumeric sender with TELNYX_MESSAGING_PROFILE_ID',
+    );
   }
+  const requestPayload = {
+    from,
+    to,
+    text,
+  };
+  if (messagingProfileId) requestPayload.messaging_profile_id = messagingProfileId;
   const response = await fetch('https://api.telnyx.com/v2/messages', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      from,
-      to,
-      text,
-    }),
+    body: JSON.stringify(requestPayload),
   });
   const body = await response.text();
-  let payload = {};
+  let responsePayload = {};
   try {
-    payload = body ? JSON.parse(body) : {};
+    responsePayload = body ? JSON.parse(body) : {};
   } catch (_error) {
-    payload = { message: body };
+    responsePayload = { message: body };
   }
   if (!response.ok) {
-    const errors = Array.isArray(payload.errors) ? payload.errors : [];
+    const errors = Array.isArray(responsePayload.errors) ? responsePayload.errors : [];
     const firstError = errors[0] && typeof errors[0] === 'object' ? errors[0] : {};
-    const message = String(firstError.detail || firstError.title || payload.message || response.status).trim();
+    const message = String(firstError.detail || firstError.title || responsePayload.message || response.status).trim();
     throw new AppError('telnyx-sms-failed', `Telnyx SMS failed: ${message}`);
   }
-  return payload;
+  return responsePayload;
 }
 
 function updateCachedJobSettings(jobSettings) {
