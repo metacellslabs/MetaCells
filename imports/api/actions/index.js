@@ -41,7 +41,10 @@ import {
 import { buildAttachmentSourceValue } from '../artifacts/index.js';
 import { describeImageAttachmentArtifact } from '../files/index.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
-import { sendMobilePushForActionRequest } from '../push/index.js';
+import {
+  sendMobilePushForActionRequest,
+  sendMobilePushForActionResolution,
+} from '../push/index.js';
 
 export const ActionRequests = defineModel('action_requests');
 export const ActionResponses = defineModel('action_responses');
@@ -422,14 +425,30 @@ function splitFormulaArgumentList(text) {
 
 function normalizeMediaPayload(value) {
   const raw = value == null ? '' : value;
-  const attachment = parseAttachmentSource(raw);
+  const rawObject = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const attachment =
+    rawObject &&
+    (normalizeText(rawObject.kind).toLowerCase() === 'attachment' ||
+      normalizeText(rawObject.contentArtifactId) ||
+      normalizeText(rawObject.binaryArtifactId))
+      ? rawObject
+      : parseAttachmentSource(raw);
   if (attachment) {
     const thumbnails = normalizeAttachmentThumbnails(attachment.thumbnails);
+    const stableContentArtifactId = normalizeText(attachment.contentArtifactId);
+    const stableContent = String(attachment.content == null ? '' : attachment.content);
+    const fallbackBinaryArtifactId = stableContentArtifactId
+      ? ''
+      : normalizeText(attachment.binaryArtifactId);
+    const fallbackUrl =
+      stableContentArtifactId || stableContent
+        ? ''
+        : normalizeText(attachment.url || attachment.downloadUrl);
     return {
       kind: 'attachment',
       name: normalizeText(attachment.name),
       type: normalizeText(attachment.type),
-      contentArtifactId: normalizeText(attachment.contentArtifactId),
+      contentArtifactId: stableContentArtifactId,
       binaryArtifactId: normalizeText(attachment.binaryArtifactId),
       downloadUrl: normalizeText(attachment.downloadUrl || attachment.url),
       previewUrl: normalizeText(attachment.previewUrl),
@@ -440,12 +459,11 @@ function normalizeMediaPayload(value) {
         JSON.stringify({
           name: normalizeText(attachment.name),
           type: normalizeText(attachment.type),
-          contentArtifactId: normalizeText(attachment.contentArtifactId),
-          binaryArtifactId: normalizeText(attachment.binaryArtifactId),
-          previewUrl: normalizeText(attachment.previewUrl),
-          url: normalizeText(attachment.url || attachment.downloadUrl),
+          contentArtifactId: stableContentArtifactId,
+          binaryArtifactId: fallbackBinaryArtifactId,
+          url: fallbackUrl,
           generatedAs: normalizeText(attachment.generatedAs),
-          content: String(attachment.content == null ? '' : attachment.content),
+          content: stableContent,
         }),
       ),
     };
@@ -456,11 +474,27 @@ function normalizeMediaPayload(value) {
   };
 }
 
-function buildInputFingerprint({ message, media, interaction, deferredAction }) {
+function buildMediaFingerprintPayload(value) {
+  const media = normalizeMediaPayload(value);
+  if (normalizeText(media.kind).toLowerCase() === 'attachment') {
+    const contentArtifactId = normalizeText(media.contentArtifactId);
+    return {
+      kind: 'attachment',
+      name: normalizeText(media.name),
+      type: normalizeText(media.type),
+      contentArtifactId,
+      generatedAs: normalizeText(media.generatedAs),
+      contentHash: contentArtifactId ? '' : normalizeText(media.contentHash),
+    };
+  }
+  return media;
+}
+
+export function buildActionRequestInputFingerprint({ message, media, interaction, deferredAction }) {
   return sha1(
     JSON.stringify({
       message: normalizeText(message),
-      media: normalizeMediaPayload(media),
+      media: buildMediaFingerprintPayload(media),
       interaction:
         interaction && typeof interaction === 'object'
           ? {
@@ -481,6 +515,20 @@ function buildInputFingerprint({ message, media, interaction, deferredAction }) 
       deferredAction: normalizeDeferredActionPayload(deferredAction),
     }),
   );
+}
+
+function buildInputFingerprint(source) {
+  return buildActionRequestInputFingerprint(source);
+}
+
+function buildStoredPayloadFingerprint(payload) {
+  const source = normalizeStoredPayload(payload);
+  return buildInputFingerprint({
+    message: source.text,
+    media: source.media,
+    interaction: source.interaction,
+    deferredAction: source.deferredAction,
+  });
 }
 
 function buildRequestKey({
@@ -1772,6 +1820,59 @@ async function findLatestRequestByKey(requestKey) {
   );
 }
 
+function getResolvedStatusFromRequest(request) {
+  const source = asPlainObject(request);
+  const result = asPlainObject(source.result);
+  const status = normalizeText(source.status).toLowerCase();
+  if (status === 'confirmed' || status === 'cancelled') return status;
+  if (result.booleanValue === true) return 'confirmed';
+  if (result.booleanValue === false) return 'cancelled';
+  return '';
+}
+
+async function findReusableResolvedRequestByKey(requestKey, inputFingerprint) {
+  if (!requestKey || !inputFingerprint) return null;
+  const rows = await ActionRequests.find(
+    {
+      requestKey,
+      status: { $in: ['confirmed', 'cancelled', 'superseded'] },
+    },
+    { sort: { resolvedAt: -1, updatedAt: -1, createdAt: -1 }, limit: 20 },
+  ).fetchAsync();
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const resolvedStatus = getResolvedStatusFromRequest(row);
+    if (!resolvedStatus) continue;
+    const storedFingerprint = buildStoredPayloadFingerprint(row.payload);
+    if (storedFingerprint !== inputFingerprint) continue;
+    if (normalizeText(row.status).toLowerCase() === 'superseded') {
+      await ActionRequests.updateAsync(row._id, {
+        $set: {
+          status: resolvedStatus,
+          statusText: '',
+          inputFingerprint,
+          updatedAt: new Date(),
+        },
+        $unset: {
+          supersededAt: '',
+        },
+      });
+      return ActionRequests.findOneAsync(row._id);
+    }
+    if (normalizeText(row.inputFingerprint) !== inputFingerprint) {
+      await ActionRequests.updateAsync(row._id, {
+        $set: {
+          inputFingerprint,
+          updatedAt: new Date(),
+        },
+      });
+      return ActionRequests.findOneAsync(row._id);
+    }
+    return row;
+  }
+  return null;
+}
+
 async function findRuntimeInteractionWaitStep(runId) {
   const normalizedRunId = normalizeId(runId);
   if (!normalizedRunId) return null;
@@ -2096,7 +2197,7 @@ async function supersedeRequestsForKey(requestKey) {
   const updatedCount = await ActionRequests.updateAsync(
     {
       requestKey,
-      status: { $in: ['pending', 'partially-approved', 'confirmed', 'cancelled'] },
+      status: { $in: ['pending', 'partially-approved'] },
     },
     {
       $set: {
@@ -2970,6 +3071,14 @@ export async function ensureActionRequest(input) {
     }
     return ensureConfirmedDeferredActionResolved(existing);
   }
+  const reusableResolvedRequest = await findReusableResolvedRequestByKey(
+    requestKey,
+    inputFingerprint,
+  );
+  if (reusableResolvedRequest) {
+    await supersedeRequestsForKey(requestKey);
+    return ensureConfirmedDeferredActionResolved(reusableResolvedRequest);
+  }
   if (existing) {
     await supersedeRequestsForKey(requestKey);
   }
@@ -3419,6 +3528,15 @@ export async function resolveActionRequest(
     updated &&
     (aggregate.status === 'confirmed' || aggregate.status === 'cancelled')
   ) {
+    try {
+      await sendMobilePushForActionResolution(updated);
+    } catch (error) {
+      console.error('[actions] failed to send mobile push for resolved request', {
+        requestId: normalizedRequestId,
+        status: aggregate.status,
+        message: error && error.message ? error.message : String(error),
+      });
+    }
     await notifyResolutionHandlers(updated);
   }
   return normalizedUpdated;

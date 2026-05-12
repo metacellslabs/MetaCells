@@ -88,3 +88,58 @@ test('save success still fetches remote snapshot while socket is disconnected', 
     { type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-succeeded' },
   ]);
 });
+
+test('save conflict with a server revision retries the pending local patch', () => {
+  const result = reduceWorkbookSyncEvent(
+    {
+      lifecycle: 'saving',
+      dirty: true,
+      localRevision: 2,
+      persistedRevision: 1,
+      saveInFlight: true,
+      flushScheduled: false,
+      flushTimerActive: false,
+      documentRevision: '2026-04-20T10:00:00.000Z',
+      runtimeRevision: '2026-04-20T10:00:00.000Z',
+    },
+    {
+      type: 'SAVE_CONFLICT',
+      documentRevision: '2026-04-20T10:00:05.000Z',
+    },
+  );
+
+  assert.equal(result.state.lifecycle, 'ready');
+  assert.equal(result.state.dirty, true);
+  assert.equal(result.state.saveInFlight, false);
+  assert.equal(result.state.flushScheduled, true);
+  assert.equal(result.state.flushTimerActive, true);
+  assert.equal(result.state.documentRevision, '2026-04-20T10:00:05.000Z');
+  assert.deepStrictEqual(result.effects, [{ type: 'SCHEDULE_SAVE_FLUSH' }]);
+});
+
+test('save conflict without a usable revision still requests a remote snapshot', () => {
+  const result = reduceWorkbookSyncEvent(
+    {
+      lifecycle: 'saving',
+      dirty: true,
+      localRevision: 2,
+      persistedRevision: 1,
+      saveInFlight: true,
+      flushScheduled: false,
+      flushTimerActive: false,
+      documentRevision: '',
+      runtimeRevision: '',
+    },
+    {
+      type: 'SAVE_CONFLICT',
+      documentRevision: '',
+    },
+  );
+
+  assert.equal(result.state.lifecycle, 'conflicted');
+  assert.equal(result.state.dirty, true);
+  assert.equal(result.state.flushScheduled, false);
+  assert.deepStrictEqual(result.effects, [
+    { type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' },
+  ]);
+});

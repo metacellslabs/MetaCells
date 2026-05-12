@@ -87,6 +87,14 @@ function resolveDurationArg(value) {
   return Math.round(duration);
 }
 
+function isDurationLikeArg(value) {
+  if (value == null) return false;
+  const raw = String(value).trim();
+  if (!raw) return false;
+  const duration = Number(raw);
+  return Number.isFinite(duration);
+}
+
 function resolvePromptArg(value, helpers) {
   if (Array.isArray(value)) {
     return String(
@@ -124,18 +132,25 @@ export default defineFormula({
     '`=VIDEO("animate this product shot", @A1)`',
     '`=VIDEO(@prompt, @A1)`',
     '`=VIDEO(@prompt, @A1, 6)`',
-    '`=VIDEO("cinematic product reveal with soft studio light", , 8)`',
+    '`=VIDEO("cinematic product reveal with soft studio light", 8)`',
   ],
   execute: ({ args, engine, sheetId, cellId, helpers, options }) => {
     const prompt = resolvePromptArg(args[0], helpers).trim();
-    const referenceImage = resolveReferenceImageArg(
-      engine,
-      sheetId,
-      cellId,
-      helpers.firstScalar(args[1]),
-      options,
+    const secondArg = helpers.firstScalar(args[1]);
+    const secondArgIsDuration =
+      typeof args[2] === 'undefined' && isDurationLikeArg(secondArg);
+    const referenceImage = secondArgIsDuration
+      ? null
+      : resolveReferenceImageArg(
+          engine,
+          sheetId,
+          cellId,
+          secondArg,
+          options,
+        );
+    const durationSeconds = resolveDurationArg(
+      secondArgIsDuration ? secondArg : helpers.firstScalar(args[2]),
     );
-    const durationSeconds = resolveDurationArg(helpers.firstScalar(args[2]));
     if (!prompt) return '';
     if (options && options.collectDependenciesOnly) {
       return buildPendingAttachment(

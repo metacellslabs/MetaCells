@@ -127,6 +127,40 @@ test('BRAINSTORM supports omitted materials by treating the second argument as p
   assert.match(capturedPrompt, /Materials:\n- none/);
 });
 
+test('BRAINSTORM supports omitted materials while keeping config as third argument', () => {
+  let capturedPrompt = '';
+  let capturedOptions = null;
+  const engine = createFormulaEngine(
+    {
+      A1: 'Skeptic',
+      A2: 'Optimist',
+      C1: '=BRAINSTORM("Should we ship?", A1:A2, "rounds=3; guidanceScale=4")',
+    },
+    {
+      getMode() {
+        return 'auto';
+      },
+      ask(prompt, options) {
+        capturedPrompt = prompt;
+        capturedOptions = options;
+        return 'Ship after one blocker is resolved.';
+      },
+    },
+  );
+
+  assert.equal(
+    engine.evaluateCell('sheet-1', 'C1', {}),
+    'Ship after one blocker is resolved.',
+  );
+  assert.match(capturedPrompt, /Participants:\n1\. A1: Skeptic\n2\. A2: Optimist/);
+  assert.match(capturedPrompt, /Materials:\n- none/);
+  assert.match(capturedPrompt, /bounded 3-cycle coordinator-guided brainstorm/);
+  assert.equal(capturedOptions.queueMeta.brainstorm.materialCount, 0);
+  assert.equal(capturedOptions.queueMeta.brainstorm.participantCount, 2);
+  assert.equal(capturedOptions.queueMeta.brainstorm.rounds, 3);
+  assert.equal(capturedOptions.queueMeta.brainstorm.guidanceScale, 4);
+});
+
 test('BRAINSTORM rejects empty participant lists', () => {
   const engine = createFormulaEngine(
     {

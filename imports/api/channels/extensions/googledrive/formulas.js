@@ -13,6 +13,17 @@ function scalarText(args, helpers, index) {
   );
 }
 
+function parseSearchLimit(value, fallback = 20) {
+  return Math.max(1, Math.min(100, parseInt(normalizeText(value), 10) || fallback));
+}
+
+function isLimitLike(value) {
+  const text = normalizeText(value);
+  if (!text) return false;
+  const parsed = Number(text);
+  return Number.isFinite(parsed);
+}
+
 function withChannelRuntimeMeta(runtimeMeta, payload) {
   if (!runtimeMeta || typeof runtimeMeta !== 'object') return;
   runtimeMeta.displayValue = normalizeText(payload.statusText);
@@ -55,13 +66,19 @@ export const googleDriveChannelFormulaDefinitions = [
     },
     examples: [
       '`=DRIVE_SEARCH("invoice")`',
+      '`=DRIVE_SEARCH("invoice", 25)`',
       '`=DRIVE_SEARCH("quarterly report", "drive")`',
       '`=DRIVE_SEARCH(A1, "drive-2", 25)`',
     ],
     execute: buildFormulaExecute(({ args, helpers }) => {
       const query = scalarText(args, helpers, 0);
-      const channelLabel = scalarText(args, helpers, 1) || GOOGLE_DRIVE_CHANNEL_LABEL;
-      const limit = Math.max(1, Math.min(100, parseInt(scalarText(args, helpers, 2), 10) || 20));
+      const second = scalarText(args, helpers, 1);
+      const third = scalarText(args, helpers, 2);
+      const secondIsLimit = isLimitLike(second) && !third;
+      const channelLabel = secondIsLimit
+        ? GOOGLE_DRIVE_CHANNEL_LABEL
+        : second || GOOGLE_DRIVE_CHANNEL_LABEL;
+      const limit = parseSearchLimit(secondIsLimit ? second : third);
       if (!query) return null;
       return {
         kind: 'search',

@@ -36,7 +36,9 @@ This channel now supports browser OAuth, per-channel workspace folders, file sea
 
 ## Workbook formulas
 
-- `=DRIVE_SEARCH("invoice", "drive")`
+- `=DRIVE_SEARCH("invoice")`
+- `=DRIVE_SEARCH("invoice", 25)`
+- `=DRIVE_SEARCH("invoice", "drive", 25)`
 - `=DRIVE_FILE(A2, "drive")`
 - `=DRIVE_FILE_TEXT(A2, "drive")`
 

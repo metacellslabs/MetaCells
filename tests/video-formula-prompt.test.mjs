@@ -102,3 +102,49 @@ test('VIDEO accepts a reference image as the second argument', () => {
   });
   assert.equal(calls[0].options.durationSeconds, 4);
 });
+
+test('VIDEO treats a numeric second argument as duration when reference image is omitted', () => {
+  const calls = [];
+  const storageService = {
+    getCellValue(_sheetId, cellId) {
+      if (cellId === 'B1') return '=VIDEO("animate this frame", 8)';
+      return '';
+    },
+    getCellState() {
+      return 'resolved';
+    },
+    getCellFormat() {
+      return 'text';
+    },
+    getCellMeta() {
+      return null;
+    },
+    resolveNamedCell() {
+      return null;
+    },
+    listGeneratedCellsBySource() {
+      return [];
+    },
+    getCellVersionInfo() {
+      return { sourceVersion: 1 };
+    },
+  };
+  const aiService = {
+    generateVideoAttachment(prompt, options) {
+      calls.push({ prompt, options });
+      return 'pending';
+    },
+  };
+  const engine = new FormulaEngine(
+    storageService,
+    aiService,
+    () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    ['B1'],
+  );
+
+  assert.equal(engine.evaluateCell('sheet-1', 'B1', {}, {}), 'pending');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].prompt, 'animate this frame');
+  assert.equal(calls[0].options.referenceImage, null);
+  assert.equal(calls[0].options.durationSeconds, 8);
+});

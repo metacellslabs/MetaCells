@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
 import { StorageService } from '../imports/engine/storage-service.js';
-import { getRegisteredFormulas } from '../imports/engine/formulas/index.js';
+import {
+  getRegisteredFormulaManifest,
+  getRegisteredFormulas,
+} from '../imports/engine/formulas/index.js';
 
 function createEffectPolicyRuntime(cells) {
   const normalizedCells = {};
@@ -232,6 +235,68 @@ test('registered side-effect formulas declare effectPolicy metadata', () => {
         formulasByName.get(name).effectPolicy.oncePerInput,
       true,
       `${name} should be gated by effectPolicy`,
+    );
+  });
+});
+
+test('all channel formulas are gated by effectPolicy metadata', () => {
+  const formulas = getRegisteredFormulas();
+  const manifest = getRegisteredFormulaManifest();
+  formulas.forEach((formula, index) => {
+    const file = String((manifest[index] && manifest[index].file) || '');
+    if (!file.startsWith('channel/')) return;
+    assert.equal(
+      formula.effectPolicy && formula.effectPolicy.oncePerInput,
+      true,
+      `${formula.name} from ${file} should be gated by effectPolicy`,
+    );
+  });
+});
+
+test('built-in formulas without effectPolicy are explicitly pure, volatile, or domain-cached', () => {
+  const allowedUngatedBuiltIns = new Set([
+    'ABS',
+    'AND',
+    'AVERAGE',
+    'COUNT',
+    'COUNTA',
+    'COUNTIF',
+    'DATEDIF',
+    'FILTER',
+    'IF',
+    'IFERROR',
+    'INDEX',
+    'LEFT',
+    'LEN',
+    'LOWER',
+    'MATCH',
+    'MAX',
+    'MIN',
+    'NEWFORMULA',
+    'OR',
+    'RIGHT',
+    'ROUND',
+    'SPEAK',
+    'SUM',
+    'SUMIF',
+    'TODAY',
+    'TRIM',
+    'UPPER',
+    'VECLOOKUPS',
+    'VECSEARCH',
+    'VLOOKUP',
+    'XLOOKUP',
+  ]);
+  const formulas = getRegisteredFormulas();
+  const manifest = getRegisteredFormulaManifest();
+  formulas.forEach((formula, index) => {
+    const file = String((manifest[index] && manifest[index].file) || '');
+    if (file.startsWith('channel/')) return;
+    if (formula.effectPolicy && formula.effectPolicy.oncePerInput) return;
+    assert.equal(
+      allowedUngatedBuiltIns.has(formula.name),
+      true,
+      `${formula.name} should either declare effectPolicy or be added to the explicit ungated inventory`,
     );
   });
 });

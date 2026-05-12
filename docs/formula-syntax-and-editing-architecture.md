@@ -212,6 +212,13 @@ Current workbook formula syntax includes:
 - `_@Sheet 1!A1`
 - `@named_ref`
 
+Attachment-generating formulas such as `XLS` accept the same cell, region,
+AI spill-cell, and ref-array inputs. `XLS("report.xlsx", @A1:D12, @F1:G4)`
+serializes each input block into the generated workbook starting at `A1`,
+inserts one blank row between multiple blocks, and carries over source cell
+presentation formatting when it is available. `XSL` remains a compatibility
+alias for old workbooks, but formula help and examples should use `XLS`.
+
 ### AI-only hidden context syntax
 
 `@@...` has special meaning in AI prompt preparation:

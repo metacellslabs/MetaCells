@@ -523,6 +523,11 @@ async function disableMobilePushDevice(deviceId, reason) {
 
 function buildPushNotificationTitle(request) {
   const payload = request && typeof request.payload === 'object' ? request.payload : {};
+  const eventType = normalizeText(request && request.pushEventType);
+  if (eventType === 'approval_request_resolved') {
+    const status = normalizeText(request && request.status).toLowerCase();
+    return status === 'cancelled' ? 'Approval cancelled' : 'Approval confirmed';
+  }
   return (
     normalizeText(payload.title) ||
     normalizeText(request && request.title) ||
@@ -532,6 +537,13 @@ function buildPushNotificationTitle(request) {
 
 function buildPushNotificationBody(request) {
   const payload = request && typeof request.payload === 'object' ? request.payload : {};
+  const eventType = normalizeText(request && request.pushEventType);
+  if (eventType === 'approval_request_resolved') {
+    const status = normalizeText(request && request.status).toLowerCase();
+    return status === 'cancelled'
+      ? 'This request was cancelled. No further action is needed.'
+      : 'This request was confirmed. No further action is needed.';
+  }
   return (
     normalizeText(request && request.statusText) ||
     normalizeText(payload.originLabel) ||
@@ -540,12 +552,17 @@ function buildPushNotificationBody(request) {
 }
 
 function buildPushRequestData(request) {
+  const result = request && typeof request.result === 'object' ? request.result : {};
   return {
     type: normalizeText(request && request.pushEventType) || 'approval_request',
     requestId: normalizeText(request && request._id),
     runId: normalizeText(request && request.runId),
     jobId: normalizeText(request && request.jobId),
     screen: normalizeText(request && request.pushScreen) || 'approvals',
+    requestStatus: normalizeText(request && request.status),
+    decision: normalizeText(request && request.pushDecision),
+    resolvedBy: normalizeText(result.resolvedBy),
+    resolvedVia: normalizeText(result.resolvedVia),
   };
 }
 
@@ -1149,6 +1166,22 @@ export async function sendMobilePushForActionRequest(request) {
   };
 }
 
+export async function sendMobilePushForActionResolution(request) {
+  const status = normalizeText(request && request.status).toLowerCase();
+  if (status !== 'confirmed' && status !== 'cancelled') {
+    return {
+      sent: 0,
+      skipped: 'not-resolved',
+    };
+  }
+  return sendMobilePushForActionRequest({
+    ...(request && typeof request === 'object' ? request : {}),
+    pushEventType: 'approval_request_resolved',
+    pushScreen: 'approvals',
+    pushDecision: status === 'confirmed' ? 'confirm' : 'cancel',
+  });
+}
+
 export async function sendMobilePushForAutomationRun(input = {}) {
   const source = input && typeof input === 'object' ? input : {};
   const runId = normalizeText(source.runId || source._id);
@@ -1318,3 +1351,9 @@ export async function sendStartupPushTestToAllDevices() {
     sent,
   };
 }
+
+export const __testing = {
+  buildPushRequestData,
+  buildPushNotificationTitle,
+  buildPushNotificationBody,
+};

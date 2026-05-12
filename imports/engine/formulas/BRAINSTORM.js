@@ -120,6 +120,18 @@ function parseGuidanceScale(configText) {
   return parsed;
 }
 
+function looksLikeConfigText(value, helpers) {
+  const text = normalizeText(
+    helpers && typeof helpers.firstScalar === 'function'
+      ? helpers.firstScalar(value)
+      : value,
+  );
+  if (!text) return false;
+  return /(?:^|[;\s,])(?:rounds|guidance(?:Scale)?|outcome|format|style)\s*=/i.test(
+    text,
+  );
+}
+
 function buildBrainstormPrompt(goal, materials, participants, config, helpers) {
   const rounds = parseRounds(config);
   const guidanceScale = parseGuidanceScale(config);
@@ -151,6 +163,7 @@ export default defineFormula({
   examples: [
     '`=BRAINSTORM(@B1, C1:F3, A2:A5, "rounds=2; outcome=decision memo")`',
     '`=BRAINSTORM("Choose launch angle", ["brief", @C4], A1:A3)`',
+    '`=BRAINSTORM("Choose launch angle", A1:A3, "rounds=2")`',
   ],
   execute: ({ args, helpers, engine, sheetId, cellId, options }) => {
     const goal = normalizeText(
@@ -160,10 +173,18 @@ export default defineFormula({
     );
     if (!goal) return '';
 
-    const hasMaterialsArg = Array.isArray(args) && args.length >= 3;
-    const materialsArg = hasMaterialsArg ? args[1] : [];
-    const participantsArg = hasMaterialsArg ? args[2] : args[1];
-    const configArg = hasMaterialsArg ? args[3] : args[2];
+    const normalizedArgs = Array.isArray(args) ? args : [];
+    const hasThreeArgsWithOmittedMaterials =
+      normalizedArgs.length === 3 && looksLikeConfigText(normalizedArgs[2], helpers);
+    const hasMaterialsArg =
+      normalizedArgs.length >= 3 && !hasThreeArgsWithOmittedMaterials;
+    const materialsArg = hasMaterialsArg ? normalizedArgs[1] : [];
+    const participantsArg = hasMaterialsArg ? normalizedArgs[2] : normalizedArgs[1];
+    const configArg = hasThreeArgsWithOmittedMaterials
+      ? normalizedArgs[2]
+      : hasMaterialsArg
+        ? normalizedArgs[3]
+        : normalizedArgs[2];
     const config = normalizeText(
       helpers && typeof helpers.firstScalar === 'function'
         ? helpers.firstScalar(configArg)

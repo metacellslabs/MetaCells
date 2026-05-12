@@ -179,19 +179,29 @@ export function reduceWorkbookSyncEvent(prevState, event) {
       );
     }
 
-    case 'SAVE_CONFLICT':
+    case 'SAVE_CONFLICT': {
+      const documentRevision = String(
+        event.documentRevision || state.documentRevision || '',
+      );
+      const dirty =
+        Number(state.persistedRevision || 0) < Number(state.localRevision || 0);
+      const canRetry = !!(dirty && documentRevision);
       return withEffects(
         {
           ...state,
           saveInFlight: false,
-          flushScheduled: false,
-          flushTimerActive: false,
-          lifecycle: 'conflicted',
-          documentRevision: String(event.documentRevision || state.documentRevision || ''),
+          flushScheduled: canRetry,
+          flushTimerActive: canRetry,
+          lifecycle: canRetry ? 'ready' : 'conflicted',
+          documentRevision,
+          dirty,
           lastError: 'conflict',
         },
-        [{ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' }],
+        canRetry
+          ? [{ type: 'SCHEDULE_SAVE_FLUSH' }]
+          : [{ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' }],
       );
+    }
 
     case 'SAVE_FAILED': {
       const dirty = Number(state.persistedRevision || 0) < Number(state.localRevision || 0);

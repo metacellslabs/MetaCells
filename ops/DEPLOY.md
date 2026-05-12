@@ -673,10 +673,17 @@ From `apps/app`:
 
 ```bash
 git pull
-docker compose -f docker-compose.server.yml up -d --build
+docker compose -f docker-compose.server.yml build web
+docker compose -f docker-compose.server.yml up -d --no-build
 ```
 
-Or:
+This is the default production update path. The `web` and `worker` services share
+the `metacells-app:server` image, so building `web` refreshes the app image used
+by both containers. `up -d --no-build` then recreates changed services without
+rebuilding the `search` image.
+
+Use the helper only when you intentionally want Compose to rebuild every local
+image, including `search`:
 
 ```bash
 git pull
@@ -691,7 +698,11 @@ project name stable:
 docker compose -p metacells \
   -f docker-compose.server.yml \
   -f docker-compose.postgres.yml \
-  up -d --build
+  build web
+docker compose -p metacells \
+  -f docker-compose.server.yml \
+  -f docker-compose.postgres.yml \
+  up -d --no-build
 ```
 
 If the running web container does not have those Postgres env vars, fix `.env`
@@ -705,6 +716,14 @@ If you want to rebuild from scratch:
 ```bash
 docker compose -f docker-compose.server.yml build --no-cache
 docker compose -f docker-compose.server.yml up -d
+```
+
+Rebuild `search` only when `services/search`, `services/search/Dockerfile`, or
+the search runtime dependencies change:
+
+```bash
+docker compose -f docker-compose.server.yml build search
+docker compose -f docker-compose.server.yml up -d --no-build search web worker
 ```
 
 ## Restarting

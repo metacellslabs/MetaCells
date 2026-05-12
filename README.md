@@ -589,7 +589,9 @@ Representative formulas currently implemented include:
 - lookup/text/date: `VLOOKUP`, `XLOOKUP`, `MATCH`, `INDEX_FORMULA`, `LEFT`, `RIGHT`, `LOWER`, `UPPER`, `TRIM`, `LEN`, `DATEDIF`, `ROUND`
 - logic: `IF`, `IFERROR`, `AND`, `OR`
 - human-in-the-loop: `CONFIRM`, `INTERACT`
-- AI/file/search helpers: `FILE`, `PDF`, `DOCX`, `VECSEARCH`, `VECLOOKUPS`, `NEWFORMULA`
+- AI/file/search helpers: `FILE`, `PDF`, `DOCX`, `XLS`, `VECSEARCH`, `VECLOOKUPS`, `NEWFORMULA`
+
+Generated file formulas create workbook attachments that can be previewed or downloaded from the result cell. `=XLS("report.xlsx", @A1:D12)` creates an XLSX workbook from cells, regions, AI list/table cells, or arrays of refs. Multiple content arguments are written from `A1` downward as separate blocks with one blank row between blocks, and source cell presentation formatting is copied when the source cells expose it. `XSL` is accepted only as a backward-compatible alias for existing workbooks; new formulas should use `XLS`.
 
 `CONFIRM` supports both direct approval and deferred channel execution patterns such as:
 
