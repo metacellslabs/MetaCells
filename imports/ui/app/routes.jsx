@@ -111,6 +111,9 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/actions" element={<ActionRequestsPage />} />
       <Route path="/hub" element={<MarketplacePage />} />
+      <Route path="/marketplace/workbook/:workbookSlug" element={<MarketplacePage />} />
+      <Route path="/marketplace/workbooks/:workbookSlug" element={<MarketplacePage />} />
+      <Route path="/marketplace/:workbookSlug" element={<MarketplacePage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/stats" element={<StatsPage />} />
       <Route path="/billing" element={billingRouteElement} />

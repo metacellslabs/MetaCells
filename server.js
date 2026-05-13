@@ -126,6 +126,7 @@ import {
 import {
   buildArtifactPath,
   createBinaryArtifact,
+  getArtifactBinary,
   getArtifactText,
   parseAttachmentSourceValue,
 } from './imports/api/artifacts/index.js';
@@ -428,6 +429,41 @@ app.post('/api/billing/stripe/webhook', async (req, res) => {
   } catch (error) {
     res.status(400).json({
       error: error && error.message ? error.message : 'Stripe billing webhook failed',
+    });
+  }
+});
+
+app.get('/api/marketplace/workbooks/:slug', async (req, res) => {
+  try {
+    const slug = normalizeText(req.params && req.params.slug);
+    if (!slug) {
+      res.status(400).json({
+        error: 'Workbook slug is required.',
+        errorType: 'marketplace-workbook-slug-required',
+      });
+      return;
+    }
+    const workbooks = await invokeMethodWithContext(
+      SYSTEM_METHOD_CONTEXT,
+      'hub.listMarketplaceWorkbooks',
+      '',
+    );
+    const workbook = (Array.isArray(workbooks) ? workbooks : []).find(
+      (item) => item && normalizeText(item.slug) === slug,
+    );
+    if (!workbook) {
+      res.status(404).json({
+        error: 'Marketplace workbook not found.',
+        errorType: 'marketplace-workbook-not-found',
+      });
+      return;
+    }
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ workbook });
+  } catch (error) {
+    res.status(500).json({
+      error: error && error.message ? error.message : 'Failed to load marketplace workbook.',
+      errorType: 'marketplace-workbook-load-failed',
     });
   }
 });
@@ -1364,6 +1400,123 @@ async function buildServerUnicodePdfBase64(content) {
   }
 }
 
+function parseGeneratedPdfDocumentContent(content) {
+  try {
+    const parsed = JSON.parse(String(content || '{}'));
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      String(parsed.kind || '') !== 'metacells-pdf-document' ||
+      !Array.isArray(parsed.blocks)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function resolveGeneratedPdfImageSource(attachment) {
+  const source = attachment && typeof attachment === 'object' ? attachment : {};
+  const mimeType = normalizeMobileText(source.type) || 'image/png';
+  const binaryArtifactId = normalizeMobileText(source.binaryArtifactId);
+  if (binaryArtifactId) {
+    const binary = await getArtifactBinary(binaryArtifactId);
+    if (binary && binary.buffer && binary.buffer.length) {
+      return `data:${normalizeMobileText(binary.mimeType) || mimeType};base64,${Buffer.from(binary.buffer).toString('base64')}`;
+    }
+  }
+
+  const content = String(source.content || '');
+  const encoding = normalizeMobileText(source.encoding).toLowerCase();
+  if (/^data:image\//i.test(content)) return content;
+  if (content && encoding === 'base64') {
+    return `data:${mimeType};base64,${content}`;
+  }
+
+  return normalizeMobileText(
+    source.previewUrl || source.downloadUrl || source.url,
+  );
+}
+
+async function buildServerRichPdfHtml(content) {
+  const documentContent = parseGeneratedPdfDocumentContent(content);
+  if (!documentContent) return '';
+  const htmlBlocks = [];
+  for (const block of documentContent.blocks) {
+    const source = block && typeof block === 'object' ? block : {};
+    if (source.type === 'image') {
+      const imageSrc = await resolveGeneratedPdfImageSource(source.attachment);
+      if (imageSrc) {
+        const alt = normalizeMobileText(
+          source.attachment && source.attachment.name,
+        ) || 'image';
+        htmlBlocks.push(
+          `<figure class="pdf-image"><img src="${escapeHtmlForPdf(imageSrc)}" alt="${escapeHtmlForPdf(alt)}" /></figure>`,
+        );
+      }
+      continue;
+    }
+    const text = String(source.text == null ? '' : source.text);
+    if (text) {
+      htmlBlocks.push(`<section class="pdf-text">${escapeHtmlForPdf(text)}</section>`);
+    }
+  }
+  return htmlBlocks.join('\n');
+}
+
+async function buildServerRichPdfBase64(content) {
+  const bodyHtml = await buildServerRichPdfHtml(content);
+  if (!bodyHtml) return buildServerUnicodePdfBase64(content);
+  if (!hasOptionalRuntimeModule('puppeteer')) {
+    return buildSimplePdfBase64('[Image content is embedded when server PDF rendering is available]');
+  }
+  try {
+    const puppeteerModule = await import(
+      pathToFileURL(runtimeRequire.resolve('puppeteer')).href,
+    );
+    const puppeteer = puppeteerModule.default || puppeteerModule;
+    const browser = await puppeteer.launch({
+      headless: true,
+      defaultViewport: {
+        width: 1240,
+        height: 1754,
+        deviceScaleFactor: 1,
+      },
+    });
+    try {
+      const page = await browser.newPage();
+      const html =
+        '<!doctype html>' +
+        '<html><head><meta charset="utf-8" />' +
+        '<style>' +
+        '@page { size: A4; margin: 20mm 16mm; }' +
+        'html, body { margin: 0; padding: 0; background: #ffffff; color: #111111; }' +
+        'body { font-family: "Arial Unicode MS", Arial, "Noto Sans", sans-serif; font-size: 13px; line-height: 1.45; }' +
+        '.pdf-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; margin: 0 0 12px; }' +
+        '.pdf-image { margin: 0 0 16px; break-inside: avoid; }' +
+        '.pdf-image img { display: block; max-width: 100%; max-height: 240mm; object-fit: contain; }' +
+        '</style></head><body><main>' +
+        bodyHtml +
+        '</main></body></html>';
+      await page.setContent(html, {
+        waitUntil: 'networkidle0',
+      });
+      const pdfBuffer = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+      return Buffer.from(pdfBuffer).toString('base64');
+    } finally {
+      await browser.close();
+    }
+  } catch (_error) {
+    return buildSimplePdfBase64('[Image content is embedded when server PDF rendering is available]');
+  }
+}
+
 async function buildServerDocxBase64FromMarkdown(content) {
   const normalizedContent = String(content == null ? '' : content);
   const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'metacells-docx-'));
@@ -1591,7 +1744,10 @@ async function buildGeneratedAttachmentDownloadResponse(attachmentPayload) {
 
   if (generatedAs === 'PDF') {
     const normalizedPdfName = /\.pdf$/i.test(rawName) ? rawName : `${rawName}.pdf`;
-    const pdfBase64 = await buildServerUnicodePdfBase64(content);
+    const pdfBase64 =
+      normalizeMobileText(attachment.contentFormat) === 'metacells-pdf-document-v1'
+        ? await buildServerRichPdfBase64(content)
+        : await buildServerUnicodePdfBase64(content);
     return {
       fileName: sanitizeAttachmentFileName(normalizedPdfName, 'generated.pdf'),
       mimeType: 'application/pdf',

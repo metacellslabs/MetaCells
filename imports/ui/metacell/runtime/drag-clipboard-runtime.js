@@ -415,6 +415,9 @@ export function applyPastedText(app, text) {
   }
 
   app.aiService.notifyActiveCellChanged();
+  if (typeof app.renderCurrentSheetFromStorage === 'function') {
+    app.renderCurrentSheetFromStorage();
+  }
   requestRecompute(app, {
     reason: 'paste',
     localMutation: true,

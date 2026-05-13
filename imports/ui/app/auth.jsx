@@ -90,6 +90,9 @@ function isSafeRelativeAppPath(value) {
 function buildFirstSignInBillingPath(returnTo) {
   if (isTauriDesktopApp()) return '/settings?tab=ai';
   const normalizedReturnTo = isSafeRelativeAppPath(returnTo) ? normalizeText(returnTo) : '/';
+  if (isMarketplaceWorkbookExperimentPath(normalizedReturnTo)) {
+    return normalizedReturnTo;
+  }
   const pathname = normalizedReturnTo.split('?')[0].split('#')[0] || '/';
   if (pathname === '/billing' || pathname.startsWith('/billing/')) {
     return normalizedReturnTo;
@@ -104,8 +107,31 @@ function shouldShowFirstSignInBilling(user, returnTo) {
   if (isTauriDesktopApp()) return false;
   if (!(user && user.firstSignIn === true)) return false;
   const normalizedReturnTo = isSafeRelativeAppPath(returnTo) ? normalizeText(returnTo) : '/';
+  if (isMarketplaceWorkbookExperimentPath(normalizedReturnTo)) return false;
   const pathname = normalizedReturnTo.split('?')[0].split('#')[0] || '/';
   return !(pathname === '/billing' || pathname.startsWith('/billing/'));
+}
+
+export function isMarketplaceWorkbookExperimentPath(value) {
+  const normalized = normalizeText(value);
+  if (!isSafeRelativeAppPath(normalized)) return false;
+  const [pathAndSearch] = normalized.split('#');
+  const [pathname, search = ''] = String(pathAndSearch || '').split('?');
+  const segments = String(pathname || '/').split('/').filter(Boolean);
+  if (segments[0] !== 'marketplace') return false;
+  if (segments.length === 2 && segments[1]) return true;
+  if (
+    segments.length === 3 &&
+    (segments[1] === 'workbook' || segments[1] === 'workbooks') &&
+    segments[2]
+  ) {
+    return true;
+  }
+  if (segments.length !== 1) return false;
+  const params = new URLSearchParams(search);
+  return Boolean(
+    normalizeText(params.get('workbook') || params.get('workbookSlug')),
+  );
 }
 
 async function fetchAuthConfig() {
@@ -331,6 +357,9 @@ export function AuthGate({ children }) {
     return children;
   }
   if (auth.authenticated) {
+    return children;
+  }
+  if (isMarketplaceWorkbookExperimentPath(currentUrl)) {
     return children;
   }
 

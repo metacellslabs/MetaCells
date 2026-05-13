@@ -80,6 +80,12 @@ export const referenceMethods = {
         var value = rawMode
           ? this.getCellSourceValue(sheetId, cellId, options)
           : this.evaluateCell(sheetId, cellId, stack, options);
+        var sourceAttachment =
+          !rawMode && typeof this.parseAttachmentSource === 'function'
+            ? this.parseAttachmentSource(
+                this.getCellSourceValue(sheetId, cellId, options),
+              )
+            : null;
         var item = createFormulaValueItem({
           itemKind: 'cell',
           sheetId,
@@ -88,6 +94,7 @@ export const referenceMethods = {
           rawMode,
           value: value == null ? '' : value,
         });
+        if (sourceAttachment) item.attachment = sourceAttachment;
         items.push(item);
         rowItems.push(item);
       }

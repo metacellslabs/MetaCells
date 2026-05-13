@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { buildAppApiUrl } from '../../../../lib/auth-client.js';
 import { rpc } from '../../../../lib/rpc-client.js';
-import { Link, useNavigate } from '../router.jsx';
+import { Link, useLocation, useNavigate } from '../router.jsx';
 import {
   canPublishToHub,
   getHubPublishBlockedReason,
@@ -277,10 +278,61 @@ function sortMarketplaceItems(items, sortMode) {
   });
 }
 
+function normalizeText(value) {
+  return String(value == null ? '' : value).trim();
+}
+
+function getDirectWorkbookSlug(location) {
+  const source = location && typeof location === 'object' ? location : {};
+  const pathname = normalizeText(source.pathname || '/');
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments[0] === 'marketplace') {
+    if (segments.length === 2 && segments[1]) return normalizeText(segments[1]);
+    if (
+      segments.length === 3 &&
+      (segments[1] === 'workbook' || segments[1] === 'workbooks') &&
+      segments[2]
+    ) {
+      return normalizeText(segments[2]);
+    }
+  }
+  const params = new URLSearchParams(normalizeText(source.search).replace(/^\?/, ''));
+  return normalizeText(params.get('workbook') || params.get('workbookSlug'));
+}
+
+function buildWorkbookExperimentPath(slug) {
+  return `/marketplace/workbook/${encodeURIComponent(normalizeText(slug))}`;
+}
+
+async function fetchPublicMarketplaceWorkbook(slug) {
+  const normalizedSlug = normalizeText(slug);
+  if (!normalizedSlug) return null;
+  const response = await fetch(
+    buildAppApiUrl(`/api/marketplace/workbooks/${encodeURIComponent(normalizedSlug)}`),
+    { cache: 'no-store' },
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      normalizeText(payload && payload.error) || 'Failed to load marketplace workbook',
+    );
+  }
+  return payload && payload.workbook && typeof payload.workbook === 'object'
+    ? {
+        ...payload.workbook,
+        marketplaceType: 'workbooks',
+      }
+    : null;
+}
+
 export function MarketplacePage() {
   const auth = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
+  const [directWorkbookItem, setDirectWorkbookItem] = useState(null);
+  const [directWorkbookError, setDirectWorkbookError] = useState('');
+  const [directWorkbookLoading, setDirectWorkbookLoading] = useState(false);
   const [installedFormulaNames, setInstalledFormulaNames] = useState([]);
   const [installedChannelTitles, setInstalledChannelTitles] = useState([]);
   const [installedFormulaResult, setInstalledFormulaResult] = useState(null);
@@ -292,6 +344,11 @@ export function MarketplacePage() {
   const [selectedType] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [sortMode, setSortMode] = useState('popular');
+  const autoImportedWorkbookSlugRef = useRef('');
+  const directWorkbookSlug = useMemo(
+    () => getDirectWorkbookSlug(location),
+    [location.pathname, location.search],
+  );
 
   useEffect(() => {
     document.body.classList.add('route-home');
@@ -302,6 +359,12 @@ export function MarketplacePage() {
   }, []);
 
   useEffect(() => {
+    if (auth.ready !== true) return;
+    if (auth.enabled === true && auth.authenticated !== true) {
+      setInstalledFormulaNames([]);
+      setInstalledChannelTitles([]);
+      return;
+    }
     Promise.all([
       rpc('virtualFormulas.listDefinitions'),
       rpc('virtualFormulas.listInstallations', 'local-runtime'),
@@ -347,9 +410,15 @@ export function MarketplacePage() {
       .catch((error) => {
         console.error('Failed to load installed channel packages for marketplace', error);
       });
-  }, []);
+  }, [auth.authenticated, auth.enabled, auth.ready]);
 
   useEffect(() => {
+    if (auth.ready !== true) return;
+    if (auth.enabled === true && auth.authenticated !== true && directWorkbookSlug) {
+      setItems([]);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     const request =
       selectedType === 'all'
@@ -402,7 +471,36 @@ export function MarketplacePage() {
         setIsLoading(false);
         notifyAppError(error.reason || error.message || 'Failed to load marketplace');
       });
-  }, [searchQuery, selectedType]);
+  }, [auth.authenticated, auth.enabled, auth.ready, directWorkbookSlug, searchQuery, selectedType]);
+
+  useEffect(() => {
+    if (!directWorkbookSlug) {
+      setDirectWorkbookItem(null);
+      setDirectWorkbookError('');
+      setDirectWorkbookLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDirectWorkbookLoading(true);
+    setDirectWorkbookError('');
+    fetchPublicMarketplaceWorkbook(directWorkbookSlug)
+      .then((workbook) => {
+        if (cancelled) return;
+        setDirectWorkbookItem(workbook);
+        setDirectWorkbookLoading(false);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setDirectWorkbookItem(null);
+        setDirectWorkbookLoading(false);
+        setDirectWorkbookError(
+          normalizeText(error && error.message) || 'Failed to load marketplace workbook',
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [directWorkbookSlug]);
 
   useEffect(() => {
     setSelectedTag('');
@@ -468,10 +566,21 @@ export function MarketplacePage() {
 
   const hubPublishReady = canPublishToHub(auth);
   const hubPublishBlockedReason = getHubPublishBlockedReason(auth);
+  const directVisibleWorkbook =
+    directWorkbookItem ||
+    items.find(
+      (item) =>
+        item &&
+        item.marketplaceType === 'workbooks' &&
+        String(item.slug || '') === directWorkbookSlug,
+    ) ||
+    null;
 
   const handleHubSignIn = () => {
     if (auth.enabled === true && auth.configured === true) {
-      auth.login('/hub');
+      auth.login(
+        directWorkbookSlug ? buildWorkbookExperimentPath(directWorkbookSlug) : '/hub',
+      );
       return;
     }
     notifyAppMessage({
@@ -488,6 +597,15 @@ export function MarketplacePage() {
     const itemType =
       String((item && item.marketplaceType) || selectedType || 'workbooks').trim() ||
       'workbooks';
+    if (
+      itemType === 'workbooks' &&
+      auth.enabled === true &&
+      auth.configured === true &&
+      auth.authenticated !== true
+    ) {
+      auth.login(buildWorkbookExperimentPath(slug));
+      return;
+    }
     const isInstalledFormula =
       itemType === 'formulas' &&
       installedFormulaNames.includes(String((item && item.title) || '').trim().toUpperCase());
@@ -604,6 +722,15 @@ export function MarketplacePage() {
       });
   };
 
+  useEffect(() => {
+    if (!directWorkbookSlug || auth.authenticated !== true || importingSlug) return;
+    if (autoImportedWorkbookSlugRef.current === directWorkbookSlug) return;
+    const item = directVisibleWorkbook;
+    if (!item || !String(item.id || '').trim()) return;
+    autoImportedWorkbookSlugRef.current = directWorkbookSlug;
+    handleImport(item);
+  }, [auth.authenticated, directWorkbookSlug, directVisibleWorkbook, importingSlug]);
+
   return (
     <>
       <AppPageTemplate
@@ -651,18 +778,31 @@ export function MarketplacePage() {
             {!hubPublishReady && auth.ready === true ? (
               <div className="home-empty-card marketplace-auth-callout">
                 <p className="home-empty marketplace-empty-title">
-                  Hub publishing requires Google sign-in.
+                  {directWorkbookSlug
+                    ? `Sign in to Experiment with Workbook ${
+                        normalizeText(directVisibleWorkbook && directVisibleWorkbook.title) ||
+                        directWorkbookSlug
+                      }`
+                    : 'Hub publishing requires Google sign-in.'}
                 </p>
                 <p className="home-empty-note marketplace-empty-note">
-                  {hubPublishBlockedReason}
+                  {directWorkbookSlug
+                    ? 'After sign-in, MetaCells will import this workbook into your account and open it automatically.'
+                    : hubPublishBlockedReason}
                 </p>
+                {directWorkbookError ? (
+                  <p className="home-empty-note marketplace-empty-note">
+                    {directWorkbookError}
+                  </p>
+                ) : null}
                 {auth.enabled === true && auth.configured === true ? (
                   <button
                     type="button"
                     className="settings-primary-button marketplace-auth-callout-button"
                     onClick={handleHubSignIn}
+                    disabled={directWorkbookLoading}
                   >
-                    Continue with Google
+                    {directWorkbookLoading ? 'Loading workbook...' : 'Continue with Google'}
                   </button>
                 ) : null}
               </div>
@@ -763,12 +903,12 @@ export function MarketplacePage() {
                           {isInstalled
                             ? 'Installed'
                             : importingSlug === item.slug
-                              ? 'Importing...'
+                              ? 'Adding...'
                               : item.marketplaceType === 'formulas'
-                                ? 'Install in app'
+                                ? 'Add'
                               : item.marketplaceType === 'channels'
-                                  ? 'Install channel'
-                                  : 'Import to app'}
+                                  ? 'Add'
+                                  : 'Add'}
                         </button>
                       </div>
                     </article>

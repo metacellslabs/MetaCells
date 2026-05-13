@@ -1172,7 +1172,7 @@ export function HomePage({ mode = 'run' }) {
       ) : (
         <div className="home-empty-card">
           <p className="home-empty">
-            {isLoadingAutomations ? 'Loading automation...' : 'Select an automation from Run to configure a trigger.'}
+            {isLoadingAutomations ? 'Loading automation...' : 'Select an automation from Start to configure a trigger.'}
           </p>
         </div>
       )}
@@ -1213,7 +1213,7 @@ export function HomePage({ mode = 'run' }) {
                         aria-selected={workspaceTab === 'run'}
                         className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
                       >
-                        Run
+                        Start
                       </Link>
                     </div>
                   </div>
@@ -1254,7 +1254,7 @@ export function HomePage({ mode = 'run' }) {
                 ? selectedAutomation
                   ? selectedAutomation.title
                   : 'Configure a saved channel trigger.'
-                : 'Run automations instantly - explore, experiment, and build your own to share.'
+                : 'Start automations instantly - explore, experiment, and build your own to share.'
             }
           />
         }
@@ -1346,7 +1346,7 @@ export function HomePage({ mode = 'run' }) {
                     onChange={setAutomationQuery}
                     onAction={() => setAutomationQuery((current) => String(current || '').trim())}
                     actionLabel="Search"
-                    placeholder="Run automations instantly - explore, experiment, and build your own to share."
+                    placeholder="Start automations instantly - explore, experiment, and build your own to share."
                     countText=""
                   />
                 </div>
@@ -1401,7 +1401,7 @@ export function HomePage({ mode = 'run' }) {
                                   : handleRunAutomationClick(automation)
                               }
                             >
-                              Run
+                              Start
                             </button>
                           </div>
                         </div>
@@ -1447,8 +1447,8 @@ export function HomePage({ mode = 'run' }) {
                                 >
                                   {installingHubAutomationId ===
                                   String((automation && automation.id) || '').trim()
-                                    ? 'Installing...'
-                                    : 'Install'}
+                                    ? 'Adding...'
+                                    : 'Add'}
                                 </button>
                               </div>
                             </div>
@@ -1557,7 +1557,7 @@ export function HomePage({ mode = 'run' }) {
                         className="home-create-button automation-run-button"
                         disabled={!canRunSelectedAutomation || isSubmittingAutomation}
                       >
-                        {isSubmittingAutomation ? 'Running...' : 'Run'}
+                        {isSubmittingAutomation ? 'Starting...' : 'Start'}
                       </button>
                     </div>
 

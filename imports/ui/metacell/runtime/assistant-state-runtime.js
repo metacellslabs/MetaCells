@@ -161,6 +161,7 @@ function scrollAssistantMessagesToBottom(messagesWrap) {
 
 export function ensureAssistantPanel(app) {
   if (app.assistantPanel) return app.assistantPanel;
+  if (typeof document === 'undefined' || !document.querySelector) return null;
   var panel = document.querySelector('.assistant-chat-panel');
   if (!panel) return null;
   app.assistantPanel = panel;
@@ -169,9 +170,9 @@ export function ensureAssistantPanel(app) {
 
 export function renderAssistantPanel(app) {
   var panel = ensureAssistantPanel(app);
+  if (app && typeof app.publishUiState === 'function') app.publishUiState();
   if (!panel) return;
   var messagesWrap = panel.querySelector('.assistant-chat-messages');
-  if (app && typeof app.publishUiState === 'function') app.publishUiState();
   if (messagesWrap) {
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
@@ -315,8 +316,6 @@ export function setupAssistantPanel(app) {
 }
 
 export function toggleAssistantPanel(app) {
-  var panel = ensureAssistantPanel(app);
-  if (!panel) return;
   if (!app.assistantPanelOpen) {
     app.assistantPanelOpen = true;
     renderAssistantPanel(app);

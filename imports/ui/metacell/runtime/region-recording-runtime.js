@@ -1,4 +1,9 @@
 import { getSelectionRangeState } from './selection-range-facade.js';
+import {
+  isUnsupportedHtml2CanvasColorError,
+  sanitizeHtml2CanvasClone,
+  withSanitizedHtml2CanvasTarget,
+} from './html2canvas-color-sanitizer.js';
 import gifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 var CAPTURE_INTERVAL_MS = 300;
@@ -263,9 +268,12 @@ function buildFrameSignature(canvas) {
 
 async function renderSelectionFrameCanvas(app, bounds) {
   var libs = await loadRecorderLibs();
-  return libs.html2canvas(app.tableWrap, {
+  var options = {
     backgroundColor: '#ffffff',
     logging: false,
+    onclone: function (clonedDocument, clonedElement) {
+      sanitizeHtml2CanvasClone(clonedDocument, app.tableWrap, clonedElement);
+    },
     scale: 1,
     useCORS: true,
     x: Math.max(0, Math.round(bounds.captureLeft)),
@@ -274,7 +282,22 @@ async function renderSelectionFrameCanvas(app, bounds) {
     height: Math.max(1, Math.round(bounds.height)),
     scrollX: 0,
     scrollY: 0,
-  });
+  };
+  try {
+    return await libs.html2canvas(app.tableWrap, options);
+  } catch (error) {
+    if (!isUnsupportedHtml2CanvasColorError(error)) throw error;
+    return withSanitizedHtml2CanvasTarget(app.tableWrap, function (target) {
+      return libs.html2canvas(
+        target,
+        Object.assign({}, options, {
+          onclone: function (clonedDocument, clonedElement) {
+            sanitizeHtml2CanvasClone(clonedDocument, target, clonedElement);
+          },
+        }),
+      );
+    });
+  }
 }
 
 function startGifRender(app, recording, shouldDownload) {

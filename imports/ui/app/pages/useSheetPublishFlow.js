@@ -2,6 +2,11 @@ import { useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { isNewFormulaDefinitionRaw } from './sheetPageWorkbookHelpers.js';
 import { notifyAppError } from '../notifications.js';
+import {
+  isUnsupportedHtml2CanvasColorError,
+  sanitizeHtml2CanvasClone,
+  withSanitizedHtml2CanvasTarget,
+} from '../../metacell/runtime/html2canvas-color-sanitizer.js';
 import publishPreviewGifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 let publishPreviewDepsPromise = null;
@@ -31,6 +36,43 @@ function readBlobAsDataUrl(blob) {
   });
 }
 
+function getWorkbookPublishPreviewOptions(app, target, bounds) {
+  return {
+    backgroundColor: '#ffffff',
+    logging: false,
+    onclone: (clonedDocument, clonedElement) => {
+      sanitizeHtml2CanvasClone(clonedDocument, target, clonedElement);
+    },
+    scale: 1,
+    useCORS: true,
+    x: bounds.captureLeft,
+    y: bounds.captureTop,
+    width: bounds.width,
+    height: bounds.height,
+    scrollX: 0,
+    scrollY: 0,
+  };
+}
+
+async function renderWorkbookPublishPreviewCanvas(libs, app, bounds) {
+  try {
+    return await libs.html2canvas(
+      app.tableWrap,
+      getWorkbookPublishPreviewOptions(app, app.tableWrap, bounds),
+    );
+  } catch (error) {
+    if (!isUnsupportedHtml2CanvasColorError(error)) throw error;
+    try {
+      return await withSanitizedHtml2CanvasTarget(app.tableWrap, (target) =>
+        libs.html2canvas(target, getWorkbookPublishPreviewOptions(app, target, bounds)),
+      );
+    } catch (retryError) {
+      if (isUnsupportedHtml2CanvasColorError(retryError)) return null;
+      throw retryError;
+    }
+  }
+}
+
 async function createWorkbookPublishPreviewImage(app) {
   if (
     !app ||
@@ -52,18 +94,8 @@ async function createWorkbookPublishPreviewImage(app) {
     height,
   };
   const libs = await loadPublishPreviewDeps();
-  const frameCanvas = await libs.html2canvas(app.tableWrap, {
-    backgroundColor: '#ffffff',
-    logging: false,
-    scale: 1,
-    useCORS: true,
-    x: bounds.captureLeft,
-    y: bounds.captureTop,
-    width: bounds.width,
-    height: bounds.height,
-    scrollX: 0,
-    scrollY: 0,
-  });
+  const frameCanvas = await renderWorkbookPublishPreviewCanvas(libs, app, bounds);
+  if (!frameCanvas) return null;
   const blob = await new Promise((resolve, reject) => {
     const gif = new libs.GIF({
       workerScript: publishPreviewGifWorkerUrl,

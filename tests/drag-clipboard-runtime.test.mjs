@@ -168,6 +168,7 @@ test('pasteFromClipboard applies text from the desktop clipboard bridge', async 
 
   const rawByCell = { A1: '' };
   const computeCalls = [];
+  let renderCalls = 0;
   const app = {
     activeSheetId: 'sheet-1',
     activeInput: { id: 'A1' },
@@ -193,6 +194,9 @@ test('pasteFromClipboard applies text from the desktop clipboard bridge', async 
       return rawByCell[cellId] || '';
     },
     syncActiveEditorValue() {},
+    renderCurrentSheetFromStorage() {
+      renderCalls += 1;
+    },
     aiService: {
       notifyActiveCellChanged() {},
     },
@@ -205,6 +209,7 @@ test('pasteFromClipboard applies text from the desktop clipboard bridge', async 
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.equal(rawByCell.A1, 'pasted-value');
+  assert.equal(renderCalls, 1);
   assert.equal(computeCalls.length, 1);
 });
 
@@ -212,6 +217,7 @@ test('applyPastedText clears copied source highlight after paste', () => {
   const sourceClassList = createClassList();
   const rawByCell = { A1: 'source', B2: '' };
   const computeCalls = [];
+  let renderCalls = 0;
   const app = {
     activeSheetId: 'sheet-1',
     activeCellId: 'B2',
@@ -255,6 +261,9 @@ test('applyPastedText clears copied source highlight after paste', () => {
       return rawByCell[cellId] || '';
     },
     syncActiveEditorValue() {},
+    renderCurrentSheetFromStorage() {
+      renderCalls += 1;
+    },
     shiftFormulaReferences(raw) {
       return raw;
     },
@@ -270,6 +279,7 @@ test('applyPastedText clears copied source highlight after paste', () => {
   applyPastedText(app, 'source');
 
   assert.equal(rawByCell.B2, 'source');
+  assert.equal(renderCalls, 1);
   assert.equal(sourceClassList.contains('copied-range'), false);
   assert.deepEqual(app.copiedRangeCellIds, []);
   assert.equal(computeCalls.length, 1);

@@ -307,6 +307,18 @@ export function buildAttachmentHref(grid, attachment) {
     if (encoding === 'base64') {
       return 'data:' + mimeType + ';base64,' + String(content);
     }
+    if (String(meta.contentFormat || '').trim() === 'metacells-pdf-document-v1') {
+      return buildGeneratedAttachmentServerHref({
+        name: String(meta.name || '').trim(),
+        type: mimeType,
+        content: String(content),
+        contentArtifactId: contentArtifactId,
+        contentFormat: 'metacells-pdf-document-v1',
+        encoding: encoding || 'utf8',
+        generated: meta.generated === true,
+        generatedAs: 'PDF',
+      });
+    }
     return (
       'data:' +
       mimeType +
