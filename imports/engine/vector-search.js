@@ -73,7 +73,3 @@ export function cosineSimilarity(left, right) {
   }
   return Number.isFinite(total) ? total : 0;
 }
-
-export function warmTextEmbeddingCache() {
-  return null;
-}

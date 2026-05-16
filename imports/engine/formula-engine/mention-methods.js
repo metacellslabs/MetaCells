@@ -560,6 +560,14 @@ export const mentionMethods = {
       );
     }
 
+    var cachedEffectfulResult =
+      typeof this.getCachedEffectfulFormulaReferenceValue === 'function'
+        ? this.getCachedEffectfulFormulaReferenceValue(sheetId, targetCellId)
+        : null;
+    if (cachedEffectfulResult && cachedEffectfulResult.exists) {
+      return cachedEffectfulResult.value;
+    }
+
     if (resolutionOptions && resolutionOptions.aiPromptPreferDisplay) {
       var state = String(
         this.storageService.getCellState(sheetId, targetCellId) || '',

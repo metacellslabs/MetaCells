@@ -638,38 +638,17 @@ async function ensureVectorFormulaEmbeddings(
       if (value) passageValues.push(value);
     }
   }
-
-  if (!passageValues.length) {
-    const dependencyCollector =
-      options && options.dependencyCollector && typeof options.dependencyCollector.snapshot === 'function'
-        ? options.dependencyCollector
-        : null;
-    const dependencySnapshot = dependencyCollector ? dependencyCollector.snapshot() : null;
-    const dependentCells =
-      dependencySnapshot && Array.isArray(dependencySnapshot.cells)
-        ? dependencySnapshot.cells
-        : [];
-    for (let i = 0; i < dependentCells.length; i += 1) {
-      const entry = dependentCells[i] || {};
-      const depSheetId = String(entry.sheetId || '').trim();
-      const depCellId = String(entry.cellId || '').toUpperCase();
-      if (!depSheetId || !depCellId) continue;
-      const value = String(
-        storageService.getCellComputedValue(depSheetId, depCellId) ||
-          storageService.getCellDisplayValue(depSheetId, depCellId) ||
-          storageService.getCellValue(depSheetId, depCellId) ||
-          '',
-      ).trim();
-      if (value) passageValues.push(value);
-    }
-  }
   const query = String(firstScalar(queryValue) == null ? '' : firstScalar(queryValue)).trim();
 
   if (query) {
-    await ensureCachedSearchEmbeddings(storageService, [query], 'query');
+    await ensureCachedSearchEmbeddings(storageService, [query], 'query', {
+      settingsContext: options && options.searchSettingsContext,
+    });
   }
   if (passageValues.length) {
-    await ensureCachedSearchEmbeddings(storageService, passageValues, 'passage');
+    await ensureCachedSearchEmbeddings(storageService, passageValues, 'passage', {
+      settingsContext: options && options.searchSettingsContext,
+    });
   }
 
   if (functionName === 'VECLOOKUPS') {
@@ -705,32 +684,6 @@ export async function evaluateCellWithSearchEmbeddings(
       options,
     );
     return formulaEngine.evaluateCell(sheetId, cellId, stack || {}, options);
-  }
-}
-
-async function ensureChangedRawCellEmbeddings(storageService, changedSignals) {
-  const signals = Array.isArray(changedSignals) ? changedSignals : [];
-  const rawValues = [];
-  for (let i = 0; i < signals.length; i += 1) {
-    const signal = signals[i] || {};
-    if (signal.kind !== 'cell') continue;
-    const meta =
-      typeof storageService.getCellMeta === 'function'
-        ? storageService.getCellMeta(signal.sheetId, signal.cellId)
-        : null;
-    const raw = String(
-      storageService.getCellValue(signal.sheetId, signal.cellId) || '',
-    ).trim();
-    if (!raw || /^=/.test(raw) || getAIResultMode(raw, meta)) continue;
-    rawValues.push(raw);
-  }
-  if (!rawValues.length) return;
-  try {
-    await ensureCachedSearchEmbeddings(storageService, rawValues, 'passage');
-  } catch (error) {
-    console.warn('[search] changed-cell embedding warm failed', {
-      message: error && error.message ? error.message : String(error),
-    });
   }
 }
 
@@ -2180,9 +2133,6 @@ export async function computeSheetSnapshot({
   );
   const rawStorage = new MemoryWorkbookStorage(invalidatedWorkbook);
   const storageService = new StorageService(rawStorage);
-  await measureAsync('changedEmbeddingWarmMs', async () =>
-    ensureChangedRawCellEmbeddings(storageService, changedSignals),
-  );
   const tabs = storageService.readTabs();
   const sheetTabIds = tabs
     .filter((tab) => tab && tab.type === 'sheet')

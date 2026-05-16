@@ -73,9 +73,9 @@ export function installFullscreenMethods(SpreadsheetApp) {
     );
   };
 
-  SpreadsheetApp.prototype.renderMarkdown = function (value) {
+  SpreadsheetApp.prototype.renderMarkdown = function (value, options) {
     if (this.grid && typeof this.grid.renderMarkdown === 'function') {
-      return this.grid.renderMarkdown(value);
+      return this.grid.renderMarkdown(value, options);
     }
     return String(value == null ? '' : value);
   };

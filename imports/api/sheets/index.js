@@ -1073,6 +1073,7 @@ export function isValidPendingAIReconcileValue(value, sourceValue = '') {
   const normalizedValue = String(value == null ? '' : value).trim();
   if (
     !normalizedValue ||
+    normalizedValue === '(empty response)' ||
     normalizedValue === '...' ||
     normalizedValue === '(manual: click Update)'
   ) {
@@ -1090,6 +1091,11 @@ export function isValidPendingAIReconcileValue(value, sourceValue = '') {
   if (normalizedSource && normalizedValue === normalizedSource) return false;
   if (/^@@?[A-Za-z_][A-Za-z0-9_]*(\s|$)/.test(normalizedValue)) return false;
   return true;
+}
+
+function isEmptyAITextResult(value) {
+  const normalized = String(value == null ? '' : value).trim();
+  return !normalized || normalized === '(empty response)';
 }
 
 async function reconcilePendingExplicitAIFromCacheForSheetDocument(
@@ -1904,7 +1910,9 @@ function buildWorkbookCellIds(workbookValue) {
 
 function toWorkbookRevision(value) {
   if (!value) return '';
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
+  }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? String(value || '') : parsed.toISOString();
 }
@@ -6653,6 +6661,53 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
     );
     return true;
   }
+  const normalizedCacheKind = String(result && result.cacheKind || '')
+    .trim()
+    .toLowerCase();
+  if (
+    !resultAttachment &&
+    normalizedCacheKind === 'ask' &&
+    isEmptyAITextResult(canonicalResultContent)
+  ) {
+    const sheetDocument = await normalizeSheetDocument(normalizedMeta.sheetDocumentId);
+    if (!sheetDocument) return null;
+    const sourceSheetId = String(normalizedMeta.activeSheetId || '').trim();
+    const sourceCellId = String(normalizedMeta.sourceCellId || '').trim().toUpperCase();
+    if (!sourceSheetId || !sourceCellId) return null;
+    const previousWorkbook = await hydrateWorkbookRuntimePayloads(
+      getMergedWorkbookFromSheetDocument(sheetDocument),
+    );
+    const currentRunCheck = checkAsyncCellRunCurrentForWorkbook(
+      previousWorkbook,
+      normalizedMeta,
+      { sourceSheetId, sourceCellId },
+    );
+    if (!currentRunCheck.current) {
+      return null;
+    }
+    const rawStorage = new WorkbookStorageAdapter(previousWorkbook, {
+      sheetDocumentId: normalizedMeta.sheetDocumentId,
+    });
+    const storageService = new StorageService(rawStorage);
+    storageService.setComputedCellValue(
+      sourceSheetId,
+      sourceCellId,
+      '',
+      'error',
+      'AI provider returned an empty response',
+      {
+        displayValue: '',
+      },
+    );
+    await applyRuntimeWorkbookMutation({
+      sheetDocumentId: normalizedMeta.sheetDocumentId,
+      activeSheetId: sourceSheetId,
+      debugTraceId: String(source.debugTraceId || ''),
+      previousWorkbook,
+      nextWorkbook: rawStorage.snapshot(),
+    });
+    return true;
+  }
   return continueAsyncCellRun(normalizedMeta, {
     debugTraceId: String(source.debugTraceId || ''),
     computeReasonAI: 'ai-result-apply',
@@ -6742,6 +6797,21 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
           const canonicalContent = parseAttachmentSourceValue(content)
             ? buildAttachmentSourceValue(parseAttachmentSourceValue(content))
             : content.trim();
+          if (isEmptyAITextResult(canonicalContent)) {
+            storageService.setComputedCellValue(
+              sourceSheetId,
+              normalizedMeta.sourceCellId,
+              '',
+              'error',
+              'AI provider returned an empty response',
+              {
+                displayValue: '',
+              },
+            );
+            return {
+              workbook: rawStorage.snapshot(),
+            };
+          }
           storageService.setCacheValue(String(result.cacheKey), canonicalContent);
           storageService.setComputedCellValue(
             sourceSheetId,

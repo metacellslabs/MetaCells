@@ -17,6 +17,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/engine/formula-engine.js'),
   path.join(rootDir, 'imports/engine/workbook-storage-adapter.js'),
   path.join(rootDir, 'imports/engine/formula-engine/fallback-methods.js'),
+  path.join(rootDir, 'imports/engine/formula-engine/reference-methods.js'),
   path.join(rootDir, 'imports/engine/formula-engine/recalc-methods.js'),
   path.join(rootDir, 'imports/engine/formula-engine/mention-methods.js'),
   path.join(rootDir, 'imports/engine/formula-engine/ai-methods.js'),

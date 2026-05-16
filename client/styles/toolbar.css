@@ -135,10 +135,12 @@
   position: relative;
   z-index: 2;
   width: var(--logo-robot-box-width);
+  height: var(--logo-robot-box-width);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: var(--logo-robot-size);
+  object-fit: contain;
+  transform: scale(var(--logo-robot-size));
   line-height: 1;
   user-select: none;
 }

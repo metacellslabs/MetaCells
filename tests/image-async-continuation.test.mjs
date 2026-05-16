@@ -88,6 +88,62 @@ test('AI attachment continuation keeps IMAGE cell resolved after recompute', asy
   assert.equal(String(compactAttachment.content || ''), '');
 });
 
+test('empty ASK continuation records an error instead of resolved empty content', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Empty ASK continuation',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '=ASK("demo")',
+          value: '',
+          displayValue: '',
+          state: 'pending',
+          sourceVersion: 1,
+          computedVersion: 0,
+          dependencyVersion: 0,
+        },
+      },
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+
+  await continueAsyncContinuationSuccess(
+    ASYNC_CONTINUATION_KIND.WORKBOOK_CELL,
+    {
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      sourceCellId: 'A1',
+      sourceVersion: 1,
+    },
+    {
+      continuationKind: 'ai',
+      result: {
+        cacheKey: 'AI_CACHE:test-empty-ask',
+        cacheKind: 'ask',
+        content: '',
+      },
+    },
+  );
+
+  const saved = await invokeMethod('sheets.one', sheetDocumentId);
+  const a1 = saved?.workbook?.sheets?.['sheet-1']?.cells?.A1 || null;
+
+  assert.ok(a1);
+  assert.equal(a1.state, 'error');
+  assert.equal(a1.value, '');
+  assert.equal(a1.error, 'AI provider returned an empty response');
+});
+
 test('virtual-formula AI attachment continuation persists final attachment without recompute drift', async () => {
   await connectTestDb();
 

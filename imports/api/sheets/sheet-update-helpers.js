@@ -44,3 +44,42 @@ export async function updateSheetRuntimeFields(sheetId, options = {}) {
     ),
   );
 }
+
+export async function updateSheetRuntimeCellDisplayValue(sheetId, activeSheetId, cellId, patch = {}) {
+  const normalizedSheetId = String(sheetId || '');
+  const normalizedActiveSheetId = String(activeSheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  if (!normalizedSheetId || !normalizedActiveSheetId || !normalizedCellId) return null;
+  const sheetDoc = await SheetsWithoutTimestamps.findOneAsync(normalizedSheetId);
+  const runtimeWorkbook = structuredClone(
+    isPlainObject(sheetDoc && sheetDoc.runtimeWorkbook) ? sheetDoc.runtimeWorkbook : {},
+  );
+  const runtimeSheets = isPlainObject(runtimeWorkbook.sheets) ? runtimeWorkbook.sheets : {};
+  const runtimeSheet = isPlainObject(runtimeSheets[normalizedActiveSheetId])
+    ? runtimeSheets[normalizedActiveSheetId]
+    : {};
+  const cells = isPlainObject(runtimeSheet.cells) ? runtimeSheet.cells : {};
+  const existingCell = isPlainObject(cells[normalizedCellId]) ? cells[normalizedCellId] : {};
+  if (!Object.keys(existingCell).length) return null;
+  const displayValue = String(patch.displayValue || patch.value || '').trim();
+  if (!displayValue) return null;
+  const error = String(patch.error || '').trim();
+  cells[normalizedCellId] = {
+    ...existingCell,
+    state: error ? 'error' : String(patch.state || existingCell.state || 'resolved').trim(),
+    value: error ? '#ERROR' : displayValue,
+    displayValue: error ? '#ERROR' : displayValue,
+    displayShort: error ? '#ERROR' : displayValue,
+    error,
+  };
+  runtimeSheet.cells = cells;
+  runtimeSheets[normalizedActiveSheetId] = runtimeSheet;
+  runtimeWorkbook.sheets = runtimeSheets;
+  await updateSheetRuntimeFields(normalizedSheetId, {
+    set: {
+      runtimeWorkbook,
+      runtimeUpdatedAt: new Date(),
+    },
+  });
+  return cells[normalizedCellId];
+}

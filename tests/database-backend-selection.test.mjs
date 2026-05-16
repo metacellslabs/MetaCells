@@ -7,10 +7,20 @@ import fs from 'node:fs/promises';
 import {
   closeDatabase,
   connectToDatabase,
+  decodeFromStorage,
+  encodeForStorage,
   getDatabaseBackendContract,
   getDatabaseBackendKind,
   resolveDatabaseBackendKind,
 } from '../lib/db.js';
+
+test('storage date envelopes do not produce invalid Date instances', () => {
+  assert.equal(
+    decodeFromStorage({ __metacellsDate: '2026-05-14THH24:19:36.087Z' }),
+    '2026-05-14THH24:19:36.087Z',
+  );
+  assert.equal(encodeForStorage(new Date('not-a-date')), '');
+});
 
 test('database backend defaults to sqlite and exposes the document-store contract', async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-db-backend-'));

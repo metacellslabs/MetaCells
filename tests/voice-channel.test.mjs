@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
 import { connectToDatabase } from '../lib/db.js';
+import { defineModel } from '../lib/orm.js';
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
@@ -25,6 +26,7 @@ import {
 } from '../imports/api/channels/server/handlers/voice.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+const TestSheets = defineModel('sheets');
 process.env.METACELLS_VOICE_CALLS_ENABLED ||= '1';
 
 async function connectTestDb() {
@@ -204,6 +206,399 @@ test('voice SMS formula invokes Twilio once for the same cell inputs', async () 
         assert.equal(secondResult.state, 'resolved');
         assert.equal(secondResult.displayValue, 'queued');
         assert.equal(fetchCalls.length, 1);
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('voice SMS formula sends Telnyx messages with configured SMS sender', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv([
+    'TELNYX_API_KEY',
+    'TELNYX_CONNECTION_ID',
+    'TELNYX_SMS_FROM_NUMBER',
+    'OPENAI_SIP_DESTINATION_URI',
+    'METACELLS_PUBLIC_BASE_URL',
+  ]);
+  const stateId = 'voice:sheet-voice-test:sheet-1:A4:sms';
+  const fetchCalls = [];
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+  process.env.TELNYX_SMS_FROM_NUMBER = '+12814298969';
+  process.env.OPENAI_SIP_DESTINATION_URI = 'sip:proj_test@sip.api.openai.com;transport=tls';
+  process.env.METACELLS_PUBLIC_BASE_URL = 'https://metacells.test';
+
+  global.fetch = async (url, options = {}) => {
+    const href = String(url || '');
+    const payload = JSON.parse(String(options.body || '{}'));
+    fetchCalls.push({ url: href, payload });
+    assert.equal(href, 'https://api.telnyx.com/v2/messages');
+    assert.equal(options.headers.Authorization, 'Bearer test-telnyx-key');
+    assert.equal(payload.from, '+12814298969');
+    assert.equal(payload.to, '+15551234567');
+    assert.equal(payload.text, 'hello from telnyx');
+    assert.ok(
+      payload.webhook_url.startsWith('https://metacells.test/channels/voice/telnyx/status?'),
+    );
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({ data: { id: 'telnyx-message-1', to: [{ status: 'queued' }] } });
+      },
+    };
+  };
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-sms-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-sms-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telenyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          publicBaseUrl: 'https://metacells.test',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'sms',
+          channelLabel: 'voice-telnyx-sms-test',
+          phone: '+15551234567',
+          text: 'hello from telnyx',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'A4',
+        });
+
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.displayValue, 'queued');
+        assert.equal(result.record.provider, 'telnyx');
+        assert.equal(result.record.from, '+12814298969');
+        assert.equal(fetchCalls.length, 1);
+      },
+    );
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('Telnyx SMS webhook updates formula state after provider delivery', async () => {
+  await connectTestDb();
+
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY', 'TELNYX_SMS_FROM_NUMBER']);
+  const sheetDocumentId = 'sheet-voice-webhook-runtime-test';
+  const stateId = `voice:${sheetDocumentId}:sheet-1:A5:sms`;
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_SMS_FROM_NUMBER = '+12814298969';
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await TestSheets.removeAsync({ _id: sheetDocumentId });
+    await TestSheets.insertAsync({
+      _id: sheetDocumentId,
+      name: 'Voice webhook runtime test',
+      workbook: { sheets: { 'sheet-1': { cells: {} } } },
+      runtimeWorkbook: {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              A5: {
+                state: 'resolved',
+                value: 'queued',
+                displayValue: 'queued',
+                computedVersion: 1,
+              },
+            },
+          },
+        },
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      runtimeUpdatedAt: new Date(),
+    });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      channelId: 'voice-telnyx-sms-webhook-test-channel',
+      status: 'queued',
+      displayValue: 'queued',
+      computedValue: 'queued',
+      record: {
+        type: 'voice.sms_result',
+        provider: 'telnyx',
+        messageId: 'telnyx-message-delivered-1',
+        from: '+12814298969',
+        to: '+15551234567',
+        status: 'queued',
+      },
+    });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-sms-webhook-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-sms-webhook-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          smsFromNumber: '+12814298969',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await processTelnyxStatusWebhook({
+          query: {},
+          rawBody: Buffer.from('{}'),
+          body: {
+            data: {
+              id: 'evt-telnyx-message-delivered-1',
+              event_type: 'message.delivered',
+              payload: {
+                id: 'telnyx-message-delivered-1',
+                direction: 'outbound',
+                from: { phone_number: '+12814298969' },
+                to: [{ phone_number: '+15551234567', status: 'delivered' }],
+                text: 'hello from telnyx',
+              },
+            },
+          },
+          get() {
+            return '';
+          },
+        });
+        const state = await VoiceFormulaState.findOneAsync(stateId);
+        assert.equal(result.ok, true);
+        assert.equal(state.status, 'delivered');
+        assert.equal(state.displayValue, 'delivered');
+        assert.equal(state.record.status, 'delivered');
+        assert.match(state.record.deliveredAt, /^\d{4}-\d{2}-\d{2}T/);
+        const sheet = await TestSheets.findOneAsync(sheetDocumentId);
+        const runtimeCell = sheet.runtimeWorkbook.sheets['sheet-1'].cells.A5;
+        assert.equal(runtimeCell.state, 'resolved');
+        assert.equal(runtimeCell.displayValue, 'delivered');
+        assert.equal(runtimeCell.value, 'delivered');
+      },
+    );
+  } finally {
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await TestSheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('Telnyx recording saved webhook stores recording without overwriting completed call summary', async () => {
+  await connectTestDb();
+
+  const originalEnv = snapshotEnv(['TELNYX_API_KEY']);
+  const sheetDocumentId = 'sheet-voice-recording-webhook-test';
+  const stateId = `voice:${sheetDocumentId}:sheet-1:D6:call`;
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await TestSheets.removeAsync({ _id: sheetDocumentId });
+    await TestSheets.insertAsync({
+      _id: sheetDocumentId,
+      name: 'Voice recording webhook test',
+      workbook: { sheets: { 'sheet-1': { cells: {} } } },
+      runtimeWorkbook: {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              D6: {
+                state: 'resolved',
+                value: 'Completed summary',
+                displayValue: 'Completed summary',
+                computedVersion: 1,
+              },
+            },
+          },
+        },
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      runtimeUpdatedAt: new Date(),
+    });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      channelId: 'voice-telnyx-recording-test-channel',
+      kind: 'call',
+      status: 'completed',
+      displayValue: 'Completed summary',
+      computedValue: 'Completed summary',
+      record: {
+        type: 'voice.call_result',
+        provider: 'telnyx',
+        callId: 'telnyx-phone-leg-recording-1',
+        status: 'completed',
+        outcome: 'completed',
+        summary: 'Completed summary',
+      },
+    });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-recording-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-recording-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await processTelnyxStatusWebhook({
+          query: {},
+          rawBody: Buffer.from('{}'),
+          body: {
+            data: {
+              id: 'evt-telnyx-recording-saved-1',
+              event_type: 'call.recording.saved',
+              payload: {
+                recording_id: 'recording-1',
+                call_leg_id: 'telnyx-phone-leg-recording-1',
+                call_session_id: 'telnyx-session-recording-1',
+                format: 'mp3',
+                channels: 'single',
+                recording_started_at: '2026-05-15T20:21:16Z',
+                recording_ended_at: '2026-05-15T20:21:32Z',
+                recording_urls: {
+                  mp3: 'https://recordings.example.test/call.mp3',
+                },
+              },
+            },
+          },
+          get() {
+            return '';
+          },
+        });
+        const state = await VoiceFormulaState.findOneAsync(stateId);
+        assert.equal(result.ok, true);
+        assert.equal(state.status, 'completed');
+        assert.match(state.displayValue, /^Completed summary/);
+        assert.match(state.displayValue, /\[Audio recording\]\(\/channels\/voice\/recording\//);
+        assert.equal(state.record.recordingId, 'recording-1');
+        assert.equal(state.record.recordingUrl, 'https://recordings.example.test/call.mp3');
+        assert.match(state.record.recordingAccessToken, /^[A-Za-z0-9_-]+$/);
+        assert.equal(state.record.recordings.length, 1);
+        const sheet = await TestSheets.findOneAsync(sheetDocumentId);
+        const runtimeCell = sheet.runtimeWorkbook.sheets['sheet-1'].cells.D6;
+        assert.match(runtimeCell.displayValue, /^Completed summary/);
+        assert.match(runtimeCell.displayValue, /\[Audio recording\]\(\/channels\/voice\/recording\//);
+      },
+    );
+  } finally {
+    restoreEnv(originalEnv);
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await TestSheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
+test('voice SMS formula stores current Telnyx provider failure', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv([
+    'TELNYX_API_KEY',
+    'TELNYX_CONNECTION_ID',
+    'TELNYX_SMS_FROM_NUMBER',
+    'OPENAI_SIP_DESTINATION_URI',
+  ]);
+  const stateId = 'voice:sheet-voice-test:sheet-1:A6:sms';
+
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+  process.env.TELNYX_SMS_FROM_NUMBER = '+12814298969';
+  process.env.OPENAI_SIP_DESTINATION_URI = 'sip:proj_test@sip.api.openai.com;transport=tls';
+
+  global.fetch = async () => ({
+    ok: false,
+    status: 422,
+    statusText: 'Unprocessable Entity',
+    async text() {
+      return JSON.stringify({
+        errors: [{ detail: 'The destination is not whitelisted.' }],
+      });
+    },
+  });
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await withVoiceChannel(
+      {
+        id: 'voice-telnyx-sms-failure-test-channel',
+        connectorId: 'voice',
+        type: 'voice',
+        label: 'voice-telnyx-sms-failure-test',
+        enabled: true,
+        status: 'connected',
+        settings: {
+          provider: 'telnyx',
+          fromNumber: '+15557654321',
+          telnyxApiKeyRef: 'TELNYX_API_KEY',
+          telnyxConnectionId: 'telnyx-connection-1',
+          smsFromNumber: '+12814298969',
+          sipDestinationUri: 'sip:proj_test@sip.api.openai.com;transport=tls',
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      async () => {
+        const result = await resolveChannelFormulaInvocation({
+          connectorId: 'voice',
+          kind: 'sms',
+          channelLabel: 'voice-telnyx-sms-failure-test',
+          phone: '+995559000001',
+          text: 'hello from telnyx',
+          sheetDocumentId: 'sheet-voice-test',
+          activeSheetId: 'sheet-1',
+          rootCellId: 'A6',
+        });
+        const state = await VoiceFormulaState.findOneAsync(stateId);
+        assert.equal(result.state, 'resolved');
+        assert.equal(result.displayValue, 'failed');
+        assert.match(result.error, /destination is not whitelisted/);
+        assert.equal(state.status, 'failed');
+        assert.equal(state.displayValue, 'failed');
+        assert.match(state.error, /destination is not whitelisted/);
+        assert.equal(state.record.to, '+995559000001');
+        assert.equal(state.record.status, 'failed');
       },
     );
   } finally {
@@ -1948,6 +2343,42 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
 
   try {
     await VoiceFormulaState.removeAsync({ _id: stateId });
+    await TestSheets.removeAsync({ _id: 'sheet-voice-test' });
+    await TestSheets.insertAsync({
+      _id: 'sheet-voice-test',
+      name: 'Voice monitor runtime test',
+      workbook: {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              D1: {
+                state: 'stale',
+                source: '=call(@A1,@B1)',
+                sourceType: 'formula',
+                value: '',
+              },
+            },
+          },
+        },
+      },
+      runtimeWorkbook: {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              D1: {
+                state: 'resolved',
+                value: 'accepted',
+                displayValue: 'accepted',
+                computedVersion: 1,
+              },
+            },
+          },
+        },
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      runtimeUpdatedAt: new Date(),
+    });
     await VoiceFormulaState.createAsync({
       _id: stateId,
       status: 'accepted',
@@ -1970,6 +2401,9 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
       },
       callId: 'call_openai_test',
       actionId: stateId,
+      record: {
+        task: 'Ask if they can hear us.',
+      },
       WebSocketClass: FakeWebSocket,
     });
 
@@ -1982,6 +2416,12 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
 
     FakeWebSocket.instance.emit('open');
     assert.ok(FakeWebSocket.instance.sent[0].includes('response.create'));
+    const startupMessage = JSON.parse(FakeWebSocket.instance.sent[0]);
+    assert.match(
+      startupMessage.response.instructions,
+      /first spoken sentence must directly execute the call task/i,
+    );
+    assert.match(startupMessage.response.instructions, /Ask if they can hear us\./);
 
     FakeWebSocket.instance.emit(
       'message',
@@ -2035,8 +2475,14 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     assert.equal(state.record.result.canHear, true);
     assert.equal(state.record.transcript.length, 2);
     assert.equal(state.record.usage.total_tokens, 42);
+    const sheet = await TestSheets.findOneAsync('sheet-voice-test');
+    const runtimeCell = sheet.runtimeWorkbook.sheets['sheet-1'].cells.D1;
+    assert.equal(runtimeCell.state, 'resolved');
+    assert.equal(runtimeCell.value, 'The callee confirmed they can hear us.');
+    assert.equal(runtimeCell.displayValue, 'The callee confirmed they can hear us.');
   } finally {
     await VoiceFormulaState.removeAsync({ _id: stateId });
+    await TestSheets.removeAsync({ _id: 'sheet-voice-test' });
   }
 });
 
@@ -2153,12 +2599,16 @@ test('OpenAI transfer_to_user tool transfers Telnyx call to verified user phone'
     FakeWebSocket.instance.emit('close');
     await wait();
 
-    assert.equal(fetchCalls.length, 1);
+    const transferCalls = fetchCalls.filter((call) =>
+      call.url.includes('/actions/transfer'),
+    );
+    assert.equal(transferCalls.length, 1);
+    assert.ok(fetchCalls.some((call) => call.url === 'https://api.telnyx.test/v2/recordings?page%5Bsize%5D=25'));
     assert.equal(
-      fetchCalls[0].url,
+      transferCalls[0].url,
       'https://api.telnyx.test/v2/calls/telnyx-control-id/actions/transfer',
     );
-    const payload = JSON.parse(String(fetchCalls[0].options.body || '{}'));
+    const payload = JSON.parse(String(transferCalls[0].options.body || '{}'));
     assert.equal(payload.to, '+358401234567');
     assert.equal(payload.from, '+358942721719');
     assert.equal(payload.command_id, 'job-transfer-test-handoff');
@@ -2291,15 +2741,19 @@ test('OpenAI end_call tool hangs up Telnyx call and logs system event', async ()
     FakeWebSocket.instance.emit('close');
     await wait();
 
-    assert.equal(fetchCalls.length, 2);
+    const hangupCalls = fetchCalls.filter((call) =>
+      call.url.includes('/actions/hangup'),
+    );
+    assert.equal(hangupCalls.length, 2);
+    assert.ok(fetchCalls.some((call) => call.url === 'https://api.telnyx.test/v2/recordings?page%5Bsize%5D=25'));
     assert.deepEqual(
-      fetchCalls.map((call) => call.url),
+      hangupCalls.map((call) => call.url),
       [
         'https://api.telnyx.test/v2/calls/telnyx-phone-control-end/actions/hangup',
         'https://api.telnyx.test/v2/calls/telnyx-openai-control-end/actions/hangup',
       ],
     );
-    const firstPayload = JSON.parse(String(fetchCalls[0].options.body || '{}'));
+    const firstPayload = JSON.parse(String(hangupCalls[0].options.body || '{}'));
     assert.equal(firstPayload.command_id, 'job-end-test-end');
     const toolOutputMessage = FakeWebSocket.instance.sent
       .map((payloadText) => JSON.parse(payloadText))

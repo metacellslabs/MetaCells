@@ -27,7 +27,21 @@ function shouldFallbackToAttachmentDisplayValue(attachment) {
   if (!source) return false;
   return source.generated !== true;
 }
-import { buildFormulaContext } from './formulas/index.js';
+import { buildFormulaContext, isEffectfulFormulaName } from './formulas/index.js';
+
+function extractCalledFormulaName(rawFormula, engine) {
+  var source = String(rawFormula == null ? '' : rawFormula).trim();
+  if (!source || source.charAt(0) !== '=') return '';
+  source = source.substring(1);
+  if (engine && typeof engine.stripOptionalFormulaQuestionMarker === 'function') {
+    source = engine.stripOptionalFormulaQuestionMarker(source);
+  }
+  if (engine && typeof engine.parseFormulaDisplayPlaceholder === 'function') {
+    source = engine.parseFormulaDisplayPlaceholder(source).content;
+  }
+  var match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(source);
+  return match ? String(match[1] || '').trim().toUpperCase() : '';
+}
 
 const cellContextPrototypeCache = new WeakMap();
 
@@ -40,6 +54,13 @@ function buildCellContextGetter(cellId) {
     var engine = runtime && runtime.engine ? runtime.engine : null;
     if (!engine) return '';
     engine.recordDependencyCell(runtime.options, runtime.sheetId, cellId);
+    var cachedEffectfulResult =
+      typeof engine.getCachedEffectfulFormulaReferenceValue === 'function'
+        ? engine.getCachedEffectfulFormulaReferenceValue(runtime.sheetId, cellId)
+        : null;
+    if (cachedEffectfulResult && cachedEffectfulResult.exists) {
+      return cachedEffectfulResult.value;
+    }
     return engine.evaluateCell(
       runtime.sheetId,
       cellId,
@@ -229,6 +250,36 @@ export class FormulaEngine {
         Number(versionInfo && versionInfo.version) ||
         0,
     };
+  }
+
+  getCachedEffectfulFormulaReferenceValue(sheetId, cellId) {
+    var normalizedCellId = String(cellId || '').trim().toUpperCase();
+    if (!normalizedCellId || !this.storageService) return { exists: false, value: '' };
+    var raw =
+      typeof this.getCellSourceValue === 'function'
+        ? this.getCellSourceValue(sheetId, normalizedCellId)
+        : this.storageService && typeof this.storageService.getCellValue === 'function'
+          ? this.storageService.getCellValue(sheetId, normalizedCellId)
+          : '';
+    var formulaName = extractCalledFormulaName(raw, this);
+    if (!formulaName || !isEffectfulFormulaName(formulaName)) {
+      return { exists: false, value: '' };
+    }
+    var computed =
+      typeof this.storageService.getCellComputedValue === 'function'
+        ? this.storageService.getCellComputedValue(sheetId, normalizedCellId)
+        : '';
+    if (computed !== undefined && computed !== null && String(computed) !== '') {
+      return { exists: true, value: computed };
+    }
+    var display =
+      typeof this.storageService.getCellDisplayValue === 'function'
+        ? this.storageService.getCellDisplayValue(sheetId, normalizedCellId)
+        : '';
+    if (display !== undefined && display !== null && String(display) !== '') {
+      return { exists: true, value: display };
+    }
+    return { exists: false, value: '' };
   }
 
   evaluateCell(sheetId, cellId, trace, options) {
@@ -487,6 +538,7 @@ export class FormulaEngine {
       }
       var context = this.createContext(sheetId, cellId, stack, options, {
         emptyMentionAsZero: this.shouldTreatEmptyMentionsAsZero(formulaSource),
+        formulaSource,
       });
       var expression = this.preprocessFormula(formulaSource, cellId);
       try {
@@ -1020,6 +1072,7 @@ export class FormulaEngine {
       buildFormulaContext(this, {
         sheetId,
         cellId,
+        formulaSource: behavior ? behavior.formulaSource : '',
         stack,
         options,
       }),

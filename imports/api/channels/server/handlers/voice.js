@@ -14,6 +14,7 @@ import {
   getVoiceCallFeatureDisabledMessage,
   isVoiceCallFeatureEnabled,
 } from '../../voice-config.js';
+import { updateSheetRuntimeCellDisplayValue } from '../../../sheets/sheet-update-helpers.js';
 
 const VOICE_CONNECTOR_ID = 'voice';
 const DEFAULT_TWILIO_API_BASE_URL = 'https://api.twilio.com/2010-04-01';
@@ -118,7 +119,9 @@ function normalizeSipUri(value) {
 }
 
 function normalizeProvider(value) {
-  return normalizeText(value || 'twilio').toLowerCase();
+  const provider = normalizeText(value || 'twilio').toLowerCase();
+  if (provider === 'telenyx') return 'telnyx';
+  return provider;
 }
 
 function getSystemVoiceProvider() {
@@ -172,6 +175,7 @@ function buildSystemTelnyxVoiceChannel() {
       ...buildCommonSystemVoiceSettings(),
       provider: 'telnyx',
       fromNumber: process.env.TELNYX_FROM_NUMBER || '',
+      smsFromNumber: process.env.TELNYX_SMS_FROM_NUMBER || process.env.TELNYX_FROM_NUMBER || '',
       telnyxApiKeyRef: 'TELNYX_API_KEY',
       telnyxConnectionId: process.env.TELNYX_CONNECTION_ID || '',
       telnyxPublicKeyRef: 'TELNYX_PUBLIC_KEY',
@@ -233,6 +237,14 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
       provider === 'zadarma' ? process.env.ZADARMA_FROM_NUMBER : '',
       provider === 'telnyx' ? process.env.TELNYX_FROM_NUMBER : '',
       process.env.TWILIO_FROM_NUMBER,
+    ),
+  );
+  const smsFromNumber = normalizePhoneNumber(
+    firstNonEmpty(
+      settings.smsFromNumber,
+      settings.telnyxSmsFromNumber,
+      provider === 'telnyx' ? process.env.TELNYX_SMS_FROM_NUMBER : '',
+      fromNumber,
     ),
   );
   const apiBaseUrl =
@@ -309,6 +321,7 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
     authToken,
     webhookAuthToken: webhookAuthToken || authToken,
     fromNumber,
+    smsFromNumber,
     publicBaseUrl: normalizePublicBaseUrl(settings),
     apiBaseUrl: apiBaseUrl.replace(/\/+$/, ''),
     maxCallDurationSeconds,
@@ -397,6 +410,34 @@ async function saveVoiceFormulaState(_id, patch = {}) {
     return VoiceFormulaState.findOneAsync(_id);
   }
   return VoiceFormulaState.createAsync({ _id, ...asPlainObject(patch) });
+}
+
+function parseVoiceFormulaActionId(actionId) {
+  const parts = normalizeText(actionId).split(':');
+  if (parts.length < 5 || parts[0] !== VOICE_CONNECTOR_ID) return null;
+  return {
+    sheetDocumentId: parts[1],
+    activeSheetId: parts[2],
+    rootCellId: normalizeText(parts[3]).toUpperCase(),
+    kind: parts.slice(4).join(':'),
+  };
+}
+
+async function updateVoiceFormulaRuntimeCell(actionId, result = {}) {
+  const target = parseVoiceFormulaActionId(actionId);
+  if (!target || !target.sheetDocumentId || !target.activeSheetId || !target.rootCellId) return;
+  const displayValue = normalizeText(result.displayValue || result.computedValue || result.status);
+  if (!displayValue) return;
+  await updateSheetRuntimeCellDisplayValue(
+    target.sheetDocumentId,
+    target.activeSheetId,
+    target.rootCellId,
+    {
+      state: result.error ? 'error' : 'resolved',
+      displayValue,
+      error: normalizeText(result.error),
+    },
+  );
 }
 
 async function withVoiceFormulaActionLock(actionId, fn) {
@@ -560,6 +601,35 @@ function buildFailedCallResult(channel, settings, input, jobId, error) {
       channelId: normalizeText(channel && channel.id),
       eventsViewUrl: '',
       startedAt: new Date().toISOString(),
+      error: message,
+    },
+  };
+}
+
+function buildFailedSmsResult(channel, settings, input, error) {
+  const message = formatNestedError(error) || 'SMS failed';
+  const fromNumber =
+    settings.provider === 'telnyx'
+      ? normalizePhoneNumber(settings.smsFromNumber || settings.fromNumber)
+      : settings.fromNumber;
+  return {
+    pending: false,
+    state: 'resolved',
+    error: message,
+    computedValue: 'failed',
+    displayValue: 'failed',
+    record: {
+      type: 'voice.sms_result',
+      messageId: '',
+      status: 'failed',
+      to: normalizePhoneNumber(input.phone || input.to),
+      from: fromNumber,
+      text: normalizeText(input.text || input.body),
+      provider: settings.provider,
+      channelId: normalizeText(channel && channel.id),
+      eventsViewUrl: '',
+      createdAt: new Date().toISOString(),
+      failedAt: new Date().toISOString(),
       error: message,
     },
   };
@@ -784,6 +854,201 @@ async function callTelnyxApi(settings, path, bodyParams = {}) {
   return payload;
 }
 
+async function fetchTelnyxApi(settings, path, params = {}) {
+  const url = new URL(normalizeText(path).replace(/^\/+/, ''), `${settings.apiBaseUrl}/`);
+  Object.entries(asPlainObject(params)).forEach(([key, value]) => {
+    if (value == null || value === '') return;
+    url.searchParams.set(key, String(value));
+  });
+  const response = await fetch(url.toString(), {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${settings.telnyxApiKey}`,
+    },
+  });
+  const text = await response.text();
+  let payload = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch (_error) {
+    payload = { message: text };
+  }
+
+  if (!response.ok) {
+    const message =
+      formatTelnyxApiErrorPayload(payload) ||
+      `${response.status} ${response.statusText}`;
+    throw new Error(`Telnyx API request failed: ${message}`);
+  }
+
+  return payload;
+}
+
+function pickTelnyxRecordingUrl(urls = {}) {
+  const source = asPlainObject(urls);
+  return firstNonEmpty(
+    source.mp3,
+    source.wav,
+    ...Object.values(source).map((value) => normalizeText(value)),
+  );
+}
+
+function normalizeTelnyxRecording(payload = {}) {
+  const source = asPlainObject(payload);
+  const downloadUrls = asPlainObject(source.download_urls || source.recording_urls);
+  const publicRecordingUrls = asPlainObject(source.public_recording_urls);
+  return {
+    id: normalizeText(source.id || source.recording_id),
+    status: normalizeText(source.status),
+    callControlId: normalizeText(source.call_control_id),
+    callLegId: normalizeText(source.call_leg_id),
+    callSessionId: normalizeText(source.call_session_id),
+    source: normalizeText(source.source),
+    format: normalizeText(source.format),
+    channels: normalizeText(source.channels),
+    createdAt: normalizeText(source.created_at || source.occurred_at),
+    startedAt: normalizeText(source.recording_started_at || source.start_time),
+    endedAt: normalizeText(source.recording_ended_at || source.end_time),
+    durationMillis: Number(source.duration_millis) || 0,
+    downloadUrls,
+    publicRecordingUrls,
+    downloadUrl:
+      pickTelnyxRecordingUrl(downloadUrls) ||
+      pickTelnyxRecordingUrl(publicRecordingUrls),
+  };
+}
+
+function compactTelnyxRecording(recording = {}) {
+  const source = asPlainObject(recording);
+  return Object.fromEntries(
+    Object.entries(source).filter(([, value]) => {
+      if (value == null || value === '') return false;
+      if (typeof value === 'number') return Number.isFinite(value) && value !== 0;
+      if (typeof value === 'object') return Object.keys(value).length > 0;
+      return true;
+    }),
+  );
+}
+
+function buildVoiceRecordingAccessToken() {
+  return crypto.randomBytes(24).toString('base64url');
+}
+
+function getVoiceRecordingAccessToken(record = {}) {
+  return normalizeText(record && record.recordingAccessToken);
+}
+
+function withVoiceRecordingAccessToken(record = {}) {
+  const source = asPlainObject(record);
+  if (!normalizeText(source.recordingId) && !normalizeText(source.recordingUrl)) return source;
+  if (getVoiceRecordingAccessToken(source)) return source;
+  return {
+    ...source,
+    recordingAccessToken: buildVoiceRecordingAccessToken(),
+  };
+}
+
+function buildVoiceRecordingRouteUrl(settings, record = {}) {
+  const token = getVoiceRecordingAccessToken(record);
+  if (!token) return '';
+  const base = normalizeText(settings && settings.publicBaseUrl).replace(/\/+$/, '');
+  const path = `/channels/voice/recording/${encodeURIComponent(token)}`;
+  return base ? `${base}${path}` : path;
+}
+
+function buildVoiceCallDisplayValue(settings, record = {}) {
+  const summary =
+    normalizeText(record && record.summary) ||
+    normalizeText(record && record.status) ||
+    'Call completed';
+  const recordingUrl = buildVoiceRecordingRouteUrl(settings, record);
+  if (!recordingUrl) return summary;
+  return `${summary}\n\n[Audio recording](${recordingUrl})`;
+}
+
+function mergeTelnyxRecordingIntoVoiceRecord(record = {}, recording = {}) {
+  const existing = asPlainObject(record);
+  const normalized = compactTelnyxRecording(recording);
+  if (!Object.keys(normalized).length) return existing;
+  const recordings = Array.isArray(existing.recordings)
+    ? existing.recordings.map((item) => compactTelnyxRecording(item))
+    : [];
+  const recordingId = normalizeText(normalized.id);
+  const callLegId = normalizeText(normalized.callLegId);
+  const duplicateIndex = recordings.findIndex((item) => {
+    const existingId = normalizeText(item && item.id);
+    const existingLeg = normalizeText(item && item.callLegId);
+    return (
+      (recordingId && existingId === recordingId) ||
+      (callLegId && existingLeg === callLegId)
+    );
+  });
+  if (duplicateIndex >= 0) {
+    recordings[duplicateIndex] = {
+      ...recordings[duplicateIndex],
+      ...normalized,
+    };
+  } else {
+    recordings.push(normalized);
+  }
+  const preferred =
+    recordings.find((item) => normalizeText(item.callLegId) === normalizeText(existing.callId)) ||
+    recordings[0] ||
+    normalized;
+  return withVoiceRecordingAccessToken({
+    ...existing,
+    recording: preferred,
+    recordingId: normalizeText(preferred.id) || normalizeText(existing.recordingId),
+    recordingUrl: normalizeText(preferred.downloadUrl) || normalizeText(existing.recordingUrl),
+    recordingDownloadUrl:
+      normalizeText(preferred.downloadUrl) ||
+      normalizeText(existing.recordingDownloadUrl),
+    recordings,
+  });
+}
+
+async function fetchTelnyxRecordingsForVoiceRecord(settings, record = {}) {
+  if (
+    normalizeProvider(settings && settings.provider) !== 'telnyx' ||
+    !normalizeText(settings && settings.telnyxApiKey)
+  ) {
+    return [];
+  }
+  const wantedLegIds = new Set(
+    [
+      record.callId,
+      record.telnyxCallLegId,
+      record.telnyxOpenAiCallLegId,
+    ]
+      .map((value) => normalizeText(value))
+      .filter(Boolean),
+  );
+  if (!wantedLegIds.size) return [];
+  const payload = await fetchTelnyxApi(settings, '/recordings', {
+    'page[size]': 25,
+  });
+  const rows = Array.isArray(payload && payload.data) ? payload.data : [];
+  return rows
+    .map((item) => normalizeTelnyxRecording(item))
+    .filter((item) => wantedLegIds.has(normalizeText(item.callLegId)));
+}
+
+async function fetchTelnyxRecordingById(settings, recordingId) {
+  const normalizedRecordingId = normalizeText(recordingId);
+  if (!normalizedRecordingId) return null;
+  if (
+    normalizeProvider(settings && settings.provider) !== 'telnyx' ||
+    !normalizeText(settings && settings.telnyxApiKey)
+  ) {
+    return null;
+  }
+  const payload = await fetchTelnyxApi(
+    settings,
+    `/recordings/${encodeURIComponent(normalizedRecordingId)}`,
+  );
+  return normalizeTelnyxRecording(payload && (payload.data || payload));
+}
+
 function buildStatusCallbackUrl(settings, actionId = '') {
   if (!settings.publicBaseUrl) return '';
   const providerPath = settings.provider === 'zadarma'
@@ -918,6 +1183,42 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
   const body = normalizeText(text);
   if (!isValidE164(phone)) throw new Error('SMS phone number must be E.164');
   if (!body) throw new Error('SMS text is required');
+  if (settings.provider === 'telnyx') {
+    const fromNumber = normalizePhoneNumber(settings.smsFromNumber || settings.fromNumber);
+    if (!isValidE164(fromNumber)) {
+      throw new Error('Telnyx SMS from number must be E.164');
+    }
+    const callbackUrl = buildStatusCallbackUrl(settings, actionId);
+    const requestPayload = {
+      from: fromNumber,
+      to: phone,
+      text: body,
+    };
+    if (callbackUrl) requestPayload.webhook_url = callbackUrl;
+    const payload = await callTelnyxApi(settings, '/messages', requestPayload);
+    const data = asPlainObject(payload.data || payload);
+    const messageId = normalizeText(data.id || payload.id);
+    const status = normalizeText(data.to && data.to[0] && data.to[0].status) ||
+      normalizeText(data.status) ||
+      'queued';
+    const eventDoc = await insertVoiceEvent(channel, {
+      event: 'voice.sms.queued',
+      messageId,
+      from: fromNumber,
+      to: phone,
+      text: body,
+      status,
+      direction: 'outbound',
+      provider: settings.provider,
+      data: {
+        provider: settings.provider,
+        actionId,
+        messageId,
+      },
+    });
+    return { payload, eventDoc };
+  }
+
   if (settings.provider !== 'twilio') {
     throw new Error(`SMS is not implemented for voice provider: ${settings.provider}`);
   }
@@ -1202,8 +1503,18 @@ async function startCall({ channel, settings, to, task, actionId = '', jobId = '
 }
 
 function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
-  const status = normalizeText(payload.status) || 'queued';
-  const messageId = normalizeText(payload.sid);
+  const data = asPlainObject(payload && (payload.data || payload));
+  const recipient = Array.isArray(data.to) && data.to.length ? asPlainObject(data.to[0]) : {};
+  const status =
+    normalizeText(data.status) ||
+    normalizeText(recipient.status) ||
+    normalizeText(payload && payload.status) ||
+    'queued';
+  const messageId = normalizeText(data.id || payload.sid);
+  const fromNumber =
+    settings.provider === 'telnyx'
+      ? normalizePhoneNumber(settings.smsFromNumber || settings.fromNumber)
+      : settings.fromNumber;
   return {
     pending: false,
     state: 'resolved',
@@ -1215,7 +1526,7 @@ function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
       messageId,
       status,
       to: normalizePhoneNumber(input.phone || input.to),
-      from: settings.fromNumber,
+      from: fromNumber,
       text: normalizeText(input.text || input.body),
       provider: settings.provider,
       channelId: normalizeText(channel && channel.id),
@@ -1447,6 +1758,17 @@ function buildOpenAICallInstructions(settings, record) {
     'If the callee asks for a human, asks for a manager, becomes frustrated, asks about approval-sensitive details, or the task cannot be completed autonomously, call transfer_to_user with the reason. Do not promise that transfer happened unless the tool succeeds.',
     'Before calling end_call, call submit_call_report with the final structured result.',
     'If the call ends early, the system will infer a fallback report from the transcript.',
+  ].filter(Boolean).join('\n\n');
+}
+
+function buildOpenAICallStartupInstructions(_settings, record) {
+  const task = normalizeText(record && record.task);
+  return [
+    'Start speaking now, but only with content needed for the call task.',
+    task ? `Call task: ${task}` : '',
+    'Do not invent an unrelated greeting, role, company, destination, bank, product, or small talk.',
+    'The first spoken sentence must directly execute the call task. If the task includes exact words to say, say those words exactly.',
+    'After the task is complete, call submit_call_report before ending the call.',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -1894,9 +2216,15 @@ async function updateVoiceCallMonitorState(actionId, patch = {}) {
   return VoiceFormulaState.findOneAsync(normalizedActionId);
 }
 
-async function finalizeOpenAICallMonitor({ channel, actionId, monitorState, status = '' }) {
+async function finalizeOpenAICallMonitor({ channel, settings, actionId, monitorState, status = '' }) {
   const existing = actionId ? await VoiceFormulaState.findOneAsync(actionId) : null;
   const record = asPlainObject(existing && existing.record);
+  const runtimeSettings =
+    settings && typeof settings === 'object'
+      ? settings
+      : normalizeText(channel && channel.settings && channel.settings.provider)
+        ? buildVoiceRuntimeSettings(asPlainObject(channel && channel.settings))
+        : {};
   const transfer = asPlainObject(monitorState && monitorState.transfer);
   const transferHandoff = asPlainObject(transfer && transfer.handoff);
   const transferSucceeded = transfer.ok === true && transfer.status === 'transferred';
@@ -1929,7 +2257,20 @@ async function finalizeOpenAICallMonitor({ channel, actionId, monitorState, stat
       : null) ||
     buildFallbackCallReport(record, monitorState, status || 'completed');
   const nextStatus = normalizeText(status) || (transferSucceeded ? 'transferred' : 'completed');
-  const nextRecord = buildVoiceCallRecordPatch(record, monitorState, report, nextStatus);
+  let nextRecord = buildVoiceCallRecordPatch(record, monitorState, report, nextStatus);
+  try {
+    const recordings = await fetchTelnyxRecordingsForVoiceRecord(runtimeSettings, nextRecord);
+    recordings.forEach((recording) => {
+      nextRecord = mergeTelnyxRecordingIntoVoiceRecord(nextRecord, recording);
+    });
+  } catch (recordingError) {
+    nextRecord = {
+      ...nextRecord,
+      recordingLookupError: formatNestedError(recordingError),
+    };
+  }
+  nextRecord = withVoiceRecordingAccessToken(nextRecord);
+  const displayValue = buildVoiceCallDisplayValue(runtimeSettings, nextRecord);
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.call.report',
     messageId: normalizeText(monitorState.callId),
@@ -1948,14 +2289,19 @@ async function finalizeOpenAICallMonitor({ channel, actionId, monitorState, stat
     await VoiceFormulaState.updateAsync(actionId, {
       $set: {
         status: nextRecord.status,
-        computedValue: nextRecord.summary || nextRecord.status,
-        displayValue: nextRecord.summary || nextRecord.status,
+        computedValue: displayValue,
+        displayValue,
         reportFinalizedAt: nextRecord.endedAt,
         record: {
           ...nextRecord,
           eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : nextRecord.eventsViewUrl,
         },
       },
+    });
+    await updateVoiceFormulaRuntimeCell(actionId, {
+      status: nextRecord.status,
+      computedValue: displayValue,
+      displayValue,
     });
   }
   return nextRecord;
@@ -2057,6 +2403,7 @@ export function startOpenAICallMonitor({
   settings,
   callId,
   actionId,
+  record,
   WebSocketClass = WebSocket,
 } = {}) {
   const normalizedCallId = normalizeText(callId);
@@ -2075,6 +2422,7 @@ export function startOpenAICallMonitor({
     usage: {},
     transfer: null,
     endCall: null,
+    record: asPlainObject(record),
     closed: false,
     pending: Promise.resolve(),
   };
@@ -2119,6 +2467,7 @@ export function startOpenAICallMonitor({
     ACTIVE_OPENAI_CALL_MONITORS.delete(normalizedCallId);
     await finalizeOpenAICallMonitor({
       channel,
+      settings,
       actionId: normalizedActionId,
       monitorState,
       status: finalStatus,
@@ -2129,8 +2478,7 @@ export function startOpenAICallMonitor({
     ws.send(JSON.stringify({
       type: 'response.create',
       response: {
-        instructions:
-          'Start the call politely. Complete the task, then call submit_call_report before ending.',
+        instructions: buildOpenAICallStartupInstructions(settings, monitorState.record),
       },
     }));
   });
@@ -2403,6 +2751,12 @@ export async function processOpenAISipWebhook(req) {
     settings,
     callId,
     actionId,
+    record: {
+      ...existingRecord,
+      jobId: jobId || existingRecord.jobId,
+      openaiCallId: callId,
+      task: existingRecord.task,
+    },
   });
 
   return { ok: true, callId, ...(jobId ? { jobId } : {}) };
@@ -2515,25 +2869,42 @@ async function resolveVoiceFormulaInvocation(source) {
     }
 
     if (kind === 'sms') {
-      const { payload, eventDoc } = await sendSms({
-        channel,
-        settings: runtimeSettings,
-        to: input.phone || input.to,
-        text: input.text || input.body,
-        actionId: _id,
-      });
-      const result = buildResolvedSmsResult(channel, runtimeSettings, input, payload, eventDoc);
-      await saveVoiceFormulaState(_id, {
-        kind,
-        channelId: normalizeText(channel && channel.id),
-        channelLabel: normalizeText(channel && channel.label),
-        requestSignature,
-        status: normalizeText(result.displayValue),
-        computedValue: result.computedValue,
-        displayValue: result.displayValue,
-        record: result.record,
-      });
-      return result;
+      try {
+        const { payload, eventDoc } = await sendSms({
+          channel,
+          settings: runtimeSettings,
+          to: input.phone || input.to,
+          text: input.text || input.body,
+          actionId: _id,
+        });
+        const result = buildResolvedSmsResult(channel, runtimeSettings, input, payload, eventDoc);
+        await saveVoiceFormulaState(_id, {
+          kind,
+          channelId: normalizeText(channel && channel.id),
+          channelLabel: normalizeText(channel && channel.label),
+          requestSignature,
+          status: normalizeText(result.displayValue),
+          computedValue: result.computedValue,
+          displayValue: result.displayValue,
+          error: '',
+          record: result.record,
+        });
+        return result;
+      } catch (error) {
+        const failedResult = buildFailedSmsResult(channel, runtimeSettings, input, error);
+        await saveVoiceFormulaState(_id, {
+          kind,
+          channelId: normalizeText(channel && channel.id),
+          channelLabel: normalizeText(channel && channel.label),
+          requestSignature,
+          status: failedResult.displayValue,
+          computedValue: failedResult.computedValue,
+          displayValue: failedResult.displayValue,
+          error: failedResult.error,
+          record: failedResult.record,
+        });
+        return failedResult;
+      }
     }
 
     if (kind === 'call') {
@@ -3099,6 +3470,27 @@ function normalizeTelnyxCallStatus(eventType, payload = {}) {
   return state || event.replace(/^call\./, '') || 'status';
 }
 
+function normalizeTelnyxMessageStatus(eventType, payload = {}) {
+  const event = normalizeText(eventType).toLowerCase();
+  const recipients = Array.isArray(payload.to) ? payload.to : [];
+  const recipient = recipients.length ? asPlainObject(recipients[0]) : {};
+  const providerStatus = normalizeText(recipient.status || payload.status).toLowerCase();
+  if (providerStatus) return providerStatus;
+  if (event === 'message.delivered') return 'delivered';
+  if (event === 'message.sent') return 'sent';
+  if (event === 'message.delivery_failed' || event === 'message.failed') return 'failed';
+  return event.replace(/^message\./, '') || 'status';
+}
+
+function normalizeTelnyxMessageAddress(value) {
+  if (Array.isArray(value)) {
+    const first = value.length ? asPlainObject(value[0]) : {};
+    return normalizePhoneNumber(first.phone_number || first.phoneNumber || first.address || first);
+  }
+  const source = asPlainObject(value);
+  return normalizePhoneNumber(source.phone_number || source.phoneNumber || source.address || value);
+}
+
 export async function processTelnyxStatusWebhook(req) {
   if (!isVoiceCallFeatureEnabled()) {
     return { ok: true, ignored: true, reason: 'voice_calls_disabled' };
@@ -3107,12 +3499,32 @@ export async function processTelnyxStatusWebhook(req) {
   const payload = getRequestPayload(req);
   const data = asPlainObject(payload.data);
   const eventPayload = asPlainObject(data.payload);
+  const eventType = normalizeText(data.event_type);
+  const eventTypeLower = eventType.toLowerCase();
+  const isMessageEvent = eventType.toLowerCase().startsWith('message.');
+  const messageId = normalizeText(eventPayload.id || eventPayload.message_id || eventPayload.messageId);
   const clientState = decodeTelnyxClientState(eventPayload.client_state);
-  const actionId = firstNonEmpty(
+  let actionId = firstNonEmpty(
     req && req.query && req.query.actionId,
     clientState.actionId,
   );
-  const existingState = actionId ? await VoiceFormulaState.findOneAsync(actionId) : null;
+  let existingState = actionId ? await VoiceFormulaState.findOneAsync(actionId) : null;
+  if (!existingState && isMessageEvent && messageId) {
+    existingState = await VoiceFormulaState.findOneAsync({ 'record.messageId': messageId });
+    actionId = normalizeText(existingState && existingState._id) || actionId;
+  }
+  const callId = firstNonEmpty(
+    eventPayload.call_leg_id,
+    eventPayload.call_control_id,
+    eventPayload.call_session_id,
+  );
+  if (!existingState && callId) {
+    existingState =
+      (await VoiceFormulaState.findOneAsync({ 'record.callId': callId })) ||
+      (await VoiceFormulaState.findOneAsync({ 'record.telnyxCallLegId': callId })) ||
+      (await VoiceFormulaState.findOneAsync({ 'record.telnyxOpenAiCallLegId': callId }));
+    actionId = normalizeText(existingState && existingState._id) || actionId;
+  }
   const channelId = normalizeText(existingState && existingState.channelId);
   const channel =
     (channelId ? await findConfiguredChannelById(channelId) : null) ||
@@ -3136,12 +3548,115 @@ export async function processTelnyxStatusWebhook(req) {
     throw error;
   }
 
-  const eventType = normalizeText(data.event_type);
-  const callId = firstNonEmpty(
-    eventPayload.call_leg_id,
-    eventPayload.call_control_id,
-    eventPayload.call_session_id,
-  );
+  if (isMessageEvent) {
+    const status = normalizeTelnyxMessageStatus(eventType, eventPayload);
+    const fromNumber = normalizeTelnyxMessageAddress(eventPayload.from) || settings.smsFromNumber || settings.fromNumber;
+    const toNumber = normalizeTelnyxMessageAddress(eventPayload.to);
+    const eventDoc = await insertVoiceEvent(channel, {
+      event: `voice.sms.telnyx.${eventType.replace(/^message\./, '') || status}`,
+      messageId,
+      threadId: messageId,
+      from: fromNumber,
+      to: toNumber,
+      text: eventPayload.text,
+      status,
+      direction: firstNonEmpty(eventPayload.direction, 'outbound'),
+      provider: 'telnyx',
+      data: {
+        actionId,
+        messageId,
+        eventId: normalizeText(data.id),
+        eventType,
+        errors: eventPayload.errors || [],
+      },
+    });
+
+    if (existingState && actionId) {
+      const record = asPlainObject(existingState.record);
+      const now = new Date().toISOString();
+      await VoiceFormulaState.updateAsync(actionId, {
+        $set: {
+          status,
+          computedValue: status || existingState.computedValue,
+          displayValue: status || existingState.displayValue,
+          record: {
+            ...record,
+            messageId: record.messageId || messageId,
+            status: status || record.status,
+            sentAt: status === 'sent' ? now : record.sentAt || '',
+            deliveredAt: status === 'delivered' ? now : record.deliveredAt || '',
+            failedAt: status === 'failed' ? now : record.failedAt || '',
+            eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : record.eventsViewUrl,
+          },
+        },
+      });
+      await updateVoiceFormulaRuntimeCell(actionId, {
+        status,
+        computedValue: status,
+        displayValue: status,
+      });
+    }
+
+    return { ok: true, eventId: normalizeText(eventDoc && eventDoc._id) };
+  }
+
+  const isRecordingSavedEvent =
+    eventTypeLower === 'call.recording.saved' ||
+    eventTypeLower === 'recording.saved' ||
+    eventTypeLower === 'recording_saved';
+  if (isRecordingSavedEvent) {
+    const recording = normalizeTelnyxRecording(eventPayload);
+    const eventDoc = await insertVoiceEvent(channel, {
+      event: 'voice.call.telnyx.recording_saved',
+      messageId: recording.id || callId,
+      threadId: firstNonEmpty(eventPayload.call_session_id, callId, recording.id),
+      from: firstNonEmpty(eventPayload.from, settings.fromNumber),
+      to: eventPayload.to,
+      status: 'recording_saved',
+      direction: firstNonEmpty(eventPayload.direction, 'outbound'),
+      provider: 'telnyx',
+      data: {
+        actionId,
+        jobId: firstNonEmpty(clientState.jobId),
+        callId,
+        eventId: normalizeText(data.id),
+        eventType,
+        recordingId: recording.id,
+        callControlId: recording.callControlId,
+        callLegId: recording.callLegId,
+        hasDownloadUrl: !!recording.downloadUrl,
+      },
+    });
+    if (existingState && actionId) {
+      const record = withVoiceRecordingAccessToken(mergeTelnyxRecordingIntoVoiceRecord(
+        asPlainObject(existingState.record),
+        recording,
+      ));
+      const displayValue = buildVoiceCallDisplayValue(settings, record);
+      await VoiceFormulaState.updateAsync(actionId, {
+        $set: {
+          status: normalizeText(existingState.status) || 'recording_saved',
+          computedValue: displayValue,
+          displayValue,
+          record: {
+            ...record,
+            eventsViewUrl: eventDoc && eventDoc._id
+              ? `/channel-events/${eventDoc._id}`
+              : record.eventsViewUrl,
+          },
+        },
+      });
+      if (isTerminalVoiceCallState(existingState)) {
+        await updateVoiceFormulaRuntimeCell(actionId, {
+          status: normalizeText(existingState.status),
+          computedValue: displayValue,
+          displayValue,
+        });
+      }
+    }
+    return { ok: true, eventId: normalizeText(eventDoc && eventDoc._id) };
+  }
+
   const status = normalizeTelnyxCallStatus(eventType, eventPayload);
   const eventDoc = await insertVoiceEvent(channel, {
     event: `voice.call.telnyx.${eventType.replace(/^call\./, '') || status}`,
@@ -3167,16 +3682,23 @@ export async function processTelnyxStatusWebhook(req) {
   if (existingState && actionId) {
     const record = asPlainObject(existingState.record);
     const isEnded = eventType === 'call.hangup' || ['completed', 'busy', 'no_answer', 'failed'].includes(status);
+    const preserveTerminalResult = isTerminalVoiceCallState(existingState);
+    const nextComputedValue = preserveTerminalResult
+      ? normalizeText(existingState.computedValue || existingState.displayValue || record.summary || existingState.status)
+      : status || existingState.computedValue;
+    const nextDisplayValue = preserveTerminalResult
+      ? normalizeText(existingState.displayValue || existingState.computedValue || record.summary || existingState.status)
+      : status || existingState.displayValue;
     await VoiceFormulaState.updateAsync(actionId, {
       $set: {
-        status,
-        computedValue: status || existingState.computedValue,
-        displayValue: status || existingState.displayValue,
+        status: preserveTerminalResult ? normalizeText(existingState.status) : status,
+        computedValue: nextComputedValue,
+        displayValue: nextDisplayValue,
         record: {
           ...record,
           callId: record.callId || callId,
-          status: status || record.status,
-          outcome: status || record.outcome,
+          status: preserveTerminalResult ? normalizeText(record.status || existingState.status) : status || record.status,
+          outcome: preserveTerminalResult ? normalizeText(record.outcome || existingState.status) : status || record.outcome,
           endedAt: isEnded ? new Date().toISOString() : record.endedAt || '',
           durationSeconds: Number(eventPayload.call_duration) || record.durationSeconds || 0,
           telnyxCallControlId: normalizeText(eventPayload.call_control_id) || record.telnyxCallControlId,
@@ -3330,6 +3852,46 @@ async function processTwilioStatusWebhook(req) {
   return { ok: true, eventId: normalizeText(eventDoc && eventDoc._id) };
 }
 
+async function resolveVoiceRecordingRedirect(token) {
+  const normalizedToken = normalizeText(token);
+  if (!normalizedToken) return null;
+  const state = await VoiceFormulaState.findOneAsync({
+    'record.recordingAccessToken': normalizedToken,
+  });
+  if (!state) return null;
+  const channelId = normalizeText(state.channelId);
+  const channel =
+    (channelId ? await findConfiguredChannelById(channelId) : null) ||
+    (await findConfiguredOrSystemVoiceChannel({
+      includeDisabled: false,
+    }));
+  if (!channel) throw new Error('Voice communication channel is not configured');
+  const settings = buildVoiceRuntimeSettings(asPlainObject(channel.settings));
+  const record = asPlainObject(state.record);
+  let nextRecord = record;
+  const refreshedRecording =
+    (await fetchTelnyxRecordingById(settings, record.recordingId)) ||
+    (await fetchTelnyxRecordingsForVoiceRecord(settings, record))[0] ||
+    null;
+  if (refreshedRecording) {
+    nextRecord = {
+      ...mergeTelnyxRecordingIntoVoiceRecord(record, refreshedRecording),
+      recordingAccessToken: normalizedToken,
+    };
+    await VoiceFormulaState.updateAsync(state._id, {
+      $set: {
+        record: nextRecord,
+      },
+    });
+  }
+  const recordingUrl = normalizeText(
+    nextRecord.recordingUrl ||
+      nextRecord.recordingDownloadUrl ||
+      (nextRecord.recording && nextRecord.recording.downloadUrl),
+  );
+  return recordingUrl ? { url: recordingUrl, stateId: state._id } : null;
+}
+
 function createVoiceMiddleware() {
   const router = express.Router();
 
@@ -3378,6 +3940,22 @@ function createVoiceMiddleware() {
         ok: false,
         error: formatNestedError(error) || 'Telnyx status webhook failed',
       });
+    }
+  });
+
+  router.get('/channels/voice/recording/:token', async (req, res) => {
+    try {
+      const result = await resolveVoiceRecordingRedirect(req.params.token);
+      if (!result || !result.url) {
+        res.status(404).type('text/plain').send('Recording not found');
+        return;
+      }
+      res.set('Cache-Control', 'no-store');
+      res.redirect(302, result.url);
+    } catch (error) {
+      res.status(error.statusCode || 500).type('text/plain').send(
+        formatNestedError(error) || 'Failed to open recording',
+      );
     }
   });
 

@@ -4211,6 +4211,12 @@ async function setupFrontend() {
     indexPath,
   });
   app.use(express.static(clientDir));
+  app.use('/assets/{*assetPath}', (req, res) => {
+    res
+      .status(404)
+      .type('text/plain; charset=utf-8')
+      .send('Frontend asset not found. Refresh the page to load the latest build.');
+  });
   app.get('/{*path}', (req, res) => {
     res.sendFile(indexPath, (error) => {
       if (!error) return;

@@ -166,6 +166,10 @@ class SheetDocStorageCore extends WorkbookStorageAdapter {
     this.notifyLocalMutation();
   }
 
+  setActiveTabIdSilently(sheetId) {
+    super.setActiveTabId(sheetId);
+  }
+
   setAIMode(mode) {
     super.setAIMode(mode);
     this.notifyLocalMutation();

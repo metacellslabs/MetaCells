@@ -328,13 +328,17 @@ export class SpreadsheetApp {
 
   initializeActiveSheetId() {
     var active = this.storage.getActiveSheetId(this.tabs[0].id);
+    var setInitialActive =
+      this.storage && typeof this.storage.setActiveTabIdSilently === 'function'
+        ? this.storage.setActiveTabIdSilently.bind(this.storage)
+        : this.storage.setActiveSheetId.bind(this.storage);
     if (this.initialSheetId && this.findTabById(this.initialSheetId)) {
       active = this.initialSheetId;
-      this.storage.setActiveSheetId(active);
+      setInitialActive(active);
     }
     if (!this.findTabById(active)) {
       active = this.tabs[0].id;
-      this.storage.setActiveSheetId(active);
+      setInitialActive(active);
     }
     return active;
   }

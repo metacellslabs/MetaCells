@@ -4,7 +4,6 @@ import {
   getAISpillPromptControlsFromMeta,
 } from '../lib/ai-formula.js';
 import { normalizeCellState } from '../lib/cell-state.js';
-import { warmTextEmbeddingCache } from './vector-search.js';
 import {
   parseWorkbookCacheRef,
 } from '../api/workbook-cache/ref.js';
@@ -1045,9 +1044,6 @@ export class WorkbookStorageAdapter {
       next.channelBinding,
     );
     sheet.cells[id] = next;
-    if (next.sourceType === 'raw') {
-      warmTextEmbeddingCache(this, next.source);
-    }
     if (
       !previous ||
       String(previous.source || '') !== String(next.source || '')
@@ -1370,7 +1366,6 @@ export class WorkbookStorageAdapter {
     cell.runtime.dependencySignature = cell.dependencySignature;
     syncTopLevelRuntimeFields(cell);
     sheet.cells[id] = cell;
-    warmTextEmbeddingCache(this, cell.runtime.displayValue || cell.value);
   }
 
   setCellRuntimeState(sheetId, cellId, updates) {

@@ -17,8 +17,113 @@ function isCellOutputLinkTarget(target) {
   return !!(
     target &&
     target.closest &&
-    target.closest('.cell-output a[href]')
+    (target.closest('.cell-output a[href]') ||
+      target.closest('.cell-output .cell-call-recording-toggle'))
   );
+}
+
+var activeCallRecordingAudio = null;
+var activeCallRecordingButton = null;
+
+function getCallRecordingPlayIcon() {
+  return "<svg viewBox='0 0 24 24' aria-hidden='true'><polygon points='8 5 19 12 8 19 8 5'></polygon></svg>";
+}
+
+function getCallRecordingPauseIcon() {
+  return "<svg viewBox='0 0 24 24' aria-hidden='true'><rect x='6' y='5' width='4' height='14' rx='1'></rect><rect x='14' y='5' width='4' height='14' rx='1'></rect></svg>";
+}
+
+function getCallRecordingLoadingIcon() {
+  return "<svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='12' cy='12' r='8'></circle></svg>";
+}
+
+function resetCallRecordingButton(button) {
+  if (!button) return;
+  button.dataset.playState = 'idle';
+  button.innerHTML = getCallRecordingPlayIcon();
+  button.setAttribute('aria-label', 'Play audio recording');
+  button.setAttribute('title', 'Play audio recording');
+  var overlay =
+    button.closest && button.closest('.cell-call-recording-overlay');
+  if (overlay) overlay.classList.remove('is-active');
+}
+
+function setCallRecordingButtonPlaying(button) {
+  if (!button) return;
+  button.dataset.playState = 'playing';
+  button.innerHTML = getCallRecordingPauseIcon();
+  button.setAttribute('aria-label', 'Pause audio recording');
+  button.setAttribute('title', 'Pause audio recording');
+  var overlay =
+    button.closest && button.closest('.cell-call-recording-overlay');
+  if (overlay) overlay.classList.add('is-active');
+}
+
+function handleCallRecordingToggleClick(e) {
+  var button =
+    e.target &&
+    e.target.closest &&
+    e.target.closest('.cell-call-recording-toggle');
+  if (!button) return false;
+  e.preventDefault();
+  e.stopPropagation();
+
+  var recordingUrl = String(
+    button.getAttribute('data-recording-url') ||
+      (button.parentElement && button.parentElement.getAttribute('data-recording-url')) ||
+      '',
+  ).trim();
+  if (!recordingUrl) return true;
+
+  if (activeCallRecordingAudio && activeCallRecordingButton === button) {
+    if (activeCallRecordingAudio.paused) {
+      activeCallRecordingAudio.play().then(function () {
+        setCallRecordingButtonPlaying(button);
+      }).catch(function () {
+        resetCallRecordingButton(button);
+      });
+    } else {
+      activeCallRecordingAudio.pause();
+      resetCallRecordingButton(button);
+    }
+    return true;
+  }
+
+  if (activeCallRecordingAudio) {
+    activeCallRecordingAudio.pause();
+  }
+  resetCallRecordingButton(activeCallRecordingButton);
+
+  var audio = new Audio(recordingUrl);
+  activeCallRecordingAudio = audio;
+  activeCallRecordingButton = button;
+  button.dataset.playState = 'loading';
+  button.innerHTML = getCallRecordingLoadingIcon();
+  button.setAttribute('aria-label', 'Loading audio recording');
+  button.setAttribute('title', 'Loading audio recording');
+  var overlay =
+    button.closest && button.closest('.cell-call-recording-overlay');
+  if (overlay) overlay.classList.add('is-active');
+  audio.addEventListener('ended', function () {
+    if (activeCallRecordingAudio === audio) {
+      resetCallRecordingButton(button);
+    }
+  });
+  audio.addEventListener('pause', function () {
+    if (activeCallRecordingAudio === audio && !audio.ended) {
+      resetCallRecordingButton(button);
+    }
+  });
+  audio.play().then(function () {
+    if (activeCallRecordingAudio === audio) {
+      setCallRecordingButtonPlaying(button);
+    }
+  }).catch(function () {
+    if (activeCallRecordingAudio === audio) {
+      resetCallRecordingButton(button);
+    }
+  });
+  return true;
 }
 
 function handleCellShellClick(app, input, e) {
@@ -122,6 +227,7 @@ export function bindDelegatedCellShellEvents(app) {
   app.table.dataset.delegatedShellBound = 'true';
 
   app.table.addEventListener('click', function (e) {
+    if (handleCallRecordingToggleClick(e)) return;
     if (isCellOutputLinkTarget(e.target)) return;
     if (
       e.target.closest &&

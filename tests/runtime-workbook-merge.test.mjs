@@ -116,6 +116,7 @@ test('pending AI cache reconcile rejects technical and prompt fallback values', 
     ),
     false,
   );
+  assert.equal(isValidPendingAIReconcileValue('(empty response)'), false);
   assert.equal(
     isValidPendingAIReconcileValue('Readable provider answer'),
     true,

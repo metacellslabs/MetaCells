@@ -781,7 +781,7 @@
   position: fixed;
   top: calc(var(--toolbar-offset) + 12px);
   right: 16px;
-  z-index: var(--z-mid);
+  z-index: calc(var(--z-toolbar) + 1);
   width: min(420px, calc(100vw - 32px));
   min-width: 320px;
   max-width: 520px;

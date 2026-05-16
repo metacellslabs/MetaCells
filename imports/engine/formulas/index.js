@@ -206,6 +206,19 @@ export function getRegisteredFormulas() {
   return FORMULAS.slice();
 }
 
+export function isEffectfulFormulaName(name) {
+  const normalizedName = String(name || '').trim().toUpperCase();
+  if (!normalizedName) return false;
+  return FORMULAS.some((definition) => {
+    const formulaName = String(definition && definition.name || '').toUpperCase();
+    const effectPolicy =
+      definition && definition.effectPolicy && typeof definition.effectPolicy === 'object'
+        ? definition.effectPolicy
+        : null;
+    return formulaName === normalizedName && !!effectPolicy;
+  });
+}
+
 export function getRegisteredFormulaManifest() {
   return FORMULA_MANIFEST.slice();
 }

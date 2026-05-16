@@ -381,6 +381,107 @@ td.has-formula .cell-output {
   cursor: pointer;
 }
 
+.cell-output .cell-call-recording-control {
+  display: inline;
+  pointer-events: auto;
+}
+
+.cell-output .cell-call-recording-label {
+  color: var(--info-strong);
+  text-decoration: underline;
+}
+
+.cell-output.has-call-recording-control {
+  z-index: var(--z-mid);
+  padding-right: 64px;
+}
+
+.cell-output .cell-call-recording-overlay {
+  position: absolute;
+  top: 50%;
+  right: 30px;
+  z-index: var(--z-high);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateY(-50%) translateX(4px);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.cell-output .cell-call-recording-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--ink-alpha-2);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--info-strong);
+  box-shadow: 0 6px 18px var(--shadow-soft);
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.cell-output .cell-call-recording-toggle svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 0;
+}
+
+.cell-output .cell-call-recording-toggle[data-play-state='loading'] svg {
+  fill: none;
+  stroke-width: 2;
+  stroke-dasharray: 32;
+  stroke-linecap: round;
+  animation: cell-call-recording-spin 0.8s linear infinite;
+}
+
+td:hover .cell-output.has-call-recording-control .cell-call-recording-overlay,
+td:focus-within .cell-output.has-call-recording-control .cell-call-recording-overlay,
+.cell-output .cell-call-recording-overlay:focus-within,
+.cell-output .cell-call-recording-overlay.is-active {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+  pointer-events: auto;
+}
+
+.cell-output .cell-call-recording-toggle:hover,
+.cell-output .cell-call-recording-toggle:focus-visible,
+.cell-output .cell-call-recording-toggle[data-play-state='playing'] {
+  background: var(--surface-alpha-1);
+  border-color: var(--info-strong);
+  color: var(--info-strong);
+}
+
+.cell-output .cell-call-recording-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@keyframes cell-call-recording-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 td.has-display-value::before,
 td.has-formula::before {
   content: '';

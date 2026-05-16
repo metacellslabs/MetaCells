@@ -4,6 +4,8 @@ function joinClassNames(...values) {
   return values.filter(Boolean).join(' ');
 }
 
+const ROBOT_LOGO_SRC = '/robot-logo.png';
+
 export function MetaCellsLogo({
   className = '',
   variant = 'hero',
@@ -52,7 +54,7 @@ export function MetaCellsLogo({
           <span className="metacells-logo__segment metacells-logo__segment--vertical" />
         </span>
         <span className="metacells-logo__content">
-          <span className="metacells-logo__robot">🤖</span>
+          <img className="metacells-logo__robot" src={ROBOT_LOGO_SRC} alt="" />
           {iconOnly ? null : (
             <span className="metacells-logo__wordmark" aria-hidden="true">
               MetaCells

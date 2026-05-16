@@ -398,22 +398,113 @@ function getDefaultScheduleManifest() {
   };
 }
 
+function clonePlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? JSON.parse(JSON.stringify(value))
+    : {};
+}
+
+function normalizeWorkbookTabName(value) {
+  return String(value || '').trim();
+}
+
+function getWorkbookTabs(context) {
+  if (!context || !context.storage || typeof context.storage.readTabs !== 'function') {
+    return [];
+  }
+  return (Array.isArray(context.storage.readTabs()) ? context.storage.readTabs() : [])
+    .filter((tab) => tab && typeof tab === 'object')
+    .map((tab) => ({
+      id: String(tab.id || '').trim(),
+      name: normalizeWorkbookTabName(tab.name || tab.id || ''),
+      type: tab.type === 'report' ? 'report' : 'sheet',
+    }))
+    .filter((tab) => tab.id);
+}
+
+function getWorkbookSheetTabs(context) {
+  return getWorkbookTabs(context).filter((tab) => tab.type !== 'report');
+}
+
+function findWorkbookTabById(context, tabId) {
+  const target = String(tabId || '').trim();
+  if (!target) return null;
+  return getWorkbookTabs(context).find((tab) => tab.id === target) || null;
+}
+
+function findWorkbookSheetTabById(context, tabId) {
+  const tab = findWorkbookTabById(context, tabId);
+  return tab && tab.type !== 'report' ? tab : null;
+}
+
+function collectSheetReferenceNames(source) {
+  const text = String(source == null ? '' : source);
+  if (!text) return [];
+  const names = [];
+  const seen = new Set();
+  const pattern =
+    /(^|[^A-Za-z0-9_])(?:_?@)?(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!\$?[A-Za-z]{1,4}\$?\d+(?::\$?[A-Za-z]{1,4}\$?\d+)?/g;
+  let match;
+  while ((match = pattern.exec(text))) {
+    const name = normalizeWorkbookTabName(match[2] || match[3] || '');
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
+function assertKnownSheetReferences(context, source, details = {}) {
+  const refs = collectSheetReferenceNames(source);
+  if (!refs.length) return;
+  const sheetTabs = getWorkbookSheetTabs(context);
+  const names = new Set(sheetTabs.map((tab) => tab.name.toLowerCase()));
+  const missing = refs.filter((name) => !names.has(name.toLowerCase()));
+  if (!missing.length) return;
+  const available = sheetTabs.map((tab) => tab.name).filter(Boolean);
+  const cellLabel =
+    details && details.sheetId && details.cellId
+      ? ` for ${String(details.sheetId)}!${String(details.cellId).toUpperCase()}`
+      : '';
+  throw new Error(
+    [
+      `Unknown sheet reference${cellLabel}: ${missing.join(', ')}.`,
+      available.length
+        ? `Use one of these existing sheet names in formulas: ${available.join(', ')}.`
+        : 'Create or rename a sheet before writing formulas that reference it.',
+      'Assistant tools target sheets by tab id, but formula text must reference the visible tab name.',
+    ].join(' '),
+  );
+}
+
 function getFormulaLanguageGuide() {
   return {
-    shortcuts: [
+    aiCellModel: {
+      source:
+        'AI prompt cells store the prompt as plain cell source text, without a leading = and without a literal leading shortcut marker.',
+      resultModePath: 'cell.meta.ai.resultMode',
+      resultModes: ['value', 'list', 'table'],
+      toolUsage:
+        'When using assistant tools, set the source prompt separately from cell metadata. Do not encode Prompt mode in the prompt text.',
+      important:
+        "Do not write literal sources beginning with ' for AI prompts through tools. Do not use =SET_NAME(...) just to name a cell; use named-cell tools or metadata tools.",
+    },
+    shortcutNotation: [
       {
         prefix: "'",
-        meaning: 'Single-cell AI answer. Returns one response in the same cell.',
+        meaning:
+          'Human editor shortcut notation for single-cell AI answer. Assistant tools should instead set source to the prompt text and meta.ai.resultMode to value.',
       },
       {
         prefix: '>',
         meaning:
-          'AI list spill. Returns a delimited list and fills cells below the formula cell.',
+          'Human editor shortcut notation for AI list spill. Assistant tools should instead set source to the prompt text and meta.ai.resultMode to list.',
       },
       {
         prefix: '#',
         meaning:
-          'AI table spill. Returns a markdown table and fills a grid below the formula cell.',
+          'Human editor shortcut notation for AI table spill. Assistant tools should instead set source to the prompt text and meta.ai.resultMode to table.',
       },
     ],
     mentions: [
@@ -449,6 +540,32 @@ function getFormulaLanguageGuide() {
           'If the cell is a file cell, the extracted file content is used in AI prompts.',
       },
     ],
+    aiFormulaMethods: [
+      {
+        name: 'askAI',
+        signature: 'askAI(prompt)',
+        resultMode: 'value',
+        summary:
+          'Legacy formula method for a one-shot AI text answer. Prefer prompt source plus meta.ai.resultMode=value for assistant-created prompt cells.',
+        examples: ['`=askAI(@B1)`'],
+      },
+      {
+        name: 'listAI',
+        signature: 'listAI(prompt, [count])',
+        resultMode: 'list',
+        summary:
+          'Legacy formula method for AI list spill output. Prefer prompt source plus meta.ai.resultMode=list for assistant-created prompt cells.',
+        examples: ['`=listAI(@B1, 10)`'],
+      },
+      {
+        name: 'tableAI',
+        signature: 'tableAI(prompt, [columns], [rows])',
+        resultMode: 'table',
+        summary:
+          'Legacy formula method for AI table spill output. Prefer prompt source plus meta.ai.resultMode=table for assistant-created prompt cells.',
+        examples: ['`=tableAI(@B1, "Name,Score", 10)`'],
+      },
+    ],
     examples: [
       {
         title: 'Long formula AI',
@@ -459,43 +576,52 @@ function getFormulaLanguageGuide() {
       },
       {
         title: 'Single-cell AI shortcut',
-        formula: "'Generate key partners for the business idea: @B1",
+        formula: 'Generate key partners for the business idea: @B1',
+        meta: { ai: { resultMode: 'value' } },
         meaning:
-          'Shorter equivalent single-cell AI prompt using a mention instead of string concatenation.',
+          'Single-cell AI prompt using a mention instead of string concatenation.',
       },
       {
         title: 'AI list spill',
-        formula: "'top 10 customer pains for @B1",
+        formula: 'top 10 customer pains for @B1',
+        meta: { ai: { resultMode: 'list' } },
         meaning:
-          'With Prompt mode set to List, generates a list and spills one item per row below the cell.',
+          'With resultMode list, generates a list and spills one item per row below the cell.',
       },
       {
         title: 'AI table spill',
-        formula: "'compare @B1 with competitors",
+        formula: 'compare @B1 with competitors',
+        meta: { ai: { resultMode: 'table' } },
         meaning:
-          'With Prompt mode set to Table, generates a table and spills it below/right.',
+          'With resultMode table, generates a table and spills it below/right.',
       },
       {
         title: 'Region mention',
-        formula: "'Summarise @B2:D12 for @B1",
+        formula: 'Summarise @B2:D12 for @B1',
+        meta: { ai: { resultMode: 'value' } },
         meaning: 'Uses a whole cell range as prompt context.',
       },
       {
         title: 'Hidden context mention',
-        formula: "'Write partner ideas for @B1 with @@brief",
+        formula: 'Write partner ideas for @B1 with @@brief',
+        meta: { ai: { resultMode: 'value' } },
         meaning:
           'Uses @B1 visibly and @@brief as hidden instruction/persona context.',
       },
       {
         title: 'Channel table feed',
-        formula: "'/sf extract action items for @B1",
+        formula: '/sf extract action items for @B1',
+        meta: { ai: { resultMode: 'table' } },
         meaning:
-          'With Prompt mode set to List or Table, processes matching channel events and spills one result per event.',
+          'With resultMode list or table, processes matching channel events and spills one result per event.',
       },
     ],
     guidance: [
       'When creating AI formulas, use mentions like @B1 or @idea instead of manually concatenating cell values into strings where possible.',
       'For AI cells without a leading =formula, rely on cell metadata to decide whether the result is value, list, or table.',
+      'When creating AI prompt cells through tools, write the prompt source exactly as the user should see it, for example "Summarise @B2:D12"; set cell.meta.ai.resultMode separately.',
+      'Use set_cell_name or patch_workbook namedCellUpdates for names. Do not create helper cells containing =SET_NAME(...) unless the user explicitly asks for a workbook formula that mutates names.',
+      'When a formula references another sheet, the formula text must use the visible tab name, not the tab id. If you create a sheet and then reference it, create or rename the tab first and use that exact name.',
     ],
   };
 }
@@ -507,7 +633,142 @@ function buildFormulaManifest() {
     summary: String(formula.summary || ''),
     aliases: Array.isArray(formula.aliases) ? formula.aliases.slice() : [],
     examples: Array.isArray(formula.examples) ? formula.examples.slice() : [],
+    effectPolicy:
+      formula.effectPolicy && typeof formula.effectPolicy === 'object'
+        ? clonePlainObject(formula.effectPolicy)
+        : null,
   }));
+}
+
+function buildAIProviderManifest(settingsDoc) {
+  const byId = new Map();
+  const addProvider = (provider, source) => {
+    if (!provider || typeof provider !== 'object') return;
+    const id = String(provider.id || '').trim();
+    if (!id) return;
+    const previous = byId.get(id) || {};
+    byId.set(id, {
+      ...previous,
+      id,
+      name: String(provider.name || previous.name || id),
+      type: String(provider.type || previous.type || ''),
+      enabled: provider.enabled !== false,
+      sourceKind: String(provider.sourceKind || previous.sourceKind || source || ''),
+      packageId: String(provider.packageId || previous.packageId || ''),
+      packageTitle: String(provider.packageTitle || previous.packageTitle || ''),
+      model: String(provider.model || previous.model || ''),
+      defaultModelId: String(
+        provider.defaultModelId || provider.model || previous.defaultModelId || '',
+      ),
+      availableModels: Array.from(
+        new Set(
+          []
+            .concat(previous.availableModels || [])
+            .concat(
+              Array.isArray(provider.availableModels)
+                ? provider.availableModels
+                : [],
+            )
+            .map((item) => String(item || '').trim())
+            .filter(Boolean),
+        ),
+      ),
+      capabilities: {
+        ...(previous.capabilities && typeof previous.capabilities === 'object'
+          ? previous.capabilities
+          : {}),
+        ...(provider.capabilities && typeof provider.capabilities === 'object'
+          ? clonePlainObject(provider.capabilities)
+          : {}),
+      },
+      connected:
+        previous.connected === true ||
+        source === 'configured' ||
+        source === 'available',
+      configured:
+        previous.configured === true ||
+        String(provider.apiKey || '').trim() !== '',
+      hasApiKey:
+        previous.hasApiKey === true ||
+        String(provider.apiKey || '').trim() !== '',
+    });
+  };
+
+  getRegisteredAIProviders().forEach((provider) => addProvider(provider, 'built-in'));
+  (Array.isArray(settingsDoc && settingsDoc.availableAIProviders)
+    ? settingsDoc.availableAIProviders
+    : []
+  ).forEach((provider) => addProvider(provider, 'available'));
+  (Array.isArray(settingsDoc && settingsDoc.aiProviders)
+    ? settingsDoc.aiProviders
+    : []
+  ).forEach((provider) => addProvider(provider, 'configured'));
+
+  const activeId = String((settingsDoc && settingsDoc.activeAIProviderId) || '');
+  return Array.from(byId.values()).map((provider) => ({
+    id: provider.id,
+    name: provider.name,
+    type: provider.type,
+    enabled: provider.enabled !== false,
+    active: provider.id === activeId,
+    connected: provider.connected === true,
+    configured: provider.configured === true,
+    hasApiKey: provider.hasApiKey === true,
+    sourceKind: provider.sourceKind,
+    packageId: provider.packageId,
+    packageTitle: provider.packageTitle,
+    model: provider.model,
+    defaultModelId: provider.defaultModelId,
+    models: provider.availableModels,
+    availableModels: provider.availableModels,
+    capabilities: provider.capabilities,
+  }));
+}
+
+function buildAIGenerationManifest(formulas, providers) {
+  const formulaByName = new Map(
+    (Array.isArray(formulas) ? formulas : []).map((formula) => [
+      String(formula && formula.name ? formula.name : '').toUpperCase(),
+      formula,
+    ]),
+  );
+  const generationFormulaNames = [
+    'IMAGE',
+    'VIDEO',
+    'AUDIO',
+    'BRAINSTORM',
+    'PERSON',
+    'VECSEARCH',
+    'VECLOOKUPS',
+  ];
+  return {
+    promptCells: {
+      source:
+        'Plain prompt source with @ mentions; result shape is controlled by cell.meta.ai.resultMode.',
+      resultModes: ['value', 'list', 'table'],
+      metadataPath: 'cell.meta.ai.resultMode',
+    },
+    legacyFormulaMethods: getFormulaLanguageGuide().aiFormulaMethods,
+    registeredGenerationFormulas: generationFormulaNames
+      .map((name) => formulaByName.get(name))
+      .filter(Boolean),
+    providers: (Array.isArray(providers) ? providers : []).map((provider) => ({
+      id: String(provider.id || ''),
+      name: String(provider.name || ''),
+      type: String(provider.type || ''),
+      enabled: provider.enabled !== false,
+      active: provider.active === true,
+      connected: provider.connected === true,
+      configured: provider.configured === true,
+      capabilities:
+        provider.capabilities && typeof provider.capabilities === 'object'
+          ? clonePlainObject(provider.capabilities)
+          : {},
+      availableModels: Array.isArray(provider.availableModels)
+        ? provider.availableModels.slice()
+        : [],
+    })),
+  };
 }
 
 function buildChannelManifest(settingsDoc) {
@@ -583,8 +844,8 @@ function buildChannelLanguageGuide(channels) {
   const guidance = [
     'Treat configured receive-capable channels as live event streams that the workbook can process with formulas.',
     'If the user asks about incoming emails, messages, notifications, tickets, or channel events, prefer workbook formulas using the configured channel label instead of generic prose.',
-    "To build a running value, list, or table from incoming channel events, use formulas like `' /label classify each event` and let Prompt mode decide the output shape.",
-    "A plain channel mention like `/label` inside a single-quote AI formula binds the prompt to that channel payload. Use Prompt mode Value, List, or Table instead of separate formula prefixes.",
+    'To build a running value, list, or table from incoming channel events, use prompt sources like `/label classify each event` and set meta.ai.resultMode to value, list, or table.',
+    'A plain channel mention like `/label` inside an AI prompt source binds the prompt to that channel payload. Use meta.ai.resultMode instead of separate formula prefixes.',
     'If the user asks to include only events matching a condition, encode that condition in the formula prompt so each event is filtered/classified during processing.',
     'Use outbound channel send tools or `/label:send:{...}` formulas only when the user wants to send a message. Do not confuse receive flows with send flows.',
   ];
@@ -611,9 +872,9 @@ function buildChannelLanguageGuide(channels) {
 
         if (connector.supportsReceive !== false) {
           receiveExamples.push(
-            `' /${label} summarise each incoming event in one line`,
-            `' /${label} extract action items`,
-            `' /${label} include only payment requests and return one result per matching event`,
+            `/${label} summarise each incoming event in one line`,
+            `/${label} extract action items`,
+            `/${label} include only payment requests and return one result per matching event`,
           );
         }
         if (connector.supportsSend) {
@@ -781,19 +1042,14 @@ async function loadSettingsDoc(contextOrOptions = null) {
 async function buildAssistantManifest(sheetDocumentId, workbook, settingsContext = null) {
   const settingsDoc = await loadSettingsDoc(settingsContext);
   const channelManifest = buildChannelManifest(settingsDoc);
-  const providers = getRegisteredAIProviders().map((provider) => ({
-    id: String(provider.id || ''),
-    name: String(provider.name || ''),
-    type: String(provider.type || ''),
-    models: Array.isArray(provider.availableModels)
-      ? provider.availableModels.slice()
-      : [],
-  }));
+  const providers = buildAIProviderManifest(settingsDoc);
+  const formulas = buildFormulaManifest();
   return {
     workbookId: String(sheetDocumentId || ''),
     activeProviderId: String((settingsDoc && settingsDoc.activeAIProviderId) || ''),
     providers,
-    formulas: buildFormulaManifest(),
+    formulas,
+    aiGenerations: buildAIGenerationManifest(formulas, providers),
     formulaLanguage: getFormulaLanguageGuide(),
     channelLanguage: buildChannelLanguageGuide(channelManifest),
     channels: channelManifest,
@@ -830,6 +1086,8 @@ function buildAssistantSystemPrompt(manifest) {
     'Pay close attention to reports.syntaxGuidance in the manifest when editing report content.',
     'For editable report fields, use Input:@\'Sheet Name\'!B2 syntax. Plain @\'Sheet Name\'!B2 only displays a value.',
     'When a sheet name contains spaces, quote it in report references, for example @\'Sheet 1\'!B2.',
+    'Workbook tool arguments use tab ids as sheetId/reportTabId. Formula and report text use visible tab names before !. Never reference a sheet name that is not present in workbookContext.tabs or created/renamed earlier in the same tool call.',
+    'When creating sheets and formulas in one patch_workbook call, put tabUpdates first conceptually, then cellUpdates, and use the exact created tab name in formula text.',
     `If the user asks to share, publish, or send a public report link, provide the full URL as ${getAssistantReportUrlPattern()} using the workbook id and the chosen report tab id.`,
     'If the user asks for link only, URL only, no other text, or equivalent, the final message must contain only the absolute URL and nothing else.',
     'After tool execution, preserve the requested output format exactly. Do not add summaries, intros, confirmations, or follow-up questions when the user asked for only a link.',
@@ -838,8 +1096,10 @@ function buildAssistantSystemPrompt(manifest) {
     'The user payload also includes workbookContext. Use workbookContext.fileCells first when the user refers to a document, attachment, or file cell like C3.',
     'The user payload also includes channelContext. Use it when the user refers to email, inbox, incoming messages, connected channels, notifications, or message automation.',
     'If configured receive-capable channels exist and the user asks to collect, list, classify, summarise, or filter incoming emails/messages, prefer creating or editing workbook formulas that use those channel labels.',
-    "For channel-driven AI results, prefer `' /label ...` formulas and set Prompt mode to Value, List, or Table depending on the desired shape.",
+    'For channel-driven AI results, prefer `/label ...` prompt sources and set meta.ai.resultMode to value, list, or table depending on the desired shape.',
     'If the user asks for a list of payment-request emails, assume they likely want a channel-driven table or list in the workbook, not a general explanation.',
+    'For AI prompt cells created through tools, do not include a literal leading apostrophe, >, or # in cell source. Set Prompt mode through meta.ai.resultMode using set_cell_ai_result_mode, set_cell_meta, or patch_workbook cellUpdates.meta.',
+    'For named cells, use set_cell_name or patch_workbook namedCellUpdates. Do not create =SET_NAME(...) formulas unless the user explicitly wants a formula-based name mutation.',
     'Do not say that channel setup is required if channelContext already shows configured enabled channels.',
     'When responding, return JSON only with this schema:',
     '{"message":"string","toolCalls":[{"name":"tool_name","arguments":{}}]}',
@@ -915,6 +1175,13 @@ function buildChannelPromptContext(manifest) {
 function buildWorkbookPromptContext(workbook) {
   const normalized = decodeWorkbookDocument(workbook || {});
   const tabs = Array.isArray(normalized.tabs) ? normalized.tabs : [];
+  const tabItems = tabs
+    .filter((tab) => tab && typeof tab === 'object')
+    .map((tab) => ({
+      tabId: String(tab.id || ''),
+      tabName: String(tab.name || tab.id || ''),
+      type: tab.type === 'report' ? 'report' : 'sheet',
+    }));
   const fileCells = [];
   const populatedCells = [];
   const entriesBySheetId = new Map();
@@ -956,6 +1223,12 @@ function buildWorkbookPromptContext(workbook) {
 
   return {
     activeTabId: String(normalized.activeTabId || ''),
+    tabs: tabItems,
+    guidance: [
+      'Use tabId values for assistant tool sheetId/reportTabId arguments.',
+      'Use tabName values in formula/report text before !, for example @\'Exact Tab Name\'!B2.',
+      'Do not invent sheet names in formulas. Create or rename a tab first, then reference the exact tabName.',
+    ],
     fileCells,
     populatedCells: populatedCells.slice(0, 200),
   };
@@ -1267,6 +1540,7 @@ function registerBuiltInAssistantTools() {
       'Apply a batch workbook patch across many cells, reports, schedules, and tabs in one tool call.',
     args: {
       cellUpdates: 'array',
+      namedCellUpdates: 'array',
       reportUpdates: 'array',
       tabUpdates: 'array',
       activeTabId: 'string',
@@ -1276,6 +1550,9 @@ function registerBuiltInAssistantTools() {
       const cellUpdates = Array.isArray(args && args.cellUpdates)
         ? args.cellUpdates
         : [];
+      const namedCellUpdates = Array.isArray(args && args.namedCellUpdates)
+        ? args.namedCellUpdates
+        : [];
       const reportUpdates = Array.isArray(args && args.reportUpdates)
         ? args.reportUpdates
         : [];
@@ -1284,6 +1561,58 @@ function registerBuiltInAssistantTools() {
         : [];
       const changed = [];
 
+      for (let i = 0; i < tabUpdates.length; i += 1) {
+        const update = tabUpdates[i];
+        if (!isPlainObject(update)) continue;
+        const action = String(update.action || '').trim().toLowerCase();
+        const tabs = context.storage.readTabs();
+        if (action === 'create') {
+          check(update.name, String);
+          const type =
+            String(update.type || 'sheet').trim().toLowerCase() === 'report'
+              ? 'report'
+              : 'sheet';
+          const id = String(update.tabId || '') || makeTabId(type);
+          tabs.push({
+            id,
+            name: String(update.name || '').trim() || id,
+            type,
+          });
+          context.storage.saveTabs(tabs);
+          changed.push({
+            kind: 'create_tab',
+            id,
+            type,
+            name: String(update.name || '').trim() || id,
+          });
+          continue;
+        }
+        if (action === 'rename') {
+          check(update.tabId, String);
+          check(update.name, String);
+          context.storage.saveTabs(
+            tabs.map((tab) =>
+              tab && tab.id === update.tabId
+                ? { ...tab, name: String(update.name || '').trim() || tab.name }
+                : tab,
+            ),
+          );
+          changed.push({
+            kind: 'rename_tab',
+            tabId: String(update.tabId || ''),
+            name: String(update.name || '').trim(),
+          });
+          continue;
+        }
+        if (action === 'delete') {
+          check(update.tabId, String);
+          const tabId = String(update.tabId || '');
+          context.storage.clearSheetStorage(tabId);
+          context.storage.saveTabs(tabs.filter((tab) => tab && tab.id !== tabId));
+          changed.push({ kind: 'delete_tab', tabId });
+        }
+      }
+
       for (let i = 0; i < cellUpdates.length; i += 1) {
         const update = cellUpdates[i];
         if (!isPlainObject(update)) continue;
@@ -1291,14 +1620,25 @@ function registerBuiltInAssistantTools() {
         check(update.cellId, String);
         const sheetId = String(update.sheetId || '');
         const cellId = String(update.cellId || '').toUpperCase();
+        if (!findWorkbookSheetTabById(context, sheetId)) {
+          throw new Error(
+            `Unknown target sheetId for ${sheetId}!${cellId}. Use an existing tab id from workbookContext.tabs or create the tab first.`,
+          );
+        }
         if (update.clear === true) {
           clearWorkbookCell(context, sheetId, cellId);
           changed.push({ kind: 'clear_cell', sheetId, cellId });
           continue;
         }
         if (Object.prototype.hasOwnProperty.call(update, 'source')) {
+          assertKnownSheetReferences(context, update.source, { sheetId, cellId });
           setWorkbookCellSource(context, sheetId, cellId, update.source);
           changed.push({ kind: 'set_cell_source', sheetId, cellId });
+        }
+        if (Object.prototype.hasOwnProperty.call(update, 'meta')) {
+          check(update.meta, Match.Where(isPlainObject));
+          context.storage.setCellMeta(sheetId, cellId, update.meta);
+          changed.push({ kind: 'set_cell_meta', sheetId, cellId });
         }
         if (Object.prototype.hasOwnProperty.call(update, 'attachmentUploadId')) {
           check(update.attachmentUploadId, String);
@@ -1323,11 +1663,54 @@ function registerBuiltInAssistantTools() {
         }
       }
 
+      for (let i = 0; i < namedCellUpdates.length; i += 1) {
+        const update = namedCellUpdates[i];
+        if (!isPlainObject(update)) continue;
+        check(update.sheetId, String);
+        check(update.cellId, String);
+        check(update.name, String);
+        if (!findWorkbookSheetTabById(context, update.sheetId)) {
+          throw new Error(
+            `Unknown target sheetId for named cell ${String(update.sheetId || '')}!${String(update.cellId || '').toUpperCase()}. Use an existing tab id from workbookContext.tabs or create the tab first.`,
+          );
+        }
+        const rangeRef = isPlainObject(update.rangeRef)
+          ? {
+              startCellId: String(update.rangeRef.startCellId || '').toUpperCase(),
+              endCellId: String(update.rangeRef.endCellId || '').toUpperCase(),
+            }
+          : null;
+        const result = context.storage.setCellName(
+          String(update.sheetId || ''),
+          String(update.cellId || '').toUpperCase(),
+          String(update.name || ''),
+          rangeRef && rangeRef.startCellId && rangeRef.endCellId ? rangeRef : null,
+        );
+        if (!result || result.ok !== true) {
+          throw new Error((result && result.error) || 'Unable to set cell name.');
+        }
+        changed.push({
+          kind: 'set_cell_name',
+          sheetId: String(update.sheetId || ''),
+          cellId: String(update.cellId || '').toUpperCase(),
+          name: String((result && result.name) || ''),
+        });
+      }
+
       for (let i = 0; i < reportUpdates.length; i += 1) {
         const update = reportUpdates[i];
         if (!isPlainObject(update)) continue;
         check(update.reportTabId, String);
         check(update.content, String);
+        if (!findWorkbookTabById(context, update.reportTabId)) {
+          throw new Error(
+            `Unknown reportTabId for report update: ${String(update.reportTabId || '')}. Use an existing report tab id or create the report tab first.`,
+          );
+        }
+        assertKnownSheetReferences(context, update.content, {
+          sheetId: update.reportTabId,
+          cellId: 'report',
+        });
         context.storage.setReportContent(update.reportTabId, update.content);
         changed.push({
           kind: 'set_report_content',
@@ -1335,50 +1718,12 @@ function registerBuiltInAssistantTools() {
         });
       }
 
-      for (let i = 0; i < tabUpdates.length; i += 1) {
-        const update = tabUpdates[i];
-        if (!isPlainObject(update)) continue;
-        const action = String(update.action || '').trim().toLowerCase();
-        const tabs = context.storage.readTabs();
-        if (action === 'create') {
-          check(update.name, String);
-          const type =
-            String(update.type || 'sheet').trim().toLowerCase() === 'report'
-              ? 'report'
-              : 'sheet';
-          const id = String(update.tabId || '') || makeTabId(type);
-          tabs.push({
-            id,
-            name: String(update.name || '').trim() || id,
-            type,
-          });
-          context.storage.saveTabs(tabs);
-          changed.push({ kind: 'create_tab', id, type });
-          continue;
-        }
-        if (action === 'rename') {
-          check(update.tabId, String);
-          check(update.name, String);
-          context.storage.saveTabs(
-            tabs.map((tab) =>
-              tab && tab.id === update.tabId
-                ? { ...tab, name: String(update.name || '').trim() || tab.name }
-                : tab,
-            ),
-          );
-          changed.push({ kind: 'rename_tab', tabId: String(update.tabId || '') });
-          continue;
-        }
-        if (action === 'delete') {
-          check(update.tabId, String);
-          const tabId = String(update.tabId || '');
-          context.storage.clearSheetStorage(tabId);
-          context.storage.saveTabs(tabs.filter((tab) => tab && tab.id !== tabId));
-          changed.push({ kind: 'delete_tab', tabId });
-        }
-      }
-
       if (args && typeof args.activeTabId === 'string' && args.activeTabId.trim()) {
+        if (!findWorkbookTabById(context, args.activeTabId)) {
+          throw new Error(
+            `Unknown activeTabId: ${String(args.activeTabId || '')}. Use an existing tab id or create the tab first.`,
+          );
+        }
         context.storage.setActiveSheetId(args.activeTabId);
         changed.push({ kind: 'set_active_tab', tabId: String(args.activeTabId) });
       }
@@ -1405,6 +1750,9 @@ function registerBuiltInAssistantTools() {
       check(args.sheetId, String);
       check(args.cellId, String);
       check(args.uploadId, String);
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
       const upload = await context.getUpload(args.uploadId);
       if (!upload) {
         throw new Error(`Assistant upload not found: ${String(args.uploadId || '')}`);
@@ -1435,7 +1783,8 @@ function registerBuiltInAssistantTools() {
 
   registerAssistantTool({
     name: 'set_cell_source',
-    description: 'Set the raw source/formula of a cell.',
+    description:
+      'Set the raw source/formula of a cell. For AI prompt cells, pass the prompt text without a leading apostrophe, >, or #, and set meta separately.',
     args: {
       sheetId: 'string',
       cellId: 'string',
@@ -1446,12 +1795,131 @@ function registerBuiltInAssistantTools() {
       check(args.sheetId, String);
       check(args.cellId, String);
       check(args.source, String);
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
+      assertKnownSheetReferences(context, args.source, {
+        sheetId: args.sheetId,
+        cellId: args.cellId,
+      });
       setWorkbookCellSource(context, args.sheetId, args.cellId, args.source);
       context.markMutated('set_cell_source', {
         sheetId: args.sheetId,
         cellId: String(args.cellId || '').toUpperCase(),
       });
       return { ok: true };
+    },
+  });
+
+  registerAssistantTool({
+    name: 'set_cell_meta',
+    description:
+      'Patch supported cell metadata such as { ai: { resultMode: "value|list|table", providerId, modelId, search, sort, filters }, locked }. Use this for AI Prompt mode instead of encoding mode in source text.',
+    args: {
+      sheetId: 'string',
+      cellId: 'string',
+      meta: 'object',
+    },
+    capabilityTags: ['cells', 'metadata', 'ai', 'write'],
+    run: async (args, context) => {
+      check(args.sheetId, String);
+      check(args.cellId, String);
+      check(args.meta, Match.Where(isPlainObject));
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
+      context.storage.setCellMeta(args.sheetId, args.cellId, args.meta);
+      context.markMutated('set_cell_meta', {
+        sheetId: args.sheetId,
+        cellId: String(args.cellId || '').toUpperCase(),
+      });
+      return {
+        ok: true,
+        meta: context.storage.getCellMeta(args.sheetId, args.cellId),
+      };
+    },
+  });
+
+  registerAssistantTool({
+    name: 'set_cell_ai_result_mode',
+    description:
+      'Set an AI prompt cell result mode. Use value for a single answer, list for one-column spill results, table for grid spill results. Pass an empty resultMode to clear the mode.',
+    args: {
+      sheetId: 'string',
+      cellId: 'string',
+      resultMode: 'string',
+    },
+    capabilityTags: ['cells', 'metadata', 'ai', 'write'],
+    run: async (args, context) => {
+      check(args.sheetId, String);
+      check(args.cellId, String);
+      check(args.resultMode, String);
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
+      const resultMode = String(args.resultMode || '').trim().toLowerCase();
+      if (
+        resultMode &&
+        resultMode !== 'value' &&
+        resultMode !== 'list' &&
+        resultMode !== 'table'
+      ) {
+        throw new Error('resultMode must be value, list, table, or empty.');
+      }
+      context.storage.setCellMeta(args.sheetId, args.cellId, {
+        ai: { resultMode },
+      });
+      context.markMutated('set_cell_ai_result_mode', {
+        sheetId: args.sheetId,
+        cellId: String(args.cellId || '').toUpperCase(),
+        resultMode,
+      });
+      return {
+        ok: true,
+        meta: context.storage.getCellMeta(args.sheetId, args.cellId),
+      };
+    },
+  });
+
+  registerAssistantTool({
+    name: 'set_cell_name',
+    description:
+      'Assign or clear a workbook name for a cell or range. Use this instead of creating =SET_NAME(...) helper formulas.',
+    args: {
+      sheetId: 'string',
+      cellId: 'string',
+      name: 'string',
+      rangeRef: 'object',
+    },
+    capabilityTags: ['cells', 'metadata', 'named-cells', 'write'],
+    run: async (args, context) => {
+      check(args.sheetId, String);
+      check(args.cellId, String);
+      check(args.name, String);
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
+      const rangeRef = isPlainObject(args.rangeRef)
+        ? {
+            startCellId: String(args.rangeRef.startCellId || '').toUpperCase(),
+            endCellId: String(args.rangeRef.endCellId || '').toUpperCase(),
+          }
+        : null;
+      const result = context.storage.setCellName(
+        args.sheetId,
+        String(args.cellId || '').toUpperCase(),
+        args.name,
+        rangeRef && rangeRef.startCellId && rangeRef.endCellId ? rangeRef : null,
+      );
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || 'Unable to set cell name.');
+      }
+      context.markMutated('set_cell_name', {
+        sheetId: args.sheetId,
+        cellId: String(args.cellId || '').toUpperCase(),
+        name: String(result.name || ''),
+      });
+      return { ok: true, name: String(result.name || '') };
     },
   });
 
@@ -1466,6 +1934,9 @@ function registerBuiltInAssistantTools() {
     run: async (args, context) => {
       check(args.sheetId, String);
       check(args.cellId, String);
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
       clearWorkbookCell(context, args.sheetId, args.cellId);
       context.markMutated('clear_cell', {
         sheetId: args.sheetId,
@@ -1488,6 +1959,9 @@ function registerBuiltInAssistantTools() {
       check(args.sheetId, String);
       check(args.cellId, String);
       check(args.presentation, Match.Where(isPlainObject));
+      if (!findWorkbookSheetTabById(context, args.sheetId)) {
+        throw new Error(`Unknown target sheetId: ${String(args.sheetId || '')}`);
+      }
       setWorkbookCellPresentation(context, args.sheetId, args.cellId, args.presentation);
       context.markMutated('set_cell_presentation', {
         sheetId: args.sheetId,
@@ -1508,6 +1982,13 @@ function registerBuiltInAssistantTools() {
     run: async (args, context) => {
       check(args.reportTabId, String);
       check(args.content, String);
+      if (!findWorkbookTabById(context, args.reportTabId)) {
+        throw new Error(`Unknown reportTabId: ${String(args.reportTabId || '')}`);
+      }
+      assertKnownSheetReferences(context, args.content, {
+        sheetId: args.reportTabId,
+        cellId: 'report',
+      });
       context.storage.setReportContent(args.reportTabId, args.content);
       context.markMutated('set_report_content', {
         reportTabId: args.reportTabId,
@@ -1531,11 +2012,12 @@ function registerBuiltInAssistantTools() {
         : 'sheet';
       const tabs = context.storage.readTabs();
       const id = makeTabId(type);
-      tabs.push({ id, name: String(args.name || '').trim() || id, type });
+      const name = String(args.name || '').trim() || id;
+      tabs.push({ id, name, type });
       context.storage.saveTabs(tabs);
       context.storage.setActiveSheetId(id);
-      context.markMutated('create_tab', { id, type });
-      return { ok: true, id, type };
+      context.markMutated('create_tab', { id, type, name });
+      return { ok: true, id, type, name };
     },
   });
 
@@ -1550,14 +2032,20 @@ function registerBuiltInAssistantTools() {
     run: async (args, context) => {
       check(args.tabId, String);
       check(args.name, String);
+      if (!findWorkbookTabById(context, args.tabId)) {
+        throw new Error(`Unknown tabId: ${String(args.tabId || '')}`);
+      }
       const tabs = context.storage.readTabs().map((tab) =>
         tab && tab.id === args.tabId
           ? { ...tab, name: String(args.name || '').trim() || tab.name }
           : tab,
       );
       context.storage.saveTabs(tabs);
-      context.markMutated('rename_tab', { tabId: args.tabId });
-      return { ok: true };
+      context.markMutated('rename_tab', {
+        tabId: args.tabId,
+        name: String(args.name || '').trim(),
+      });
+      return { ok: true, tabId: args.tabId, name: String(args.name || '').trim() };
     },
   });
 
@@ -1571,6 +2059,9 @@ function registerBuiltInAssistantTools() {
     run: async (args, context) => {
       check(args.tabId, String);
       const tabId = String(args.tabId || '');
+      if (!findWorkbookTabById(context, tabId)) {
+        throw new Error(`Unknown tabId: ${tabId}`);
+      }
       const tabs = context.storage.readTabs().filter((tab) => tab && tab.id !== tabId);
       context.storage.clearSheetStorage(tabId);
       context.storage.saveTabs(tabs);

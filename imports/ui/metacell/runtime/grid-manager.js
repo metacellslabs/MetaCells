@@ -566,6 +566,12 @@ export class GridManager {
       output.classList.toggle('error-value', !!opts.error);
       output.classList.toggle('numeric-value', !!opts.alignRight);
       output.classList.toggle('waiting-value', isProgressDisplayValue);
+      output.classList.toggle(
+        'has-call-recording-control',
+        /\[Audio recording\]\(((?:https?:\/\/[^/]+)?\/channels\/voice\/recording\/[^)\s]+)\)/.test(
+          normalizedValue,
+        ),
+      );
       output.classList.toggle('ai-skeleton-value', !!opts.aiSkeleton);
       output.classList.toggle(
         'ai-skeleton-list-value',
@@ -612,7 +618,7 @@ export class GridManager {
           }
           return opts.literal
             ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
-            : this.renderMarkdown(value);
+            : this.renderMarkdown(value, { callRecordingControls: true });
         };
         if (formulaBadgeMatch) {
           output.innerHTML =
@@ -741,7 +747,8 @@ export class GridManager {
     return buildAttachmentHref(this, attachment);
   }
 
-  renderMarkdown(value) {
+  renderMarkdown(value, options) {
+    var opts = options || {};
     var text = this.escapeHtml(value == null ? '' : value).replace(/\r\n?/g, '\n');
     var lines = text.split('\n');
     var blocks = [];
@@ -758,9 +765,9 @@ export class GridManager {
           i++;
         }
         i--;
-        blocks.push(this.renderMarkdownTable(tableLines));
+        blocks.push(this.renderMarkdownTable(tableLines, opts));
       } else {
-        blocks.push(this.renderInlineMarkdown(header));
+        blocks.push(this.renderInlineMarkdown(header, opts));
       }
     }
 
@@ -773,7 +780,8 @@ export class GridManager {
     return /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(separatorLine);
   }
 
-  renderMarkdownTable(lines) {
+  renderMarkdownTable(lines, options) {
+    var opts = options || {};
     if (!lines.length) return '';
 
     var headerCells = this.parseTableRow(lines[0]);
@@ -783,7 +791,7 @@ export class GridManager {
     var thead =
       '<thead><tr>' +
       headerCells
-        .map((cell) => '<th>' + this.renderInlineMarkdown(cell) + '</th>')
+        .map((cell) => '<th>' + this.renderInlineMarkdown(cell, opts) + '</th>')
         .join('') +
       '</tr></thead>';
     var tbody =
@@ -793,7 +801,7 @@ export class GridManager {
           return (
             '<tr>' +
             row
-              .map((cell) => '<td>' + this.renderInlineMarkdown(cell) + '</td>')
+              .map((cell) => '<td>' + this.renderInlineMarkdown(cell, opts) + '</td>')
               .join('') +
             '</tr>'
           );
@@ -815,7 +823,8 @@ export class GridManager {
     });
   }
 
-  renderInlineMarkdown(text) {
+  renderInlineMarkdown(text, options) {
+    var opts = options || {};
     var output = String(text || '');
     output = output.replace(/&lt;br\s*\/?&gt;/gi, '<br>');
     output = output.replace(/^###\s+/, '');
@@ -825,6 +834,33 @@ export class GridManager {
       /\[([^\]]+)\]\((\/channel-events\/[^)\s]+)\)/g,
       (_, label, href) => this.renderInternalAttachmentLink(label, href),
     );
+    if (opts.callRecordingControls === true) {
+      output = output.replace(
+        /\[(Audio recording)\]\(((?:https?:\/\/[^/]+)?\/channels\/voice\/recording\/[^)\s]+)\)/g,
+        (_, label, href) => {
+          var safeHref = this.escapeHtml(String(href || ''));
+          var safeLabel = this.escapeHtml(String(label || 'Audio recording'));
+          return (
+            "<span class='cell-call-recording-control' data-recording-url='" +
+            safeHref +
+            "'>" +
+            "<a class='cell-call-recording-label' href='" +
+            safeHref +
+            "' target='_blank' rel='noopener noreferrer'>" +
+            safeLabel +
+            '</a>' +
+            "<span class='cell-call-recording-overlay' aria-hidden='false'>" +
+            "<button type='button' class='cell-call-recording-toggle' data-recording-url='" +
+            safeHref +
+            "' aria-label='Play audio recording' title='Play audio recording' data-play-state='idle'>" +
+            "<svg viewBox='0 0 24 24' aria-hidden='true'><polygon points='8 5 19 12 8 19 8 5'></polygon></svg>" +
+            '</button>' +
+            '</span>' +
+            '</span>'
+          );
+        },
+      );
+    }
     output = output.replace(
       /\[([^\]]+)\]\(((?:https?:\/\/|data:|blob:|\/)[^\s)]+)\)/g,
       "<a href='$2' target='_blank' rel='noopener noreferrer'>$1</a>",

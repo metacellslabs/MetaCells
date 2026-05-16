@@ -278,6 +278,105 @@ function waitForNextFrame() {
 const MAX_AUTOMATION_FILE_SIZE_BYTES = 8 * 1024 * 1024;
 const MAX_AUTOMATION_TOTAL_FILE_SIZE_BYTES = 16 * 1024 * 1024;
 
+const RUN_STARTER_SYSTEMS = [
+  {
+    title: 'AI Inbox Operator',
+    description: 'Classify incoming messages, draft replies, and route follow-ups.',
+    meta: '3 operators',
+  },
+  {
+    title: 'Research Workflow',
+    description: 'Turn links and notes into claims, sources, and an editable brief.',
+    meta: 'Live logic',
+  },
+  {
+    title: 'Lead Qualification System',
+    description: 'Score prospects, enrich context, and prepare the next action.',
+    meta: 'Remix ready',
+  },
+  {
+    title: 'Content Engine',
+    description: 'Generate, review, and adapt posts from one reusable system.',
+    meta: 'Fast iteration',
+  },
+];
+
+function RuntimeSignal({ label = 'Runtime live' }) {
+  return (
+    <span className="builder-runtime-signal">
+      <span className="builder-runtime-dot" aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+function BuilderPreviewStrip({ items }) {
+  const source = Array.isArray(items) ? items : [];
+  if (!source.length) return null;
+  return (
+    <div className="builder-preview-strip" aria-label="Builder preview systems">
+      {source.map((item) => {
+        const content = (
+          <>
+          <div className="builder-preview-graph" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="builder-preview-copy">
+            <span className="builder-preview-title">{item.title}</span>
+            <span className="builder-preview-description">{item.description}</span>
+          </div>
+          <span className="builder-preview-meta">{item.meta}</span>
+          </>
+        );
+        return item.href ? (
+          <Link key={item.title} className="builder-preview-card" to={item.href}>
+            {content}
+          </Link>
+        ) : (
+          <div key={item.title} className="builder-preview-card">
+            {content}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function hasFeaturedTag(item) {
+  return (Array.isArray(item && item.tags) ? item.tags : []).some(
+    (tag) => String(tag || '').trim().replace(/^#/, '').toLowerCase() === 'featured',
+  );
+}
+
+function pickRandomItems(items, count) {
+  const source = Array.isArray(items) ? items.filter(Boolean) : [];
+  return source
+    .map((item) => ({ item, sort: Math.random() }))
+    .sort((left, right) => left.sort - right.sort)
+    .map(({ item }) => item)
+    .slice(0, count);
+}
+
+function buildHubWorkbookPreviewItems(items) {
+  const source = Array.isArray(items) ? items : [];
+  const featured = source.filter(hasFeaturedTag);
+  const candidates = featured.length >= 3 ? featured : source;
+  return pickRandomItems(candidates, 3).map((item) => {
+    const title = String((item && item.title) || 'Untitled system').trim();
+    const slug = String((item && item.slug) || '').trim();
+    return {
+      title,
+      description:
+        String((item && (item.shortDescription || item.fullDescription)) || '').trim() ||
+        'Clone a live builder system from Hub and shape it into your own runtime.',
+      meta: '#featured',
+      href: slug ? `/marketplace/workbook/${encodeURIComponent(slug)}` : '/marketplace',
+    };
+  });
+}
+
 async function encodeAutomationFilesForUpload(selectedFiles, options = {}) {
   const entries = Object.entries(
     selectedFiles && typeof selectedFiles === 'object' ? selectedFiles : {},
@@ -357,6 +456,8 @@ export function HomePage({ mode = 'run' }) {
   const [isLoading, setIsLoading] = useState(true);
   const [sheets, setSheets] = useState([]);
   const [automations, setAutomations] = useState([]);
+  const [sandboxHubWorkbooks, setSandboxHubWorkbooks] = useState([]);
+  const [isLoadingSandboxHubWorkbooks, setIsLoadingSandboxHubWorkbooks] = useState(false);
   const [isLoadingAutomations, setIsLoadingAutomations] = useState(true);
   const [hubAutomationResults, setHubAutomationResults] = useState([]);
   const [isLoadingHubAutomations, setIsLoadingHubAutomations] = useState(false);
@@ -430,8 +531,8 @@ export function HomePage({ mode = 'run' }) {
               installationId: String((installation && installation._id) || '').trim(),
               definitionId,
               title:
-                String(definition.name || manifest.title || definitionId || 'Automation').trim() ||
-                'Automation',
+                String(definition.name || manifest.title || definitionId || 'Workflow').trim() ||
+                'Workflow',
               description: String(definition.description || manifest.description || '').trim(),
               inputSchema: buildAutomationInputSchema(packageJson),
             };
@@ -449,6 +550,27 @@ export function HomePage({ mode = 'run' }) {
   useEffect(() => {
     loadAutomations();
   }, [loadAutomations]);
+
+  useEffect(() => {
+    if (workspaceTab !== 'playground') return undefined;
+    let cancelled = false;
+    setIsLoadingSandboxHubWorkbooks(true);
+    rpc('hub.listMarketplaceWorkbooks', '')
+      .then((items) => {
+        if (cancelled) return;
+        setSandboxHubWorkbooks(buildHubWorkbookPreviewItems(items));
+        setIsLoadingSandboxHubWorkbooks(false);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error('Failed to load featured Hub systems for sandbox', error);
+        setSandboxHubWorkbooks([]);
+        setIsLoadingSandboxHubWorkbooks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceTab]);
 
   useEffect(() => {
     fetchSettingsCachedLazy()
@@ -783,14 +905,14 @@ export function HomePage({ mode = 'run' }) {
           return;
         }
         if (String(payload.status || '').toLowerCase() === 'failed') {
-          setAutomationRunError(String(payload.error || payload.statusText || 'Automation failed'));
+          setAutomationRunError(String(payload.error || payload.statusText || 'Workflow failed'));
           setAutomationRunResult(payload);
           setAutomationSubmitPhase('');
           setIsSubmittingAutomation(false);
           return;
         }
         setAutomationRunResult(payload);
-        setAutomationSubmitPhase('Automation is running...');
+        setAutomationSubmitPhase('Workflow runtime is active...');
         pollAutomationRun(runId);
       } catch (error) {
         setAutomationRunError(String(error && error.message ? error.message : error));
@@ -818,7 +940,7 @@ export function HomePage({ mode = 'run' }) {
           );
         },
       });
-      setAutomationSubmitPhase('Starting automation...');
+      setAutomationSubmitPhase('Starting workflow runtime...');
       const response = await fetchWithAppAuth('/api/automations/installed/run', {
         method: 'POST',
         headers: {
@@ -834,7 +956,7 @@ export function HomePage({ mode = 'run' }) {
       });
       const payload = await response.json();
       if (!response.ok) {
-        throw new Error(String(payload && payload.error ? payload.error : 'Failed to run automation'));
+        throw new Error(String(payload && payload.error ? payload.error : 'Failed to start workflow'));
       }
       setAutomationRunResult(payload);
       if (String(payload.status || '').toLowerCase() === 'completed') {
@@ -843,12 +965,12 @@ export function HomePage({ mode = 'run' }) {
         return;
       }
       if (String(payload.status || '').toLowerCase() === 'failed') {
-        setAutomationRunError(String(payload.error || payload.statusText || 'Automation failed'));
+        setAutomationRunError(String(payload.error || payload.statusText || 'Workflow failed'));
         setAutomationSubmitPhase('');
         setIsSubmittingAutomation(false);
         return;
       }
-      setAutomationSubmitPhase('Automation is running...');
+      setAutomationSubmitPhase('Workflow runtime is active...');
       pollAutomationRun(String(payload.runId || ''));
     } catch (error) {
       setAutomationRunError(String(error && error.message ? error.message : error));
@@ -958,7 +1080,7 @@ export function HomePage({ mode = 'run' }) {
       return;
     }
     if (!inputKey) {
-      setAutomationTriggerError('This automation needs a text input before it can be attached to a channel event.');
+      setAutomationTriggerError('This workflow needs a text input before it can listen to a channel event.');
       return;
     }
     setIsSavingAutomationTrigger(true);
@@ -992,7 +1114,7 @@ export function HomePage({ mode = 'run' }) {
     try {
       await rpc('automationTriggers.remove', normalizedTriggerId);
     } catch (error) {
-      notifyAppError(error.reason || error.message || 'Failed to remove automation trigger');
+      notifyAppError(error.reason || error.message || 'Failed to remove live operator');
     }
   }, []);
 
@@ -1013,7 +1135,7 @@ export function HomePage({ mode = 'run' }) {
       })
       .catch((error) => {
         setInstallingHubAutomationId('');
-        notifyAppError(error.reason || error.message || 'Failed to install automation from Hub');
+        notifyAppError(error.reason || error.message || 'Failed to clone workflow from Builder Hub');
       });
   }, [installingHubAutomationId, loadAutomations]);
 
@@ -1030,7 +1152,7 @@ export function HomePage({ mode = 'run' }) {
             <div>
               <h3>{selectedAutomation.title}</h3>
               <div className="automation-trigger-description">
-                On new message, run this automation and write the message into{' '}
+                On new message, start this workflow and write the message into{' '}
                 <strong>
                   {describeTriggerInputField(
                     selectedAutomation,
@@ -1072,7 +1194,7 @@ export function HomePage({ mode = 'run' }) {
             </label>
 
             <label className="automation-field">
-              <span className="automation-field-label">Automation input</span>
+              <span className="automation-field-label">Workflow input</span>
               <select
                 className="settings-input automation-trigger-control"
                 value={selectedTriggerInputKey}
@@ -1093,7 +1215,7 @@ export function HomePage({ mode = 'run' }) {
 
           {!selectedAutomationTriggerFields.length ? (
             <div className="home-empty-note">
-              This automation does not expose a text input for channel messages.
+              This workflow does not expose a text input for channel messages.
             </div>
           ) : null}
 
@@ -1129,7 +1251,7 @@ export function HomePage({ mode = 'run' }) {
               <div className="home-empty-note">Loading triggers...</div>
             ) : null}
             {!isLoadingAutomationTriggers && !selectedAutomationTriggerCount ? (
-              <div className="home-empty-note">No triggers saved for this automation.</div>
+              <div className="home-empty-note">No live operators attached to this workflow yet.</div>
             ) : null}
             {!isLoadingAutomationTriggers &&
             automationTriggers.filter(
@@ -1172,7 +1294,7 @@ export function HomePage({ mode = 'run' }) {
       ) : (
         <div className="home-empty-card">
           <p className="home-empty">
-            {isLoadingAutomations ? 'Loading automation...' : 'Select an automation from Start to configure a trigger.'}
+            {isLoadingAutomations ? 'Loading workflows...' : 'Select a workflow system from Runtime to attach an operator.'}
           </p>
         </div>
       )}
@@ -1198,22 +1320,14 @@ export function HomePage({ mode = 'run' }) {
                 </Link>
                 <div className="home-dashboard-controls">
                   <div className="home-dashboard-nav">
-                    <div className="home-workspace-tabs" role="tablist" aria-label="Home workspace views">
-                      <Link
-                        to="/sandbox"
-                        role="tab"
-                        aria-selected={workspaceTab === 'playground'}
-                        className={`home-workspace-tab home-workspace-tab--sandbox${workspaceTab === 'playground' ? ' active' : ''}`}
-                      >
-                        Sandbox
-                      </Link>
+                    <div className="home-workspace-tabs" role="tablist" aria-label="Builder workspace views">
                       <Link
                         to="/run"
                         role="tab"
                         aria-selected={workspaceTab === 'run'}
                         className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
                       >
-                        Start
+                        Runtime
                       </Link>
                     </div>
                   </div>
@@ -1222,9 +1336,9 @@ export function HomePage({ mode = 'run' }) {
                       className="home-secondary-button"
                       to="/marketplace"
                       reloadDocument={true}
-                      title="Browse workbooks from the hub marketplace"
+                      title="Explore reusable workflow systems"
                     >
-                      Marketplace
+                      Explore
                     </Link>
                     <Link
                       className="home-dashboard-approval-icon"
@@ -1248,13 +1362,21 @@ export function HomePage({ mode = 'run' }) {
                 </div>
               </div>
             }
-            title={automationTriggerMode ? 'Channel Trigger' : 'Workspace'}
+            title={
+              automationTriggerMode
+                ? 'Live Operator'
+                : workspaceTab === 'playground'
+                  ? 'Workflow Lab'
+                  : 'Build Operational AI Systems'
+            }
             subtitle={
               automationTriggerMode
                 ? selectedAutomation
                   ? selectedAutomation.title
-                  : 'Configure a saved channel trigger.'
-                : 'Start automations instantly - explore, experiment, and build your own to share.'
+                  : 'Attach channel events to reusable workflow logic.'
+                : workspaceTab === 'playground'
+                  ? 'Prototype visual workflows, prompts, tools, and reusable logic before they become systems.'
+                  : 'Compose workflows, prompts, tools, and operators into living AI systems.'
             }
           />
         }
@@ -1264,6 +1386,21 @@ export function HomePage({ mode = 'run' }) {
             automationTriggerContent
           ) : workspaceTab === 'playground' ? (
             <>
+              <div className="builder-runtime-panel builder-runtime-panel--sandbox">
+                <div>
+                  <RuntimeSignal label="Experimental runtime" />
+                  <h2>Try ideas instantly</h2>
+                  <p>
+                    Use the lab as a fast canvas for workflow prototypes, operator sketches,
+                    and reusable AI logic.
+                  </p>
+                </div>
+                {isLoadingSandboxHubWorkbooks ? (
+                  <div className="home-empty-note">Loading featured systems from Hub...</div>
+                ) : (
+                  <BuilderPreviewStrip items={sandboxHubWorkbooks} />
+                )}
+              </div>
               <div className="home-list-toolbar">
                 <UniversalSearchBox
                   className="home-search-box"
@@ -1272,8 +1409,8 @@ export function HomePage({ mode = 'run' }) {
                   onChange={setSheetQuery}
                   onAction={() => setSheetQuery((current) => String(current || '').trim())}
                   actionLabel="Search"
-                  placeholder="Search metacells"
-                  countText={!isLoading ? `${visibleSheets.length} shown` : ''}
+                  placeholder="Search experiments, systems, operators..."
+                  countText={!isLoading ? `${visibleSheets.length} experiments` : ''}
                 />
                 <button
                   type="button"
@@ -1281,13 +1418,13 @@ export function HomePage({ mode = 'run' }) {
                   onClick={handleCreateSheet}
                   disabled={isCreating}
                 >
-                  {isCreating ? 'Creating...' : 'Create'}
+                  {isCreating ? 'Building...' : 'Build System'}
                 </button>
               </div>
               <div className="home-panel-scroll-area">
                 {isLoading ? (
                   <div className="home-loading-card" aria-live="polite">
-                    <div className="home-loading-header">Loading metacells...</div>
+                    <div className="home-loading-header">Warming the lab runtime...</div>
                     <div className="home-loading-list" aria-hidden="true">
                       {Array.from({ length: 5 }).map((_, index) => (
                         <div key={`sheet-loading-${index + 1}`} className="home-loading-row">
@@ -1300,14 +1437,26 @@ export function HomePage({ mode = 'run' }) {
                 ) : null}
 
                 {!isLoading && !sheets.length ? (
-                  <div className="home-empty-card">
-                    <p className="home-empty">No metacells yet.</p>
+                  <div className="home-empty-card builder-empty-state">
+                    <RuntimeSignal label="Builder preview" />
+                    <p className="home-empty">Start with a blank system or remix a starter.</p>
+                    <p className="home-empty-note">
+                      Experimental systems. Rough edges. Fast iteration.
+                    </p>
+                    {isLoadingSandboxHubWorkbooks ? (
+                      <div className="home-empty-note">Loading featured systems from Hub...</div>
+                    ) : (
+                      <BuilderPreviewStrip items={sandboxHubWorkbooks} />
+                    )}
                   </div>
                 ) : null}
 
                 {!isLoading && sheets.length && !visibleSheets.length ? (
-                  <div className="home-empty-card">
-                    <p className="home-empty">No metacells match.</p>
+                  <div className="home-empty-card builder-empty-state">
+                    <p className="home-empty">No matching experiments yet.</p>
+                    <p className="home-empty-note">
+                      Try a broader idea, or build a new system from this search.
+                    </p>
                   </div>
                 ) : null}
 
@@ -1318,6 +1467,7 @@ export function HomePage({ mode = 'run' }) {
                         <Link className="sheet-list-link" to={`/metacell/${sheet._id}`}>
                           <div className="sheet-list-copy">
                             <span className="sheet-list-name">{sheet.name}</span>
+                            <span className="builder-row-meta">Experiment canvas</span>
                           </div>
                         </Link>
                         <button
@@ -1338,6 +1488,21 @@ export function HomePage({ mode = 'run' }) {
           ) : (
             <div className="automation-home-layout automation-home-layout--list-only">
               <div className="automation-home-list">
+                <div className="builder-runtime-panel">
+                  <div>
+                    <RuntimeSignal label="Workflow runtime" />
+                    <h2>Systems you can run, remix, and evolve</h2>
+                    <p>
+                      Build systems instead of stitching tools together. Each workflow can
+                      become a reusable operator for real work.
+                    </p>
+                  </div>
+                  <div className="builder-runtime-metrics" aria-label="Runtime signals">
+                    <span>{automations.length} active systems</span>
+                    <span>{automationTriggers.length} live operators</span>
+                    <span>Builder preview</span>
+                  </div>
+                </div>
                 <div className="home-list-toolbar">
                   <UniversalSearchBox
                     className="home-search-box"
@@ -1346,20 +1511,33 @@ export function HomePage({ mode = 'run' }) {
                     onChange={setAutomationQuery}
                     onAction={() => setAutomationQuery((current) => String(current || '').trim())}
                     actionLabel="Search"
-                    placeholder="Start automations instantly - explore, experiment, and build your own to share."
+                    placeholder="What do you want to build?"
                     countText=""
                   />
                 </div>
                 <div className="automation-home-list-scroll">
                   {!isLoadingAutomations && !automations.length ? (
-                    <div className="home-empty-card">
-                      <p className="home-empty">No automations installed.</p>
+                    <div className="home-empty-card builder-empty-state">
+                      <RuntimeSignal label="Builder preview" />
+                      <p className="home-empty">Your first workflow system can start anywhere.</p>
+                      <p className="home-empty-note">
+                        Clone a starter, sketch an operator, or build reusable logic from a
+                        messy task you do every week.
+                      </p>
+                      <BuilderPreviewStrip items={RUN_STARTER_SYSTEMS} />
+                      <Link className="home-create-button builder-empty-action" to="/marketplace">
+                        <span>Explore systems to remix</span>
+                        <span className="builder-empty-action-icon" aria-hidden="true">→</span>
+                      </Link>
                     </div>
                   ) : null}
 
                   {!isLoadingAutomations && automations.length && !visibleAutomations.length ? (
-                    <div className="home-empty-card">
-                      <p className="home-empty">No automations match.</p>
+                    <div className="home-empty-card builder-empty-state">
+                      <p className="home-empty">No local systems match yet.</p>
+                      <p className="home-empty-note">
+                        Search Builder Hub below or open Explore to clone a system into this runtime.
+                      </p>
                     </div>
                   ) : null}
 
@@ -1368,20 +1546,24 @@ export function HomePage({ mode = 'run' }) {
                       {visibleAutomations.slice(0, 12).map((automation) => (
                         <div key={automation.installationId} className="automation-list-row">
                           <div className="automation-list-main">
-                            <span className="automation-list-title">{automation.title}</span>
+                            <div className="builder-row-title-line">
+                              <RuntimeSignal label="Ready" />
+                              <span className="automation-list-title">{automation.title}</span>
+                            </div>
                             <div className="automation-list-chips">
                               {firstAutomationFileField(automation) ? (
-                                <span className="settings-item-chip">File</span>
+                                <span className="settings-item-chip">File operator</span>
                               ) : visibleAutomationInputSchema(automation).length ? (
-                                <span className="settings-item-chip">Text</span>
+                                <span className="settings-item-chip">Prompt input</span>
                               ) : null}
                               {automationTriggers.some(
                                 (trigger) =>
                                   String((trigger && trigger.installationId) || '').trim() ===
                                   String(automation.installationId || '').trim(),
                               ) ? (
-                                <span className="settings-item-chip">Trigger</span>
+                                <span className="settings-item-chip">Live operator</span>
                               ) : null}
+                              <span className="settings-item-chip">Reusable logic</span>
                             </div>
                           </div>
                           <div className="automation-list-actions">
@@ -1390,7 +1572,7 @@ export function HomePage({ mode = 'run' }) {
                               className="home-secondary-button automation-inline-button automation-trigger-button"
                               onClick={() => handleConfigureAutomationTrigger(automation)}
                             >
-                              Trigger
+                              Operator
                             </button>
                             <button
                               type="button"
@@ -1412,16 +1594,16 @@ export function HomePage({ mode = 'run' }) {
                   {String(automationQuery || '').trim() ? (
                     <div className="automation-hub-results">
                       <div className="automation-hub-results-head">
-                        <span>Hub results</span>
+                        <span>Builder Hub matches</span>
                         <Link className="home-secondary-link" to="/marketplace">
-                          More results at Marketplace
+                          Explore more systems
                         </Link>
                       </div>
                       {isLoadingHubAutomations ? (
-                        <div className="home-empty-note">Searching Hub...</div>
+                        <div className="home-empty-note">Searching the workflow ecosystem...</div>
                       ) : null}
                       {!isLoadingHubAutomations && !visibleHubAutomations.length ? (
-                        <div className="home-empty-note">No Hub matches.</div>
+                        <div className="home-empty-note">No matching systems yet. Try a broader builder intent.</div>
                       ) : null}
                       {!isLoadingHubAutomations && visibleHubAutomations.length ? (
                         <div className="automation-list">
@@ -1431,9 +1613,12 @@ export function HomePage({ mode = 'run' }) {
                               className="automation-list-row automation-list-row-hub"
                             >
                               <div className="automation-list-main">
-                                <span className="automation-list-title">
-                                  {String((automation && automation.title) || 'Untitled')}
-                                </span>
+                                <div className="builder-row-title-line">
+                                  <RuntimeSignal label="Remixable" />
+                                  <span className="automation-list-title">
+                                    {String((automation && automation.title) || 'Untitled system')}
+                                  </span>
+                                </div>
                               </div>
                               <div className="automation-list-actions">
                                 <button
@@ -1447,8 +1632,8 @@ export function HomePage({ mode = 'run' }) {
                                 >
                                   {installingHubAutomationId ===
                                   String((automation && automation.id) || '').trim()
-                                    ? 'Adding...'
-                                    : 'Add'}
+                                    ? 'Cloning...'
+                                    : 'Clone & Remix'}
                                 </button>
                               </div>
                             </div>
@@ -1469,6 +1654,7 @@ export function HomePage({ mode = 'run' }) {
                     <div className="automation-composer-head">
                       <div>
                         <h3>{selectedAutomation.title}</h3>
+                        <p>Runtime inputs for this workflow system.</p>
                       </div>
                     </div>
 
@@ -1591,7 +1777,7 @@ export function HomePage({ mode = 'run' }) {
                               rel="noreferrer"
                               download={String(file && file.name ? file.name : '').trim() || true}
                             >
-                              Open
+                              Open output
                             </a>
                           </div>
                         ))}
