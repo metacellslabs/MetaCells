@@ -181,11 +181,37 @@ function handleCellShellClick(app, input, e) {
 function handleCellShellDoubleClick(app, input, e) {
   if (e.target.closest && e.target.closest('.fill-handle')) return;
   if (e.target.closest && e.target.closest('.cell-actions')) return;
+  if (typeof e.preventDefault === 'function') e.preventDefault();
   app.setActiveInput(input);
+  if (e.shiftKey && typeof app.openFullscreenCell === 'function') {
+    app.openFullscreenCell(input);
+    return;
+  }
   app.startEditingCell(input, { forceOverlay: true });
   if (typeof app.syncEditorOverlay === 'function') {
     app.syncEditorOverlay();
   }
+}
+
+function rememberCellOpenGesture(app, input, e) {
+  if (!app || !input) return;
+  app.lastCellOpenGesture = {
+    cellId: String(input.id || '').toUpperCase(),
+    shiftKey: !!(e && e.shiftKey),
+    timeStamp: e && typeof e.timeStamp === 'number' ? Number(e.timeStamp) : Date.now(),
+  };
+}
+
+function wasCellOpenGestureRecentlyHandled(app, input, e) {
+  var last = app && app.lastCellOpenGesture;
+  if (!last || !input) return false;
+  if (String(last.cellId || '') !== String(input.id || '').toUpperCase()) {
+    return false;
+  }
+  if (!!last.shiftKey !== !!(e && e.shiftKey)) return false;
+  var timeStamp =
+    e && typeof e.timeStamp === 'number' ? Number(e.timeStamp) : Date.now();
+  return Math.abs(timeStamp - Number(last.timeStamp || 0)) < 500;
 }
 
 function handleCellShellMouseDown(app, input, e) {
@@ -250,6 +276,11 @@ export function bindDelegatedCellShellEvents(app) {
     closeAllCellActionMenus(app.table);
     var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
+    if (e.detail >= 2) {
+      handleCellShellDoubleClick(app, input, e);
+      rememberCellOpenGesture(app, input, e);
+      return;
+    }
     handleCellShellClick(app, input, e);
   });
 
@@ -257,7 +288,9 @@ export function bindDelegatedCellShellEvents(app) {
     if (isCellOutputLinkTarget(e.target)) return;
     var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
+    if (wasCellOpenGestureRecentlyHandled(app, input, e)) return;
     handleCellShellDoubleClick(app, input, e);
+    rememberCellOpenGesture(app, input, e);
   });
 
   app.table.addEventListener('mousedown', function (e) {
