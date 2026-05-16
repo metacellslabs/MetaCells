@@ -324,17 +324,6 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
               <button
                 type="button"
                 className={`fullscreen-mode-button${
-                  editMode === 'formula' ? ' is-active' : ''
-                }`}
-                data-mode="formula"
-                title="Edit formula"
-                onClick={() => handleSetMode('formula')}
-              >
-                Formula
-              </button>
-              <button
-                type="button"
-                className={`fullscreen-mode-button${
                   editMode === 'value' ? ' is-active' : ''
                 }`}
                 data-mode="value"
@@ -342,6 +331,17 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
                 onClick={() => handleSetMode('value')}
               >
                 Value
+              </button>
+              <button
+                type="button"
+                className={`fullscreen-mode-button${
+                  editMode === 'formula' ? ' is-active' : ''
+                }`}
+                data-mode="formula"
+                title="Edit formula"
+                onClick={() => handleSetMode('formula')}
+              >
+                Formula
               </button>
             </div>
             <div className="fullscreen-preview-toggle">

@@ -270,7 +270,6 @@
   background: var(--panel);
 }
 
-.fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-mode-switch,
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-inline-controls,
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-md-button,
 .fullscreen-overlay:not(.fullscreen-is-editing) .fullscreen-save,

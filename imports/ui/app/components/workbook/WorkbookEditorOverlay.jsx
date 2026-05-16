@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { buildFormulaBarRawValue } from '../../../metacell/runtime/formula-bar-display-runtime.js';
+import {
+  buildFormulaBarRawValue,
+  getFormulaBarDisplayValue,
+} from '../../../metacell/runtime/formula-bar-display-runtime.js';
 import { resolveEditorSelectionRange } from '../../../metacell/runtime/editor-selection-runtime.js';
 import { syncMentionTokenHighlight } from '../../../metacell/runtime/mention-token-highlight-runtime.js';
 import { resolveEditorOverlayModalPosition } from './editorOverlayPosition.js';
@@ -50,6 +53,70 @@ function createOverlayActionHandlers(action) {
   };
 }
 
+function isFormulaLikeDraft(value) {
+  return String(value || '').trimStart().charAt(0) === '=';
+}
+
+function resolveOverlayValueDraft(app, cellId, rawValue) {
+  const normalizedCellId = String(cellId || '').toUpperCase();
+  const raw = String(rawValue == null ? '' : rawValue);
+  const input =
+    app && typeof app.getCellInput === 'function' && normalizedCellId
+      ? app.getCellInput(normalizedCellId)
+      : app && app.inputById && normalizedCellId
+        ? app.inputById[normalizedCellId]
+        : null;
+  const renderedValue = String(
+    input && input.parentElement
+      ? input.parentElement.dataset.computedValue || ''
+      : '',
+  );
+  const sheetId =
+    app && typeof app.getVisibleSheetId === 'function'
+      ? String(app.getVisibleSheetId() || app.activeSheetId || '')
+      : String((app && app.activeSheetId) || '');
+  const storedDisplay =
+    app && app.storage && typeof app.storage.getCellDisplayValue === 'function'
+      ? String(app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '')
+      : '';
+  const storedComputed =
+    app && app.storage && typeof app.storage.getCellComputedValue === 'function'
+      ? String(app.storage.getCellComputedValue(sheetId, normalizedCellId) || '')
+      : '';
+  if (isFormulaLikeDraft(raw)) {
+    return String(storedComputed || storedDisplay || renderedValue || raw || '');
+  }
+  return String(raw || storedComputed || storedDisplay || renderedValue || '');
+}
+
+function syncOverlayDraftToApp(app, cellId, displayValue, input) {
+  if (!app || !cellId) return;
+  const sourceInput =
+    typeof app.getActiveCellInput === 'function'
+      ? app.getActiveCellInput()
+      : app.activeInput;
+  if (!sourceInput || !app.isEditingCell || !app.isEditingCell(sourceInput)) {
+    return;
+  }
+  const nextRaw = buildFormulaBarRawValue(app, displayValue, {
+    cellId: sourceInput.id,
+    baseRawValue:
+      typeof app.getEditingSessionDraft === 'function'
+        ? app.getEditingSessionDraft(sourceInput.id)
+        : null,
+  });
+  if (typeof app.syncActiveEditorValue === 'function') {
+    app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
+  }
+  if (typeof app.handleCellInputDraft === 'function') {
+    app.handleCellInputDraft(sourceInput, {
+      origin: 'cell',
+      mentionInput: input || null,
+      rawValue: nextRaw,
+    });
+  }
+}
+
 export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const toolbarUi =
     workbookUiState && workbookUiState.toolbarUi ? workbookUiState.toolbarUi : null;
@@ -80,6 +147,9 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [baselineValue, setBaselineValue] = useState('');
   const [draftValue, setDraftValue] = useState('');
+  const [overlayEditMode, setOverlayEditMode] = useState('value');
+  const [valueDraft, setValueDraft] = useState('');
+  const [formulaDraft, setFormulaDraft] = useState('');
   const frameStyle =
     overlayUi && overlayUi.visible ? undefined : { display: 'none' };
   const showEmbeddedMention =
@@ -154,10 +224,16 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
       syncMentionTokenHighlight(input);
       return;
     }
-    input.value = overlayValue;
+    const nextValue = overlayEditMode === 'formula' ? formulaDraft : valueDraft;
+    input.value = nextValue;
     syncMentionTokenHighlight(input);
-    setDraftValue(String(overlayValue || ''));
-  }, [overlayValue, overlayUi && overlayUi.visible]);
+    setDraftValue(String(nextValue || ''));
+  }, [
+    overlayEditMode,
+    valueDraft,
+    formulaDraft,
+    overlayUi && overlayUi.visible,
+  ]);
 
   useEffect(() => {
     const isVisible = !!(overlayUi && overlayUi.visible);
@@ -166,7 +242,18 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
       setDraftValue('');
       return;
     }
-    const normalized = String(overlayValue || '');
+    const app = appRef?.current || null;
+    const formulaValue = getFormulaBarDisplayValue(
+      app,
+      String(overlayValue || ''),
+      overlayCellId,
+    );
+    const renderedValue = resolveOverlayValueDraft(app, overlayCellId, formulaValue);
+    const nextMode = isFormulaLikeDraft(formulaValue) ? 'formula' : 'value';
+    const normalized = nextMode === 'formula' ? formulaValue : renderedValue;
+    setOverlayEditMode(nextMode);
+    setFormulaDraft(formulaValue);
+    setValueDraft(renderedValue);
     setBaselineValue(normalized);
     setDraftValue(normalized);
   }, [overlayUi && overlayUi.visible, overlayCellId]);
@@ -277,6 +364,43 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     if (!app || typeof app.applyAIResultMode !== 'function') return;
     app.applyAIResultMode(String(nextMode || 'none'));
   };
+
+  const handleSetOverlayEditMode = (nextMode) => {
+    const normalizedMode = nextMode === 'formula' ? 'formula' : 'value';
+    const input = inputRef.current;
+    const currentValue = String(
+      input && input.value != null ? input.value : draftValue || '',
+    );
+    if (overlayEditMode === 'formula') {
+      setFormulaDraft(currentValue);
+    } else {
+      setValueDraft(currentValue);
+    }
+    const nextValue =
+      normalizedMode === 'formula'
+        ? overlayEditMode === 'formula'
+          ? currentValue
+          : formulaDraft
+        : overlayEditMode === 'value'
+          ? currentValue
+          : valueDraft;
+    setOverlayEditMode(normalizedMode);
+    setDraftValue(nextValue);
+    if (input) {
+      input.value = nextValue;
+      syncMentionTokenHighlight(input);
+      if (!overlaySaving && typeof input.focus === 'function') {
+        requestAnimationFrame(() => {
+          input.focus();
+          if (typeof input.setSelectionRange === 'function') {
+            const end = String(input.value || '').length;
+            input.setSelectionRange(end, end);
+          }
+        });
+      }
+    }
+    syncOverlayDraftToApp(appRef?.current, overlayCellId, nextValue, input);
+  };
   const handleOverlayShortcutKeyDown = (event) => {
     if (!(overlayUi && overlayUi.visible)) return;
     const shortcutAction = resolveEditorOverlayShortcutAction(event);
@@ -346,6 +470,34 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
           <div className="cell-editor-overlay-head-main">
             <div className="cell-editor-overlay-label">
               {overlayCellId || 'Cell'}
+            </div>
+            <div
+              className="cell-editor-overlay-value-switch"
+              role="group"
+              aria-label="Edit mode"
+            >
+              <button
+                type="button"
+                className={`cell-editor-overlay-value-switch-button${
+                  overlayEditMode === 'value' ? ' is-active' : ''
+                }`}
+                aria-pressed={overlayEditMode === 'value' ? 'true' : 'false'}
+                disabled={overlaySaving}
+                onClick={() => handleSetOverlayEditMode('value')}
+              >
+                Value
+              </button>
+              <button
+                type="button"
+                className={`cell-editor-overlay-value-switch-button${
+                  overlayEditMode === 'formula' ? ' is-active' : ''
+                }`}
+                aria-pressed={overlayEditMode === 'formula' ? 'true' : 'false'}
+                disabled={overlaySaving}
+                onClick={() => handleSetOverlayEditMode('formula')}
+              >
+                Formula
+              </button>
             </div>
           </div>
           <div className="cell-editor-overlay-head-actions">
@@ -437,32 +589,18 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 if (overlaySaving) return;
                 const nextDisplayValue = String(event.currentTarget.value || '');
                 setDraftValue(nextDisplayValue);
+                if (overlayEditMode === 'formula') {
+                  setFormulaDraft(nextDisplayValue);
+                } else {
+                  setValueDraft(nextDisplayValue);
+                }
                 const app = appRef?.current;
-                if (!app) return;
-                const sourceInput =
-                  typeof app.getActiveCellInput === 'function'
-                    ? app.getActiveCellInput()
-                    : app.activeInput;
-                if (!sourceInput || !app.isEditingCell || !app.isEditingCell(sourceInput)) {
-                  return;
-                }
-                const nextRaw = buildFormulaBarRawValue(app, nextDisplayValue, {
-                  cellId: sourceInput.id,
-                  baseRawValue:
-                    typeof app.getEditingSessionDraft === 'function'
-                      ? app.getEditingSessionDraft(sourceInput.id)
-                      : null,
-                });
-                if (typeof app.syncActiveEditorValue === 'function') {
-                  app.syncActiveEditorValue(nextRaw, { syncOverlay: false });
-                }
-                if (typeof app.handleCellInputDraft === 'function') {
-                  app.handleCellInputDraft(sourceInput, {
-                    origin: 'cell',
-                    mentionInput: event.currentTarget,
-                    rawValue: nextRaw,
-                  });
-                }
+                syncOverlayDraftToApp(
+                  app,
+                  overlayCellId,
+                  nextDisplayValue,
+                  event.currentTarget,
+                );
               }}
               onPointerDown={(event) => {
                 event.stopPropagation();
