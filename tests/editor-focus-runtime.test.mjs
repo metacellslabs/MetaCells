@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { enterCellEditing } from '../imports/ui/metacell/runtime/editor-controller-runtime.js';
+import {
+  enterCellEditing,
+  handleCellDirectType,
+} from '../imports/ui/metacell/runtime/editor-controller-runtime.js';
 import {
   focusEditorOverlayInput,
   syncEditorOverlay,
@@ -315,4 +318,60 @@ test('syncEditorOverlay opens for an empty cell when force-opened', () => {
   assert.equal(app.editorOverlayUiState.visible, true);
   assert.equal(app.editorOverlayUiState.cellId, 'C3');
   assert.equal(app.editorOverlayForceOpenCellId, '');
+});
+
+test('direct typing into a long active cell replaces with the typed draft before overlay sync', () => {
+  const input = createMockInput('D4', 'A long previous value');
+  const overlaySyncValues = [];
+  const selectionCalls = [];
+  let draft = null;
+  const app = {
+    editStartRawByCell: {},
+    formulaRefCursorId: null,
+    formulaMentionPreview: null,
+    grid: {
+      setEditing() {},
+    },
+    clearSelectionRange() {},
+    isEditingCell() {
+      return draft != null;
+    },
+    getRawCellValue() {
+      return 'A long previous value';
+    },
+    parseAttachmentSource() {
+      return null;
+    },
+    beginEditingSession(_target, options) {
+      draft = String(options && options.draftRaw != null ? options.draftRaw : '');
+    },
+    getEditingSessionDraft() {
+      return draft;
+    },
+    updateEditingSessionDraft(value) {
+      draft = String(value || '');
+    },
+    syncActiveEditorValue(value) {
+      input.value = String(value || '');
+    },
+    syncEditorOverlay() {
+      overlaySyncValues.push(draft);
+    },
+    syncAIDraftLock() {},
+    publishUiState() {},
+    setEditorSelectionRange(start, end, target) {
+      selectionCalls.push({ start, end, id: target.id });
+    },
+  };
+
+  const result = handleCellDirectType(app, input, 'x', { origin: 'cell' });
+
+  assert.equal(result.raw, 'x');
+  assert.equal(draft, 'x');
+  assert.equal(input.value, 'x');
+  assert.deepEqual(overlaySyncValues, ['x']);
+  assert.deepEqual(selectionCalls, [
+    { start: 1, end: 1, id: 'D4' },
+    { start: 1, end: 1, id: 'D4' },
+  ]);
 });

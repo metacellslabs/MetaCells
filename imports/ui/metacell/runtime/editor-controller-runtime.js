@@ -357,17 +357,9 @@ export function handleCellDirectType(app, input, key, options) {
     app.clearSelectionRange();
   }
   enterCellEditing(app, input, {
+    draftRaw: nextRaw,
     origin: String(opts.origin || 'cell'),
   });
-  syncCellDraft(app, input, nextRaw, {
-    origin: String(opts.origin || 'cell'),
-  });
-  if (typeof app.syncActiveEditorValue === 'function') {
-    app.syncActiveEditorValue(nextRaw);
-  }
-  if (typeof app.syncEditorOverlay === 'function') {
-    app.syncEditorOverlay();
-  }
   if (input && typeof input.focus === 'function') {
     input.focus();
     if (typeof app.setEditorSelectionRange === 'function') {
