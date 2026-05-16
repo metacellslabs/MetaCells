@@ -302,7 +302,24 @@ export function WorkbookFullscreenOverlay({ workbookUiState, appRef }) {
       <div className="fullscreen-panel">
         <div className="fullscreen-toolbar">
           <div className="fullscreen-toolbar-group">
-            <span className="fullscreen-cell-label">{cellId}</span>
+            <span className="fullscreen-cell-label">
+              <svg
+                className="fullscreen-cell-label-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+                <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+              </svg>
+              <span>{cellId || 'Cell'}</span>
+            </span>
             <div className="fullscreen-mode-switch">
               <button
                 type="button"
