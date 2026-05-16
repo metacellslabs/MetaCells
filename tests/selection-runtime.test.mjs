@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { highlightSelectionRange } from '../imports/ui/metacell/runtime/selection-runtime.js';
+import {
+  highlightSelectionRange,
+  startEditingCell,
+} from '../imports/ui/metacell/runtime/selection-runtime.js';
 import { setSelectionRangeModel } from '../imports/ui/metacell/runtime/selection-model.js';
 
 function createClassList() {
@@ -78,4 +81,24 @@ test('highlightSelectionRange puts fill handle on range bottom-right cell', () =
     inputById.C2.parentElement.classList.contains('selection-fill-handle-cell'),
     true,
   );
+});
+
+test('startEditingCell can force the editor overlay for short or empty cells', () => {
+  const input = createInput('B2');
+  const calls = [];
+  const app = {
+    editorOverlayDismissedCellId: 'B2',
+    editorOverlayForceOpenCellId: '',
+    enterCellEditing(target, options) {
+      calls.push({ target, options });
+    },
+  };
+
+  startEditingCell(app, input, { forceOverlay: true });
+
+  assert.equal(app.editorOverlayDismissedCellId, '');
+  assert.equal(app.editorOverlayForceOpenCellId, 'B2');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].target, input);
+  assert.deepEqual(calls[0].options, { origin: 'cell' });
 });

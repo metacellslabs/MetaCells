@@ -95,8 +95,13 @@ export function getDirectTypeValue(app, event) {
 
 import { getFormulaBarDisplayValue } from './formula-bar-display-runtime.js';
 
-export function startEditingCell(app, input) {
+export function startEditingCell(app, input, options) {
   if (!input) return;
+  var opts = options || {};
+  if (opts.forceOverlay) {
+    app.editorOverlayDismissedCellId = '';
+    app.editorOverlayForceOpenCellId = String(input.id || '').toUpperCase();
+  }
   if (typeof app.enterCellEditing === 'function') {
     app.enterCellEditing(input, { origin: 'cell' });
     return;

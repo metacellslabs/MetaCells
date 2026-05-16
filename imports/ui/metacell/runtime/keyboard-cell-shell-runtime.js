@@ -182,8 +182,7 @@ function handleCellShellDoubleClick(app, input, e) {
   if (e.target.closest && e.target.closest('.fill-handle')) return;
   if (e.target.closest && e.target.closest('.cell-actions')) return;
   app.setActiveInput(input);
-  app.editorOverlayForceOpenCellId = String(input.id || '').toUpperCase();
-  app.startEditingCell(input);
+  app.startEditingCell(input, { forceOverlay: true });
   if (typeof app.syncEditorOverlay === 'function') {
     app.syncEditorOverlay();
   }

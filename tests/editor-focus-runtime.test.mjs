@@ -244,3 +244,75 @@ test('syncEditorOverlay hands off cell typing to the formula bar before the over
   assert.equal(app.editorOverlayPendingFocus, true);
   assert.deepEqual(selectionCalls, [{ start: 8, end: 8, id: 'formula' }]);
 });
+
+test('syncEditorOverlay opens for an empty cell when force-opened', () => {
+  const activeInput = createMockInput('C3', '');
+  activeInput.selectionStart = 0;
+  activeInput.selectionEnd = 0;
+  activeInput.classList = {
+    toggle() {},
+  };
+  activeInput.parentElement.getBoundingClientRect = () => ({
+    left: 10,
+    top: 20,
+    width: 120,
+    height: 24,
+  });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      activeElement: activeInput,
+    },
+  });
+  const app = {
+    activeInput,
+    formulaInput: createMockInput('formula', ''),
+    editorOverlay: {
+      classList: {
+        toggle() {},
+      },
+    },
+    editorOverlayInput: createMockInput('editor-overlay-input-C3', ''),
+    editorOverlayUiState: null,
+    editorOverlayForceOpenCellId: 'C3',
+    tableWrap: {
+      scrollLeft: 0,
+      scrollTop: 0,
+      getBoundingClientRect() {
+        return {
+          left: 0,
+          top: 0,
+          width: 800,
+          height: 600,
+        };
+      },
+    },
+    isEditingCell(target) {
+      return target === activeInput;
+    },
+    isReportActive() {
+      return false;
+    },
+    getEditingSessionDraft() {
+      return '';
+    },
+    getActiveEditorInput() {
+      return activeInput;
+    },
+    canInsertFormulaMention() {
+      return false;
+    },
+    setEditorSelectionRange(start, end, input) {
+      input.selectionStart = start;
+      input.selectionEnd = end;
+    },
+    publishUiState() {},
+  };
+
+  syncEditorOverlay(app);
+
+  assert.equal(app.editorOverlayUiState.visible, true);
+  assert.equal(app.editorOverlayUiState.cellId, 'C3');
+  assert.equal(app.editorOverlayForceOpenCellId, '');
+});

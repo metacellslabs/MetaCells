@@ -282,8 +282,8 @@ export function installEditorMethods(SpreadsheetApp) {
     return getDirectTypeValueRuntime(this, event);
   };
 
-  SpreadsheetApp.prototype.startEditingCell = function (input) {
-    startEditingCellRuntime(this, input);
+  SpreadsheetApp.prototype.startEditingCell = function (input, options) {
+    startEditingCellRuntime(this, input, options);
   };
 
   SpreadsheetApp.prototype.handleCellDirectType = function (input, key, options) {
