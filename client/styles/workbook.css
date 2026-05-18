@@ -2656,13 +2656,18 @@ body.is-column-resizing .col-resize-handle::after {
 }
 
 .report-linked-input {
+  display: block;
+  width: min(100%, 720px);
   border: 1px solid var(--info-border);
   background: var(--panel);
   color: var(--overlay-ink);
   border-radius: var(--control-radius);
-  padding: 4px 8px;
-  min-width: 90px;
+  padding: 8px 10px;
+  min-width: min(100%, 280px);
+  min-height: 92px;
   font-size: var(--type-md);
+  line-height: 1.45;
+  resize: vertical;
 }
 
 .report-file-shell {

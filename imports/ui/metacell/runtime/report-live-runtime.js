@@ -66,7 +66,10 @@ export function setupReportLiveInteractions(app) {
         ? e.target.closest('.report-linked-input')
         : null;
     if (!input) return;
-    if (e.key === 'Enter') {
+    if (
+      e.key === 'Enter' &&
+      (input.tagName !== 'TEXTAREA' || e.metaKey || e.ctrlKey)
+    ) {
       e.preventDefault();
       app.applyLinkedReportInput(input);
       input.blur();

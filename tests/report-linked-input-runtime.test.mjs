@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { registerMethods, getMethodHandler } from '../lib/rpc.js';
 import {
   createLinkedReportFileElement,
+  createLinkedReportInputElement,
   refreshLinkedReportInputValue,
 } from '../imports/ui/metacell/runtime/report-linked-input-runtime.js';
 
@@ -44,6 +45,12 @@ function createFakeElement(tagName) {
     textContent: '',
     title: '',
     type: '',
+    value: '',
+    placeholder: '',
+    readOnly: false,
+    disabled: false,
+    rows: 0,
+    spellcheck: false,
     src: '',
     alt: '',
     appendChild(child) {
@@ -68,6 +75,42 @@ function createFakeElement(tagName) {
   };
   return element;
 }
+
+test('createLinkedReportInputElement uses a multiline textarea for idea-sized report inputs', () => {
+  const originalDocument = global.document;
+  global.document = {
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  try {
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return 'Draft a launch-week short video idea';
+        },
+        getCellMeta() {
+          return null;
+        },
+      },
+    });
+
+    const input = createLinkedReportInputElement(app, {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      placeholder: 'Idea',
+    });
+
+    assert.equal(input.tagName, 'TEXTAREA');
+    assert.equal(input.rows, 3);
+    assert.equal(input.value, 'Draft a launch-week short video idea');
+    assert.equal(input.placeholder, 'Idea');
+    assert.equal(input.className, 'report-linked-input');
+  } finally {
+    global.document = originalDocument;
+  }
+});
 
 test('report linked input refresh prefers payload hydration when the local cell has a payload ref', async () => {
   const originalCellPayload = getMethodHandler('sheets.cellPayload');

@@ -71,11 +71,12 @@ export function injectLinkedInputsFromPlaceholders(app, root) {
 }
 
 export function createLinkedReportInputElement(app, inputResolved) {
-  var linked = document.createElement('input');
-  linked.type = 'text';
+  var linked = document.createElement('textarea');
   linked.className = 'report-linked-input';
   linked.disabled = false;
   linked.readOnly = false;
+  linked.rows = 3;
+  linked.spellcheck = true;
   linked.dataset.sheetId = inputResolved.sheetId;
   linked.dataset.cellId = inputResolved.cellId;
   linked.dataset.key = inputResolved.sheetId + ':' + inputResolved.cellId;
