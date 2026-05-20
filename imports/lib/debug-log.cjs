@@ -1,9 +1,5 @@
-const debugLogBlocks = require('../../debug-log-blocks.json');
-
 function getDebugLogBlocks() {
-  return debugLogBlocks && typeof debugLogBlocks === 'object'
-    ? debugLogBlocks
-    : {};
+  return {};
 }
 
 function isDebugLogBlockEnabled(blockName) {

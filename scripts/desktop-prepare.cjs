@@ -1020,7 +1020,7 @@ async function stageServerBundle() {
   removeDirRobust(bundleRoot);
   ensureDir(bundleRoot);
 
-  const filesToCopy = ['server.js', 'worker.js', 'debug-log-blocks.json'];
+  const filesToCopy = ['server.js', 'worker.js'];
   for (const file of filesToCopy) {
     const src = path.join(projectRoot, file);
     if (fs.existsSync(src)) {

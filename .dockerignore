@@ -16,8 +16,16 @@ templates
 ops
 .tmp-orm-smoke.db
 .tmp-server-smoke.db
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 metacells-runtime.db
 metacells-state.db
 metacells-state.db-shm
 metacells-state.db-wal
+__pycache__
+*.pyc
 output.gif
+debug-log-blocks.json

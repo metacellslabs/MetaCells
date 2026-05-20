@@ -1,9 +1,5 @@
-import debugLogBlocks from '../../debug-log-blocks.json' with { type: 'json' };
-
 function getDebugLogBlocks() {
-  return debugLogBlocks && typeof debugLogBlocks === 'object'
-    ? debugLogBlocks
-    : {};
+  return {};
 }
 
 function isDebugLogBlockEnabledByLocalStorage(blockName) {

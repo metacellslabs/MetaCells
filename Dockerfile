@@ -37,7 +37,6 @@ COPY --from=build /app/server.js ./server.js
 COPY --from=build /app/worker.js ./worker.js
 COPY --from=build /app/index.html ./index.html
 COPY --from=build /app/vite.config.js ./vite.config.js
-COPY --from=build /app/debug-log-blocks.json ./debug-log-blocks.json
 
 RUN mkdir -p /app/.data/artifacts/binary
 
