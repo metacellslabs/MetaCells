@@ -4,6 +4,16 @@ node_modules
 .DS_Store
 meteor/local
 npm-debug.log
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+__pycache__/
+*.pyc
+output.gif
+debug-log-blocks.json
+testing/test_results_*.txt
 _build/
 .tmp-ci/
 tmp/
