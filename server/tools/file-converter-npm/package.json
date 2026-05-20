@@ -31,9 +31,9 @@
   "dependencies": {
     "jszip": "^3.10.1",
     "exceljs": "^4.4.0",
-    "pdf-parse": "^1.1.1",
-    "cheerio": "^1.0.0",
-    "image-size": "^1.1.1"
+    "pdf-parse": "^1.1.4",
+    "cheerio": "^1.2.0",
+    "image-size": "^2.0.2"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
