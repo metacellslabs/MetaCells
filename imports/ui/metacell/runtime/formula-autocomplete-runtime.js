@@ -251,6 +251,53 @@ function restoreFormulaEditorValue(input, value, start, end) {
   }
 }
 
+function isSameFormulaAutocompleteInput(app, state, input) {
+  if (!state || !input) return false;
+  if (state.input === input) return true;
+  if (
+    String(state.inputId || '') &&
+    String(state.inputId || '') === String(input.id || '')
+  ) {
+    return true;
+  }
+  var activeEditor =
+    app && typeof app.getActiveEditorInput === 'function'
+      ? app.getActiveEditorInput()
+      : null;
+  if (activeEditor && activeEditor === input) return true;
+  if (app && input === app.formulaInput) return true;
+  if (app && input === app.editorOverlayInput) return true;
+  if (app && input === app.fullscreenEditor) return true;
+  if (app && input === app.activeInput) return true;
+  return false;
+}
+
+function resolveFormulaAutocompleteInput(app, state, targetInput) {
+  if (targetInput) return targetInput;
+  var activeEditor =
+    app && typeof app.getActiveEditorInput === 'function'
+      ? app.getActiveEditorInput()
+      : null;
+  if (activeEditor && isSameFormulaAutocompleteInput(app, state, activeEditor)) {
+    return activeEditor;
+  }
+  return state && state.input ? state.input : null;
+}
+
+function getFormulaAutocompleteApplyRange(app, state, input) {
+  var ctx = getFormulaAutocompleteContext(app, input);
+  if (ctx) {
+    return {
+      start: ctx.start,
+      end: ctx.end,
+    };
+  }
+  return {
+    start: Number(state && state.start) || 0,
+    end: Number(state && state.end) || 0,
+  };
+}
+
 export function setupFormulaAutocomplete(app) {
   document.addEventListener('mousedown', function (e) {
     if (!app.formulaAutocompleteState) return;
@@ -491,9 +538,7 @@ export function positionFormulaAutocomplete(app, input) {
 export function handleFormulaAutocompleteKeydown(app, e, input) {
   if (
     !app.formulaAutocompleteState ||
-    (app.formulaAutocompleteState.input !== input &&
-      String(app.formulaAutocompleteState.inputId || '') !==
-        String((input && input.id) || ''))
+    !isSameFormulaAutocompleteInput(app, app.formulaAutocompleteState, input)
   ) {
     return false;
   }
@@ -553,13 +598,14 @@ export function handleFormulaAutocompleteKeydown(app, e, input) {
 export function applyFormulaAutocompleteSelection(app, index, targetInput) {
   if (!app.formulaAutocompleteState) return;
   var state = app.formulaAutocompleteState;
-  var input = targetInput || state.input;
+  var input = resolveFormulaAutocompleteInput(app, state, targetInput);
   var item = state.items[index];
   if (!input || !item) return hideFormulaAutocomplete(app);
 
   var value = String(input.value == null ? '' : input.value);
-  var before = value.slice(0, state.start);
-  var after = value.slice(state.end);
+  var range = getFormulaAutocompleteApplyRange(app, state, input);
+  var before = value.slice(0, range.start);
+  var after = value.slice(range.end);
   var baseInsert = before + item.name;
   var hasParens = after.charAt(0) === '(';
   var nextValue = hasParens ? baseInsert + after : baseInsert + '()' + after;

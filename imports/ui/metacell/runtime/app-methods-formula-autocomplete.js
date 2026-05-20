@@ -53,7 +53,10 @@ export function installFormulaAutocompleteMethods(SpreadsheetApp) {
     return handleFormulaAutocompleteKeydownRuntime(this, e, input);
   };
 
-  SpreadsheetApp.prototype.applyFormulaAutocompleteSelection = function (index) {
-    applyFormulaAutocompleteSelectionRuntime(this, index);
+  SpreadsheetApp.prototype.applyFormulaAutocompleteSelection = function (
+    index,
+    input,
+  ) {
+    applyFormulaAutocompleteSelectionRuntime(this, index, input);
   };
 }

@@ -533,6 +533,81 @@ test('formula autocomplete enter applies selection to current editor when state 
   assert.equal(app.formulaAutocompleteState, null);
 });
 
+test('formula autocomplete enter applies selection to overlay when state belongs to source cell', () => {
+  const sourceInput = createMockInput('C3', '=SU');
+  const overlayInput = createMockInput('editor-overlay-input-C3', '=SU');
+  overlayInput.setSelectionRange(3, 3);
+
+  const draftCalls = [];
+  const app = {
+    activeInput: sourceInput,
+    formulaInput: null,
+    editorOverlayInput: overlayInput,
+    fullscreenEditor: null,
+    formulaAutocompleteState: {
+      input: sourceInput,
+      inputId: 'C3',
+      start: 1,
+      end: 3,
+      query: 'SU',
+      items: [
+        {
+          name: 'SUM',
+          signature: 'SUM(value)',
+          signatureSuffix: '(value)',
+          summary: '',
+          aliases: [],
+        },
+      ],
+      activeIndex: 0,
+    },
+    formulaAutocompleteUiState: { visible: true },
+    getActiveEditorInput() {
+      return overlayInput;
+    },
+    syncActiveEditorValue(value) {
+      sourceInput.value = value;
+    },
+    updateEditingSessionDraft(raw, options) {
+      draftCalls.push({ raw, options });
+    },
+    handleCellInputDraft(target, options) {
+      draftCalls.push({
+        id: target.id,
+        origin: options.origin,
+        rawValue: options.rawValue,
+        mentionInputId: options.mentionInput && options.mentionInput.id,
+      });
+      target.value = options.rawValue;
+      return { status: 'synced', raw: options.rawValue };
+    },
+    setEditorSelectionRange(start, end, target) {
+      target.setSelectionRange(start, end);
+    },
+    publishUiState() {},
+  };
+
+  const event = createKeyEvent('Enter');
+  const handled = handleFormulaAutocompleteKeydown(app, event, overlayInput);
+
+  assert.equal(handled, true);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(overlayInput.value, '=SUM()');
+  assert.equal(sourceInput.value, '=SUM()');
+  assert.equal(overlayInput.selectionStart, 5);
+  assert.equal(overlayInput.selectionEnd, 5);
+  assert.deepEqual(draftCalls, [
+    { raw: '=SUM()', options: { origin: 'cell' } },
+    {
+      id: 'C3',
+      origin: 'cell',
+      rawValue: '=SUM()',
+      mentionInputId: 'editor-overlay-input-C3',
+    },
+  ]);
+  assert.equal(app.formulaAutocompleteState, null);
+});
+
 test('cell editor arrows start formula mention navigation at an operator boundary', () => {
   const input = createMockInput('C3', '=A1+');
   input.setSelectionRange(4, 4);
