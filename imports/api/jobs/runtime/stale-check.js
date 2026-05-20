@@ -139,8 +139,7 @@ export function findStaleCellJobByRuntimeToken(job) {
   const currentCreatedAtMs = Number(current.createdAtMs || 0);
   if (
     latestSourceVersion > currentSourceVersion ||
-    latestCreatedAtMs > currentCreatedAtMs ||
-    String(latest.token || '') !== String(current.token || '')
+    latestCreatedAtMs > currentCreatedAtMs
   ) {
     return {
       _id: String(latest.jobId || ''),

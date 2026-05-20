@@ -568,11 +568,15 @@ export function computeAll(app) {
       ? options.trace
       : null;
   var isManualTrigger = !!(options && options.manualTriggerAI);
+  var targetSheetId = String((options && options.targetSheetId) || '').trim();
+  var hintedTargetCellIds = normalizeChangedCellIds(options.targetCellIds);
+  var canComputeFromReport =
+    isManualTrigger && targetSheetId && hintedTargetCellIds.length > 0;
   app.backgroundComputeEnabled = true;
   if (app._computeAllInFlight && !isManualTrigger) {
     return;
   }
-  if (app.isReportActive()) {
+  if (app.isReportActive() && !canComputeFromReport) {
     app.renderReportLiveValues();
     return;
   }
@@ -603,9 +607,10 @@ export function computeAll(app) {
   var requestCache = getRequestRuntimeCache(app);
   var requestToken = ++requestCache.computeToken;
   var activeSheetId =
-    typeof app.getVisibleSheetId === 'function'
+    targetSheetId ||
+    (typeof app.getVisibleSheetId === 'function'
       ? app.getVisibleSheetId()
-      : app.activeSheetId;
+      : app.activeSheetId);
   if (isManualTrigger) {
     app.isManualAIUpdating = true;
     requestCache.manualUpdateToken = requestToken;
@@ -627,7 +632,6 @@ export function computeAll(app) {
       ? options.targetCellIds.length
       : 0,
   });
-  var hintedTargetCellIds = normalizeChangedCellIds(options.targetCellIds);
   debugLog('aiComputeRpc', '[compute-rpc][client]', {
     step: 'sheets.computeGrid.rpc.start',
     strategy: 'computeAll',

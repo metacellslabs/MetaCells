@@ -1184,11 +1184,18 @@ function buildExecutionTargetCellMap(workbookData, changedSignals) {
   return hasTargets ? bySheet : null;
 }
 
-export function invalidateWorkbookDependencies(workbookData, changedSignals) {
+export function invalidateWorkbookDependencies(
+  workbookData,
+  changedSignals,
+  options = {},
+) {
   const targetCellMap = buildTargetCellMap(workbookData, changedSignals);
   if (!targetCellMap) {
     return workbookData;
   }
+  const opts = options && typeof options === 'object' ? options : {};
+  const preserveChangedExplicitAsyncCells =
+    opts.preserveChangedExplicitAsyncCells === true;
 
   const rawStorage = new MemoryWorkbookStorage(workbookData);
   const storageService = new StorageService(rawStorage);
@@ -1215,6 +1222,13 @@ export function invalidateWorkbookDependencies(workbookData, changedSignals) {
       const clearsGeneratedResults = isGeneratedAIResultSource(rawValue, meta);
 
       if (isFormula) {
+        if (
+          preserveChangedExplicitAsyncCells &&
+          isDirectlyChanged &&
+          isExplicitAsyncFormula
+        ) {
+          return;
+        }
         if (clearsGeneratedResults) {
           storageService.clearGeneratedCellsBySource(sheetId, cellId);
         }
@@ -1809,7 +1823,12 @@ export async function computeSheetSnapshot({
   computeAuthorityMode = 'workbookGraph',
   computePolicy = null,
   documentRevision = '',
+  appliedAIResultsByCell = null,
 }) {
+  const appliedAIResults =
+    appliedAIResultsByCell && typeof appliedAIResultsByCell === 'object'
+      ? appliedAIResultsByCell
+      : null;
   const metrics =
     computeMetrics && typeof computeMetrics === 'object'
       ? computeMetrics
@@ -2130,6 +2149,10 @@ export async function computeSheetSnapshot({
   const invalidatedWorkbook = invalidateWorkbookDependencies(
     workbookData,
     changedSignals,
+    {
+      preserveChangedExplicitAsyncCells:
+        String(computeReasonAI || '').trim() === 'ai-result-apply',
+    },
   );
   const rawStorage = new MemoryWorkbookStorage(invalidatedWorkbook);
   const storageService = new StorageService(rawStorage);
@@ -2257,6 +2280,7 @@ export async function computeSheetSnapshot({
               channelPayloads,
               dependencyCollector: sourceDependencyCollector,
               runtimeMeta: sourceRuntimeMeta,
+              appliedAIResultsByCell: appliedAIResults,
             },
           );
           if (
@@ -2617,6 +2641,7 @@ export async function computeSheetSnapshot({
                 channelPayloads,
                 dependencyCollector,
                 runtimeMeta,
+                appliedAIResultsByCell: appliedAIResults,
               },
             );
             if (
@@ -3030,6 +3055,7 @@ export async function computeSheetSnapshot({
               channelPayloads,
               dependencyCollector,
               runtimeMeta,
+              appliedAIResultsByCell: appliedAIResults,
             },
           );
           let cardsResult = null;
@@ -3226,6 +3252,7 @@ export async function computeSheetSnapshot({
                 channelPayloads,
                 dependencyCollector,
                 runtimeMeta,
+                appliedAIResultsByCell: appliedAIResults,
               },
             ),
           );

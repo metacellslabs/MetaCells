@@ -68,6 +68,18 @@ function hasAttachmentFilePreview(attachment, href) {
   return !!String(href || '').trim() && canPreviewAttachmentFile(attachment);
 }
 
+function isWebsiteFormulaSource(rawValue) {
+  return /^=\s*WEBSITE\s*\(/i.test(String(rawValue == null ? '' : rawValue).trim());
+}
+
+function isWebsiteAttachment(attachment) {
+  var meta = attachment && typeof attachment === 'object' ? attachment : null;
+  if (!meta) return false;
+  var generatedAs = String(meta.generatedAs || '').trim().toUpperCase();
+  var type = String(meta.type || '').trim().toLowerCase();
+  return generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0;
+}
+
 function canRunFormula(app, raw) {
   var text = String(raw || '');
   var activeCellId =
@@ -185,6 +197,9 @@ export function buildCellActionMenuItems(app, input) {
   if (!context) return [];
   if (context.attachment) {
     var attachmentItems = [];
+    if (isWebsiteFormulaSource(context.raw) && isWebsiteAttachment(context.attachment)) {
+      attachmentItems.push({ id: 'website-public-link', label: 'Copy Public Link' });
+    }
     if (hasAttachmentFilePreview(context.attachment, context.downloadHref)) {
       attachmentItems.push({ id: 'attachment-file-preview', label: 'Preview File' });
     } else if (context.downloadHref) {
@@ -820,6 +835,12 @@ export function performCellActionMenuItem(app, input, actionId) {
     app.applyAIResultMode(String(action.slice('ai-result:'.length) || 'value'));
   }
   if (action === 'run') app.runFormulaForCell(input);
+  if (
+    action === 'website-public-link' &&
+    typeof app.copyPublicWebsiteCellLink === 'function'
+  ) {
+    app.copyPublicWebsiteCellLink(input);
+  }
   var channelAction = parseChannelActionId(action);
   if (
     channelAction &&

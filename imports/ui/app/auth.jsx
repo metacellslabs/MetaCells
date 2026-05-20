@@ -130,7 +130,9 @@ export function isMarketplaceWorkbookExperimentPath(value) {
   if (segments.length !== 1) return false;
   const params = new URLSearchParams(search);
   return Boolean(
-    normalizeText(params.get('workbook') || params.get('workbookSlug')),
+    normalizeText(
+      params.get('workbookId') || params.get('workbook') || params.get('workbookSlug'),
+    ),
   );
 }
 
@@ -255,14 +257,23 @@ export function AuthProvider({ children }) {
     closeWorkbookEventSocket();
   }, [config.enabled, session && session.accessToken]);
 
-  const login = useCallback((returnTo) => {
+  const login = useCallback((returnTo, provider = '') => {
     if (typeof window === 'undefined') return;
     const finalReturnTo = normalizeText(returnTo) || '/';
     const callbackUrl = new URL('/auth/callback', window.location.origin);
     callbackUrl.searchParams.set('return_to', finalReturnTo);
-    const loginBaseUrl = buildAppApiUrl('/api/auth/google/start');
+    const normalizedProvider = normalizeText(provider).toLowerCase();
+    const loginPaths =
+      config && config.loginPaths && typeof config.loginPaths === 'object'
+        ? config.loginPaths
+        : {};
+    const selectedLoginPath =
+      normalizeText(loginPaths[normalizedProvider]) ||
+      normalizeText(config && config.loginPath) ||
+      '/api/auth/google/start';
+    const loginBaseUrl = buildAppApiUrl(selectedLoginPath);
     const authUrl = new URL(
-      normalizeText(config && config.loginPath) || '/api/auth/google/start',
+      selectedLoginPath,
       /^https?:\/\//i.test(String(loginBaseUrl || '')) ? loginBaseUrl : window.location.origin,
     );
     authUrl.searchParams.set('clientType', 'web');
@@ -277,6 +288,26 @@ export function AuthProvider({ children }) {
     try {
       await fetch(buildAppApiUrl('/api/auth/logout'), { method: 'POST' });
     } catch (_error) {}
+  }, []);
+
+  const deleteAccount = useCallback(async () => {
+    const response = await fetchWithAppAuth(
+      '/api/auth/delete-account',
+      { method: 'POST', cache: 'no-store' },
+      {
+        retryOnUnauthorized: true,
+      },
+    );
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        normalizeText(payload && payload.error) || 'Failed to delete account',
+      );
+    }
+    clearStoredAuthSession();
+    setSession(null);
+    closeWorkbookEventSocket();
+    return payload;
   }, []);
 
   const completeAuthCallback = useCallback(async ({ accessToken, refreshToken, expiresAt }) => {
@@ -309,9 +340,10 @@ export function AuthProvider({ children }) {
     user: session && session.user ? session.user : null,
     login,
     logout,
+    deleteAccount,
     completeAuthCallback,
     refreshSession: hydrateSession,
-  }), [completeAuthCallback, config, hydrateSession, login, logout, ready, session]);
+  }), [completeAuthCallback, config, deleteAccount, hydrateSession, login, logout, ready, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -362,7 +394,6 @@ export function AuthGate({ children }) {
   if (isMarketplaceWorkbookExperimentPath(currentUrl)) {
     return children;
   }
-
   return (
     <AuthScreen
       loading={false}

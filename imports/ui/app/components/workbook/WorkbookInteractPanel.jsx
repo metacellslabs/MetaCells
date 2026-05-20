@@ -148,7 +148,11 @@ function buildAttachmentMedia(attachment) {
   const source = asObject(attachment);
   const type = String(source.type || '').trim().toLowerCase();
   const url = String(
-    source.previewUrl || source.url || source.downloadUrl || '',
+    source.previewUrl ||
+      source.url ||
+      source.downloadUrl ||
+      (source.binaryArtifactId ? `/artifacts/${encodeURIComponent(String(source.binaryArtifactId))}` : '') ||
+      '',
   ).trim();
   const authorizedUrl = buildAppAuthAssetUrl(url);
   if (!authorizedUrl) return null;
@@ -161,12 +165,182 @@ function buildAttachmentMedia(attachment) {
   return null;
 }
 
+function decodeAttachmentValue(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
+  try {
+    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function isHtmlAttachment(attachment) {
+  const source = asObject(attachment);
+  const type = String(source.type || '').trim().toLowerCase();
+  const generatedAs = String(source.generatedAs || '').trim().toUpperCase();
+  const name = String(source.name || '').trim().toLowerCase();
+  return generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0 || /\.html?$/.test(name);
+}
+
+function inferArtifactPreviewKind(attachment, previewKind) {
+  const source = asObject(attachment);
+  const type = String(source.type || '').trim().toLowerCase();
+  const name = String(source.name || '').trim().toLowerCase();
+  const kind = String(previewKind || '').trim().toLowerCase();
+  if (isHtmlAttachment(source)) return 'html';
+  if (kind === 'image' || type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) return 'image';
+  if (kind === 'video' || type.startsWith('video/') || /\.(mp4|mov|m4v|webm|ogg|ogv)$/i.test(name)) return 'video';
+  if (kind === 'pdf' || type === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
+  if (String(source.content || '').trim() || String(source.contentArtifactId || '').trim()) return 'text';
+  return '';
+}
+
+function buildArtifactPreviewUrl(attachment, preview) {
+  const source = asObject(attachment);
+  const previewSource = asObject(preview);
+  const candidates = [
+    source.previewUrl,
+    source.url,
+    source.downloadUrl,
+    source.binaryArtifactId
+      ? `/artifacts/${encodeURIComponent(String(source.binaryArtifactId))}`
+      : '',
+    previewSource.previewUrl,
+    previewSource.url,
+  ];
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = String(candidates[index] || '').trim();
+    if (candidate) return buildAppAuthAssetUrl(candidate);
+  }
+  return '';
+}
+
+function buildArtifactPreviewDescriptor(preview) {
+  const source = asObject(preview);
+  const decoded =
+    decodeAttachmentValue(source.rawValue) ||
+    decodeAttachmentValue(source.value);
+  const attachment = {
+    ...asObject(source.attachment),
+    ...(decoded || {}),
+  };
+  const hasAttachment = !!Object.keys(attachment).length;
+  const previewKind = String(source.kind || '').trim().toLowerCase();
+  const kind = hasAttachment
+    ? inferArtifactPreviewKind(attachment, previewKind)
+    : previewKind === 'image' || previewKind === 'video' || previewKind === 'pdf'
+      ? previewKind
+      : '';
+  if (!kind) return null;
+  const title = String(
+    attachment.name ||
+      source.displayValue ||
+      (kind === 'html' ? 'HTML preview' : 'Generated artifact'),
+  ).trim();
+  const inlineContent =
+    decoded && String(decoded.encoding || 'utf8').toLowerCase() !== 'base64'
+      ? String(decoded.content || '')
+      : String(attachment.content || '');
+  return {
+    kind,
+    title: title || 'Generated artifact',
+    url: buildArtifactPreviewUrl(attachment, source),
+    inlineContent,
+    contentArtifactId: String(attachment.contentArtifactId || '').trim(),
+    pending: source.pending === true || attachment.pending === true || attachment.converting === true,
+  };
+}
+
+function renderArtifactPreviewContent(descriptor, contentState, fullscreen) {
+  if (!descriptor) return null;
+  const className = fullscreen
+    ? 'interact-panel__artifact-fullscreen-body'
+    : 'interact-panel__artifact-body';
+  if (descriptor.pending) {
+    return <div className={`${className} interact-panel__artifact-placeholder`}>Preview is being prepared</div>;
+  }
+  if (descriptor.kind === 'html') {
+    const body = String(
+      descriptor.inlineContent ||
+        (contentState && contentState.status === 'ready' ? contentState.body : ''),
+    );
+    if (!body && contentState && contentState.status === 'loading') {
+      return <div className={`${className} interact-panel__artifact-placeholder`}>Loading preview...</div>;
+    }
+    if (!body && contentState && contentState.status === 'error') {
+      return <div className={`${className} interact-panel__artifact-placeholder`}>{contentState.body || 'Failed to load preview'}</div>;
+    }
+    if (!body) {
+      return <div className={`${className} interact-panel__artifact-placeholder`}>HTML preview is unavailable</div>;
+    }
+    return (
+      <iframe
+        className={`${className} interact-panel__artifact-frame`}
+        title={descriptor.title || 'HTML preview'}
+        srcDoc={body}
+        sandbox=""
+      />
+    );
+  }
+  if (descriptor.kind === 'image' && descriptor.url) {
+    return (
+      <div
+        className={`${className} interact-panel__artifact-media-button`}
+      >
+        <img className="interact-panel__artifact-media" src={descriptor.url} alt="" />
+      </div>
+    );
+  }
+  if (descriptor.kind === 'video' && descriptor.url) {
+    return (
+      <video
+        className={`${className} interact-panel__artifact-media`}
+        src={descriptor.url}
+        controls
+        playsInline
+        preload="metadata"
+      />
+    );
+  }
+  if (descriptor.kind === 'pdf' && descriptor.url) {
+    return (
+      <iframe
+        className={`${className} interact-panel__artifact-frame`}
+        title={descriptor.title || 'PDF preview'}
+        src={descriptor.url}
+      />
+    );
+  }
+  if (descriptor.kind === 'text') {
+    const body = String(
+      descriptor.inlineContent ||
+        (contentState && contentState.status === 'ready' ? contentState.body : ''),
+    );
+    if (!body && contentState && contentState.status === 'loading') {
+      return <div className={`${className} interact-panel__artifact-placeholder`}>Loading preview...</div>;
+    }
+    if (!body && contentState && contentState.status === 'error') {
+      return <div className={`${className} interact-panel__artifact-placeholder`}>{contentState.body || 'Failed to load preview'}</div>;
+    }
+    return <pre className={`${className} interact-panel__artifact-text`}>{body || 'Text preview is unavailable'}</pre>;
+  }
+  return <div className={`${className} interact-panel__artifact-placeholder`}>Preview is unavailable</div>;
+}
+
 export function WorkbookInteractPanel({ workbookUiState, appRef }) {
   const [requests, setRequests] = useState([]);
   const [busyRequestId, setBusyRequestId] = useState('');
   const [draft, setDraft] = useState('');
   const [errorText, setErrorText] = useState('');
   const [activeRequestId, setActiveRequestId] = useState('');
+  const [artifactContentState, setArtifactContentState] = useState({
+    key: '',
+    status: 'idle',
+    body: '',
+  });
+  const [fullscreenArtifact, setFullscreenArtifact] = useState(null);
   const messagesRef = useRef(null);
   const app = appRef && appRef.current ? appRef.current : null;
   const sheetDocumentId = String(app && app.sheetDocumentId ? app.sheetDocumentId : '').trim();
@@ -246,6 +420,18 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
       .includes('updating');
   const previewKind = String(preview.kind || '').trim().toLowerCase();
   const previewMediaUrl = buildPreviewMedia(preview);
+  const artifactPreview = useMemo(() => buildArtifactPreviewDescriptor(preview), [preview]);
+  const artifactPreviewKey = useMemo(() => {
+    if (!artifactPreview) return '';
+    return [
+      activeRequestId,
+      String(preview.iteration || ''),
+      artifactPreview.kind,
+      artifactPreview.contentArtifactId,
+      artifactPreview.inlineContent ? String(artifactPreview.inlineContent).length : '',
+      artifactPreview.url,
+    ].join(':');
+  }, [activeRequestId, artifactPreview, preview.iteration]);
   const normalizedSlots = useMemo(() => normalizeSlotItems(slots), [slots]);
   const wrappedFormula = String(
     interaction.wrappedFormulaSource || interaction.effectiveFormulaSource || '',
@@ -264,8 +450,66 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
   useEffect(() => {
     if (!activeRequest) {
       setDraft('');
+      setFullscreenArtifact(null);
     }
   }, [activeRequest]);
+
+  useEffect(() => {
+    if (!artifactPreview || !artifactPreviewKey) {
+      setArtifactContentState({ key: '', status: 'idle', body: '' });
+      return;
+    }
+    if (artifactPreview.inlineContent || !artifactPreview.contentArtifactId) {
+      setArtifactContentState({
+        key: artifactPreviewKey,
+        status: artifactPreview.inlineContent ? 'ready' : 'idle',
+        body: artifactPreview.inlineContent || '',
+      });
+      return;
+    }
+    let cancelled = false;
+    setArtifactContentState({
+      key: artifactPreviewKey,
+      status: 'loading',
+      body: '',
+    });
+    rpc('artifacts.get', artifactPreview.contentArtifactId)
+      .then((artifact) => {
+        if (cancelled) return;
+        setArtifactContentState({
+          key: artifactPreviewKey,
+          status: 'ready',
+          body: String((artifact && artifact.text) || ''),
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setArtifactContentState({
+          key: artifactPreviewKey,
+          status: 'error',
+          body: String(
+            error && (error.reason || error.message)
+              ? error.reason || error.message
+              : 'Failed to load preview',
+          ),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [artifactPreview, artifactPreviewKey]);
+
+  useEffect(() => {
+    if (!fullscreenArtifact) return undefined;
+    const handleKeydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFullscreenArtifact(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeydown);
+    return () => document.removeEventListener('keydown', handleKeydown);
+  }, [fullscreenArtifact]);
 
   const handleOpenRequest = useCallback((requestId) => {
     setActiveRequestId(String(requestId || '').trim());
@@ -365,6 +609,11 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
     });
   }, [activeRequest, appRef]);
 
+  const activeArtifactContentState =
+    artifactContentState.key === artifactPreviewKey
+      ? artifactContentState
+      : { key: artifactPreviewKey, status: 'idle', body: '' };
+
   if (!requests.length) return null;
 
   return (
@@ -450,7 +699,52 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
                     ))}
                   </div>
                 ) : null}
-                {(previewKind === 'image' || previewKind === 'video' || previewText) ? (
+                {artifactPreview ? (
+                  <div className="interact-panel__quote interact-panel__artifact">
+                    <div className="interact-panel__artifact-head">
+                      <div className="interact-panel__quote-label">Current run preview</div>
+                      <button
+                        type="button"
+                        className="interact-panel__artifact-fullscreen"
+                        onClick={() => setFullscreenArtifact(artifactPreview)}
+                        disabled={artifactPreview.pending}
+                        title="Open fullscreen"
+                        aria-label="Open artifact fullscreen"
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M8 3H3v5" />
+                          <path d="M16 3h5v5" />
+                          <path d="M21 16v5h-5" />
+                          <path d="M8 21H3v-5" />
+                        </svg>
+                      </button>
+                    </div>
+                    <div
+                      className="interact-panel__artifact-preview"
+                      role="button"
+                      tabIndex={artifactPreview.pending ? -1 : 0}
+                      onClick={() => {
+                        if (!artifactPreview.pending) setFullscreenArtifact(artifactPreview);
+                      }}
+                      onKeyDown={(event) => {
+                        if (artifactPreview.pending) return;
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setFullscreenArtifact(artifactPreview);
+                        }
+                      }}
+                    >
+                      {renderArtifactPreviewContent(
+                        artifactPreview,
+                        activeArtifactContentState,
+                        false,
+                      )}
+                    </div>
+                    {previewText ? (
+                      <div className="interact-panel__quote-text">{previewText}</div>
+                    ) : null}
+                  </div>
+                ) : (previewKind === 'image' || previewKind === 'video' || previewText) ? (
                   <div className="interact-panel__quote">
                     <div className="interact-panel__quote-label">Current run preview</div>
                     {previewKind === 'image' && previewMediaUrl ? (
@@ -541,6 +835,40 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
               </button>
             </div>
           </form>
+          {fullscreenArtifact ? (
+            <div
+              className="interact-panel__artifact-fullscreen-overlay"
+              role="dialog"
+              aria-modal="true"
+              aria-label={fullscreenArtifact.title || 'Artifact preview'}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  setFullscreenArtifact(null);
+                }
+              }}
+            >
+              <div className="interact-panel__artifact-fullscreen-panel">
+                <div className="interact-panel__artifact-fullscreen-head">
+                  <div className="interact-panel__artifact-fullscreen-title">
+                    {fullscreenArtifact.title || 'Generated artifact'}
+                  </div>
+                  <button
+                    type="button"
+                    className="interact-panel__artifact-fullscreen-close"
+                    onClick={() => setFullscreenArtifact(null)}
+                    aria-label="Close fullscreen preview"
+                  >
+                    x
+                  </button>
+                </div>
+                {renderArtifactPreviewContent(
+                  fullscreenArtifact,
+                  activeArtifactContentState,
+                  true,
+                )}
+              </div>
+            </div>
+          ) : null}
         </>
       ) : (
         <>

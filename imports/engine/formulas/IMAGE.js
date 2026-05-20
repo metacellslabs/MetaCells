@@ -1,4 +1,5 @@
 import { defineFormula } from './definition.js';
+import { buildPromptFileName } from './prompt-file-name.js';
 
 function buildPendingAttachment(name, statusText) {
   return (
@@ -29,9 +30,10 @@ export default defineFormula({
       helpers.firstScalar(args[0]) == null ? '' : helpers.firstScalar(args[0]),
     ).trim();
     if (!prompt) return '';
+    const fileName = buildPromptFileName(prompt, 'png', cellId || 'image');
     if (options && options.collectDependenciesOnly) {
       return buildPendingAttachment(
-        `${String(cellId || 'image').toLowerCase()}.png`,
+        fileName,
         'Generating image...',
       );
     }
@@ -54,9 +56,9 @@ export default defineFormula({
             ? 'user'
             : 'auto',
       }),
-      fileName: `${String(cellId || 'image').toLowerCase()}.png`,
+      fileName,
       pendingAttachmentSource: buildPendingAttachment(
-        `${String(cellId || 'image').toLowerCase()}.png`,
+        fileName,
         'Generating image...',
       ),
     });

@@ -165,6 +165,10 @@ test('attachment content body stays outside UI snapshot', () => {
     open: true,
     title: 'brief.txt',
     status: 'ready',
+    previewKind: '',
+    sheetId: '',
+    cellId: '',
+    canShare: false,
     bodyVersion: 7,
   });
   assert.equal(
@@ -248,6 +252,58 @@ test('attachment content preview formats generated XLSX payloads', async () => {
     open: true,
     title: 'report.xlsx',
     status: 'ready',
+    previewKind: 'text',
+    sheetId: 'sheet-1',
+    cellId: 'H11',
+    canShare: false,
+    bodyVersion: 2,
+  });
+});
+
+test('HTML attachment content preview is marked for rendered iframe preview', async () => {
+  const app = buildStubApp();
+  app.publishUiState = function () {};
+  app.storage = {
+    getCellValue(sheetId, cellId) {
+      assert.equal(sheetId, 'sheet-1');
+      assert.equal(cellId, 'H12');
+      return (
+        '__ATTACHMENT__:' +
+        JSON.stringify({
+          name: 'website.html',
+          type: 'text/html; charset=utf-8',
+          generated: true,
+          generatedAs: 'WEBSITE',
+          encoding: 'utf8',
+          content:
+            '<!doctype html><html><body><main>Rendered website</main></body></html>',
+        })
+      );
+    },
+    getCellComputedValue() {
+      return '';
+    },
+    getCellDisplayValue() {
+      return 'WEBSITE';
+    },
+  };
+  app.parseAttachmentSource = function (value) {
+    var raw = String(value || '');
+    if (!raw.startsWith('__ATTACHMENT__:')) return null;
+    return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+  };
+
+  await openAttachmentContentPreview(app, 'sheet-1', 'H12');
+
+  assert.match(getAttachmentContentOverlayBody(app), /Rendered website/);
+  assert.deepEqual(app.attachmentContentUiState, {
+    open: true,
+    title: 'website.html',
+    status: 'ready',
+    previewKind: 'html',
+    sheetId: 'sheet-1',
+    cellId: 'H12',
+    canShare: true,
     bodyVersion: 2,
   });
 });
@@ -293,6 +349,10 @@ test('attachment content preview prefers artifact text over inline attachment pl
       open: true,
       title: 'Delivery Report.pdf',
       status: 'ready',
+      previewKind: 'text',
+      sheetId: 'sheet-1',
+      cellId: 'B4',
+      canShare: false,
       bodyVersion: 2,
     });
   } finally {
@@ -341,6 +401,10 @@ test('attachment content preview prefers artifact text over binary-like inline c
       open: true,
       title: 'Delivery Service Level Agreement (SLA).docx',
       status: 'ready',
+      previewKind: 'text',
+      sheetId: 'sheet-1',
+      cellId: 'C7',
+      canShare: false,
       bodyVersion: 2,
     });
   } finally {

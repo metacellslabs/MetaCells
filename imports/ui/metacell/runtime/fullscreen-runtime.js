@@ -73,9 +73,29 @@ function insertLinePrefix(textarea, prefix) {
   textarea.setSelectionRange(lineStart, lineStart + prefixed.length);
 }
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderMarkdownForApp(app, text) {
+  if (app && typeof app.renderMarkdown === 'function') {
+    return app.renderMarkdown(text);
+  }
+  if (app && app.grid && typeof app.grid.renderMarkdown === 'function') {
+    return app.grid.renderMarkdown(text);
+  }
+  return escapeHtml(text).replace(/\r\n?|\n/g, '<br>');
+}
+
 function syncFullscreenPreview(app) {
   if (!app.fullscreenEditor || !app.fullscreenPreview) return;
-  app.fullscreenPreview.innerHTML = app.renderMarkdown(
+  app.fullscreenPreview.innerHTML = renderMarkdownForApp(
+    app,
     app.fullscreenEditor.value || '',
   );
 }

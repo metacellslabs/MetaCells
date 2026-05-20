@@ -193,6 +193,23 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function normalizeListEnv(value) {
+  return normalizeText(value)
+    .split(',')
+    .map((item) => normalizeText(item).toLowerCase())
+    .filter(Boolean);
+}
+
+function getDisabledChannelConnectorIds() {
+  if (typeof process === 'undefined' || !process || !process.env) return [];
+  return normalizeListEnv(process.env.METACELLS_DISABLED_CHANNEL_CONNECTORS);
+}
+
+function getDisabledExtensionPackageIds() {
+  if (typeof process === 'undefined' || !process || !process.env) return [];
+  return normalizeListEnv(process.env.METACELLS_DISABLED_EXTENSION_PACKAGES);
+}
+
 function getProfileIdFromRuntime() {
   const globalProfile = normalizeText(
     globalThis &&
@@ -226,6 +243,9 @@ export function getActiveExtensionProfile() {
 export function isExtensionPackageAvailable(packageId) {
   const normalizedPackageId = normalizeText(packageId);
   if (!normalizedPackageId) return false;
+  if (getDisabledExtensionPackageIds().includes(normalizedPackageId.toLowerCase())) {
+    return false;
+  }
   const profile = getActiveExtensionProfile();
   if (profile && profile.allowAll) return true;
   const packages = Array.isArray(profile && profile.packages) ? profile.packages : [];
@@ -257,6 +277,10 @@ export function isChannelConnectorAvailable(connectorOrId) {
     connectorOrId && typeof connectorOrId === 'object'
       ? connectorOrId.id
       : connectorOrId;
+  const normalizedConnectorId = normalizeText(connectorId).toLowerCase();
+  if (normalizedConnectorId && getDisabledChannelConnectorIds().includes(normalizedConnectorId)) {
+    return false;
+  }
   const packageId = getChannelPackageId(connectorId);
   return !!packageId && isExtensionPackageAvailable(packageId);
 }

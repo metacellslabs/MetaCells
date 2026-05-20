@@ -793,7 +793,7 @@ Formula kinds:
 - `range`: `FILTER`, `VLOOKUP`, `XLOOKUP`, `INDEX`, `VECLOOKUPS`.
 - `ai_text`: `askAI`, `ASK`, `PERSON`, `BRAINSTORM`, list/table AI.
 - `ai_media`: `IMAGE`, `VIDEO`, `AUDIO`.
-- `document_generation`: `PDF`, `DOCX`, `FILE`.
+- `document_generation`: `PDF`, `DOCX`, `FILE`, `WEBSITE`.
 - `channel_action`: `INSTAGRAM_POST`, `LINKEDIN_POST`, voice/call sends.
 - `external_read`: comments, Google Drive reads, cards/feed formulas.
 - `human_action`: `CONFIRM`, `INTERACT`.
@@ -835,6 +835,133 @@ operation fingerprint are unchanged.
 
 Operation graph is optional for correctness during migration. Cell-level fallback
 must still work.
+
+### Real Workflow Formula Examples
+
+These examples show the intended product-level authoring shape. Some formulas are
+native low-level primitives (`PERSON`, `BRAINSTORM`, `CONFIRM`, `INSTAGRAM_POST`,
+`CALL`, `NEWFORMULA`). Others are installed virtual formulas that can be created
+from reusable workbook patterns and exposed as simpler business functions.
+
+Instagram launch workflow:
+
+```js
+A1 = "SME founder who runs a 12-person logistics company and wants fewer manual operations handoffs"
+A2 = "Create an Instagram carousel post that earns qualified demo conversations for MetaCells"
+A3 = PERSON("Practical B2B growth marketer for Nordic SME founders", [@product_info, @sales_deck])
+A4 = PERSON("Skeptical SME founder; reject vague AI claims and ask for concrete operational payoff", [@customer_notes])
+A5 = BRAINSTORM(
+       @A2,
+       [@product_info, @sales_deck, @customer_notes],
+       [@A3, @A4],
+       "rounds=2; guidanceScale=2; outcome=instagram content brief with hook, proof, CTA"
+     )
+B1 = IMAGE("Square Instagram carousel cover for MetaCells: spreadsheet cells becoming an operations workflow dashboard")
+B2 = askAI("Write a concise Instagram caption from this brief. Include one practical CTA to book a workflow audit.", @A5)
+B3 = CONFIRM(
+       "Publish this Instagram post?",
+       @B1,
+       INSTAGRAM_POST(@B1, @B2)
+     )
+```
+
+Lead qualification and call workflow:
+
+```js
+C1 = PERSON("Operations consultant who qualifies logistics SMEs for workflow automation audits", [@sales_deck, @product_info])
+C2 = BRAINSTORM(
+       "Find concrete call angles for a Finnish logistics SME founder",
+       [@lead_profile, @sales_deck, @product_info],
+       [@C1, "Founder persona: busy, cost-aware, hates generic software demos"],
+       "rounds=2; outcome=call objective, opening, discovery questions, success criteria"
+     )
+C3 = askAI("Turn this call plan into a short voice agent task. Include stop conditions and desired next step.", @C2)
+C4 = CONFIRM(
+       "Call this lead and try to book an intro?",
+       CALL(@lead_phone, @C3)
+     )
+```
+
+Product-level virtual formulas can hide the plumbing while keeping dependencies,
+human gates, and channel effects explicit in the operation graph:
+
+```js
+Z1 = NEWFORMULA(
+       "GENERATE_INSTAGRAM_DEMO_PIPELINE",
+       [@target_audience, @campaign_goal, @product_info, @sales_deck, @lead_profile, @lead_phone],
+       [@instagram_brief, @instagram_caption, @publish_confirmation, @call_plan, @call_confirmation]
+     )
+
+Y1 = GENERATE_INSTAGRAM_DEMO_PIPELINE(
+       target_audience="SME founders",
+       campaign_goal="increase qualified demo calls",
+       product_context=@product_info,
+       reference_materials=@sales_deck,
+       lead=@lead_profile,
+       phone=@lead_phone
+     )
+```
+
+The same pattern can be decomposed into smaller business formulas:
+
+```js
+=GENERATE_IDEA(
+  target_audience="SME founders",
+  goal="increase qualified demo calls",
+  product_context=@product_info,
+  reference_materials=@sales_deck
+)
+
+=CREATE_CONTENT(
+  channel="instagram",
+  campaign_goal="book workflow automation audits",
+  audience="Nordic SME founders",
+  tone="practical",
+  source_brief=@generated_idea,
+  product_context=@product_info
+)
+
+=CONFIRM(
+  "Publish Instagram post?",
+  @instagram_image,
+  PUBLISH(
+    channel="instagram_business_account",
+    content=@instagram_post,
+    media=@instagram_image,
+    schedule="next Tuesday 09:00",
+    approval_mode="manager_review"
+  )
+)
+
+=GENERATE_LEAD(
+  segment="logistics SMEs",
+  geography="Finland + Sweden",
+  role="Founder or Head of Operations",
+  offer="workflow automation audit",
+  product_context=@product_info
+)
+
+=OUTREACH(
+  channel="voice_call",
+  lead=@lead,
+  personalization_source=@sales_deck,
+  company_context=@product_info,
+  message_goal="book intro call"
+)
+
+=website("Landing page for a workflow automation audit offer. Use the audience, proof points, and CTA from the campaign brief.", @generated_idea)
+```
+
+The compiler should lower these virtual formulas into ordinary operation plans:
+AI text/media operations, artifact reads, connector actions, scheduled work, and
+`CONFIRM` gates. Virtual formulas improve authoring ergonomics; they must not hide
+side effects from CalcGraph, Run Service, or Human Action Service.
+
+`website(description, ...context)` returns a typed HTML artifact, not raw executable
+DOM state. The artifact can be previewed as rendered HTML in a sandbox that disables
+JavaScript and external active content. The formula should expose dependencies on
+the description and any referenced context cells, and its operation plan should make
+HTML generation, sanitization, artifact storage, and preview rendering explicit.
 
 ## Frontend Architecture
 
@@ -1446,10 +1573,13 @@ Do not migrate by rewriting everything at once.
 6. Move normal recompute execution onto CalcGraph.
 7. Introduce RunService as source of async truth.
 8. Move new artifact outputs to typed ArtifactRef.
-9. Add operation graph for nested effectful formulas.
-10. Collapse recompute entrypoints behind explicit policies.
-11. Migrate persisted runtime projection with read-old/write-new compatibility.
-12. Remove old fields and fallback code after compatibility window.
+9. Add `website(description, ...context)` as a document-generation formula that
+   returns a sanitized HTML ArtifactRef and supports sandboxed rendered preview
+   without JavaScript.
+10. Add operation graph for nested effectful formulas.
+11. Collapse recompute entrypoints behind explicit policies.
+12. Migrate persisted runtime projection with read-old/write-new compatibility.
+13. Remove old fields and fallback code after compatibility window.
 
 ## Required Skills And Ownership
 

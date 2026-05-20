@@ -21,6 +21,10 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const AUTH_SESSION_JSON_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_JSON';
 const AUTH_SESSION_FILE_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_FILE';
 const BROWSER_PROFILE_DIR_ENV_NAME = 'METACELLS_CELL_STATE_BROWSER_PROFILE_DIR';
+const DEBUG_AUTH_TOKEN_ENV_NAME = 'METACELLS_CELL_STATE_DEBUG_AUTH_TOKEN';
+const DEBUG_AUTH_EMAIL_ENV_NAME = 'METACELLS_CELL_STATE_DEBUG_AUTH_EMAIL';
+const SERVER_DEBUG_AUTH_TOKEN_ENV_NAME = 'METACELLS_DEBUG_AUTH_TOKEN';
+const DEFAULT_DEBUG_AUTH_EMAIL = 'zentelechia@gmail.com';
 
 let outputFraming = 'content-length';
 
@@ -371,6 +375,60 @@ async function refreshAuthSessionJsonForTarget(authSessionJson, targetUrl) {
   return nextSessionJson;
 }
 
+function readDebugAuthTokenFromEnv() {
+  return (
+    normalizeOptionalString(process.env[DEBUG_AUTH_TOKEN_ENV_NAME]) ||
+    normalizeOptionalString(process.env[SERVER_DEBUG_AUTH_TOKEN_ENV_NAME])
+  );
+}
+
+function readDebugAuthEmailFromEnv() {
+  return normalizeOptionalString(process.env[DEBUG_AUTH_EMAIL_ENV_NAME]) || DEFAULT_DEBUG_AUTH_EMAIL;
+}
+
+function appendOneTimeTokenToUrl(targetUrl, token) {
+  const normalizedToken = normalizeOptionalString(token);
+  if (!normalizedToken) return targetUrl;
+  const parsed = new URL(targetUrl);
+  parsed.searchParams.set('one_time_token', normalizedToken);
+  return parsed.toString();
+}
+
+async function issueDebugOneTimeTokenForTarget(targetUrl) {
+  const debugAuthToken = readDebugAuthTokenFromEnv();
+  if (!debugAuthToken) return null;
+  const email = readDebugAuthEmailFromEnv();
+  if (!email) return null;
+  const tokenUrl = new URL('/api/auth/debug/one-time-token', targetUrl).toString();
+  const response = await fetch(tokenUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${debugAuthToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      `Debug auth token request failed for ${new URL(targetUrl).origin}: ${
+        normalizeOptionalString(payload && (payload.error || payload.errorType)) ||
+        response.statusText ||
+        response.status
+      }`,
+    );
+  }
+  const token = normalizeOptionalString(payload && payload.token);
+  if (!token) {
+    throw new Error('Debug auth token response did not include a one-time token.');
+  }
+  return {
+    token,
+    email,
+    expiresAt: normalizeOptionalString(payload && payload.expiresAt),
+  };
+}
+
 async function resolveWorkbookTarget(args) {
   const rawUrl = normalizeOptionalString(args.url);
   const sheetId = normalizeOptionalString(args.sheet_id);
@@ -535,8 +593,13 @@ async function runGetCellState(argumentsObject) {
     readAuthSessionJsonFromEnv(),
     target.url,
   );
+  const debugAuth =
+    authSessionJson || normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME])
+      ? null
+      : await issueDebugOneTimeTokenForTarget(target.url);
+  const captureUrl = debugAuth ? appendOneTimeTokenToUrl(target.url, debugAuth.token) : target.url;
   const snapshot = await captureWorkbookDebugSnapshot({
-    url: target.url,
+    url: captureUrl,
     tabId: normalizeOptionalString(args.tab_id),
     cells: [cellAddress],
     waitMs: normalizeNonNegativeInteger(args.wait_ms, 1500),
@@ -559,6 +622,17 @@ async function runGetCellState(argumentsObject) {
       url: target.url,
       baseUrl: target.baseUrl,
       resolvedFrom: target.resolvedFrom,
+      auth: debugAuth
+        ? {
+            mode: 'debug_one_time_token',
+            email: debugAuth.email,
+            expiresAt: debugAuth.expiresAt,
+          }
+        : authSessionJson
+          ? { mode: 'auth_session' }
+          : normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME])
+            ? { mode: 'browser_profile' }
+            : { mode: 'none' },
     },
     capturedAt: snapshot?.capturedAt || '',
     location: snapshot?.location || null,
@@ -596,6 +670,11 @@ async function runStatus(argumentsObject) {
       [BROWSER_PROFILE_DIR_ENV_NAME]: process.env[BROWSER_PROFILE_DIR_ENV_NAME]
         ? '<configured>'
         : '',
+      [DEBUG_AUTH_TOKEN_ENV_NAME]: process.env[DEBUG_AUTH_TOKEN_ENV_NAME] ? '<configured>' : '',
+      [SERVER_DEBUG_AUTH_TOKEN_ENV_NAME]: process.env[SERVER_DEBUG_AUTH_TOKEN_ENV_NAME]
+        ? '<configured>'
+        : '',
+      [DEBUG_AUTH_EMAIL_ENV_NAME]: normalizeOptionalString(process.env[DEBUG_AUTH_EMAIL_ENV_NAME]),
     },
     selectedBaseUrl: reachable ? reachable.baseUrl : '',
     candidates,

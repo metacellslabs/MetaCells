@@ -209,6 +209,16 @@ provider keys can also be entered from `/admin`. Real env vars still take
 precedence. This local bridge is disabled by default when `NODE_ENV=production`
 unless `METACELLS_LOAD_ADMIN_SETTINGS_OVERRIDES=true` is set.
 
+To disable specific channel connectors in production without changing the active
+extension profile, set:
+
+```env
+METACELLS_DISABLED_CHANNEL_CONNECTORS=google-places,cards,wise-cards,revolut-cards
+```
+
+Connector ids listed here are removed from both the channel connector registry
+and the server handler registry after `web` and `worker` restart.
+
 Artifact storage defaults to the app data volume:
 
 - `METACELLS_ARTIFACT_STORAGE_DRIVER=local-file`

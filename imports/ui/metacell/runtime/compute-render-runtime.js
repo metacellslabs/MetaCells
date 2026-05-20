@@ -166,6 +166,7 @@ export function buildRenderSignature(app, model) {
       model.channelBinding && model.channelBinding.mode
         ? String(model.channelBinding.mode)
         : '',
+    callRecordingUrl: String(model.callRecordingUrl || ''),
     availableChannelLabels: availableChannelLabels,
   });
 }
@@ -372,6 +373,7 @@ export function applyComputedCellRender(app, input, options) {
         typeof app.openConfirmationRequestForCell === 'function'
           ? app.openConfirmationRequestForCell
           : null,
+      callRecordingUrl: model.callRecordingUrl,
     },
   );
   if (cell) {

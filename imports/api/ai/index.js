@@ -65,6 +65,12 @@ import {
 } from './brainstorm-orchestrator.js';
 import { normalizeBrainstormSessionJob } from './brainstorm-session-view.js';
 import { getPersonProfileSystemPrompt } from './person-profile.js';
+import {
+  buildBedrockInvokeRequest,
+  extractNovaResponseText,
+  getBedrockModelId,
+  isNativeBedrockProvider,
+} from './bedrock-runtime.js';
 
 const URL_MARKDOWN_MAX_CHARS = 50000;
 const URL_FETCH_TIMEOUT_MS = 60_000;
@@ -219,13 +225,16 @@ async function loadWorkbookForQueueMeta(queueMeta) {
   return loadSheetDocumentStorageHook(meta.sheetDocumentId);
 }
 
-async function collectChangedCellIdsForQueueMeta(queueMeta) {
+async function collectChangedCellIdsForQueueMeta(queueMeta, workbookOverride = null) {
   const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
   if (!meta || !meta.sheetDocumentId || !meta.activeSheetId || !meta.sourceCellId) {
     return [];
   }
   try {
-    const workbook = await loadWorkbookForQueueMeta(meta);
+    const workbook =
+      workbookOverride && typeof workbookOverride === 'object'
+        ? workbookOverride
+        : await loadWorkbookForQueueMeta(meta);
     if (!workbook) return [];
     const affected = collectAffectedCellKeysFromSignals(workbook, [
       {
@@ -700,6 +709,7 @@ function getProviderMissingApiKeyMessage(provider, capabilityLabel = 'AI request
 }
 
 function providerRequiresApiKey(provider) {
+  if (isNativeBedrockProvider(provider)) return false;
   return !!(
     provider &&
     provider.auth &&
@@ -845,38 +855,11 @@ export async function fetchTextProviderCompletion(messages, settingsContext, tim
   );
   assertProviderConfiguredForRequest(provider, 'text generation');
   const model = await fetchModelFromServer(null, settingsContext);
-  const requestBaseUrl =
-    provider.type === 'lm_studio'
-      ? provider.baseUrl
-      : String(provider.baseUrl || '');
-  let requestUrl =
-    provider.type === 'gemini'
-      ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
-      : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
-  if (provider.type === 'gemini' && provider.apiKey) {
-    requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
-  }
-  const requestHeaders = { 'Content-Type': 'application/json' };
-  if (
-    isOpenAICompatibleProviderType(provider.type) && provider.apiKey
-  ) {
-    requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
-  }
-  if (provider.type === 'gemini' && provider.apiKey) {
-    requestHeaders['X-goog-api-key'] = provider.apiKey;
-  }
-  const requestBody = JSON.stringify(
-    provider.type === 'gemini'
-      ? buildGeminiRequestPayload(messages)
-      : {
-          model,
-          messages,
-        },
-  );
-  const response = await fetchAIProviderJson(requestUrl, {
+  const request = buildTextProviderRequest(provider, model, messages);
+  const response = await fetchAIProviderJson(request.requestUrl, {
     method: 'POST',
-    headers: requestHeaders,
-    body: requestBody,
+    headers: request.requestHeaders,
+    body: request.requestBody,
     timeoutMs,
   });
   if (!response.ok) {
@@ -884,7 +867,9 @@ export async function fetchTextProviderCompletion(messages, settingsContext, tim
   }
   const data = await response.json();
   const text =
-    provider.type === 'gemini'
+    isNativeBedrockProvider(provider)
+      ? extractNovaResponseText(data)
+      : provider.type === 'gemini'
       ? String(extractGeminiResponseText(data) || '').trim()
       : String(extractChatCompletionText(data) || '').trim();
   return {
@@ -2179,6 +2164,137 @@ function normalizeAIOutputText(value) {
     .trim();
 }
 
+function unwrapAIOutputContent(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (value.__jobResultEnvelope === true) {
+    return unwrapAIOutputContent(value.result);
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'result')) {
+    return unwrapAIOutputContent(value.result);
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'content')) {
+    return unwrapAIOutputContent(value.content);
+  }
+  if (value.accepted === true) return '';
+  return value;
+}
+
+function normalizeWebsiteContextArtifacts(value) {
+  return (Array.isArray(value) ? value : [])
+    .map((item) => {
+      const source = item && typeof item === 'object' ? item : {};
+      const artifactId = String(source.artifactId || '').trim();
+      if (!artifactId) return null;
+      return {
+        artifactId,
+        name: String(source.name || '').trim(),
+        type: String(source.type || '').trim(),
+        kind: String(source.kind || '').trim(),
+        cellRef: String(source.cellRef || '').trim(),
+        placeholder:
+          String(source.placeholder || '').trim() ||
+          `{{WEBSITE_ASSET:${artifactId}}}`,
+      };
+    })
+    .filter(Boolean);
+}
+
+function buildPublicWebsiteAssetPath(queueMeta, artifactId) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  const sheetDocumentId = String(meta.sheetDocumentId || '').trim();
+  const activeSheetId = String(meta.activeSheetId || '').trim();
+  const sourceCellId = String(meta.sourceCellId || '').trim().toUpperCase();
+  const id = String(artifactId || '').trim();
+  if (!sheetDocumentId || !activeSheetId || !sourceCellId || !id) return '';
+  return (
+    '/public/website-asset/' +
+    encodeURIComponent(sheetDocumentId) +
+    '/' +
+    encodeURIComponent(activeSheetId) +
+    '/' +
+    encodeURIComponent(sourceCellId) +
+    '/' +
+    encodeURIComponent(id)
+  );
+}
+
+function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
+  let html = String(content == null ? '' : content);
+  normalizeWebsiteContextArtifacts(artifacts).forEach((artifact) => {
+    const replacement = buildPublicWebsiteAssetPath(queueMeta, artifact.artifactId);
+    if (!replacement) return;
+    [
+      artifact.placeholder,
+      `{{WEBSITE_ASSET:${artifact.artifactId}}}`,
+    ]
+      .filter(Boolean)
+      .forEach((placeholder) => {
+        html = html.split(placeholder).join(replacement);
+      });
+  });
+  return html;
+}
+
+function normalizeGeneratedWebsiteHtml(content, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const unwrapped = unwrapAIOutputContent(content);
+  let source = String(unwrapped == null ? '' : unwrapped).trim();
+  const attachment = parseAttachmentSourceValue(source);
+  if (attachment && typeof attachment.content === 'string') {
+    source = attachment.content;
+  }
+  source = source
+    .replace(/^```(?:html)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  source = replaceWebsiteAssetPlaceholders(
+    source,
+    opts.websiteContextArtifacts,
+    opts.queueMeta,
+  );
+  const lower = source.toLowerCase();
+  const doctypeIndex = lower.indexOf('<!doctype');
+  const htmlIndex = lower.indexOf('<html');
+  let startIndex = -1;
+  if (doctypeIndex >= 0 && htmlIndex >= 0) {
+    startIndex = Math.min(doctypeIndex, htmlIndex);
+  } else {
+    startIndex = doctypeIndex >= 0 ? doctypeIndex : htmlIndex;
+  }
+  if (startIndex > 0) source = source.slice(startIndex).trim();
+  const endIndex = source.toLowerCase().lastIndexOf('</html>');
+  if (endIndex >= 0) source = source.slice(0, endIndex + 7).trim();
+  if (!/^<!doctype/i.test(source) && !/^<html[\s>]/i.test(source)) {
+    source =
+      '<!doctype html><html lang="en"><head><meta charset="utf-8" />' +
+      '<meta name="viewport" content="width=device-width, initial-scale=1" />' +
+      '<title>Generated website</title></head><body>' +
+      source +
+      '</body></html>';
+  }
+  return source
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*"[^"]*"/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*'[^']*'/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*[^\s>]+/gi, '');
+}
+
+function buildWebsiteAttachmentSource(content, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const websiteContextArtifacts = normalizeWebsiteContextArtifacts(
+    opts.websiteContextArtifacts,
+  );
+  return buildAttachmentSourceValue({
+    name: 'website.html',
+    type: 'text/html; charset=utf-8',
+    content: normalizeGeneratedWebsiteHtml(content, opts),
+    encoding: 'utf8',
+    generated: true,
+    generatedAs: 'WEBSITE',
+    ...(websiteContextArtifacts.length ? { websiteContextArtifacts } : {}),
+  });
+}
+
 function extractFirstNumericToken(text) {
   const source = normalizeAIOutputText(text)
     .replace(/\*\*/g, '')
@@ -2199,12 +2315,16 @@ function normalizeDateOutput(text) {
   return `${year}-${month}-${day}`;
 }
 
-function coerceAIOutputForFormat(content, outputFormat) {
+function coerceAIOutputForFormat(content, outputFormat, options) {
   const format = normalizeAIOutputFormat(outputFormat);
-  const rawContent = String(content == null ? '' : content);
+  const unwrappedContent = unwrapAIOutputContent(content);
+  const rawContent = String(unwrappedContent == null ? '' : unwrappedContent);
   const attachment = parseAttachmentSourceValue(rawContent);
   if (attachment) return buildAttachmentSourceValue(attachment);
-  const normalizedContent = normalizeAIOutputText(content);
+  if (format === 'html_attachment') {
+    return buildWebsiteAttachmentSource(rawContent, options);
+  }
+  const normalizedContent = normalizeAIOutputText(unwrappedContent);
   if (!normalizedContent) return normalizedContent;
   if (!format || format === 'text') return normalizedContent;
   if (
@@ -2267,6 +2387,13 @@ async function fetchModelFromServer(providerOverride, settingsContext = null) {
 
   if (provider.type === 'gemini') {
     const model = String(provider.model || 'gemini-flash-latest');
+    cachedModel = { providerKey, model };
+    log('model.provider_default', { model, provider: provider.type });
+    return model;
+  }
+
+  if (provider.type === 'bedrock' && isNativeBedrockProvider(provider)) {
+    const model = getBedrockModelId(provider);
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
@@ -2410,7 +2537,22 @@ function createSourceLockKey(meta) {
 
 function isTaskSourceLocked(task) {
   const key = createSourceLockKey(task && task.queueMeta);
-  return !!(key && aiLockedSources.has(key));
+  if (!key || !aiLockedSources.has(key)) return false;
+  const state = aiLockStateByKey.get(key);
+  const taskOwner = String(
+    task && task.queueMeta && task.queueMeta.editLockOwnerId
+      ? task.queueMeta.editLockOwnerId
+      : '',
+  );
+  if (
+    taskOwner &&
+    state &&
+    state.locked === true &&
+    String(state.owner || '') === taskOwner
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function createQueueIdentity(queueMeta) {
@@ -2736,6 +2878,12 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
   const normalizedFinalContent = coerceAIOutputForFormat(
     finalContent,
     rebuiltPayloadMeta && rebuiltPayloadMeta.outputFormat,
+    {
+      websiteContextArtifacts:
+        (rebuiltPayloadMeta && rebuiltPayloadMeta.websiteContextArtifacts) ||
+        (task && task.queueMeta && task.queueMeta.websiteContextArtifacts),
+      queueMeta: task && task.queueMeta,
+    },
   );
   logAIResultText(task, normalizedFinalContent);
   const debugTraceId = [
@@ -2859,11 +3007,13 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
       });
       return normalizedFinalContent;
     }
-    var changedCellIds = await collectChangedCellIdsForQueueMeta(
-      task.queueMeta,
-    );
+    var latestWorkbook = null;
     try {
-      var latestWorkbook = await loadWorkbookForQueueMeta(task.queueMeta);
+      latestWorkbook = await loadWorkbookForQueueMeta(task.queueMeta);
+      var changedCellIds = await collectChangedCellIdsForQueueMeta(
+        task.queueMeta,
+        latestWorkbook,
+      );
       var patchSheetId = String(task.queueMeta.activeSheetId || '');
       var patchCellId = String(task.queueMeta.sourceCellId || '').toUpperCase();
       var completionPatch = buildAICompletionPatch(
@@ -2875,7 +3025,9 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
       for (var i = 0; i < completionPatch.cellIds.length; i++) {
         pushUniqueCellId(changedCellIds, completionPatch.cellIds[i]);
       }
-    } catch (_error) {}
+    } catch (_error) {
+      changedCellIds = await collectChangedCellIdsForQueueMeta(task.queueMeta);
+    }
     publishWorkbookEvent({
       type: 'workbook.ai.completed',
       sheetDocumentId: task.queueMeta.sheetDocumentId,
@@ -3252,8 +3404,63 @@ function buildPreparedPayloadMetaFromTask(task) {
     cacheKey: String(queueMeta.preparedCacheKey || '').trim(),
     cacheKind,
     outputFormat: String(queueMeta.outputFormat || 'text').trim() || 'text',
+    websiteContextArtifacts: normalizeWebsiteContextArtifacts(
+      queueMeta.websiteContextArtifacts,
+    ),
     cachedContent: '',
   };
+}
+
+function isFastPreparedSheetAITask(task, preparedPayloadMeta) {
+  if (!preparedPayloadMeta) return false;
+  const queueMeta = task && task.queueMeta && typeof task.queueMeta === 'object'
+    ? task.queueMeta
+    : {};
+  const formulaKind = String(queueMeta.formulaKind || '').trim().toLowerCase();
+  if (!['ask', 'list', 'table'].includes(formulaKind)) return false;
+  if (!queueMeta.sheetDocumentId || !queueMeta.activeSheetId || !queueMeta.sourceCellId) {
+    return false;
+  }
+  if (!preparedPayloadMeta.messages || !preparedPayloadMeta.messages.length) {
+    return false;
+  }
+  if (!String(preparedPayloadMeta.cacheKey || '').trim()) return false;
+  if (String(getJobsBackendKind() || '').trim().toLowerCase() !== 'jetstream') {
+    return false;
+  }
+  return true;
+}
+
+function recordAIJobPreflightStep(traceId, task, step, jobStartedAt, extra = {}) {
+  if (!traceId || !step) return;
+  const queueMeta = task && task.queueMeta && typeof task.queueMeta === 'object'
+    ? task.queueMeta
+    : {};
+  const elapsedMs = Object.prototype.hasOwnProperty.call(extra, 'elapsedMs')
+    ? extra.elapsedMs
+    : Date.now() - jobStartedAt;
+  debugLog('aiProviderTiming', '[ai-provider][server]', {
+    traceId,
+    step,
+    elapsedMs,
+    ...extra,
+  });
+  Promise.resolve()
+    .then(() =>
+      recordAIProfileEvent({
+        traceId,
+        source: 'aiProviderTiming',
+        step,
+        sheetDocumentId: String(queueMeta.sheetDocumentId || ''),
+        activeSheetId: String(queueMeta.activeSheetId || ''),
+        sourceCellId: String(queueMeta.sourceCellId || ''),
+        formulaKind: String(queueMeta.formulaKind || ''),
+        triggeredBy: String(queueMeta.triggeredBy || ''),
+        elapsedMs,
+        createdAt: new Date(),
+      }),
+    )
+    .catch(() => {});
 }
 
 async function findNewerQueuedJobForQueueIdentity(job, queueMeta) {
@@ -3322,16 +3529,23 @@ async function findNewerJobForQueueMeta(job, queueMeta) {
     },
     {
       sort: { createdAt: -1, updatedAt: -1 },
-      limit: 1,
+      limit: 10,
       fields: {
         _id: 1,
         createdAt: 1,
         dedupeKey: 1,
         status: 1,
+        resultMeta: 1,
       },
     },
   ).fetchAsync();
-  return Array.isArray(rows) && rows.length ? rows[0] : null;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (isInvalidCompletedSheetAIJob(row)) continue;
+    return row;
+  }
+  return null;
 }
 
 async function findLatestActiveJobForQueueMeta(queueMeta, excludeJobId = '') {
@@ -3515,6 +3729,12 @@ async function drainQueue() {
 }
 
 function buildTextProviderRequest(provider, model, messages) {
+  if (isNativeBedrockProvider(provider)) {
+    return buildBedrockInvokeRequest(provider, model, messages, {
+      maxTokens: Number(process.env.BEDROCK_MAX_TOKENS) || 1000,
+      temperature: Number(process.env.BEDROCK_TEMPERATURE),
+    });
+  }
   const requestBaseUrl =
     provider.type === 'lm_studio'
       ? provider.baseUrl
@@ -3632,36 +3852,11 @@ async function fetchTextProviderCompletionForTask({
 
   const data = await response.json();
   const finalContent =
-    provider.type === 'gemini'
+    isNativeBedrockProvider(provider)
+      ? extractNovaResponseText(data)
+      : provider.type === 'gemini'
       ? String(extractGeminiResponseText(data) || '')
       : extractChatCompletionText(data);
-  try {
-    await recordAIUsageAndDebit({
-      userId: billingUserId,
-      provider,
-      modelId: model,
-      capabilityKey: 'text2text',
-      responseData: data,
-      jobId:
-        String(task && task._id ? task._id : '') +
-        (normalizedCallId ? `:${normalizedCallId}` : ''),
-      dedupeKey:
-        String(task && task.key ? task.key : '') +
-        (normalizedCallId ? `:${normalizedCallId}` : ''),
-      queueMeta: task.queueMeta,
-    });
-  } catch (billingError) {
-    log('method.ai.requestChat.billing_record.error', {
-      jobId: String(task && task._id ? task._id : ''),
-      provider: String(provider && provider.type ? provider.type : ''),
-      model,
-      callId: normalizedCallId,
-      message:
-        billingError && billingError.message
-          ? billingError.message
-          : String(billingError),
-    });
-  }
   log('method.ai.requestChat.success', {
     jobId: String(task && task._id ? task._id : ''),
     preview: finalContent.slice(0, 500),
@@ -3693,6 +3888,35 @@ async function fetchTextProviderCompletionForTask({
       callId: normalizedCallId,
     });
   }
+  Promise.resolve()
+    .then(() =>
+      recordAIUsageAndDebit({
+        userId: billingUserId,
+        provider,
+        modelId: model,
+        capabilityKey: 'text2text',
+        responseData: data,
+        jobId:
+          String(task && task._id ? task._id : '') +
+          (normalizedCallId ? `:${normalizedCallId}` : ''),
+        dedupeKey:
+          String(task && task.key ? task.key : '') +
+          (normalizedCallId ? `:${normalizedCallId}` : ''),
+        queueMeta: task.queueMeta,
+      }),
+    )
+    .catch((billingError) => {
+      log('method.ai.requestChat.billing_record.error', {
+        jobId: String(task && task._id ? task._id : ''),
+        provider: String(provider && provider.type ? provider.type : ''),
+        model,
+        callId: normalizedCallId,
+        message:
+          billingError && billingError.message
+            ? billingError.message
+            : String(billingError),
+      });
+    });
   return {
     finalContent,
     effectiveMessages,
@@ -3902,13 +4126,54 @@ async function runAIChatJob(job) {
   const jobStartedAt = Date.now();
   let rebuiltPayloadMeta = null;
   const preparedPayloadMeta = buildPreparedPayloadMetaFromTask(task);
+  const fastPreparedSheetAI = isFastPreparedSheetAITask(
+    task,
+    preparedPayloadMeta,
+  );
+  recordAIJobPreflightStep(
+    providerTraceId,
+    task,
+    'preflight.start',
+    jobStartedAt,
+    {
+      prepared: preparedPayloadMeta ? 1 : 0,
+      fastPreparedSheetAI: fastPreparedSheetAI ? 1 : 0,
+    },
+  );
 
   if (isTaskSourceLocked(task)) {
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.edit_lock.defer',
+      jobStartedAt,
+    );
     return deferJobExecution(500, 'blocked by edit lock');
   }
 
   if (task.queueMeta) {
-    const newerJob = await findNewerQueuedJobForQueueIdentity(job, task.queueMeta);
+    let newerJob = null;
+    if (fastPreparedSheetAI) {
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.superseded_check.skipped_prepared',
+        jobStartedAt,
+      );
+    } else {
+      const supersededStartedAt = Date.now();
+      newerJob = await findNewerQueuedJobForQueueIdentity(job, task.queueMeta);
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.superseded_check.done',
+        jobStartedAt,
+        {
+          elapsedMs: Date.now() - jobStartedAt,
+          phaseMs: Date.now() - supersededStartedAt,
+        },
+      );
+    }
     if (newerJob) {
       log('method.ai.requestChat.skip_superseded', {
         jobId: String(task._id || ''),
@@ -3923,10 +4188,32 @@ async function runAIChatJob(job) {
         providerFetch: false,
       });
     }
-    const olderActiveJob = await findLatestActiveJobForQueueMeta(
-      task.queueMeta,
-      task._id,
-    );
+    let olderActiveJob = null;
+    if (fastPreparedSheetAI) {
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.older_active_check.skipped_prepared',
+        jobStartedAt,
+      );
+    } else {
+      const olderActiveStartedAt = Date.now();
+      olderActiveJob = await findLatestActiveJobForQueueMeta(
+        task.queueMeta,
+        task._id,
+      );
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.older_active_check.done',
+        jobStartedAt,
+        {
+          elapsedMs: Date.now() - jobStartedAt,
+          phaseMs: Date.now() - olderActiveStartedAt,
+          found: olderActiveJob ? 1 : 0,
+        },
+      );
+    }
     if (
       olderActiveJob &&
       olderActiveJob.createdAt &&
@@ -3945,7 +4232,35 @@ async function runAIChatJob(job) {
         providerFetch: false,
       });
     }
-    const dependencyBlock = await getQueuedTaskDependencyBlock(task.queueMeta);
+    let dependencyBlock = null;
+    if (!fastPreparedSheetAI) {
+      const dependencyStartedAt = Date.now();
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.dependency_check.start',
+        jobStartedAt,
+      );
+      dependencyBlock = await getQueuedTaskDependencyBlock(task.queueMeta);
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.dependency_check.done',
+        jobStartedAt,
+        {
+          elapsedMs: Date.now() - jobStartedAt,
+          phaseMs: Date.now() - dependencyStartedAt,
+          blocked: dependencyBlock ? 1 : 0,
+        },
+      );
+    } else {
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.dependency_check.skipped_prepared',
+        jobStartedAt,
+      );
+    }
     if (dependencyBlock) {
       task.queueMeta = {
         ...task.queueMeta,
@@ -3963,6 +4278,12 @@ async function runAIChatJob(job) {
       });
     }
     if (preparedPayloadMeta) {
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.prepared_payload.used',
+        jobStartedAt,
+      );
       rebuiltPayloadMeta = preparedPayloadMeta;
       task.payload = {
         messages: preparedPayloadMeta.messages.map((message) => ({
@@ -3971,7 +4292,29 @@ async function runAIChatJob(job) {
         })),
       };
     } else {
+      const buildPayloadStartedAt = Date.now();
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.build_payload.start',
+        jobStartedAt,
+      );
       const rebuilt = await buildQueuedPayload(task.queueMeta);
+      recordAIJobPreflightStep(
+        providerTraceId,
+        task,
+        'preflight.build_payload.done',
+        jobStartedAt,
+        {
+          elapsedMs: Date.now() - jobStartedAt,
+          phaseMs: Date.now() - buildPayloadStartedAt,
+          hasMessages:
+            rebuilt && Array.isArray(rebuilt.messages) && rebuilt.messages.length
+              ? 1
+              : 0,
+          blocked: rebuilt && rebuilt.blockedByDependencies ? 1 : 0,
+        },
+      );
       if (rebuilt && rebuilt.blockedByDependencies) {
         task.queueMeta = {
           ...task.queueMeta,
@@ -4015,22 +4358,59 @@ async function runAIChatJob(job) {
     });
   }
 
-  if (await shouldSkipQueuedResolvedTask(task.queueMeta, rebuiltPayloadMeta)) {
-    const currentValue = await getResolvedSourceCellValue(task.queueMeta);
-    log('method.ai.requestChat.skip_resolved', {
-      workbook: String(task.queueMeta?.sheetDocumentId || ''),
-      sheet: String(task.queueMeta?.activeSheetId || ''),
-      cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
-      why: String(task.queueMeta?.triggerReason || ''),
-      who: String(task.queueMeta?.triggeredBy || ''),
-    });
-    return buildJobResultEnvelope(currentValue, {
-      reason: 'skip_resolved',
-      providerFetch: false,
-    });
+  if (fastPreparedSheetAI) {
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.skip_resolved.skipped_prepared',
+      jobStartedAt,
+    );
+  } else {
+    const skipResolvedStartedAt = Date.now();
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.skip_resolved.start',
+      jobStartedAt,
+    );
+    const skipResolved = await shouldSkipQueuedResolvedTask(
+      task.queueMeta,
+      rebuiltPayloadMeta,
+    );
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.skip_resolved.done',
+      jobStartedAt,
+      {
+        elapsedMs: Date.now() - jobStartedAt,
+        phaseMs: Date.now() - skipResolvedStartedAt,
+        skipped: skipResolved ? 1 : 0,
+      },
+    );
+    if (skipResolved) {
+      const currentValue = await getResolvedSourceCellValue(task.queueMeta);
+      log('method.ai.requestChat.skip_resolved', {
+        workbook: String(task.queueMeta?.sheetDocumentId || ''),
+        sheet: String(task.queueMeta?.activeSheetId || ''),
+        cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+        why: String(task.queueMeta?.triggerReason || ''),
+        who: String(task.queueMeta?.triggeredBy || ''),
+      });
+      return buildJobResultEnvelope(currentValue, {
+        reason: 'skip_resolved',
+        providerFetch: false,
+      });
+    }
   }
 
   try {
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.done',
+      jobStartedAt,
+    );
     if (providerTraceId) {
       debugLog('aiProviderTiming', '[ai-provider][server]', {
         traceId: providerTraceId,
@@ -4101,61 +4481,41 @@ async function runAIChatJob(job) {
         task.queueMeta && task.queueMeta.dependencies,
       ).length,
     });
-    await recordRecomputeTrace({
-      kind: 'ai-start',
-      reason: String(task.queueMeta?.triggerReason || ''),
-      strategy: 'ai.requestChat',
-      sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
-      activeSheetId: String(task.queueMeta?.activeSheetId || ''),
-      sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
-      forceRefreshAI: true,
-      manualTriggerAI: String(task.queueMeta?.triggeredBy || '') === 'manual',
-      triggeredBy: String(task.queueMeta?.triggeredBy || ''),
-      queueIdentity: String(task.queueMeta?.queueIdentity || ''),
-      cacheKey: String(task.queueMeta?.cacheKey || ''),
-      messagePreview: effectiveMessages
-        .map((message) => {
-          const content = Array.isArray(message.content)
-            ? message.content
-                .map((part) =>
-                  typeof part === 'string' ? part : (part && part.text) || '',
-                )
-                .join('')
-            : message.content;
-          return String(content || '');
-        })
-        .join('\n')
-        .slice(0, 200),
-    });
+    Promise.resolve()
+      .then(() =>
+        recordRecomputeTrace({
+          kind: 'ai-start',
+          reason: String(task.queueMeta?.triggerReason || ''),
+          strategy: 'ai.requestChat',
+          sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
+          activeSheetId: String(task.queueMeta?.activeSheetId || ''),
+          sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+          forceRefreshAI: true,
+          manualTriggerAI: String(task.queueMeta?.triggeredBy || '') === 'manual',
+          triggeredBy: String(task.queueMeta?.triggeredBy || ''),
+          queueIdentity: String(task.queueMeta?.queueIdentity || ''),
+          cacheKey: String(task.queueMeta?.cacheKey || ''),
+          messagePreview: effectiveMessages
+            .map((message) => {
+              const content = Array.isArray(message.content)
+                ? message.content
+                    .map((part) =>
+                      typeof part === 'string' ? part : (part && part.text) || '',
+                    )
+                    .join('')
+                : message.content;
+              return String(content || '');
+            })
+            .join('\n')
+            .slice(0, 200),
+        }),
+      )
+      .catch(() => {});
 
-    const requestBaseUrl =
-      provider.type === 'lm_studio'
-        ? provider.baseUrl
-        : String(provider.baseUrl || '');
-    let requestUrl =
-      provider.type === 'gemini'
-        ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
-        : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
-    if (provider.type === 'gemini' && provider.apiKey) {
-      requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
-    }
-    const requestHeaders = { 'Content-Type': 'application/json' };
-    if (
-      isOpenAICompatibleProviderType(provider.type) && provider.apiKey
-    ) {
-      requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
-    }
-    if (provider.type === 'gemini' && provider.apiKey) {
-      requestHeaders['X-goog-api-key'] = provider.apiKey;
-    }
-    const requestBody = JSON.stringify(
-      provider.type === 'gemini'
-        ? buildGeminiRequestPayload(effectiveMessages)
-        : {
-            model,
-            messages: effectiveMessages,
-          },
-    );
+    const request = buildTextProviderRequest(provider, model, effectiveMessages);
+    const requestUrl = request.requestUrl;
+    const requestHeaders = request.requestHeaders;
+    const requestBody = request.requestBody;
     const fetchStartedAt = Date.now();
     if (providerTraceId) {
       debugLog('aiProviderTiming', '[ai-provider][server]', {
@@ -4216,31 +4576,11 @@ async function runAIChatJob(job) {
 
     const data = await response.json();
     const finalContent =
-      provider.type === 'gemini'
+      isNativeBedrockProvider(provider)
+        ? extractNovaResponseText(data)
+        : provider.type === 'gemini'
         ? String(extractGeminiResponseText(data) || '')
         : extractChatCompletionText(data);
-    try {
-      await recordAIUsageAndDebit({
-        userId: billingUserId,
-        provider,
-        modelId: model,
-        capabilityKey: 'text2text',
-        responseData: data,
-        jobId: String(task && task._id ? task._id : ''),
-        dedupeKey: String(task && task.key ? task.key : ''),
-        queueMeta: task.queueMeta,
-      });
-    } catch (billingError) {
-      log('method.ai.requestChat.billing_record.error', {
-        jobId: String(task && task._id ? task._id : ''),
-        provider: String(provider && provider.type ? provider.type : ''),
-        model,
-        message:
-          billingError && billingError.message
-            ? billingError.message
-            : String(billingError),
-      });
-    }
     log('method.ai.requestChat.success', {
       jobId: String(task && task._id ? task._id : ''),
       preview: finalContent.slice(0, 500),
@@ -4269,6 +4609,30 @@ async function runAIChatJob(job) {
         contentLength: finalContent.length,
       });
     }
+    Promise.resolve()
+      .then(() =>
+        recordAIUsageAndDebit({
+          userId: billingUserId,
+          provider,
+          modelId: model,
+          capabilityKey: 'text2text',
+          responseData: data,
+          jobId: String(task && task._id ? task._id : ''),
+          dedupeKey: String(task && task.key ? task.key : ''),
+          queueMeta: task.queueMeta,
+        }),
+      )
+      .catch((billingError) => {
+        log('method.ai.requestChat.billing_record.error', {
+          jobId: String(task && task._id ? task._id : ''),
+          provider: String(provider && provider.type ? provider.type : ''),
+          model,
+          message:
+            billingError && billingError.message
+              ? billingError.message
+              : String(billingError),
+        });
+      });
     let resultPayloadMeta = rebuiltPayloadMeta;
     if (
       (!resultPayloadMeta || !String(resultPayloadMeta.cacheKey || '').trim()) &&
@@ -5545,7 +5909,7 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
   if (existingExact && existingExact._id) {
     return existingExact;
   }
-  const job = await enqueueDurableJob({
+  let job = await enqueueDurableJob({
     type: 'ai.request_chat',
     payload,
     dedupeKey,
@@ -5553,6 +5917,24 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
     maxAttempts: AI_QUEUE_MAX_RETRIES,
     retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
   });
+  if (normalizedMeta && isInvalidCompletedSheetAIJob(job)) {
+    const retryDedupeKey = [
+      dedupeKey,
+      'retry',
+      Date.now(),
+      randomUUID(),
+    ]
+      .filter(Boolean)
+      .join(':');
+    job = await enqueueDurableJob({
+      type: 'ai.request_chat',
+      payload,
+      dedupeKey: retryDedupeKey,
+      stalePolicy,
+      maxAttempts: AI_QUEUE_MAX_RETRIES,
+      retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+    });
+  }
   const providerTraceId = buildAITraceId(
     normalizedMeta,
     job && job._id ? job._id : '',
@@ -5584,6 +5966,33 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
       triggeredBy: String(normalizedMeta?.triggeredBy || ''),
     });
   }
+  if (
+    normalizedMeta &&
+    shouldReapplyCompletedSheetAIJob(job, normalizedMeta)
+  ) {
+    const reapplyStartedAt = Date.now();
+    await reapplyCompletedSheetAIJobResult(job, normalizedMeta);
+    if (providerTraceId) {
+      debugLog('aiProviderTiming', '[ai-provider][server]', {
+        traceId: providerTraceId,
+        step: 'completed_dedupe.apply.done',
+        elapsedMs: Date.now() - reapplyStartedAt,
+        formulaKind: String(normalizedMeta?.formulaKind || ''),
+        triggeredBy: String(normalizedMeta?.triggeredBy || ''),
+      });
+      await recordAIProfileEvent({
+        traceId: providerTraceId,
+        source: 'aiProviderTiming',
+        step: 'completed_dedupe.apply.done',
+        sheetDocumentId: String(normalizedMeta?.sheetDocumentId || ''),
+        activeSheetId: String(normalizedMeta?.activeSheetId || ''),
+        sourceCellId: String(normalizedMeta?.sourceCellId || ''),
+        formulaKind: String(normalizedMeta?.formulaKind || ''),
+        triggeredBy: String(normalizedMeta?.triggeredBy || ''),
+        elapsedMs: Date.now() - reapplyStartedAt,
+      });
+    }
+  }
   return job;
 }
 
@@ -5592,6 +6001,74 @@ function buildAcceptedEnqueueResponse(job) {
     accepted: true,
     jobId: String(job && job._id ? job._id : ''),
   };
+}
+
+function shouldReapplyCompletedSheetAIJob(job, queueMeta) {
+  if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
+    return false;
+  }
+  if (!queueMeta || !queueMeta.sheetDocumentId || !queueMeta.activeSheetId) {
+    return false;
+  }
+  if (!queueMeta.sourceCellId || !queueMeta.formulaKind) return false;
+  const resultMeta = job.resultMeta && typeof job.resultMeta === 'object'
+    ? job.resultMeta
+    : {};
+  if (resultMeta.skipped === true) return false;
+  if (Object.prototype.hasOwnProperty.call(job, 'result') && job.result != null) {
+    return true;
+  }
+  return false;
+}
+
+function isInvalidCompletedSheetAIJob(job) {
+  if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
+    return false;
+  }
+  const resultMeta = job.resultMeta && typeof job.resultMeta === 'object'
+    ? job.resultMeta
+    : {};
+  return resultMeta.skipped === true || resultMeta.anomaly === true;
+}
+
+async function reapplyCompletedSheetAIJobResult(job, queueMeta) {
+  if (!shouldReapplyCompletedSheetAIJob(job, queueMeta)) return false;
+  const resultMeta = job.resultMeta && typeof job.resultMeta === 'object'
+    ? job.resultMeta
+    : {};
+  const task = {
+    _id: String(job._id || ''),
+    createdAt: job.createdAt || null,
+    key: String(job.dedupeKey || job._id || 'ai-job'),
+    payload: job.payload && typeof job.payload === 'object'
+      ? { ...job.payload }
+      : { messages: [] },
+    queueMeta,
+  };
+  await applyTaskResult(
+    task,
+    {
+      cacheKind:
+        String(resultMeta.cacheKind || '').trim() ||
+        String(queueMeta.preparedCacheKind || '').trim() ||
+        String(queueMeta.formulaKind || '').trim(),
+      cacheKey: String(queueMeta.preparedCacheKey || '').trim(),
+      outputFormat: String(queueMeta.outputFormat || 'text').trim() || 'text',
+      websiteContextArtifacts: normalizeWebsiteContextArtifacts(
+        queueMeta.websiteContextArtifacts,
+      ),
+    },
+    job.result,
+    {
+      resultReason: 'completed_dedupe_cache',
+      resultMeta: {
+        ...resultMeta,
+        providerFetch: false,
+        completedDedupeHit: true,
+      },
+    },
+  );
+  return true;
 }
 
 function isJetStreamEnqueueFallbackError(error) {
@@ -6003,6 +6480,43 @@ registerMethods({
   async 'ai.getModel'() {
     log('method.ai.getModel', {});
     return fetchModelFromServer();
+  },
+
+  async 'ai.recordClientProfileEvent'(event) {
+    check(event, Match.ObjectIncluding({
+      traceId: String,
+      step: String,
+    }));
+    await recordAIProfileEvent({
+      traceId: String(event.traceId || ''),
+      source: 'aiClient',
+      step: String(event.step || '').slice(0, 120),
+      sheetDocumentId: String(event.sheetDocumentId || ''),
+      activeSheetId: String(event.activeSheetId || ''),
+      sourceCellId: String(event.sourceCellId || ''),
+      formulaKind: String(event.formulaKind || ''),
+      eventType: String(event.eventType || ''),
+      sequence: Number(event.sequence) || 0,
+      receiveLagMs: Number.isFinite(Number(event.receiveLagMs))
+        ? Number(event.receiveLagMs)
+        : null,
+      clientTimestamp: Number.isFinite(Number(event.clientTimestamp))
+        ? Number(event.clientTimestamp)
+        : null,
+      applyMs: Number.isFinite(Number(event.applyMs)) ? Number(event.applyMs) : null,
+      totalClientMs: Number.isFinite(Number(event.totalClientMs))
+        ? Number(event.totalClientMs)
+        : null,
+      changedCellCount: Number.isFinite(Number(event.changedCellCount))
+        ? Number(event.changedCellCount)
+        : null,
+      visibleSheetId: String(event.visibleSheetId || ''),
+      appliedPatch: event.appliedPatch === true,
+      eventRevision: String(event.eventRevision || ''),
+      previousKnownRevision: String(event.previousKnownRevision || ''),
+      reason: String(event.reason || ''),
+    });
+    return { ok: true };
   },
 
   async 'ai.requestChat'(messages, queueMeta) {

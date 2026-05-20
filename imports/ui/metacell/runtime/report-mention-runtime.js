@@ -82,11 +82,29 @@ export function resolveReportMention(app, token) {
   var resolved = resolveReportReference(app, token);
   if (!resolved) return null;
   if (resolved.type === 'region')
-    return { type: 'region', rows: resolved.rows, value: resolved.value };
+    return {
+      type: 'region',
+      sheetId: resolved.sheetId,
+      cellId: resolved.startCellId,
+      rows: resolved.rows,
+      value: resolved.value,
+    };
   if (resolved.type === 'table')
-    return { type: 'table', rows: resolved.rows, value: resolved.value };
+    return {
+      type: 'table',
+      sheetId: resolved.sheetId,
+      cellId: resolved.startCellId,
+      rows: resolved.rows,
+      value: resolved.value,
+    };
   if (resolved.type === 'list')
-    return { type: 'list', items: resolved.items, value: resolved.value };
+    return {
+      type: 'list',
+      sheetId: resolved.sheetId,
+      cellId: resolved.cellId,
+      items: resolved.items,
+      value: resolved.value,
+    };
   if (resolved.type === 'attachment') {
     return {
       type: 'attachment',
@@ -95,7 +113,11 @@ export function resolveReportMention(app, token) {
       value: resolved.value,
     };
   }
-  return { value: resolved.value };
+  return {
+    sheetId: resolved.sheetId,
+    cellId: resolved.cellId,
+    value: resolved.value,
+  };
 }
 
 function resolveAttachmentMention(app, sheetId, cellId, value) {

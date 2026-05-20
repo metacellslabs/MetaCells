@@ -7,6 +7,7 @@ They run a real AI request, wait for the cell to resolve, and save a structured 
 - client timings from the browser console
 - server timings from the dedicated `ai_profile_events` trace store
 - queue, provider, and apply durations for the latest AI trace
+- an input-to-render SLA check: rendered result must be no later than provider response time + 2000 ms
 
 ## Run
 
@@ -33,3 +34,6 @@ The summary now includes:
 - `profile.server.aiProvider.startedAt`
 - `profile.server.aiProvider.finishedAt`
 - `profile.server.aiProvider.durationMs`
+- `profile.summary.inputToRenderMs`
+- `profile.summary.inputToRenderOverProviderMs`
+- `profile.summary.withinInputToRenderSla`

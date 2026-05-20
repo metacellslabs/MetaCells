@@ -141,6 +141,7 @@ function printUsage() {
       '  page_click ".action-request-card"',
       '  page_type "textarea" "Looks good" delay 35',
       '  profile_update E8 within 45000',
+      '  profile_set E8 "# Summarize this" within 45000',
       '  expect D8 formula equals ""',
       '  expect D8 shownOutput contains "Select file"',
       '  expect_eventually E8 cellState equals "resolved" within 30000',
@@ -501,6 +502,18 @@ function parseScript(text) {
         type: 'profile_update',
         target: String(match[1] || 'active').toUpperCase(),
         withinMs: Number(match[2] || 0),
+        line: index + 1,
+      });
+      continue;
+    }
+
+    match = /^profile_set\s+([A-Z]+[1-9][0-9]*|active)\s+(.+)\s+within\s+([0-9]+)$/i.exec(line);
+    if (match) {
+      steps.push({
+        type: 'profile_set',
+        target: String(match[1] || 'active').toUpperCase(),
+        value: unquote(match[2]),
+        withinMs: Number(match[3] || 0),
         line: index + 1,
       });
       continue;
@@ -987,6 +1000,23 @@ async function executeSingleScript(args) {
                 Number.isFinite(Number(serverProfile.aiProvider.durationMs))
                   ? Number(serverProfile.aiProvider.durationMs)
                   : null,
+              inputToRenderMs: settled.elapsedMs,
+              inputToRenderOverProviderMs:
+                serverProfile &&
+                serverProfile.aiProvider &&
+                Number.isFinite(Number(serverProfile.aiProvider.durationMs))
+                  ? Math.max(
+                      0,
+                      settled.elapsedMs - Number(serverProfile.aiProvider.durationMs),
+                    )
+                  : null,
+              maxAllowedOverProviderMs: 2000,
+              withinInputToRenderSla:
+                serverProfile &&
+                serverProfile.aiProvider &&
+                Number.isFinite(Number(serverProfile.aiProvider.durationMs))
+                  ? settled.elapsedMs <= Number(serverProfile.aiProvider.durationMs) + 2000
+                  : null,
               dispatchToRenderMs:
                 clientProfile &&
                 clientProfile.durationsMs &&
@@ -1002,6 +1032,92 @@ async function executeSingleScript(args) {
             kind: 'profile_update',
             profile: entry.profile,
           });
+          if (entry.profile.summary.withinInputToRenderSla === false) {
+            throw new Error(
+              `AI cell ${cellId} exceeded input-to-render SLA: ${settled.elapsedMs}ms > provider ${entry.profile.summary.aiProviderDurationMs}ms + 2000ms`,
+            );
+          }
+        } else if (step.type === 'profile_set') {
+          const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
+          const profileOptions = {
+            sheetDocumentId: String(args.sheetId || ''),
+            activeSheetId: String(
+              result.testSheet && result.testSheet.sheetId ? result.testSheet.sheetId : '',
+            ),
+            sourceCellId: cellId,
+            maxAgeMinutes: 20,
+            limit: 300,
+          };
+          await setAIMode(page, 'auto');
+          const consoleStartIndex = consoleMessages.length;
+          await callRpc(args.baseUrl, 'testing.clearAIProfiling', [
+            profileOptions,
+          ]);
+          const startedAt = Date.now();
+          await setCellRaw(page, cellId, step.value);
+          const serverProfile = await waitForAIProfilingSummary(
+            args.baseUrl,
+            profileOptions,
+            step.withinMs,
+          );
+          const settled = await waitForCellResolution(page, cellId, step.withinMs);
+          await waitMs(page, 350);
+          const clientProfile = summarizeClientAIProfile(
+            consoleMessages.slice(consoleStartIndex),
+            cellId,
+          );
+          entry.cellId = cellId;
+          entry.value = step.value;
+          entry.withinMs = step.withinMs;
+          entry.elapsedMs = settled.elapsedMs;
+          lastActiveCellId = cellId;
+          entry.profile = {
+            startedAt: new Date(startedAt).toISOString(),
+            finishedAt: new Date().toISOString(),
+            summary: {
+              aiProviderDurationMs:
+                serverProfile &&
+                serverProfile.aiProvider &&
+                Number.isFinite(Number(serverProfile.aiProvider.durationMs))
+                  ? Number(serverProfile.aiProvider.durationMs)
+                  : null,
+              inputToRenderMs: settled.elapsedMs,
+              inputToRenderOverProviderMs:
+                serverProfile &&
+                serverProfile.aiProvider &&
+                Number.isFinite(Number(serverProfile.aiProvider.durationMs))
+                  ? Math.max(
+                      0,
+                      settled.elapsedMs - Number(serverProfile.aiProvider.durationMs),
+                    )
+                  : null,
+              maxAllowedOverProviderMs: 2000,
+              withinInputToRenderSla:
+                serverProfile &&
+                serverProfile.aiProvider &&
+                Number.isFinite(Number(serverProfile.aiProvider.durationMs))
+                  ? settled.elapsedMs <= Number(serverProfile.aiProvider.durationMs) + 2000
+                  : null,
+              dispatchToRenderMs:
+                clientProfile &&
+                clientProfile.durationsMs &&
+                Number.isFinite(Number(clientProfile.durationsMs.dispatchToRender))
+                  ? Number(clientProfile.durationsMs.dispatchToRender)
+                  : null,
+            },
+            client: clientProfile,
+            server: serverProfile,
+          };
+          result.profiles.push({
+            cellId,
+            kind: 'profile_set',
+            profile: entry.profile,
+          });
+          if (entry.profile.summary.withinInputToRenderSla === false) {
+            throw new Error(
+              `AI cell ${cellId} exceeded input-to-render SLA: ${settled.elapsedMs}ms > provider ${entry.profile.summary.aiProviderDurationMs}ms + 2000ms`,
+            );
+          }
         } else if (step.type === 'attach') {
           const cellId = await resolveTargetCellId(page, step.target, lastActiveCellId);
           await attachFileToCell(page, cellId, step.filePath, args.timeoutMs);
@@ -1096,6 +1212,12 @@ async function executeSingleScript(args) {
           }
           const nextPage = await browser.newPage();
           nextPage.setDefaultTimeout(args.timeoutMs);
+          await nextPage.evaluateOnNewDocument(() => {
+            try {
+              window.localStorage.setItem('PROFILE_AI_LATENCY', '1');
+              window.localStorage.setItem('PROFILE_CELL_UPDATES', '1');
+            } catch (_error) {}
+          });
           await configurePageProfile(nextPage, step.profile);
           await nextPage.goto(step.url, {
             waitUntil: 'domcontentloaded',
@@ -1352,6 +1474,12 @@ async function executeSingleScript(args) {
 
 async function ensureDebugPage(page, args) {
   logProgress('page.goto.start');
+  await page.evaluateOnNewDocument(() => {
+    try {
+      window.localStorage.setItem('PROFILE_AI_LATENCY', '1');
+      window.localStorage.setItem('PROFILE_CELL_UPDATES', '1');
+    } catch (_error) {}
+  });
   await page.goto(buildTargetUrl(args), {
     waitUntil: 'domcontentloaded',
     timeout: args.timeoutMs,
@@ -2011,6 +2139,18 @@ async function runManualUpdate(page, cellId) {
   }, normalizedCellId);
 }
 
+async function setAIMode(page, mode) {
+  const normalizedMode = String(mode || '').trim().toLowerCase();
+  await page.evaluate((nextMode) => {
+    const app = window.__debugApp;
+    if (!app || !app.aiService || typeof app.aiService.setMode !== 'function') {
+      throw new Error('App does not expose AI mode controls');
+    }
+    app.aiService.setMode(nextMode === 'auto' ? 'auto' : 'manual');
+    if (typeof app.syncAIModeUI === 'function') app.syncAIModeUI();
+  }, normalizedMode);
+}
+
 async function seedEmbedding(page, text, inputType, vector) {
   await page.evaluate(
     ({ text: embeddingText, inputType: embeddingInputType, vector: embeddingVector }) => {
@@ -2409,7 +2549,11 @@ function summarizeClientAIProfile(consoleMessages, cellId) {
     (payload) =>
       payload.block === 'aiRecomputeDispatch' &&
       payload.step === 'requestRecompute.dispatch' &&
-      payload.reason === 'manual-ai',
+      (payload.reason === 'manual-ai' || payload.reason === 'edit-commit'),
+  );
+  const inputCommitTs = findTs(
+    (payload) =>
+      payload.block === 'cellProfileClient' && payload.step === 'edit.commit.start',
   );
   const rpcStartTs = findTs(
     (payload) =>
@@ -2451,6 +2595,10 @@ function summarizeClientAIProfile(consoleMessages, cellId) {
       dispatchToRender:
         Number.isFinite(dispatchTs) && Number.isFinite(renderDoneTs)
           ? Math.max(0, renderDoneTs - dispatchTs)
+          : null,
+      inputCommitToRender:
+        Number.isFinite(inputCommitTs) && Number.isFinite(renderDoneTs)
+          ? Math.max(0, renderDoneTs - inputCommitTs)
           : null,
     },
     recentEvents: relevant.slice(-20).map((entry) => entry.parsed),

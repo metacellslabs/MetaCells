@@ -24,6 +24,17 @@ var AI_TEXT_MENTION_PATTERN = new RegExp(
   'g',
 );
 
+function isPendingDependencyDisplayValue(value) {
+  var normalized = String(value == null ? '' : value).trim();
+  if (!normalized) return false;
+  if (normalized === '...' || normalized === '(manual: click Update)') {
+    return true;
+  }
+  if (/^Waiting for\b/i.test(normalized)) return true;
+  var compact = normalized.replace(/\s+/g, '');
+  return !!compact && /^\.+$/.test(compact);
+}
+
 // Description: ai methods extracted from FormulaEngine for smaller logical modules.
 export const aiMethods = {
   buildAISpillPresentationMatrix(mode, matrix) {
@@ -562,10 +573,8 @@ export const aiMethods = {
     if (!state) {
       if (!isFormula) return true;
       if (
-        computedValue === '...' ||
-        computedValue === '(manual: click Update)' ||
-        displayValue === '...' ||
-        displayValue === '(manual: click Update)'
+        isPendingDependencyDisplayValue(computedValue) ||
+        isPendingDependencyDisplayValue(displayValue)
       ) {
         return false;
       }
@@ -574,8 +583,8 @@ export const aiMethods = {
     if (state === 'error') return true;
     if (state === 'resolved') {
       if (
-        computedValue === '...' ||
-        computedValue === '(manual: click Update)'
+        isPendingDependencyDisplayValue(computedValue) ||
+        isPendingDependencyDisplayValue(displayValue)
       ) {
         return false;
       }
@@ -1472,6 +1481,22 @@ export const aiMethods = {
           .join('\n');
       }
     }
+    var sourceComputed =
+      this.storageService &&
+      typeof this.storageService.getCellComputedValue === 'function'
+        ? this.storageService.getCellComputedValue(sheetId, sourceCellId)
+        : '';
+    if (String(sourceComputed == null ? '' : sourceComputed).trim() !== '') {
+      return sourceComputed;
+    }
+    var sourceDisplay =
+      this.storageService &&
+      typeof this.storageService.getCellDisplayValue === 'function'
+        ? this.storageService.getCellDisplayValue(sheetId, sourceCellId)
+        : '';
+    if (String(sourceDisplay == null ? '' : sourceDisplay).trim() !== '') {
+      return sourceDisplay;
+    }
     var bounds = this.getGridBounds();
     var maxRow = bounds.maxRow;
     var values = [];
@@ -1479,6 +1504,7 @@ export const aiMethods = {
       var cellId = this.columnIndexToLabel(source.col) + row;
       var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
       if (raw.trim() === '') break;
+      if (stack && stack[sheetId + ':' + cellId]) break;
       var value = this.evaluateCell(sheetId, cellId, stack || {}, options);
       values.push(String(value == null ? '' : value));
     }
@@ -1636,11 +1662,30 @@ export const aiMethods = {
 
     for (var r = 0; r < matrix.length; r++) {
       var rowValues = Array.isArray(matrix[r]) ? matrix[r] : [matrix[r]];
+      var protectedTargetFound = false;
       for (var c = 0; c < rowValues.length; c++) {
         var targetRow = baseRow + r;
         var targetCol = baseCol + c;
         if (targetRow < 1 || targetCol < 1) continue;
         var targetCellId = this.columnIndexToLabel(targetCol) + targetRow;
+        var existingSource = String(
+          this.storageService.getCellValue(sheetId, targetCellId) || '',
+        );
+        var existingGeneratedBy =
+          this.storageService &&
+          typeof this.storageService.getGeneratedCellSource === 'function'
+            ? String(
+                this.storageService.getGeneratedCellSource(sheetId, targetCellId) || '',
+              ).toUpperCase()
+            : '';
+        if (
+          String(targetCellId || '').toUpperCase() !== sourceKey &&
+          existingSource.trim() &&
+          existingGeneratedBy !== sourceKey
+        ) {
+          protectedTargetFound = true;
+          break;
+        }
         this.storageService.setCellValue(
           sheetId,
           targetCellId,
@@ -1648,6 +1693,7 @@ export const aiMethods = {
           { generatedBy: sourceKey },
         );
       }
+      if (protectedTargetFound) break;
     }
   },
 

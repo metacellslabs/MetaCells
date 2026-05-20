@@ -1,12 +1,14 @@
 import {
   APP_AUTH_APPLE_CALLBACK_PATH,
   APP_AUTH_GOOGLE_CALLBACK_PATH,
+  AppUsers,
   appendAppAuthResultToReturnTarget,
   authenticateAccessToken,
   buildAppAuthCallbackUrl,
   exchangeOneTimeAccessToken,
   getAppAuthConfig,
   getPublicAppAuthConfig,
+  issueOneTimeAccessTokenForUser,
   issueAppOauthState,
   isAppAuthEnabled,
   issueAppAuthSession,
@@ -21,6 +23,8 @@ import {
   verifyAppOauthState,
   verifyGoogleOauthState,
 } from './index.js';
+import { deleteAppUserAccount } from './account-deletion.js';
+import { ensureBillingAccountForUser } from '../billing/index.js';
 import crypto from 'node:crypto';
 
 const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -31,6 +35,7 @@ const APPLE_TOKEN_URL = 'https://appleid.apple.com/auth/token';
 const APPLE_ISSUER = 'https://appleid.apple.com';
 const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 const UNAUTHORIZED_STATUS = 401;
+const DEFAULT_DEBUG_AUTH_EMAILS = ['zentelechia@gmail.com'];
 let appleJwksCache = {
   fetchedAt: 0,
   keys: [],
@@ -43,6 +48,53 @@ function normalizeText(value) {
 function parseBooleanEnv(value) {
   const normalized = normalizeText(value).toLowerCase();
   return ['1', 'true', 'yes', 'on'].includes(normalized);
+}
+
+function parseCommaSeparatedEnv(value) {
+  return String(value || '')
+    .split(',')
+    .map((item) => normalizeText(item).toLowerCase())
+    .filter(Boolean);
+}
+
+function readDebugAuthConfig() {
+  const token = normalizeText(process.env.METACELLS_DEBUG_AUTH_TOKEN);
+  const configuredEmails = parseCommaSeparatedEnv(process.env.METACELLS_DEBUG_AUTH_EMAILS);
+  const allowedEmails = configuredEmails.length > 0 ? configuredEmails : DEFAULT_DEBUG_AUTH_EMAILS;
+  return {
+    enabled: !!token,
+    token,
+    allowedEmails,
+  };
+}
+
+function readDebugAuthTokenFromRequest(req) {
+  const bearer = readBearerToken(req);
+  if (bearer) return bearer;
+  const headerToken = normalizeText(
+    req && req.headers
+      ? req.headers['x-metacells-debug-auth-token'] || req.headers['x-debug-auth-token']
+      : '',
+  );
+  if (headerToken) return headerToken;
+  const body = req && req.body && typeof req.body === 'object' ? req.body : null;
+  return normalizeText(body && (body.debugAuthToken || body.token));
+}
+
+function constantTimeTokenEquals(left, right) {
+  const normalizedLeft = normalizeText(left);
+  const normalizedRight = normalizeText(right);
+  if (!normalizedLeft || !normalizedRight) return false;
+  const leftBuffer = Buffer.from(normalizedLeft);
+  const rightBuffer = Buffer.from(normalizedRight);
+  if (leftBuffer.length !== rightBuffer.length) return false;
+  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+async function findDebugAuthUserByEmail(email) {
+  const normalizedEmail = normalizeText(email).toLowerCase();
+  if (!normalizedEmail) return null;
+  return AppUsers.findOneAsync({ email: normalizedEmail });
 }
 
 function decodeBase64UrlJson(value) {
@@ -620,8 +672,112 @@ export function registerAppAuthRoutes(app) {
     }
   });
 
+  app.post('/api/auth/debug/one-time-token', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isAppAuthEnabled()) {
+      res.status(404).json({
+        error: 'Authentication is disabled',
+        errorType: 'auth-disabled',
+        statusCode: 404,
+      });
+      return;
+    }
+
+    const debugAuthConfig = readDebugAuthConfig();
+    if (!debugAuthConfig.enabled) {
+      res.status(404).json({
+        error: 'Debug auth is not configured',
+        errorType: 'debug-auth-not-configured',
+        statusCode: 404,
+      });
+      return;
+    }
+
+    if (!constantTimeTokenEquals(readDebugAuthTokenFromRequest(req), debugAuthConfig.token)) {
+      sendUnauthorized(res);
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const email = normalizeText(body.email || body.userEmail).toLowerCase();
+    if (!email || !debugAuthConfig.allowedEmails.includes(email)) {
+      res.status(403).json({
+        error: 'Debug auth email is not allowed',
+        errorType: 'debug-auth-email-forbidden',
+        statusCode: 403,
+      });
+      return;
+    }
+
+    try {
+      const user = await findDebugAuthUserByEmail(email);
+      if (!user) {
+        res.status(404).json({
+          error: 'Debug auth user was not found',
+          errorType: 'debug-auth-user-not-found',
+          statusCode: 404,
+        });
+        return;
+      }
+      const issued = await issueOneTimeAccessTokenForUser(user._id || user.id, {
+        purpose: 'cell_state_debug',
+      });
+      res.json({
+        token: issued.token,
+        expiresAt: issued.expiresAt,
+      });
+    } catch (error) {
+      res.status(500).json({
+        error:
+          normalizeText(error && (error.reason || error.message)) ||
+          'Failed to issue debug auth token',
+        errorType: 'debug-auth-token-issue-failed',
+        statusCode: 500,
+      });
+    }
+  });
+
   app.post('/api/auth/logout', (_req, res) => {
     res.status(204).end();
+  });
+
+  app.post('/api/auth/delete-account', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isAppAuthEnabled()) {
+      res.status(400).json({
+        error: 'Authentication is disabled',
+        errorType: 'auth-disabled',
+        statusCode: 400,
+      });
+      return;
+    }
+
+    try {
+      const authenticated = await authenticateAppRequest(req);
+      const userId = normalizeText(authenticated && authenticated.user && authenticated.user.id);
+      const result = await deleteAppUserAccount(userId);
+      res.json({
+        deleted: true,
+        summary: result.summary || {},
+      });
+    } catch (error) {
+      const message =
+        normalizeText(error && (error.reason || error.message)) ||
+        'Failed to delete account';
+      const normalizedMessage = message.toLowerCase();
+      const statusCode =
+        normalizedMessage.includes('auth') ||
+        normalizedMessage.includes('token') ||
+        normalizedMessage.includes('session') ||
+        normalizedMessage.includes('unauthorized')
+          ? 401
+          : 500;
+      res.status(statusCode).json({
+        error: message,
+        errorType: statusCode === 401 ? 'unauthorized' : 'account-deletion-failed',
+        statusCode,
+      });
+    }
   });
 
   app.get('/api/auth/google/start', (req, res) => {
@@ -732,6 +888,7 @@ export function registerAppAuthRoutes(app) {
       );
       const googleProfile = await fetchGoogleUserProfile(tokens.accessToken);
       const user = await upsertGoogleUser(googleProfile);
+      await ensureBillingAccountForUser(user && (user._id || user.id));
       const session = await issueAppAuthSession(user);
       res.redirect(302, buildAuthSuccessRedirect(returnTarget, session));
     } catch (error) {
@@ -792,6 +949,7 @@ export function registerAppAuthRoutes(app) {
         email_verified: claims.email_verified,
         name: parseAppleUserName(source && source.user),
       });
+      await ensureBillingAccountForUser(user && (user._id || user.id));
       const session = await issueAppAuthSession(user);
       res.redirect(302, buildAuthSuccessRedirect(returnTarget, session));
     } catch (error) {
@@ -845,6 +1003,7 @@ export function registerAppAuthRoutes(app) {
         email_verified: claims.email_verified,
         name: body.name,
       });
+      await ensureBillingAccountForUser(user && (user._id || user.id));
       const session = await issueAppAuthSession(user);
       res.json(session);
     } catch (error) {

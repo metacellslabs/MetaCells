@@ -85,6 +85,10 @@ function setAttachmentContentOverlayUiState(app, payload) {
     open: source.open === true,
     title: String(source.title || ''),
     status: String(source.status || 'ready'),
+    previewKind: String(source.previewKind || ''),
+    sheetId: String(source.sheetId || ''),
+    cellId: String(source.cellId || '').toUpperCase(),
+    canShare: source.canShare === true,
     bodyVersion: Number(source.bodyVersion || 0),
   };
 }
@@ -169,6 +173,18 @@ export function formatGeneratedXlsxContentPreview(content) {
   return parts.join('\n\n') || 'No table content is available for this attachment.';
 }
 
+function isHtmlAttachmentContent(attachment) {
+  var source = attachment && typeof attachment === 'object' ? attachment : {};
+  var type = String(source.type || '').trim().toLowerCase();
+  var generatedAs = String(source.generatedAs || '').trim().toUpperCase();
+  var name = String(source.name || '').trim().toLowerCase();
+  return (
+    generatedAs === 'WEBSITE' ||
+    type.indexOf('text/html') === 0 ||
+    /\.html?$/.test(name)
+  );
+}
+
 async function loadAttachmentContentText(attachment) {
   var source = attachment && typeof attachment === 'object' ? attachment : {};
   var inlineContent = String(source.content || '');
@@ -194,12 +210,17 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
   var attachment = resolveCellAttachment(app, sheetId, cellId);
   if (!attachment) return;
   var name = String(attachment.name || 'Attached file');
-  setAttachmentContentOverlayUiState(app, {
-    open: true,
-    title: name,
-    status: 'loading',
-    bodyVersion: setAttachmentContentOverlayBody(app, 'Loading...'),
-  });
+  var isHtmlPreview = isHtmlAttachmentContent(attachment);
+    setAttachmentContentOverlayUiState(app, {
+      open: true,
+      title: name,
+      status: 'loading',
+      previewKind: isHtmlPreview ? 'html' : 'text',
+      sheetId: sheetId,
+      cellId: cellId,
+      canShare: isHtmlPreview,
+      bodyVersion: setAttachmentContentOverlayBody(app, 'Loading...'),
+    });
   publishAttachmentUiState(app);
   try {
     var text = await loadAttachmentContentText(attachment);
@@ -210,6 +231,10 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
       open: true,
       title: name,
       status: 'ready',
+      previewKind: isHtmlPreview ? 'html' : 'text',
+      sheetId: sheetId,
+      cellId: cellId,
+      canShare: isHtmlPreview,
       bodyVersion: setAttachmentContentOverlayBody(
         app,
         text || 'No extracted text content is available for this attachment.',
@@ -221,6 +246,10 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
       open: true,
       title: name,
       status: 'error',
+      previewKind: 'text',
+      sheetId: sheetId,
+      cellId: cellId,
+      canShare: false,
       bodyVersion: setAttachmentContentOverlayBody(
         app,
         String(

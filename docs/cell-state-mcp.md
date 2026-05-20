@@ -58,6 +58,15 @@ Supported local options:
   - path to a local JSON file shaped like the `metacells.auth.session` localStorage value. If the access token is missing or close to expiry, the MCP server refreshes it through the local app and rewrites this file with the new session.
 - `METACELLS_CELL_STATE_AUTH_SESSION_JSON`
   - raw JSON value for the same localStorage session. This value can be refreshed in memory for one tool call, but the environment variable itself is not rewritten.
+- `METACELLS_CELL_STATE_DEBUG_AUTH_TOKEN`
+  - secret shared with the app server's `METACELLS_DEBUG_AUTH_TOKEN`. The MCP server also accepts `METACELLS_DEBUG_AUTH_TOKEN` directly as a fallback. When no browser profile or auth session is configured, it can request a short-lived one-time token from `/api/auth/debug/one-time-token` and append it to the workbook URL. This is intended for production cell-state inspection without bypassing normal app auth.
+- `METACELLS_CELL_STATE_DEBUG_AUTH_EMAIL`
+  - account email to impersonate through the one-time token. Defaults to `zentelechia@gmail.com`.
+
+The production debug-auth endpoint is disabled unless `METACELLS_DEBUG_AUTH_TOKEN`
+is configured on the app server. It only issues one-time, access-only sessions
+for emails in `METACELLS_DEBUG_AUTH_EMAILS`; when that allowlist is omitted,
+only `zentelechia@gmail.com` is allowed. Do not reuse a general app secret here.
 
 Do not commit auth session files or token values. Status output only reports whether these env vars are configured; it does not print token values.
 

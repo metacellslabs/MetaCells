@@ -121,6 +121,10 @@ export function collectAppUiStateSnapshot(app) {
             open: app.attachmentContentUiState.open === true,
             title: String(app.attachmentContentUiState.title || ''),
             status: String(app.attachmentContentUiState.status || 'ready'),
+            previewKind: String(app.attachmentContentUiState.previewKind || ''),
+            sheetId: String(app.attachmentContentUiState.sheetId || ''),
+            cellId: String(app.attachmentContentUiState.cellId || '').toUpperCase(),
+            canShare: app.attachmentContentUiState.canShare === true,
             bodyVersion: Number(app.attachmentContentUiState.bodyVersion || 0),
           }
         : null,

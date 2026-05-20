@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { defineModel } from '../../../lib/orm.js';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
@@ -98,6 +99,7 @@ import {
   registerAIQueueSheetRuntimeHooks,
   enqueueAIChatRequest,
 } from '../ai/index.js';
+import { recordAIProfileEvent } from '../ai/profile-events.js';
 import { registerFileQueueSheetRuntimeHooks } from '../files/index.js';
 import {
   backfillImageAttachmentThumbnails,
@@ -483,6 +485,183 @@ function canAccessSheetDocument(sheetDocument, context) {
   return getSheetDocumentOwnerUserId(sheetDocument) === getMethodUserId(context);
 }
 
+function buildPublicWebsiteCellKey(activeSheetId, cellId) {
+  return [
+    String(activeSheetId || '').trim(),
+    String(cellId || '').trim().toUpperCase(),
+  ].join(':');
+}
+
+function isPublicWebsiteCellEnabled(sheetDocument, activeSheetId, cellId) {
+  const access =
+    sheetDocument &&
+    sheetDocument.publicAccess &&
+    typeof sheetDocument.publicAccess === 'object'
+      ? sheetDocument.publicAccess
+      : {};
+  const websiteCells =
+    access.websiteCells && typeof access.websiteCells === 'object'
+      ? access.websiteCells
+      : {};
+  return websiteCells[buildPublicWebsiteCellKey(activeSheetId, cellId)] === true;
+}
+
+function getPublicWebsiteCellSnapshot(sheetDocument, activeSheetId, cellId) {
+  const access =
+    sheetDocument &&
+    sheetDocument.publicAccess &&
+    typeof sheetDocument.publicAccess === 'object'
+      ? sheetDocument.publicAccess
+      : {};
+  const snapshots =
+    access.websiteCellSnapshots && typeof access.websiteCellSnapshots === 'object'
+      ? access.websiteCellSnapshots
+      : {};
+  const snapshot = snapshots[buildPublicWebsiteCellKey(activeSheetId, cellId)];
+  return snapshot && typeof snapshot === 'object' ? snapshot : null;
+}
+
+function getPublicWebsiteShortLink(sheetDocument, code) {
+  const normalizedCode = String(code || '').trim().toUpperCase();
+  const access =
+    sheetDocument &&
+    sheetDocument.publicAccess &&
+    typeof sheetDocument.publicAccess === 'object'
+      ? sheetDocument.publicAccess
+      : {};
+  const links =
+    access.websiteLinks && typeof access.websiteLinks === 'object'
+      ? access.websiteLinks
+      : {};
+  const link = links[normalizedCode];
+  return link && typeof link === 'object' ? link : null;
+}
+
+function normalizePublicWebsiteShortCode(value) {
+  const code = String(value || '').trim().toUpperCase();
+  return /^[A-Z0-9]{8}$/.test(code) ? code : '';
+}
+
+function generatePublicWebsiteShortCode() {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const bytes = crypto.randomBytes(8);
+  let code = '';
+  for (let index = 0; index < 8; index += 1) {
+    code += alphabet[bytes[index] % alphabet.length];
+  }
+  return code;
+}
+
+async function createUniquePublicWebsiteShortCode(existingLinks) {
+  const localLinks = existingLinks && typeof existingLinks === 'object' ? existingLinks : {};
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const code = generatePublicWebsiteShortCode();
+    if (localLinks[code]) continue;
+    const existing = await Sheets.findOneAsync(
+      { [`publicAccess.websiteLinks.${code}.contentArtifactId`]: { $exists: true } },
+      { fields: { _id: 1 } },
+    );
+    if (!existing) return code;
+  }
+  throw new AppError('short-link-collision', 'Could not allocate a public website link');
+}
+
+function normalizeWebsiteFileName(value, fallback = 'website.html') {
+  const source = String(value || '').trim();
+  const base = source
+    .replace(/[\\/]/g, '-')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const normalized = base || String(fallback || 'website.html').trim() || 'website.html';
+  return /\.html?$/i.test(normalized) ? normalized : `${normalized}.html`;
+}
+
+function isWebsiteFormulaSource(value) {
+  return /^=\s*WEBSITE\s*\(/i.test(String(value == null ? '' : value).trim());
+}
+
+function normalizeWebsiteHtml(value) {
+  const source = String(value == null ? '' : value).trim();
+  if (!source) return '';
+  const withoutScripts = source
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s(?:href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\1/gi, '');
+  if (/<!doctype|<html[\s>]/i.test(withoutScripts)) return withoutScripts;
+  return (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8" />' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1" />' +
+    '<title>Website</title></head><body>' +
+    withoutScripts +
+    '</body></html>'
+  );
+}
+
+async function resolveWebsiteCellAttachmentFromWorkbook(workbook, activeSheetId, cellId) {
+  const cell = await getWorkbookCellRecordHydrated(
+    workbook,
+    String(activeSheetId || '').trim(),
+    String(cellId || '').trim().toUpperCase(),
+  );
+  if (!cell || !isWebsiteFormulaSource(getCellSourceText(cell))) return null;
+  const attachment =
+    parseAttachmentSourceValue(getCellRuntimeValueText(cell)) ||
+    parseAttachmentSourceValue(getCellDisplayValueText(cell)) ||
+    parseAttachmentSourceValue(getCellSourceText(cell));
+  if (!attachment) return null;
+  const generatedAs = String(attachment.generatedAs || '').trim().toUpperCase();
+  const type = String(attachment.type || '').trim().toLowerCase();
+  if (generatedAs !== 'WEBSITE' && type.indexOf('text/html') !== 0) return null;
+  return attachment;
+}
+
+async function resolveWebsiteCellSnapshotHtml(snapshot) {
+  const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const artifactId = String(source.contentArtifactId || '').trim();
+  const html = artifactId ? await getArtifactText(artifactId) : String(source.html || '');
+  return normalizeWebsiteHtml(html);
+}
+
+async function resolveWebsiteCellHtmlFromWorkbook(workbook, activeSheetId, cellId) {
+  const attachment = await resolveWebsiteCellAttachmentFromWorkbook(
+    workbook,
+    activeSheetId,
+    cellId,
+  );
+  if (!attachment) return '';
+  const artifactId = String(attachment.contentArtifactId || '').trim();
+  const html = artifactId
+    ? await getArtifactText(artifactId)
+    : String(attachment.content || '');
+  return normalizeWebsiteHtml(html);
+}
+
+async function resolveWebsiteCellStaticSnapshotFromWorkbook(
+  workbook,
+  activeSheetId,
+  cellId,
+) {
+  const attachment = await resolveWebsiteCellAttachmentFromWorkbook(
+    workbook,
+    activeSheetId,
+    cellId,
+  );
+  if (!attachment) return null;
+  const artifactId = String(attachment.contentArtifactId || '').trim();
+  const html = artifactId
+    ? await getArtifactText(artifactId)
+    : String(attachment.content || '');
+  const normalizedHtml = normalizeWebsiteHtml(html);
+  if (!normalizedHtml) return null;
+  return {
+    html: normalizedHtml,
+    fileName: normalizeWebsiteFileName(attachment.name, `${cellId || 'website'}.html`),
+    websiteContextArtifacts: Array.isArray(attachment.websiteContextArtifacts)
+      ? attachment.websiteContextArtifacts
+      : [],
+  };
+}
+
 const LEGACY_SHEET_OWNER_CLAIMED_AT_SETTINGS_PATH =
   'migrations.legacySheetOwnerClaimedAt';
 let legacySheetOwnerClaimComplete = false;
@@ -585,6 +764,103 @@ export async function canUserAccessSheetDocument(sheetId, userId) {
   );
   if (!sheetDocument) return false;
   return getSheetDocumentOwnerUserId(sheetDocument) === normalizedUserId;
+}
+
+export async function readPublicWebsiteCellHtml(sheetId, activeSheetId, cellId) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedActiveSheetId = String(activeSheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  if (!normalizedSheetId || !normalizedActiveSheetId || !normalizedCellId) return '';
+  const sheetDocument = await normalizeSheetDocument(normalizedSheetId);
+  if (
+    !sheetDocument ||
+    !isPublicWebsiteCellEnabled(sheetDocument, normalizedActiveSheetId, normalizedCellId)
+  ) {
+    return '';
+  }
+  const snapshot = getPublicWebsiteCellSnapshot(
+    sheetDocument,
+    normalizedActiveSheetId,
+    normalizedCellId,
+  );
+  if (snapshot) {
+    const snapshotHtml = await resolveWebsiteCellSnapshotHtml(snapshot);
+    if (snapshotHtml) return snapshotHtml;
+  }
+  return resolveWebsiteCellHtmlFromWorkbook(
+    getMergedWorkbookFromSheetDocument(sheetDocument),
+    normalizedActiveSheetId,
+    normalizedCellId,
+  );
+}
+
+export async function readPublicWebsiteLinkHtml(code) {
+  const normalizedCode = normalizePublicWebsiteShortCode(code);
+  if (!normalizedCode) return '';
+  const sheetDocument = await Sheets.findOneAsync(
+    { [`publicAccess.websiteLinks.${normalizedCode}.contentArtifactId`]: { $exists: true } },
+    { fields: { publicAccess: 1 } },
+  );
+  if (!sheetDocument) return '';
+  const link = getPublicWebsiteShortLink(sheetDocument, normalizedCode);
+  if (!link || link.enabled === false) return '';
+  const html = await resolveWebsiteCellSnapshotHtml(link);
+  return html || '';
+}
+
+export async function canReadPublicWebsiteCellAsset(
+  sheetId,
+  activeSheetId,
+  cellId,
+  artifactId,
+) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedActiveSheetId = String(activeSheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  const normalizedArtifactId = String(artifactId || '').trim();
+  if (
+    !normalizedSheetId ||
+    !normalizedActiveSheetId ||
+    !normalizedCellId ||
+    !normalizedArtifactId
+  ) {
+    return false;
+  }
+  const sheetDocument = await normalizeSheetDocument(normalizedSheetId);
+  if (
+    !sheetDocument ||
+    !isPublicWebsiteCellEnabled(sheetDocument, normalizedActiveSheetId, normalizedCellId)
+  ) {
+    return false;
+  }
+  const snapshot = getPublicWebsiteCellSnapshot(
+    sheetDocument,
+    normalizedActiveSheetId,
+    normalizedCellId,
+  );
+  const snapshotArtifacts = Array.isArray(snapshot && snapshot.websiteContextArtifacts)
+    ? snapshot.websiteContextArtifacts
+    : [];
+  if (
+    snapshotArtifacts.some((item) => {
+      if (!item || typeof item !== 'object') return false;
+      return String(item.artifactId || '').trim() === normalizedArtifactId;
+    })
+  ) {
+    return true;
+  }
+  const attachment = await resolveWebsiteCellAttachmentFromWorkbook(
+    getMergedWorkbookFromSheetDocument(sheetDocument),
+    normalizedActiveSheetId,
+    normalizedCellId,
+  );
+  const artifacts = Array.isArray(attachment && attachment.websiteContextArtifacts)
+    ? attachment.websiteContextArtifacts
+    : [];
+  return artifacts.some((item) => {
+    if (!item || typeof item !== 'object') return false;
+    return String(item.artifactId || '').trim() === normalizedArtifactId;
+  });
 }
 
 function buildServerCellDebugState(workbook, sheetId, cellId) {
@@ -1098,6 +1374,46 @@ function isEmptyAITextResult(value) {
   return !normalized || normalized === '(empty response)';
 }
 
+function listWorkbookCellEntriesForTargetMap(workbook, targetCellMap = null) {
+  const normalizedTargetCellMap =
+    targetCellMap && typeof targetCellMap === 'object' ? targetCellMap : null;
+  if (!normalizedTargetCellMap) return listWorkbookCellEntries(workbook);
+  const entries = [];
+  Object.keys(normalizedTargetCellMap).forEach((sheetId) => {
+    const normalizedSheetId = String(sheetId || '').trim();
+    if (!normalizedSheetId) return;
+    const sheetTargets = normalizedTargetCellMap[normalizedSheetId];
+    if (sheetTargets === true) {
+      listWorkbookSheetCellEntries(workbook, normalizedSheetId).forEach((entry) => {
+        entries.push({
+          sheetId: normalizedSheetId,
+          cellId: String(entry && entry.cellId ? entry.cellId : '').toUpperCase(),
+          cell: entry && entry.cell ? entry.cell : null,
+        });
+      });
+      return;
+    }
+    if (!sheetTargets || typeof sheetTargets !== 'object') return;
+    Object.keys(sheetTargets).forEach((cellId) => {
+      const normalizedCellId = String(cellId || '').trim().toUpperCase();
+      if (!normalizedCellId || sheetTargets[normalizedCellId] === false) return;
+      const cell = getWorkbookCellRecord(
+        workbook,
+        normalizedSheetId,
+        normalizedCellId,
+      );
+      if (cell) {
+        entries.push({
+          sheetId: normalizedSheetId,
+          cellId: normalizedCellId,
+          cell,
+        });
+      }
+    });
+  });
+  return entries;
+}
+
 async function reconcilePendingExplicitAIFromCacheForSheetDocument(
   sheetDocumentId,
   workbook,
@@ -1112,7 +1428,10 @@ async function reconcilePendingExplicitAIFromCacheForSheetDocument(
     targetCellMap && typeof targetCellMap === 'object' ? targetCellMap : null;
 
   const pendingTargets = {};
-  const candidateEntries = listWorkbookCellEntries(mergedWorkbook).filter(
+  const candidateEntries = listWorkbookCellEntriesForTargetMap(
+    mergedWorkbook,
+    normalizedTargetCellMap,
+  ).filter(
     ({ sheetId, cellId, cell }) => {
       const raw = getCellSourceText(cell);
       if (!isExplicitAIFormulaSourceValue(raw, cell && cell.meta)) return false;
@@ -1579,6 +1898,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
   sheetDocumentId,
   sheetDocument,
   workbook,
+  targetCellMap = null,
 ) {
   const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
   const mergedWorkbook = decodeWorkbookDocument(workbook || {});
@@ -1587,8 +1907,27 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
   }
 
   const timeoutMs = getPendingAttachmentRecoveryTimeoutMs();
-  const candidateEntries = listWorkbookCellEntries(mergedWorkbook).filter(
-    ({ cell }) => {
+  const normalizedTargetCellMap =
+    targetCellMap && typeof targetCellMap === 'object' ? targetCellMap : null;
+  const candidateEntries = listWorkbookCellEntriesForTargetMap(
+    mergedWorkbook,
+    normalizedTargetCellMap,
+  ).filter(
+    ({ sheetId, cellId, cell }) => {
+      if (normalizedTargetCellMap) {
+        const normalizedSheetId = String(sheetId || '').trim();
+        const normalizedCellId = String(cellId || '').trim().toUpperCase();
+        const sheetTargets = normalizedTargetCellMap[normalizedSheetId];
+        if (!sheetTargets) return false;
+        if (
+          sheetTargets !== true &&
+          typeof sheetTargets === 'object' &&
+          Object.keys(sheetTargets).length &&
+          !sheetTargets[normalizedCellId]
+        ) {
+          return false;
+        }
+      }
       const attachment = parseAttachmentSourceValue(getCellSourceText(cell));
       return !!(
         attachment &&
@@ -2157,6 +2496,7 @@ async function normalizeSheetDocument(sheetId) {
       fields: {
         name: 1,
         ownerUserId: 1,
+        publicAccess: 1,
         workbook: 1,
         runtimeWorkbook: 1,
         runtimeUpdatedAt: 1,
@@ -6250,6 +6590,21 @@ export function checkAsyncCellRunCurrentForWorkbook(
   return checkCellRunTokenForWorkbook(workbook, queueMeta, options);
 }
 
+function recordAsyncContinuationProfileEvent(debugTraceId, step, meta, extra = {}) {
+  const traceId = String(debugTraceId || '').trim();
+  if (!traceId) return;
+  const source = meta && typeof meta === 'object' ? meta : {};
+  recordAIProfileEvent({
+    traceId,
+    source: 'aiServerAsyncContinuation',
+    step: String(step || ''),
+    sheetDocumentId: String(source.sheetDocumentId || ''),
+    activeSheetId: String(source.sourceSheetId || source.activeSheetId || ''),
+    sourceCellId: String(source.sourceCellId || ''),
+    elapsedMs: Number.isFinite(Number(extra.elapsedMs)) ? Number(extra.elapsedMs) : null,
+  }).catch(() => {});
+}
+
 async function continueAsyncCellRun(queueMeta, options = {}) {
   const normalizedMeta =
     queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
@@ -6282,6 +6637,12 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
       sourceCellId,
       reason: String(opts.computeReasonAI || 'async-result-apply'),
     });
+    recordAsyncContinuationProfileEvent(
+      debugTraceId,
+      'continueAsyncCellRun.start',
+      { sheetDocumentId, sourceSheetId, sourceCellId },
+      { elapsedMs: 0 },
+    );
   }
 
   const maxAttempts = Math.max(1, Number(opts.maxAttempts) || 3);
@@ -6329,6 +6690,12 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
           attempt: attempt + 1,
           prepared: !!prepared,
         });
+        recordAsyncContinuationProfileEvent(
+          debugTraceId,
+          'continueAsyncCellRun.prepare.done',
+          { sheetDocumentId, sourceSheetId, sourceCellId },
+          { elapsedMs: Date.now() - startedAt },
+        );
       }
       if (typeof opts.prepareWorkbook === 'function' && !prepared) {
         return null;
@@ -6355,10 +6722,22 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
             elapsedMs: Date.now() - startedAt,
             attempt: attempt + 1,
           });
+          recordAsyncContinuationProfileEvent(
+            debugTraceId,
+            'continueAsyncCellRun.persistBeforeCompute.done',
+            { sheetDocumentId, sourceSheetId, sourceCellId },
+            { elapsedMs: Date.now() - startedAt },
+          );
         }
       }
 
       const hydratedWorkbook = await hydrateWorkbookRuntimePayloads(workingWorkbook);
+      const preparedAppliedAIResults =
+        prepared &&
+        prepared.appliedAIResultsByCell &&
+        typeof prepared.appliedAIResultsByCell === 'object'
+          ? prepared.appliedAIResultsByCell
+          : null;
       const channelPayloads =
         await getActiveChannelPayloadMapForWorkbookTargets(
           hydratedWorkbook,
@@ -6381,6 +6760,12 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
         forceRefreshAI: false,
         manualTriggerAI: false,
         computeReasonAI: String(opts.computeReasonAI || 'async-result-apply'),
+        appliedAIResultsByCell:
+          preparedAppliedAIResults ||
+          (opts.appliedAIResultsByCell &&
+          typeof opts.appliedAIResultsByCell === 'object'
+            ? opts.appliedAIResultsByCell
+            : null),
         waitForPendingAI: false,
         changedSignals: [
           {
@@ -6410,6 +6795,12 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
           elapsedMs: Date.now() - startedAt,
           attempt: attempt + 1,
         });
+        recordAsyncContinuationProfileEvent(
+          debugTraceId,
+          'continueAsyncCellRun.compute.done',
+          { sheetDocumentId, sourceSheetId, sourceCellId },
+          { elapsedMs: Date.now() - startedAt },
+        );
       }
 
       if (typeof opts.onAfterSuccess === 'function') {
@@ -6425,6 +6816,12 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
             elapsedMs: Date.now() - startedAt,
             attempt: attempt + 1,
           });
+          recordAsyncContinuationProfileEvent(
+            debugTraceId,
+            'continueAsyncCellRun.afterSuccess.done',
+            { sheetDocumentId, sourceSheetId, sourceCellId },
+            { elapsedMs: Date.now() - startedAt },
+          );
         }
       }
       if (debugTraceId) {
@@ -6434,6 +6831,12 @@ async function continueAsyncCellRun(queueMeta, options = {}) {
           elapsedMs: Date.now() - startedAt,
           attempt: attempt + 1,
         });
+        recordAsyncContinuationProfileEvent(
+          debugTraceId,
+          'continueAsyncCellRun.done',
+          { sheetDocumentId, sourceSheetId, sourceCellId },
+          { elapsedMs: Date.now() - startedAt },
+        );
       }
       return true;
     } catch (error) {
@@ -6747,15 +7150,15 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
             displayValue: String(resultAttachment.name || '').trim(),
           },
         );
-      } else if (result && result.cacheKey) {
+      } else if (result) {
         const cacheKind = String(result.cacheKind || '').trim().toLowerCase();
+        const cacheKey = String(result.cacheKey || '').trim();
         const content = resultContent;
         if (cacheKind === 'table') {
           const parsedTable = aiService.parseTableResponse(content);
-          storageService.setCacheValue(
-            String(result.cacheKey),
-            JSON.stringify(parsedTable),
-          );
+          if (cacheKey) {
+            storageService.setCacheValue(cacheKey, JSON.stringify(parsedTable));
+          }
           storageService.clearGeneratedCellsBySource(
             sourceSheetId,
             normalizedMeta.sourceCellId,
@@ -6774,9 +7177,26 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
             Math.min(50, parseInt(normalizedMeta.count, 10) || 5),
           );
           const parsedList = aiService.parseListOptions(content, count);
-          storageService.setCacheValue(
-            String(result.cacheKey),
-            JSON.stringify(parsedList),
+          const listValue = parsedList
+            .map((entry) => String(entry == null ? '' : entry))
+            .filter((entry) => entry.trim())
+            .join('\n');
+          const appliedAIResultsByCell = {
+            [`${sourceSheetId}:${String(normalizedMeta.sourceCellId || '').toUpperCase()}`]:
+              listValue,
+          };
+          if (cacheKey) {
+            storageService.setCacheValue(cacheKey, JSON.stringify(parsedList));
+          }
+          storageService.setComputedCellValue(
+            sourceSheetId,
+            normalizedMeta.sourceCellId,
+            listValue,
+            'resolved',
+            '',
+            {
+              displayValue: listValue,
+            },
           );
           storageService.clearGeneratedCellsBySource(
             sourceSheetId,
@@ -6793,6 +7213,10 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
               preserveSourceCell: true,
             },
           );
+          return {
+            workbook: rawStorage.snapshot(),
+            appliedAIResultsByCell,
+          };
         } else if (cacheKind === 'ask') {
           const canonicalContent = parseAttachmentSourceValue(content)
             ? buildAttachmentSourceValue(parseAttachmentSourceValue(content))
@@ -6812,7 +7236,13 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
               workbook: rawStorage.snapshot(),
             };
           }
-          storageService.setCacheValue(String(result.cacheKey), canonicalContent);
+          const appliedAIResultsByCell = {
+            [`${sourceSheetId}:${String(normalizedMeta.sourceCellId || '').toUpperCase()}`]:
+              canonicalContent,
+          };
+          if (cacheKey) {
+            storageService.setCacheValue(cacheKey, canonicalContent);
+          }
           storageService.setComputedCellValue(
             sourceSheetId,
             normalizedMeta.sourceCellId,
@@ -6823,6 +7253,10 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
               displayValue: canonicalContent,
             },
           );
+          return {
+            workbook: rawStorage.snapshot(),
+            appliedAIResultsByCell,
+          };
         }
       }
       return {
@@ -7808,6 +8242,111 @@ registerMethods({
     };
   },
 
+  async 'sheets.createPublicWebsiteCellLink'(sheetId, activeSheetId, cellId) {
+    check(sheetId, String);
+    check(activeSheetId, String);
+    check(cellId, String);
+    assertSheetMethodContext(this);
+
+    const normalizedActiveSheetId = String(activeSheetId || '').trim();
+    const normalizedCellId = String(cellId || '').trim().toUpperCase();
+    if (!normalizedActiveSheetId || !normalizedCellId) {
+      throw new AppError('invalid-website-cell', 'Website cell address is required');
+    }
+
+    const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
+    const normalizedSheetId = String(sheetDocument._id || sheetId || '').trim();
+    const workbook = getMergedWorkbookFromSheetDocument(sheetDocument);
+    const snapshot = await resolveWebsiteCellStaticSnapshotFromWorkbook(
+      workbook,
+      normalizedActiveSheetId,
+      normalizedCellId,
+    );
+    if (!snapshot || !snapshot.html) {
+      throw new AppError(
+        'not-website-cell',
+        'Public links can only be created for computed WEBSITE cells',
+      );
+    }
+    const fileName = normalizeWebsiteFileName(
+      snapshot.fileName,
+      `${normalizedCellId.toLowerCase()}.html`,
+    );
+    const htmlArtifact = await createTextArtifact({
+      text: snapshot.html,
+      mimeType: 'text/html; charset=utf-8',
+      fileName,
+      owner: { sheetDocumentId: normalizedSheetId },
+    });
+
+    const access =
+      sheetDocument.publicAccess && typeof sheetDocument.publicAccess === 'object'
+        ? sheetDocument.publicAccess
+        : {};
+    const websiteCells =
+      access.websiteCells && typeof access.websiteCells === 'object'
+        ? { ...access.websiteCells }
+        : {};
+    const cellKey = buildPublicWebsiteCellKey(normalizedActiveSheetId, normalizedCellId);
+    websiteCells[cellKey] = true;
+    const websiteCellSnapshots =
+      access.websiteCellSnapshots && typeof access.websiteCellSnapshots === 'object'
+        ? { ...access.websiteCellSnapshots }
+        : {};
+    const websiteLinks =
+      access.websiteLinks && typeof access.websiteLinks === 'object'
+        ? { ...access.websiteLinks }
+        : {};
+    const existingSnapshot = websiteCellSnapshots[cellKey];
+    const shortCode =
+      normalizePublicWebsiteShortCode(existingSnapshot && existingSnapshot.shortCode) ||
+      (await createUniquePublicWebsiteShortCode(websiteLinks));
+    websiteCellSnapshots[cellKey] = {
+      contentArtifactId: String((htmlArtifact && htmlArtifact._id) || '').trim(),
+      fileName,
+      type: 'text/html; charset=utf-8',
+      generatedAs: 'WEBSITE',
+      websiteContextArtifacts: snapshot.websiteContextArtifacts,
+      shortCode,
+      updatedAt: new Date(),
+      updatedByUserId: getMethodUserId(this),
+    };
+    websiteLinks[shortCode] = {
+      contentArtifactId: String((htmlArtifact && htmlArtifact._id) || '').trim(),
+      fileName,
+      type: 'text/html; charset=utf-8',
+      generatedAs: 'WEBSITE',
+      sheetId: normalizedSheetId,
+      activeSheetId: normalizedActiveSheetId,
+      cellId: normalizedCellId,
+      websiteContextArtifacts: snapshot.websiteContextArtifacts,
+      enabled: true,
+      updatedAt: new Date(),
+      updatedByUserId: getMethodUserId(this),
+    };
+    await updateSheetDocumentFields(normalizedSheetId, {
+      set: {
+        publicAccess: {
+          ...access,
+          websiteCells,
+          websiteCellSnapshots,
+          websiteLinks,
+          updatedAt: new Date(),
+          updatedByUserId: getMethodUserId(this),
+        },
+      },
+    });
+    return {
+      sheetId: normalizedSheetId,
+      activeSheetId: normalizedActiveSheetId,
+      cellId: normalizedCellId,
+      shortCode,
+      publicPath:
+        '/w/' +
+        encodeURIComponent(shortCode),
+    };
+  },
+
   async 'sheets.cellContent'(sheetId, activeSheetId, cellId) {
     check(sheetId, String);
     check(activeSheetId, String);
@@ -8539,6 +9078,7 @@ registerMethods({
         sheetId,
         sheetDocument,
         repairedWorkbook,
+        explicitTargetCellMap,
       );
     recordPhase('reconcilePendingAttachmentJobs', {
       recoveredCells:
@@ -8616,15 +9156,9 @@ registerMethods({
             ? decodeWorkbookDocument(recoveredPendingAttachments.workbook)
             : repairedWorkbook;
     }
-    const pendingAIReconcileTargetMap =
-      explicitTargetCellMap || (activeSheetId ? { [activeSheetId]: true } : null);
     const reconciledPendingAIFromCache = forceRefreshRequested
-      ? { reconciledCells: 0, workbook: repairedWorkbook }
-      : await reconcilePendingExplicitAIFromCacheForSheetDocument(
-          sheetId,
-          repairedWorkbook,
-          pendingAIReconcileTargetMap,
-        );
+      ? { reconciledCells: 0, workbook: repairedWorkbook, skipped: true }
+      : { reconciledCells: 0, workbook: repairedWorkbook, skipped: true };
     recordPhase('reconcilePendingAIFromCache', {
       reconciledCells:
         reconciledPendingAIFromCache &&
@@ -8632,6 +9166,10 @@ registerMethods({
           ? reconciledPendingAIFromCache.reconciledCells
           : 0,
       narrowed: !!explicitTargetCellMap,
+      skippedBroadScan: !!(
+        reconciledPendingAIFromCache && reconciledPendingAIFromCache.skipped
+      ),
+      skippedHotPath: true,
     });
     if (
       reconciledPendingAIFromCache &&
@@ -8735,45 +9273,49 @@ registerMethods({
         status: 'running',
       });
     }
-    await recordRecomputeTrace({
-      kind: 'compute',
-      reason:
-        options && typeof options === 'object'
-          ? options.computeReason || options.computeReasonAI || ''
-          : '',
-      strategy:
-        options && typeof options === 'object'
-          ? options.computeDispatchStrategy || ''
-          : '',
-      sheetDocumentId: sheetId,
-      activeSheetId,
-      forceRefreshAI: !!(options && options.forceRefreshAI),
-      manualTriggerAI: !!(options && options.manualTriggerAI),
-      computeAuthorityMode,
-      computePolicy,
-      localMutation: !!(options && options.computeLocalMutation),
-      preferServerRefresh: !!(options && options.computePreferServerRefresh),
-      targetCellIds:
-        options && typeof options === 'object' && Array.isArray(options.targetCellIds)
-          ? options.targetCellIds
-          : [],
-      targetCellCount:
-        options && typeof options === 'object' && Array.isArray(options.targetCellIds)
-          ? options.targetCellIds.length
-          : 0,
-      targetAuthority: computeTargetSelection.targetAuthority,
-      calcGraphRuntimeSnapshotAvailable: !!runtimeCalcGraphSnapshot,
-      calcGraphRuntimeGraphRevision: String(
-        runtimeCalcGraphSnapshot && runtimeCalcGraphSnapshot.graphRevision || '',
-      ),
-      changedSignalCount: changedSignals.length,
-      idleActiveSheetTargetCount:
-        idleActiveSheetTargetCellMap && idleActiveSheetTargetCellMap[activeSheetId]
-          ? Object.keys(idleActiveSheetTargetCellMap[activeSheetId]).length
-          : 0,
-      changedSignalKinds: collectChangedSignalKinds(changedSignals),
-      traceId: options && typeof options === 'object' ? options.traceId || '' : '',
-    });
+    Promise.resolve()
+      .then(() =>
+        recordRecomputeTrace({
+          kind: 'compute',
+          reason:
+            options && typeof options === 'object'
+              ? options.computeReason || options.computeReasonAI || ''
+              : '',
+          strategy:
+            options && typeof options === 'object'
+              ? options.computeDispatchStrategy || ''
+              : '',
+          sheetDocumentId: sheetId,
+          activeSheetId,
+          forceRefreshAI: !!(options && options.forceRefreshAI),
+          manualTriggerAI: !!(options && options.manualTriggerAI),
+          computeAuthorityMode,
+          computePolicy,
+          localMutation: !!(options && options.computeLocalMutation),
+          preferServerRefresh: !!(options && options.computePreferServerRefresh),
+          targetCellIds:
+            options && typeof options === 'object' && Array.isArray(options.targetCellIds)
+              ? options.targetCellIds
+              : [],
+          targetCellCount:
+            options && typeof options === 'object' && Array.isArray(options.targetCellIds)
+              ? options.targetCellIds.length
+              : 0,
+          targetAuthority: computeTargetSelection.targetAuthority,
+          calcGraphRuntimeSnapshotAvailable: !!runtimeCalcGraphSnapshot,
+          calcGraphRuntimeGraphRevision: String(
+            runtimeCalcGraphSnapshot && runtimeCalcGraphSnapshot.graphRevision || '',
+          ),
+          changedSignalCount: changedSignals.length,
+          idleActiveSheetTargetCount:
+            idleActiveSheetTargetCellMap && idleActiveSheetTargetCellMap[activeSheetId]
+              ? Object.keys(idleActiveSheetTargetCellMap[activeSheetId]).length
+              : 0,
+          changedSignalKinds: collectChangedSignalKinds(changedSignals),
+          traceId: options && typeof options === 'object' ? options.traceId || '' : '',
+        }),
+      )
+      .catch(() => {});
 
     try {
       const result = await computeSheetSnapshot({

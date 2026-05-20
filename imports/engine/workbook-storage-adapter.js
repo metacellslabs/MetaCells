@@ -332,14 +332,18 @@ function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   var locked = meta.locked === true;
   var aiControls = getAISpillPromptControlsFromMeta({ ai: meta.ai });
   var aiMeta = isPlainObject(meta.ai) ? meta.ai : null;
+  var voiceMeta = isPlainObject(meta.voice) ? meta.voice : null;
   var providerId = String((aiMeta && aiMeta.providerId) || '').trim();
   var modelId = String((aiMeta && aiMeta.modelId) || '').trim();
+  var callRecordingUrl = String(
+    (voiceMeta && (voiceMeta.callRecordingUrl || voiceMeta.recordingUrl)) || '',
+  ).trim();
   if (aiMode !== 'table' && aiMode !== 'list' && aiMode !== 'value') {
     aiMode = '';
   }
   void previousMeta;
   void previousBinding;
-  if (!aiMode && !locked && !providerId && !modelId) return null;
+  if (!aiMode && !locked && !providerId && !modelId && !callRecordingUrl) return null;
   var next = {};
   if (aiMode || providerId || modelId) {
     next.ai = {
@@ -351,6 +355,11 @@ function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   }
   if (locked) {
     next.locked = true;
+  }
+  if (callRecordingUrl) {
+    next.voice = {
+      callRecordingUrl: callRecordingUrl,
+    };
   }
   return next;
 }

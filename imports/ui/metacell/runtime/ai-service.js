@@ -11,6 +11,15 @@ import { buildAttachmentLinksMarkdown } from '../../../api/channels/mentioning.j
 var SHARED_AI_PENDING = {}; // cacheKey → Promise shared between concurrent AI requests
 var SHARED_AI_RESULT_CACHE = {}; // cacheKey → answer, shared between concurrent server-side requests
 
+const WEBSITE_SYSTEM_PROMPT = [
+  'You are generating a complete static HTML page for a MetaCells WEBSITE formula.',
+  'Use the user prompt as a website brief, not as literal page body copy.',
+  'Return only one complete HTML document, starting with <!doctype html> or <html>.',
+  'Include responsive CSS in a <style> tag.',
+  'Do not include JavaScript, script tags, event handler attributes, external scripts, forms that submit, tracking pixels, or explanations.',
+  'Use semantic HTML and polished copy that expands the brief into a useful page.',
+].join('\n');
+
 function shouldForceRefreshDurableJob(forceRefresh, queueMeta) {
   if (!forceRefresh) return false;
   var meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
@@ -27,6 +36,85 @@ function buildRefreshNonce(enabled) {
   return enabled ? String(Date.now()) + '-' + Math.random().toString(36).slice(2) : '';
 }
 
+function shouldDebounceAutoRequest(queueMeta) {
+  var meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  var reason = String(meta.triggerReason || meta.computeReasonAI || '')
+    .trim()
+    .toLowerCase();
+  if (reason === 'edit-commit' || reason === 'raw-edit') return false;
+  return true;
+}
+
+function unwrapAIOutputContent(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (value.__jobResultEnvelope === true) {
+    return unwrapAIOutputContent(value.result);
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'result')) {
+    return unwrapAIOutputContent(value.result);
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'content')) {
+    return unwrapAIOutputContent(value.content);
+  }
+  if (value.accepted === true) return '';
+  return value;
+}
+
+function normalizeWebsiteContextArtifacts(value) {
+  return (Array.isArray(value) ? value : [])
+    .map(function (item) {
+      var source = item && typeof item === 'object' ? item : {};
+      var artifactId = String(source.artifactId || '').trim();
+      if (!artifactId) return null;
+      return {
+        artifactId: artifactId,
+        name: String(source.name || '').trim(),
+        type: String(source.type || '').trim(),
+        kind: String(source.kind || '').trim(),
+        cellRef: String(source.cellRef || '').trim(),
+        placeholder:
+          String(source.placeholder || '').trim() ||
+          '{{WEBSITE_ASSET:' + artifactId + '}}',
+      };
+    })
+    .filter(Boolean);
+}
+
+function buildPublicWebsiteAssetPath(queueMeta, artifactId) {
+  var meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  var sheetDocumentId = String(meta.sheetDocumentId || '').trim();
+  var activeSheetId = String(meta.activeSheetId || '').trim();
+  var sourceCellId = String(meta.sourceCellId || '').trim().toUpperCase();
+  var id = String(artifactId || '').trim();
+  if (!sheetDocumentId || !activeSheetId || !sourceCellId || !id) return '';
+  return (
+    '/public/website-asset/' +
+    encodeURIComponent(sheetDocumentId) +
+    '/' +
+    encodeURIComponent(activeSheetId) +
+    '/' +
+    encodeURIComponent(sourceCellId) +
+    '/' +
+    encodeURIComponent(id)
+  );
+}
+
+function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
+  var html = String(content == null ? '' : content);
+  normalizeWebsiteContextArtifacts(artifacts).forEach(function (artifact) {
+    var replacement = buildPublicWebsiteAssetPath(queueMeta, artifact.artifactId);
+    if (!replacement) return;
+    var placeholders = [
+      artifact.placeholder,
+      '{{WEBSITE_ASSET:' + artifact.artifactId + '}}',
+    ].filter(Boolean);
+    placeholders.forEach(function (placeholder) {
+      html = html.split(placeholder).join(replacement);
+    });
+  });
+  return html;
+}
+
 export class AIService {
   constructor(storageService, onInvalidate, queueContext) {
     this.storageService = storageService;
@@ -39,6 +127,12 @@ export class AIService {
     this.getQueueActiveSheetId =
       typeof context.getActiveSheetId === 'function'
         ? context.getActiveSheetId
+        : function () {
+            return '';
+          };
+    this.getEditLockOwnerId =
+      typeof context.getEditLockOwnerId === 'function'
+        ? context.getEditLockOwnerId
         : function () {
             return '';
           };
@@ -89,8 +183,12 @@ export class AIService {
     var inferredTriggeredBy = '';
     var sourceCellId = String(source.sourceCellId || '').trim().toUpperCase();
     var sourceVersion = Number(source.sourceVersion) || 0;
+    var editLockOwnerId = '';
     try {
       activeSheetId = String(this.getQueueActiveSheetId() || '');
+    } catch (e) {}
+    try {
+      editLockOwnerId = String(this.getEditLockOwnerId() || '');
     } catch (e) {}
     if (!this.sheetDocumentId && source.workbookSnapshot) {
       workbookSnapshot = source.workbookSnapshot;
@@ -147,6 +245,7 @@ export class AIService {
         source.triggerReason || source.computeReasonAI || source.reason || '',
       ).trim(),
       triggeredBy: inferredTriggeredBy,
+      editLockOwnerId: editLockOwnerId,
       aiProviderOverride: aiProviderOverride,
       workbookSnapshot:
         workbookSnapshot && typeof workbookSnapshot === 'object'
@@ -323,7 +422,12 @@ export class AIService {
     }
 
     if (shouldRequest) {
-      if (mode === AI_MODE.auto && this.autoDebounceActive && !durableForceRefresh) {
+      if (
+        mode === AI_MODE.auto &&
+        this.autoDebounceActive &&
+        !durableForceRefresh &&
+        shouldDebounceAutoRequest(queueMeta)
+      ) {
         this.queuedAutoRequests[cacheKey] = {
           kind: 'ask',
           prompt: prompt,
@@ -387,7 +491,12 @@ export class AIService {
     }
 
     if (shouldRequest) {
-      if (mode === AI_MODE.auto && this.autoDebounceActive && !durableForceRefresh) {
+      if (
+        mode === AI_MODE.auto &&
+        this.autoDebounceActive &&
+        !durableForceRefresh &&
+        shouldDebounceAutoRequest(queueMeta)
+      ) {
         this.queuedAutoRequests[cacheKey] = {
           kind: 'list',
           prompt: prompt,
@@ -473,7 +582,12 @@ export class AIService {
 
     if (!shouldRequest) return Promise.resolve([]);
 
-    if (mode === AI_MODE.auto && this.autoDebounceActive && !durableForceRefresh) {
+    if (
+      mode === AI_MODE.auto &&
+      this.autoDebounceActive &&
+      !durableForceRefresh &&
+      shouldDebounceAutoRequest(queueMeta)
+    ) {
       this.queuedAutoRequests[cacheKey] = {
         kind: 'table',
         prompt: prompt,
@@ -770,6 +884,16 @@ export class AIService {
     );
   }
 
+  buildWebsiteAttachmentCacheKey(prompt, override) {
+    return (
+      'AI_WEBSITE_CACHE:\n---\n' +
+      WEBSITE_SYSTEM_PROMPT +
+      '\n---\n' +
+      String(prompt == null ? '' : prompt) +
+      this.buildAttachmentProviderCacheSuffix(override)
+    );
+  }
+
   buildPendingAudioAttachmentSource(fileName, statusText) {
     return (
       '__ATTACHMENT__:' +
@@ -780,6 +904,108 @@ export class AIService {
         generated: true,
         pending: true,
         statusText: String(statusText || 'Generating audio...'),
+      })
+    );
+  }
+
+  buildPendingWebsiteAttachmentSource(fileName, statusText) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'website.html').trim() || 'website.html',
+        type: 'text/html; charset=utf-8',
+        content: '',
+        generated: true,
+        generatedAs: 'WEBSITE',
+        pending: true,
+        statusText: String(statusText || 'Generating website...'),
+      })
+    );
+  }
+
+  normalizeGeneratedWebsiteHtml(content, options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    var unwrapped = unwrapAIOutputContent(content);
+    var source = String(unwrapped == null ? '' : unwrapped).trim();
+    var attachment =
+      source.indexOf('__ATTACHMENT__:') === 0
+        ? (() => {
+            try {
+              return JSON.parse(source.slice('__ATTACHMENT__:'.length));
+            } catch (_error) {
+              return null;
+            }
+          })()
+        : null;
+    if (attachment && typeof attachment.content === 'string') {
+      source = attachment.content;
+    }
+    source = source
+      .replace(/^```(?:html)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    source = replaceWebsiteAssetPlaceholders(
+      source,
+      opts.websiteContextArtifacts,
+      opts.queueMeta,
+    );
+    var doctypeIndex = source.toLowerCase().indexOf('<!doctype');
+    var htmlIndex = source.toLowerCase().indexOf('<html');
+    var startIndex = -1;
+    if (doctypeIndex >= 0 && htmlIndex >= 0) {
+      startIndex = Math.min(doctypeIndex, htmlIndex);
+    } else {
+      startIndex = doctypeIndex >= 0 ? doctypeIndex : htmlIndex;
+    }
+    if (startIndex > 0) source = source.slice(startIndex).trim();
+    var endIndex = source.toLowerCase().lastIndexOf('</html>');
+    if (endIndex >= 0) source = source.slice(0, endIndex + 7).trim();
+    if (!/^<!doctype/i.test(source) && !/^<html[\s>]/i.test(source)) {
+      source =
+        '<!doctype html><html lang="en"><head><meta charset="utf-8" />' +
+        '<meta name="viewport" content="width=device-width, initial-scale=1" />' +
+        '<title>Generated website</title></head><body>' +
+        source +
+        '</body></html>';
+    }
+    source = source
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*"[^"]*"/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*'[^']*'/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*[^\s>]+/gi, '');
+    return source;
+  }
+
+  buildWebsiteAttachmentSource(fileName, content, options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    var websiteContextArtifacts = normalizeWebsiteContextArtifacts(
+      opts.websiteContextArtifacts,
+    );
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'website.html').trim() || 'website.html',
+        type: 'text/html; charset=utf-8',
+        content: this.normalizeGeneratedWebsiteHtml(content, opts),
+        encoding: 'utf8',
+        generated: true,
+        generatedAs: 'WEBSITE',
+        ...(websiteContextArtifacts.length ? { websiteContextArtifacts } : {}),
+      })
+    );
+  }
+
+  buildFailedWebsiteAttachmentSource(fileName, message) {
+    return (
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: String(fileName || 'website.html').trim() || 'website.html',
+        type: 'text/html; charset=utf-8',
+        content: '',
+        generated: true,
+        generatedAs: 'WEBSITE',
+        pending: false,
+        error: String(message || 'Website generation failed').trim(),
       })
     );
   }
@@ -905,6 +1131,59 @@ export class AIService {
     return pendingSource;
   }
 
+  generateWebsiteAttachment(text, options) {
+    var prompt = String(text == null ? '' : text).trim();
+    if (!prompt) return '';
+    var opts = options || {};
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var cacheKey = String(
+      opts.cacheKey ||
+        this.buildWebsiteAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+    );
+    var fileName = String(opts.fileName || 'website.html').trim() || 'website.html';
+    var websiteContextArtifacts = normalizeWebsiteContextArtifacts(
+      opts.websiteContextArtifacts,
+    );
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadCache(cacheKey),
+    );
+    var mode = this.getMode();
+    var requestForced = !!opts.forceRefresh;
+    var suppressionBlocked =
+      (this.suppressRequests || this.editDraftLocked) && !requestForced;
+    var shouldRequest =
+      (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
+      !suppressionBlocked;
+    var forceRefresh =
+      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var pendingSource = String(
+      opts.pendingAttachmentSource ||
+        this.buildPendingWebsiteAttachmentSource(
+          fileName,
+          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating website...',
+        ),
+    );
+
+    if (typeof cached !== 'undefined' && !forceRefresh) {
+      return cached;
+    }
+
+    if (shouldRequest) {
+      this.requestWebsiteAttachment(
+        prompt,
+        cacheKey,
+        fileName,
+        forceRefresh,
+        queueMeta,
+        websiteContextArtifacts,
+      );
+    }
+
+    if (typeof cached !== 'undefined') return cached;
+    return pendingSource;
+  }
+
   generateAudioAttachment(text, options) {
     var prompt = String(text == null ? '' : text).trim();
     if (!prompt) return '';
@@ -952,6 +1231,98 @@ export class AIService {
 
     if (typeof cached !== 'undefined') return cached;
     return pendingSource;
+  }
+
+  requestWebsiteAttachment(
+    prompt,
+    cacheKey,
+    fileName,
+    forceRefresh,
+    queueMeta,
+    websiteContextArtifacts,
+  ) {
+    if (this.pending[cacheKey]) {
+      return this.pending[cacheKey];
+    }
+    if (
+      SHARED_AI_PENDING[cacheKey] &&
+      typeof SHARED_AI_PENDING[cacheKey].then === 'function'
+    ) {
+      return SHARED_AI_PENDING[cacheKey];
+    }
+
+    if (!forceRefresh) {
+      var existing = this.loadCache(cacheKey);
+      if (typeof existing !== 'undefined') {
+        return Promise.resolve(existing);
+      }
+    }
+
+    var done = () => {
+      delete this.pending[cacheKey];
+      delete SHARED_AI_PENDING[cacheKey];
+      return Promise.resolve(this.onInvalidate(queueMeta || null));
+    };
+
+    var durableForceRefresh = shouldForceRefreshDurableJob(
+      forceRefresh,
+      queueMeta,
+    );
+    var preparedQueueMeta =
+      queueMeta && typeof queueMeta === 'object'
+        ? {
+            ...queueMeta,
+            preparedCacheKey: cacheKey,
+            preparedCacheKind: 'ask',
+            outputFormat: 'html_attachment',
+            websiteContextArtifacts: normalizeWebsiteContextArtifacts(
+              websiteContextArtifacts ||
+                (queueMeta && queueMeta.websiteContextArtifacts),
+            ),
+            forceRefresh: durableForceRefresh,
+            refreshNonce: buildRefreshNonce(durableForceRefresh),
+          }
+        : queueMeta;
+    var messages = [
+      { role: 'system', content: WEBSITE_SYSTEM_PROMPT },
+      { role: 'user', content: String(prompt || '') },
+    ];
+    var enqueueMethod = this.acceptedOnlyTransport
+      ? this.requestChatAccepted.bind(this)
+      : this.requestChat.bind(this);
+    var requestPromise = this.enrichPromptWithFetchedUrls(prompt)
+      .then((finalPrompt) => {
+        messages[1] = { role: 'user', content: String(finalPrompt || '') };
+        return enqueueMethod(messages, preparedQueueMeta);
+      })
+      .then((content) => {
+        if (this.acceptedOnlyTransport) {
+          return '';
+        }
+        var result = this.buildWebsiteAttachmentSource(fileName, content, {
+          websiteContextArtifacts,
+          queueMeta: preparedQueueMeta,
+        });
+        this.cache[cacheKey] = result;
+        this.storageService.setCacheValue(cacheKey, result);
+        SHARED_AI_RESULT_CACHE[cacheKey] = result;
+        return done().then(() => result);
+      })
+      .catch((error) => {
+        var failure = this.buildFailedWebsiteAttachmentSource(
+          fileName,
+          error && error.message ? error.message : String(error),
+        );
+        this.cache[cacheKey] = failure;
+        this.storageService.setCacheValue(cacheKey, failure);
+        SHARED_AI_RESULT_CACHE[cacheKey] = failure;
+        return done().then(() => failure);
+      });
+
+    this.pending[cacheKey] = requestPromise;
+    SHARED_AI_PENDING[cacheKey] = requestPromise;
+    this._trackPromise(requestPromise);
+    return requestPromise;
   }
 
   requestAsk(

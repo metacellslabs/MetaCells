@@ -60,24 +60,57 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
             <div className="attachment-content-title">
               {contentUi ? contentUi.title : ''}
             </div>
-            <button
-              ref={closeButtonRef}
-              type="button"
-              className="attachment-content-close"
-              title="Close"
-              aria-label="Close content preview"
-              onClick={() => {
-                if (appRef?.current?.hideAttachmentContentOverlay) {
-                  appRef.current.hideAttachmentContentOverlay();
-                }
-              }}
-            >
-              ✕
-            </button>
+            <div className="attachment-content-actions">
+              {contentUi && contentUi.canShare ? (
+                <button
+                  type="button"
+                  className="attachment-content-share"
+                  title="Copy public link"
+                  aria-label="Copy public website link"
+                  onClick={() => {
+                    if (appRef?.current?.copyPublicWebsiteCellLink) {
+                      appRef.current.copyPublicWebsiteCellLink({
+                        sheetId: contentUi.sheetId,
+                        cellId: contentUi.cellId,
+                      });
+                    }
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L11 4.93" />
+                    <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13 19.07" />
+                  </svg>
+                  <span>Link</span>
+                </button>
+              ) : null}
+              <button
+                ref={closeButtonRef}
+                type="button"
+                className="attachment-content-close"
+                title="Close"
+                aria-label="Close content preview"
+                onClick={() => {
+                  if (appRef?.current?.hideAttachmentContentOverlay) {
+                    appRef.current.hideAttachmentContentOverlay();
+                  }
+                }}
+              >
+                x
+              </button>
+            </div>
           </div>
-          <pre className="attachment-content-body">
-            {contentUi ? contentBody : ''}
-          </pre>
+          {contentUi && contentUi.previewKind === 'html' && contentUi.status === 'ready' ? (
+            <iframe
+              className="attachment-content-body attachment-content-body--html"
+              title={contentUi ? contentUi.title || 'HTML preview' : 'HTML preview'}
+              srcDoc={contentBody}
+              sandbox=""
+            />
+          ) : (
+            <pre className="attachment-content-body">
+              {contentUi ? contentBody : ''}
+            </pre>
+          )}
         </div>
       </div>
       <div

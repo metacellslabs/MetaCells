@@ -39,6 +39,7 @@ const BILLING_ACCOUNT_KIND_USER = 'user';
 const DEFAULT_ALLOWED_OVERDRAFT_CENTS = 100;
 const DEFAULT_MINIMUM_TOP_UP_CENTS = 500;
 const DEFAULT_LOW_BALANCE_THRESHOLD_CENTS = 300;
+const DEFAULT_TRIAL_CREDIT_CENTS = 100;
 const STRIPE_CHECKOUT_API_URL = 'https://api.stripe.com/v1/checkout/sessions';
 const STRIPE_API_BASE_URL = 'https://api.stripe.com/v1';
 const AUTO_TOP_UP_PENDING_WINDOW_MS = 15 * 60 * 1000;
@@ -104,6 +105,19 @@ function envPositiveInt(name, fallback, minimum = 1) {
   const parsed = parseInt(readEnv(name), 10);
   if (!Number.isFinite(parsed) || parsed < minimum) return fallback;
   return parsed;
+}
+
+function getInitialTrialCreditCents() {
+  const configured = readEnv('BILLING_INITIAL_TRIAL_CREDIT_CENTS');
+  if (!configured) return DEFAULT_TRIAL_CREDIT_CENTS;
+  const amount = toCents(configured);
+  return amount > 0 ? amount : 0;
+}
+
+function shouldGrantInitialTrialCredit() {
+  const configured = readEnv('BILLING_INITIAL_TRIAL_CREDIT_ENABLED');
+  if (!configured) return true;
+  return /^(1|true|yes|on)$/i.test(configured);
 }
 
 function normalizeProviderEnvKey(providerId) {
@@ -351,6 +365,22 @@ export async function ensureBillingAccountForUser(userId) {
     updatedAt: now,
   };
   await BillingAccounts.insertAsync(doc);
+  const account = await BillingAccounts.findOneAsync(accountId);
+  const trialCreditCents = getInitialTrialCreditCents();
+  if (account && shouldGrantInitialTrialCredit() && trialCreditCents > 0) {
+    await insertLedgerEntry({
+      accountId: account._id,
+      userId: normalizedUserId,
+      kind: 'credit',
+      source: 'initial_trial_credit',
+      amountCents: trialCreditCents,
+      currency: account.currency || getBillingAccountCurrency(),
+      idempotencyKey: `initial-trial-credit:${account._id}`,
+      metadata: {
+        reason: 'new_user_ai_trial',
+      },
+    });
+  }
   return BillingAccounts.findOneAsync(accountId);
 }
 

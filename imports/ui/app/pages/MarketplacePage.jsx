@@ -352,18 +352,41 @@ function getDirectWorkbookSlug(location) {
     }
   }
   const params = new URLSearchParams(normalizeText(source.search).replace(/^\?/, ''));
-  return normalizeText(params.get('workbook') || params.get('workbookSlug'));
+  return normalizeText(
+    params.get('workbookId') || params.get('workbook') || params.get('workbookSlug'),
+  );
 }
 
-function buildWorkbookExperimentPath(slug) {
-  return `/marketplace/workbook/${encodeURIComponent(normalizeText(slug))}`;
+function buildWorkbookExperimentPath(solutionId) {
+  return `/marketplace/workbook/${encodeURIComponent(normalizeText(solutionId))}`;
 }
 
-async function fetchPublicMarketplaceWorkbook(slug) {
-  const normalizedSlug = normalizeText(slug);
-  if (!normalizedSlug) return null;
+function getWebAuthProviders(auth) {
+  const loginPaths =
+    auth && auth.config && auth.config.loginPaths && typeof auth.config.loginPaths === 'object'
+      ? auth.config.loginPaths
+      : {};
+  const providers = Array.isArray(auth && auth.config && auth.config.providers)
+    ? auth.config.providers
+    : [];
+  const available = providers
+    .map((provider) => normalizeText(provider).toLowerCase())
+    .filter((provider) => provider && normalizeText(loginPaths[provider]));
+  if (available.length > 0) return available;
+  if (normalizeText(auth && auth.config && auth.config.loginPath)) return ['google'];
+  return [];
+}
+
+function getAuthProviderLabel(provider) {
+  if (provider === 'apple') return 'Continue with Apple';
+  return 'Continue with Google';
+}
+
+async function fetchPublicMarketplaceWorkbook(solutionId) {
+  const normalizedSolutionId = normalizeText(solutionId);
+  if (!normalizedSolutionId) return null;
   const response = await fetch(
-    buildAppApiUrl(`/api/marketplace/workbooks/${encodeURIComponent(normalizedSlug)}`),
+    buildAppApiUrl(`/api/marketplace/workbooks/${encodeURIComponent(normalizedSolutionId)}`),
     { cache: 'no-store' },
   );
   const payload = await response.json().catch(() => ({}));
@@ -627,14 +650,17 @@ export function MarketplacePage() {
       (item) =>
         item &&
         item.marketplaceType === 'workbooks' &&
-        String(item.slug || '') === directWorkbookSlug,
+        (String(item.slug || '') === directWorkbookSlug ||
+          String(item.id || '') === directWorkbookSlug),
     ) ||
     null;
+  const webAuthProviders = getWebAuthProviders(auth);
 
-  const handleHubSignIn = () => {
+  const handleHubSignIn = (provider = '') => {
     if (auth.enabled === true && auth.configured === true) {
       auth.login(
         directWorkbookSlug ? buildWorkbookExperimentPath(directWorkbookSlug) : '/hub',
+        provider,
       );
       return;
     }
@@ -646,8 +672,10 @@ export function MarketplacePage() {
   };
 
   const handleImport = (item) => {
-    const slug = String((item && item.slug) || '');
-    if (!slug || importingSlug) return;
+    const solutionId = String((item && item.id) || '').trim();
+    const slug = String((item && item.slug) || '').trim();
+    const importKey = solutionId || slug;
+    if (!solutionId || importingSlug) return;
 
     const itemType =
       String((item && item.marketplaceType) || selectedType || 'workbooks').trim() ||
@@ -658,7 +686,7 @@ export function MarketplacePage() {
       auth.configured === true &&
       auth.authenticated !== true
     ) {
-      auth.login(buildWorkbookExperimentPath(slug));
+      auth.login(buildWorkbookExperimentPath(solutionId));
       return;
     }
     const isInstalledFormula =
@@ -669,9 +697,9 @@ export function MarketplacePage() {
       installedChannelTitles.includes(String((item && item.title) || '').trim().toUpperCase());
     if (isInstalledFormula || isInstalledChannel) return;
 
-    setImportingSlug(slug);
+    setImportingSlug(importKey);
     const solution = {
-      id: String((item && item.id) || ''),
+      id: solutionId,
       slug,
       title: String((item && item.title) || ''),
     };
@@ -786,6 +814,122 @@ export function MarketplacePage() {
     handleImport(item);
   }, [auth.authenticated, directWorkbookSlug, directVisibleWorkbook, importingSlug]);
 
+  if (directWorkbookSlug) {
+    const directTitle =
+      normalizeText(directVisibleWorkbook && directVisibleWorkbook.title) || directWorkbookSlug;
+    const directDescription =
+      normalizeText(
+        (directVisibleWorkbook && directVisibleWorkbook.shortDescription) ||
+          (directVisibleWorkbook && directVisibleWorkbook.fullDescription),
+      ) ||
+      'Clone this published MetaCells workbook into your account and start experimenting with a private copy.';
+    const primaryProvider = webAuthProviders[0] || 'google';
+    const secondaryProviders = webAuthProviders.filter((provider) => provider !== primaryProvider);
+
+    return (
+      <AppPageTemplate
+        className="home-page marketplace-page marketplace-template-page"
+        headerClassName="marketplace-template-header"
+        bodyClassName="marketplace-template-body"
+        sidebarClassName="marketplace-sidebar marketplace-sidebar--hidden"
+        contentClassName="marketplace-template-content"
+        header={null}
+        sidebar={null}
+        content={
+          <>
+            <div className="marketplace-template-topbar">
+              <Link className="marketplace-template-brand" to="/" aria-label="Go to home">
+                <MetaCellsLogo
+                  className="marketplace-template-logo"
+                  compact
+                  decorative
+                />
+              </Link>
+              <Link className="home-secondary-link app-page-back-link" to="/hub">
+                Back to Hub
+              </Link>
+            </div>
+            <section className="marketplace-template-hero" aria-label="Workbook template">
+              <div className="marketplace-template-copy">
+                <RuntimeSignal label={hubPublishReady ? 'Opening template' : 'Workbook template'} />
+                <h1>{directTitle}</h1>
+                <p>{directDescription}</p>
+                {directWorkbookError ? (
+                  <p className="marketplace-template-error">{directWorkbookError}</p>
+                ) : null}
+                <div className="marketplace-template-actions">
+                  {hubPublishReady ? (
+                    <button
+                      type="button"
+                      className="home-create-button marketplace-template-primary"
+                      onClick={() => directVisibleWorkbook && handleImport(directVisibleWorkbook)}
+                      disabled={
+                        directWorkbookLoading ||
+                        !directVisibleWorkbook ||
+                        importingSlug === String(
+                          directVisibleWorkbook.id || directVisibleWorkbook.slug || '',
+                        )
+                      }
+                    >
+                      {importingSlug ? 'Cloning workbook...' : 'Clone workbook'}
+                    </button>
+                  ) : auth.enabled === true && auth.configured === true ? (
+                    <>
+                      <button
+                        type="button"
+                        className="home-create-button marketplace-template-primary"
+                        onClick={() => handleHubSignIn(primaryProvider)}
+                        disabled={directWorkbookLoading}
+                      >
+                        {directWorkbookLoading
+                          ? 'Loading template...'
+                          : getAuthProviderLabel(primaryProvider)}
+                      </button>
+                      {secondaryProviders.map((provider) => (
+                        <button
+                          key={provider}
+                          type="button"
+                          className="home-secondary-button marketplace-template-secondary"
+                          onClick={() => handleHubSignIn(provider)}
+                          disabled={directWorkbookLoading}
+                        >
+                          {getAuthProviderLabel(provider)}
+                        </button>
+                      ))}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="home-create-button marketplace-template-primary"
+                      onClick={() => directVisibleWorkbook && handleImport(directVisibleWorkbook)}
+                      disabled={directWorkbookLoading || !directVisibleWorkbook}
+                    >
+                      {directWorkbookLoading ? 'Loading template...' : 'Clone workbook'}
+                    </button>
+                  )}
+                </div>
+                <p className="marketplace-template-note">
+                  New accounts receive starter AI credits for experiments.
+                </p>
+              </div>
+              <div className="marketplace-template-preview" aria-hidden="true">
+                {normalizeText(directVisibleWorkbook && directVisibleWorkbook.previewImageUrl) ? (
+                  <img
+                    src={directVisibleWorkbook.previewImageUrl}
+                    alt=""
+                    loading="lazy"
+                  />
+                ) : (
+                  <SystemGraphPreview />
+                )}
+              </div>
+            </section>
+          </>
+        }
+      />
+    );
+  }
+
   return (
     <>
       <AppPageTemplate
@@ -814,9 +958,9 @@ export function MarketplacePage() {
                     <button
                       type="button"
                       className="settings-primary-button marketplace-signin-button"
-                      onClick={handleHubSignIn}
+                      onClick={() => handleHubSignIn(webAuthProviders[0] || '')}
                     >
-                      Continue with Google
+                      {getAuthProviderLabel(webAuthProviders[0] || 'google')}
                     </button>
                   ) : null}
                   <AccountDropdown />
@@ -833,32 +977,25 @@ export function MarketplacePage() {
             {!hubPublishReady && auth.ready === true ? (
               <div className="home-empty-card marketplace-auth-callout">
                 <p className="home-empty marketplace-empty-title">
-                  {directWorkbookSlug
-                    ? `Sign in to remix ${
-                        normalizeText(directVisibleWorkbook && directVisibleWorkbook.title) ||
-                        directWorkbookSlug
-                      }`
-                    : 'Sign in to remix systems from Builder Hub.'}
+                  Sign in to remix systems from Builder Hub.
                 </p>
                 <p className="home-empty-note marketplace-empty-note">
-                  {directWorkbookSlug
-                    ? 'After sign-in, MetaCells will clone this system into your account and open it automatically.'
-                    : hubPublishBlockedReason}
+                  {hubPublishBlockedReason}
                 </p>
-                {directWorkbookError ? (
-                  <p className="home-empty-note marketplace-empty-note">
-                    {directWorkbookError}
-                  </p>
-                ) : null}
                 {auth.enabled === true && auth.configured === true ? (
-                  <button
-                    type="button"
-                    className="settings-primary-button marketplace-auth-callout-button"
-                    onClick={handleHubSignIn}
-                    disabled={directWorkbookLoading}
-                  >
-                    {directWorkbookLoading ? 'Loading system...' : 'Continue with Google'}
-                  </button>
+                  <div className="marketplace-auth-actions">
+                    {webAuthProviders.map((provider) => (
+                      <button
+                        key={provider}
+                        type="button"
+                        className="settings-primary-button marketplace-auth-callout-button"
+                        onClick={() => handleHubSignIn(provider)}
+                        disabled={directWorkbookLoading}
+                      >
+                        {getAuthProviderLabel(provider)}
+                      </button>
+                    ))}
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -949,7 +1086,7 @@ export function MarketplacePage() {
 
                   return (
                     <article
-                      key={item.slug || item.id}
+                      key={item.id || item.slug}
                       className={`marketplace-card tone-${category.tone}${isInstalled ? ' is-installed' : ''}`}
                     >
                       <SystemGraphPreview />
@@ -960,7 +1097,10 @@ export function MarketplacePage() {
                         {visibleTags.length ? (
                           <div className="marketplace-tags">
                             {visibleTags.map((tag) => (
-                              <span key={`${item.slug}-${tag}`} className="marketplace-tag">
+                              <span
+                                key={`${item.id || item.slug}-${tag}`}
+                                className="marketplace-tag"
+                              >
                                 {tag}
                               </span>
                             ))}
@@ -972,11 +1112,13 @@ export function MarketplacePage() {
                           type="button"
                           className={`home-create-button marketplace-install-button${isInstalled ? ' is-installed' : ''}`}
                           onClick={() => handleImport(item)}
-                          disabled={importingSlug === item.slug || isInstalled}
+                          disabled={
+                            importingSlug === String(item.id || item.slug || '') || isInstalled
+                          }
                         >
                           {isInstalled
                             ? 'Remixed'
-                            : importingSlug === item.slug
+                            : importingSlug === String(item.id || item.slug || '')
                               ? 'Cloning...'
                               : item.marketplaceType === 'formulas'
                                 ? 'Clone & Remix'

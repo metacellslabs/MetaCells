@@ -25,6 +25,8 @@ import {
 } from './selection-source-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
+import { getWindowOrigin, writeClipboardText } from './browser-runtime.js';
+import { notifyRuntimeError, notifyRuntimeMessage } from './app-notification-runtime.js';
 import {
   collectTargetedRetryCellIds,
   runTargetedStuckCellRetry,
@@ -381,6 +383,40 @@ export class SpreadsheetApp {
     return tabs.map(function (tab) {
       return tab && typeof tab === 'object' ? { ...tab } : tab;
     });
+  }
+
+  copyPublicWebsiteCellLink(input) {
+    if (!this.sheetDocumentId || !input) return;
+    var activeSheetId =
+      input && input.sheetId
+        ? String(input.sheetId || '')
+        : typeof this.getVisibleSheetId === 'function'
+        ? String(this.getVisibleSheetId() || '')
+        : String(this.activeSheetId || '');
+    var cellId = String(input.cellId || input.id || '').trim().toUpperCase();
+    if (!activeSheetId || !cellId) return;
+    rpc(
+      'sheets.createPublicWebsiteCellLink',
+      String(this.sheetDocumentId || ''),
+      activeSheetId,
+      cellId,
+    )
+      .then(function (result) {
+        var publicPath = String(result && result.publicPath ? result.publicPath : '');
+        var origin = getWindowOrigin();
+        var publicUrl = origin && publicPath ? origin + publicPath : publicPath;
+        return writeClipboardText(publicUrl).then(function (copied) {
+          notifyRuntimeMessage({
+            tone: copied ? 'success' : 'info',
+            title: copied ? 'Website link copied' : 'Website link ready',
+            body: copied ? 'Anyone with the link can view the rendered website.' : publicUrl,
+          });
+          return publicUrl;
+        });
+      })
+      .catch(function (error) {
+        notifyRuntimeError(error, 'Website link could not be created');
+      });
   }
 
   applyViewMode() {
@@ -804,11 +840,24 @@ export class SpreadsheetApp {
     if (this.hasUnsavedFormulaBarEdit && this.hasUnsavedFormulaBarEdit()) {
       this.commitFormulaBarValue();
     }
+    var explicitTargetCellId = String(opts.cellId || '')
+      .trim()
+      .toUpperCase();
+    var explicitTargetCellIds = Array.isArray(opts.cellIds)
+      ? opts.cellIds
+          .map(function (cellId) {
+            return String(cellId || '').trim().toUpperCase();
+          })
+          .filter(Boolean)
+      : [];
+    var explicitTargetSheetId = String(opts.sheetId || '').trim();
     var selectedSourceCellIds = getSelectedSourceCellIds(this);
     var targetCellId = String(
-      (Array.isArray(selectedSourceCellIds) && selectedSourceCellIds.length
-        ? selectedSourceCellIds[0]
-        : '') ||
+      (explicitTargetCellIds.length ? explicitTargetCellIds[0] : '') ||
+        explicitTargetCellId ||
+        (Array.isArray(selectedSourceCellIds) && selectedSourceCellIds.length
+          ? selectedSourceCellIds[0]
+          : '') ||
         getActiveSourceCellId(this) ||
         (this.activeInput && this.activeInput.id ? this.activeInput.id : '') ||
         this.activeCellId ||
@@ -824,7 +873,12 @@ export class SpreadsheetApp {
           bypassPendingEdit: true,
           manualTriggerAI: true,
           forceRefreshAI: !!opts.forceRefreshAI,
-          targetCellIds: targetCellId ? [targetCellId] : [],
+          targetSheetId: explicitTargetSheetId,
+          targetCellIds: explicitTargetCellIds.length
+            ? explicitTargetCellIds
+            : targetCellId
+              ? [targetCellId]
+              : [],
         },
       }),
     );

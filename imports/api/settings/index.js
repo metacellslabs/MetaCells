@@ -162,6 +162,9 @@ function getProviderEnvAliases(provider) {
   if (providerId === 'gemini' || providerType === 'gemini') keys.push('GEMINI', 'GOOGLE_AI');
   if (providerId === 'grok' || providerType === 'grok') keys.push('GROK', 'XAI');
   if (providerId === 'deepseek' || providerType === 'deepseek') keys.push('DEEPSEEK');
+  if (providerId === 'aws-bedrock' || providerType === 'bedrock') {
+    keys.push('AWS_BEDROCK', 'BEDROCK');
+  }
   return Array.from(new Set(keys));
 }
 
@@ -188,15 +191,34 @@ function applyOperatorManagedProviderEnv(provider) {
   const envBaseUrl = readProviderOperatorEnv(source, 'BASE_URL', aliases);
   const envModel = readProviderOperatorEnv(source, 'MODEL', aliases);
   const envEnabled = readProviderOperatorEnv(source, 'ENABLED', aliases);
-  if (!envApiKey && !envBaseUrl && !envModel && !envEnabled) return source;
+  const providerType = String(source.type || '').trim().toLowerCase();
+  const bedrockModel =
+    providerType === 'bedrock'
+      ? readFirstEnv('BEDROCK_MODEL_ID', 'AWS_BEDROCK_MODEL_ID')
+      : '';
+  const hasBedrockAwsCredentials =
+    providerType === 'bedrock' &&
+    !!(
+      (readFirstEnv('AWS_ACCESS_KEY_ID') && readFirstEnv('AWS_SECRET_ACCESS_KEY')) ||
+      readFirstEnv('AWS_PROFILE') ||
+      readFirstEnv('AWS_SHARED_CREDENTIALS_FILE', 'METACELLS_AWS_CREDENTIALS_FILE')
+    );
+  if (
+    !envApiKey &&
+    !envBaseUrl &&
+    !envModel &&
+    !envEnabled &&
+    !bedrockModel &&
+    !hasBedrockAwsCredentials
+  ) return source;
 
   const next = {
     ...source,
     baseUrl: envBaseUrl || source.baseUrl,
-    model: envModel || source.model,
-    defaultModelId: envModel || source.defaultModelId || source.model,
+    model: envModel || bedrockModel || source.model,
+    defaultModelId: envModel || bedrockModel || source.defaultModelId || source.model,
     operatorManaged: true,
-    apiKeyConfigured: !!(envApiKey || source.apiKeyConfigured),
+    apiKeyConfigured: !!(envApiKey || hasBedrockAwsCredentials || source.apiKeyConfigured),
   };
   if (envApiKey) next.apiKey = envApiKey;
   if (envEnabled) {

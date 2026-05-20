@@ -21,6 +21,17 @@ function isPendingDependencyMessage(message) {
     .indexOf('Waiting for ') === 0;
 }
 
+function isPendingAIPlaceholder(value) {
+  var normalized = String(value == null ? '' : value).trim();
+  if (!normalized) return false;
+  if (normalized === '...' || normalized === '(manual: click Update)') {
+    return true;
+  }
+  if (/^Waiting for\b/i.test(normalized)) return true;
+  var compact = normalized.replace(/\s+/g, '');
+  return !!compact && /^\.+$/.test(compact);
+}
+
 function shouldFallbackToAttachmentDisplayValue(attachment) {
   var source =
     attachment && typeof attachment === 'object' ? attachment : null;
@@ -423,6 +434,48 @@ export class FormulaEngine {
             this.collectAIPromptDependencies(sheetId, listPrompt),
           );
           return '...';
+        }
+        if (
+          options &&
+          options.appliedAIResultsByCell &&
+          typeof options.appliedAIResultsByCell === 'object'
+        ) {
+          var appliedResultKey =
+            String(sheetId || '') + ':' + String(cellId || '').toUpperCase();
+          if (
+            Object.prototype.hasOwnProperty.call(
+              options.appliedAIResultsByCell,
+              appliedResultKey,
+            )
+          ) {
+            var appliedListResult = String(
+              options.appliedAIResultsByCell[appliedResultKey] || '',
+            );
+            if (
+              appliedListResult.trim() &&
+              !isPendingAIPlaceholder(appliedListResult)
+            ) {
+              return appliedListResult;
+            }
+          }
+        }
+        if (
+          options &&
+          options.computeReasonAI === 'ai-result-apply' &&
+          this.storageService &&
+          typeof this.storageService.getCellComputedValue === 'function'
+        ) {
+          var appliedListValue = String(
+            this.storageService.getCellComputedValue(sheetId, cellId) || '',
+          );
+          if (
+            appliedListValue.trim() &&
+            !isPendingAIPlaceholder(appliedListValue) &&
+            appliedListValue.trim() !== String(raw || '').trim() &&
+            appliedListValue.trim() !== String(listPrompt || '').trim()
+          ) {
+            return appliedListValue;
+          }
         }
         var listOpts = options || {};
         var listResult = this.listAI(

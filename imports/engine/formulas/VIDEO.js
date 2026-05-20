@@ -1,4 +1,5 @@
 import { defineFormula } from './definition.js';
+import { buildPromptFileName } from './prompt-file-name.js';
 
 function normalizeReferenceAttachment(attachment) {
   if (!attachment || typeof attachment !== 'object') return null;
@@ -152,9 +153,10 @@ export default defineFormula({
       secondArgIsDuration ? secondArg : helpers.firstScalar(args[2]),
     );
     if (!prompt) return '';
+    const fileName = buildPromptFileName(prompt, 'mp4', cellId || 'video');
     if (options && options.collectDependenciesOnly) {
       return buildPendingAttachment(
-        `${String(cellId || 'video').toLowerCase()}.mp4`,
+        fileName,
         'Generating video...',
       );
     }
@@ -178,9 +180,9 @@ export default defineFormula({
       }),
       referenceImage,
       durationSeconds,
-      fileName: `${String(cellId || 'video').toLowerCase()}.mp4`,
+      fileName,
       pendingAttachmentSource: buildPendingAttachment(
-        `${String(cellId || 'video').toLowerCase()}.mp4`,
+        fileName,
         'Generating video...',
       ),
     });

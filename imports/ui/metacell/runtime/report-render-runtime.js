@@ -26,6 +26,53 @@ function getEmptyReportStateHtml() {
   );
 }
 
+function collectReportManualTargets(root) {
+  var targets = [];
+  var seen = Object.create(null);
+  var nodes = root ? root.querySelectorAll('.report-manual-update-target') : [];
+  for (var i = 0; i < nodes.length; i++) {
+    var node = nodes[i];
+    var sheetId = String(node.dataset.sheetId || '').trim();
+    var cellId = String(node.dataset.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId) continue;
+    var key = sheetId + ':' + cellId;
+    if (seen[key]) continue;
+    seen[key] = true;
+    targets.push({ sheetId: sheetId, cellId: cellId });
+  }
+  return targets;
+}
+
+function injectReportRunControl(app, root) {
+  if (!root) return;
+  var targets = collectReportManualTargets(root);
+  var control = document.createElement('div');
+  control.className = 'report-run-control';
+  control.dataset.reportRunTargets = JSON.stringify(targets);
+  if (!targets.length) {
+    control.dataset.state = 'inactive';
+  }
+
+  var label = document.createElement('span');
+  label.className = 'report-run-control-status';
+  label.textContent =
+    !targets.length
+      ? 'No manual sections ready'
+      : targets.length === 1
+      ? '1 section ready'
+      : String(targets.length) + ' sections ready';
+  control.appendChild(label);
+
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'report-run-button';
+  button.disabled = !targets.length;
+  button.textContent = 'Run';
+  control.appendChild(button);
+
+  root.insertBefore(control, root.firstChild);
+}
+
 function buildReportMentionTokenPattern() {
   return new RegExp(REPORT_MENTION_TOKEN_PATTERN.source, 'g');
 }
@@ -154,6 +201,7 @@ export function renderReportLiveValues(app, forceRender) {
   app.reportLive.innerHTML = nextHtml;
   app.injectLinkedInputsFromPlaceholders(app.reportLive);
   app.decorateReportTabs(app.reportLive);
+  injectReportRunControl(app, app.reportLive);
   if (isReportLiveContentEmpty(app.reportLive)) {
     app.reportLive.innerHTML = getEmptyReportStateHtml();
   }

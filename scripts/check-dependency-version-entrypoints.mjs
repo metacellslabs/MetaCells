@@ -33,6 +33,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/ui/metacell/runtime/app-methods-dependency-graph.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/ai-service.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/attachment-upload-runtime.js'),
+  path.join(rootDir, 'imports/ui/metacell/runtime/cell-render-model.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/compute-runtime.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/drag-debug-runtime.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/sheet-events-runtime.js'),

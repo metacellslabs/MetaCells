@@ -391,22 +391,26 @@ td.has-formula .cell-output {
   text-decoration: underline;
 }
 
+.cell-output.has-call-recording-control .cell-call-recording-label {
+  display: none;
+}
+
 .cell-output.has-call-recording-control {
   z-index: var(--z-mid);
-  padding-right: 64px;
+  padding-right: 34px;
 }
 
 .cell-output .cell-call-recording-overlay {
   position: absolute;
   top: 50%;
-  right: 30px;
+  right: 6px;
   z-index: var(--z-high);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
-  transform: translateY(-50%) translateX(4px);
-  pointer-events: none;
+  opacity: 1;
+  transform: translateY(-50%);
+  pointer-events: auto;
   transition:
     opacity var(--motion-fast) ease,
     transform var(--motion-fast) ease;
@@ -416,14 +420,14 @@ td.has-formula .cell-output {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: 1px solid var(--ink-alpha-2);
   border-radius: 999px;
   background: var(--panel);
   color: var(--info-strong);
-  box-shadow: 0 6px 18px var(--shadow-soft);
+  box-shadow: 0 2px 8px var(--shadow-soft);
   cursor: pointer;
   pointer-events: auto;
   transition:
@@ -434,8 +438,8 @@ td.has-formula .cell-output {
 }
 
 .cell-output .cell-call-recording-toggle svg {
-  width: 14px;
-  height: 14px;
+  width: 9px;
+  height: 9px;
   display: block;
   fill: currentColor;
   stroke: currentColor;
@@ -455,7 +459,7 @@ td:focus-within .cell-output.has-call-recording-control .cell-call-recording-ove
 .cell-output .cell-call-recording-overlay:focus-within,
 .cell-output .cell-call-recording-overlay.is-active {
   opacity: 1;
-  transform: translateY(-50%) translateX(0);
+  transform: translateY(-50%);
   pointer-events: auto;
 }
 

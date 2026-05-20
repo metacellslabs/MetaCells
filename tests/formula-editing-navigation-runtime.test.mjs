@@ -11,6 +11,7 @@ import {
   applyFormulaAutocompleteSelection,
   getFormulaAutocompleteContext,
   getFormulaAutocompleteItems,
+  handleFormulaAutocompleteKeydown,
 } from '../imports/ui/metacell/runtime/formula-autocomplete-runtime.js';
 import { getRegisteredFormulas } from '../imports/engine/formulas/index.js';
 import { syncFormulaBarDraft } from '../imports/ui/metacell/runtime/editor-controller-runtime.js';
@@ -455,6 +456,80 @@ test('formula autocomplete selection from cell editor stays in draft editing', (
     { id: 'C3', origin: 'cell', rawValue: '=SUM()' },
   ]);
   assert.deepEqual(rawWrites, []);
+  assert.equal(app.formulaAutocompleteState, null);
+});
+
+test('formula autocomplete enter applies selection to current editor when state input is stale', () => {
+  const staleOverlayInput = createMockInput('editor-overlay-input-C3', '=SU');
+  staleOverlayInput.setSelectionRange(3, 3);
+  const overlayInput = createMockInput('editor-overlay-input-C3', '=SU');
+  overlayInput.setSelectionRange(3, 3);
+  const sourceInput = createMockInput('C3', '=SU');
+
+  const draftCalls = [];
+  const app = {
+    activeInput: sourceInput,
+    formulaInput: null,
+    editorOverlayInput: overlayInput,
+    formulaAutocompleteState: {
+      input: staleOverlayInput,
+      inputId: 'editor-overlay-input-C3',
+      start: 1,
+      end: 3,
+      query: 'SU',
+      items: [
+        {
+          name: 'SUM',
+          signature: 'SUM(value)',
+          signatureSuffix: '(value)',
+          summary: '',
+          aliases: [],
+        },
+      ],
+      activeIndex: 0,
+    },
+    formulaAutocompleteUiState: { visible: true },
+    syncActiveEditorValue(value) {
+      sourceInput.value = value;
+    },
+    updateEditingSessionDraft(raw, options) {
+      draftCalls.push({ raw, options });
+    },
+    handleCellInputDraft(target, options) {
+      draftCalls.push({
+        id: target.id,
+        origin: options.origin,
+        rawValue: options.rawValue,
+        mentionInputId: options.mentionInput && options.mentionInput.id,
+      });
+      target.value = options.rawValue;
+      return { status: 'synced', raw: options.rawValue };
+    },
+    setEditorSelectionRange(start, end, target) {
+      target.setSelectionRange(start, end);
+    },
+    publishUiState() {},
+  };
+
+  const event = createKeyEvent('Enter');
+  const handled = handleFormulaAutocompleteKeydown(app, event, overlayInput);
+
+  assert.equal(handled, true);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(staleOverlayInput.value, '=SU');
+  assert.equal(overlayInput.value, '=SUM()');
+  assert.equal(sourceInput.value, '=SUM()');
+  assert.equal(overlayInput.selectionStart, 5);
+  assert.equal(overlayInput.selectionEnd, 5);
+  assert.deepEqual(draftCalls, [
+    { raw: '=SUM()', options: { origin: 'cell' } },
+    {
+      id: 'C3',
+      origin: 'cell',
+      rawValue: '=SUM()',
+      mentionInputId: 'editor-overlay-input-C3',
+    },
+  ]);
   assert.equal(app.formulaAutocompleteState, null);
 });
 

@@ -48,6 +48,7 @@ import _VIDEO from './VIDEO.js';
 import _VECLOOKUPS from './VECLOOKUPS.js';
 import _VECSEARCH from './VECSEARCH.js';
 import _VLOOKUP from './VLOOKUP.js';
+import _WEBSITE from './WEBSITE.js';
 import _XLOOKUP from './XLOOKUP.js';
 import _XLS from './XLS.js';
 
@@ -97,12 +98,13 @@ const ALL_MODULES = {
   './VECLOOKUPS.js': { default: _VECLOOKUPS },
   './VECSEARCH.js': { default: _VECSEARCH },
   './VLOOKUP.js': { default: _VLOOKUP },
+  './WEBSITE.js': { default: _WEBSITE },
   './XLOOKUP.js': { default: _XLOOKUP },
   './XLS.js': { default: _XLS },
 };
 
 function shouldIgnoreFormulaFile(key) {
-  return /(?:^|\/)(?:index|definition|helpers)\.js$/i.test(String(key || ''));
+  return /(?:^|\/)(?:index|definition|helpers|prompt-file-name)\.js$/i.test(String(key || ''));
 }
 
 function buildDiscoveryHash(key, definition) {
@@ -244,6 +246,15 @@ export function buildFormulaContext(engine, executionContext) {
   formulas.forEach((definition) => {
     const handler = (...args) => {
       try {
+        if (options && options.pendingFormulaDependency) {
+          const statusText = String(
+            options.pendingFormulaDependencyMessage || 'Waiting for formula result',
+          );
+          if (engine && typeof engine.setDisplayPlaceholder === 'function') {
+            engine.setDisplayPlaceholder(options, statusText);
+          }
+          return '...';
+        }
         const effectPolicy =
           definition.effectPolicy && typeof definition.effectPolicy === 'object'
             ? definition.effectPolicy

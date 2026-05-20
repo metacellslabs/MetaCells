@@ -521,6 +521,10 @@ test('Telnyx recording saved webhook stores recording without overwriting comple
         const runtimeCell = sheet.runtimeWorkbook.sheets['sheet-1'].cells.D6;
         assert.match(runtimeCell.displayValue, /^Completed summary/);
         assert.match(runtimeCell.displayValue, /\[Audio recording\]\(\/channels\/voice\/recording\//);
+        assert.match(
+          runtimeCell.meta.voice.callRecordingUrl,
+          /^\/channels\/voice\/recording\//,
+        );
       },
     );
   } finally {
@@ -2834,6 +2838,86 @@ test('OpenAI call monitor creates fallback report when call closes before report
     assert.equal(state.record.report.needsFollowup, true);
     assert.ok(state.record.summary.includes('I cannot talk now.'));
     assert.equal(state.record.transcript.length, 1);
+  } finally {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('OpenAI call monitor fallback includes assistant transcript when callee is silent', async () => {
+  await connectTestDb();
+
+  const stateId = 'voice:sheet-voice-test:sheet-1:E2:call';
+  class FakeWebSocket extends EventEmitter {
+    constructor() {
+      super();
+      this.sent = [];
+      FakeWebSocket.instance = this;
+    }
+
+    send(payload) {
+      this.sent.push(String(payload || ''));
+    }
+  }
+
+  try {
+    await VoiceFormulaState.removeAsync({ _id: stateId });
+    await VoiceFormulaState.createAsync({
+      _id: stateId,
+      status: 'accepted',
+      record: {
+        type: 'voice.call_result',
+        callId: 'CA55555555555555555555555555555555',
+        openaiCallId: 'call_openai_silent_hangup_test',
+        status: 'accepted',
+        task: 'Congratulate them on their birthday.',
+      },
+    });
+
+    startOpenAICallMonitor({
+      channel: {
+        id: 'voice-monitor-silent-hangup-channel',
+        label: 'voice-monitor-silent-hangup',
+      },
+      settings: {
+        openaiApiKey: 'test-openai-key',
+      },
+      callId: 'call_openai_silent_hangup_test',
+      actionId: stateId,
+      WebSocketClass: FakeWebSocket,
+    });
+
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'response.output_audio_transcript.done',
+        item_id: 'item-assistant-1',
+        response_id: 'resp-1',
+        transcript: 'Happy birthday! I wish you happiness and good health.',
+      }),
+    );
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'response.output_audio_transcript.done',
+        item_id: 'item-assistant-1',
+        response_id: 'resp-1',
+        transcript: 'Happy birthday! I wish you happiness and good health.',
+      }),
+    );
+    FakeWebSocket.instance.emit('close');
+    await wait();
+
+    const state = await VoiceFormulaState.findOneAsync(stateId);
+    assert.equal(state.status, 'hung_up');
+    assert.equal(state.record.outcome, 'hung_up');
+    assert.equal(state.record.report.answered, false);
+    assert.match(state.record.summary, /Assistant said: Happy birthday!/);
+    assert.equal(
+      state.record.summary.match(/Happy birthday!/g).length,
+      1,
+    );
+    assert.match(state.displayValue, /Assistant said: Happy birthday!/);
+    assert.equal(state.record.transcript.length, 2);
   } finally {
     await VoiceFormulaState.removeAsync({ _id: stateId });
   }

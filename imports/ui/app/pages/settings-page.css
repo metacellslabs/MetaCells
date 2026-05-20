@@ -208,6 +208,17 @@
   max-width: 860px;
 }
 
+.settings-account-danger {
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.settings-danger-button {
+  border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+  color: var(--danger);
+}
+
 .settings-field-grid-two {
   grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr);
 }

@@ -428,6 +428,7 @@ async function updateVoiceFormulaRuntimeCell(actionId, result = {}) {
   if (!target || !target.sheetDocumentId || !target.activeSheetId || !target.rootCellId) return;
   const displayValue = normalizeText(result.displayValue || result.computedValue || result.status);
   if (!displayValue) return;
+  const recordingUrl = normalizeText(result.recordingUrl || result.callRecordingUrl);
   await updateSheetRuntimeCellDisplayValue(
     target.sheetDocumentId,
     target.activeSheetId,
@@ -436,6 +437,15 @@ async function updateVoiceFormulaRuntimeCell(actionId, result = {}) {
       state: result.error ? 'error' : 'resolved',
       displayValue,
       error: normalizeText(result.error),
+      ...(recordingUrl
+        ? {
+            meta: {
+              voice: {
+                callRecordingUrl: recordingUrl,
+              },
+            },
+          }
+        : {}),
     },
   );
 }
@@ -964,6 +974,23 @@ function buildVoiceCallDisplayValue(settings, record = {}) {
   const recordingUrl = buildVoiceRecordingRouteUrl(settings, record);
   if (!recordingUrl) return summary;
   return `${summary}\n\n[Audio recording](${recordingUrl})`;
+}
+
+function buildResolvedVoiceCallStateResult(settings, state = {}) {
+  const source = asPlainObject(state);
+  const record = asPlainObject(source.record);
+  const displayValue =
+    buildVoiceCallDisplayValue(settings, record) ||
+    normalizeText(source.displayValue || source.computedValue || source.status);
+  return {
+    pending: false,
+    state: 'resolved',
+    error: normalizeText(source.error),
+    computedValue: displayValue,
+    displayValue,
+    record,
+    recordingUrl: buildVoiceRecordingRouteUrl(settings, record),
+  };
 }
 
 function mergeTelnyxRecordingIntoVoiceRecord(record = {}, recording = {}) {
@@ -1634,6 +1661,20 @@ async function appendVoiceCallSystemEvent(actionId, event) {
   return record;
 }
 
+function summarizeRecentTranscriptLines(lines, maxLines = 3) {
+  const source = Array.isArray(lines) ? lines : [];
+  const seen = new Set();
+  const normalized = [];
+  for (let index = source.length - 1; index >= 0; index -= 1) {
+    const text = normalizeText(source[index] && source[index].text);
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    normalized.unshift(text);
+    if (normalized.length >= maxLines) break;
+  }
+  return normalized.join(' ');
+}
+
 function buildFallbackCallReport(record, monitorState, finalStatus = '') {
   const transcript = Array.isArray(monitorState && monitorState.transcript)
     ? monitorState.transcript
@@ -1642,11 +1683,15 @@ function buildFallbackCallReport(record, monitorState, finalStatus = '') {
   const assistantLines = transcript.filter((item) => item.role === 'assistant');
   const status = normalizeText(finalStatus || record.status);
   const answered = userLines.length > 0;
+  const userSummary = summarizeRecentTranscriptLines(userLines);
+  const assistantSummary = summarizeRecentTranscriptLines(assistantLines);
   const summary = answered
-    ? userLines.slice(-3).map((item) => item.text).join(' ')
-    : status
-      ? `Call ended with status ${status}.`
-      : 'Call ended before a final report was submitted.';
+    ? userSummary
+    : assistantSummary
+      ? `Call ended with status ${status || 'hung_up'}. Assistant said: ${assistantSummary}`
+      : status
+        ? `Call ended with status ${status}.`
+        : 'Call ended before a final report was submitted.';
   return {
     outcome: answered ? 'needs_followup' : (status || 'hung_up'),
     summary,
@@ -2302,6 +2347,7 @@ async function finalizeOpenAICallMonitor({ channel, settings, actionId, monitorS
       status: nextRecord.status,
       computedValue: displayValue,
       displayValue,
+      recordingUrl: buildVoiceRecordingRouteUrl(runtimeSettings, nextRecord),
     });
   }
   return nextRecord;
@@ -2779,19 +2825,10 @@ async function resolveVoiceFormulaInvocation(source) {
   }
 
   try {
+    const preflightState =
+      kind === 'call' ? asPlainObject(await VoiceFormulaState.findOneAsync(_id)) : {};
     if (kind === 'call') {
-      const preflightState = asPlainObject(await VoiceFormulaState.findOneAsync(_id));
-      if (isTerminalVoiceCallState(preflightState)) {
-        return {
-          pending: false,
-          state: 'resolved',
-          error: normalizeText(preflightState.error),
-          computedValue: normalizeText(preflightState.computedValue || preflightState.status),
-          displayValue: normalizeText(preflightState.displayValue || preflightState.status),
-          record: asPlainObject(preflightState.record),
-        };
-      }
-      if (!isVoiceCallFeatureEnabled()) {
+      if (!isTerminalVoiceCallState(preflightState) && !isVoiceCallFeatureEnabled()) {
         const disabledResult = buildVoiceCallsDisabledResult();
         await saveVoiceFormulaState(_id, {
           kind,
@@ -2823,6 +2860,9 @@ async function resolveVoiceFormulaInvocation(source) {
 
     return await withVoiceFormulaActionLock(_id, async () => {
       const state = asPlainObject(await VoiceFormulaState.findOneAsync(_id));
+      if (kind === 'call' && isTerminalVoiceCallState(state)) {
+        return buildResolvedVoiceCallStateResult(runtimeSettings, state);
+      }
 
     if (
       normalizeText(state.status) &&
@@ -3651,6 +3691,7 @@ export async function processTelnyxStatusWebhook(req) {
           status: normalizeText(existingState.status),
           computedValue: displayValue,
           displayValue,
+          recordingUrl: buildVoiceRecordingRouteUrl(settings, record),
         });
       }
     }

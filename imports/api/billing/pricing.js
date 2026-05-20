@@ -14,6 +14,11 @@ const TEXT_PRICES_USD_PER_1M = {
   },
   gemini: {},
   deepseek: {},
+  bedrock: {
+    'amazon.nova-micro-v1:0': { input: 0.035, output: 0.14 },
+    'eu.amazon.nova-micro-v1:0': { input: 0.035, output: 0.14 },
+    'amazon.nova-lite-v1:0': { input: 0.06, output: 0.24 },
+  },
 };
 
 export function getBillingAccountCurrency() {

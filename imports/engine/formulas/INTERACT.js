@@ -442,6 +442,8 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
       interactionQueueMeta: asPlainObject(
         options && options.interactionQueueMeta,
       ),
+      interactionCurrentHtml: String(interactionState.currentHtml || ''),
+      interactionCurrentPreview: asPlainObject(interactionState.preview),
     },
   );
   const preview = {

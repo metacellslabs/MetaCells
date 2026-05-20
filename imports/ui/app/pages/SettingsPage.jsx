@@ -70,6 +70,7 @@ const SETTINGS_TABS = [
   { id: 'channels', label: 'Channels' },
   { id: 'billing', label: 'Billing' },
   { id: 'general', label: 'General' },
+  { id: 'account', label: 'Account' },
 ];
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
 const DESKTOP_SETTINGS_TABS = SETTINGS_TABS.filter((tab) => tab.id !== 'billing');
@@ -89,6 +90,54 @@ const CHANNEL_OAUTH_PROVIDERS = [
   { id: 'twitter', label: 'X' },
   { id: 'reddit', label: 'Reddit' },
 ];
+
+function AccountSettingsSection({
+  user,
+  deletingAccount = false,
+  onStartDeleteAccount,
+}) {
+  return (
+    <div className="settings-provider-card settings-general-card">
+      <div className="settings-provider-head">
+        <div>
+          <h2>Account</h2>
+          <p>Manage your MetaCells account and data.</p>
+        </div>
+      </div>
+      <div className="settings-field-grid settings-general-summary">
+        <div className="settings-kv-item">
+          <span className="settings-label">Name</span>
+          <strong>{String((user && user.name) || '').trim() || 'Signed in'}</strong>
+        </div>
+        <div className="settings-kv-item">
+          <span className="settings-label">Email</span>
+          <strong>{String((user && user.email) || '').trim() || 'No email on file'}</strong>
+        </div>
+      </div>
+      <div className="settings-provider-card settings-account-danger">
+        <div className="settings-provider-head">
+          <div>
+            <h3>Delete account</h3>
+            <p>
+              Permanently delete your account, workbooks, settings, connected channels,
+              mobile push registrations, and related runtime data.
+            </p>
+          </div>
+        </div>
+        <div className="settings-actions">
+          <button
+            type="button"
+            className="settings-secondary-button settings-danger-button"
+            onClick={onStartDeleteAccount}
+            disabled={deletingAccount}
+          >
+            {deletingAccount ? 'Deleting account...' : 'Delete account'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function notifyChannelOauthResult(providerResult) {
   const status = String((providerResult && providerResult.status) || '').trim();
@@ -331,6 +380,8 @@ export function SettingsPage() {
   const [formulaUninstallDialog, setFormulaUninstallDialog] = useState(null);
   const [removingChannelPackageId, setRemovingChannelPackageId] = useState('');
   const [removeChannelPackageDialog, setRemoveChannelPackageDialog] = useState(null);
+  const [accountDeletionDialog, setAccountDeletionDialog] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [installingBlueprintId, setInstallingBlueprintId] = useState('');
   const [publishingBlueprintId, setPublishingBlueprintId] = useState('');
   const canPublishCurrentSessionToHub = canPublishToHub(auth);
@@ -1620,6 +1671,28 @@ export function SettingsPage() {
       });
   };
 
+  const confirmDeleteAccount = () => {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
+    auth.deleteAccount()
+      .then(() => {
+        setDeletingAccount(false);
+        setAccountDeletionDialog(false);
+        invalidateSettingsCache();
+        invalidateVirtualFormulasCache();
+        notifyAppMessage({
+          tone: 'success',
+          title: 'Account deleted',
+          body: 'Your MetaCells account has been deleted.',
+        });
+        navigate('/');
+      })
+      .catch((error) => {
+        setDeletingAccount(false);
+        notifyAppError(error.reason || error.message || 'Failed to delete account');
+      });
+  };
+
   const aiProviders = filterVisibleAIProviders(
     Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [],
   );
@@ -1733,6 +1806,15 @@ export function SettingsPage() {
           verifyingHandoffCode={verifyingHandoffCode}
           onClearHandoffPhone={handleClearHandoffPhone}
           clearingHandoffPhone={clearingHandoffPhone}
+        />
+      );
+    }
+    if (activeSettingsTab === 'account') {
+      return (
+        <AccountSettingsSection
+          user={auth.user}
+          deletingAccount={deletingAccount}
+          onStartDeleteAccount={() => setAccountDeletionDialog(true)}
         />
       );
     }
@@ -2000,6 +2082,53 @@ export function SettingsPage() {
                 disabled={!!removingChannelPackageId}
               >
                 {removingChannelPackageId ? 'Removing...' : 'Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {accountDeletionDialog ? (
+        <div
+          className="app-dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deletingAccount) {
+              setAccountDeletionDialog(false);
+            }
+          }}
+        >
+          <div
+            className="app-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-dialog-title"
+          >
+            <div className="app-dialog-header">
+              <h2 id="delete-account-dialog-title" className="app-dialog-title">
+                Delete account?
+              </h2>
+              <p className="app-dialog-description">
+                This permanently deletes your MetaCells account and removes your
+                workbooks, settings, connected channels, and mobile registrations.
+                This cannot be undone.
+              </p>
+            </div>
+            <div className="app-dialog-actions">
+              <button
+                type="button"
+                className="app-dialog-button"
+                onClick={() => setAccountDeletionDialog(false)}
+                disabled={deletingAccount}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="app-dialog-button app-dialog-button-primary is-danger"
+                onClick={confirmDeleteAccount}
+                disabled={deletingAccount}
+              >
+                {deletingAccount ? 'Deleting...' : 'Delete account'}
               </button>
             </div>
           </div>

@@ -26,7 +26,35 @@ function parseBillingTopUpMessage(content) {
   };
 }
 
-function AssistantMessageBody({ content }) {
+function renderAssistantMarkdown(appRef, content) {
+  const app = appRef && appRef.current ? appRef.current : null;
+  if (!app || typeof app.renderMarkdown !== 'function') return '';
+  return autoLinkBareUrls(app.renderMarkdown(String(content || '')));
+}
+
+function autoLinkBareUrls(html) {
+  return String(html || '').replace(/https?:\/\/[^\s<>"']+/g, (match, offset, source) => {
+    var prefix = source.slice(Math.max(0, offset - 8), offset).toLowerCase();
+    if (prefix.endsWith("href='") || prefix.endsWith('href="')) return match;
+    var trailing = '';
+    var href = match;
+    while (/[),.;:!?]$/.test(href)) {
+      trailing = href.charAt(href.length - 1) + trailing;
+      href = href.slice(0, -1);
+    }
+    if (!href) return match;
+    return (
+      "<a href='" +
+      href +
+      "' target='_blank' rel='noopener noreferrer'>" +
+      href +
+      '</a>' +
+      trailing
+    );
+  });
+}
+
+function AssistantMessageBody({ appRef, content, role }) {
   const billing = parseBillingTopUpMessage(content);
   if (billing) {
     return (
@@ -37,6 +65,17 @@ function AssistantMessageBody({ content }) {
         </a>
       </>
     );
+  }
+  if (role !== 'user') {
+    const html = renderAssistantMarkdown(appRef, content);
+    if (html) {
+      return (
+        <div
+          className="assistant-chat-message-markdown"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    }
   }
   return <>{content}</>;
 }
@@ -298,7 +337,11 @@ export function WorkbookAssistantPanel({ workbookUiState, appRef }) {
                   </div>
                 ) : null}
                 <div className="assistant-chat-message-body">
-                  <AssistantMessageBody content={item.content} />
+                  <AssistantMessageBody
+                    appRef={appRef}
+                    content={item.content}
+                    role={item.role || 'assistant'}
+                  />
                 </div>
               </div>
             ))

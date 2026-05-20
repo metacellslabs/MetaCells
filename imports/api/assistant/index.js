@@ -1099,6 +1099,7 @@ function buildAssistantSystemPrompt(manifest) {
     'For channel-driven AI results, prefer `/label ...` prompt sources and set meta.ai.resultMode to value, list, or table depending on the desired shape.',
     'If the user asks for a list of payment-request emails, assume they likely want a channel-driven table or list in the workbook, not a general explanation.',
     'For AI prompt cells created through tools, do not include a literal leading apostrophe, >, or # in cell source. Set Prompt mode through meta.ai.resultMode using set_cell_ai_result_mode, set_cell_meta, or patch_workbook cellUpdates.meta.',
+    'If the user task naturally has input data, intermediate calculations, and an output/result, create a same-sheet =NEWFORMULA(...) definition for that workflow instead of only writing loose cells. Place it on the relevant current sheet unless the user asked for another sheet, wire the input cells and output cell/range explicitly, and mention in the final response that you created the NEWFORMULA definition.',
     'For named cells, use set_cell_name or patch_workbook namedCellUpdates. Do not create =SET_NAME(...) formulas unless the user explicitly wants a formula-based name mutation.',
     'Do not say that channel setup is required if channelContext already shows configured enabled channels.',
     'When responding, return JSON only with this schema:',

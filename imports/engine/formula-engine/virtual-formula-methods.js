@@ -9,6 +9,190 @@ function cloneOptions(options) {
   return options && typeof options === 'object' ? { ...options } : {};
 }
 
+function normalizeVirtualFormulaStatusText(value, fallback) {
+  var text = String(value == null ? '' : value).trim();
+  return text || String(fallback || '').trim();
+}
+
+function isVirtualFormulaPendingPlaceholder(value) {
+  var text = String(value == null ? '' : value).trim();
+  return text === '...' || text === '(manual: click Update)';
+}
+
+function isPendingRuntimeInvocation(invocation) {
+  return !!(
+    invocation &&
+    typeof invocation === 'object' &&
+    invocation.pending === true
+  );
+}
+
+function getRuntimeFormulaWaitingOn(runtimeMeta, fallback) {
+  var meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : {};
+  if (isPendingRuntimeInvocation(meta.actionFormulaInvocation)) {
+    return ['human.action'];
+  }
+  if (isPendingRuntimeInvocation(meta.channelFormulaInvocation)) {
+    return ['channel.invoke'];
+  }
+  if (isPendingRuntimeInvocation(meta.shortlinkFormulaInvocation)) {
+    return ['shortlink.create'];
+  }
+  if (meta.scheduleFormulaInvocation && typeof meta.scheduleFormulaInvocation === 'object') {
+    return ['schedule.create'];
+  }
+  if (isPendingRuntimeInvocation(meta.virtualFormulaInvocation)) {
+    return Array.isArray(meta.virtualFormulaInvocation.waitingOn)
+      ? meta.virtualFormulaInvocation.waitingOn.slice()
+      : ['virtual-formula.run'];
+  }
+  return Array.isArray(fallback) && fallback.length ? fallback.slice() : [];
+}
+
+function shouldPromoteRuntimeFormulaCellOutputToRun(engine, output, value, runtimeMeta) {
+  var meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : {};
+  if (
+    isPendingRuntimeInvocation(meta.actionFormulaInvocation) ||
+    isPendingRuntimeInvocation(meta.channelFormulaInvocation) ||
+    isPendingRuntimeInvocation(meta.shortlinkFormulaInvocation) ||
+    isPendingRuntimeInvocation(meta.virtualFormulaInvocation) ||
+    (meta.scheduleFormulaInvocation && typeof meta.scheduleFormulaInvocation === 'object')
+  ) {
+    return true;
+  }
+  if (!isVirtualFormulaPendingPlaceholder(value)) return false;
+  var target = output && typeof output === 'object' ? output : {};
+  if (!target.sheetId || !target.cellId) return false;
+  var raw =
+    engine && typeof engine.getCellSourceValue === 'function'
+      ? engine.getCellSourceValue(target.sheetId, target.cellId)
+      : engine &&
+          engine.storageService &&
+          typeof engine.storageService.getCellValue === 'function'
+        ? engine.storageService.getCellValue(target.sheetId, target.cellId)
+        : '';
+  if (/^\s*=/.test(String(raw || ''))) return true;
+  var metaValue =
+    engine &&
+    engine.storageService &&
+    typeof engine.storageService.getCellMeta === 'function'
+      ? engine.storageService.getCellMeta(target.sheetId, target.cellId)
+      : null;
+  return !!getAIResultMode(raw, metaValue);
+}
+
+function buildRuntimeFormulaInvocationDefinition(definition, outputs) {
+  var source = definition && typeof definition === 'object' ? definition : {};
+  return {
+    name: String(source.name || '').trim(),
+    description: String(source.description || '').trim(),
+    sheetId: String(source.sheetId || '').trim(),
+    cellId: String(source.cellId || '').trim().toUpperCase(),
+    inputs: Array.isArray(source.inputs) ? source.inputs.slice() : [],
+    outputs: Array.isArray(outputs)
+      ? outputs.map(function (entry) {
+          return entry && typeof entry === 'object' ? { ...entry } : entry;
+        })
+      : [],
+    output:
+      Array.isArray(outputs) && outputs[0] && typeof outputs[0] === 'object'
+        ? { ...outputs[0] }
+        : null,
+  };
+}
+
+function promoteRuntimeFormulaCellOutputToRun(
+  engine,
+  definition,
+  outputs,
+  primaryOutput,
+  args,
+  callerSheetId,
+  callerCellId,
+  runtimeMeta,
+) {
+  var meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : null;
+  if (!meta) return;
+  var statusText = normalizeVirtualFormulaStatusText(
+    meta.displayValue,
+    'Waiting for formula result',
+  );
+  meta.displayValue = statusText;
+  meta.virtualFormulaInvocation = {
+    pending: true,
+    definitionName: String(definition && definition.name || '').trim(),
+    definition: buildRuntimeFormulaInvocationDefinition(definition, outputs),
+    outputKind: 'cell',
+    outputSourceCellId: String(primaryOutput && primaryOutput.cellId || '')
+      .trim()
+      .toUpperCase(),
+    args: Array.isArray(args) ? args.slice() : [],
+    invocationFormula: String(
+      engine && typeof engine.getCellSourceValue === 'function'
+        ? engine.getCellSourceValue(callerSheetId, callerCellId)
+        : engine &&
+              engine.storageService &&
+              typeof engine.storageService.getCellValue === 'function'
+          ? engine.storageService.getCellValue(callerSheetId, callerCellId)
+          : '',
+    ),
+    statusText,
+    waitingOn: getRuntimeFormulaWaitingOn(meta, ['ai.request_chat']),
+  };
+}
+
+function createVirtualFormulaDependencyCollector() {
+  var cellKeys = {};
+  var cells = [];
+  var namedRefKeys = {};
+  var namedRefs = [];
+  var channelKeys = {};
+  var channelLabels = [];
+  var attachmentKeys = {};
+  var attachments = [];
+
+  return {
+    addCell(sheetId, cellId) {
+      var normalizedSheetId = String(sheetId || '').trim();
+      var normalizedCellId = String(cellId || '').trim().toUpperCase();
+      if (!normalizedSheetId || !normalizedCellId) return;
+      var key = normalizedSheetId + ':' + normalizedCellId;
+      if (cellKeys[key]) return;
+      cellKeys[key] = true;
+      cells.push({ sheetId: normalizedSheetId, cellId: normalizedCellId });
+    },
+    addNamedRef(name) {
+      var normalizedName = String(name || '').trim();
+      if (!normalizedName || namedRefKeys[normalizedName]) return;
+      namedRefKeys[normalizedName] = true;
+      namedRefs.push(normalizedName);
+    },
+    addChannel(label) {
+      var normalizedLabel = String(label || '').trim();
+      if (!normalizedLabel || channelKeys[normalizedLabel]) return;
+      channelKeys[normalizedLabel] = true;
+      channelLabels.push(normalizedLabel);
+    },
+    addAttachment(sheetId, cellId) {
+      var normalizedSheetId = String(sheetId || '').trim();
+      var normalizedCellId = String(cellId || '').trim().toUpperCase();
+      if (!normalizedSheetId || !normalizedCellId) return;
+      var key = normalizedSheetId + ':' + normalizedCellId;
+      if (attachmentKeys[key]) return;
+      attachmentKeys[key] = true;
+      attachments.push({ sheetId: normalizedSheetId, cellId: normalizedCellId });
+    },
+    snapshot() {
+      return {
+        cells: cells.map(function (item) { return { ...item }; }),
+        namedRefs: namedRefs.slice(),
+        channelLabels: channelLabels.slice(),
+        attachments: attachments.map(function (item) { return { ...item }; }),
+      };
+    },
+  };
+}
+
 function normalizeVirtualFormulaOutputKind(definition) {
   var source =
     definition && typeof definition === 'object' ? definition : null;
@@ -870,6 +1054,8 @@ export const virtualFormulaMethods = {
       args: Array.isArray(args) ? args.slice() : [],
       statusText: 'Waiting for AI response',
     };
+    nextOptions.dependencyCollector = createVirtualFormulaDependencyCollector();
+    var instanceStack = {};
 
     if (primaryOutput.kind === 'cell') {
       var primaryValue = '';
@@ -877,17 +1063,37 @@ export const virtualFormulaMethods = {
         var cellOutput = outputs[cellIndex];
         if (!cellOutput || cellOutput.kind !== 'cell') continue;
         this.recordDependencyCell(
-          options,
+          nextOptions,
           cellOutput.sheetId,
           cellOutput.cellId,
         );
         var nextValue = this.evaluateCell(
           cellOutput.sheetId,
           cellOutput.cellId,
-          stack,
+          instanceStack,
           nextOptions,
         );
         if (cellIndex === 0) primaryValue = nextValue;
+      }
+      var cellRuntimeMeta = this.getRuntimeMeta(options);
+      if (
+        shouldPromoteRuntimeFormulaCellOutputToRun(
+          this,
+          primaryOutput,
+          primaryValue,
+          cellRuntimeMeta,
+        )
+      ) {
+        promoteRuntimeFormulaCellOutputToRun(
+          this,
+          definition,
+          outputs,
+          primaryOutput,
+          args,
+          callerSheetId,
+          callerCellId,
+          cellRuntimeMeta,
+        );
       }
       return primaryValue;
     }
@@ -900,7 +1106,7 @@ export const virtualFormulaMethods = {
         },
         callerSheetId,
         callerCellId,
-        stack,
+        instanceStack,
         nextOptions,
       );
       var outputMatrix =
@@ -948,7 +1154,7 @@ export const virtualFormulaMethods = {
     if (primaryOutput.kind === 'report') {
       return this.getReportContentValue(
         primaryOutput.reportTabId,
-        stack,
+        instanceStack,
         nextOptions,
         false,
       );

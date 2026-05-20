@@ -1027,11 +1027,46 @@
 .assistant-chat-message-body {
   padding: 11px 13px;
   border-radius: var(--assistant-control-radius);
-  background: var(--panel);
-  border: 1px solid var(--ink-alpha-1);
+  background: color-mix(in srgb, var(--info-bg) 70%, var(--panel));
+  border: 1px solid var(--info-border);
   color: var(--text-ink);
   white-space: pre-wrap;
   line-height: var(--line-md);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.assistant-chat-message-markdown {
+  white-space: normal;
+}
+
+.assistant-chat-message-markdown .md-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 4px 0;
+}
+
+.assistant-chat-message-markdown .md-table th,
+.assistant-chat-message-markdown .md-table td {
+  border: 1px solid var(--border-strong);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.assistant-chat-message-markdown code {
+  border-radius: 5px;
+  background: var(--surface-alpha-1);
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.assistant-chat-message-markdown a {
+  color: var(--accent-strong);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .assistant-chat-billing-link {
@@ -1052,8 +1087,9 @@
 }
 
 .assistant-chat-message-user .assistant-chat-message-body {
-  background: var(--gradient-accent-success);
-  border-color: var(--ink-alpha-2);
+  background: color-mix(in srgb, var(--accent-soft) 78%, var(--panel));
+  border-color: var(--accent-alpha-3);
+  color: var(--text-ink);
 }
 
 .assistant-chat-message-thinking {

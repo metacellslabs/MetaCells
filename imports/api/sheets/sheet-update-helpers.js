@@ -64,12 +64,26 @@ export async function updateSheetRuntimeCellDisplayValue(sheetId, activeSheetId,
   const displayValue = String(patch.displayValue || patch.value || '').trim();
   if (!displayValue) return null;
   const error = String(patch.error || '').trim();
+  const metaPatch = isPlainObject(patch.meta) ? patch.meta : null;
+  const existingMeta = isPlainObject(existingCell.meta) ? existingCell.meta : {};
   cells[normalizedCellId] = {
     ...existingCell,
     state: error ? 'error' : String(patch.state || existingCell.state || 'resolved').trim(),
     value: error ? '#ERROR' : displayValue,
     displayValue: error ? '#ERROR' : displayValue,
     displayShort: error ? '#ERROR' : displayValue,
+    ...(metaPatch
+      ? {
+          meta: {
+            ...existingMeta,
+            ...metaPatch,
+            voice: {
+              ...(isPlainObject(existingMeta.voice) ? existingMeta.voice : {}),
+              ...(isPlainObject(metaPatch.voice) ? metaPatch.voice : {}),
+            },
+          },
+        }
+      : {}),
     error,
   };
   runtimeSheet.cells = cells;

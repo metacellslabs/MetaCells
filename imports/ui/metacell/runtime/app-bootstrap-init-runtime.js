@@ -82,6 +82,9 @@ export function initializeSpreadsheetAppState(app, opts) {
     getActiveSheetId: function () {
       return app.activeSheetId;
     },
+    getEditLockOwnerId: function () {
+      return app.editLockOwnerId;
+    },
     acceptedOnlyTransport: true,
   });
   app.formulaEngine = new FormulaEngine(

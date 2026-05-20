@@ -30,9 +30,13 @@ function normalizeCellMeta(metaValue) {
   const meta = isPlainObject(metaValue) ? metaValue : null;
   const locked = !!(meta && meta.locked === true);
   const aiMeta = meta && isPlainObject(meta.ai) ? meta.ai : null;
+  const voiceMeta = meta && isPlainObject(meta.voice) ? meta.voice : null;
   const providerId = String((aiMeta && aiMeta.providerId) || '').trim();
   const modelId = String((aiMeta && aiMeta.modelId) || '').trim();
-  if (!resultMode && !locked && !providerId && !modelId) return null;
+  const callRecordingUrl = String(
+    (voiceMeta && (voiceMeta.callRecordingUrl || voiceMeta.recordingUrl)) || '',
+  ).trim();
+  if (!resultMode && !locked && !providerId && !modelId && !callRecordingUrl) return null;
   const next = {};
   if (resultMode || providerId || modelId) {
     next.ai = {
@@ -44,6 +48,11 @@ function normalizeCellMeta(metaValue) {
   }
   if (locked) {
     next.locked = true;
+  }
+  if (callRecordingUrl) {
+    next.voice = {
+      callRecordingUrl,
+    };
   }
   return next;
 }

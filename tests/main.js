@@ -127,7 +127,7 @@ describe('metacells', function () {
     );
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(calls[0].prompt, 'sunset over snowy forest');
-    assert.strictEqual(calls[0].options.fileName, 'a1.png');
+    assert.strictEqual(calls[0].options.fileName, 'sunset-over-snowy-forest.png');
     assert.strictEqual(calls[0].options.queueMeta.formulaKind, 'image');
     assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'A1');
   });
@@ -164,7 +164,7 @@ describe('metacells', function () {
     );
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(calls[0].prompt, 'tracking shot through a neon city');
-    assert.strictEqual(calls[0].options.fileName, 'b2.mp4');
+    assert.strictEqual(calls[0].options.fileName, 'tracking-shot-through-a-neon-city.mp4');
     assert.strictEqual(calls[0].options.queueMeta.formulaKind, 'video');
     assert.strictEqual(calls[0].options.queueMeta.sourceCellId, 'B2');
   });
@@ -541,6 +541,367 @@ describe('metacells', function () {
     assert.ok(runtimeMeta.actionFormulaInvocation);
     assert.strictEqual(runtimeMeta.actionFormulaInvocation.kind, 'confirm');
     assert.strictEqual(runtimeMeta.actionFormulaInvocation.message, 'hello');
+  });
+
+  it('evaluates runtime NEWFORMULA invocations with an isolated dependency graph instance', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=NEWFORMULA("WRAP", @B1, @D1)',
+      B1: 'template input',
+      C1: '=WRAP(@E1)',
+      D1: '=@B1 + ":" + @Z1',
+      E1: 'outer input',
+      Z1: 'inner template dependency',
+    };
+    const storageService = {
+      listAllCellIds() {
+        return Object.keys(cells).map((cellId) => ({ sheetId: 'sheet-1', cellId }));
+      },
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+    const callerDependencyKeys = [];
+    const dependencyCollector = {
+      addCell(sheetId, cellId) {
+        callerDependencyKeys.push(
+          `${String(sheetId || '').trim()}:${String(cellId || '').trim().toUpperCase()}`,
+        );
+      },
+      addNamedRef() {},
+      addChannel() {},
+      addAttachment() {},
+    };
+
+    const result = formulaEngine.evaluateCell('sheet-1', 'C1', {}, {
+      dependencyCollector,
+    });
+
+    assert.strictEqual(result, 'outer input:inner template dependency');
+    assert.deepStrictEqual(
+      Array.from(new Set(callerDependencyKeys)).sort(),
+      ['sheet-1:A1', 'sheet-1:E1'],
+    );
+  });
+
+  it('promotes pending runtime NEWFORMULA cell outputs to virtual formula runs', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=NEWFORMULA("WRAP_AI", @B1, @D1)',
+      B1: 'template input',
+      C1: '=WRAP_AI(@E1)',
+      D1: 'Write a summary for @B1',
+      E1: 'outer input',
+    };
+    const storageService = {
+      listAllCellIds() {
+        return Object.keys(cells).map((cellId) => ({ sheetId: 'sheet-1', cellId }));
+      },
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta(sheetId, cellId) {
+        return String(cellId || '').toUpperCase() === 'D1'
+          ? { ai: { resultMode: 'value' } }
+          : null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      {
+        getMode() {
+          return 'auto';
+        },
+        ask() {
+          return '...';
+        },
+      },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    const runtimeMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'C1', {}, { runtimeMeta });
+
+    assert.strictEqual(result, '...');
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.pending, true);
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.definitionName, 'WRAP_AI');
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.outputKind, 'cell');
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.outputSourceCellId, 'D1');
+    assert.deepStrictEqual(runtimeMeta.virtualFormulaInvocation.waitingOn, [
+      'ai.request_chat',
+    ]);
+  });
+
+  it('promotes asking runtime NEWFORMULA cell outputs to virtual formula runs', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=NEWFORMULA("NEEDS_REVIEW", @B1, @D1)',
+      B1: 'template input',
+      C1: '=NEEDS_REVIEW(@E1)',
+      D1: '=CONFIRM("Approve " + @B1)',
+      E1: 'outer input',
+    };
+    const storageService = {
+      listAllCellIds() {
+        return Object.keys(cells).map((cellId) => ({ sheetId: 'sheet-1', cellId }));
+      },
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    const runtimeMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'C1', {}, { runtimeMeta });
+
+    assert.strictEqual(result, false);
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.pending, true);
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.definitionName, 'NEEDS_REVIEW');
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.statusText, 'Waiting for confirmation');
+    assert.deepStrictEqual(runtimeMeta.virtualFormulaInvocation.waitingOn, [
+      'human.action',
+    ]);
+  });
+
+  it('does not recurse into the active output cell when reading pending list AI results', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      B7: 'Suggest next steps',
+      B8: '=PDF("Startup_Analysis.pdf", @next_steps)',
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellState() {
+        return 'pending';
+      },
+      getCellMeta(sheetId, cellId) {
+        return String(cellId || '').toUpperCase() === 'B7'
+          ? { ai: { resultMode: 'list' } }
+          : null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      listGeneratedCellsBySource() {
+        return [];
+      },
+      resolveNamedCell(name) {
+        return String(name || '').trim() === 'next_steps'
+          ? { sheetId: 'sheet-1', cellId: 'B7' }
+          : null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    const runtimeMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'B8', {}, { runtimeMeta });
+
+    assert.strictEqual(result, '...');
+    assert.strictEqual(runtimeMeta.displayValue, 'Waiting for AI response');
+  });
+
+  it('does not overwrite non-generated formula cells with AI spill output', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      B3: 'list source',
+      B4: '=PDF("Startup_Analysis.pdf", @next_steps)',
+    };
+    const writes = [];
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      clearGeneratedCellsBySource() {
+        return 0;
+      },
+      setCellValue(sheetId, cellId, value, meta) {
+        writes.push({
+          cellId: String(cellId || '').toUpperCase(),
+          value,
+          generatedBy: String((meta && meta.generatedBy) || '').toUpperCase(),
+        });
+        cells[String(cellId || '').toUpperCase()] = value;
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    formulaEngine.spillMatrixToSheet('sheet-1', 'B3', [
+      ['persona 1'],
+      ['persona 2'],
+    ], { preserveSourceCell: true });
+
+    assert.deepStrictEqual(writes, []);
+    assert.strictEqual(cells.B4, '=PDF("Startup_Analysis.pdf", @next_steps)');
+  });
+
+  it('treats multiline ellipsis AI spill placeholders as pending dependencies', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      B3: 'List target users',
+      B8: '=PDF("Startup_Analysis.pdf", @target_users)',
+    };
+    const runtimeMeta = {
+      B3: {
+        state: 'resolved',
+        value: '...\n...\n...',
+        displayValue: 'Waiting for AI response',
+      },
+    };
+    const storageService = {
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue(sheetId, cellId) {
+        const runtime = runtimeMeta[String(cellId || '').toUpperCase()];
+        return runtime ? runtime.value : '';
+      },
+      getCellDisplayValue(sheetId, cellId) {
+        const runtime = runtimeMeta[String(cellId || '').toUpperCase()];
+        return runtime ? runtime.displayValue : '';
+      },
+      getCellState(sheetId, cellId) {
+        const runtime = runtimeMeta[String(cellId || '').toUpperCase()];
+        return runtime ? runtime.state : 'stale';
+      },
+      getCellMeta(sheetId, cellId) {
+        return String(cellId || '').toUpperCase() === 'B3'
+          ? { ai: { resultMode: 'list' } }
+          : null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      listGeneratedCellsBySource() {
+        return [];
+      },
+      resolveNamedCell(name) {
+        return String(name || '').trim() === 'target_users'
+          ? { sheetId: 'sheet-1', cellId: 'B3' }
+          : null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      { getMode() { return 'auto'; } },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    const resultMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'B8', {}, {
+      runtimeMeta: resultMeta,
+    });
+
+    assert.strictEqual(result, '...');
+    assert.strictEqual(resultMeta.displayValue, 'Waiting for AI response');
   });
 
   it('INTERACT formula uses the first attachment mention as preview media for channel actions', async function () {

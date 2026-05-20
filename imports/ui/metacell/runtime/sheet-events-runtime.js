@@ -31,6 +31,28 @@ function logPatchDecision(payload) {
   });
 }
 
+function recordAIClientProfileEvent(event, step, extra) {
+  const traceId = String(event && event.debugTraceId ? event.debugTraceId : '');
+  if (!traceId || !step) return;
+  const payload = extra && typeof extra === 'object' ? extra : {};
+  rpc('ai.recordClientProfileEvent', {
+    traceId,
+    step: String(step || ''),
+    sheetDocumentId: String(event && event.sheetDocumentId ? event.sheetDocumentId : ''),
+    activeSheetId: String(event && event.activeSheetId ? event.activeSheetId : ''),
+    sourceCellId: String(event && event.sourceCellId ? event.sourceCellId : ''),
+    formulaKind: String(event && event.formulaKind ? event.formulaKind : ''),
+    eventType: String(event && event.type ? event.type : ''),
+    sequence: Number(event && event.sequence ? event.sequence : 0),
+    receiveLagMs:
+      Number.isFinite(Number(event && event.timestamp)) && Number(event.timestamp) > 0
+        ? Date.now() - Number(event.timestamp)
+        : null,
+    clientTimestamp: Date.now(),
+    ...payload,
+  }).catch(() => {});
+}
+
 function parseRevisionTime(value) {
   var text = String(value || '').trim();
   if (!text) return 0;
@@ -494,6 +516,11 @@ function applyWorkbookEventCellPatch(app, event, visibleSheetId, changedCellIds)
       changedCellCount: Array.isArray(changedCellIds) ? changedCellIds.length : 0,
       visibleSheetId: String(visibleSheetId || ''),
     });
+    recordAIClientProfileEvent(event, 'event.patch.applied', {
+      applyMs: Date.now() - patchApplyStartedAt,
+      changedCellCount: Array.isArray(changedCellIds) ? changedCellIds.length : 0,
+      visibleSheetId: String(visibleSheetId || ''),
+    });
   }
   renderChangedCellIds(
     app,
@@ -507,6 +534,11 @@ function applyWorkbookEventCellPatch(app, event, visibleSheetId, changedCellIds)
       receiveLagMs: receiveLagMs,
       totalClientMs: Date.now() - patchApplyStartedAt,
       changedCellCount: Array.isArray(changedCellIds) ? changedCellIds.length : 0,
+    });
+    recordAIClientProfileEvent(event, 'event.render.done', {
+      totalClientMs: Date.now() - patchApplyStartedAt,
+      changedCellCount: Array.isArray(changedCellIds) ? changedCellIds.length : 0,
+      visibleSheetId: String(visibleSheetId || ''),
     });
   }
   return true;
@@ -827,6 +859,9 @@ export function attachSheetEventSubscription(app) {
         changedCellCount: changedCellIds.length,
         sequence: eventSequence,
       });
+      recordAIClientProfileEvent(event, 'event.received', {
+        changedCellCount: changedCellIds.length,
+      });
     }
     const visibleSheetId =
       typeof app.getVisibleSheetId === 'function'
@@ -966,6 +1001,11 @@ export function attachSheetEventSubscription(app) {
           changedCellCount: changedCellIds.length,
           reason: 'bulk-recompute-terminal',
         });
+        recordAIClientProfileEvent(event, 'event.refresh.scheduled', {
+          appliedPatch: appliedPatch,
+          changedCellCount: changedCellIds.length,
+          reason: 'bulk-recompute-terminal',
+        });
       }
       return;
     }
@@ -1044,6 +1084,12 @@ export function attachSheetEventSubscription(app) {
           traceId: debugTraceId,
           step: 'event.refresh.scheduled',
           eventType: eventType,
+          appliedPatch: appliedPatch,
+          changedCellCount: changedCellIds.length,
+          eventRevision: eventRevision,
+          previousKnownRevision: previousKnownRevision,
+        });
+        recordAIClientProfileEvent(event, 'event.refresh.scheduled', {
           appliedPatch: appliedPatch,
           changedCellCount: changedCellIds.length,
           eventRevision: eventRevision,

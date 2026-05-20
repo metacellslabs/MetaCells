@@ -33,7 +33,12 @@ import {
   hydrateVirtualFormulaRunRecord,
   hydrateVirtualFormulaRunStepRecord,
 } from './imports/api/virtual-formulas/payload-store.js';
-import { Sheets } from './imports/api/sheets/index.js';
+import {
+  Sheets,
+  canReadPublicWebsiteCellAsset,
+  readPublicWebsiteCellHtml,
+  readPublicWebsiteLinkHtml,
+} from './imports/api/sheets/index.js';
 import {
   acceptLocalImageGeneratorWebhook,
   acceptLocalLtxVideoGeneratorWebhook,
@@ -126,6 +131,7 @@ import {
 import {
   buildArtifactPath,
   createBinaryArtifact,
+  getArtifactById,
   getArtifactBinary,
   getArtifactText,
   parseAttachmentSourceValue,
@@ -385,6 +391,137 @@ app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT, verify: 
 app.use(createAccessLogMiddleware());
 registerAppAuthRoutes(app);
 registerMobilePushRoutes(app, requireAppAuth);
+
+function buildInlineContentDisposition(fileName) {
+  const raw =
+    String(fileName || 'artifact')
+      .replace(/[\r\n"]/g, '_')
+      .trim() || 'artifact';
+  const asciiFallback =
+    raw.replace(/[^\x20-\x7E]/g, '_').replace(/\\/g, '_').trim() || 'artifact';
+  const encoded = encodeURIComponent(raw)
+    .replace(/['()]/g, (match) =>
+      `%${match.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
+    .replace(/\*/g, '%2A');
+  if (asciiFallback === raw) {
+    return `inline; filename="${asciiFallback}"`;
+  }
+  return `inline; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+app.get('/public/website-asset/:sheetId/:activeSheetId/:cellId/:artifactId', async (req, res) => {
+  try {
+    const sheetId = String(req.params && req.params.sheetId ? req.params.sheetId : '').trim();
+    const activeSheetId = String(
+      req.params && req.params.activeSheetId ? req.params.activeSheetId : '',
+    ).trim();
+    const cellId = String(req.params && req.params.cellId ? req.params.cellId : '')
+      .trim()
+      .toUpperCase();
+    const artifactId = String(
+      req.params && req.params.artifactId ? req.params.artifactId : '',
+    ).trim();
+    const allowed = await canReadPublicWebsiteCellAsset(
+      sheetId,
+      activeSheetId,
+      cellId,
+      artifactId,
+    );
+    if (!allowed) {
+      return res.status(404).type('text/plain; charset=utf-8').send('Asset not found');
+    }
+    const artifact = await getArtifactById(artifactId);
+    if (!artifact) {
+      return res.status(404).type('text/plain; charset=utf-8').send('Asset not found');
+    }
+    const contentType = String(artifact.mimeType || 'application/octet-stream').trim();
+    const fileName = String(artifact.fileName || artifact.name || 'asset').trim();
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', buildInlineContentDisposition(fileName));
+    if (String(artifact.kind || '').trim().toLowerCase() === 'text') {
+      const text = await getArtifactText(artifactId);
+      return res.type(contentType || 'text/plain; charset=utf-8').send(String(text || ''));
+    }
+    const binary = await getArtifactBinary(artifactId);
+    if (!binary || !binary.buffer) {
+      return res.status(404).type('text/plain; charset=utf-8').send('Asset not found');
+    }
+    return res
+      .type(String(binary.mimeType || contentType || 'application/octet-stream'))
+      .send(Buffer.isBuffer(binary.buffer) ? binary.buffer : Buffer.from(binary.buffer));
+  } catch (error) {
+    return res.status(500).type('text/plain; charset=utf-8').send('Failed to load asset');
+  }
+});
+
+app.get([
+  '/public/website/:sheetId/:activeSheetId/:cellId',
+  '/public/website/:sheetId/:activeSheetId/:cellId/:fileName',
+], async (req, res) => {
+  try {
+    const sheetId = String(req.params && req.params.sheetId ? req.params.sheetId : '').trim();
+    const activeSheetId = String(
+      req.params && req.params.activeSheetId ? req.params.activeSheetId : '',
+    ).trim();
+    const cellId = String(req.params && req.params.cellId ? req.params.cellId : '')
+      .trim()
+      .toUpperCase();
+    const html = await readPublicWebsiteCellHtml(sheetId, activeSheetId, cellId);
+    if (!html) {
+      return res.status(404).type('text/plain; charset=utf-8').send('Website not found');
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        'sandbox allow-forms',
+        "default-src 'none'",
+        "script-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "img-src data: https: http:",
+        "media-src data: https: http:",
+        "style-src 'unsafe-inline'",
+        "font-src data: https: http:",
+      ].join('; '),
+    );
+    return res.send(html);
+  } catch (error) {
+    return res.status(500).type('text/plain; charset=utf-8').send('Failed to load website');
+  }
+});
+
+app.get('/w/:code', async (req, res) => {
+  try {
+    const code = String(req.params && req.params.code ? req.params.code : '').trim();
+    const html = await readPublicWebsiteLinkHtml(code);
+    if (!html) {
+      return res.status(404).type('text/plain; charset=utf-8').send('Website not found');
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        'sandbox allow-forms',
+        "default-src 'none'",
+        "script-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "img-src data: https: http:",
+        "media-src data: https: http:",
+        "style-src 'unsafe-inline'",
+        "font-src data: https: http:",
+      ].join('; '),
+    );
+    return res.send(html);
+  } catch (error) {
+    return res.status(500).type('text/plain; charset=utf-8').send('Failed to load website');
+  }
+});
 app.post(
   '/api/providers/image-generator/webhook/:token',
   express.raw({ type: () => true, limit: REQUEST_BODY_LIMIT, verify: captureRawBody }),
@@ -433,13 +570,13 @@ app.post('/api/billing/stripe/webhook', async (req, res) => {
   }
 });
 
-app.get('/api/marketplace/workbooks/:slug', async (req, res) => {
+app.get('/api/marketplace/workbooks/:solutionId', async (req, res) => {
   try {
-    const slug = normalizeText(req.params && req.params.slug);
-    if (!slug) {
+    const solutionId = normalizeText(req.params && req.params.solutionId);
+    if (!solutionId) {
       res.status(400).json({
-        error: 'Workbook slug is required.',
-        errorType: 'marketplace-workbook-slug-required',
+        error: 'Workbook id is required.',
+        errorType: 'marketplace-workbook-id-required',
       });
       return;
     }
@@ -449,7 +586,9 @@ app.get('/api/marketplace/workbooks/:slug', async (req, res) => {
       '',
     );
     const workbook = (Array.isArray(workbooks) ? workbooks : []).find(
-      (item) => item && normalizeText(item.slug) === slug,
+      (item) =>
+        item &&
+        (normalizeText(item.id) === solutionId || normalizeText(item.slug) === solutionId),
     );
     if (!workbook) {
       res.status(404).json({

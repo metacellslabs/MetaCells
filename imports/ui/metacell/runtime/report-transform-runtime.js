@@ -1,6 +1,63 @@
 export var REPORT_MENTION_TOKEN_PATTERN =
   /(!@(?:'[^']+'|"[^"]+"|[A-Za-z][A-Za-z0-9 _-]*)[!:]@?[A-Za-z]+[0-9]+:@?[A-Za-z]+[0-9]+(?:#[A-Za-z0-9 _-]+)?|!@(?:'[^']+'|"[^"]+"|[A-Za-z][A-Za-z0-9 _-]*)[!:]@?[A-Za-z]+[0-9]+(?:#[A-Za-z0-9 _-]+)?|!@[A-Za-z_][A-Za-z0-9_]*(?:#[A-Za-z0-9 _-]+)?|Tab:\[[^\]]*\]|File:(?:_?@[A-Za-z_][A-Za-z0-9_]*|(?:_?@)?(?:'[^']+'|\"[^\"]+\"|[A-Za-z][A-Za-z0-9 _-]*)[!:]@?[A-Za-z]+[0-9]+)(?::\[[^\]]*\])?|Input:(?:_?@[A-Za-z_][A-Za-z0-9_]*|(?:_?@)?(?:'[^']+'|\"[^\"]+\"|[A-Za-z][A-Za-z0-9 _-]*)[!:]@?[A-Za-z]+[0-9]+)(?::\[[^\]]*\])?|(?:_?@)?(?:'[^']+'|\"[^\"]+\"|[A-Za-z][A-Za-z0-9 _-]*)[!:]@?[A-Za-z]+[0-9]+:@?[A-Za-z]+[0-9]+|_?@[A-Za-z_][A-Za-z0-9_]*|(?:_?@)?(?:'[^']+'|\"[^\"]+\"|[A-Za-z][A-Za-z0-9 _-]*)[:!]@?[A-Za-z]+[0-9]+)/g;
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderMarkdownForApp(app, text) {
+  if (app && typeof app.renderMarkdown === 'function') {
+    return app.renderMarkdown(text);
+  }
+  if (app && app.grid && typeof app.grid.renderMarkdown === 'function') {
+    return app.grid.renderMarkdown(text);
+  }
+  return escapeHtml(text).replace(/\r\n?|\n/g, '<br>');
+}
+
+function normalizeReportMarkdownText(text) {
+  return String(text == null ? '' : text)
+    .replace(/\s+(#{1,6}\s+)/g, '\n\n$1')
+    .replace(/\s+(-{3,})(?=\s|$)/g, '\n\n$1')
+    .replace(/(-{3,})\s+(?=#{1,6}\s+)/g, '$1\n\n')
+    .replace(/\s+(>\s+)/g, '\n\n$1');
+}
+
+function renderReportMarkdownForApp(app, text) {
+  var raw = normalizeReportMarkdownText(text);
+  var trimmed = raw.trim();
+  if (/^-{3,}$/.test(trimmed)) {
+    return '<hr class="report-divider">';
+  }
+  if (/^>\s*/.test(trimmed)) {
+    var quoted = raw.replace(/^>\s?/gm, '');
+    return (
+      '<blockquote class="report-callout">' +
+      renderMarkdownForApp(app, quoted) +
+      '</blockquote>'
+    );
+  }
+  return renderMarkdownForApp(app, raw);
+}
+
+function isManualUpdatePlaceholder(value) {
+  return String(value == null ? '' : value).trim() === '(manual: click Update)';
+}
+
+function createReportManualUpdateElement(resolved) {
+  var shell = document.createElement('span');
+  shell.className = 'report-manual-update-target';
+  shell.dataset.sheetId = String((resolved && resolved.sheetId) || '');
+  shell.dataset.cellId = String((resolved && resolved.cellId) || '').toUpperCase();
+  shell.setAttribute('aria-hidden', 'true');
+  return shell;
+}
+
 export function replaceMentionNodes(app, root) {
   var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
   var nodes = [];
@@ -37,7 +94,7 @@ export function renderReportMarkdownNodes(app, root) {
     if (!text.trim()) continue;
 
     var container = document.createElement('div');
-    container.innerHTML = app.renderMarkdown(text);
+    container.innerHTML = renderReportMarkdownForApp(app, text);
     var fragment = document.createDocumentFragment();
     while (container.firstChild) {
       fragment.appendChild(container.firstChild);
@@ -103,6 +160,12 @@ export function replaceMentionInTextNode(app, textNode) {
             cellId: resolved.cellId,
           }),
         );
+      } else if (
+        isManualUpdatePlaceholder(resolved.value) &&
+        resolved.sheetId &&
+        resolved.cellId
+      ) {
+        fragment.appendChild(createReportManualUpdateElement(resolved));
       } else {
         fragment.appendChild(document.createTextNode(String(resolved.value)));
       }

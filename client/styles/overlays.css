@@ -154,6 +154,28 @@
   color: var(--panel);
 }
 
+.workbook-publish-result-link--secondary,
+.workbook-publish-result-copy {
+  background: transparent;
+  color: var(--text-link);
+}
+
+.workbook-publish-result-link--secondary:hover,
+.workbook-publish-result-copy:hover {
+  background: var(--accent-alpha-1);
+  color: var(--text-link);
+}
+
+.workbook-publish-result-copy {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--accent-alpha-2);
+  border-radius: var(--radius-md);
+  font-size: var(--type-md);
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .workbook-publish-field {
   display: grid;
   gap: 6px;

@@ -365,14 +365,16 @@ function buildHubWorkbookPreviewItems(items) {
   const candidates = featured.length >= 3 ? featured : source;
   return pickRandomItems(candidates, 3).map((item) => {
     const title = String((item && item.title) || 'Untitled system').trim();
-    const slug = String((item && item.slug) || '').trim();
+    const solutionId = String((item && item.id) || '').trim();
     return {
       title,
       description:
         String((item && (item.shortDescription || item.fullDescription)) || '').trim() ||
         'Clone a live builder system from Hub and shape it into your own runtime.',
       meta: '#featured',
-      href: slug ? `/marketplace/workbook/${encodeURIComponent(slug)}` : '/marketplace',
+      href: solutionId
+        ? `/marketplace/workbook/${encodeURIComponent(solutionId)}`
+        : '/marketplace',
     };
   });
 }

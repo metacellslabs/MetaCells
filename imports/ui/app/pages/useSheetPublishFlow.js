@@ -257,6 +257,8 @@ export function useSheetPublishFlow({
       setPublishSuccessResult({
         title,
         dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
+        solutionUrl: String((result && result.solutionUrl) || '').trim(),
+        appWorkbookUrl: String((result && result.appWorkbookUrl) || '').trim(),
       });
     } catch (error) {
       notifyAppError(
@@ -288,6 +290,9 @@ export function useSheetPublishFlow({
       setPublishSuccessResult({
         title: String(payload && payload.title ? payload.title : '').trim(),
         dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
+        solutionId: String((result && result.solutionId) || '').trim(),
+        solutionUrl: String((result && result.solutionUrl) || '').trim(),
+        appWorkbookUrl: String((result && result.appWorkbookUrl) || '').trim(),
       });
     } catch (error) {
       notifyAppError(error.reason || error.message || 'Failed to publish workbook to hub');

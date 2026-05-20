@@ -38,7 +38,11 @@ import {
   buildInteractPreviewFromValue,
   buildInteractSpec,
 } from '../../engine/formulas/INTERACT.js';
-import { buildAttachmentSourceValue } from '../artifacts/index.js';
+import {
+  buildAttachmentSourceValue,
+  getArtifactText,
+  parseAttachmentSourceValue,
+} from '../artifacts/index.js';
 import { describeImageAttachmentArtifact } from '../files/index.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 import {
@@ -2342,9 +2346,35 @@ function buildInteractionStateByCell(request) {
         revisions: Array.isArray(interaction.revisions) ? interaction.revisions : [],
         chat: Array.isArray(interaction.chat) ? interaction.chat : [],
         iteration: Math.max(1, Number(interaction.preview.iteration) || 1),
+        preview: interaction.preview,
       },
     },
   };
+}
+
+async function resolveInteractionCurrentWebsiteHtml(interaction) {
+  const current = normalizeInteractPayload(interaction);
+  const preview = normalizeInteractionPreview(current.preview);
+  let attachment = asPlainObject(preview.attachment);
+  if (!Object.keys(attachment).length) {
+    attachment =
+      parseAttachmentSourceValue(preview.rawValue) ||
+      parseAttachmentSourceValue(preview.value) ||
+      {};
+  }
+  if (!attachment || !Object.keys(attachment).length) return '';
+  const type = normalizeText(attachment.type).toLowerCase();
+  const generatedAs = normalizeText(attachment.generatedAs).toUpperCase();
+  if (generatedAs !== 'WEBSITE' && type.indexOf('text/html') !== 0) return '';
+  const inlineContent = String(attachment.content || '').trim();
+  if (inlineContent) return inlineContent;
+  const contentArtifactId = normalizeText(attachment.contentArtifactId);
+  if (!contentArtifactId) return '';
+  try {
+    return String((await getArtifactText(contentArtifactId)) || '').trim();
+  } catch (_error) {
+    return '';
+  }
 }
 
 function normalizeInteractSlotUpdates(slots, updates) {
@@ -2480,6 +2510,21 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
   );
   const runtimeMeta = {};
   try {
+    const interactionStateByCell = buildInteractionStateByCell({
+      ...source,
+      payload: {
+        ...payload,
+        interaction,
+      },
+    });
+    const stateSheetId = normalizeId(source.sheetId);
+    const stateCellId = normalizeText(source.cellId).toUpperCase();
+    const sheetState = interactionStateByCell[stateSheetId];
+    const state =
+      sheetState && typeof sheetState === 'object' ? sheetState[stateCellId] : null;
+    if (state) {
+      state.currentHtml = await resolveInteractionCurrentWebsiteHtml(interaction);
+    }
     live.formulaEngine.evaluateCell(
       normalizeId(source.sheetId),
       normalizeText(source.cellId).toUpperCase(),
@@ -2489,13 +2534,7 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
         actionActorId: normalizeId(source.actorId) || 'local-user',
         forceRefreshAI: options.forceRefreshAI === true,
         manualTriggerAI: true,
-        interactionStateByCell: buildInteractionStateByCell({
-          ...source,
-          payload: {
-            ...payload,
-            interaction,
-          },
-        }),
+        interactionStateByCell,
         interactionQueueMeta: {
           requestId,
           sheetDocumentId: normalizeId(source.sheetDocumentId),

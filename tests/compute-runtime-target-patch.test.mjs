@@ -909,6 +909,120 @@ test('AI render model prefers stored result over stale asking placeholder', () =
   assert.equal(model.showAISkeleton, false);
 });
 
+test('AI render model does not show previous result after source edit', () => {
+  const app = {
+    displayMode: 'values',
+    getCellMeta() {
+      return { ai: { resultMode: 'value' } };
+    },
+    storage: {
+      getCellValue() {
+        return '888+5';
+      },
+      getCellDisplayValue() {
+        return '782';
+      },
+      getCellComputedValue() {
+        return '782';
+      },
+      getCellState() {
+        return 'stale';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getCellVersionInfo() {
+        return {
+          sourceVersion: 2,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature: '',
+        };
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+  const model = buildCellRenderModel(app, 'sheet-1', 'D5', {});
+  assert.equal(model.displayValue, '...asking');
+  assert.equal(model.showAISkeleton, false);
+});
+
+test('AI render model hides previous call recording while source edit is pending', () => {
+  const app = {
+    displayMode: 'values',
+    getCellMeta() {
+      return {
+        ai: { resultMode: 'value' },
+        voice: {
+          callRecordingUrl:
+            'https://app.metacells.dev/channels/voice/recording/token',
+        },
+      };
+    },
+    storage: {
+      getCellValue() {
+        return '@voice.call /client';
+      },
+      getCellDisplayValue() {
+        return 'Previous transcript';
+      },
+      getCellComputedValue() {
+        return 'Previous transcript';
+      },
+      getCellState() {
+        return 'stale';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getCellVersionInfo() {
+        return {
+          sourceVersion: 2,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature: '',
+        };
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+  const model = buildCellRenderModel(app, 'sheet-1', 'D5', {});
+  assert.equal(model.displayValue, '...asking');
+  assert.equal(model.callRecordingUrl, '');
+});
+
 test('AI render signature changes when prompt source changes with same answer', () => {
   const app = {
     displayMode: 'values',
@@ -1640,6 +1754,98 @@ test('desktop grid AI provider key error render shows setup link', () => {
     if (typeof previousWindow === 'undefined') delete globalThis.window;
     else globalThis.window = previousWindow;
   }
+});
+
+test('grid call recording control renders when formula mention highlighting is active', () => {
+  const output = createMockNode('cell-output');
+  const lockNode = createMockNode('cell-lock-indicator');
+  const statusNode = createMockNode('cell-status');
+  const scheduleNode = createMockNode('cell-schedule-indicator');
+  const cell = createMockNode('');
+  cell.dataset = {};
+  cell.children = [output, lockNode, statusNode, scheduleNode];
+  const input = {
+    value: '',
+    style: createStyle(),
+    parentElement: cell,
+  };
+  const recordingUrl = 'https://app.metacells.dev/channels/voice/recording/token';
+
+  GridManager.prototype.renderCellValue.call(
+    {
+      escapeHtml(value) {
+        return String(value || '');
+      },
+      escapeForDoubleQuotedString(value) {
+        return String(value || '');
+      },
+      renderMarkdown(value) {
+        return String(value || '');
+      },
+      renderCallRecordingControl:
+        GridManager.prototype.renderCallRecordingControl,
+    },
+    input,
+    'Алло. Sekoubo. Сей хело.\n\n[Audio recording](https:...',
+    false,
+    true,
+    {
+      highlightMentions: true,
+      callRecordingUrl: recordingUrl,
+      state: 'resolved',
+    },
+  );
+
+  assert.match(output.innerHTML, /cell-call-recording-toggle/);
+  assert.match(output.innerHTML, new RegExp(recordingUrl));
+  assert.doesNotMatch(output.innerHTML, /\[Audio recording\]\(https:/);
+  assert.equal(output.classList.contains('has-call-recording-control'), true);
+});
+
+test('grid call recording control falls back to completed CALL display link', () => {
+  const output = createMockNode('cell-output');
+  const cell = createMockNode('');
+  cell.dataset = {};
+  cell.children = [output];
+  const input = {
+    value: '',
+    style: createStyle(),
+    parentElement: cell,
+  };
+  const recordingUrl = 'https://app.metacells.dev/channels/voice/recording/token';
+
+  GridManager.prototype.renderCellValue.call(
+    {
+      escapeHtml(value) {
+        return String(value || '');
+      },
+      escapeForDoubleQuotedString(value) {
+        return String(value || '');
+      },
+      renderMarkdown(value, options) {
+        return GridManager.prototype.renderMarkdown.call(this, value, options);
+      },
+      renderCallRecordingControl:
+        GridManager.prototype.renderCallRecordingControl,
+      renderInlineMarkdown:
+        GridManager.prototype.renderInlineMarkdown,
+      isMarkdownTableHeader:
+        GridManager.prototype.isMarkdownTableHeader,
+    },
+    input,
+    `Алло. Sekoubo. Сей хело.\n\n[Audio recording](${recordingUrl})`,
+    false,
+    true,
+    {
+      highlightMentions: true,
+      state: 'resolved',
+    },
+  );
+
+  assert.match(output.innerHTML, /cell-call-recording-toggle/);
+  assert.match(output.innerHTML, new RegExp(recordingUrl));
+  assert.doesNotMatch(output.innerHTML, /\[Audio recording\]\(https:/);
+  assert.equal(output.classList.contains('has-call-recording-control'), true);
 });
 
 test('grid value render hides hidden-context mentions outside formula view', () => {

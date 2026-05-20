@@ -56,6 +56,18 @@ export async function recordAIProfileEvent(entry) {
     attempts: Math.max(0, Number(source.attempts) || 0),
     elapsedMs: normalizeNumber(source.elapsedMs),
     fetchMs: normalizeNumber(source.fetchMs),
+    receiveLagMs: normalizeNumber(source.receiveLagMs),
+    applyMs: normalizeNumber(source.applyMs),
+    totalClientMs: normalizeNumber(source.totalClientMs),
+    clientTimestamp: normalizeNumber(source.clientTimestamp),
+    eventType: normalizeText(source.eventType, 80),
+    sequence: Math.max(0, Number(source.sequence) || 0),
+    changedCellCount: normalizeNumber(source.changedCellCount),
+    visibleSheetId: normalizeText(source.visibleSheetId, 80),
+    appliedPatch: source.appliedPatch === true,
+    eventRevision: normalizeText(source.eventRevision, 80),
+    previousKnownRevision: normalizeText(source.previousKnownRevision, 80),
+    reason: normalizeText(source.reason, 120),
     contentLength: Math.max(0, Number(source.contentLength) || 0),
     createdAt: normalizeDate(source.createdAt),
   });
@@ -117,11 +129,59 @@ export async function summarizeLatestAIProfile(options = {}) {
   const claimedTs = pickStepTime(traceRows, 'job.claimed');
   const runningTs = pickStepTime(traceRows, 'job.running');
   const handlerEnterTs = pickStepTime(traceRows, 'job.handler.enter');
+  const preflightStartTs = pickStepTime(traceRows, 'preflight.start');
+  const preflightDoneTs = pickStepTime(traceRows, 'preflight.done', 'last');
+  const preflightDependencyCheckStartTs = pickStepTime(
+    traceRows,
+    'preflight.dependency_check.start',
+  );
+  const preflightDependencyCheckDoneTs = pickStepTime(
+    traceRows,
+    'preflight.dependency_check.done',
+    'last',
+  );
+  const preflightBuildPayloadStartTs = pickStepTime(
+    traceRows,
+    'preflight.build_payload.start',
+  );
+  const preflightBuildPayloadDoneTs = pickStepTime(
+    traceRows,
+    'preflight.build_payload.done',
+    'last',
+  );
+  const preflightSkipResolvedStartTs = pickStepTime(
+    traceRows,
+    'preflight.skip_resolved.start',
+  );
+  const preflightSkipResolvedDoneTs = pickStepTime(
+    traceRows,
+    'preflight.skip_resolved.done',
+    'last',
+  );
   const jobStartTs = pickStepTime(traceRows, 'job.start');
   const fetchStartTs = pickStepTime(traceRows, 'provider.fetch.start');
   const fetchSuccessTs = pickStepTime(traceRows, 'provider.fetch.success', 'last');
   const applyStartTs = pickStepTime(traceRows, 'applyTaskResult.start');
   const applyDoneTs = pickStepTime(traceRows, 'applyTaskResult.done', 'last');
+  const clientEventReceivedTs = pickStepTime(traceRows, 'event.received');
+  const clientPatchAppliedTs = pickStepTime(traceRows, 'event.patch.applied', 'last');
+  const clientRenderDoneTs = pickStepTime(traceRows, 'event.render.done', 'last');
+  const clientRefreshScheduledTs = pickStepTime(
+    traceRows,
+    'event.refresh.scheduled',
+    'last',
+  );
+  const continuationStartTs = pickStepTime(traceRows, 'continueAsyncCellRun.start');
+  const continuationComputeDoneTs = pickStepTime(
+    traceRows,
+    'continueAsyncCellRun.compute.done',
+    'last',
+  );
+  const continuationDoneTs = pickStepTime(
+    traceRows,
+    'continueAsyncCellRun.done',
+    'last',
+  );
 
   const providerFetchRow = traceRows.find(
     (row) => String(row && row.step ? row.step : '') === 'provider.fetch.success',
@@ -173,8 +233,12 @@ export async function summarizeLatestAIProfile(options = {}) {
       step: String(row.step || ''),
       elapsedMs: normalizeNumber(row.elapsedMs),
       fetchMs: normalizeNumber(row.fetchMs),
+      receiveLagMs: normalizeNumber(row.receiveLagMs),
+      applyMs: normalizeNumber(row.applyMs),
+      totalClientMs: normalizeNumber(row.totalClientMs),
       attempts: Math.max(0, Number(row.attempts) || 0),
       provider: String(row.provider || ''),
+      eventType: String(row.eventType || ''),
     })),
     durationsMs: {
       queueToClaim: computeDuration(enqueueTs, claimedTs),
@@ -182,14 +246,61 @@ export async function summarizeLatestAIProfile(options = {}) {
       queueToHandlerEnter: computeDuration(enqueueTs, handlerEnterTs),
       queueToJobStart: computeDuration(enqueueTs, jobStartTs),
       queueToFetchStart: computeDuration(enqueueTs, fetchStartTs),
+      handlerEnterToJobStart: computeDuration(handlerEnterTs, jobStartTs),
+      handlerEnterToFetchStart: computeDuration(handlerEnterTs, fetchStartTs),
+      preflightTotal: computeDuration(preflightStartTs, preflightDoneTs),
+      preflightToFetchStart: computeDuration(preflightStartTs, fetchStartTs),
+      preflightDependencyCheck: computeDuration(
+        preflightDependencyCheckStartTs,
+        preflightDependencyCheckDoneTs,
+      ),
+      preflightBuildPayload: computeDuration(
+        preflightBuildPayloadStartTs,
+        preflightBuildPayloadDoneTs,
+      ),
+      preflightSkipResolved: computeDuration(
+        preflightSkipResolvedStartTs,
+        preflightSkipResolvedDoneTs,
+      ),
+      jobStartToFetchStart: computeDuration(jobStartTs, fetchStartTs),
       providerFetch:
         normalizeNumber(providerFetchRow && providerFetchRow.fetchMs) ??
         computeDuration(fetchStartTs, fetchSuccessTs),
+      continuationToComputeDone: computeDuration(
+        continuationStartTs,
+        continuationComputeDoneTs,
+      ),
+      continuationTotal: computeDuration(continuationStartTs, continuationDoneTs),
       apply:
         normalizeNumber(applyDoneRow && applyDoneRow.elapsedMs) ??
         computeDuration(applyStartTs, applyDoneTs),
       totalJobToApplyDone: computeDuration(enqueueTs, applyDoneTs),
+      totalJobToClientEventReceived: computeDuration(enqueueTs, clientEventReceivedTs),
+      totalJobToClientRenderDone: computeDuration(enqueueTs, clientRenderDoneTs),
       totalJobToFetchSuccess: computeDuration(enqueueTs, fetchSuccessTs),
+      serverOverheadAfterProvider: computeDuration(fetchSuccessTs, applyDoneTs),
+      eventPublishToClientReceived: computeDuration(applyDoneTs, clientEventReceivedTs),
+      clientEventToPatchApplied: computeDuration(
+        clientEventReceivedTs,
+        clientPatchAppliedTs,
+      ),
+      clientPatchToRenderDone: computeDuration(clientPatchAppliedTs, clientRenderDoneTs),
+      clientEventToRenderDone: computeDuration(clientEventReceivedTs, clientRenderDoneTs),
+      clientRefreshScheduledAfterApply: computeDuration(
+        applyDoneTs,
+        clientRefreshScheduledTs,
+      ),
+      serverOverheadExcludingProvider:
+        computeDuration(enqueueTs, applyDoneTs) != null &&
+        (normalizeNumber(providerFetchRow && providerFetchRow.fetchMs) ??
+          computeDuration(fetchStartTs, fetchSuccessTs)) != null
+          ? Math.max(
+              0,
+              computeDuration(enqueueTs, applyDoneTs) -
+                (normalizeNumber(providerFetchRow && providerFetchRow.fetchMs) ??
+                  computeDuration(fetchStartTs, fetchSuccessTs)),
+            )
+          : null,
     },
   };
 }

@@ -188,6 +188,8 @@ Billing and token accounting for these AI computations now has a server-side fou
 - Stripe Checkout top-ups are created server-side and balance credits are applied only from the verified `/api/billing/stripe/webhook` event path
 - user-facing billing routes are `/billing`, `/billing/usage`, `/billing/top-up`, and `/billing/return`
 
+The operator-managed AWS Bedrock starter-credit path is documented in [Bedrock AI Credits](bedrock-ai-credits.md).
+
 Video/call reserves, invoices, refunds, and broader modality accounting are still planned. Operator-facing billing/Stripe setting definitions live in the repo-level admin registry and are surfaced by `apps/admin`. See [AI Token Billing And Stripe Balance Plan](../../../plans/billing/ai-token-billing-stripe-plan.md).
 
 Prompts may be:

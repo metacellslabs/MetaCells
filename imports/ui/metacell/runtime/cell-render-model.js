@@ -432,6 +432,38 @@ function isProgressDisplayText(value) {
   );
 }
 
+function shouldSuppressStaleComputedFallback(app, sheetId, cellId, cellState) {
+  var state = String(cellState || '').trim().toLowerCase();
+  if (state !== 'pending' && state !== 'stale') return false;
+  if (
+    !app ||
+    !app.storage ||
+    typeof app.storage.getCellVersionInfo !== 'function'
+  ) {
+    return false;
+  }
+  var versionInfo = app.storage.getCellVersionInfo(sheetId, cellId) || {};
+  var sourceVersion = Number(versionInfo.sourceVersion) || 0;
+  var computedVersion = Number(versionInfo.computedVersion) || 0;
+  return sourceVersion > 0 && computedVersion < sourceVersion;
+}
+
+function getCallRecordingUrlFromMeta(meta) {
+  var source = meta && typeof meta === 'object' ? meta : {};
+  var voice = source.voice && typeof source.voice === 'object' ? source.voice : {};
+  var callRecording =
+    source.callRecording && typeof source.callRecording === 'object'
+      ? source.callRecording
+      : {};
+  return String(
+    voice.callRecordingUrl ||
+      voice.recordingUrl ||
+      callRecording.url ||
+      callRecording.recordingUrl ||
+      '',
+  ).trim();
+}
+
 function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
   var normalizedSheetId = String(sheetId || '');
   var raw = String(rawValue || '');
@@ -703,6 +735,12 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   );
   var shouldUseResolvedAIFallback = false;
   if (!showFormulas && !attachment && !errorHint && isAIFormulaRaw(raw, cellMeta)) {
+    var suppressStaleComputedFallback = shouldSuppressStaleComputedFallback(
+      app,
+      targetSheetId,
+      normalizedCellId,
+      cellState,
+    );
     var normalizedDisplayValue = String(displayValue == null ? '' : displayValue).trim();
     var normalizedRawValue = String(raw || '').trim();
     var normalizedComputedValue = String(storedComputed == null ? '' : storedComputed).trim();
@@ -710,6 +748,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     var normalizedVisiblePrompt = String(visiblePrompt || '').trim();
 
     if (
+      !suppressStaleComputedFallback &&
       normalizedComputedValue &&
       cellState === 'resolved' &&
       normalizedComputedValue !== normalizedDisplayValue &&
@@ -723,6 +762,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     ) {
       displayValue = storedComputed;
     } else if (
+      !suppressStaleComputedFallback &&
       normalizedComputedValue &&
       cellState === 'resolved' &&
       (
@@ -743,6 +783,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
         : '';
     var normalizedFallbackValue = String(fallbackValue || '').trim();
     shouldUseResolvedAIFallback = !!(
+      !suppressStaleComputedFallback &&
       (cellState === 'pending' || cellState === 'stale') &&
       normalizedFallbackValue &&
       !isProgressDisplayText(normalizedFallbackValue) &&
@@ -832,6 +873,10 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     app && typeof app.getCellChannelBinding === 'function'
       ? app.getCellChannelBinding(normalizedCellId)
       : null;
+  var callRecordingUrl = getCallRecordingUrlFromMeta(cellMeta);
+  if (showAISkeleton || isProgressDisplayText(displayValue)) {
+    callRecordingUrl = '';
+  }
 
   return {
     sheetId: targetSheetId,
@@ -859,6 +904,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     formatMeta: formatMeta,
     channelBinding: channelBinding,
     isLocked: isLocked,
+    callRecordingUrl: callRecordingUrl,
     highlightEmptyMentioned: shouldHighlightEmptyMentionedCell(
       app,
       targetSheetId,

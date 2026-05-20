@@ -63,6 +63,17 @@ function getBillingTopUpPathFromText(value) {
   return match ? String(match[0] || '') : '/billing/top-up';
 }
 
+function stripCallRecordingDisplayText(value) {
+  return String(value || '')
+    .replace(
+      /(?:\r?\n){1,3}\s*\[Audio recording\]\(((?:https?:\/\/[^/]+)?\/channels\/voice\/recording\/[^)\s]+)\)\s*$/i,
+      '',
+    )
+    .replace(/(?:\r?\n){1,3}\s*\[Audio recording\]\(https:[^\r\n]*\.{3}\s*$/i, '')
+    .replace(/(?:\r?\n){1,3}\s*\[Audio recording\]\(https:?\s*$/i, '')
+    .trimEnd();
+}
+
 function isDesktopAIProviderSetupError(value, errorTitle) {
   if (!isTauriDesktopApp()) return false;
   var lower = [value, errorTitle]
@@ -551,6 +562,16 @@ export class GridManager {
       : '';
     var formulaBadgeMatch = /^__FORMULA_BADGE__:(.+)$/.exec(normalizedValue);
     var aiSkeletonVariant = String(opts.aiSkeletonVariant || 'default');
+    var callRecordingUrl = String(opts.callRecordingUrl || '').trim();
+    if (!callRecordingUrl) {
+      var callRecordingMatch = /\[Audio recording\]\(((?:https?:\/\/[^/]+)?\/channels\/voice\/recording\/[^)\s]+)\)/.exec(
+        normalizedValue,
+      );
+      callRecordingUrl = callRecordingMatch ? String(callRecordingMatch[1] || '').trim() : '';
+    }
+    var visibleCellValue = callRecordingUrl
+      ? stripCallRecordingDisplayText(normalizedValue)
+      : normalizedValue;
     var scheduleNode = getDirectGridCellChild(
       input.parentElement,
       'cell-schedule-indicator',
@@ -568,9 +589,7 @@ export class GridManager {
       output.classList.toggle('waiting-value', isProgressDisplayValue);
       output.classList.toggle(
         'has-call-recording-control',
-        /\[Audio recording\]\(((?:https?:\/\/[^/]+)?\/channels\/voice\/recording\/[^)\s]+)\)/.test(
-          normalizedValue,
-        ),
+        !!callRecordingUrl,
       );
       output.classList.toggle('ai-skeleton-value', !!opts.aiSkeleton);
       output.classList.toggle(
@@ -612,13 +631,16 @@ export class GridManager {
       } else {
         var renderCellText = () => {
           if (opts.highlightMentions) {
-            return renderMentionTokensHtml(normalizedValue, {
+            return renderMentionTokensHtml(visibleCellValue, {
               hideHiddenContext: opts.hideHiddenContextMentions === true,
             });
           }
           return opts.literal
-            ? this.escapeHtml(normalizedValue).replace(/\r\n?/g, '<br>')
-            : this.renderMarkdown(value, { callRecordingControls: true });
+            ? this.escapeHtml(visibleCellValue).replace(/\r\n?/g, '<br>')
+            : this.renderMarkdown(visibleCellValue, {
+                callRecordingControls: true,
+                callRecordingUrl: callRecordingUrl,
+              });
         };
         if (formulaBadgeMatch) {
           output.innerHTML =
@@ -656,6 +678,14 @@ export class GridManager {
           output.innerHTML =
             renderCellText() +
             confirmationRequestLinkHtml;
+        }
+        if (
+          callRecordingUrl &&
+          output.innerHTML.indexOf('cell-call-recording-control') < 0
+        ) {
+          output.innerHTML +=
+            (output.innerHTML ? '<br><br>' : '') +
+            this.renderCallRecordingControl('Audio recording', callRecordingUrl);
         }
       }
     }
@@ -771,7 +801,17 @@ export class GridManager {
       }
     }
 
-    return blocks.join('<br>');
+    var rendered = blocks.join('<br>');
+    if (
+      opts.callRecordingControls === true &&
+      opts.callRecordingUrl &&
+      rendered.indexOf('cell-call-recording-control') < 0
+    ) {
+      rendered +=
+        (rendered ? '<br><br>' : '') +
+        this.renderCallRecordingControl('Audio recording', opts.callRecordingUrl);
+    }
+    return rendered;
   }
 
   isMarkdownTableHeader(headerLine, separatorLine) {
@@ -838,26 +878,7 @@ export class GridManager {
       output = output.replace(
         /\[(Audio recording)\]\(((?:https?:\/\/[^/]+)?\/channels\/voice\/recording\/[^)\s]+)\)/g,
         (_, label, href) => {
-          var safeHref = this.escapeHtml(String(href || ''));
-          var safeLabel = this.escapeHtml(String(label || 'Audio recording'));
-          return (
-            "<span class='cell-call-recording-control' data-recording-url='" +
-            safeHref +
-            "'>" +
-            "<a class='cell-call-recording-label' href='" +
-            safeHref +
-            "' target='_blank' rel='noopener noreferrer'>" +
-            safeLabel +
-            '</a>' +
-            "<span class='cell-call-recording-overlay' aria-hidden='false'>" +
-            "<button type='button' class='cell-call-recording-toggle' data-recording-url='" +
-            safeHref +
-            "' aria-label='Play audio recording' title='Play audio recording' data-play-state='idle'>" +
-            "<svg viewBox='0 0 24 24' aria-hidden='true'><polygon points='8 5 19 12 8 19 8 5'></polygon></svg>" +
-            '</button>' +
-            '</span>' +
-            '</span>'
-          );
+          return this.renderCallRecordingControl(label, href);
         },
       );
     }
@@ -869,6 +890,30 @@ export class GridManager {
     output = output.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     output = output.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
     return output;
+  }
+
+  renderCallRecordingControl(label, href) {
+    var safeHref = this.escapeHtml(String(href || ''));
+    var safeLabel = this.escapeHtml(String(label || 'Audio recording'));
+    if (!safeHref) return safeLabel;
+    return (
+      "<span class='cell-call-recording-control' data-recording-url='" +
+      safeHref +
+      "'>" +
+      "<a class='cell-call-recording-label' href='" +
+      safeHref +
+      "' target='_blank' rel='noopener noreferrer'>" +
+      safeLabel +
+      '</a>' +
+      "<span class='cell-call-recording-overlay' aria-hidden='false'>" +
+      "<button type='button' class='cell-call-recording-toggle' data-recording-url='" +
+      safeHref +
+      "' aria-label='Play audio recording' title='Play audio recording' data-play-state='idle'>" +
+      "<svg viewBox='0 0 24 24' aria-hidden='true'><polygon points='8 5 19 12 8 19 8 5'></polygon></svg>" +
+      '</button>' +
+      '</span>' +
+      '</span>'
+    );
   }
 
   renderInternalAttachmentLink(label, href) {

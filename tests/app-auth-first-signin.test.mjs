@@ -11,6 +11,7 @@ import {
   sanitizeAppUser,
   upsertGoogleUser,
 } from '../imports/api/auth/index.js';
+import { registerAppAuthRoutes } from '../imports/api/auth/server.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
@@ -85,5 +86,92 @@ test('one-time access token exchanges only once into an access-only session', as
     await AppAuthOneTimeTokens.removeAsync({ userId });
     if (previousSecret == null) delete process.env.METACELLS_AUTH_SECRET;
     else process.env.METACELLS_AUTH_SECRET = previousSecret;
+  }
+});
+
+test('debug auth endpoint issues one-time token only for configured secret and allowed email', async () => {
+  await connectTestDb();
+  const previousAuthRequired = process.env.METACELLS_AUTH_REQUIRED;
+  const previousSecret = process.env.METACELLS_AUTH_SECRET;
+  const previousDebugToken = process.env.METACELLS_DEBUG_AUTH_TOKEN;
+  const previousDebugEmails = process.env.METACELLS_DEBUG_AUTH_EMAILS;
+  process.env.METACELLS_AUTH_REQUIRED = '1';
+  process.env.METACELLS_AUTH_SECRET = 'test-auth-secret';
+  process.env.METACELLS_DEBUG_AUTH_TOKEN = 'debug-secret';
+  process.env.METACELLS_DEBUG_AUTH_EMAILS = 'debug-auth@example.test';
+  const googleSub = `debug-auth-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const userId = `google:${googleSub}`;
+
+  try {
+    await upsertGoogleUser({
+      sub: googleSub,
+      email: 'debug-auth@example.test',
+      email_verified: true,
+      name: 'Debug Auth User',
+    });
+
+    const handlers = new Map();
+    const app = {
+      get() {},
+      post(pathname, handler) {
+        handlers.set(`POST ${pathname}`, handler);
+      },
+    };
+    registerAppAuthRoutes(app);
+    const handler = handlers.get('POST /api/auth/debug/one-time-token');
+    assert.equal(typeof handler, 'function');
+
+    async function callDebugAuth(body, authorization = 'Bearer debug-secret') {
+      const result = {
+        statusCode: 200,
+        headers: {},
+        body: null,
+      };
+      const req = {
+        body,
+        headers: authorization ? { authorization } : {},
+      };
+      const res = {
+        set(name, value) {
+          result.headers[name] = value;
+          return this;
+        },
+        status(statusCode) {
+          result.statusCode = statusCode;
+          return this;
+        },
+        json(payload) {
+          result.body = payload;
+          return this;
+        },
+      };
+      await handler(req, res);
+      return result;
+    }
+
+    const forbidden = await callDebugAuth({ email: 'attacker@example.test' });
+    assert.equal(forbidden.statusCode, 403);
+
+    const unauthorized = await callDebugAuth({ email: 'debug-auth@example.test' }, 'Bearer wrong');
+    assert.equal(unauthorized.statusCode, 401);
+
+    const issued = await callDebugAuth({ email: 'debug-auth@example.test' });
+    assert.equal(issued.statusCode, 200);
+    assert.match(issued.body.token, /^[^.]+\.[^.]+\.[^.]+$/);
+
+    const session = await exchangeOneTimeAccessToken(issued.body.token);
+    assert.equal(session.refreshToken, '');
+    assert.equal(session.user.email, 'debug-auth@example.test');
+  } finally {
+    await AppUsers.removeAsync(userId);
+    await AppAuthOneTimeTokens.removeAsync({ userId });
+    if (previousAuthRequired == null) delete process.env.METACELLS_AUTH_REQUIRED;
+    else process.env.METACELLS_AUTH_REQUIRED = previousAuthRequired;
+    if (previousSecret == null) delete process.env.METACELLS_AUTH_SECRET;
+    else process.env.METACELLS_AUTH_SECRET = previousSecret;
+    if (previousDebugToken == null) delete process.env.METACELLS_DEBUG_AUTH_TOKEN;
+    else process.env.METACELLS_DEBUG_AUTH_TOKEN = previousDebugToken;
+    if (previousDebugEmails == null) delete process.env.METACELLS_DEBUG_AUTH_EMAILS;
+    else process.env.METACELLS_DEBUG_AUTH_EMAILS = previousDebugEmails;
   }
 });

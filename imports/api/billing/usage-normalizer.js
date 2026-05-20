@@ -47,10 +47,12 @@ export function normalizeAIProviderUsage(providerType, data) {
   const inputTokens = firstFiniteNumber([
     usage.prompt_tokens,
     usage.input_tokens,
+    usage.inputTokens,
   ]);
   const outputTokens = firstFiniteNumber([
     usage.completion_tokens,
     usage.output_tokens,
+    usage.outputTokens,
   ]);
   const totalTokens = firstFiniteNumber([
     usage.total_tokens,
@@ -75,4 +77,3 @@ export function normalizeAIProviderUsage(providerType, data) {
     ]),
   };
 }
-

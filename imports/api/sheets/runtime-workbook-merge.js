@@ -30,6 +30,24 @@ function omitRuntimeTopLevelFields(cellValue) {
   return source;
 }
 
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function mergeRuntimeCellMeta(previousMeta, runtimeMeta) {
+  const previous = isPlainObject(previousMeta) ? previousMeta : null;
+  const runtime = isPlainObject(runtimeMeta) ? runtimeMeta : null;
+  const runtimeVoice = runtime && isPlainObject(runtime.voice) ? runtime.voice : null;
+  if (!runtimeVoice) return previousMeta;
+  return {
+    ...(previous || {}),
+    voice: {
+      ...(previous && isPlainObject(previous.voice) ? previous.voice : {}),
+      ...runtimeVoice,
+    },
+  };
+}
+
 export function mergeRuntimeWorkbookIntoDocumentWorkbook(
   documentWorkbookValue,
   runtimeWorkbookValue,
@@ -41,6 +59,8 @@ export function mergeRuntimeWorkbookIntoDocumentWorkbook(
   listWorkbookSheetIds(runtimeWorkbook).forEach((sheetId) => {
     listWorkbookSheetCellEntries(runtimeWorkbook, sheetId).forEach(
       ({ cellId, cell: runtimeCell }) => {
+        const runtimeCellMeta =
+          runtimeCell && typeof runtimeCell === 'object' ? runtimeCell.meta : null;
         const runtimeCellWithoutSource = {
           ...(runtimeCell && typeof runtimeCell === 'object' ? runtimeCell : {}),
         };
@@ -73,8 +93,14 @@ export function mergeRuntimeWorkbookIntoDocumentWorkbook(
         const mergedCell = {
           ...omitRuntimeTopLevelFields(previousCell),
           ...runtimeCellWithoutSource,
+          meta: mergeRuntimeCellMeta(previousCell.meta, runtimeCellMeta),
           runtime: {
             ...runtimeCellWithoutSource,
+            ...(isPlainObject(runtimeCellMeta)
+              ? {
+                  meta: runtimeCellMeta,
+                }
+              : {}),
           },
         };
         const effectiveState = getCellStateText(mergedCell);

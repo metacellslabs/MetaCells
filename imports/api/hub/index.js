@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods, invokeMethod, invokeMethodWithContext } from '../../../lib/rpc.js';
+import { getPublicAppBaseUrl } from '../../../lib/service-defaults.js';
 import {
   getHubPublishSettings,
   getSettingsDoc,
@@ -150,6 +151,19 @@ function buildChannelPackageName(title) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return `${slug || 'metacells-channel-package'}.zip`;
+}
+
+function buildHubSolutionUrl(apiBaseUrl, solutionId) {
+  const id = String(solutionId || '').trim();
+  if (!id) return '';
+  return `${apiBaseUrl.replace(/\/api$/, '')}/solutions/${encodeURIComponent(id)}`;
+}
+
+function buildAppMarketplaceWorkbookUrl(solutionId) {
+  const id = String(solutionId || '').trim();
+  if (!id) return '';
+  const appBaseUrl = getPublicAppBaseUrl().replace(/\/+$/, '');
+  return `${appBaseUrl}/marketplace/workbook/${encodeURIComponent(id)}`;
 }
 
 function buildVirtualFormulaHubTags(tags, pkg) {
@@ -1657,6 +1671,8 @@ registerMethods({
       slug: String(solutionPayload.slug || ''),
       status: String(submitPayload.status || solutionPayload.status || ''),
       dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
+      solutionUrl: buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
+      appWorkbookUrl: buildAppMarketplaceWorkbookUrl(solutionPayload.id),
     };
   },
 

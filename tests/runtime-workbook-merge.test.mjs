@@ -234,6 +234,64 @@ test('mergeRuntimeWorkbookIntoDocumentWorkbook preserves durable formula metadat
   assert.equal(cell?.runtime?.state, 'stale');
 });
 
+test('mergeRuntimeWorkbookIntoDocumentWorkbook merges runtime voice metadata without replacing durable formula metadata', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D5: {
+              source: '=call(@A6,"say hello")',
+              sourceType: 'formula',
+              meta: {
+                ai: {
+                  resultMode: 'value',
+                },
+              },
+              sourceVersion: 2,
+              version: 2,
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D5: {
+              value: 'Алло. Sekoubo. Сей хело.\n\n[Audio recording](https:...',
+              displayValue: 'Алло. Sekoubo. Сей хело.\n\n[Audio recording](https:...',
+              state: 'resolved',
+              sourceVersion: 2,
+              computedVersion: 3,
+              dependencyVersion: 1,
+              sourceType: 'raw',
+              meta: {
+                voice: {
+                  callRecordingUrl: 'https://app.metacells.dev/channels/voice/recording/token',
+                },
+              },
+              version: 1,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.D5;
+  assert.equal(cell?.meta?.ai?.resultMode, 'value');
+  assert.equal(
+    cell?.meta?.voice?.callRecordingUrl,
+    'https://app.metacells.dev/channels/voice/recording/token',
+  );
+  assert.equal(
+    cell?.runtime?.meta?.voice?.callRecordingUrl,
+    'https://app.metacells.dev/channels/voice/recording/token',
+  );
+});
+
 test('mergeRuntimeWorkbookIntoDocumentWorkbook drops stale document text refs when runtime has inline value', () => {
   const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
     {

@@ -535,7 +535,11 @@ export function handleFormulaAutocompleteKeydown(app, e, input) {
   }
   if (e.key === 'Enter' || e.key === 'Tab') {
     e.preventDefault();
-    applyFormulaAutocompleteSelection(app, app.formulaAutocompleteState.activeIndex);
+    applyFormulaAutocompleteSelection(
+      app,
+      app.formulaAutocompleteState.activeIndex,
+      input,
+    );
     return true;
   }
   if (e.key === 'Escape') {
@@ -546,10 +550,10 @@ export function handleFormulaAutocompleteKeydown(app, e, input) {
   return false;
 }
 
-export function applyFormulaAutocompleteSelection(app, index) {
+export function applyFormulaAutocompleteSelection(app, index, targetInput) {
   if (!app.formulaAutocompleteState) return;
   var state = app.formulaAutocompleteState;
-  var input = state.input;
+  var input = targetInput || state.input;
   var item = state.items[index];
   if (!input || !item) return hideFormulaAutocomplete(app);
 

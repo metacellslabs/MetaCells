@@ -28,6 +28,17 @@ function expandRowOnlyMentionRanges(text) {
   );
 }
 
+function markPendingFormulaDependency(options, message) {
+  var opts = options && typeof options === 'object' ? options : null;
+  if (!opts) return;
+  opts.pendingFormulaDependency = true;
+  if (!opts.pendingFormulaDependencyMessage) {
+    opts.pendingFormulaDependencyMessage = String(
+      message || 'Waiting for formula result',
+    );
+  }
+}
+
 export const mentionMethods = {
   collectExplicitMentionTokens(text) {
     var source = expandRowOnlyMentionRanges(text);
@@ -544,6 +555,14 @@ export const mentionMethods = {
         : null;
     var aiResultMode = getAIResultMode(raw, targetMeta);
     if (aiResultMode === 'list') {
+      if (!this.isCellDependencyResolved(sheetId, targetCellId)) {
+        markPendingFormulaDependency(options, 'Waiting for AI response');
+        markPendingFormulaDependency(resolutionOptions, 'Waiting for AI response');
+        if (typeof this.setDisplayPlaceholder === 'function') {
+          this.setDisplayPlaceholder(options, 'Waiting for AI response');
+        }
+        return '...';
+      }
       return this.readListShortcutResult(
         sheetId,
         targetCellId,
@@ -552,6 +571,14 @@ export const mentionMethods = {
       );
     }
     if (aiResultMode === 'table') {
+      if (!this.isCellDependencyResolved(sheetId, targetCellId)) {
+        markPendingFormulaDependency(options, 'Waiting for AI response');
+        markPendingFormulaDependency(resolutionOptions, 'Waiting for AI response');
+        if (typeof this.setDisplayPlaceholder === 'function') {
+          this.setDisplayPlaceholder(options, 'Waiting for AI response');
+        }
+        return '...';
+      }
       return this.readTableShortcutResult(
         sheetId,
         targetCellId,
