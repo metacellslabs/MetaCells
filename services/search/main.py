@@ -3,12 +3,13 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+import torch
 from fastapi import FastAPI
 from huggingface_hub import snapshot_download
 from pydantic import BaseModel
-from sentence_transformers import SentenceTransformer
+from transformers import AutoModel, AutoTokenizer
 
 
 DEFAULT_MODEL = "intfloat/multilingual-e5-base"
@@ -74,10 +75,34 @@ def ensure_model_snapshot(model_name: str) -> tuple[Path, bool]:
 
 
 @lru_cache(maxsize=1)
-def get_model() -> SentenceTransformer:
+def get_model() -> tuple[Any, Any]:
     model_name = get_model_name()
     snapshot_path, _downloaded = ensure_model_snapshot(model_name)
-    return SentenceTransformer(str(snapshot_path))
+    tokenizer = AutoTokenizer.from_pretrained(str(snapshot_path))
+    model = AutoModel.from_pretrained(str(snapshot_path))
+    model.eval()
+    return tokenizer, model
+
+
+def encode_texts(texts: list[str]) -> list[list[float]]:
+    tokenizer, model = get_model()
+    encoded = tokenizer(
+        texts,
+        padding=True,
+        truncation=True,
+        return_tensors="pt",
+    )
+    with torch.no_grad():
+        outputs = model(**encoded)
+
+    token_embeddings = outputs.last_hidden_state
+    attention_mask = encoded["attention_mask"]
+    mask = attention_mask.unsqueeze(-1).expand(token_embeddings.size()).float()
+    summed = torch.sum(token_embeddings * mask, dim=1)
+    counts = torch.clamp(mask.sum(dim=1), min=1e-9)
+    vectors = summed / counts
+    vectors = torch.nn.functional.normalize(vectors, p=2, dim=1)
+    return [list(map(float, row)) for row in vectors.cpu().tolist()]
 
 
 def normalize_inputs(payload: EmbedRequest) -> list[str]:
@@ -123,13 +148,8 @@ def embed(payload: EmbedRequest) -> EmbedResponse:
             vectors=[],
         )
 
-    model = get_model()
-    vectors = model.encode(
-        prefix_texts(values, payload.input_type),
-        normalize_embeddings=True,
-    )
     return EmbedResponse(
         model=get_model_name(),
         input_type=payload.input_type,
-        vectors=[list(map(float, row)) for row in vectors.tolist()],
+        vectors=encode_texts(prefix_texts(values, payload.input_type)),
     )
