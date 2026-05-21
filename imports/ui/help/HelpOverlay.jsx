@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { fetchSettingsCachedLazy } from '../app/pages/load-ui-data-cache.js';
 import { buildHelpSections } from './helpContent.js';
 
 function renderHelpItem(text) {
@@ -21,72 +20,11 @@ function renderHelpItem(text) {
   });
 }
 
-function parseExampleItem(text) {
-  const lines = String(text || '').split('\n');
-  let title = '';
-  let formula = '';
-  let value = '';
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = String(lines[i] || '');
-    if (line.indexOf('Title:') === 0) {
-      title = line.substring('Title:'.length).trim();
-      continue;
-    }
-    if (line.indexOf('Formula:') === 0) {
-      formula = line.substring('Formula:'.length).trim();
-      continue;
-    }
-    if (line.indexOf('Value:') === 0) {
-      value = line.substring('Value:'.length).trim();
-    }
-  }
-
-  return { title, formula, value };
-}
-
-function renderExampleItem(text) {
-  const parsed = parseExampleItem(text);
-  return (
-    <div className="help-example-cell">
-      {parsed.title ? (
-        <div className="help-example-title">{parsed.title}</div>
-      ) : null}
-      <div className="help-example-row help-example-formula">
-        <span className="help-example-label">Formula</span>
-        <div className="help-example-value">
-          {renderHelpItem(parsed.formula)}
-        </div>
-      </div>
-      <div className="help-example-row help-example-result">
-        <span className="help-example-label">Value</span>
-        <div className="help-example-value">{renderHelpItem(parsed.value)}</div>
-      </div>
-    </div>
-  );
-}
-
 export function HelpOverlay({ isOpen, onClose }) {
   const [query, setQuery] = useState('');
   const [activeSectionTitle, setActiveSectionTitle] = useState('');
-  const [settings, setSettings] = useState(null);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    let cancelled = false;
-    fetchSettingsCachedLazy()
-      .then((data) => {
-        if (!cancelled) setSettings(data || null);
-      })
-      .catch(() => {
-        if (!cancelled) setSettings(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen]);
-
-  const helpSections = useMemo(() => buildHelpSections(settings || {}), [settings]);
+  const helpSections = useMemo(() => buildHelpSections(), []);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -151,7 +89,7 @@ export function HelpOverlay({ isOpen, onClose }) {
         <div className="help-modal-head">
           <div>
             <h2>Help</h2>
-            <p>Commands, shortcuts, examples, and report patterns.</p>
+            <p>Commands, shortcuts, formulas, media, and report patterns.</p>
           </div>
           <button
             type="button"
@@ -195,11 +133,7 @@ export function HelpOverlay({ isOpen, onClose }) {
                   <h3>{activeSection.title}</h3>
                   <ul>
                     {activeSection.items.map((item) => (
-                      <li key={item}>
-                        {activeSection.title === 'Examples'
-                          ? renderExampleItem(item)
-                          : renderHelpItem(item)}
-                      </li>
+                      <li key={item}>{renderHelpItem(item)}</li>
                     ))}
                   </ul>
                 </section>

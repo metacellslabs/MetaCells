@@ -116,6 +116,86 @@ function createEffectPolicyRuntime(cells) {
   };
 }
 
+function createImageEffectRuntime(cachedValue = '') {
+  const normalizedCells = {
+    A1: '=IMAGE("make a logo for pet shop for kids")',
+  };
+  const computedCells = {
+    A1: String(cachedValue || ''),
+  };
+  const processedByCell = {};
+  let imageRequestCount = 0;
+  const storageService = new StorageService({
+    getCellSource(_sheetId, cellId) {
+      return normalizedCells[String(cellId || '').toUpperCase()] || '';
+    },
+    getCellDisplayValue(_sheetId, cellId) {
+      return computedCells[String(cellId || '').toUpperCase()] || '';
+    },
+    getCellComputedValue(_sheetId, cellId) {
+      return computedCells[String(cellId || '').toUpperCase()] || '';
+    },
+    getCellState() {
+      return 'pending';
+    },
+    getCellMeta() {
+      return null;
+    },
+    getCellFormat() {
+      return 'text';
+    },
+    getGeneratedCellSource() {
+      return '';
+    },
+    getCellVersionInfo() {
+      return {
+        sourceVersion: 1,
+        computedVersion: 1,
+        dependencyVersion: 1,
+        dependencySignature: '',
+      };
+    },
+    getCellProcessedChannelEventIds(_sheetId, cellId) {
+      return processedByCell[String(cellId || '').toUpperCase()] || {};
+    },
+    setCellRuntimeState(_sheetId, cellId, updates) {
+      if (updates && updates.lastProcessedChannelEventIds) {
+        processedByCell[String(cellId || '').toUpperCase()] = {
+          ...updates.lastProcessedChannelEventIds,
+        };
+      }
+    },
+  });
+  const engine = new FormulaEngine(
+    storageService,
+    {
+      generateImageAttachment() {
+        imageRequestCount += 1;
+        return '__ATTACHMENT__:{"name":"make-a-logo-for-pet-shop-for.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image...","startedAt":"2026-05-20T00:00:00.000Z"}';
+      },
+    },
+    () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    ['A1'],
+  );
+  return {
+    engine,
+    getImageRequestCount() {
+      return imageRequestCount;
+    },
+    resetImageRequestCount() {
+      imageRequestCount = 0;
+    },
+    setComputed(cellId, value) {
+      computedCells[String(cellId || '').toUpperCase()] = String(
+        value == null ? '' : value,
+      );
+    },
+    getProcessedEffects() {
+      return processedByCell.A1 || {};
+    },
+  };
+}
+
 test('effectPolicy runs SET_NAME once for the same source version and inputs', () => {
   const runtime = createEffectPolicyRuntime({
     A1: '=SET_NAME(@C4, @B1)',
@@ -194,6 +274,43 @@ test('content attachment formulas are gated once per input', () => {
   assert.notEqual(third, first);
   assert.match(third, /Second draft/);
   assert.equal(Object.keys(runtime.getProcessedEffects('A1')).length, 2);
+});
+
+test('effectPolicy retries orphan pending generated image attachments', () => {
+  const orphanPending =
+    '__ATTACHMENT__:{"name":"make-a-logo-for-pet-shop-for.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image..."}';
+  const runtime = createImageEffectRuntime(orphanPending);
+
+  runtime.engine.evaluateCell('sheet-1', 'A1', {});
+  assert.equal(Object.keys(runtime.getProcessedEffects()).length, 1);
+  assert.equal(
+    runtime.engine.shouldRetryEffectfulFormulaCachedResult(
+      'sheet-1',
+      'A1',
+      orphanPending,
+    ),
+    true,
+  );
+  runtime.resetImageRequestCount();
+  runtime.setComputed('A1', orphanPending);
+  runtime.engine.evaluateCell('sheet-1', 'A1', {});
+
+  assert.equal(runtime.getImageRequestCount(), 1);
+  assert.equal(Object.keys(runtime.getProcessedEffects()).length, 1);
+});
+
+test('effectPolicy keeps started generated image placeholders gated', () => {
+  const startedPending =
+    '__ATTACHMENT__:{"name":"make-a-logo-for-pet-shop-for.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image...","startedAt":"2026-05-20T00:00:00.000Z"}';
+  const runtime = createImageEffectRuntime(startedPending);
+
+  runtime.engine.evaluateCell('sheet-1', 'A1', {});
+  runtime.resetImageRequestCount();
+  runtime.setComputed('A1', startedPending);
+  runtime.engine.evaluateCell('sheet-1', 'A1', {});
+
+  assert.equal(runtime.getImageRequestCount(), 0);
+  assert.equal(Object.keys(runtime.getProcessedEffects()).length, 1);
 });
 
 test('registered side-effect formulas declare effectPolicy metadata', () => {

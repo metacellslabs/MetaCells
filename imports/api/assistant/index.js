@@ -386,6 +386,21 @@ function getDefaultFormattingManifest() {
     fontSizeRange: { min: 10, max: 28 },
     decimalPlacesRange: { min: 0, max: 6 },
     borders: ['top', 'right', 'bottom', 'left'],
+    presentationFields: [
+      'format',
+      'align',
+      'wrapText',
+      'bold',
+      'italic',
+      'decimalPlaces',
+      'backgroundColor',
+      'fontFamily',
+      'fontSize',
+      'trimDisplayValue',
+      'borders',
+    ],
+    toolUsage:
+      'Use set_cell_presentation or patch_workbook cellUpdates.presentation to apply cell formatting and visual presentation.',
   };
 }
 
@@ -771,6 +786,56 @@ function buildAIGenerationManifest(formulas, providers) {
   };
 }
 
+function buildMediaCapabilitiesManifest(formulas) {
+  const formulaByName = new Map(
+    (Array.isArray(formulas) ? formulas : []).map((formula) => [
+      String(formula && formula.name ? formula.name : '').toUpperCase(),
+      formula,
+    ]),
+  );
+  const attachmentFormulaNames = [
+    'IMAGE',
+    'VIDEO',
+    'AUDIO',
+    'SPEAK',
+    'FILE',
+    'PDF',
+    'DOCX',
+    'XLS',
+    'WEBSITE',
+  ];
+  return {
+    supported: true,
+    attachmentSourcePrefix: '__ATTACHMENT__:',
+    formulas: attachmentFormulaNames
+      .map((name) => formulaByName.get(name))
+      .filter(Boolean),
+    generatedTypes: [
+      'image/png',
+      'video/mp4',
+      'audio/mpeg',
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/plain',
+      'text/html',
+      'text/csv',
+      'text/markdown',
+      'application/json',
+      'application/xml',
+    ],
+    reportSyntax: [
+      'Use File:@\'Sheet 1\'!C6 in report content for a file picker or linked file control bound to a sheet cell.',
+      'Use plain @\'Sheet 1\'!C6 when the report should display the computed attachment value instead of an editable file input.',
+    ],
+    guidance: [
+      'Use IMAGE, VIDEO, AUDIO, SPEAK, FILE, PDF, DOCX, XLS, and WEBSITE formulas when the user asks to generate or package media, files, documents, spreadsheets, websites, or previews.',
+      'Use @cell or @name mentions to pass generated attachments between formulas, for example VIDEO(prompt, @imageCell) or PDF("report.pdf", @A1:D12).',
+      'Assistant chat uploads are available as chatFiles context. To place an uploaded file on the sheet, use assistant upload/file tools rather than inventing attachment JSON manually.',
+    ],
+  };
+}
+
 function buildChannelManifest(settingsDoc) {
   const configuredChannels = Array.isArray(
     settingsDoc && settingsDoc.communicationChannels,
@@ -1039,8 +1104,7 @@ async function loadSettingsDoc(contextOrOptions = null) {
   return getSettingsDoc(contextOrOptions);
 }
 
-async function buildAssistantManifest(sheetDocumentId, workbook, settingsContext = null) {
-  const settingsDoc = await loadSettingsDoc(settingsContext);
+export function buildAssistantManifestFromSettings(sheetDocumentId, workbook, settingsDoc = {}) {
   const channelManifest = buildChannelManifest(settingsDoc);
   const providers = buildAIProviderManifest(settingsDoc);
   const formulas = buildFormulaManifest();
@@ -1050,6 +1114,7 @@ async function buildAssistantManifest(sheetDocumentId, workbook, settingsContext
     providers,
     formulas,
     aiGenerations: buildAIGenerationManifest(formulas, providers),
+    media: buildMediaCapabilitiesManifest(formulas),
     formulaLanguage: getFormulaLanguageGuide(),
     channelLanguage: buildChannelLanguageGuide(channelManifest),
     channels: channelManifest,
@@ -1076,12 +1141,18 @@ async function buildAssistantManifest(sheetDocumentId, workbook, settingsContext
   };
 }
 
+export async function buildAssistantManifest(sheetDocumentId, workbook, settingsContext = null) {
+  const settingsDoc = await loadSettingsDoc(settingsContext);
+  return buildAssistantManifestFromSettings(sheetDocumentId, workbook, settingsDoc);
+}
+
 function buildAssistantSystemPrompt(manifest) {
   return [
     'You are the MetaCells workbook assistant.',
-    'You help edit sheets, reports, formatting, schedules, and workbook structure.',
+    'You help edit sheets, reports, formatting, media, files, schedules, and workbook structure.',
     'Use tools for any workbook mutation. Do not claim changes unless the tool call succeeded.',
-    'You receive a manifest describing formulas, channels, schedules, reports, formatting, and tools.',
+    'You receive a manifest describing formulas, channels, schedules, reports, media, formatting, and tools.',
+    'Pay close attention to formulas and media in the manifest. They are registry-derived so they describe the currently installed built-in and channel formulas.',
     'Pay close attention to formulaLanguage in the manifest. It explains AI shortcut syntax, mentions, and examples.',
     'Pay close attention to reports.syntaxGuidance in the manifest when editing report content.',
     'For editable report fields, use Input:@\'Sheet Name\'!B2 syntax. Plain @\'Sheet Name\'!B2 only displays a value.',

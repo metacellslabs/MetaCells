@@ -2146,12 +2146,19 @@ export async function computeSheetSnapshot({
       throw error;
     }
   };
+  const normalizedComputeReasonAI = String(computeReasonAI || '')
+    .trim()
+    .toLowerCase();
+  const isApplyingAsyncResult =
+    normalizedComputeReasonAI === 'ai-result-apply' ||
+    normalizedComputeReasonAI === 'attachment-result-apply';
   const invalidatedWorkbook = invalidateWorkbookDependencies(
     workbookData,
     changedSignals,
     {
       preserveChangedExplicitAsyncCells:
-        String(computeReasonAI || '').trim() === 'ai-result-apply',
+        String(computeReasonAI || '').trim() === 'ai-result-apply' ||
+        String(computeReasonAI || '').trim() === 'attachment-result-apply',
     },
   );
   const rawStorage = new MemoryWorkbookStorage(invalidatedWorkbook);
@@ -2275,7 +2282,7 @@ export async function computeSheetSnapshot({
             sourceCellId,
             {},
             {
-              forceRefreshAI: true,
+              forceRefreshAI: !isApplyingAsyncResult,
               computeReasonAI: 'ai-invalidate',
               channelPayloads,
               dependencyCollector: sourceDependencyCollector,
@@ -2307,6 +2314,10 @@ export async function computeSheetSnapshot({
           }
           let sourceActionResult = null;
           if (
+            !(
+              sourceRuntimeMeta.virtualFormulaInvocation &&
+              sourceRuntimeMeta.virtualFormulaInvocation.pending
+            ) &&
             sourceRuntimeMeta.actionFormulaInvocation &&
             sourceRuntimeMeta.actionFormulaInvocation.pending
           ) {
@@ -2668,6 +2679,10 @@ export async function computeSheetSnapshot({
             }
             let actionResult = null;
             if (
+              !(
+                runtimeMeta.virtualFormulaInvocation &&
+                runtimeMeta.virtualFormulaInvocation.pending
+              ) &&
               runtimeMeta.actionFormulaInvocation &&
               runtimeMeta.actionFormulaInvocation.pending
             ) {
@@ -2892,9 +2907,6 @@ export async function computeSheetSnapshot({
     !isDependencyGraphAuthoritative(workbookData)
       ? getRebuiltWorkbook(workbookData)
       : workbookData;
-  const normalizedComputeReasonAI = String(computeReasonAI || '')
-    .trim()
-    .toLowerCase();
   const shouldNarrowAsyncExecutionToSourceOnly =
     normalizedComputeReasonAI === 'edit-commit' ||
     normalizedComputeReasonAI === 'raw-edit';
@@ -3283,6 +3295,10 @@ export async function computeSheetSnapshot({
           }
           let actionResult = null;
           if (
+            !(
+              runtimeMeta.virtualFormulaInvocation &&
+              runtimeMeta.virtualFormulaInvocation.pending
+            ) &&
             runtimeMeta.actionFormulaInvocation &&
             runtimeMeta.actionFormulaInvocation.pending
           ) {

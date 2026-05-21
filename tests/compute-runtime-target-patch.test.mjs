@@ -1211,6 +1211,61 @@ test('render model prefers transient compute overlay for presentation only', () 
   assert.equal(model.displayValue, '...');
 });
 
+test('render model shows VIDEO formulas as pending when runtime value is empty', () => {
+  const app = {
+    displayMode: 'values',
+    getCellMeta() {
+      return null;
+    },
+    storage: {
+      getCellValue() {
+        return '=VIDEO("show product launch")';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellState() {
+        return 'stale';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getCellVersionInfo() {
+        return {
+          sourceVersion: 1,
+          computedVersion: 0,
+          dependencyVersion: 0,
+          dependencySignature: '',
+        };
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'auto';
+      },
+    },
+  };
+
+  const model = buildCellRenderModel(app, 'sheet-1', 'D10', {});
+  assert.equal(model.displayValue, '...asking');
+  assert.equal(model.showAISkeleton, false);
+});
+
 test('server async settle recomputes downstream closure outside explicit targets', async () => {
   const originalRequestChat = AIService.prototype.requestChat;
   const promptSuffix = String(Date.now());

@@ -10,6 +10,10 @@ import {
 import publishPreviewGifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 let publishPreviewDepsPromise = null;
+const WORKBOOK_PUBLISH_PREVIEW_PADDING_ROWS = 2;
+const WORKBOOK_PUBLISH_PREVIEW_PADDING_COLS = 2;
+const WORKBOOK_PUBLISH_PREVIEW_MIN_ROWS = 8;
+const WORKBOOK_PUBLISH_PREVIEW_MIN_COLS = 6;
 
 function loadPublishPreviewDeps() {
   if (!publishPreviewDepsPromise) {
@@ -36,12 +40,212 @@ function readBlobAsDataUrl(blob) {
   });
 }
 
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasPublishPreviewCellContent(app, sheetId, cellId) {
+  if (!app || !app.storage || !sheetId || !cellId) return false;
+  const storage = app.storage;
+  const raw =
+    typeof storage.getCellValue === 'function'
+      ? String(storage.getCellValue(sheetId, cellId) || '')
+      : '';
+  const display =
+    typeof storage.getCellDisplayValue === 'function'
+      ? String(storage.getCellDisplayValue(sheetId, cellId) || '')
+      : '';
+  const computed =
+    typeof storage.getCellComputedValue === 'function'
+      ? String(storage.getCellComputedValue(sheetId, cellId) || '')
+      : '';
+  const error =
+    typeof storage.getCellError === 'function'
+      ? String(storage.getCellError(sheetId, cellId) || '')
+      : '';
+  if (raw.trim() || display.trim() || computed.trim() || error.trim()) return true;
+
+  const meta =
+    typeof storage.getCellMeta === 'function'
+      ? storage.getCellMeta(sheetId, cellId)
+      : null;
+  if (isPlainObject(meta) && Object.keys(meta).length) return true;
+
+  const presentation =
+    typeof storage.getCellPresentation === 'function'
+      ? storage.getCellPresentation(sheetId, cellId)
+      : null;
+  if (!isPlainObject(presentation)) return false;
+  const borders = isPlainObject(presentation.borders) ? presentation.borders : {};
+  return !!(
+    String(presentation.backgroundColor || '').trim() ||
+    String(presentation.fontFamily || '').trim() !== 'default' ||
+    Number(presentation.fontSize || 14) !== 14 ||
+    presentation.bold === true ||
+    presentation.italic === true ||
+    presentation.wrapText === true ||
+    presentation.trimDisplayValue === true ||
+    String(presentation.align || '').trim() !== 'left' ||
+    String(presentation.format || '').trim() !== 'text' ||
+    borders.top === true ||
+    borders.right === true ||
+    borders.bottom === true ||
+    borders.left === true
+  );
+}
+
+function collectWorkbookPublishPreviewUsedBounds(app) {
+  if (
+    !app ||
+    !app.storage ||
+    typeof app.storage.listAllCellIds !== 'function' ||
+    typeof app.parseCellId !== 'function'
+  ) {
+    return null;
+  }
+  const activeSheetId =
+    typeof app.getVisibleSheetId === 'function'
+      ? String(app.getVisibleSheetId() || app.activeSheetId || '')
+      : String(app.activeSheetId || '');
+  if (!activeSheetId) return null;
+  const entries = app.storage.listAllCellIds();
+  let maxRow = 0;
+  let maxCol = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (!entry || String(entry.sheetId || '') !== activeSheetId) continue;
+    const cellId = String(entry.cellId || '').toUpperCase();
+    if (!hasPublishPreviewCellContent(app, activeSheetId, cellId)) continue;
+    const parsed = app.parseCellId(cellId);
+    if (!parsed) continue;
+    maxRow = Math.max(maxRow, Number(parsed.row) || 0);
+    maxCol = Math.max(maxCol, Number(parsed.col) || 0);
+  }
+  if (!maxRow || !maxCol) return null;
+  return {
+    maxRow: Math.max(
+      WORKBOOK_PUBLISH_PREVIEW_MIN_ROWS,
+      maxRow + WORKBOOK_PUBLISH_PREVIEW_PADDING_ROWS,
+    ),
+    maxCol: Math.max(
+      WORKBOOK_PUBLISH_PREVIEW_MIN_COLS,
+      maxCol + WORKBOOK_PUBLISH_PREVIEW_PADDING_COLS,
+    ),
+  };
+}
+
+function getElementEdgeWithinTableWrap(app, element, edge) {
+  if (!app || !app.tableWrap || !element || typeof element.getBoundingClientRect !== 'function') {
+    return 0;
+  }
+  const wrapRect = app.tableWrap.getBoundingClientRect();
+  const elementRect = element.getBoundingClientRect();
+  const scrollLeft = Math.max(0, Math.round(app.tableWrap.scrollLeft || 0));
+  const scrollTop = Math.max(0, Math.round(app.tableWrap.scrollTop || 0));
+  if (edge === 'right') return elementRect.right - wrapRect.left + scrollLeft;
+  if (edge === 'bottom') return elementRect.bottom - wrapRect.top + scrollTop;
+  return 0;
+}
+
+function getWorkbookPublishPreviewBounds(app, fallbackWidth, fallbackHeight) {
+  const usedBounds = collectWorkbookPublishPreviewUsedBounds(app);
+  if (!usedBounds) {
+    return {
+      captureLeft: Math.max(0, Math.round(app.tableWrap.scrollLeft || 0)),
+      captureTop: Math.max(0, Math.round(app.tableWrap.scrollTop || 0)),
+      width: fallbackWidth,
+      height: fallbackHeight,
+    };
+  }
+  if (typeof app.ensureGridCapacityForCellIds === 'function' && typeof app.formatCellId === 'function') {
+    app.ensureGridCapacityForCellIds([app.formatCellId(usedBounds.maxCol, usedBounds.maxRow)]);
+  }
+  const bottomRightCell =
+    typeof app.getCellElementByCoords === 'function'
+      ? app.getCellElementByCoords(usedBounds.maxRow, usedBounds.maxCol)
+      : null;
+  if (!bottomRightCell) {
+    return {
+      captureLeft: Math.max(0, Math.round(app.tableWrap.scrollLeft || 0)),
+      captureTop: Math.max(0, Math.round(app.tableWrap.scrollTop || 0)),
+      width: fallbackWidth,
+      height: fallbackHeight,
+    };
+  }
+  return {
+    captureLeft: 0,
+    captureTop: 0,
+    width: Math.max(1, Math.round(getElementEdgeWithinTableWrap(app, bottomRightCell, 'right'))),
+    height: Math.max(1, Math.round(getElementEdgeWithinTableWrap(app, bottomRightCell, 'bottom'))),
+  };
+}
+
+function cleanWorkbookPublishPreviewClone(clonedElement) {
+  if (!clonedElement || typeof clonedElement.querySelectorAll !== 'function') return;
+  clonedElement
+    .querySelectorAll(
+      [
+        '.selection-overlay-layer',
+        '.floating-cell-actions',
+        '.floating-attachment-preview',
+        '.region-recording-overlay',
+        '.cell-action-menu',
+      ].join(','),
+    )
+    .forEach((element) => {
+      if (element && element.parentNode) element.parentNode.removeChild(element);
+    });
+  clonedElement
+    .querySelectorAll(
+      [
+        '.active-cell',
+        '.active-col-header',
+        '.active-row-header',
+        '.selected-range',
+        '.selected-col-header',
+        '.selected-row-header',
+        '.selected-corner-header',
+        '.dependency-col-header',
+        '.dependency-row-header',
+        '.dependency-ref',
+        '.editing',
+        '.formula-bar-editing',
+        '.copied-range',
+        '.fill-range',
+        '.selection-fill-handle-cell',
+      ].join(','),
+    )
+    .forEach((element) => {
+      element.classList.remove(
+        'active-cell',
+        'active-col-header',
+        'active-row-header',
+        'selected-range',
+        'selected-col-header',
+        'selected-row-header',
+        'selected-corner-header',
+        'dependency-col-header',
+        'dependency-row-header',
+        'dependency-ref',
+        'editing',
+        'formula-bar-editing',
+        'copied-range',
+        'fill-range',
+        'selection-fill-handle-cell',
+      );
+    });
+  clonedElement.querySelectorAll('.fill-handle').forEach((element) => {
+    if (element && element.parentNode) element.parentNode.removeChild(element);
+  });
+}
+
 function getWorkbookPublishPreviewOptions(app, target, bounds) {
   return {
     backgroundColor: '#ffffff',
     logging: false,
     onclone: (clonedDocument, clonedElement) => {
       sanitizeHtml2CanvasClone(clonedDocument, target, clonedElement);
+      cleanWorkbookPublishPreviewClone(clonedElement);
     },
     scale: 1,
     useCORS: true,
@@ -87,12 +291,9 @@ async function createWorkbookPublishPreviewImage(app) {
   if (!(width > 0) || !(height > 0)) {
     return null;
   }
-  const bounds = {
-    captureLeft: Math.max(0, Math.round(app.tableWrap.scrollLeft || 0)),
-    captureTop: Math.max(0, Math.round(app.tableWrap.scrollTop || 0)),
-    width,
-    height,
-  };
+  const bounds = getWorkbookPublishPreviewBounds(app, width, height);
+  const captureWidth = Math.max(1, Math.round(bounds.width || width));
+  const captureHeight = Math.max(1, Math.round(bounds.height || height));
   const libs = await loadPublishPreviewDeps();
   const frameCanvas = await renderWorkbookPublishPreviewCanvas(libs, app, bounds);
   if (!frameCanvas) return null;
@@ -101,8 +302,8 @@ async function createWorkbookPublishPreviewImage(app) {
       workerScript: publishPreviewGifWorkerUrl,
       workers: 2,
       quality: 10,
-      width,
-      height,
+      width: captureWidth,
+      height: captureHeight,
       repeat: 0,
       background: '#ffffff',
     });

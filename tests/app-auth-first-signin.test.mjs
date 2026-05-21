@@ -8,8 +8,11 @@ import {
   AppUsers,
   exchangeOneTimeAccessToken,
   issueOneTimeAccessTokenForUser,
+  normalizeAppUsername,
   sanitizeAppUser,
+  setAppUsernameForUser,
   upsertGoogleUser,
+  validateAppUsername,
 } from '../imports/api/auth/index.js';
 import { registerAppAuthRoutes } from '../imports/api/auth/server.js';
 
@@ -50,6 +53,49 @@ test('google user upsert marks only the first sign-in as firstSignIn', async () 
     assert.ok(second.lastLoginAt);
   } finally {
     await AppUsers.removeAsync(userId);
+  }
+});
+
+test('app username is normalized, selected once, and unique', async () => {
+  await connectTestDb();
+  const googleSub = `username-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const otherGoogleSub = `username-other-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const userId = `google:${googleSub}`;
+  const otherUserId = `google:${otherGoogleSub}`;
+
+  try {
+    await upsertGoogleUser({
+      sub: googleSub,
+      email: `${googleSub}@example.test`,
+      email_verified: true,
+      name: 'Username User',
+    });
+    await upsertGoogleUser({
+      sub: otherGoogleSub,
+      email: `${otherGoogleSub}@example.test`,
+      email_verified: true,
+      name: 'Other Username User',
+    });
+
+    assert.equal(normalizeAppUsername(' Alice Smith! '), 'alice-smith');
+    assert.equal(validateAppUsername('Alice_Smith'), 'alice_smith');
+    assert.throws(() => validateAppUsername('hub'), /reserved/);
+
+    const selected = await setAppUsernameForUser(userId, ' Alice Smith! ');
+    assert.equal(selected.username, 'alice-smith');
+    assert.equal(selected.needsUsername, false);
+
+    await assert.rejects(
+      () => setAppUsernameForUser(userId, 'alice-2'),
+      /already been selected/,
+    );
+    await assert.rejects(
+      () => setAppUsernameForUser(otherUserId, 'alice-smith'),
+      /already taken/,
+    );
+  } finally {
+    await AppUsers.removeAsync(userId);
+    await AppUsers.removeAsync(otherUserId);
   }
 });
 

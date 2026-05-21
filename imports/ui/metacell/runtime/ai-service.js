@@ -17,6 +17,9 @@ const WEBSITE_SYSTEM_PROMPT = [
   'Return only one complete HTML document, starting with <!doctype html> or <html>.',
   'Include responsive CSS in a <style> tag.',
   'Do not include JavaScript, script tags, event handler attributes, external scripts, forms that submit, tracking pixels, or explanations.',
+  'Do not invent links to pages that do not exist. Use only same-page internal anchors such as #about or #pricing for navigation.',
+  'Use external URLs only when they are explicitly provided by the prompt/context, including WEBSITE_ASSET placeholders for referenced files.',
+  'When the prompt/context provides image WEBSITE_ASSET placeholders, include those images in the page unless the user explicitly says not to use them.',
   'Use semantic HTML and polished copy that expands the brief into a useful page.',
 ].join('\n');
 
@@ -60,6 +63,77 @@ function unwrapAIOutputContent(value) {
   return value;
 }
 
+function extractAIOutputText(value, seen) {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value !== 'object') return '';
+  seen = seen || [];
+  if (seen.indexOf(value) >= 0) return '';
+  seen.push(value);
+  if (Array.isArray(value)) {
+    return value
+      .map(function (item) {
+        return extractAIOutputText(item, seen);
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  var directKeys = [
+    'text',
+    'output_text',
+    'outputText',
+    'response',
+    'answer',
+    'html',
+    'markdown',
+  ];
+  for (var index = 0; index < directKeys.length; index += 1) {
+    var key = directKeys[index];
+    if (typeof value[key] === 'string' && value[key].trim()) return value[key];
+  }
+
+  if (value.__jobResultEnvelope === true && Object.prototype.hasOwnProperty.call(value, 'result')) {
+    return extractAIOutputText(value.result, seen);
+  }
+  if (value.accepted === true) return '';
+  if (Object.prototype.hasOwnProperty.call(value, 'result')) {
+    var resultText = extractAIOutputText(value.result, seen);
+    if (resultText) return resultText;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'content')) {
+    var contentText = extractAIOutputText(value.content, seen);
+    if (contentText) return contentText;
+  }
+  if (value.message && typeof value.message === 'object') {
+    var messageText = extractAIOutputText(value.message.content || value.message, seen);
+    if (messageText) return messageText;
+  }
+  if (value.output && typeof value.output === 'object') {
+    var outputText = extractAIOutputText(value.output, seen);
+    if (outputText) return outputText;
+  }
+  if (Array.isArray(value.choices)) {
+    var choiceText = extractAIOutputText(value.choices[0], seen);
+    if (choiceText) return choiceText;
+  }
+  if (Array.isArray(value.candidates)) {
+    var candidateText = extractAIOutputText(value.candidates[0], seen);
+    if (candidateText) return candidateText;
+  }
+  if (Array.isArray(value.parts)) {
+    var partsText = extractAIOutputText(value.parts, seen);
+    if (partsText) return partsText;
+  }
+
+  try {
+    return JSON.stringify(value);
+  } catch (_error) {
+    return '';
+  }
+}
+
 function normalizeWebsiteContextArtifacts(value) {
   return (Array.isArray(value) ? value : [])
     .map(function (item) {
@@ -99,6 +173,10 @@ function buildPublicWebsiteAssetPath(queueMeta, artifactId) {
   );
 }
 
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
   var html = String(content == null ? '' : content);
   normalizeWebsiteContextArtifacts(artifacts).forEach(function (artifact) {
@@ -111,6 +189,13 @@ function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
     placeholders.forEach(function (placeholder) {
       html = html.split(placeholder).join(replacement);
     });
+    var name = String(artifact.name || '').trim();
+    if (!name) return;
+    var escapedName = escapeRegExp(name);
+    html = html.replace(
+      new RegExp("((?:src|href)\\s*=\\s*[\"'])" + escapedName + "([\"'])", 'gi'),
+      '$1' + replacement + '$2',
+    );
   });
   return html;
 }
@@ -448,7 +533,7 @@ export class AIService {
       }
     }
 
-    if (typeof cached !== 'undefined') return cached;
+    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
     return mode === AI_MODE.manual ? '(manual: click Update)' : '...';
   }
 
@@ -807,6 +892,7 @@ export class AIService {
         generated: true,
         pending: true,
         statusText: String(statusText || 'Generating image...'),
+        startedAt: new Date().toISOString(),
       })
     );
   }
@@ -919,6 +1005,7 @@ export class AIService {
         generatedAs: 'WEBSITE',
         pending: true,
         statusText: String(statusText || 'Generating website...'),
+        startedAt: new Date().toISOString(),
       })
     );
   }
@@ -926,7 +1013,7 @@ export class AIService {
   normalizeGeneratedWebsiteHtml(content, options) {
     var opts = options && typeof options === 'object' ? options : {};
     var unwrapped = unwrapAIOutputContent(content);
-    var source = String(unwrapped == null ? '' : unwrapped).trim();
+    var source = extractAIOutputText(unwrapped).trim();
     var attachment =
       source.indexOf('__ATTACHMENT__:') === 0
         ? (() => {
@@ -1069,7 +1156,7 @@ export class AIService {
       );
     }
 
-    if (typeof cached !== 'undefined') return cached;
+    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
     return pendingSource;
   }
 
@@ -1127,7 +1214,7 @@ export class AIService {
       );
     }
 
-    if (typeof cached !== 'undefined') return cached;
+    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
     return pendingSource;
   }
 
@@ -1180,7 +1267,7 @@ export class AIService {
       );
     }
 
-    if (typeof cached !== 'undefined') return cached;
+    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
     return pendingSource;
   }
 
@@ -1229,7 +1316,7 @@ export class AIService {
       );
     }
 
-    if (typeof cached !== 'undefined') return cached;
+    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
     return pendingSource;
   }
 

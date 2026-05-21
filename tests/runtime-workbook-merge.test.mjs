@@ -1150,6 +1150,69 @@ test('mergeWorkbookDocument ignores broken pending attachment cells from client 
   assert.equal(mergedWithoutPersistedAttachment.sheets['sheet-1'].cells.B7, undefined);
 });
 
+test('mergeWorkbookDocument can preserve server runtime over stale pending client attachment', () => {
+  const persistedSource = buildAttachmentSourceValue({
+    name: 'website.html',
+    type: 'text/html; charset=utf-8',
+    contentArtifactId: 'artifact-website-1',
+    generated: true,
+    generatedAs: 'WEBSITE',
+  });
+  const stalePendingSource = buildAttachmentSourceValue({
+    name: 'website.html',
+    type: 'text/html; charset=utf-8',
+    generated: true,
+    generatedAs: 'WEBSITE',
+    pending: true,
+    statusText: 'Generating website...',
+    startedAt: '2026-05-20T16:00:00.000Z',
+  });
+
+  const merged = mergeWorkbookDocument(
+    {
+      aiMode: 'manual',
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D13: {
+              source: '=web("ai consultancy agency")',
+              value: persistedSource,
+              displayValue: 'WEBSITE',
+              state: 'resolved',
+            },
+          },
+        },
+      },
+    },
+    {
+      aiMode: 'auto',
+      tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D13: {
+              source: '=web("ai consultancy agency")',
+              value: stalePendingSource,
+              displayValue: 'WEBSITE',
+              state: 'pending',
+            },
+          },
+        },
+      },
+    },
+    {
+      preservePersistedAiMode: true,
+      preserveResolvedRuntimeCells: true,
+    },
+  );
+
+  const mergedCell = merged.sheets['sheet-1'].cells.D13;
+  assert.equal(merged.aiMode, 'manual');
+  assert.equal(mergedCell.state, 'resolved');
+  assert.equal(mergedCell.value, persistedSource);
+});
+
 test('mergeWorkbookDocument drops generated AI spill cells after source mode changes to value', () => {
   const persistedWorkbook = {
     tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],

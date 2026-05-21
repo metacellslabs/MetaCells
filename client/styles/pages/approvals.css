@@ -156,6 +156,12 @@
   color: var(--text-muted);
 }
 
+.interact-panel__bubble-meta {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
 .interact-panel__link {
   padding: 0;
   border: 0;
@@ -194,7 +200,7 @@
   flex: 1 1 auto;
   overflow: auto;
   display: grid;
-  gap: 10px;
+  gap: 12px;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -217,8 +223,8 @@
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 12px;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-ghost);
@@ -227,15 +233,38 @@
   cursor: pointer;
 }
 
+.interact-panel__request-item.has-preview {
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+}
+
 .interact-panel__request-item:hover {
   border-color: var(--accent-alpha-3);
   background: rgba(255, 255, 255, 0.92);
 }
 
+.interact-panel__request-preview {
+  width: 72px;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #000;
+}
+
+.interact-panel__request-preview-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
 .interact-panel__request-main {
   min-width: 0;
   display: grid;
-  gap: 6px;
+  gap: 4px;
 }
 
 .interact-panel__request-top {
@@ -278,18 +307,18 @@
 }
 
 .interact-panel__request-headline {
-  color: var(--text);
+  color: var(--text-muted);
   font-size: var(--type-sm);
   line-height: 1.4;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
 }
 
 .interact-panel__request-detail,
 .interact-panel__request-snippet {
   color: var(--text-muted);
-  font-size: var(--type-sm);
+  font-size: 12px;
   line-height: 1.4;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
 }
 
 .interact-panel__request-meta {
@@ -301,6 +330,7 @@
 
 .interact-panel__message-row {
   display: flex;
+  min-width: 0;
 }
 
 .interact-panel__message-row--assistant {
@@ -331,11 +361,29 @@
 
 .interact-panel__bubble--preview {
   max-width: 100%;
+  width: 100%;
+  padding: 10px;
+}
+
+.interact-panel__source-chip {
+  justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .interact-panel__bubble--user {
   background: rgba(215, 255, 226, 0.98);
   border-color: var(--accent-alpha-3);
+  max-width: min(76%, 360px);
 }
 
 .interact-panel__bubble-media {
@@ -358,14 +406,16 @@
 
 .interact-panel__quote {
   padding: 10px 12px;
-  border-left: 3px solid var(--accent-alpha-3);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.04);
+  background: rgba(255, 255, 255, 0.78);
+  min-width: 0;
 }
 
 .interact-panel__artifact {
   display: grid;
   gap: 8px;
+  padding: 0;
 }
 
 .interact-panel__artifact-head,
@@ -380,13 +430,19 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border);
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(15, 23, 42, 0.32);
   border-radius: 6px;
-  background: var(--panel);
-  color: var(--text);
+  background: #fff;
+  color: #111;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.interact-panel__artifact-fullscreen:hover {
+  background: var(--surface-subtle);
+  border-color: rgba(15, 23, 42, 0.48);
 }
 
 .interact-panel__artifact-fullscreen:disabled {
@@ -395,11 +451,11 @@
 }
 
 .interact-panel__artifact-fullscreen svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
+  stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -414,6 +470,13 @@
   cursor: zoom-in;
 }
 
+.interact-panel__artifact-preview--flush {
+  border: 0;
+  border-radius: 6px;
+  justify-self: stretch;
+  width: 100%;
+}
+
 .interact-panel__artifact-preview:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -422,8 +485,8 @@
 .interact-panel__artifact-body {
   display: block;
   width: 100%;
-  height: 260px;
-  min-height: 180px;
+  height: clamp(220px, 54vw, 420px);
+  min-height: 220px;
   border: 0;
   background: #fff;
 }
@@ -438,7 +501,7 @@
 .interact-panel__artifact-media {
   display: block;
   width: 100%;
-  max-height: 260px;
+  max-height: 420px;
   object-fit: contain;
   background: #000;
 }

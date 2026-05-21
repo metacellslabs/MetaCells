@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import WEBSITE from '../imports/engine/formulas/WEBSITE.js';
+import {
+  createFormulaMultiValue,
+  createFormulaValueItem,
+} from '../imports/engine/formula-value.js';
+import { formulaHelpers } from '../imports/engine/formulas/helpers.js';
 import { AI_MODE } from '../imports/ui/metacell/runtime/constants.js';
 import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
 
@@ -111,6 +116,66 @@ test('WEBSITE formula passes range context and attachment placeholders to the AI
   assert.equal(calls[0].options.queueMeta.websiteContextArtifacts[0].kind, 'image');
 });
 
+test('WEBSITE formula treats remaining cells in a single range argument as context', () => {
+  const calls = [];
+  const imageAttachment = {
+    name: 'pet-logo.png',
+    type: 'image/png',
+    binaryArtifactId: 'pet-logo-artifact',
+  };
+  const range = createFormulaMultiValue({
+    source: '@C9:@C10',
+    items: [
+      createFormulaValueItem({
+        itemKind: 'cell',
+        ref: 'C9',
+        source: 'C9',
+        value: 'pet shop for kids',
+      }),
+      {
+        ...createFormulaValueItem({
+          itemKind: 'cell',
+          ref: 'C10',
+          source: 'C10',
+          value: '__ATTACHMENT__:' + JSON.stringify(imageAttachment),
+        }),
+        attachment: imageAttachment,
+      },
+    ],
+    rows: [],
+  });
+  range.rows = range.items.map((item) => [item]);
+
+  const result = WEBSITE.execute({
+    args: [range],
+    sheetId: 'sheet-1',
+    cellId: 'C11',
+    helpers: formulaHelpers,
+    engine: {
+      buildAsyncCellQueueMeta(sheetId, cellId, extra) {
+        return { sheetId, cellId, ...extra };
+      },
+      aiService: {
+        generateWebsiteAttachment(prompt, options) {
+          calls.push({ prompt, options });
+          return '__ATTACHMENT__:{"name":"c11.html","type":"text/html; charset=utf-8"}';
+        },
+      },
+    },
+    options: { computeReasonAI: 'test' },
+  });
+
+  assert.match(result, /^__ATTACHMENT__:/);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].prompt, /^pet shop for kids/);
+  assert.match(calls[0].prompt, /C10 \| attachment pet-logo\.png/);
+  assert.match(calls[0].prompt, /\{\{WEBSITE_ASSET:pet-logo-artifact\}\}/);
+  assert.equal(
+    calls[0].options.queueMeta.websiteContextArtifacts[0].artifactId,
+    'pet-logo-artifact',
+  );
+});
+
 test('WEBSITE formula includes current INTERACT HTML when refining a page', () => {
   const calls = [];
   const result = WEBSITE.execute({
@@ -200,6 +265,55 @@ test('AIService WEBSITE path enqueues text generation and returns a pending HTML
   assert.equal(enqueued[0].queueMeta.outputFormat, 'html_attachment');
 });
 
+test('AIService WEBSITE path returns pending attachment during force refresh even with cached HTML', async () => {
+  const cache = new Map();
+  const service = new AIService(
+    {
+      getAIMode() {
+        return AI_MODE.auto;
+      },
+      getCacheValue(key) {
+        return cache.has(key) ? cache.get(key) : undefined;
+      },
+      setCacheValue(key, value) {
+        cache.set(key, value);
+      },
+      getCellMeta() {
+        return null;
+      },
+    },
+    () => {},
+    {
+      acceptedOnlyTransport: true,
+      sheetDocumentId: 'doc-1',
+      getActiveSheetId: () => 'sheet-1',
+    },
+  );
+  service.enrichPromptWithFetchedUrls = (prompt) => Promise.resolve(prompt);
+  service.requestChatAccepted = () => Promise.resolve({ accepted: true });
+
+  const cacheKey = service.buildWebsiteAttachmentCacheKey('Build a launch page');
+  cache.set(
+    cacheKey,
+    '__ATTACHMENT__:{"name":"old.html","type":"text/html; charset=utf-8","content":"old","generated":true,"generatedAs":"WEBSITE"}',
+  );
+
+  const result = service.generateWebsiteAttachment('Build a launch page', {
+    fileName: 'new.html',
+    forceRefresh: true,
+    queueMeta: {
+      sourceCellId: 'C3',
+      formulaKind: 'website',
+      outputFormat: 'html_attachment',
+    },
+  });
+  const attachment = parseAttachmentSource(result);
+  assert.equal(attachment.name, 'new.html');
+  assert.equal(attachment.pending, true);
+
+  await service.waitForPendingRequests();
+});
+
 test('AIService WEBSITE path stores generated provider HTML as a WEBSITE attachment', async () => {
   const cache = new Map();
   const storage = {
@@ -252,11 +366,31 @@ test('AIService WEBSITE path unwraps job result objects before storing HTML', ()
   assert.doesNotMatch(attachment.content, /\[object Object\]/);
 });
 
+test('AIService WEBSITE path extracts nested provider object text before storing HTML', () => {
+  const service = Object.create(AIService.prototype);
+  const result = service.buildWebsiteAttachmentSource('c11.html', {
+    output: {
+      message: {
+        content: [
+          {
+            text:
+              '<!doctype html><html><body><main>Generated pet shop page</main></body></html>',
+          },
+        ],
+      },
+    },
+  });
+  const attachment = parseAttachmentSource(result);
+  assert.equal(attachment.name, 'c11.html');
+  assert.match(attachment.content, /Generated pet shop page/);
+  assert.doesNotMatch(attachment.content, /\[object Object\]/);
+});
+
 test('AIService WEBSITE path rewrites asset placeholders into public website asset URLs', () => {
   const service = Object.create(AIService.prototype);
   const result = service.buildWebsiteAttachmentSource(
     'h12.html',
-    '<!doctype html><html><body><img src="{{WEBSITE_ASSET:img-artifact-1}}"></body></html>',
+    '<!doctype html><html><body><img src="{{WEBSITE_ASSET:img-artifact-1}}"><img src="hero.png"></body></html>',
     {
       websiteContextArtifacts: [
         {
@@ -280,4 +414,5 @@ test('AIService WEBSITE path rewrites asset placeholders into public website ass
     attachment.content,
     /\/public\/website-asset\/doc-1\/sheet-1\/H12\/img-artifact-1/,
   );
+  assert.doesNotMatch(attachment.content, /src="hero\.png"/);
 });

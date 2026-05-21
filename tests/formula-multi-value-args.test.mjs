@@ -57,6 +57,7 @@ test('range references keep legacy formula behavior while exposing multi-value m
     C3: '=COUNTIF(A1:B2, ">2")',
     C4: '=INDEX(A1:B2, 2, 1)',
     C5: '=FILTER(A1:B2, A1:A2, ">1")',
+    C6: '=SUM(@A1:@B2)',
   });
 
   assert.equal(engine.evaluateCell('sheet-1', 'C1', {}), 10);
@@ -64,6 +65,7 @@ test('range references keep legacy formula behavior while exposing multi-value m
   assert.equal(engine.evaluateCell('sheet-1', 'C3', {}), 2);
   assert.equal(engine.evaluateCell('sheet-1', 'C4', {}), 3);
   assert.equal(engine.evaluateCell('sheet-1', 'C5', {}), '3,4');
+  assert.equal(engine.evaluateCell('sheet-1', 'C6', {}), 10);
 
   const context = engine.createContext('sheet-1', 'C3', {}, {});
   const multi = formulaHelpers.normalizeMultiValueArg(

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -24,6 +25,16 @@ const AuthContext = createContext(null);
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
+}
+
+function normalizeUsername(value) {
+  return normalizeText(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/[-_]{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 30)
+    .replace(/[-_]+$/g, '');
 }
 
 function buildCurrentRelativeUrl(location) {
@@ -202,6 +213,72 @@ function AuthScreen({ loading, misconfigured, onLogin }) {
   );
 }
 
+function UsernameScreen({ suggestedUsername, submitting, errorText, onSubmit }) {
+  const [username, setUsername] = useState(() => normalizeUsername(suggestedUsername) || 'builder');
+
+  useEffect(() => {
+    const nextUsername = normalizeUsername(suggestedUsername);
+    if (nextUsername) setUsername(nextUsername);
+  }, [suggestedUsername]);
+
+  const normalizedUsername = normalizeUsername(username);
+  const canSubmit = normalizedUsername.length >= 3 && !submitting;
+
+  return (
+    <main className="home-page home-page--auth">
+      <section className="home-card auth-card username-card">
+        <div className="auth-card__brand">
+          <MetaCellsLogo className="auth-card__logo" decorative />
+          <p className="auth-card__motto">Choose your public MetaCells namespace.</p>
+        </div>
+        <div className="home-section-head auth-card__head">
+          <h2>Choose username</h2>
+        </div>
+        <form
+          className="username-card__form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSubmit) onSubmit(normalizedUsername);
+          }}
+        >
+          <label className="workbook-publish-field username-card__field">
+            <span>Username</span>
+            <div className="username-card__input-row">
+              <span className="username-card__prefix">@</span>
+              <input
+                className="app-dialog-input username-card__input"
+                type="text"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                minLength={3}
+                maxLength={30}
+                pattern="[a-zA-Z0-9_-]+"
+                autoComplete="username"
+                required
+              />
+            </div>
+          </label>
+          <p className="home-empty-note username-card__note">
+            Your username is used as the namespace for formulas and workbooks you publish to Hub.
+          </p>
+          {errorText ? (
+            <p className="home-empty-note username-card__error" role="alert">
+              {errorText}
+            </p>
+          ) : null}
+          <button
+            type="submit"
+            className="settings-primary-button auth-card__button"
+            disabled={!canSubmit}
+          >
+            {submitting ? 'Saving...' : `Continue as @${normalizedUsername || 'username'}`}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
 export function AuthProvider({ children }) {
   const [config, setConfig] = useState({
     enabled: false,
@@ -210,6 +287,7 @@ export function AuthProvider({ children }) {
   });
   const [ready, setReady] = useState(false);
   const [session, setSession] = useState(() => readStoredAuthSession());
+  const [suggestedUsername, setSuggestedUsername] = useState('');
 
   const hydrateSession = useCallback(async () => {
     const authConfig = await fetchAuthConfig();
@@ -232,6 +310,7 @@ export function AuthProvider({ children }) {
         setSession(refreshed);
       }
       const payload = await fetchCurrentUser();
+      setSuggestedUsername(normalizeUsername(payload && payload.suggestedUsername));
       const nextSession = {
         ...(readStoredAuthSession() || stored || {}),
         user: payload && payload.user ? payload.user : null,
@@ -284,6 +363,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     clearStoredAuthSession();
     setSession(null);
+    setSuggestedUsername('');
     closeWorkbookEventSocket();
     try {
       await fetch(buildAppApiUrl('/api/auth/logout'), { method: 'POST' });
@@ -306,6 +386,7 @@ export function AuthProvider({ children }) {
     }
     clearStoredAuthSession();
     setSession(null);
+    setSuggestedUsername('');
     closeWorkbookEventSocket();
     return payload;
   }, []);
@@ -320,6 +401,7 @@ export function AuthProvider({ children }) {
     writeStoredAuthSession(nextSession);
     setSession(nextSession);
     const payload = await fetchCurrentUser();
+    setSuggestedUsername(normalizeUsername(payload && payload.suggestedUsername));
     const hydrated = {
       ...nextSession,
       user: payload && payload.user ? payload.user : null,
@@ -329,6 +411,37 @@ export function AuthProvider({ children }) {
     closeWorkbookEventSocket();
     return hydrated;
   }, []);
+
+  const setUsername = useCallback(async (username) => {
+    const normalizedUsername = normalizeUsername(username);
+    const response = await fetchWithAppAuth(
+      '/api/auth/username',
+      {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: normalizedUsername }),
+      },
+      {
+        retryOnUnauthorized: true,
+      },
+    );
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        normalizeText(payload && payload.error) || 'Failed to choose username',
+      );
+    }
+    const current = readStoredAuthSession() || session || {};
+    const nextSession = {
+      ...current,
+      user: payload && payload.user ? payload.user : current.user || null,
+    };
+    writeStoredAuthSession(nextSession);
+    setSuggestedUsername('');
+    setSession(nextSession);
+    return nextSession.user;
+  }, [session]);
 
   const value = useMemo(() => ({
     config,
@@ -342,8 +455,10 @@ export function AuthProvider({ children }) {
     logout,
     deleteAccount,
     completeAuthCallback,
+    setUsername,
     refreshSession: hydrateSession,
-  }), [completeAuthCallback, config, deleteAccount, hydrateSession, login, logout, ready, session]);
+    suggestedUsername,
+  }), [completeAuthCallback, config, deleteAccount, hydrateSession, login, logout, ready, session, setUsername, suggestedUsername]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -357,7 +472,13 @@ export function useAuth() {
 }
 
 export function canPublishToHub(auth) {
-  return !!(auth && auth.ready === true && auth.authenticated === true);
+  return !!(
+    auth &&
+    auth.ready === true &&
+    auth.authenticated === true &&
+    auth.user &&
+    normalizeUsername(auth.user.username)
+  );
 }
 
 export function getHubPublishBlockedReason(auth) {
@@ -366,6 +487,9 @@ export function getHubPublishBlockedReason(auth) {
     return 'Checking your Google sign-in status before publishing to Hub.';
   }
   if (auth.enabled === true && auth.configured === true) {
+    if (auth.authenticated === true) {
+      return 'Choose your MetaCells username before publishing to Hub.';
+    }
     return 'Sign in with Google on /hub before publishing to Hub.';
   }
   if (auth.enabled === true) {
@@ -378,6 +502,8 @@ export function AuthGate({ children }) {
   const auth = useAuth();
   const location = useLocation();
   const currentUrl = buildCurrentRelativeUrl(location);
+  const [usernameSubmitting, setUsernameSubmitting] = useState(false);
+  const [usernameErrorText, setUsernameErrorText] = useState('');
 
   if (auth.ready !== true) {
     return <AuthScreen loading={true} misconfigured={false} onLogin={() => {}} />;
@@ -389,6 +515,33 @@ export function AuthGate({ children }) {
     return children;
   }
   if (auth.authenticated) {
+    if (
+      !isTauriDesktopApp() &&
+      !normalizeUsername(auth.user && auth.user.username)
+    ) {
+      return (
+        <UsernameScreen
+          suggestedUsername={auth.suggestedUsername || auth.user.name || auth.user.email}
+          submitting={usernameSubmitting}
+          errorText={usernameErrorText}
+          onSubmit={(username) => {
+            if (usernameSubmitting) return;
+            setUsernameSubmitting(true);
+            setUsernameErrorText('');
+            auth
+              .setUsername(username)
+              .catch((error) => {
+                setUsernameErrorText(
+                  normalizeText(error && error.message) || 'Failed to choose username',
+                );
+              })
+              .finally(() => {
+                setUsernameSubmitting(false);
+              });
+          }}
+        />
+      );
+    }
     return children;
   }
   if (isMarketplaceWorkbookExperimentPath(currentUrl)) {
@@ -408,9 +561,11 @@ export function AuthCallbackPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [errorText, setErrorText] = useState('');
+  const completionStartedRef = useRef(false);
 
   useEffect(() => {
     if (auth.ready !== true || auth.enabled !== true) return;
+    if (completionStartedRef.current) return;
     const hashParams = new URLSearchParams(
       String((typeof window !== 'undefined' && window.location.hash) || '').replace(/^#/, ''),
     );
@@ -431,6 +586,7 @@ export function AuthCallbackPage() {
       return;
     }
 
+    completionStartedRef.current = true;
     auth
       .completeAuthCallback({
         accessToken,

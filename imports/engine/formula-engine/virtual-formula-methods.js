@@ -19,6 +19,25 @@ function isVirtualFormulaPendingPlaceholder(value) {
   return text === '...' || text === '(manual: click Update)';
 }
 
+function parseRuntimeAttachmentPlaceholder(value) {
+  var text = String(value == null ? '' : value).trim();
+  if (!text || text.indexOf('__ATTACHMENT__:') !== 0) return null;
+  try {
+    var parsed = JSON.parse(text.slice('__ATTACHMENT__:'.length));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function isPendingRuntimeAttachmentPlaceholder(value) {
+  var attachment = parseRuntimeAttachmentPlaceholder(value);
+  return !!(
+    attachment &&
+    (attachment.pending === true || attachment.converting === true)
+  );
+}
+
 function isPendingRuntimeInvocation(invocation) {
   return !!(
     invocation &&
@@ -60,6 +79,7 @@ function shouldPromoteRuntimeFormulaCellOutputToRun(engine, output, value, runti
   ) {
     return true;
   }
+  if (isPendingRuntimeAttachmentPlaceholder(value)) return true;
   if (!isVirtualFormulaPendingPlaceholder(value)) return false;
   var target = output && typeof output === 'object' ? output : {};
   if (!target.sheetId || !target.cellId) return false;
@@ -668,12 +688,47 @@ export const virtualFormulaMethods = {
     };
   },
 
-  buildRuntimeFormulaContext(sheetId, cellId, stack, options) {
+  isRuntimeFormulaDefinitionOutputEmpty(definition, options) {
+    var outputs = getVirtualFormulaOutputs(definition);
+    if (!outputs.length) return true;
+    for (var i = 0; i < outputs.length; i += 1) {
+      var output = outputs[i];
+      if (!output || output.kind !== 'cell') return false;
+      var sheetId = String(output.sheetId || '').trim();
+      var cellId = String(output.cellId || '').trim().toUpperCase();
+      if (!sheetId || !cellId) continue;
+      var value = String(this.getCellSourceValue(sheetId, cellId, options) || '').trim();
+      if (value) return false;
+      if (
+        this.storageService &&
+        typeof this.storageService.getCellComputedValue === 'function' &&
+        String(this.storageService.getCellComputedValue(sheetId, cellId) || '').trim()
+      ) {
+        return false;
+      }
+    }
+    return true;
+  },
+
+  buildRuntimeFormulaContext(sheetId, cellId, stack, options, baseContext) {
     var definitions = this.getAvailableVirtualFormulaDefinitions();
     var context = {};
     var self = this;
+    var existingContext =
+      baseContext && typeof baseContext === 'object' ? baseContext : {};
     Object.keys(definitions).forEach(function (name) {
       var definition = definitions[name];
+      var normalizedName = String(name || '').trim();
+      var lowerName = normalizedName.toLowerCase();
+      if (
+        definition &&
+        definition.kind !== 'installed' &&
+        self.isRuntimeFormulaDefinitionOutputEmpty(definition, options) &&
+        (typeof existingContext[normalizedName] === 'function' ||
+          typeof existingContext[lowerName] === 'function')
+      ) {
+        return;
+      }
       var handler = function () {
         return self.evaluateRuntimeFormulaInvocation(
           definition,
@@ -684,8 +739,8 @@ export const virtualFormulaMethods = {
           options,
         );
       };
-      context[name] = handler;
-      context[name.toLowerCase()] = handler;
+      context[normalizedName] = handler;
+      context[lowerName] = handler;
     });
     return context;
   },

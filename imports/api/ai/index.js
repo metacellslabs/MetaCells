@@ -31,6 +31,7 @@ import {
   enqueueDurableJob,
   enqueueDurableJobAndWait,
   getJobsBackendKind,
+  hydrateJobPayloadValue,
   registerJobHandler,
   waitForJobResult,
 } from '../jobs/index.js';
@@ -2150,7 +2151,7 @@ function normalizeAIOutputFormat(value) {
 }
 
 function normalizeAIOutputText(value) {
-  const raw = String(value == null ? '' : value);
+  const raw = extractAIOutputText(value);
   const attachment = parseAttachmentSourceValue(raw);
   if (attachment) return buildAttachmentSourceValue(attachment);
   return raw
@@ -2177,6 +2178,74 @@ function unwrapAIOutputContent(value) {
   }
   if (value.accepted === true) return '';
   return value;
+}
+
+function extractAIOutputText(value, seen = new Set()) {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value !== 'object') return '';
+  if (seen.has(value)) return '';
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => extractAIOutputText(item, seen))
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const directKeys = [
+    'text',
+    'output_text',
+    'outputText',
+    'response',
+    'answer',
+    'html',
+    'markdown',
+  ];
+  for (let index = 0; index < directKeys.length; index += 1) {
+    const key = directKeys[index];
+    if (typeof value[key] === 'string' && value[key].trim()) return value[key];
+  }
+
+  if (value.__jobResultEnvelope === true && Object.prototype.hasOwnProperty.call(value, 'result')) {
+    return extractAIOutputText(value.result, seen);
+  }
+  if (value.accepted === true) return '';
+  if (Object.prototype.hasOwnProperty.call(value, 'result')) {
+    const extracted = extractAIOutputText(value.result, seen);
+    if (extracted) return extracted;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'content')) {
+    const extracted = extractAIOutputText(value.content, seen);
+    if (extracted) return extracted;
+  }
+  if (value.message && typeof value.message === 'object') {
+    const extracted = extractAIOutputText(value.message.content || value.message, seen);
+    if (extracted) return extracted;
+  }
+  if (value.output && typeof value.output === 'object') {
+    const extracted = extractAIOutputText(value.output, seen);
+    if (extracted) return extracted;
+  }
+  if (Array.isArray(value.choices)) {
+    const extracted = extractAIOutputText(value.choices[0], seen);
+    if (extracted) return extracted;
+  }
+  if (Array.isArray(value.candidates)) {
+    const extracted = extractAIOutputText(value.candidates[0], seen);
+    if (extracted) return extracted;
+  }
+  if (Array.isArray(value.parts)) {
+    const extracted = extractAIOutputText(value.parts, seen);
+    if (extracted) return extracted;
+  }
+
+  try {
+    return JSON.stringify(value);
+  } catch (_error) {
+    return '';
+  }
 }
 
 function normalizeWebsiteContextArtifacts(value) {
@@ -2218,6 +2287,10 @@ function buildPublicWebsiteAssetPath(queueMeta, artifactId) {
   );
 }
 
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
   let html = String(content == null ? '' : content);
   normalizeWebsiteContextArtifacts(artifacts).forEach((artifact) => {
@@ -2231,6 +2304,12 @@ function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
       .forEach((placeholder) => {
         html = html.split(placeholder).join(replacement);
       });
+    const name = String(artifact.name || '').trim();
+    if (!name) return;
+    html = html.replace(
+      new RegExp(`((?:src|href)\\s*=\\s*["'])${escapeRegExp(name)}(["'])`, 'gi'),
+      `$1${replacement}$2`,
+    );
   });
   return html;
 }
@@ -2238,7 +2317,7 @@ function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
 function normalizeGeneratedWebsiteHtml(content, options) {
   const opts = options && typeof options === 'object' ? options : {};
   const unwrapped = unwrapAIOutputContent(content);
-  let source = String(unwrapped == null ? '' : unwrapped).trim();
+  let source = extractAIOutputText(unwrapped).trim();
   const attachment = parseAttachmentSourceValue(source);
   if (attachment && typeof attachment.content === 'string') {
     source = attachment.content;
@@ -2318,7 +2397,7 @@ function normalizeDateOutput(text) {
 function coerceAIOutputForFormat(content, outputFormat, options) {
   const format = normalizeAIOutputFormat(outputFormat);
   const unwrappedContent = unwrapAIOutputContent(content);
-  const rawContent = String(unwrappedContent == null ? '' : unwrappedContent);
+  const rawContent = extractAIOutputText(unwrappedContent);
   const attachment = parseAttachmentSourceValue(rawContent);
   if (attachment) return buildAttachmentSourceValue(attachment);
   if (format === 'html_attachment') {
@@ -2532,6 +2611,7 @@ function createSourceLockKey(meta) {
     String(meta.sheetDocumentId || ''),
     String(meta.activeSheetId || ''),
     String(meta.sourceCellId || '').toUpperCase(),
+    getVirtualFormulaQueueIdentitySuffix(meta),
   ].join(':');
 }
 
@@ -2569,7 +2649,29 @@ function createQueueIdentity(queueMeta) {
     queueMeta.activeSheetId || '',
     String(queueMeta.sourceCellId || '').toUpperCase(),
     queueMeta.formulaKind,
+    getVirtualFormulaQueueIdentitySuffix(queueMeta),
   ].join(':');
+}
+
+function getVirtualFormulaQueueIdentitySuffix(queueMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  const virtualFormula =
+    meta && meta.virtualFormula && typeof meta.virtualFormula === 'object'
+      ? meta.virtualFormula
+      : null;
+  if (!virtualFormula) return '';
+  const runId = String(virtualFormula.runId || '').trim();
+  const rootIdentity = [
+    String(virtualFormula.sheetDocumentId || meta.sheetDocumentId || '').trim(),
+    String(virtualFormula.activeSheetId || meta.activeSheetId || '').trim(),
+    String(virtualFormula.rootCellId || virtualFormula.sourceCellId || '').trim().toUpperCase(),
+  ]
+    .filter(Boolean)
+    .join(':');
+  const definitionId = String(
+    virtualFormula.definitionId || virtualFormula.definitionName || '',
+  ).trim();
+  return ['vf', runId || rootIdentity, definitionId].filter(Boolean).join(':');
 }
 
 function buildQueueMetaJobSelector(queueMeta) {
@@ -2583,7 +2685,15 @@ function buildQueueMetaJobSelector(queueMeta) {
   ) {
     return null;
   }
-  return {
+  const queueIdentity =
+    String(meta.queueIdentity || '').trim() || createQueueIdentity(meta);
+  if (queueIdentity) {
+    return {
+      type: 'ai.request_chat',
+      'payload.queueMeta.queueIdentity': queueIdentity,
+    };
+  }
+  const selector = {
     type: 'ai.request_chat',
     'payload.queueMeta.sheetDocumentId': String(meta.sheetDocumentId || '').trim(),
     'payload.queueMeta.activeSheetId': String(meta.activeSheetId || '').trim(),
@@ -2592,6 +2702,26 @@ function buildQueueMetaJobSelector(queueMeta) {
       .toUpperCase(),
     'payload.queueMeta.formulaKind': String(meta.formulaKind || '').trim(),
   };
+  const virtualFormula =
+    meta.virtualFormula && typeof meta.virtualFormula === 'object'
+      ? meta.virtualFormula
+      : null;
+  if (virtualFormula) {
+    selector['payload.queueMeta.virtualFormula.runId'] = String(
+      virtualFormula.runId || '',
+    ).trim();
+    selector['payload.queueMeta.virtualFormula.rootCellId'] = String(
+      virtualFormula.rootCellId || virtualFormula.sourceCellId || '',
+    )
+      .trim()
+      .toUpperCase();
+    selector['payload.queueMeta.virtualFormula.definitionId'] = String(
+      virtualFormula.definitionId || '',
+    ).trim();
+  } else {
+    selector['payload.queueMeta.virtualFormula'] = { $exists: false };
+  }
+  return selector;
 }
 
 function shouldRefreshTaskForChanges(task, changes) {
@@ -2875,8 +3005,9 @@ function buildJobResultEnvelope(result, resultMeta) {
 
 async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options = {}) {
   const resultReason = String(options && options.resultReason ? options.resultReason : 'provider_fetch');
+  const hydratedFinalContent = await hydrateJobPayloadValue(finalContent);
   const normalizedFinalContent = coerceAIOutputForFormat(
-    finalContent,
+    hydratedFinalContent,
     rebuiltPayloadMeta && rebuiltPayloadMeta.outputFormat,
     {
       websiteContextArtifacts:

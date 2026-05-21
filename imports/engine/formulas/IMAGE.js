@@ -1,6 +1,42 @@
 import { defineFormula } from './definition.js';
 import { buildPromptFileName } from './prompt-file-name.js';
 
+function parseAttachmentSource(rawValue, engine) {
+  if (engine && typeof engine.parseAttachmentSource === 'function') {
+    return engine.parseAttachmentSource(rawValue);
+  }
+  const raw = String(rawValue == null ? '' : rawValue);
+  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
+  try {
+    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
+  const applied =
+    options &&
+    options.appliedAIResultsByCell &&
+    typeof options.appliedAIResultsByCell === 'object'
+      ? options.appliedAIResultsByCell
+      : null;
+  if (!applied) return '';
+  const key = `${String(sheetId || '')}:${String(cellId || '').trim().toUpperCase()}`;
+  if (!Object.prototype.hasOwnProperty.call(applied, key)) return '';
+  const value = String(applied[key] == null ? '' : applied[key]);
+  const attachment = parseAttachmentSource(value, engine);
+  if (
+    attachment &&
+    attachment.pending !== true &&
+    attachment.converting !== true
+  ) {
+    return value;
+  }
+  return '';
+}
+
 function buildPendingAttachment(name, statusText) {
   return (
     '__ATTACHMENT__:' +
@@ -11,6 +47,7 @@ function buildPendingAttachment(name, statusText) {
       generated: true,
       pending: true,
       statusText: String(statusText || 'Generating image...'),
+      startedAt: new Date().toISOString(),
     })
   );
 }
@@ -31,6 +68,8 @@ export default defineFormula({
     ).trim();
     if (!prompt) return '';
     const fileName = buildPromptFileName(prompt, 'png', cellId || 'image');
+    const appliedResult = getAppliedAttachmentResult(options, sheetId, cellId, engine);
+    if (appliedResult) return appliedResult;
     if (options && options.collectDependenciesOnly) {
       return buildPendingAttachment(
         fileName,

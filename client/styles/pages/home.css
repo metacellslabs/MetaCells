@@ -441,6 +441,41 @@ body.route-home #react-target {
   margin-top: var(--space-md);
 }
 
+.username-card__form {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.username-card__field {
+  margin: 0;
+}
+
+.username-card__input-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.username-card__prefix {
+  color: var(--text-soft);
+  font-size: var(--type-lg);
+  font-weight: 700;
+}
+
+.username-card__input {
+  min-width: 0;
+}
+
+.username-card__note,
+.username-card__error {
+  margin: 0;
+}
+
+.username-card__error {
+  color: var(--danger);
+}
+
 @keyframes auth-card-progress {
   0% {
     transform: translateX(0);

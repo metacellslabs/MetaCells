@@ -408,8 +408,8 @@ export class SpreadsheetApp {
         return writeClipboardText(publicUrl).then(function (copied) {
           notifyRuntimeMessage({
             tone: copied ? 'success' : 'info',
-            title: copied ? 'Website link copied' : 'Website link ready',
-            body: copied ? 'Anyone with the link can view the rendered website.' : publicUrl,
+            title: copied ? 'Public link copied' : 'Public link ready',
+            body: copied ? 'Anyone with the link can view this preview.' : publicUrl,
           });
           return publicUrl;
         });

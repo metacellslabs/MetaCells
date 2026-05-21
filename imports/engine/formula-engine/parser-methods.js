@@ -16,19 +16,19 @@ var LOCAL_REGION_REFERENCE_PATTERN = new RegExp(
   'g',
 );
 var RAW_SHEET_REGION_MENTION_PATTERN = new RegExp(
-  `_@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  `_@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):@?(${CELL_REFERENCE_SOURCE})`,
   'g',
 );
 var SHEET_REGION_MENTION_PATTERN = new RegExp(
-  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):@?(${CELL_REFERENCE_SOURCE})`,
   'g',
 );
 var RAW_LOCAL_REGION_MENTION_PATTERN = new RegExp(
-  `_@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  `_@(${CELL_REFERENCE_SOURCE}):@?(${CELL_REFERENCE_SOURCE})`,
   'g',
 );
 var LOCAL_REGION_MENTION_PATTERN = new RegExp(
-  `@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})`,
+  `@(${CELL_REFERENCE_SOURCE}):@?(${CELL_REFERENCE_SOURCE})`,
   'g',
 );
 var SHEET_REFERENCE_PATTERN = new RegExp(

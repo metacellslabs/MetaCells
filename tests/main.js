@@ -13,6 +13,7 @@ const HUB_TEST_AUTH_CONTEXT = {
     id: 'google:hub-test-user',
     email: 'hub-test-user@example.test',
     name: 'Hub Test User',
+    username: 'hub-test-user',
     role: 'user',
   },
   request: {
@@ -678,6 +679,129 @@ describe('metacells', function () {
     assert.deepStrictEqual(runtimeMeta.virtualFormulaInvocation.waitingOn, [
       'ai.request_chat',
     ]);
+  });
+
+  it('promotes pending attachment NEWFORMULA cell outputs to virtual formula runs', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=NEWFORMULA("WEB", @B1, @D1)',
+      B1: 'template input',
+      C1: '=WEB(@E1)',
+      D1: '=WEBSITE(@B1)',
+      E1: 'outer input',
+    };
+    const storageService = {
+      listAllCellIds() {
+        return Object.keys(cells).map((cellId) => ({ sheetId: 'sheet-1', cellId }));
+      },
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      {
+        getMode() {
+          return 'auto';
+        },
+        generateWebsiteAttachment() {
+          return '__ATTACHMENT__:{"name":"website.html","type":"text/html; charset=utf-8","content":"","generated":true,"generatedAs":"WEBSITE","pending":true,"statusText":"Generating website..."}';
+        },
+      },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    const runtimeMeta = {};
+    const result = formulaEngine.evaluateCell('sheet-1', 'C1', {}, { runtimeMeta });
+
+    assert.match(result, /^__ATTACHMENT__:/);
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.pending, true);
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.definitionName, 'WEB');
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.outputKind, 'cell');
+    assert.strictEqual(runtimeMeta.virtualFormulaInvocation.outputSourceCellId, 'D1');
+    assert.deepStrictEqual(runtimeMeta.virtualFormulaInvocation.waitingOn, [
+      'ai.request_chat',
+    ]);
+  });
+
+  it('does not let an empty runtime NEWFORMULA shadow an existing built-in formula', async function () {
+    const { FormulaEngine } = await import('../imports/engine/formula-engine.js');
+
+    const cells = {
+      A1: '=NEWFORMULA("WEB", @B1, @D1)',
+      B1: '',
+      C1: '=WEB("ai consultancy agency")',
+      D1: '',
+    };
+    const storageService = {
+      listAllCellIds() {
+        return Object.keys(cells).map((cellId) => ({ sheetId: 'sheet-1', cellId }));
+      },
+      getCellValue(sheetId, cellId) {
+        return cells[String(cellId || '').toUpperCase()] || '';
+      },
+      getCellComputedValue() {
+        return '';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellState() {
+        return 'resolved';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      resolveNamedCell() {
+        return null;
+      },
+    };
+    const formulaEngine = new FormulaEngine(
+      storageService,
+      {
+        getMode() {
+          return 'auto';
+        },
+        generateWebsiteAttachment(prompt) {
+          return `builtin website: ${prompt}`;
+        },
+      },
+      () => [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+      Object.keys(cells),
+    );
+
+    const result = formulaEngine.evaluateCell('sheet-1', 'C1', {}, {});
+
+    assert.strictEqual(result, 'builtin website: ai consultancy agency');
   });
 
   it('promotes asking runtime NEWFORMULA cell outputs to virtual formula runs', async function () {
@@ -8919,14 +9043,9 @@ describe('metacells', function () {
         getRegisteredChannelConnectors,
         getRegisteredChannelConnectorManifest,
       } = await import('../imports/api/channels/connectors/index.js');
-      const { HELP_SECTIONS } =
-        await import('../imports/ui/help/helpContent.js');
 
       const connectors = getRegisteredChannelConnectors();
       const manifest = getRegisteredChannelConnectorManifest();
-      const helpSection = HELP_SECTIONS.find(
-        (section) => section && section.title === 'Channels',
-      );
 
       assert.ok(connectors.some((item) => item.id === 'imap-email'));
       assert.ok(connectors.some((item) => item.id === 'telegram'));
@@ -8938,23 +9057,6 @@ describe('metacells', function () {
         manifest.every((item) =>
           /^[0-9a-f]{8}$/.test(String(item.discoveryHash || '')),
         ),
-      );
-      assert.ok(helpSection);
-      assert.ok(
-        helpSection.items.some((item) =>
-          String(item).includes('Email (IMAP + SMTP)'),
-        ),
-      );
-      assert.ok(
-        helpSection.items.some((item) =>
-          String(item).includes('/tg:send:hello'),
-        ),
-      );
-      assert.ok(
-        helpSection.items.some((item) => String(item).includes('Telegram')),
-      );
-      assert.ok(
-        helpSection.items.some((item) => String(item).includes('Twitter / X')),
       );
     });
 

@@ -1,19 +1,7 @@
-import { useState } from 'react';
-
 export function WorkbookPublishSuccessDialog({ result, onClose }) {
-  const [copiedLink, setCopiedLink] = useState('');
   if (!result) return null;
 
-  const appWorkbookUrl = String(result.appWorkbookUrl || '').trim();
   const solutionUrl = String(result.solutionUrl || '').trim();
-  const copyUrl = appWorkbookUrl || solutionUrl || '';
-  const handleCopyLink = async () => {
-    if (!copyUrl || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(copyUrl);
-      setCopiedLink(copyUrl);
-    } catch (_error) {}
-  };
 
   return (
     <div
@@ -46,16 +34,6 @@ export function WorkbookPublishSuccessDialog({ result, onClose }) {
           </p>
         </div>
         <div className="app-dialog-body workbook-publish-result-body">
-          {appWorkbookUrl ? (
-            <a
-              className="workbook-publish-result-link"
-              href={appWorkbookUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open remix link
-            </a>
-          ) : null}
           {solutionUrl ? (
             <a
               className="workbook-publish-result-link workbook-publish-result-link--secondary"
@@ -64,29 +42,6 @@ export function WorkbookPublishSuccessDialog({ result, onClose }) {
               rel="noreferrer"
             >
               Open public hub page
-            </a>
-          ) : null}
-          {copyUrl ? (
-            <button
-              type="button"
-              className="workbook-publish-result-copy"
-              onClick={handleCopyLink}
-            >
-              {copiedLink === copyUrl
-                ? 'Copied'
-                : appWorkbookUrl
-                  ? 'Copy remix link'
-                  : 'Copy public link'}
-            </button>
-          ) : null}
-          {result.dashboardUrl ? (
-            <a
-              className="workbook-publish-result-link workbook-publish-result-link--secondary"
-              href={result.dashboardUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open hub dashboard
             </a>
           ) : null}
         </div>

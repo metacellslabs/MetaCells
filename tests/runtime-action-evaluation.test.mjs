@@ -61,12 +61,12 @@ test('resolvePendingRuntimeActionInvocation bridges pending INTERACT runtime met
   assert.equal(capturedInput.stepId, 'await-external');
   assert.equal(result.pending, true);
   assert.equal(result.request._id, 'request-1');
-  assert.equal(runtimeMeta.displayValue, 'Waiting for review');
+  assert.equal(runtimeMeta.displayValue, 'Check result');
   assert.equal(runtimeMeta.actionFormulaInvocation.pending, true);
   assert.equal(runtimeMeta.actionFormulaInvocation.actionRequestId, 'request-1');
   assert.equal(runtimeMeta.actionFormulaInvocation.requestKey, 'request-key-1');
   assert.equal(runtimeMeta.actionFormulaInvocation.inputFingerprint, 'fingerprint-1');
-  assert.equal(runtimeMeta.actionFormulaInvocation.statusText, 'Waiting for review');
+  assert.equal(runtimeMeta.actionFormulaInvocation.statusText, 'Check result');
   assert.deepStrictEqual(runtimeMeta.actionFormulaInvocation.interactionSpec.preview, {
     kind: 'text',
     value: 'Draft preview',

@@ -39,6 +39,34 @@ function mergePendingActionRequest(currentRequests, request) {
   return nextRequests;
 }
 
+function findInteractionRequestToKeepOpen(requests, previousRequest) {
+  const items = normalizeActionRequests(requests);
+  const previousId = getActionRequestId(previousRequest);
+  const previousSheetId = String(previousRequest && previousRequest.sheetId ? previousRequest.sheetId : '');
+  const previousCellId = String(previousRequest && previousRequest.cellId ? previousRequest.cellId : '')
+    .trim()
+    .toUpperCase();
+  return (
+    items.find(
+      (item) =>
+        getActionRequestId(item) === previousId &&
+        item &&
+        item.payload &&
+        item.payload.interaction,
+    ) ||
+    items.find((item) => {
+      const source = item && typeof item === 'object' ? item : {};
+      return !!(
+        source.payload &&
+        source.payload.interaction &&
+        String(source.sheetId || '') === previousSheetId &&
+        String(source.cellId || '').trim().toUpperCase() === previousCellId
+      );
+    }) ||
+    null
+  );
+}
+
 export function useSheetApprovals({
   sheetId,
   workbookUiState,
@@ -353,7 +381,7 @@ export function useSheetApprovals({
       setBusyApprovalRequestId(requestId);
       setInteractionErrorText('');
       try {
-        await rpc('actions.respond', {
+        const updatedRequest = await rpc('actions.respond', {
           requestId,
           actorId: DEFAULT_ACTION_ACTOR_ID,
           decision: 'message',
@@ -361,7 +389,16 @@ export function useSheetApprovals({
           channel: 'desktop',
         });
         setInteractionDraft('');
-        await loadApprovalRequests();
+        setApprovalRequests((current) =>
+          mergePendingActionRequest(current, updatedRequest),
+        );
+        const refreshedRequests = await loadApprovalRequests();
+        const requestToKeepOpen =
+          findInteractionRequestToKeepOpen(refreshedRequests, updatedRequest) ||
+          findInteractionRequestToKeepOpen(refreshedRequests, request);
+        if (requestToKeepOpen) {
+          setActiveInteractionRequestId(getActionRequestId(requestToKeepOpen));
+        }
       } catch (error) {
         console.error('Failed to send interact message', error);
         setInteractionErrorText(

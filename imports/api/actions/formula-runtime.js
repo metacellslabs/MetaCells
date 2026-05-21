@@ -16,6 +16,15 @@ function isInteractionRequestKind(value) {
   );
 }
 
+function normalizeActionDisplayText(value, fallback = '') {
+  const text = normalizeText(value);
+  if (!text) return fallback;
+  if (/^Waiting for review$/i.test(text)) return 'Check result';
+  if (/^Waiting for file attachment$/i.test(text)) return 'Add file';
+  if (/^Waiting for confirmation(?:\s*\(.+\))?$/i.test(text)) return 'Confirm or cancel';
+  return text;
+}
+
 export function isConfirmFormulaRaw(rawValue) {
   return /^\s*=\s*CONFIRM\s*\(/i.test(String(rawValue || ''));
 }
@@ -55,7 +64,7 @@ export async function resolveActionFormulaInvocation(input) {
     return {
       pending: true,
       computedValue: '',
-      displayValue: normalizeText(source.statusText) || 'Waiting for review',
+      displayValue: normalizeActionDisplayText(source.statusText, 'Check result'),
     };
   }
 
@@ -83,9 +92,10 @@ export async function resolveActionFormulaInvocation(input) {
     pending: true,
     computedValue: kind === 'confirm' ? false : '',
     displayValue:
-      normalizeText(normalizedRequest.statusText) ||
-      normalizeText(source.statusText) ||
-      (isInteractionRequestKind(kind) ? 'Waiting for review' : 'Waiting for confirmation'),
+      normalizeActionDisplayText(
+        normalizedRequest.statusText || source.statusText,
+        isInteractionRequestKind(kind) ? 'Check result' : 'Confirm or cancel',
+      ),
     request: normalizedRequest,
   };
 }
@@ -113,9 +123,10 @@ export function applyActionFormulaRuntimeMeta(result, runtimeMeta) {
         normalizeText(request.inputFingerprint) ||
         normalizeText(previous.inputFingerprint),
       statusText:
-        normalizeText(output.displayValue) ||
-        normalizeText(previous.statusText) ||
-        'Waiting for review',
+        normalizeActionDisplayText(
+          output.displayValue || previous.statusText,
+          'Check result',
+        ),
       interactionSpec:
         request.payload && request.payload.interaction
           ? request.payload.interaction

@@ -1,5 +1,6 @@
 import { defineFormula } from './definition.js';
 import { buildPromptFileName } from './prompt-file-name.js';
+import { createFormulaMultiValue } from '../formula-value.js';
 
 const WEBSITE_ASSET_PLACEHOLDER_PREFIX = '{{WEBSITE_ASSET:';
 
@@ -19,6 +20,28 @@ function parseAttachmentSource(rawValue, engine) {
   } catch (_error) {
     return null;
   }
+}
+
+function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
+  const applied =
+    options &&
+    options.appliedAIResultsByCell &&
+    typeof options.appliedAIResultsByCell === 'object'
+      ? options.appliedAIResultsByCell
+      : null;
+  if (!applied) return '';
+  const key = `${String(sheetId || '')}:${String(cellId || '').trim().toUpperCase()}`;
+  if (!Object.prototype.hasOwnProperty.call(applied, key)) return '';
+  const value = String(applied[key] == null ? '' : applied[key]);
+  const attachment = parseAttachmentSource(value, engine);
+  if (
+    attachment &&
+    attachment.pending !== true &&
+    attachment.converting !== true
+  ) {
+    return value;
+  }
+  return '';
 }
 
 function extractArtifactIdFromPath(value) {
@@ -170,7 +193,13 @@ function buildWebsitePrompt(description, contextParts, currentHtml = '') {
     parts.push(
       'When context includes a public URL placeholder like {{WEBSITE_ASSET:...}}, use that exact placeholder as the src or href value for relevant images, videos, audio, or file links. Do not invent asset URLs.',
     );
+    parts.push(
+      'If context includes image attachments, include those images in the generated page unless the user explicitly says not to use them.',
+    );
   }
+  parts.push(
+    'Linking rules: do not create links to pages that do not exist. Navigation links must point only to sections inside this same HTML document, using matching internal anchors such as href="#about". External href/src URLs are allowed only when the user or context explicitly provides them.',
+  );
   const existingHtml = clipCurrentHtmlForPrompt(currentHtml);
   if (existingHtml) {
     parts.push(
@@ -185,9 +214,35 @@ function buildWebsitePrompt(description, contextParts, currentHtml = '') {
   return parts.join('\n\n');
 }
 
+function buildContextArgs(args, helpers) {
+  const sourceArgs = Array.isArray(args) ? args : [];
+  const contextArgs = sourceArgs.slice(1);
+  if (
+    sourceArgs.length !== 1 ||
+    !helpers ||
+    typeof helpers.normalizeMultiValueArg !== 'function'
+  ) {
+    return contextArgs;
+  }
+  const multi = helpers.normalizeMultiValueArg(sourceArgs[0], { empty: 'ignore' });
+  const items = multi && Array.isArray(multi.items) ? multi.items : [];
+  if (items.length <= 1) return contextArgs;
+  const contextItems = items.slice(1);
+  contextArgs.push(
+    createFormulaMultiValue({
+      source: multi.source || '',
+      sheetId: multi.sheetId,
+      rawMode: multi.rawMode,
+      items: contextItems,
+      rows: contextItems.map((item) => [item]),
+    }),
+  );
+  return contextArgs;
+}
+
 export default defineFormula({
   name: 'WEBSITE',
-  aliases: ['website', 'WEBPAGE', 'PAGE'],
+  aliases: ['website', 'WEB', 'WEBPAGE', 'PAGE'],
   signature: 'WEBSITE(description, [context...])',
   summary: 'Creates a rendered HTML website attachment from a description.',
   effectPolicy: {
@@ -204,7 +259,7 @@ export default defineFormula({
     );
     if (!description) return '';
     const artifacts = [];
-    const contextParts = (Array.isArray(args) ? args.slice(1) : []).map((arg, index) => ({
+    const contextParts = buildContextArgs(args, helpers).map((arg, index) => ({
       label: `arg ${index + 2}`,
       text: serializeContextArg(arg, helpers, engine, artifacts, `arg${index + 2}`),
     }));
@@ -214,6 +269,8 @@ export default defineFormula({
       extractInteractionCurrentHtml(options, engine),
     );
     const fileName = buildPromptFileName(description, 'html', cellId || 'website');
+    const appliedResult = getAppliedAttachmentResult(options, sheetId, cellId, engine);
+    if (appliedResult) return appliedResult;
 
     if (options && options.collectDependenciesOnly) {
       return (
@@ -227,6 +284,7 @@ export default defineFormula({
           websiteContextArtifacts: artifacts,
           pending: true,
           statusText: 'Generating website...',
+          startedAt: new Date().toISOString(),
         })
       );
     }

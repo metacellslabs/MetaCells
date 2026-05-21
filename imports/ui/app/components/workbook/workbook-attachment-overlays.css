@@ -204,6 +204,36 @@
   box-sizing: border-box;
 }
 
+.floating-attachment-preview-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ink-alpha-2);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  font-size: var(--type-sm);
+  font-weight: 700;
+}
+
+.floating-attachment-preview-link:hover {
+  background: var(--surface-alpha-1);
+}
+
+.floating-attachment-preview-link svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .floating-attachment-preview-fullscreen:hover {
   background: var(--surface-alpha-1);
 }

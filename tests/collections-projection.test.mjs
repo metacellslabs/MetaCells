@@ -153,6 +153,37 @@ test('sqlite collection mutations support simple non-id selectors', async () => 
   assert.equal((await collection.findOneAsync(`${prefix}-c`)).value, 3);
 });
 
+test('sqlite collection removes documents with starts-with selectors', async () => {
+  await connectTestDb();
+
+  const collection = new Collection('collection_prefix_selector_checks', { store: 'runtime' });
+  const prefix = `prefix-${Date.now()}`;
+  await collection.insertAsync({
+    _id: `${prefix}-a`,
+    ownerId: `${prefix}:job-a`,
+  });
+  await collection.insertAsync({
+    _id: `${prefix}-b`,
+    ownerId: `${prefix}:job-b`,
+  });
+  await collection.insertAsync({
+    _id: `${prefix}-c`,
+    ownerId: `${prefix}-other:job-c`,
+  });
+
+  const rows = await collection.find(
+    { ownerId: { $startsWith: `${prefix}:` } },
+    { sort: { ownerId: 1 }, fields: { _id: 1 } },
+  ).fetchAsync();
+  assert.deepEqual(rows, [{ _id: `${prefix}-a` }, { _id: `${prefix}-b` }]);
+
+  const removed = await collection.removeAsync({ ownerId: { $startsWith: `${prefix}:` } });
+  assert.equal(removed, 2);
+  assert.equal(await collection.findOneAsync(`${prefix}-a`), null);
+  assert.equal(await collection.findOneAsync(`${prefix}-b`), null);
+  assert.equal((await collection.findOneAsync(`${prefix}-c`)).ownerId, `${prefix}-other:job-c`);
+});
+
 test('sqlite collection supports SQL-filtered top-level $or selectors', async () => {
   await connectTestDb();
 

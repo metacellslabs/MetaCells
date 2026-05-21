@@ -18,9 +18,83 @@ const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ONE_TIME_ACCESS_TOKEN_TTL_SECONDS = 2 * 60;
 const MOBILE_APP_AUTH_CALLBACK = 'metacells://auth/callback';
+const USERNAME_MIN_LENGTH = 3;
+const USERNAME_MAX_LENGTH = 30;
+const RESERVED_USERNAMES = new Set([
+  'admin',
+  'api',
+  'app',
+  'auth',
+  'billing',
+  'dashboard',
+  'formula',
+  'formulas',
+  'help',
+  'hub',
+  'login',
+  'logout',
+  'marketplace',
+  'metacells',
+  'settings',
+  'support',
+  'user',
+  'users',
+  'workbook',
+  'workbooks',
+]);
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
+}
+
+export function normalizeAppUsername(value) {
+  return normalizeText(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/[-_]{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, USERNAME_MAX_LENGTH)
+    .replace(/[-_]+$/g, '');
+}
+
+export function validateAppUsername(value) {
+  const username = normalizeAppUsername(value);
+  if (username.length < USERNAME_MIN_LENGTH) {
+    throw new AppError(
+      'username-too-short',
+      `Username must be at least ${USERNAME_MIN_LENGTH} characters.`,
+    );
+  }
+  if (username.length > USERNAME_MAX_LENGTH) {
+    throw new AppError(
+      'username-too-long',
+      `Username must be at most ${USERNAME_MAX_LENGTH} characters.`,
+    );
+  }
+  if (!/^[a-z0-9][a-z0-9_-]*[a-z0-9]$/.test(username)) {
+    throw new AppError(
+      'username-invalid',
+      'Username can use lowercase letters, numbers, hyphens, and underscores.',
+    );
+  }
+  if (RESERVED_USERNAMES.has(username)) {
+    throw new AppError('username-reserved', 'This username is reserved.');
+  }
+  return username;
+}
+
+export function suggestAppUsername(user) {
+  const source = user && typeof user === 'object' ? user : {};
+  const base =
+    normalizeText(source.username) ||
+    normalizeText(source.name) ||
+    normalizeText(source.email).split('@')[0] ||
+    'builder';
+  const normalized = normalizeAppUsername(base);
+  if (normalized.length >= USERNAME_MIN_LENGTH && !RESERVED_USERNAMES.has(normalized)) {
+    return normalized;
+  }
+  return `builder-${crypto.randomBytes(3).toString('hex')}`.slice(0, USERNAME_MAX_LENGTH);
 }
 
 function parseBooleanEnv(value, fallback = false) {
@@ -162,10 +236,14 @@ export function getPublicAppAuthConfig() {
 export function sanitizeAppUser(user) {
   const source = user && typeof user === 'object' ? user : {};
   const loginCount = Number(source.loginCount || 0);
+  const username = normalizeAppUsername(source.username);
   return {
     id: normalizeText(source._id || source.id),
     email: normalizeText(source.email),
     name: normalizeText(source.name),
+    username,
+    usernameSelectedAt: source.usernameSelectedAt || null,
+    needsUsername: !username,
     avatarUrl: normalizeText(source.avatarUrl),
     role: normalizeText(source.role) || 'user',
     authProvider: normalizeText(source.authProvider) || 'google',
@@ -201,6 +279,8 @@ export async function upsertGoogleUser(profile) {
       normalizeText(source.given_name) ||
       email.split('@')[0],
     avatarUrl: normalizeText(source.picture),
+    username: normalizeAppUsername(existing && existing.username),
+    usernameSelectedAt: existing && existing.usernameSelectedAt,
     role: normalizeText(existing && existing.role) || 'user',
     firstLoginAt:
       (existing && (existing.firstLoginAt || existing.createdAt || existing.lastLoginAt)) ||
@@ -271,6 +351,8 @@ export async function upsertAppleUser(profile) {
       normalizeText(existing && existing.name) ||
       (email || existingEmail || 'Apple user').split('@')[0],
     avatarUrl: normalizeText(existing && existing.avatarUrl),
+    username: normalizeAppUsername(existing && existing.username),
+    usernameSelectedAt: existing && existing.usernameSelectedAt,
     role: normalizeText(existing && existing.role) || 'user',
     firstLoginAt:
       (existing && (existing.firstLoginAt || existing.createdAt || existing.lastLoginAt)) ||
@@ -329,6 +411,7 @@ export function issueAccessToken(user) {
       sub: safeUser.id,
       email: safeUser.email,
       name: safeUser.name,
+      username: safeUser.username,
       role: safeUser.role,
     },
     config.accessTokenTtlSeconds,
@@ -343,6 +426,7 @@ export function issueRefreshToken(user) {
       type: 'refresh',
       sub: safeUser.id,
       email: safeUser.email,
+      username: safeUser.username,
       role: safeUser.role,
     },
     config.refreshTokenTtlSeconds,
@@ -357,6 +441,7 @@ export function issueOneTimeAccessToken(user, options = {}) {
       type: 'one_time_access',
       sub: safeUser.id,
       email: safeUser.email,
+      username: safeUser.username,
       role: safeUser.role,
       jti,
       purpose: normalizeText(options.purpose) || 'mobile_billing_top_up',
@@ -381,6 +466,42 @@ export async function getAppUserById(userId) {
   const normalizedUserId = normalizeText(userId);
   if (!normalizedUserId) return null;
   return AppUsers.findOneAsync({ _id: normalizedUserId });
+}
+
+export async function isAppUsernameAvailable(username, userId = '') {
+  const normalizedUsername = validateAppUsername(username);
+  const existing = await AppUsers.findOneAsync({ username: normalizedUsername });
+  if (!existing) return true;
+  return normalizeText(existing._id || existing.id) === normalizeText(userId);
+}
+
+export async function setAppUsernameForUser(userId, username) {
+  const normalizedUserId = normalizeText(userId);
+  if (!normalizedUserId) {
+    throw new AppError('auth-required', 'Sign in to choose a username.');
+  }
+  const normalizedUsername = validateAppUsername(username);
+  const user = await getAppUserById(normalizedUserId);
+  if (!user) {
+    throw new AppError('auth-user-missing', 'Authenticated user no longer exists.');
+  }
+  if (normalizeAppUsername(user.username)) {
+    throw new AppError('username-already-selected', 'Username has already been selected.');
+  }
+  const existing = await AppUsers.findOneAsync({ username: normalizedUsername });
+  if (existing && normalizeText(existing._id || existing.id) !== normalizedUserId) {
+    throw new AppError('username-unavailable', 'This username is already taken.');
+  }
+  await AppUsers.updateAsync(
+    { _id: normalizedUserId },
+    {
+      $set: {
+        username: normalizedUsername,
+        usernameSelectedAt: new Date(),
+      },
+    },
+  );
+  return sanitizeAppUser(await getAppUserById(normalizedUserId));
 }
 
 export async function authenticateAccessToken(token) {
@@ -679,5 +800,12 @@ registerMethods({
   async 'auth.issueOneTimeAccessToken'(options = {}) {
     const userId = getContextUserId(this);
     return issueOneTimeAccessTokenForUser(userId, options);
+  },
+  async 'auth.checkUsernameAvailability'(username) {
+    const normalizedUsername = validateAppUsername(username);
+    return {
+      username: normalizedUsername,
+      available: await isAppUsernameAvailable(normalizedUsername, getContextUserId(this)),
+    };
   },
 });

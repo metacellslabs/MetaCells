@@ -7,7 +7,7 @@ import {
   getHubPublishSettings,
   getSettingsDoc,
 } from '../settings/index.js';
-import { issueAccessToken } from '../auth/index.js';
+import { getAppUserById, issueAccessToken } from '../auth/index.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import '../channel-packages/index.js';
@@ -25,6 +25,34 @@ function assertHubPublishAuthenticated(context) {
   throw new AppError(
     'forbidden',
     'Sign in with Google on /hub before publishing to Hub',
+  );
+}
+
+function normalizeHubNamespace(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/[-_]{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+}
+
+async function requireHubPublishNamespace(context) {
+  assertHubPublishAuthenticated(context);
+  const contextUser =
+    context && context.user && typeof context.user === 'object' ? context.user : null;
+  const contextUsername = normalizeHubNamespace(contextUser && contextUser.username);
+  if (contextUsername) return contextUsername;
+
+  const userId = getAppMethodUserId(context);
+  const storedUser = userId ? await getAppUserById(userId) : null;
+  const storedUsername = normalizeHubNamespace(storedUser && storedUser.username);
+  if (storedUsername) return storedUsername;
+
+  throw new AppError(
+    'username-required',
+    'Choose your MetaCells username before publishing to Hub.',
   );
 }
 
@@ -164,6 +192,15 @@ function buildAppMarketplaceWorkbookUrl(solutionId) {
   if (!id) return '';
   const appBaseUrl = getPublicAppBaseUrl().replace(/\/+$/, '');
   return `${appBaseUrl}/marketplace/workbook/${encodeURIComponent(id)}`;
+}
+
+function buildNamespaceSolutionUrl(apiBaseUrl, namespace, type, slugOrId) {
+  const baseUrl = apiBaseUrl.replace(/\/api$/, '');
+  const safeNamespace = normalizeHubNamespace(namespace);
+  const safeType = String(type || '').trim().toLowerCase();
+  const safeSlug = String(slugOrId || '').trim();
+  if (!safeNamespace || !safeType || !safeSlug) return '';
+  return `${baseUrl}/@${encodeURIComponent(safeNamespace)}/${encodeURIComponent(safeType)}s/${encodeURIComponent(safeSlug)}`;
 }
 
 function buildVirtualFormulaHubTags(tags, pkg) {
@@ -451,6 +488,7 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
   const description = String(publishInput.description || '').trim();
   const images = Array.isArray(publishInput.images) ? publishInput.images : [];
   const hubTags = buildVirtualFormulaHubTags(publishInput.tags, pkg);
+  const namespace = normalizeHubNamespace(publishInput.namespace);
 
   const zipBuffer = await buildVirtualFormulaZipBuffer(pkg, {
     title,
@@ -493,6 +531,8 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
       fullDescription: description,
       type: 'FORMULA',
       tags: hubTags,
+      namespace,
+      ownerNamespace: namespace,
       assets: assetUploads,
       files: [
         {
@@ -541,8 +581,12 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
     ok: true,
     solutionId: String(solutionPayload.id || ''),
     slug: String(solutionPayload.slug || ''),
+    namespace,
     status: String(submitPayload.status || solutionPayload.status || ''),
     dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
+    solutionUrl:
+      buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'formula', solutionPayload.slug || solutionPayload.id) ||
+      buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
     packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
     requiredChannelPackages:
       pkg &&
@@ -1548,7 +1592,7 @@ registerMethods({
         },
       ]),
     });
-    assertHubPublishAuthenticated(this);
+    const namespace = await requireHubPublishNamespace(this);
 
     const title = String(input && input.title ? input.title : '').trim();
     const description = String(
@@ -1621,6 +1665,8 @@ registerMethods({
         fullDescription: description,
         type: 'WORKBOOK',
         tags,
+        namespace,
+        ownerNamespace: namespace,
         assets: assetUploads,
         files: [
           {
@@ -1669,9 +1715,12 @@ registerMethods({
       ok: true,
       solutionId: String(solutionPayload.id || ''),
       slug: String(solutionPayload.slug || ''),
+      namespace,
       status: String(submitPayload.status || solutionPayload.status || ''),
       dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
-      solutionUrl: buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
+      solutionUrl:
+        buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'workbook', solutionPayload.slug || solutionPayload.id) ||
+        buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
       appWorkbookUrl: buildAppMarketplaceWorkbookUrl(solutionPayload.id),
     };
   },
@@ -1690,7 +1739,7 @@ registerMethods({
         },
       ]),
     });
-    assertHubPublishAuthenticated(this);
+    const namespace = await requireHubPublishNamespace(this);
 
     const definitionId = String(input && input.definitionId ? input.definitionId : '').trim();
     const title = String(input && input.title ? input.title : '').trim();
@@ -1735,6 +1784,7 @@ registerMethods({
       description,
       tags,
       images,
+      namespace,
     });
   },
 
@@ -1752,7 +1802,7 @@ registerMethods({
         },
       ]),
     });
-    assertHubPublishAuthenticated(this);
+    const namespace = await requireHubPublishNamespace(this);
 
     const title = String(input && input.title ? input.title : '').trim();
     const description = String(
@@ -1784,6 +1834,7 @@ registerMethods({
       description,
       tags,
       images,
+      namespace,
     });
   },
 

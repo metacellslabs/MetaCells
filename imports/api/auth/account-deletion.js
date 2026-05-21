@@ -48,35 +48,47 @@ async function removeAndCount(model, selector, summaryKey, summary) {
   return removed;
 }
 
-async function removeByPredicate(model, predicate, summaryKey, summary) {
-  const docs = await model.find({}).fetchAsync();
+function userReferenceSelectors(userId) {
+  return [
+    { userId },
+    { ownerUserId: userId },
+    { mobileClientUserId: userId },
+    { 'createdBy.id': userId },
+    { 'createdBy._id': userId },
+    { 'user.id': userId },
+    { 'user._id': userId },
+  ];
+}
+
+function ownerPrefixSelectors(prefixes) {
+  return uniqueValues(prefixes).flatMap((prefix) => [
+    { ownerId: prefix },
+    { ownerId: { $startsWith: `${prefix}:` } },
+  ]);
+}
+
+async function collectIdsBySelectors(model, selectors) {
+  const ids = [];
+  for (const selector of selectors) {
+    const docs = await model.find(selector, { fields: { _id: 1 } }).fetchAsync();
+    docs.forEach((doc) => {
+      if (doc && doc._id) ids.push(doc._id);
+    });
+  }
+  return uniqueValues(ids);
+}
+
+async function removeBySelectors(model, selectors, summaryKey, summary) {
   let removed = 0;
-  for (const doc of docs) {
-    if (!predicate(doc)) continue;
-    removed += Number(await model.removeAsync({ _id: doc._id }) || 0);
+  for (const selector of selectors) {
+    removed += Number(await model.removeAsync(selector) || 0);
   }
   summary[summaryKey] = (summary[summaryKey] || 0) + removed;
   return removed;
 }
 
-function valueMatchesPrefix(value, prefixes) {
-  const normalized = normalizeText(value);
-  return Boolean(
-    normalized &&
-      prefixes.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}:`)),
-  );
-}
-
-function docHasUserReference(doc, userId) {
-  if (!doc || typeof doc !== 'object') return false;
-  const candidateFields = [
-    doc.userId,
-    doc.ownerUserId,
-    doc.mobileClientUserId,
-    doc.createdBy && (doc.createdBy.id || doc.createdBy._id),
-    doc.user && (doc.user.id || doc.user._id),
-  ];
-  return candidateFields.some((value) => normalizeText(value) === userId);
+async function removeByOwnerPrefixes(model, prefixes, summaryKey, summary) {
+  return removeBySelectors(model, ownerPrefixSelectors(prefixes), summaryKey, summary);
 }
 
 export async function deleteAppUserAccount(userId) {
@@ -99,12 +111,9 @@ export async function deleteAppUserAccount(userId) {
   const oauthAccountIds = uniqueValues(oauthAccounts.map((account) => account && account._id));
   const runtimeOwnerIds = [];
   for (const model of [Jobs, DeadLetterJobs, VirtualFormulaRuns]) {
-    const docs = await model.find({}).fetchAsync();
-    docs.forEach((doc) => {
-      if (docHasUserReference(doc, normalizedUserId)) {
-        runtimeOwnerIds.push(doc && doc._id);
-      }
-    });
+    runtimeOwnerIds.push(
+      ...(await collectIdsBySelectors(model, userReferenceSelectors(normalizedUserId))),
+    );
   }
 
   await removeAndCount(AppAuthOneTimeTokens, { userId: normalizedUserId }, 'authTokens', summary);
@@ -141,46 +150,34 @@ export async function deleteAppUserAccount(userId) {
 
   const ownerPrefixes = uniqueValues([normalizedUserId, ...sheetIds]);
   if (ownerPrefixes.length) {
+    const ownerSelectors = ownerPrefixSelectors(ownerPrefixes);
     for (const model of [Jobs, DeadLetterJobs, VirtualFormulaRuns]) {
-      const docs = await model.find({}).fetchAsync();
-      docs.forEach((doc) => {
-        if (
-          docHasUserReference(doc, normalizedUserId) ||
-          valueMatchesPrefix(doc && doc.ownerId, ownerPrefixes)
-        ) {
-          runtimeOwnerIds.push(doc && doc._id);
-        }
-      });
+      runtimeOwnerIds.push(
+        ...(await collectIdsBySelectors(model, [
+          ...userReferenceSelectors(normalizedUserId),
+          ...ownerSelectors,
+        ])),
+      );
     }
   }
   if (ownerPrefixes.length) {
-    await removeByPredicate(
-      Artifacts,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, ownerPrefixes),
-      'artifacts',
-      summary,
-    );
-    await removeByPredicate(
-      CellPayloadEntries,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, ownerPrefixes),
-      'cellPayloadEntries',
-      summary,
-    );
-    await removeByPredicate(
+    await removeByOwnerPrefixes(Artifacts, ownerPrefixes, 'artifacts', summary);
+    await removeByOwnerPrefixes(CellPayloadEntries, ownerPrefixes, 'cellPayloadEntries', summary);
+    await removeBySelectors(
       Jobs,
-      (doc) => docHasUserReference(doc, normalizedUserId) || valueMatchesPrefix(doc && doc.ownerId, ownerPrefixes),
+      [...userReferenceSelectors(normalizedUserId), ...ownerPrefixSelectors(ownerPrefixes)],
       'jobs',
       summary,
     );
-    await removeByPredicate(
+    await removeBySelectors(
       DeadLetterJobs,
-      (doc) => docHasUserReference(doc, normalizedUserId) || valueMatchesPrefix(doc && doc.ownerId, ownerPrefixes),
+      [...userReferenceSelectors(normalizedUserId), ...ownerPrefixSelectors(ownerPrefixes)],
       'deadLetterJobs',
       summary,
     );
-    await removeByPredicate(
+    await removeBySelectors(
       VirtualFormulaRuns,
-      (doc) => docHasUserReference(doc, normalizedUserId) || valueMatchesPrefix(doc && doc.ownerId, ownerPrefixes),
+      [...userReferenceSelectors(normalizedUserId), ...ownerPrefixSelectors(ownerPrefixes)],
       'virtualFormulaRuns',
       summary,
     );
@@ -188,42 +185,17 @@ export async function deleteAppUserAccount(userId) {
 
   const runtimePrefixes = uniqueValues([...ownerPrefixes, ...runtimeOwnerIds]);
   if (runtimePrefixes.length) {
-    await removeByPredicate(
+    await removeBySelectors(
       JobLogs,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, runtimePrefixes) || runtimePrefixes.includes(normalizeText(doc && doc.jobId)),
+      [...ownerPrefixSelectors(runtimePrefixes), { jobId: { $in: runtimePrefixes } }],
       'jobLogs',
       summary,
     );
-    await removeByPredicate(
-      JobPayloadEntries,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, runtimePrefixes),
-      'jobPayloadEntries',
-      summary,
-    );
-    await removeByPredicate(
-      VirtualFormulaWatchers,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, runtimePrefixes),
-      'virtualFormulaWatchers',
-      summary,
-    );
-    await removeByPredicate(
-      VirtualFormulaRunSteps,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, runtimePrefixes),
-      'virtualFormulaRunSteps',
-      summary,
-    );
-    await removeByPredicate(
-      VirtualFormulaRunCommits,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, runtimePrefixes),
-      'virtualFormulaRunCommits',
-      summary,
-    );
-    await removeByPredicate(
-      VirtualFormulaRunCheckpoints,
-      (doc) => valueMatchesPrefix(doc && doc.ownerId, runtimePrefixes),
-      'virtualFormulaRunCheckpoints',
-      summary,
-    );
+    await removeByOwnerPrefixes(JobPayloadEntries, runtimePrefixes, 'jobPayloadEntries', summary);
+    await removeByOwnerPrefixes(VirtualFormulaWatchers, runtimePrefixes, 'virtualFormulaWatchers', summary);
+    await removeByOwnerPrefixes(VirtualFormulaRunSteps, runtimePrefixes, 'virtualFormulaRunSteps', summary);
+    await removeByOwnerPrefixes(VirtualFormulaRunCommits, runtimePrefixes, 'virtualFormulaRunCommits', summary);
+    await removeByOwnerPrefixes(VirtualFormulaRunCheckpoints, runtimePrefixes, 'virtualFormulaRunCheckpoints', summary);
   }
 
   await removeAndCount(AppUsers, { _id: normalizedUserId }, 'users', summary);

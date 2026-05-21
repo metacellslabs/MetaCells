@@ -14,10 +14,13 @@ import {
   issueAppAuthSession,
   issueGoogleOauthState,
   normalizeAppAuthClientType,
+  normalizeAppUsername,
   readApplePrivateKey,
   refreshAppAuthSession,
   resolveAppAuthReturnTarget,
   sanitizeAppUser,
+  setAppUsernameForUser,
+  suggestAppUsername,
   upsertAppleUser,
   upsertGoogleUser,
   verifyAppOauthState,
@@ -598,6 +601,7 @@ export function registerAppAuthRoutes(app) {
       res.json({
         enabled: true,
         user: sanitizeAppUser(authenticated.user),
+        suggestedUsername: suggestAppUsername(authenticated.user),
       });
     } catch (error) {
       sendUnauthorized(
@@ -636,6 +640,55 @@ export function registerAppAuthRoutes(app) {
         res,
         normalizeText(error && error.message) || 'Invalid or expired refresh token',
       );
+    }
+  });
+
+  app.post('/api/auth/username', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isAppAuthEnabled()) {
+      res.status(400).json({
+        error: 'Authentication is disabled',
+        errorType: 'auth-disabled',
+        statusCode: 400,
+      });
+      return;
+    }
+
+    try {
+      const authenticated = await authenticateAppRequest(req);
+      const userId = normalizeText(authenticated && authenticated.user && authenticated.user.id);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const user = await setAppUsernameForUser(userId, body.username);
+      res.json({
+        user,
+        username: normalizeAppUsername(user && user.username),
+      });
+    } catch (error) {
+      const message =
+        normalizeText(error && (error.reason || error.message)) ||
+        'Failed to choose username';
+      const normalizedMessage = message.toLowerCase();
+      const statusCode =
+        normalizedMessage.includes('auth') ||
+        normalizedMessage.includes('token') ||
+        normalizedMessage.includes('session') ||
+        normalizedMessage.includes('unauthorized')
+          ? 401
+          : normalizedMessage.includes('taken') ||
+              normalizedMessage.includes('reserved') ||
+              normalizedMessage.includes('username')
+            ? 400
+            : 500;
+      res.status(statusCode).json({
+        error: message,
+        errorType:
+          error && error.error
+            ? String(error.error)
+            : statusCode === 401
+              ? 'unauthorized'
+              : 'username-selection-failed',
+        statusCode,
+      });
     }
   });
 

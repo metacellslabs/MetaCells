@@ -93,6 +93,21 @@ function setAttachmentContentOverlayUiState(app, payload) {
   };
 }
 
+function resolveAttachmentAnchorCellContext(app, anchor) {
+  var cell =
+    anchor && anchor.closest ? anchor.closest('td[data-cell-id]') : null;
+  return {
+    sheetId:
+      typeof getVisibleSheetId === 'function'
+        ? getVisibleSheetId(app)
+        : String(app && app.activeSheetId ? app.activeSheetId : ''),
+    cellId:
+      cell && cell.dataset
+        ? String(cell.dataset.cellId || '').trim().toUpperCase()
+        : '',
+  };
+}
+
 function getAttachmentPreviewKind(attachment) {
   var source = attachment && typeof attachment === 'object' ? attachment : {};
   var type = String(source.type || '').toLowerCase();
@@ -218,7 +233,7 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
       previewKind: isHtmlPreview ? 'html' : 'text',
       sheetId: sheetId,
       cellId: cellId,
-      canShare: isHtmlPreview,
+      canShare: true,
       bodyVersion: setAttachmentContentOverlayBody(app, 'Loading...'),
     });
   publishAttachmentUiState(app);
@@ -234,7 +249,7 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
       previewKind: isHtmlPreview ? 'html' : 'text',
       sheetId: sheetId,
       cellId: cellId,
-      canShare: isHtmlPreview,
+      canShare: true,
       bodyVersion: setAttachmentContentOverlayBody(
         app,
         text || 'No extracted text content is available for this attachment.',
@@ -302,6 +317,8 @@ export function openAttachmentFilePreview(app, sheetId, cellId, anchor) {
     sourceUrl: String(sourceUrl || previewUrl || ''),
     previewKind: previewKind,
     previewName: String(attachment.name || 'attachment'),
+    sheetId: String(sheetId || ''),
+    cellId: String(cellId || '').trim().toUpperCase(),
   };
   publishAttachmentUiState(app);
 }
@@ -426,6 +443,8 @@ export function positionFloatingAttachmentPreview(app, anchor) {
     previewName: String(
       anchor.getAttribute('data-preview-name') || 'attachment',
     ),
+    sheetId: resolveAttachmentAnchorCellContext(app, anchor).sheetId,
+    cellId: resolveAttachmentAnchorCellContext(app, anchor).cellId,
   };
   publishAttachmentUiState(app);
 }

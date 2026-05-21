@@ -1,5 +1,9 @@
 import { defineFormula } from './definition.js';
 
+const INTERACT_REVIEW_STATUS_TEXT = 'Check result';
+const INTERACT_ATTACHMENT_STATUS_TEXT = 'Add file';
+const INTERACT_BUILD_PREVIEW_STATUS_TEXT = 'Build preview';
+
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -293,6 +297,105 @@ function buildPreviewFromAttachment(attachment, fallbackDisplayValue = '') {
   };
 }
 
+function isSelectFileError(error) {
+  const message = String(
+    error && (error.reason || error.message) ? (error.reason || error.message) : error || '',
+  ).trim();
+  return message === '#SELECT_FILE' || /^#SELECT_FILE\b/i.test(message);
+}
+
+function buildPendingAttachmentPreview(engine, options, fallbackDisplayValue = '') {
+  const appliedAIResultsByCell =
+    options &&
+    options.appliedAIResultsByCell &&
+    typeof options.appliedAIResultsByCell === 'object'
+      ? options.appliedAIResultsByCell
+      : null;
+  const collector =
+    options && options.dependencyCollector && typeof options.dependencyCollector === 'object'
+      ? options.dependencyCollector
+      : null;
+  const snapshot =
+    collector && typeof collector.snapshot === 'function' ? collector.snapshot() : {};
+  const attachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+  for (let index = attachments.length - 1; index >= 0; index -= 1) {
+    const dependency = attachments[index] && typeof attachments[index] === 'object'
+      ? attachments[index]
+      : {};
+    const sheetId = String(dependency.sheetId || '').trim();
+    const cellId = String(dependency.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId || !engine) {
+      continue;
+    }
+    let attachment = null;
+    const appliedValue =
+      appliedAIResultsByCell &&
+      Object.prototype.hasOwnProperty.call(appliedAIResultsByCell, `${sheetId}:${cellId}`)
+        ? appliedAIResultsByCell[`${sheetId}:${cellId}`]
+        : null;
+    if (appliedValue != null && typeof engine.parseAttachmentSource === 'function') {
+      attachment = engine.parseAttachmentSource(appliedValue);
+    }
+    if (
+      !attachment &&
+      engine.storageService &&
+      typeof engine.storageService.getCellComputedValue === 'function' &&
+      typeof engine.parseAttachmentSource === 'function'
+    ) {
+      attachment = engine.parseAttachmentSource(
+        engine.storageService.getCellComputedValue(sheetId, cellId),
+      );
+    }
+    if (
+      !attachment &&
+      engine.storageService &&
+      typeof engine.storageService.getCellValue === 'function' &&
+      typeof engine.parseAttachmentSource === 'function'
+    ) {
+      attachment = engine.parseAttachmentSource(
+        engine.storageService.getCellValue(sheetId, cellId),
+      );
+    }
+    if (
+      !attachment &&
+      typeof engine.getAttachmentForCell === 'function'
+    ) {
+      try {
+        attachment = engine.getAttachmentForCell(sheetId, cellId, options);
+      } catch (error) {
+        if (!isSelectFileError(error)) throw error;
+      }
+    }
+    if (attachment) {
+      const preview = buildPreviewFromAttachment(attachment, fallbackDisplayValue);
+      if (preview) {
+        preview.pending = true;
+        return preview;
+      }
+    }
+  }
+  if (appliedAIResultsByCell && typeof engine.parseAttachmentSource === 'function') {
+    const appliedValues = Object.values(appliedAIResultsByCell);
+    for (let index = 0; index < appliedValues.length; index += 1) {
+      const attachment = engine.parseAttachmentSource(appliedValues[index]);
+      if (!attachment) continue;
+      const preview = buildPreviewFromAttachment(attachment, fallbackDisplayValue);
+      if (preview) {
+        preview.pending = true;
+        return preview;
+      }
+    }
+  }
+  return {
+    kind: 'attachment',
+    value: '',
+    rawValue: '',
+    displayValue: normalizeText(fallbackDisplayValue) || INTERACT_ATTACHMENT_STATUS_TEXT,
+    attachment: null,
+    pending: true,
+  };
+}
+
 function normalizePreviewAttachment(attachment) {
   const source = asPlainObject(attachment);
   if (!Object.keys(source).length) return null;
@@ -319,9 +422,12 @@ export function buildInteractPreviewFromValue(engine, value) {
       : null;
   if (attachment) {
     const type = String(attachment.type || '').toLowerCase();
+    const generatedAs = normalizeText(attachment.generatedAs).toUpperCase();
     return {
       kind:
-        type.indexOf('video/') === 0
+        generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0
+          ? 'html'
+          : type.indexOf('video/') === 0
           ? 'video'
           : type.indexOf('image/') === 0
             ? 'image'
@@ -345,6 +451,11 @@ export function buildInteractPreviewFromValue(engine, value) {
     attachment: null,
     pending: rawValue === '...',
   };
+}
+
+function isPendingPreviewValue(value) {
+  const text = String(value == null ? '' : value).trim();
+  return text === '...' || text === '(manual: click Update)';
 }
 
 export function buildInteractSpec(engine, sheetId, cellId, options) {
@@ -432,24 +543,81 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
     effectiveFormulaSource = `${topLevel.formulaName}(${nextArgs.join(', ')})`;
   }
 
-  const previewValue = evaluateExpression(
-    engine,
-    sheetId,
-    cellId,
-    effectiveFormulaSource,
-    {
-      ...(options && typeof options === 'object' ? options : {}),
-      interactionQueueMeta: asPlainObject(
-        options && options.interactionQueueMeta,
-      ),
-      interactionCurrentHtml: String(interactionState.currentHtml || ''),
-      interactionCurrentPreview: asPlainObject(interactionState.preview),
-    },
+  let previewValue = '';
+  let pendingAttachmentPreview = null;
+  const previewOptions = {
+    ...(options && typeof options === 'object' ? options : {}),
+    interactionQueueMeta: asPlainObject(
+      options && options.interactionQueueMeta,
+    ),
+    interactionCurrentHtml: String(interactionState.currentHtml || ''),
+    interactionCurrentPreview: asPlainObject(interactionState.preview),
+  };
+  const directPreviewMention = parseMentionToken(effectiveFormulaSource);
+  const appliedAIResultsByCell =
+    previewOptions.appliedAIResultsByCell &&
+    typeof previewOptions.appliedAIResultsByCell === 'object'
+      ? previewOptions.appliedAIResultsByCell
+      : null;
+  const directPreviewKey = directPreviewMention
+    ? `${String(sheetId || '').trim()}:${directPreviewMention.toUpperCase()}`
+    : '';
+  const hasDirectAppliedPreview = !!(
+    directPreviewKey &&
+    appliedAIResultsByCell &&
+    Object.prototype.hasOwnProperty.call(appliedAIResultsByCell, directPreviewKey)
   );
+  if (directPreviewMention && appliedAIResultsByCell) {
+    if (hasDirectAppliedPreview) {
+      previewValue = String(
+        appliedAIResultsByCell[directPreviewKey] == null
+          ? ''
+          : appliedAIResultsByCell[directPreviewKey],
+      );
+    }
+  }
+  let waitingForPreviewDependency = false;
+  try {
+    if (!previewValue) {
+      previewValue = evaluateExpression(
+        engine,
+        sheetId,
+        cellId,
+        effectiveFormulaSource,
+        previewOptions,
+      );
+    }
+  } catch (error) {
+    if (!isSelectFileError(error)) throw error;
+    if (directPreviewMention && !hasDirectAppliedPreview) {
+      waitingForPreviewDependency = true;
+      pendingAttachmentPreview = {
+        kind: 'text',
+        value: '',
+        rawValue: '',
+        displayValue: INTERACT_BUILD_PREVIEW_STATUS_TEXT,
+        attachment: null,
+        pending: true,
+      };
+    } else {
+      pendingAttachmentPreview = buildPendingAttachmentPreview(
+        engine,
+        previewOptions,
+        INTERACT_REVIEW_STATUS_TEXT,
+      );
+    }
+  }
+  if (
+    directPreviewMention &&
+    !hasDirectAppliedPreview &&
+    isPendingPreviewValue(previewValue)
+  ) {
+    waitingForPreviewDependency = true;
+  }
   const preview = {
     iteration: Math.max(1, Number(interactionState.iteration) || revisions.length + 1),
     status: 'ready',
-    ...buildInteractPreviewFromValue(engine, previewValue),
+    ...(pendingAttachmentPreview || buildInteractPreviewFromValue(engine, previewValue)),
   };
   if (
     primaryAttachmentPreview &&
@@ -480,6 +648,7 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
     revisions,
     chat,
     preview,
+    waitingForPreviewDependency,
     rewriteStrategy: 'self_contained_formula',
   };
 }
@@ -505,10 +674,20 @@ export default defineFormula({
         : null;
     const interactionSpec = buildInteractSpec(engine, sheetId, cellId, options);
     if (runtimeMeta && typeof runtimeMeta === 'object' && interactionSpec) {
+      if (interactionSpec.waitingForPreviewDependency === true) {
+        runtimeMeta.displayValue = INTERACT_BUILD_PREVIEW_STATUS_TEXT;
+        return '...';
+      }
+      const preview =
+        interactionSpec.preview && typeof interactionSpec.preview === 'object'
+          ? interactionSpec.preview
+          : {};
+      const previewDisplayValue =
+        normalizeText(preview.displayValue) || INTERACT_REVIEW_STATUS_TEXT;
       runtimeMeta.displayValue =
-        normalizeText(
-          interactionSpec.preview && interactionSpec.preview.displayValue,
-        ) || 'Waiting for review';
+        preview.pending === true && !preview.attachment
+          ? INTERACT_REVIEW_STATUS_TEXT
+          : previewDisplayValue;
       runtimeMeta.actionFormulaInvocation = {
         pending: true,
         kind: 'interact',
@@ -517,7 +696,7 @@ export default defineFormula({
           options && typeof options === 'object'
             ? String(options.actionActorId || '').trim()
             : '',
-        statusText: 'Waiting for review',
+        statusText: INTERACT_REVIEW_STATUS_TEXT,
         title: 'Review generated result',
         originLabel: `${String(sheetId || '').trim()}!${String(cellId || '').trim().toUpperCase()}`,
         interactionSpec,

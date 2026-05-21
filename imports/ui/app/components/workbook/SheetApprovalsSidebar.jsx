@@ -3,7 +3,8 @@ import { ActionRequestCard } from '../actions/ActionRequestCard.jsx';
 import {
   InteractRequestThread,
   buildInteractRequestCardSummary,
-  buildInteractRequestOriginLabel,
+  buildInteractRequestSourceLabel,
+  normalizeInteractReviewText,
 } from '../actions/InteractRequestThread.jsx';
 
 export function SheetApprovalsSidebar({
@@ -32,14 +33,14 @@ export function SheetApprovalsSidebar({
 }) {
   const approvalSidebarSubtitle =
     activeInteractionRequest
-      ? buildInteractRequestOriginLabel(activeInteractionRequest)
+      ? buildInteractRequestSourceLabel(activeInteractionRequest)
       : mode === 'archive'
         ? visibleApprovalRequests.length
           ? `${visibleApprovalRequests.length} confirmed`
           : 'No confirmed approvals'
         : visibleApprovalRequests.length
-          ? `${visibleApprovalRequests.length} pending`
-          : 'No pending approvals';
+          ? `${visibleApprovalRequests.length} to decide`
+          : 'No requests';
 
   return (
     <>
@@ -50,7 +51,7 @@ export function SheetApprovalsSidebar({
         <div className="sheet-approvals-sidebar__header">
           <div>
             <h2 className="sheet-approvals-sidebar__title">
-              {activeInteractionRequest ? 'Review' : 'Approvals'}
+              {activeInteractionRequest ? 'Generated result' : 'Requests'}
             </h2>
             <p className="sheet-approvals-sidebar__subtitle">
               {approvalSidebarSubtitle}
@@ -139,17 +140,38 @@ export function SheetApprovalsSidebar({
                       return (
                         <button
                           type="button"
-                          className="interact-panel__request-item"
+                          className={`interact-panel__request-item${
+                            summary.thumbnailUrl ? ' has-preview' : ''
+                          }`}
                           onClick={() =>
                             setActiveInteractionRequestId(
                               String(request && request._id ? request._id : ''),
                             )
                           }
                         >
+                          {summary.thumbnailUrl ? (
+                            <div className="interact-panel__request-preview" aria-hidden="true">
+                              {summary.thumbnailKind === 'video' ? (
+                                <video
+                                  className="interact-panel__request-preview-media"
+                                  src={summary.thumbnailUrl}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                />
+                              ) : (
+                                <img
+                                  className="interact-panel__request-preview-media"
+                                  src={summary.thumbnailUrl}
+                                  alt=""
+                                />
+                              )}
+                            </div>
+                          ) : null}
                           <div className="interact-panel__request-main">
                             <div className="interact-panel__request-top">
                               <div className="interact-panel__request-title">
-                                {buildInteractRequestOriginLabel(request)}
+                                {summary.title || 'Generated result'}
                               </div>
                               {summary.kindLabel ? (
                                 <span className="interact-panel__request-kind">
@@ -158,22 +180,13 @@ export function SheetApprovalsSidebar({
                               ) : null}
                             </div>
                             <div className="interact-panel__request-headline">
-                              {summary.headline || 'Waiting for review'}
+                              {summary.headline || 'Check result'}
                             </div>
                             {summary.detail ? (
                               <div className="interact-panel__request-detail">
                                 {summary.detail}
                               </div>
                             ) : null}
-                          </div>
-                          <div className="interact-panel__request-meta">
-                            <span className="interact-panel__status">
-                              {String(
-                                request && request.statusText
-                                  ? request.statusText
-                                  : 'Waiting for review',
-                              )}
-                            </span>
                           </div>
                         </button>
                       );
@@ -204,7 +217,7 @@ export function SheetApprovalsSidebar({
             <div className="sheet-approvals-sidebar__empty">
               {mode === 'archive'
                 ? 'No confirmed approvals.'
-                : 'No pending approvals.'}
+                : 'No requests.'}
             </div>
           )}
         </div>

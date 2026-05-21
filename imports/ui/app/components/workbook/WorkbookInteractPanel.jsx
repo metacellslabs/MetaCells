@@ -29,6 +29,39 @@ function buildOriginLabel(request) {
   return sheetId && cellId ? `${sheetId}!${cellId}` : cellId || '';
 }
 
+function buildSourceLabel(request) {
+  const source = asObject(request);
+  const cellId = String(source.cellId || '').trim().toUpperCase();
+  if (cellId) return `Source cell ${cellId}`;
+  return buildOriginLabel(request) || 'Source cell';
+}
+
+function isPlainCellFormula(value) {
+  return /^@?[A-Z]+[0-9]+$/i.test(String(value || '').trim());
+}
+
+function isNoisyInteractMessage(value) {
+  const text = String(value || '').trim();
+  return /^Wrapped formula:/i.test(text) && /Please review these inputs first/i.test(text);
+}
+
+function normalizeReviewText(value, fallback = 'Check result') {
+  const text = String(value || '').trim();
+  if (!text) return fallback;
+  if (/^Waiting for review$/i.test(text)) return 'Check result';
+  if (/^Waiting for file attachment$/i.test(text)) return 'Open preview';
+  if (/^Waiting for confirmation$/i.test(text)) return 'Confirm or cancel';
+  if (/^Preview is being prepared$/i.test(text)) return 'Open preview';
+  if (text.indexOf('__ATTACHMENT__:') === 0) return fallback;
+  return text;
+}
+
+function isPlaceholderPreviewText(value) {
+  return /^(?:Check result|Open preview|Load preview|Add file)$/i.test(
+    String(value || '').trim(),
+  );
+}
+
 function buildPreviewMedia(preview) {
   const source = asObject(preview);
   const attachment = asObject(source.attachment);
@@ -49,6 +82,7 @@ function buildPreviewMedia(preview) {
 function formatChatMessage(item) {
   const source = asObject(item);
   const text = String(source.text || '').trim();
+  if (isNoisyInteractMessage(text)) return '';
   if (text) return text;
   if (source.kind === 'progress') return 'Updating preview';
   return '';
@@ -66,9 +100,10 @@ function buildRequestPreviewText(request) {
   }
 
   const preview = asObject(interaction.preview);
-  return String(
-    preview.displayValue || preview.value || source.statusText || 'Waiting for review',
-  ).trim();
+  return normalizeReviewText(
+    preview.displayValue || preview.value || source.statusText,
+    'Check result',
+  );
 }
 
 function buildSlotSummary(slots) {
@@ -79,11 +114,33 @@ function buildSlotSummary(slots) {
   return items.join('  •  ').trim();
 }
 
+function inferRequestTitle(preview, wrappedFormula) {
+  const kind = String(preview && preview.kind ? preview.kind : '').trim().toLowerCase();
+  const formula = String(wrappedFormula || '').trim().toLowerCase();
+  const attachment = asObject(preview && preview.attachment);
+  const type = String(attachment.type || '').trim().toLowerCase();
+  const generatedAs = String(attachment.generatedAs || '').trim().toUpperCase();
+  if (
+    kind === 'html' ||
+    generatedAs === 'WEBSITE' ||
+    type.indexOf('text/html') === 0 ||
+    formula.indexOf('webpage') >= 0 ||
+    formula.indexOf('website') >= 0 ||
+    /^@?[A-Z]+[0-9]+$/i.test(String(wrappedFormula || '').trim())
+  ) {
+    return 'Generated page';
+  }
+  if (kind === 'image') return 'Generated image';
+  if (kind === 'video') return 'Generated video';
+  return 'Generated result';
+}
+
 function formatKindLabel(value) {
   const normalized = String(value || '').trim().toLowerCase();
   if (!normalized) return '';
-  if (normalized === 'runtime-step') return 'Runtime review';
+  if (normalized === 'runtime-step') return 'Run step';
   if (normalized === 'ai-value') return 'AI value';
+  if (normalized === 'attachment') return 'Preview';
   return normalized
     .split(/[-_\s]+/)
     .filter(Boolean)
@@ -99,25 +156,54 @@ function buildRequestCardSummary(request) {
   const wrappedFormula = String(
     interaction.wrappedFormulaSource || interaction.effectiveFormulaSource || '',
   ).trim();
-  const previewText = String(preview.displayValue || preview.value || '').trim();
+  const previewText = normalizeReviewText(preview.displayValue || preview.value, '');
+  const thumbnailUrl = buildPreviewMedia(preview);
+  const thumbnailKind = String(preview.kind || '').trim().toLowerCase();
   const slotSummary = buildSlotSummary(interaction.slots);
   const kindLabel =
-    formatKindLabel(preview.kind) ||
-    formatKindLabel(interaction.sourceKind) ||
-    'Review';
+    thumbnailUrl ? formatKindLabel(preview.kind) : '';
+  const sourceLabel = buildSourceLabel(request);
+  const statusText = normalizeReviewText(source.statusText, 'Check result');
+  const title = inferRequestTitle(preview, wrappedFormula);
+  const headline =
+    thumbnailUrl && previewText && !isPlaceholderPreviewText(previewText)
+      ? previewText
+      : statusText === 'Updating preview'
+        ? 'Updating preview'
+        : preview.pending === true || isPlaceholderPreviewText(previewText)
+          ? 'Open to review'
+          : previewText || statusText;
+  const isCellReference = isPlainCellFormula(wrappedFormula);
+
+  if (isCellReference) {
+    return {
+      kindLabel,
+      title,
+      headline,
+      detail: sourceLabel,
+      thumbnailUrl,
+      thumbnailKind,
+    };
+  }
 
   if (wrappedFormula) {
     return {
       kindLabel,
-      headline: wrappedFormula,
-      detail: previewText || slotSummary || String(source.statusText || 'Waiting for review').trim(),
+      title,
+      headline: slotSummary || headline,
+      detail: sourceLabel,
+      thumbnailUrl,
+      thumbnailKind,
     };
   }
 
   return {
     kindLabel,
-    headline: previewText || 'Review this runtime step',
-    detail: slotSummary || String(source.statusText || 'Waiting for review').trim(),
+    title,
+    headline,
+    detail: slotSummary || sourceLabel,
+    thumbnailUrl,
+    thumbnailKind,
   };
 }
 
@@ -253,13 +339,23 @@ function buildArtifactPreviewDescriptor(preview) {
   };
 }
 
+function authorizeHtmlAssetUrls(html) {
+  return String(html || '').replace(
+    /\b(src|href)\s*=\s*(["'])(\/artifacts\/[^"'?#\s]+(?:\?[^"']*)?(?:#[^"']*)?)\2/gi,
+    (match, attr, quote, url) => {
+      const authorizedUrl = buildAppAuthAssetUrl(url);
+      return `${attr}=${quote}${authorizedUrl || url}${quote}`;
+    },
+  );
+}
+
 function renderArtifactPreviewContent(descriptor, contentState, fullscreen) {
   if (!descriptor) return null;
   const className = fullscreen
     ? 'interact-panel__artifact-fullscreen-body'
     : 'interact-panel__artifact-body';
   if (descriptor.pending) {
-    return <div className={`${className} interact-panel__artifact-placeholder`}>Preview is being prepared</div>;
+    return <div className={`${className} interact-panel__artifact-placeholder`}>Load preview</div>;
   }
   if (descriptor.kind === 'html') {
     const body = String(
@@ -279,7 +375,7 @@ function renderArtifactPreviewContent(descriptor, contentState, fullscreen) {
       <iframe
         className={`${className} interact-panel__artifact-frame`}
         title={descriptor.title || 'HTML preview'}
-        srcDoc={body}
+        srcDoc={authorizeHtmlAssetUrls(body)}
         sandbox=""
       />
     );
@@ -436,9 +532,26 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
   const wrappedFormula = String(
     interaction.wrappedFormulaSource || interaction.effectiveFormulaSource || '',
   ).trim();
-  const previewText = String(
-    preview.displayValue || preview.value || 'Preview is being prepared',
-  ).trim();
+  const previewText = normalizeReviewText(
+    preview.displayValue || preview.value || 'Open preview',
+    'Open preview',
+  );
+  const activeStatusText = normalizeReviewText(
+    activeRequest && activeRequest.statusText,
+    'Check result',
+  );
+  const activeSourceLabel = buildSourceLabel(activeRequest);
+  const visibleChat = useMemo(
+    () => chat
+      .map((item, index) => ({
+        item,
+        index,
+        messageText: formatChatMessage(item),
+        role: String(item && item.role ? item.role : 'assistant').toLowerCase(),
+      }))
+      .filter((item) => item.messageText),
+    [chat],
+  );
 
   useEffect(() => {
     if (!activeRequestId) return;
@@ -632,22 +745,21 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
               Back
             </button>
             <div className="interact-panel__title-wrap">
-              <h2 className="interact-panel__title">Review</h2>
+              <h2 className="interact-panel__title">Generated result</h2>
               <div className="interact-panel__meta">
                 <button
                   type="button"
                   className="interact-panel__link"
                   onClick={handleOpenOrigin}
                 >
-                  {buildOriginLabel(activeRequest)}
+                  {activeSourceLabel}
                 </button>
-                {visibleSheetId ? <span>{visibleSheetId}</span> : null}
               </div>
             </div>
           </div>
           <div className="interact-panel__status-row">
             <span className="interact-panel__status">
-              {String(activeRequest.statusText || 'Waiting for review')}
+              {activeStatusText}
             </span>
             {errorText ? <span className="interact-panel__error">{errorText}</span> : null}
           </div>
@@ -655,12 +767,16 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
           <div ref={messagesRef} className="interact-panel__messages">
             <div className="interact-panel__message-row interact-panel__message-row--assistant">
               <div className="interact-panel__bubble interact-panel__bubble--preview">
-                <div className="interact-panel__bubble-meta">Inputs review</div>
+                <div className="interact-panel__bubble-meta">Preview</div>
                 {wrappedFormula ? (
-                  <div className="interact-panel__quote">
-                    <div className="interact-panel__quote-label">Wrapped formula</div>
-                    <div className="interact-panel__quote-text">{wrappedFormula}</div>
-                  </div>
+                  isPlainCellFormula(wrappedFormula) ? (
+                    null
+                  ) : (
+                    <div className="interact-panel__quote">
+                      <div className="interact-panel__quote-label">Source formula</div>
+                      <div className="interact-panel__quote-text">{wrappedFormula}</div>
+                    </div>
+                  )
                 ) : null}
                 {normalizedSlots.length ? (
                   <div className="interact-panel__quote-fields">
@@ -702,7 +818,7 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
                 {artifactPreview ? (
                   <div className="interact-panel__quote interact-panel__artifact">
                     <div className="interact-panel__artifact-head">
-                      <div className="interact-panel__quote-label">Current run preview</div>
+                      <div className="interact-panel__quote-label">Preview</div>
                       <button
                         type="button"
                         className="interact-panel__artifact-fullscreen"
@@ -744,9 +860,11 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
                       <div className="interact-panel__quote-text">{previewText}</div>
                     ) : null}
                   </div>
-                ) : (previewKind === 'image' || previewKind === 'video' || previewText) ? (
+                ) : (previewKind === 'image' ||
+                  previewKind === 'video' ||
+                  (previewText && !isPlaceholderPreviewText(previewText))) ? (
                   <div className="interact-panel__quote">
-                    <div className="interact-panel__quote-label">Current run preview</div>
+                    <div className="interact-panel__quote-label">Preview</div>
                     {previewKind === 'image' && previewMediaUrl ? (
                       <img className="interact-panel__bubble-media" src={previewMediaUrl} alt="" />
                     ) : null}
@@ -766,11 +884,8 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
               </div>
             </div>
 
-            {chat.length ? (
-              chat.map((item, index) => {
-                const messageText = formatChatMessage(item);
-                if (!messageText) return null;
-                const role = String(item && item.role ? item.role : 'assistant').toLowerCase();
+            {visibleChat.length ? (
+              visibleChat.map(({ item, index, messageText, role }) => {
                 return (
                   <div
                     key={`${role}:${index}`}
@@ -785,7 +900,7 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
             ) : (
               <div className="interact-panel__message-row interact-panel__message-row--assistant">
                 <div className="interact-panel__bubble interact-panel__bubble--assistant interact-panel__bubble--empty">
-                  The assistant will tell you what to clarify. Reply with changes or confirm when ready.
+                  Ask for changes, or confirm when it looks right.
                 </div>
               </div>
             )}
@@ -874,15 +989,15 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
         <>
           <div className="interact-panel__head">
             <div className="interact-panel__title-wrap">
-              <h2 className="interact-panel__title">Reviews</h2>
+              <h2 className="interact-panel__title">Requests</h2>
               <div className="interact-panel__meta">
-                <span>{requests.length} pending</span>
+                <span>{requests.length} to decide</span>
                 {errorText ? <span className="interact-panel__error">{errorText}</span> : null}
               </div>
             </div>
           </div>
 
-          <div className="interact-panel__request-list" role="list" aria-label="Pending review chats">
+          <div className="interact-panel__request-list" role="list" aria-label="Open requests">
             {requests.map((item, index) => {
               const requestId = String(item && item._id ? item._id : '');
               const summary = buildRequestCardSummary(item);
@@ -890,27 +1005,45 @@ export function WorkbookInteractPanel({ workbookUiState, appRef }) {
                 <button
                   key={requestId || `request-${index}`}
                   type="button"
-                  className="interact-panel__request-item"
+                  className={`interact-panel__request-item${
+                    summary.thumbnailUrl ? ' has-preview' : ''
+                  }`}
                   onClick={() => handleOpenRequest(requestId)}
                 >
+                  {summary.thumbnailUrl ? (
+                    <div className="interact-panel__request-preview" aria-hidden="true">
+                      {summary.thumbnailKind === 'video' ? (
+                        <video
+                          className="interact-panel__request-preview-media"
+                          src={summary.thumbnailUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                        />
+                      ) : (
+                        <img
+                          className="interact-panel__request-preview-media"
+                          src={summary.thumbnailUrl}
+                          alt=""
+                        />
+                      )}
+                    </div>
+                  ) : null}
                   <div className="interact-panel__request-main">
                     <div className="interact-panel__request-top">
-                      <div className="interact-panel__request-title">{buildOriginLabel(item)}</div>
+                      <div className="interact-panel__request-title">
+                        {summary.title || 'Generated result'}
+                      </div>
                       {summary.kindLabel ? (
                         <span className="interact-panel__request-kind">{summary.kindLabel}</span>
                       ) : null}
                     </div>
                     <div className="interact-panel__request-headline">
-                      {summary.headline || 'Waiting for review'}
+                      {summary.headline || 'Check result'}
                     </div>
                     {summary.detail ? (
                       <div className="interact-panel__request-detail">{summary.detail}</div>
                     ) : null}
-                  </div>
-                  <div className="interact-panel__request-meta">
-                    <span className="interact-panel__status">
-                      {String(item && item.statusText ? item.statusText : 'Waiting for review')}
-                    </span>
                   </div>
                 </button>
               );

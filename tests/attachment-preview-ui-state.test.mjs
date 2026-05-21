@@ -255,7 +255,7 @@ test('attachment content preview formats generated XLSX payloads', async () => {
     previewKind: 'text',
     sheetId: 'sheet-1',
     cellId: 'H11',
-    canShare: false,
+    canShare: true,
     bodyVersion: 2,
   });
 });
@@ -352,7 +352,7 @@ test('attachment content preview prefers artifact text over inline attachment pl
       previewKind: 'text',
       sheetId: 'sheet-1',
       cellId: 'B4',
-      canShare: false,
+      canShare: true,
       bodyVersion: 2,
     });
   } finally {
@@ -404,7 +404,7 @@ test('attachment content preview prefers artifact text over binary-like inline c
       previewKind: 'text',
       sheetId: 'sheet-1',
       cellId: 'C7',
-      canShare: false,
+      canShare: true,
       bodyVersion: 2,
     });
   } finally {

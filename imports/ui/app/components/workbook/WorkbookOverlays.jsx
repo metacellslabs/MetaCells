@@ -164,6 +164,28 @@ export function WorkbookAttachmentOverlays({ workbookUiState, appRef }) {
               )}
             </div>
             <div className="floating-attachment-preview-actions">
+              {previewUi.sheetId && previewUi.cellId ? (
+                <button
+                  type="button"
+                  className="floating-attachment-preview-link"
+                  title="Copy public link"
+                  aria-label="Copy public link"
+                  onClick={() => {
+                    if (appRef?.current?.copyPublicWebsiteCellLink) {
+                      appRef.current.copyPublicWebsiteCellLink({
+                        sheetId: previewUi.sheetId,
+                        cellId: previewUi.cellId,
+                      });
+                    }
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L11 4.93" />
+                    <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13 19.07" />
+                  </svg>
+                  <span>Public link</span>
+                </button>
+              ) : null}
               <a
                 className="floating-attachment-preview-fullscreen"
                 href={previewSourceUrl}

@@ -6,16 +6,27 @@ import { FormulaEngine } from '../imports/engine/formula-engine.js';
 function createFormulaEngine(
   cells,
   cellIds = Object.keys(cells || {}),
-  { namedCells = {}, aiService = null, displayValues = {} } = {},
+  { namedCells = {}, aiService = null, displayValues = {}, computedValues = {} } = {},
 ) {
   const normalizedCells = cells && typeof cells === 'object' ? cells : {};
   const normalizedNamedCells =
     namedCells && typeof namedCells === 'object' ? namedCells : {};
   const normalizedDisplayValues =
     displayValues && typeof displayValues === 'object' ? displayValues : {};
+  const normalizedComputedValues =
+    computedValues && typeof computedValues === 'object' ? computedValues : {};
   const storageService = {
+    listAllCellIds() {
+      return Object.keys(normalizedCells).map((cellId) => ({
+        sheetId: 'sheet-1',
+        cellId,
+      }));
+    },
     getCellValue(_sheetId, cellId) {
       return normalizedCells[String(cellId || '').toUpperCase()] || '';
+    },
+    getCellComputedValue(_sheetId, cellId) {
+      return normalizedComputedValues[String(cellId || '').toUpperCase()] || '';
     },
     getCellDisplayValue(_sheetId, cellId) {
       const normalizedCellId = String(cellId || '').toUpperCase();
@@ -105,6 +116,92 @@ test('INTERACT preview evaluation reuses normalized formula errors for nested fo
     () => formulaEngine.evaluateCell('sheet-1', 'A1', {}, { runtimeMeta: {} }),
     /Formula syntax error: Unknown function "INTERAC"/,
   );
+});
+
+test('INTERACT keeps pending attachment previews pending inside runtime NEWFORMULA', () => {
+  const pendingImage =
+    '__ATTACHMENT__:' +
+    JSON.stringify({
+      name: 'pet-logo.png',
+      type: 'image/png',
+      content: '',
+      generated: true,
+      pending: true,
+      statusText: 'Generating image...',
+    });
+  const formulaEngine = createFormulaEngine(
+    {
+      B8: 'pet shop for kids!',
+      B9: '=IMAGE("make a logo for @B8")',
+      B11: '=INTERACT(INSTAGRAM_POST(@B9, "Launch day"))',
+      B12: '=NEWFORMULA("MYPOST", @B8, @B11)',
+      E11: '=MYPOST("ai agency for tall people")',
+    },
+    ['B8', 'B9', 'B11', 'B12', 'E11'],
+    {
+      aiService: {
+        getMode() {
+          return 'auto';
+        },
+        generateImageAttachment() {
+          return pendingImage;
+        },
+      },
+    },
+  );
+
+  const runtimeMeta = {};
+  const result = formulaEngine.evaluateCell('sheet-1', 'E11', {}, { runtimeMeta });
+
+  assert.equal(result, '');
+  assert.equal(runtimeMeta.virtualFormulaInvocation.pending, true);
+  assert.equal(runtimeMeta.virtualFormulaInvocation.definitionName, 'MYPOST');
+  assert.equal(runtimeMeta.actionFormulaInvocation.pending, true);
+  assert.equal(runtimeMeta.actionFormulaInvocation.interactionSpec.preview.pending, true);
+  assert.equal(runtimeMeta.displayValue, 'Check result');
+  assert.notEqual(
+    runtimeMeta.actionFormulaInvocation.interactionSpec.preview.displayValue,
+    '#ERROR',
+  );
+});
+
+test('INTERACT direct cell preview does not fall back to dependency attachments', () => {
+  const dependencyImage =
+    '__ATTACHMENT__:' +
+    JSON.stringify({
+      name: 'logo.png',
+      type: 'image/png',
+      content: '',
+      generated: true,
+      pending: false,
+      binaryArtifactId: 'image-artifact',
+    });
+  const formulaEngine = createFormulaEngine(
+    {
+      B9: '=IMAGE("make a logo")',
+      B10: '...',
+      B11: '=INTERACT(@B10)',
+    },
+    ['B9', 'B10', 'B11'],
+    {
+      computedValues: {
+        B9: dependencyImage,
+        B10: '...',
+      },
+    },
+  );
+
+  const runtimeMeta = {};
+  const result = formulaEngine.evaluateCell('sheet-1', 'B11', {}, {
+    runtimeMeta,
+    appliedAIResultsByCell: {
+      'sheet-1:B9': dependencyImage,
+    },
+  });
+
+  assert.equal(result, '...');
+  assert.equal(runtimeMeta.displayValue, 'Build preview');
+  assert.equal(runtimeMeta.actionFormulaInvocation, undefined);
 });
 
 test('plain text cells expand resolvable mentions before VIDEO consumes @A1', () => {

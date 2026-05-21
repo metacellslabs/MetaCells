@@ -262,6 +262,25 @@ export const recalcMethods = {
     return '...';
   },
 
+  shouldRetryEffectfulFormulaCachedResult(sheetId, cellId, cachedResult) {
+    void sheetId;
+    void cellId;
+    if (!this.parseAttachmentSource) return false;
+    var attachment = this.parseAttachmentSource(cachedResult);
+    if (!attachment) return false;
+    if (attachment.pending !== true && attachment.converting !== true) {
+      return false;
+    }
+    if (String(attachment.error || '').trim()) return false;
+    if (String(attachment.startedAt || '').trim()) return false;
+    if (String(attachment.attachmentRequestId || '').trim()) return false;
+    if (String(attachment.contentArtifactId || '').trim()) return false;
+    if (String(attachment.binaryArtifactId || '').trim()) return false;
+    if (String(attachment.downloadUrl || '').trim()) return false;
+    if (String(attachment.previewUrl || '').trim()) return false;
+    return attachment.generated === true;
+  },
+
   triggerRecalc(sheetId, targetCellId, stack) {
     try {
       console.info('[recalc] triggerRecalc now', {

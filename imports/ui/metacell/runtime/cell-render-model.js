@@ -5,6 +5,7 @@ import {
 } from '../../../lib/cell-reference.js';
 import {
   getAIResultMode,
+  isExplicitAsyncAIFormula,
   isAIFormula,
   isGeneratedAIResultSource,
 } from '../../../lib/ai-formula.js';
@@ -126,6 +127,15 @@ export function getCellFormatMeta(app, sheetId, cellId) {
         'currency_gbp',
       ].indexOf(format) >= 0,
   };
+}
+
+function normalizeActionCellDisplayValue(value) {
+  var text = String(value == null ? '' : value).trim();
+  if (!text) return value;
+  if (/^Waiting for review$/i.test(text)) return 'Check result';
+  if (/^Waiting for file attachment$/i.test(text)) return 'Add file';
+  if (/^Waiting for confirmation(?:\s*\(.+\))?$/i.test(text)) return 'Confirm or cancel';
+  return value;
 }
 
 export function formatCellDisplay(app, sheetId, cellId, displayValue, options) {
@@ -419,7 +429,10 @@ export function isAISpillSourceRaw(rawValue, metaValue) {
 }
 
 export function isAIFormulaRaw(rawValue, metaValue) {
-  return isAIFormula(rawValue, metaValue);
+  return (
+    isAIFormula(rawValue, metaValue) ||
+    isExplicitAsyncAIFormula(rawValue, metaValue)
+  );
 }
 
 function isProgressDisplayText(value) {
@@ -719,6 +732,9 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   );
   if (waitingDependencyMessage) {
     displayValue = waitingDependencyMessage;
+  }
+  if (!showFormulas && !attachment && !errorHint) {
+    displayValue = normalizeActionCellDisplayValue(displayValue);
   }
   if (String(displayValue || '').indexOf('#AI_ERROR:') === 0) {
     displayValue =

@@ -1132,7 +1132,7 @@ export class FormulaEngine {
     );
     Object.assign(
       context,
-      this.buildRuntimeFormulaContext(sheetId, cellId, stack, options),
+      this.buildRuntimeFormulaContext(sheetId, cellId, stack, options, context),
     );
 
     return buildFormulaEvaluationContext(context);

@@ -361,6 +361,23 @@ function isRuntimeControlledInteraction(interaction) {
   );
 }
 
+function shouldMaterializeRuntimeInteractionRequest(pendingInvocation, interaction) {
+  const current = asPlainObject(pendingInvocation);
+  if (interaction) return true;
+  if (current.deferredAction && typeof current.deferredAction === 'object') return true;
+  const kind = normalizeText(current.kind).toLowerCase();
+  return (
+    kind === 'confirm' ||
+    kind === 'action' ||
+    kind === 'human.action' ||
+    kind === 'runtime-interaction' ||
+    kind === 'review' ||
+    kind === 'approval' ||
+    kind === 'interact' ||
+    kind === 'conversation'
+  );
+}
+
 function mergeRuntimeInteractionPayload(existingInteraction, incomingInteraction) {
   const existing = normalizeInteractPayload(existingInteraction);
   const incoming = normalizeInteractPayload(incomingInteraction);
@@ -381,6 +398,133 @@ function mergeRuntimeInteractionPayload(existingInteraction, incomingInteraction
         ? incoming.control
         : existing.control,
   };
+}
+
+function buildAttachmentInteractionPreview(value, iteration = 1) {
+  const rawValue = String(value == null ? '' : value);
+  const attachment = parseAttachmentSourceValue(rawValue);
+  if (!attachment) return null;
+  const type = normalizeText(attachment.type).toLowerCase();
+  const generatedAs = normalizeText(attachment.generatedAs).toUpperCase();
+  return {
+    iteration: Math.max(1, Number(iteration) || 1),
+    status: 'ready',
+    kind:
+      generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0
+        ? 'html'
+        : type.indexOf('video/') === 0
+        ? 'video'
+        : type.indexOf('image/') === 0
+          ? 'image'
+          : 'attachment',
+    value: rawValue,
+    rawValue,
+    displayValue:
+      normalizeText(attachment.name) ||
+      normalizeText(attachment.generatedAs) ||
+      normalizeText(attachment.type) ||
+      'Generated preview',
+    attachment: {
+      kind: 'attachment',
+      name: normalizeText(attachment.name),
+      type: normalizeText(attachment.type),
+      url: normalizeText(attachment.url || attachment.downloadUrl),
+      previewUrl: normalizeText(attachment.previewUrl),
+      binaryArtifactId: normalizeText(attachment.binaryArtifactId),
+      contentArtifactId: normalizeText(attachment.contentArtifactId),
+      pending: attachment.pending === true,
+      converting: attachment.converting === true,
+      statusText: normalizeText(attachment.statusText),
+      generatedAs: normalizeText(attachment.generatedAs),
+    },
+    pending: attachment.pending === true || attachment.converting === true,
+  };
+}
+
+function hydrateInteractionPreviewFromRunOutput(interaction, run, pendingInvocation = {}) {
+  const current = normalizeInteractPayload(interaction);
+  const externalOutput = asPlainObject(run && run.externalResumeOutput);
+  const appliedByCell = asPlainObject(externalOutput.appliedAIResultsByCell);
+  const directMention = /^@?([A-Z]+[0-9]+)$/i.exec(
+    normalizeText(current.effectiveFormulaSource || current.wrappedFormulaSource),
+  );
+  const directKey = directMention && normalizeId(run && run.activeSheetId)
+    ? `${normalizeId(run.activeSheetId)}:${String(directMention[1] || '').toUpperCase()}`
+    : '';
+  if (
+    !directMention &&
+    current.preview &&
+    current.preview.attachment &&
+    current.preview.pending !== true
+  ) {
+    return current;
+  }
+  if (
+    directMention &&
+    directKey &&
+    !Object.prototype.hasOwnProperty.call(appliedByCell, directKey)
+  ) {
+    const externalSourceCellId = normalizeText(externalOutput.sourceCellId).toUpperCase();
+    const directCellId = String(directMention[1] || '').toUpperCase();
+    const preview = normalizeInteractionPreview(current.preview);
+    if (
+      externalSourceCellId &&
+      externalSourceCellId !== directCellId &&
+      normalizeText(preview.rawValue || preview.value) === normalizeText(externalOutput.resultContent)
+    ) {
+      return {
+        ...current,
+        preview: {
+          ...preview,
+          kind: 'text',
+          value: '',
+          rawValue: '',
+          displayValue: 'Check result',
+          attachment: null,
+          pending: true,
+        },
+        sourceKind: current.sourceKind || 'ai-value',
+      };
+    }
+    return current;
+  }
+  const dependencies = Array.isArray(
+    asPlainObject(pendingInvocation).dependencySnapshot &&
+      asPlainObject(pendingInvocation).dependencySnapshot.attachments,
+  )
+    ? asPlainObject(pendingInvocation).dependencySnapshot.attachments
+    : [];
+  const candidateKeys = [];
+  if (directKey) {
+    candidateKeys.push(directKey);
+  }
+  if (!directMention) {
+    dependencies.forEach((dependency) => {
+      const dep = asPlainObject(dependency);
+      const sheetId = normalizeId(dep.sheetId);
+      const cellId = normalizeText(dep.cellId).toUpperCase();
+      if (sheetId && cellId) candidateKeys.push(`${sheetId}:${cellId}`);
+    });
+    Object.keys(appliedByCell).forEach((key) => candidateKeys.push(key));
+  }
+  for (let index = 0; index < candidateKeys.length; index += 1) {
+    const key = candidateKeys[index];
+    if (!Object.prototype.hasOwnProperty.call(appliedByCell, key)) continue;
+    const preview = buildAttachmentInteractionPreview(
+      appliedByCell[key],
+      current.preview && current.preview.iteration,
+    );
+    if (!preview) continue;
+    return {
+      ...current,
+      preview,
+      sourceKind:
+        preview.kind === 'image' || preview.kind === 'video'
+          ? preview.kind
+          : current.sourceKind || 'ai-value',
+    };
+  }
+  return current;
 }
 
 function splitFormulaArgumentList(text) {
@@ -709,6 +853,8 @@ const INTERACT_INTENT_SYSTEM_PROMPT = [
   'Return JSON only. No markdown fences. No extra commentary.',
   'Understand whether the user wants to amend inputs, clarify, proceed, or cancel.',
   'If the user is ambiguous, ask a short clarification and do not apply changes.',
+  'If the latest user message is a short fragment after the assistant asked which text, area, element, or parameter to change, treat it as the answer to that clarification question and apply the previously requested change to that target.',
+  'When applying a clarification answer, write the full intended amendment in revisions, preserving quoted text literally.',
   'If the user requests concrete edits, map them onto the provided slots when possible.',
   'If the user confirms the current or amended inputs are fine, set proceed=true.',
   'Schema:',
@@ -833,6 +979,9 @@ function buildInteractIntentContext(request, interaction, userMessage) {
     : '';
   return [
     buildInteractReviewContext(request, current),
+    '',
+    'Conversation rule:',
+    'The latest user message may be an answer to the most recent assistant clarification question. Use the chat history to resolve such short replies before asking another clarification.',
     '',
     'Chat so far:',
     chat || '(none)',
@@ -1006,6 +1155,21 @@ function applyInteractIntent(interaction, intent) {
         ? true
         : next.awaitingProceedConfirmation === true;
   return next;
+}
+
+function buildInteractMessageAssistantReply(intent) {
+  const source = asPlainObject(intent);
+  if (
+    source.applyChanges === true &&
+    source.proceed !== true &&
+    source.cancel !== true
+  ) {
+    return 'Updating preview. Continue reviewing when it finishes.';
+  }
+  return (
+    normalizeText(source.assistantReply) ||
+    'Tell me what to amend, or say proceed if these inputs are fine.'
+  );
 }
 
 async function interpretInteractUserMessage(
@@ -2123,74 +2287,45 @@ async function rerunRuntimeInteractionControl(request, interaction, actorId) {
     latest &&
     ['pending', 'partially-approved'].includes(normalizeText(latest.status).toLowerCase())
   ) {
+    const rerunStatus = String(resumedRun.status || '').trim().toLowerCase();
     await ActionRequests.updateAsync(latest._id, {
       $set: {
-        status: String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-          ? 'confirmed'
-          : 'cancelled',
-        statusText: '',
-        resolvedAt: new Date(),
+        status: 'pending',
+        statusText:
+          rerunStatus === 'failed'
+            ? normalizeText(resumedRun.error) || 'Update preview'
+            : 'Check result',
         updatedAt: new Date(),
         aggregate: {
-          approvalsCount:
-            String(resumedRun.status || '').trim().toLowerCase() === 'completed' ? 1 : 0,
-          rejectionsCount:
-            String(resumedRun.status || '').trim().toLowerCase() === 'completed' ? 0 : 1,
-          pendingActorsCount: 0,
-          respondedActorsCount: 1,
+          ...asPlainObject(latest.aggregate),
+          pendingActorsCount: Math.max(
+            1,
+            Number(asPlainObject(latest.aggregate).pendingActorsCount) || 1,
+          ),
         },
         result: {
           ...asPlainObject(latest.result),
-          booleanValue:
-            String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-              ? true
-              : false,
-          resolvedBy: normalizeId(actorId) || 'local-user',
-          resolvedVia: 'runtime-rerun',
-          resolutionReason:
-            String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-              ? 'rerun-completed'
-              : 'rerun-failed',
+          booleanValue: null,
+          resolvedBy: '',
+          resolvedVia: '',
+          resolutionReason: '',
           executionError:
-            String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-              ? ''
-              : normalizeText(resumedRun.error),
+            rerunStatus === 'failed' ? normalizeText(resumedRun.error) : '',
         },
       },
+      $unset: {
+        resolvedAt: '',
+      },
     });
-    const settled = await ActionRequests.findOneAsync(latest._id);
-    if (settled) {
-      await syncActionRequestMessagesFromRequest(settled, 'runtime-rerun-settled');
-      await appendActionRequestSystemMessage(settled, {
-        role: 'system',
-        kind: 'resolution',
-        text:
-          String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-            ? 'Confirmed and completed after rerun.'
-            : 'Cancelled after rerun failed.',
-        externalId:
-          String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-            ? 'resolution:confirmed'
-            : 'resolution:cancelled',
-        payload: {
-          decision:
-            String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-              ? 'confirm'
-              : 'cancel',
-          source: 'runtime-rerun',
-        },
+    const refreshed = await ActionRequests.findOneAsync(latest._id);
+    if (refreshed) {
+      await syncActionRequestMessagesFromRequest(refreshed, 'runtime-rerun-preview');
+      publishActionsEvent('actions.request.updated', {
+        request: normalizeRequestForClient(refreshed),
+        reason: 'runtime-rerun-preview',
       });
-      publishActionsEvent(
-        String(resumedRun.status || '').trim().toLowerCase() === 'completed'
-          ? 'actions.request.resolved'
-          : 'actions.request.updated',
-        {
-          request: normalizeRequestForClient(settled),
-          reason: 'runtime-rerun-settled',
-        },
-      );
     }
-    return normalizeRequestForClient(settled || latest);
+    return normalizeRequestForClient(refreshed || latest);
   }
 
   return normalizeRequestForClient(latest || normalizedRequest);
@@ -2225,6 +2360,158 @@ async function supersedeRequestsForKey(requestKey) {
     { multi: true },
   );
   return updatedCount;
+}
+
+async function reconcilePendingRuntimeActionRequests(rows) {
+  const sourceRows = Array.isArray(rows) ? rows : [];
+  const nextRows = [];
+  for (let index = 0; index < sourceRows.length; index += 1) {
+    const row = sourceRows[index];
+    const runId = normalizeId(row && row.runId);
+    if (!runId) {
+      const workbook = await loadMergedWorkbookForActionSource(row);
+      const cell = workbook
+        ? getWorkbookCellRecord(
+            workbook,
+            normalizeId(row && row.sheetId),
+            normalizeText(row && row.cellId).toUpperCase(),
+          )
+        : null;
+      const raw = getCellSourceText(cell);
+      const staleDirectInteraction = !!(
+        isInteractionRequestKind(row && row.kind) &&
+        /^=/.test(String(raw || '').trim()) &&
+        !/(^|[^A-Za-z0-9_])(CONFIRM|INTERACT)\s*\(/i.test(String(raw || ''))
+      );
+      const currentRunCheck = await checkActionRequestCellRunCurrent(
+        normalizeRequestForClient(row),
+      );
+      if (staleDirectInteraction || !currentRunCheck.current) {
+        await ActionRequests.updateAsync(row._id, {
+          $set: {
+            status: 'superseded',
+            statusText: staleDirectInteraction
+              ? 'Source cell no longer has a direct confirmation'
+              : 'Source cell changed before confirmation',
+            supersededAt: new Date(),
+            updatedAt: new Date(),
+          },
+        });
+        await ActionDeliveries.updateAsync(
+          {
+            requestId: normalizeId(row._id),
+            status: { $in: ['pending', 'delivered'] },
+          },
+          {
+            $set: {
+              status: 'superseded',
+              supersededAt: new Date(),
+              updatedAt: new Date(),
+            },
+          },
+          { multi: true },
+        );
+        const updated = await ActionRequests.findOneAsync(row._id);
+        publishActionsEvent('actions.request.updated', {
+          request: normalizeRequestForClient(updated || row),
+          reason: 'stale-cell-run',
+        });
+        continue;
+      }
+      nextRows.push(row);
+      continue;
+    }
+    const run = await VirtualFormulaRuns.findByIdAsync(runId);
+    const runStatus = normalizeText(run && run.status).toLowerCase();
+    if (!run || runStatus !== 'waiting') {
+      await ActionRequests.updateAsync(row._id, {
+        $set: {
+          status: 'superseded',
+          statusText: 'Runtime run is no longer waiting for confirmation',
+          supersededAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+      await ActionDeliveries.updateAsync(
+        {
+          requestId: normalizeId(row._id),
+          status: { $in: ['pending', 'delivered'] },
+        },
+        {
+          $set: {
+            status: 'superseded',
+            supersededAt: new Date(),
+            updatedAt: new Date(),
+          },
+        },
+        { multi: true },
+      );
+      const updated = await ActionRequests.findOneAsync(row._id);
+      publishActionsEvent('actions.request.updated', {
+        request: normalizeRequestForClient(updated || row),
+        reason: 'runtime-run-not-waiting',
+      });
+      continue;
+    }
+
+    const runStatusText = normalizeText(run.statusText);
+    if (isInteractionRequestKind(row && row.kind)) {
+      const waitStep = await findRuntimeInteractionWaitStep(runId);
+      const pendingInvocation = asPlainObject(asPlainObject(waitStep && waitStep.output).pendingInvocation);
+      const payload = asPlainObject(row.payload);
+      const interaction = payload.interaction;
+      if (interaction && typeof interaction === 'object') {
+        const hydratedInteraction = hydrateInteractionPreviewFromRunOutput(
+          interaction,
+          run,
+          pendingInvocation,
+        );
+        const currentPreview = normalizeInteractionPreview(interaction.preview);
+        const hydratedPreview = normalizeInteractionPreview(hydratedInteraction.preview);
+        if (
+          JSON.stringify(currentPreview) !== JSON.stringify(hydratedPreview)
+        ) {
+          await ActionRequests.updateAsync(row._id, {
+            $set: {
+              payload: {
+                ...payload,
+                interaction: hydratedInteraction,
+              },
+              updatedAt: new Date(),
+            },
+          });
+          const updated = await ActionRequests.findOneAsync(row._id);
+          if (updated) {
+            publishActionsEvent('actions.request.updated', {
+              request: normalizeRequestForClient(updated),
+              reason: 'runtime-preview-sync',
+            });
+            nextRows.push(updated);
+            continue;
+          }
+        }
+      }
+    }
+    if (runStatusText && normalizeText(row.statusText) !== runStatusText) {
+      await ActionRequests.updateAsync(row._id, {
+        $set: {
+          statusText: runStatusText,
+          updatedAt: new Date(),
+        },
+      });
+      const updated = await ActionRequests.findOneAsync(row._id);
+      if (updated) {
+        publishActionsEvent('actions.request.updated', {
+          request: normalizeRequestForClient(updated),
+          reason: 'runtime-run-status-sync',
+        });
+        nextRows.push(updated);
+        continue;
+      }
+    }
+    nextRows.push(row);
+  }
+  return nextRows;
 }
 
 async function ensureActionDeliveriesForRequest(request) {
@@ -2509,6 +2796,7 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
     options.onInvalidate,
   );
   const runtimeMeta = {};
+  let evaluatedValue = '';
   try {
     const interactionStateByCell = buildInteractionStateByCell({
       ...source,
@@ -2525,7 +2813,7 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
     if (state) {
       state.currentHtml = await resolveInteractionCurrentWebsiteHtml(interaction);
     }
-    live.formulaEngine.evaluateCell(
+    evaluatedValue = live.formulaEngine.evaluateCell(
       normalizeId(source.sheetId),
       normalizeText(source.cellId).toUpperCase(),
       {},
@@ -2568,6 +2856,31 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
     };
   }
   const invocation = asPlainObject(runtimeMeta.actionFormulaInvocation);
+  if (!Object.keys(invocation).length) {
+    const progressText =
+      normalizeText(runtimeMeta.displayValue) ||
+      (normalizeText(evaluatedValue) === '...' ? 'Build preview' : '');
+    if (progressText) {
+      const nextInteraction = normalizeInteractPayload(interaction);
+      nextInteraction.preview = normalizeInteractionPreview({
+        ...(nextInteraction.preview && typeof nextInteraction.preview === 'object'
+          ? nextInteraction.preview
+          : {}),
+        status: 'ready',
+        kind: 'text',
+        displayValue: progressText,
+        value: '',
+        rawValue: '',
+        attachment: null,
+        pending: true,
+      });
+      return {
+        aiService: live.aiService,
+        interaction: nextInteraction,
+        statusText: progressText,
+      };
+    }
+  }
   const nextInteraction = normalizeInteractPayload(
     invocation.interactionSpec || interaction,
   );
@@ -2584,7 +2897,7 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
     statusText:
       nextInteraction.preview.pending === true
         ? normalizeText(nextInteraction.preview.displayValue) || 'Generating preview'
-        : 'Waiting for review',
+        : 'Check result',
   };
 }
 
@@ -2645,7 +2958,7 @@ function scheduleInteractRequestRefresh(requestId, reason = '') {
                 statusText:
                   nextInteraction.preview.pending === true
                     ? normalizeText(nextInteraction.preview.displayValue) || 'Generating preview'
-                    : 'Waiting for review',
+                    : 'Check result',
               },
             });
             const updated = await ActionRequests.findOneAsync(normalizedRequestId);
@@ -2817,16 +3130,25 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
     const interaction =
       rawInteraction && typeof rawInteraction === 'object'
         ? ensureInteractAssistantOpener({
-            ...normalizeInteractPayload(rawInteraction),
-            sourceKind:
-              normalizeText(rawInteraction.sourceKind) || 'runtime-step',
-            control: {
-              kind: 'virtual-formula-run',
-              runId,
-              stepId: normalizeText(waitStep.stepId) || 'await-external',
-            },
+            ...hydrateInteractionPreviewFromRunOutput(
+              {
+                ...normalizeInteractPayload(rawInteraction),
+                sourceKind:
+                  normalizeText(rawInteraction.sourceKind) || 'runtime-step',
+                control: {
+                  kind: 'virtual-formula-run',
+                  runId,
+                  stepId: normalizeText(waitStep.stepId) || 'await-external',
+                },
+              },
+              run,
+              pendingInvocation,
+            ),
           })
         : null;
+    if (!shouldMaterializeRuntimeInteractionRequest(pendingInvocation, interaction)) {
+      continue;
+    }
     try {
       await ensureActionRequest({
         actorId: normalizedActorId,
@@ -2841,13 +3163,13 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
         runId,
         stepId: normalizeText(waitStep.stepId) || 'await-external',
         statusText:
-          normalizeText(pendingInvocation.statusText) ||
           normalizeText(run.statusText) ||
-          'Waiting for review',
+          normalizeText(pendingInvocation.statusText) ||
+          'Check result',
         title:
           normalizeText(pendingInvocation.title) ||
           normalizeText(pendingInvocation.definitionName) ||
-          'Runtime review',
+          'Generated result',
         message:
           normalizeText(pendingInvocation.message) ||
           normalizeText(pendingInvocation.statusText) ||
@@ -3095,7 +3417,7 @@ export async function ensureActionRequest(input) {
           statusText:
             normalizeText(source.statusText) ||
             normalizeText(existing.statusText) ||
-            'Waiting for review',
+          'Check result',
           updatedAt: new Date(),
         },
       });
@@ -3140,7 +3462,7 @@ export async function ensureActionRequest(input) {
     status: 'pending',
     statusText:
       normalizeText(source.statusText) ||
-      (isInteractionRequestKind(kind) ? 'Waiting for review' : 'Waiting for confirmation'),
+      (isInteractionRequestKind(kind) ? 'Check result' : 'Waiting for confirmation'),
     payload,
     resolutionPolicy,
     deliveryPolicy,
@@ -3201,12 +3523,14 @@ export async function listPendingActionRequestsForActor(actorId, options = {}) {
     sort,
     limit: Math.max(limit * 4, 50),
   }).fetchAsync()).filter(matchesActor);
-  if (!rows.length && opts.materialize !== false) {
+  rows = await reconcilePendingRuntimeActionRequests(rows);
+  if (opts.materialize !== false) {
     await maybeMaterializePendingActionRequestsForActor(normalizedActorId, opts);
     rows = (await ActionRequests.find(query, {
       sort,
       limit: Math.max(limit * 4, 50),
     }).fetchAsync()).filter(matchesActor);
+    rows = await reconcilePendingRuntimeActionRequests(rows);
   }
   const hydratedRows = await Promise.all(
     rows.slice(0, limit).map((row) => backfillActionRequestMediaThumbnails(row)),
@@ -3328,9 +3652,7 @@ export async function resolveActionRequest(
     nextInteraction = appendInteractionChatMessage(nextInteraction, {
       role: 'assistant',
       kind: 'message',
-      text:
-        interpretedIntent.assistantReply ||
-        'Tell me what to amend, or say proceed if these inputs are fine.',
+      text: buildInteractMessageAssistantReply(interpretedIntent),
     });
     const nextPayload = {
       ...payload,
@@ -3346,7 +3668,7 @@ export async function resolveActionRequest(
               ? 'Proceeding'
               : interpretedIntent.cancel === true
                 ? 'Cancelling'
-                : 'Waiting for review',
+                : 'Check result',
         updatedAt: new Date(),
       },
     });
@@ -3362,12 +3684,12 @@ export async function resolveActionRequest(
           updatedRequest || current,
           nextInteraction,
           interpretedIntent.applyChanges === true
-            ? 'Waiting for review'
+            ? 'Updating preview'
             : interpretedIntent.proceed === true
               ? 'Proceeding'
               : interpretedIntent.cancel === true
                 ? 'Cancelling'
-                : 'Waiting for review',
+                : 'Check result',
         );
       } catch (error) {
         console.error('[actions] runtime interaction sync failed', {

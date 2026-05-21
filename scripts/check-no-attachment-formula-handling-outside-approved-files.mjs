@@ -13,6 +13,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/engine/formulas/PDF.js'),
   path.join(rootDir, 'imports/engine/formulas/DOCX.js'),
   path.join(rootDir, 'imports/engine/formulas/INTERACT.js'),
+  path.join(rootDir, 'imports/engine/formulas/IMAGE.js'),
   path.join(rootDir, 'imports/engine/formulas/WEBSITE.js'),
   path.join(rootDir, 'imports/engine/formulas/VIDEO.js'),
   path.join(rootDir, 'imports/engine/formula-engine.js'),

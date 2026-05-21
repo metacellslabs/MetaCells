@@ -89,10 +89,10 @@ function ApprovalsToolbarButton({ count = 0, onClick, pulseKey = 0 }) {
       className={`approvals-toolbar-button${isPulsing ? ' is-bumping' : ''}`}
       aria-label={
         normalizedCount > 0
-          ? `Open approvals, ${normalizedCount} pending`
-          : 'Open approvals'
+          ? `Open requests, ${normalizedCount} to decide`
+          : 'Open requests'
       }
-      title={normalizedCount > 0 ? `${normalizedCount} pending approvals` : 'Open approvals'}
+      title={normalizedCount > 0 ? `${normalizedCount} to decide` : 'Open requests'}
       onClick={onClick}
     >
       <span className="approvals-toolbar-button__icon" aria-hidden="true">

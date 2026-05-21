@@ -284,10 +284,41 @@ export function buildFormulaContext(engine, executionContext) {
                 )
               : { claimed: true };
           if (!effectClaim.claimed) {
-            return engine &&
+            const cachedResult =
+              engine &&
               typeof engine.getEffectfulFormulaCachedResult === 'function'
-              ? engine.getEffectfulFormulaCachedResult(sheetId, cellId)
-              : '';
+                ? engine.getEffectfulFormulaCachedResult(sheetId, cellId)
+                : '';
+            if (
+              engine &&
+              typeof engine.shouldRetryEffectfulFormulaCachedResult === 'function' &&
+              engine.shouldRetryEffectfulFormulaCachedResult(
+                sheetId,
+                cellId,
+                cachedResult,
+              )
+            ) {
+              if (typeof engine.releaseEffectfulFormulaOperation === 'function') {
+                engine.releaseEffectfulFormulaOperation(
+                  sheetId,
+                  cellId,
+                  effectClaim.key,
+                  effectClaim.token,
+                );
+              }
+              effectClaim =
+                typeof engine.claimEffectfulFormulaOperation === 'function'
+                  ? engine.claimEffectfulFormulaOperation(
+                      sheetId,
+                      cellId,
+                      operationName,
+                      { sheetId, cellId },
+                      payloadHash,
+                    )
+                  : { claimed: true };
+            } else {
+              return cachedResult;
+            }
           }
         }
         try {
@@ -340,11 +371,7 @@ export function buildFormulaHelpSection() {
   return {
     title: 'Built-in formulas',
     items: builtInFormulaItems.map((formula) => {
-      const lines = [`\`${formula.signature}\` ${formula.summary}`];
-      if (formula.examples.length) {
-        lines.push(`Examples: ${formula.examples.join(' | ')}`);
-      }
-      return lines.join('\n');
+      return `\`${formula.signature}\` ${formula.summary}`;
     }),
   };
 }
