@@ -101,6 +101,7 @@ test('public website links accept WEBSITE aliases such as WEBPAGE', async () => 
   const html = await readPublicWebsiteLinkHtml(link.shortCode);
   assert.match(html, /Created with MetaCells/);
   assert.match(html, /Sign up and try MetaCells/);
+  assert.match(html, /sandbox="allow-scripts allow-forms allow-popups"/);
 });
 
 test('public preview links support image attachments', async () => {

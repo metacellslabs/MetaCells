@@ -410,6 +410,39 @@ function buildInlineContentDisposition(fileName) {
   return `inline; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
+function isHtmlContentType(contentType) {
+  return /^text\/html(?:\s*;|$)/i.test(String(contentType || '').trim());
+}
+
+function buildPublicWebsiteWrapperCsp() {
+  return [
+    "default-src 'none'",
+    "script-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-src 'self' data:",
+    "img-src data: https: http:",
+    "media-src data: https: http:",
+    "style-src 'unsafe-inline'",
+    "font-src data: https: http:",
+  ].join('; ');
+}
+
+function buildPublicWebsiteArtifactCsp() {
+  return [
+    'sandbox allow-scripts allow-forms allow-popups',
+    "default-src 'none'",
+    "script-src 'unsafe-inline' 'unsafe-eval' data: blob: https: http:",
+    "base-uri 'none'",
+    "form-action https: http:",
+    "frame-src 'self' data: https: http:",
+    "img-src 'self' data: blob: https: http:",
+    "media-src 'self' data: blob: https: http:",
+    "style-src 'unsafe-inline' https: http:",
+    "font-src 'self' data: https: http:",
+  ].join('; ');
+}
+
 app.get('/public/website-asset/:sheetId/:activeSheetId/:cellId/:artifactId', async (req, res) => {
   try {
     const sheetId = String(req.params && req.params.sheetId ? req.params.sheetId : '').trim();
@@ -440,6 +473,9 @@ app.get('/public/website-asset/:sheetId/:activeSheetId/:cellId/:artifactId', asy
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', buildInlineContentDisposition(fileName));
+    if (isHtmlContentType(contentType)) {
+      res.setHeader('Content-Security-Policy', buildPublicWebsiteArtifactCsp());
+    }
     if (String(artifact.kind || '').trim().toLowerCase() === 'text') {
       const text = await getArtifactText(artifactId);
       return res.type(contentType || 'text/plain; charset=utf-8').send(String(text || ''));
@@ -474,21 +510,7 @@ app.get([
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader(
-      'Content-Security-Policy',
-      [
-        'sandbox allow-forms',
-        "default-src 'none'",
-        "script-src 'none'",
-        "base-uri 'none'",
-        "form-action 'none'",
-        "frame-src 'self' data:",
-        "img-src data: https: http:",
-        "media-src data: https: http:",
-        "style-src 'unsafe-inline'",
-        "font-src data: https: http:",
-      ].join('; '),
-    );
+    res.setHeader('Content-Security-Policy', buildPublicWebsiteWrapperCsp());
     return res.send(html);
   } catch (error) {
     return res.status(500).type('text/plain; charset=utf-8').send('Failed to load website');
@@ -504,21 +526,7 @@ app.get('/w/:code', async (req, res) => {
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader(
-      'Content-Security-Policy',
-      [
-        'sandbox allow-forms',
-        "default-src 'none'",
-        "script-src 'none'",
-        "base-uri 'none'",
-        "form-action 'none'",
-        "frame-src 'self' data:",
-        "img-src data: https: http:",
-        "media-src data: https: http:",
-        "style-src 'unsafe-inline'",
-        "font-src data: https: http:",
-      ].join('; '),
-    );
+    res.setHeader('Content-Security-Policy', buildPublicWebsiteWrapperCsp());
     return res.send(html);
   } catch (error) {
     return res.status(500).type('text/plain; charset=utf-8').send('Failed to load website');

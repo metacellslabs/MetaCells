@@ -694,7 +694,7 @@ function buildPublicPreviewPageHtml(snapshot) {
   let previewMarkup = '';
   if (previewKind === 'html') {
     previewMarkup = mediaSrc
-      ? `<iframe class="mc-preview-frame" src="${escapePublicPreviewHtml(mediaSrc)}" title="${escapedTitle}" sandbox="allow-forms"></iframe>`
+      ? `<iframe class="mc-preview-frame" src="${escapePublicPreviewHtml(mediaSrc)}" title="${escapedTitle}" sandbox="allow-scripts allow-forms allow-popups"></iframe>`
       : '<div class="mc-preview-empty">Preview is unavailable.</div>';
   } else if (previewKind === 'image') {
     previewMarkup = mediaSrc
