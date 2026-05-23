@@ -57,8 +57,6 @@
 }
 
 .cell-editor-overlay-syntax-arg.is-active {
-  border-radius: var(--radius-sm);
-  background: var(--ui-accent-soft);
   color: var(--ui-accent-strong);
   font-weight: 800;
 }
