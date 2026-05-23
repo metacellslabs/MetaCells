@@ -460,6 +460,8 @@ For the current production app deployment:
 - backend/origin host: `app.metacells.dev` (under CloudFlare proxy)
 - server deploy path: `/opt/MetaCells` (this directory is the `apps/app`
   application root, not the workspace root)
+- server Git remote should use SSH (`git@github.com:metacellslabs/MetaCells.git`)
+  for unattended pulls; HTTPS remotes can fail in non-interactive SSH sessions.
 - SSH transport may use the operator host alias `metacells.prod`, but
   production env values such as `APP_DOMAIN`, `ROOT_URL`, and
   `METACELLS_PUBLIC_APP_URL` must stay on the public `app.metacells.dev`
