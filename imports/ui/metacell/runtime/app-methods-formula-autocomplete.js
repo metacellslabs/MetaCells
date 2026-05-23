@@ -1,6 +1,7 @@
 import {
   applyFormulaAutocompleteSelection as applyFormulaAutocompleteSelectionRuntime,
   getFormulaAutocompleteContext as getFormulaAutocompleteContextRuntime,
+  getFormulaAutocompleteItemByName as getFormulaAutocompleteItemByNameRuntime,
   getFormulaAutocompleteItems as getFormulaAutocompleteItemsRuntime,
   handleFormulaAutocompleteKeydown as handleFormulaAutocompleteKeydownRuntime,
   hideFormulaAutocomplete as hideFormulaAutocompleteRuntime,
@@ -35,6 +36,10 @@ export function installFormulaAutocompleteMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.getFormulaAutocompleteItems = function (query) {
     return getFormulaAutocompleteItemsRuntime(this, query);
+  };
+
+  SpreadsheetApp.prototype.getFormulaAutocompleteItemByName = function (name) {
+    return getFormulaAutocompleteItemByNameRuntime(this, name);
   };
 
   SpreadsheetApp.prototype.refreshInstalledFormulaAutocompleteItems = function () {

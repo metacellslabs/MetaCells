@@ -562,12 +562,13 @@
 }
 
 #workbook-name-input {
-  width: 100%;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
   font-weight: 700;
   background: var(--panel);
   border: 0;
-  border-radius: var(--radius-none);
+  border-radius: calc(var(--control-radius) - 1px) 0 0 calc(var(--control-radius) - 1px);
   box-shadow: var(--shadow-none);
   color: var(--control-fg);
 }

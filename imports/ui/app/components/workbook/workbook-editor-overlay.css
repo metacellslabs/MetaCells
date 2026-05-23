@@ -23,6 +23,52 @@
   pointer-events: auto;
 }
 
+.cell-editor-overlay-syntax {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 0;
+  display: grid;
+  gap: 6px;
+  width: min(340px, max(260px, calc(100vw - 580px)));
+  min-width: 260px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  pointer-events: none;
+}
+
+.cell-editor-overlay-syntax-name {
+  color: var(--data-accent-strong);
+  font-size: var(--type-md);
+  font-weight: 800;
+  line-height: var(--line-sm);
+  letter-spacing: 0.04em;
+}
+
+.cell-editor-overlay-syntax-signature {
+  color: var(--text);
+  font-size: var(--type-md);
+  line-height: var(--line-md);
+  overflow-wrap: anywhere;
+}
+
+.cell-editor-overlay-syntax-signature-name {
+  font-weight: 700;
+}
+
+.cell-editor-overlay-syntax-arg.is-active {
+  border-radius: var(--radius-sm);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-strong);
+  font-weight: 800;
+}
+
+.cell-editor-overlay-syntax-summary {
+  color: var(--text-soft);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
 .cell-editor-overlay.is-mention-mode .cell-editor-overlay-modal {
   background:
     linear-gradient(180deg, var(--surface-alpha-2), var(--surface-alpha-2));
@@ -384,6 +430,12 @@
 @media (max-width: 900px) {
   .cell-editor-overlay-controls {
     grid-template-columns: 1fr;
+  }
+
+  .cell-editor-overlay-syntax {
+    left: 0;
+    top: calc(100% + 10px);
+    width: min(100%, 340px);
   }
 }
 

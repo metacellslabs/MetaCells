@@ -57,6 +57,122 @@ function isFormulaLikeDraft(value) {
   return String(value || '').trimStart().charAt(0) === '=';
 }
 
+function getFunctionNameBeforeParen(value, parenIndex) {
+  let index = parenIndex - 1;
+  while (index >= 0 && /\s/.test(value.charAt(index))) {
+    index -= 1;
+  }
+  const end = index + 1;
+  while (index >= 0 && /[A-Za-z0-9_]/.test(value.charAt(index))) {
+    index -= 1;
+  }
+  const name = value.slice(index + 1, end);
+  return /^[A-Za-z][A-Za-z0-9_]*$/.test(name) ? name.toUpperCase() : '';
+}
+
+function resolveFormulaSyntaxContext(value, selectionStart, selectionEnd) {
+  if (selectionStart !== selectionEnd) return null;
+  const source = String(value == null ? '' : value);
+  if (!isFormulaLikeDraft(source)) return null;
+  const caret = Math.max(0, Math.min(Number(selectionStart || 0), source.length));
+  const stack = [];
+  let quote = '';
+
+  for (let index = 0; index < caret; index += 1) {
+    const char = source.charAt(index);
+    if (quote) {
+      if (char === quote) {
+        if (quote === '"' && source.charAt(index + 1) === '"') {
+          index += 1;
+        } else {
+          quote = '';
+        }
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '(') {
+      stack.push({
+        name: getFunctionNameBeforeParen(source, index),
+        argIndex: 0,
+      });
+      continue;
+    }
+    if (char === ')' && stack.length) {
+      stack.pop();
+      continue;
+    }
+    if (char === ',' && stack.length) {
+      stack[stack.length - 1].argIndex += 1;
+    }
+  }
+
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    if (stack[index].name) return stack[index];
+  }
+  return null;
+}
+
+function getFormulaItemByName(app, name) {
+  if (!app || !name) return null;
+  if (typeof app.getFormulaAutocompleteItemByName === 'function') {
+    return app.getFormulaAutocompleteItemByName(name);
+  }
+  if (typeof app.getFormulaAutocompleteItems !== 'function') return null;
+  const items = app.getFormulaAutocompleteItems(name);
+  return Array.isArray(items)
+    ? items.find(
+        (item) => String(item && item.name ? item.name : '').toUpperCase() === name,
+      ) || null
+    : null;
+}
+
+function splitFormulaSignature(signature) {
+  const source = String(signature || '').trim();
+  const match = /^([A-Za-z][A-Za-z0-9_]*)\(([\s\S]*)\)$/.exec(source);
+  if (!match) {
+    return { name: '', args: [], fallback: source };
+  }
+  return {
+    name: match[1],
+    args: match[2]
+      .split(',')
+      .map((arg) => arg.trim())
+      .filter(Boolean),
+    fallback: '',
+  };
+}
+
+function renderSyntaxSignature(item, activeArgIndex) {
+  const parsed = splitFormulaSignature(item && item.signature);
+  if (parsed.fallback) return parsed.fallback;
+  return (
+    <>
+      <span className="cell-editor-overlay-syntax-signature-name">
+        {parsed.name}
+      </span>
+      <span>(</span>
+      {parsed.args.map((arg, index) => (
+        <span
+          key={`${arg}:${index}`}
+          className={
+            index === activeArgIndex
+              ? 'cell-editor-overlay-syntax-arg is-active'
+              : 'cell-editor-overlay-syntax-arg'
+          }
+        >
+          {index > 0 ? ', ' : ''}
+          {arg}
+        </span>
+      ))}
+      <span>)</span>
+    </>
+  );
+}
+
 function resolveOverlayValueDraft(app, cellId, rawValue) {
   const normalizedCellId = String(cellId || '').toUpperCase();
   const raw = String(rawValue == null ? '' : rawValue);
@@ -150,6 +266,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
   const [overlayEditMode, setOverlayEditMode] = useState('value');
   const [valueDraft, setValueDraft] = useState('');
   const [formulaDraft, setFormulaDraft] = useState('');
+  const [syntaxHelp, setSyntaxHelp] = useState(null);
   const frameStyle =
     overlayUi && overlayUi.visible ? undefined : { display: 'none' };
   const showEmbeddedMention =
@@ -216,18 +333,55 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
       appRef.current.dismissEditorOverlay();
     }
   });
+  const updateFormulaSyntaxHelp = (input = inputRef.current) => {
+    if (!(overlayUi && overlayUi.visible) || overlayEditMode !== 'formula') {
+      setSyntaxHelp(null);
+      return;
+    }
+    if (
+      !input ||
+      typeof input.selectionStart !== 'number' ||
+      typeof input.selectionEnd !== 'number'
+    ) {
+      setSyntaxHelp(null);
+      return;
+    }
+    const context = resolveFormulaSyntaxContext(
+      input.value,
+      input.selectionStart,
+      input.selectionEnd,
+    );
+    if (!context) {
+      setSyntaxHelp(null);
+      return;
+    }
+    const item = getFormulaItemByName(appRef?.current, context.name);
+    if (!item) {
+      setSyntaxHelp(null);
+      return;
+    }
+    setSyntaxHelp({
+      name: item.name,
+      signature: item.signature,
+      summary: item.summary,
+      argIndex: context.argIndex,
+      item,
+    });
+  };
 
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
     if (document.activeElement === input) {
       syncMentionTokenHighlight(input);
+      updateFormulaSyntaxHelp(input);
       return;
     }
     const nextValue = overlayEditMode === 'formula' ? formulaDraft : valueDraft;
     input.value = nextValue;
     syncMentionTokenHighlight(input);
     setDraftValue(String(nextValue || ''));
+    requestAnimationFrame(() => updateFormulaSyntaxHelp(input));
   }, [
     overlayEditMode,
     valueDraft,
@@ -240,6 +394,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     if (!isVisible) {
       setBaselineValue('');
       setDraftValue('');
+      setSyntaxHelp(null);
       return;
     }
     const app = appRef?.current || null;
@@ -256,6 +411,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     setValueDraft(renderedValue);
     setBaselineValue(normalized);
     setDraftValue(normalized);
+    requestAnimationFrame(() => updateFormulaSyntaxHelp(inputRef.current));
   }, [overlayUi && overlayUi.visible, overlayCellId]);
 
   useEffect(() => {
@@ -389,6 +545,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
     if (input) {
       input.value = nextValue;
       syncMentionTokenHighlight(input);
+      requestAnimationFrame(() => updateFormulaSyntaxHelp(input));
       if (!overlaySaving && typeof input.focus === 'function') {
         requestAnimationFrame(() => {
           input.focus();
@@ -396,6 +553,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
             const end = String(input.value || '').length;
             input.setSelectionRange(end, end);
           }
+          updateFormulaSyntaxHelp(input);
         });
       }
     }
@@ -586,6 +744,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                   if (event.nativeEvent?.stopImmediatePropagation) {
                     event.nativeEvent.stopImmediatePropagation();
                   }
+                  requestAnimationFrame(() => updateFormulaSyntaxHelp(input));
                   return;
                 }
                 if (
@@ -605,6 +764,7 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                   if (event.nativeEvent?.stopImmediatePropagation) {
                     event.nativeEvent.stopImmediatePropagation();
                   }
+                  requestAnimationFrame(() => updateFormulaSyntaxHelp(input));
                 }
               }}
               onInput={(event) => {
@@ -623,6 +783,19 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                   nextDisplayValue,
                   event.currentTarget,
                 );
+                updateFormulaSyntaxHelp(event.currentTarget);
+              }}
+              onKeyUp={(event) => {
+                updateFormulaSyntaxHelp(event.currentTarget);
+              }}
+              onClick={(event) => {
+                updateFormulaSyntaxHelp(event.currentTarget);
+              }}
+              onSelect={(event) => {
+                updateFormulaSyntaxHelp(event.currentTarget);
+              }}
+              onFocus={(event) => {
+                updateFormulaSyntaxHelp(event.currentTarget);
               }}
               onPointerDown={(event) => {
                 event.stopPropagation();
@@ -701,6 +874,24 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
             </div>
           ) : null}
         </div>
+        {syntaxHelp ? (
+          <div
+            className="cell-editor-overlay-syntax formula-autocomplete is-overlay-editor"
+            aria-live="polite"
+          >
+            <div className="cell-editor-overlay-syntax-name">
+              {syntaxHelp.name}
+            </div>
+            <div className="cell-editor-overlay-syntax-signature">
+              {renderSyntaxSignature(syntaxHelp.item, syntaxHelp.argIndex)}
+            </div>
+            {syntaxHelp.summary ? (
+              <div className="cell-editor-overlay-syntax-summary">
+                {syntaxHelp.summary}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

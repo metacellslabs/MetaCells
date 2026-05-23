@@ -411,6 +411,19 @@ export function getFormulaAutocompleteItems(app, query) {
   return items.slice(0, 10);
 }
 
+export function getFormulaAutocompleteItemByName(app, name) {
+  var target = String(name == null ? '' : name).trim().toUpperCase();
+  if (!target) return null;
+  var items = getAvailableFormulaAutocompleteItems(app);
+  for (var i = 0; i < items.length; i += 1) {
+    var item = items[i];
+    if (String(item && item.name ? item.name : '').toUpperCase() === target) {
+      return item;
+    }
+  }
+  return null;
+}
+
 export function updateFormulaAutocomplete(app, input) {
   if (!input) return hideFormulaAutocomplete(app);
   var mentionState =
