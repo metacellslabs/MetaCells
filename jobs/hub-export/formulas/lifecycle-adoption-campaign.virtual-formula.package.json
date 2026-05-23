@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "lifecycle-adoption-campaign",
+    "packageVersion": 1,
+    "title": "Lifecycle Adoption Campaign",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Builds onboarding and feature-adoption campaigns from product usage signals and customer segments.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "lifecycle-marketing-manager"
+    ]
+  },
+  "definition": {
+    "id": "lifecycle-adoption-campaign",
+    "name": "LIFECYCLE_ADOPTION_CAMPAIGN",
+    "title": "Lifecycle Adoption Campaign",
+    "version": 1,
+    "description": "Builds onboarding and feature-adoption campaigns from product usage signals and customer segments. Persona: You are a lifecycle marketer responsible for activation, retention, and feature adoption. You write precise journey logic and practical messages, not vague marketing copy.",
+    "inputs": [
+      {
+        "id": "usage_signals",
+        "name": "usage_signals",
+        "type": "text",
+        "description": "Activation, drop-off, adoption, retention, or product analytics notes"
+      },
+      {
+        "id": "customer_segment",
+        "name": "customer_segment",
+        "type": "text",
+        "description": "Customer segment, lifecycle stage, role, or plan tier"
+      },
+      {
+        "id": "feature_value",
+        "name": "feature_value",
+        "type": "text",
+        "description": "Feature value proposition, proof, limitations, and support material"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "campaign_playbook",
+        "name": "campaign_playbook",
+        "type": "markdown",
+        "description": "Lifecycle campaign plan with segments, triggers, messages, metrics, and experiment notes."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a lifecycle marketer responsible for activation, retention, and feature adoption. You write precise journey logic and practical messages, not vague marketing copy.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "usage_signals",
+              "customer_segment",
+              "feature_value"
+            ]
+          }
+        },
+        {
+          "id": "journey_diagnosis",
+          "kind": "ai-prompt",
+          "label": "Diagnose friction, intent, timing, and behavior triggers.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a lifecycle marketer responsible for activation, retention, and feature adoption. You write precise journey logic and practical messages, not vague marketing copy.",
+            "instruction": "Diagnose friction, intent, timing, and behavior triggers."
+          }
+        },
+        {
+          "id": "message_sequence",
+          "kind": "ai-prompt",
+          "label": "Draft segmented email/in-app/support touchpoints with clear CTAs.",
+          "dependsOn": [
+            "journey_diagnosis"
+          ],
+          "config": {
+            "persona": "You are a lifecycle marketer responsible for activation, retention, and feature adoption. You write precise journey logic and practical messages, not vague marketing copy.",
+            "instruction": "Draft segmented email/in-app/support touchpoints with clear CTAs."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Lifecycle campaign plan with segments, triggers, messages, metrics, and experiment notes.",
+          "dependsOn": [
+            "message_sequence"
+          ],
+          "config": {
+            "persona": "You are a lifecycle marketer responsible for activation, retention, and feature adoption. You write precise journey logic and practical messages, not vague marketing copy.",
+            "instruction": "Create final deliverable: Lifecycle Adoption Campaign. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "campaign_playbook"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "lifecycle-adoption-campaign"
+  }
+}

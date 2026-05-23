@@ -13,6 +13,8 @@ import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AccountDropdown } from '../components/AccountDropdown.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
+import { WorkflowCard } from '../components/WorkflowCard.jsx';
+import { WorkflowPageTemplate } from '../components/WorkflowPageTemplate.jsx';
 import { notifyAppError } from '../notifications.js';
 import { useAuth } from '../auth.jsx';
 import '../../../../client/styles/pages/home.css';
@@ -280,41 +282,28 @@ const MAX_AUTOMATION_TOTAL_FILE_SIZE_BYTES = 16 * 1024 * 1024;
 
 const RUN_STARTER_SYSTEMS = [
   {
-    title: 'AI Inbox Operator',
-    description: 'Classify incoming messages, draft replies, and route follow-ups.',
-    meta: '3 operators',
+    title: 'Inbox Assistant',
+    description: 'Classify messages, draft replies, and prepare follow-ups.',
   },
   {
     title: 'Research Workflow',
-    description: 'Turn links and notes into claims, sources, and an editable brief.',
-    meta: 'Live logic',
+    description: 'Turn links and notes into an editable research brief.',
   },
   {
-    title: 'Lead Qualification System',
+    title: 'Lead Qualification',
     description: 'Score prospects, enrich context, and prepare the next action.',
-    meta: 'Remix ready',
   },
   {
     title: 'Content Engine',
-    description: 'Generate, review, and adapt posts from one reusable system.',
-    meta: 'Fast iteration',
+    description: 'Draft, review, and adapt posts from one workflow.',
   },
 ];
-
-function RuntimeSignal({ label = 'Runtime live' }) {
-  return (
-    <span className="builder-runtime-signal">
-      <span className="builder-runtime-dot" aria-hidden="true" />
-      {label}
-    </span>
-  );
-}
 
 function BuilderPreviewStrip({ items }) {
   const source = Array.isArray(items) ? items : [];
   if (!source.length) return null;
   return (
-    <div className="builder-preview-strip" aria-label="Builder preview systems">
+    <div className="builder-preview-strip" aria-label="Featured workflows">
       {source.map((item) => {
         const content = (
           <>
@@ -327,7 +316,7 @@ function BuilderPreviewStrip({ items }) {
             <span className="builder-preview-title">{item.title}</span>
             <span className="builder-preview-description">{item.description}</span>
           </div>
-          <span className="builder-preview-meta">{item.meta}</span>
+          {item.meta ? <span className="builder-preview-meta">{item.meta}</span> : null}
           </>
         );
         return item.href ? (
@@ -370,8 +359,7 @@ function buildHubWorkbookPreviewItems(items) {
       title,
       description:
         String((item && (item.shortDescription || item.fullDescription)) || '').trim() ||
-        'Clone a live builder system from Hub and shape it into your own runtime.',
-      meta: '#featured',
+        'Use a ready workflow and adapt it to your task.',
       href: solutionId
         ? `/marketplace/workbook/${encodeURIComponent(solutionId)}`
         : '/marketplace',
@@ -747,8 +735,6 @@ export function HomePage({ mode = 'run' }) {
   }, []);
 
   const [isCreating, setIsCreating] = useState(false);
-  const [deletingSheetId, setDeletingSheetId] = useState('');
-  const [deleteSheetDialog, setDeleteSheetDialog] = useState(null);
 
   const handleCreateSheet = () => {
     if (isCreating) return;
@@ -773,35 +759,6 @@ export function HomePage({ mode = 'run' }) {
       .catch((error) => {
         setIsCreating(false);
         notifyAppError(error.reason || error.message || 'Failed to create metacell');
-      });
-  };
-
-  const handleDeleteSheet = (sheetId, sheetName) => {
-    if (deletingSheetId) return;
-    setDeleteSheetDialog({
-      sheetId: String(sheetId || ''),
-      sheetName: String(sheetName || ''),
-    });
-  };
-
-  const confirmDeleteSheet = () => {
-    if (!deleteSheetDialog || deletingSheetId) return;
-    const sheetId = deleteSheetDialog.sheetId;
-    setDeletingSheetId(sheetId);
-    setDeleteSheetDialog(null);
-    removedSheetIdsRef.current.add(sheetId);
-    setSheets((current) =>
-      (Array.isArray(current) ? current : []).filter(
-        (sheet) => String((sheet && sheet._id) || '') !== sheetId,
-      ),
-    );
-    rpc('sheets.remove', sheetId)
-      .then(() => setDeletingSheetId(''))
-      .catch((error) => {
-        removedSheetIdsRef.current.delete(sheetId);
-        loadSheets();
-        setDeletingSheetId('');
-        notifyAppError(error.reason || error.message || 'Failed to delete metacell');
       });
   };
 
@@ -914,7 +871,7 @@ export function HomePage({ mode = 'run' }) {
           return;
         }
         setAutomationRunResult(payload);
-        setAutomationSubmitPhase('Workflow runtime is active...');
+        setAutomationSubmitPhase('Workflow is running...');
         pollAutomationRun(runId);
       } catch (error) {
         setAutomationRunError(String(error && error.message ? error.message : error));
@@ -942,7 +899,7 @@ export function HomePage({ mode = 'run' }) {
           );
         },
       });
-      setAutomationSubmitPhase('Starting workflow runtime...');
+      setAutomationSubmitPhase('Starting workflow...');
       const response = await fetchWithAppAuth('/api/automations/installed/run', {
         method: 'POST',
         headers: {
@@ -972,7 +929,7 @@ export function HomePage({ mode = 'run' }) {
         setIsSubmittingAutomation(false);
         return;
       }
-      setAutomationSubmitPhase('Workflow runtime is active...');
+      setAutomationSubmitPhase('Workflow is running...');
       pollAutomationRun(String(payload.runId || ''));
     } catch (error) {
       setAutomationRunError(String(error && error.message ? error.message : error));
@@ -1116,7 +1073,7 @@ export function HomePage({ mode = 'run' }) {
     try {
       await rpc('automationTriggers.remove', normalizedTriggerId);
     } catch (error) {
-      notifyAppError(error.reason || error.message || 'Failed to remove live operator');
+        notifyAppError(error.reason || error.message || 'Failed to remove trigger');
     }
   }, []);
 
@@ -1137,7 +1094,7 @@ export function HomePage({ mode = 'run' }) {
       })
       .catch((error) => {
         setInstallingHubAutomationId('');
-        notifyAppError(error.reason || error.message || 'Failed to clone workflow from Builder Hub');
+        notifyAppError(error.reason || error.message || 'Failed to add workflow');
       });
   }, [installingHubAutomationId, loadAutomations]);
 
@@ -1253,7 +1210,7 @@ export function HomePage({ mode = 'run' }) {
               <div className="home-empty-note">Loading triggers...</div>
             ) : null}
             {!isLoadingAutomationTriggers && !selectedAutomationTriggerCount ? (
-              <div className="home-empty-note">No live operators attached to this workflow yet.</div>
+              <div className="home-empty-note">No triggers attached to this workflow yet.</div>
             ) : null}
             {!isLoadingAutomationTriggers &&
             automationTriggers.filter(
@@ -1296,12 +1253,360 @@ export function HomePage({ mode = 'run' }) {
       ) : (
         <div className="home-empty-card">
           <p className="home-empty">
-            {isLoadingAutomations ? 'Loading workflows...' : 'Select a workflow system from Runtime to attach an operator.'}
+            {isLoadingAutomations ? 'Loading workflows...' : 'Select a workflow to attach a trigger.'}
           </p>
         </div>
       )}
     </div>
   );
+
+  if (!automationTriggerMode && workspaceTab === 'playground') {
+    return (
+      <WorkflowPageTemplate
+        activePage="create"
+        title="Create"
+        subtitle="Create workflows from ideas, drafts, and examples."
+        search={{
+          value: sheetQuery,
+          onChange: setSheetQuery,
+          onAction: () => setSheetQuery((current) => String(current || '').trim()),
+          placeholder: 'Search drafts...',
+          countText: !isLoading ? `${visibleSheets.length} workflows` : '',
+        }}
+        primaryAction={{
+          label: isCreating ? 'Creating...' : 'New Workflow',
+          onClick: handleCreateSheet,
+          disabled: isCreating,
+        }}
+        headerActions={
+          <>
+            <Link
+              className="home-dashboard-approval-icon"
+              to="/actions"
+              aria-label="Open approvals"
+              title="Review pending confirmation requests"
+            >
+              <BellIcon />
+            </Link>
+            {auth.enabled !== true ? (
+              <Link className="home-secondary-button" to="/settings" title="Open settings">
+                Settings
+              </Link>
+            ) : null}
+          </>
+        }
+      >
+        {isLoading ? (
+          <div className="home-loading-card" aria-live="polite">
+            <div className="home-loading-header">Loading your workflows...</div>
+            <div className="home-loading-list" aria-hidden="true">
+              {Array.from({ length: 5 }).map((_, index) => (
+                <div key={`sheet-loading-${index + 1}`} className="home-loading-row">
+                  <span className="home-loading-bar home-loading-bar-title" />
+                  <span className="home-loading-bar home-loading-bar-action" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {!isLoading && !sheets.length ? (
+          <div className="home-empty-card builder-empty-state">
+            <p className="home-empty">Create your first workflow.</p>
+            <p className="home-empty-note">
+              Start blank, or use a featured workflow as a shortcut.
+            </p>
+            {isLoadingSandboxHubWorkbooks ? (
+              <div className="home-empty-note">Loading featured workflows...</div>
+            ) : (
+              <BuilderPreviewStrip items={sandboxHubWorkbooks} />
+            )}
+          </div>
+        ) : null}
+
+        {!isLoading && sheets.length && !visibleSheets.length ? (
+          <div className="home-empty-card builder-empty-state">
+            <p className="home-empty">No matching workflows yet.</p>
+            <p className="home-empty-note">Try a broader search, or create a new workflow.</p>
+          </div>
+        ) : null}
+
+        {!isLoading && visibleSheets.length ? (
+          <div className="workflow-grid">
+            {visibleSheets.map((sheet) => (
+              <WorkflowCard
+                key={sheet._id}
+                title={sheet.name}
+                description="Continue editing this workflow."
+                actionLabel="Open"
+                actionHref={`/metacell/${sheet._id}`}
+              />
+            ))}
+          </div>
+        ) : null}
+      </WorkflowPageTemplate>
+    );
+  }
+
+  if (!automationTriggerMode) {
+    return (
+      <WorkflowPageTemplate
+        activePage="automations"
+        title="Automations"
+        subtitle="Run workflows that produce useful outputs."
+        search={{
+          value: automationQuery,
+          onChange: setAutomationQuery,
+          onAction: () => setAutomationQuery((current) => String(current || '').trim()),
+          placeholder: 'Search workflows to run...',
+        }}
+        headerActions={
+          <>
+            <Link
+              className="home-dashboard-approval-icon"
+              to="/actions"
+              aria-label="Open approvals"
+              title="Review pending confirmation requests"
+            >
+              <BellIcon />
+            </Link>
+            {auth.enabled !== true ? (
+              <Link className="home-secondary-button" to="/settings" title="Open settings">
+                Settings
+              </Link>
+            ) : null}
+          </>
+        }
+      >
+        <div className="automation-home-layout automation-home-layout--list-only">
+          <div className="automation-home-list">
+            <div className="automation-home-list-scroll">
+              {!isLoadingAutomations && !automations.length ? (
+                <div className="home-empty-card builder-empty-state">
+                  <p className="home-empty">Run your first workflow.</p>
+                  <p className="home-empty-note">
+                    Use a ready example, then customize it once it produces a result.
+                  </p>
+                  <BuilderPreviewStrip items={RUN_STARTER_SYSTEMS} />
+                  <Link className="home-create-button builder-empty-action" to="/marketplace">
+                    <span>Explore workflows</span>
+                    <span className="builder-empty-action-icon" aria-hidden="true">→</span>
+                  </Link>
+                </div>
+              ) : null}
+
+              {!isLoadingAutomations && automations.length && !visibleAutomations.length ? (
+                <div className="home-empty-card builder-empty-state">
+                  <p className="home-empty">No workflows match yet.</p>
+                  <p className="home-empty-note">Try a broader search or explore ready workflows.</p>
+                </div>
+              ) : null}
+
+              {!isLoadingAutomations && visibleAutomations.length ? (
+                <div className="automation-list">
+                  {visibleAutomations.slice(0, 12).map((automation) => (
+                    <div key={automation.installationId} className="automation-list-row">
+                      <div className="automation-list-main">
+                        <div className="builder-row-title-line">
+                          <span className="automation-list-title">{automation.title}</span>
+                        </div>
+                        {automation.description ? (
+                          <div className="automation-list-description">
+                            {automation.description}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="automation-list-actions">
+                        <button
+                          type="button"
+                          className="home-secondary-button automation-inline-button automation-trigger-button"
+                          onClick={() => handleConfigureAutomationTrigger(automation)}
+                        >
+                          Trigger
+                        </button>
+                        <button
+                          type="button"
+                          className="home-secondary-button automation-inline-button automation-run-list-button"
+                          onClick={() =>
+                            firstAutomationFileField(automation)
+                              ? pickAutomationFile(automation)
+                              : handleRunAutomationClick(automation)
+                          }
+                        >
+                          Run
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {String(automationQuery || '').trim() ? (
+                <div className="automation-hub-results">
+                  <div className="automation-hub-results-head">
+                    <span>More workflows</span>
+                    <Link className="home-secondary-link" to="/marketplace">
+                      Explore
+                    </Link>
+                  </div>
+                  {isLoadingHubAutomations ? (
+                    <div className="home-empty-note">Searching workflows...</div>
+                  ) : null}
+                  {!isLoadingHubAutomations && !visibleHubAutomations.length ? (
+                    <div className="home-empty-note">
+                      No matching workflows yet. Try a broader search.
+                    </div>
+                  ) : null}
+                  {!isLoadingHubAutomations && visibleHubAutomations.length ? (
+                    <div className="automation-list">
+                      {visibleHubAutomations.slice(0, 8).map((automation) => (
+                        <div
+                          key={String((automation && automation.id) || (automation && automation.slug) || '')}
+                          className="automation-list-row automation-list-row-hub"
+                        >
+                          <div className="automation-list-main">
+                            <div className="builder-row-title-line">
+                              <span className="automation-list-title">
+                                {String((automation && automation.title) || 'Untitled workflow')}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="automation-list-actions">
+                            <button
+                              type="button"
+                              className="home-secondary-button automation-inline-button"
+                              onClick={() => handleInstallHubAutomation(automation)}
+                              disabled={
+                                installingHubAutomationId ===
+                                String((automation && automation.id) || '').trim()
+                              }
+                            >
+                              {installingHubAutomationId ===
+                              String((automation && automation.id) || '').trim()
+                                ? 'Cloning...'
+                                : 'Use Workflow'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {selectedAutomation ? (
+            <div ref={automationComposerRef} className="automation-home-composer">
+              <form className="automation-composer-card" onSubmit={submitAutomationRun}>
+                <div className="automation-composer-head">
+                  <div>
+                    <h3>{selectedAutomation.title}</h3>
+                    <p>Add the input this workflow needs.</p>
+                  </div>
+                </div>
+
+                <div className="automation-fields">
+                  {visibleAutomationInputSchema(selectedAutomation).map((field) =>
+                    field.kind === 'file' ? (
+                      <label key={field.key} className="automation-field">
+                        <div className="automation-file-picker">
+                          <span className="automation-file-picker-button">Choose file</span>
+                          <span className="automation-file-picker-name">
+                            {selectedAutomationFiles[field.key]
+                              ? selectedAutomationFiles[field.key].name
+                              : 'No file chosen'}
+                          </span>
+                          <input
+                            className="automation-file-picker-input"
+                            type="file"
+                            onChange={(event) => {
+                              const file =
+                                event.currentTarget.files && event.currentTarget.files[0]
+                                  ? event.currentTarget.files[0]
+                                  : null;
+                              if (
+                                file &&
+                                Number(file.size || 0) > MAX_AUTOMATION_FILE_SIZE_BYTES
+                              ) {
+                                setAutomationRunError(
+                                  `File "${String(file.name || field.key)}" is too large. Keep each file under 8 MB.`,
+                                );
+                                return;
+                              }
+                              setSelectedAutomationFiles((current) => ({
+                                ...current,
+                                [field.key]: file,
+                              }));
+                              setAutomationRunError('');
+                            }}
+                          />
+                        </div>
+                      </label>
+                    ) : field.kind === 'textarea' || field.kind === 'text' ? (
+                      <label key={field.key} className="automation-field">
+                        <textarea
+                          className="settings-input automation-textarea"
+                          rows="7"
+                          value={automationFormValues[field.key] || ''}
+                          placeholder={field.placeholder || field.label || 'Input'}
+                          onChange={(event) =>
+                            setAutomationFormValues((current) => ({
+                              ...current,
+                              [field.key]: event.currentTarget.value,
+                            }))
+                          }
+                        />
+                      </label>
+                    ) : (
+                      <label key={field.key} className="automation-field">
+                        <input
+                          className="settings-input"
+                          type={field.kind === 'url' ? 'url' : 'text'}
+                          value={automationFormValues[field.key] || ''}
+                          placeholder={field.placeholder || field.label || 'Input'}
+                          onChange={(event) =>
+                            setAutomationFormValues((current) => ({
+                              ...current,
+                              [field.key]: event.currentTarget.value,
+                            }))
+                          }
+                        />
+                      </label>
+                    ),
+                  )}
+                </div>
+
+                {automationRunError ? (
+                  <div className="automation-run-error">{automationRunError}</div>
+                ) : null}
+
+                {isSubmittingAutomation && automationSubmitPhase ? (
+                  <div className="home-empty-note">{automationSubmitPhase}</div>
+                ) : null}
+
+                <div className="automation-composer-actions">
+                  <button
+                    type="submit"
+                    className="home-create-button automation-run-button"
+                    disabled={!canRunSelectedAutomation || isSubmittingAutomation}
+                  >
+                    {isSubmittingAutomation ? 'Running...' : 'Run'}
+                  </button>
+                </div>
+
+                {automationRunResult ? (
+                  <div className="automation-run-result">
+                    {String(automationRunResult.statusText || automationRunResult.status || '').trim() || 'Completed'}
+                  </div>
+                ) : null}
+              </form>
+            </div>
+          ) : null}
+        </div>
+      </WorkflowPageTemplate>
+    );
+  }
 
   return (
     <>
@@ -1322,26 +1627,34 @@ export function HomePage({ mode = 'run' }) {
                 </Link>
                 <div className="home-dashboard-controls">
                   <div className="home-dashboard-nav">
-                    <div className="home-workspace-tabs" role="tablist" aria-label="Builder workspace views">
+                    <div className="home-workspace-tabs" role="tablist" aria-label="Main navigation">
+                      <Link
+                        to="/marketplace"
+                        role="tab"
+                        aria-selected={false}
+                        className="home-workspace-tab"
+                      >
+                        Explore
+                      </Link>
+                      <Link
+                        to="/"
+                        role="tab"
+                        aria-selected={workspaceTab === 'playground'}
+                        className={`home-workspace-tab home-workspace-tab--sandbox${workspaceTab === 'playground' ? ' active' : ''}`}
+                      >
+                        Create
+                      </Link>
                       <Link
                         to="/run"
                         role="tab"
                         aria-selected={workspaceTab === 'run'}
                         className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
                       >
-                        Runtime
+                        Automations
                       </Link>
                     </div>
                   </div>
                   <div className="home-dashboard-actions">
-                    <Link
-                      className="home-secondary-button"
-                      to="/marketplace"
-                      reloadDocument={true}
-                      title="Explore reusable workflow systems"
-                    >
-                      Explore
-                    </Link>
                     <Link
                       className="home-dashboard-approval-icon"
                       to="/actions"
@@ -1366,19 +1679,19 @@ export function HomePage({ mode = 'run' }) {
             }
             title={
               automationTriggerMode
-                ? 'Live Operator'
+                ? 'Workflow Trigger'
                 : workspaceTab === 'playground'
-                  ? 'Workflow Lab'
-                  : 'Build Operational AI Systems'
+                  ? 'Create'
+                  : 'Automations'
             }
             subtitle={
               automationTriggerMode
                 ? selectedAutomation
                   ? selectedAutomation.title
-                  : 'Attach channel events to reusable workflow logic.'
+                  : 'Start a workflow from a channel event.'
                 : workspaceTab === 'playground'
-                  ? 'Prototype visual workflows, prompts, tools, and reusable logic before they become systems.'
-                  : 'Compose workflows, prompts, tools, and operators into living AI systems.'
+                  ? 'Create workflows from ideas, drafts, and examples.'
+                  : 'Run workflows that produce useful outputs.'
             }
           />
         }
@@ -1388,21 +1701,6 @@ export function HomePage({ mode = 'run' }) {
             automationTriggerContent
           ) : workspaceTab === 'playground' ? (
             <>
-              <div className="builder-runtime-panel builder-runtime-panel--sandbox">
-                <div>
-                  <RuntimeSignal label="Experimental runtime" />
-                  <h2>Try ideas instantly</h2>
-                  <p>
-                    Use the lab as a fast canvas for workflow prototypes, operator sketches,
-                    and reusable AI logic.
-                  </p>
-                </div>
-                {isLoadingSandboxHubWorkbooks ? (
-                  <div className="home-empty-note">Loading featured systems from Hub...</div>
-                ) : (
-                  <BuilderPreviewStrip items={sandboxHubWorkbooks} />
-                )}
-              </div>
               <div className="home-list-toolbar">
                 <UniversalSearchBox
                   className="home-search-box"
@@ -1411,8 +1709,8 @@ export function HomePage({ mode = 'run' }) {
                   onChange={setSheetQuery}
                   onAction={() => setSheetQuery((current) => String(current || '').trim())}
                   actionLabel="Search"
-                  placeholder="Search experiments, systems, operators..."
-                  countText={!isLoading ? `${visibleSheets.length} experiments` : ''}
+                  placeholder="Search drafts..."
+                  countText={!isLoading ? `${visibleSheets.length} workflows` : ''}
                 />
                 <button
                   type="button"
@@ -1420,13 +1718,13 @@ export function HomePage({ mode = 'run' }) {
                   onClick={handleCreateSheet}
                   disabled={isCreating}
                 >
-                  {isCreating ? 'Building...' : 'Build System'}
+                  {isCreating ? 'Creating...' : 'New Workflow'}
                 </button>
               </div>
               <div className="home-panel-scroll-area">
                 {isLoading ? (
                   <div className="home-loading-card" aria-live="polite">
-                    <div className="home-loading-header">Warming the lab runtime...</div>
+                    <div className="home-loading-header">Loading your workflows...</div>
                     <div className="home-loading-list" aria-hidden="true">
                       {Array.from({ length: 5 }).map((_, index) => (
                         <div key={`sheet-loading-${index + 1}`} className="home-loading-row">
@@ -1440,13 +1738,12 @@ export function HomePage({ mode = 'run' }) {
 
                 {!isLoading && !sheets.length ? (
                   <div className="home-empty-card builder-empty-state">
-                    <RuntimeSignal label="Builder preview" />
-                    <p className="home-empty">Start with a blank system or remix a starter.</p>
+                    <p className="home-empty">Create your first workflow.</p>
                     <p className="home-empty-note">
-                      Experimental systems. Rough edges. Fast iteration.
+                      Start blank, or use a featured workflow as a shortcut.
                     </p>
                     {isLoadingSandboxHubWorkbooks ? (
-                      <div className="home-empty-note">Loading featured systems from Hub...</div>
+                      <div className="home-empty-note">Loading featured workflows...</div>
                     ) : (
                       <BuilderPreviewStrip items={sandboxHubWorkbooks} />
                     )}
@@ -1455,33 +1752,23 @@ export function HomePage({ mode = 'run' }) {
 
                 {!isLoading && sheets.length && !visibleSheets.length ? (
                   <div className="home-empty-card builder-empty-state">
-                    <p className="home-empty">No matching experiments yet.</p>
+                    <p className="home-empty">No matching workflows yet.</p>
                     <p className="home-empty-note">
-                      Try a broader idea, or build a new system from this search.
+                      Try a broader search, or create a new workflow.
                     </p>
                   </div>
                 ) : null}
 
                 {!isLoading && visibleSheets.length ? (
-                  <div className="sheet-list">
+                  <div className="workflow-grid">
                     {visibleSheets.map((sheet) => (
-                      <div key={sheet._id} className="sheet-list-item">
-                        <Link className="sheet-list-link" to={`/metacell/${sheet._id}`}>
-                          <div className="sheet-list-copy">
-                            <span className="sheet-list-name">{sheet.name}</span>
-                            <span className="builder-row-meta">Experiment canvas</span>
-                          </div>
-                        </Link>
-                        <button
-                          type="button"
-                          className="home-secondary-button automation-inline-button sheet-list-delete"
-                          onClick={() => handleDeleteSheet(sheet._id, sheet.name)}
-                          disabled={deletingSheetId === sheet._id}
-                          aria-label={`Delete ${sheet.name}`}
-                        >
-                          {deletingSheetId === sheet._id ? 'Deleting...' : 'Delete'}
-                        </button>
-                      </div>
+                      <WorkflowCard
+                        key={sheet._id}
+                        title={sheet.name}
+                        description="Continue editing this workflow."
+                        actionLabel="Open"
+                        actionHref={`/metacell/${sheet._id}`}
+                      />
                     ))}
                   </div>
                 ) : null}
@@ -1490,21 +1777,6 @@ export function HomePage({ mode = 'run' }) {
           ) : (
             <div className="automation-home-layout automation-home-layout--list-only">
               <div className="automation-home-list">
-                <div className="builder-runtime-panel">
-                  <div>
-                    <RuntimeSignal label="Workflow runtime" />
-                    <h2>Systems you can run, remix, and evolve</h2>
-                    <p>
-                      Build systems instead of stitching tools together. Each workflow can
-                      become a reusable operator for real work.
-                    </p>
-                  </div>
-                  <div className="builder-runtime-metrics" aria-label="Runtime signals">
-                    <span>{automations.length} active systems</span>
-                    <span>{automationTriggers.length} live operators</span>
-                    <span>Builder preview</span>
-                  </div>
-                </div>
                 <div className="home-list-toolbar">
                   <UniversalSearchBox
                     className="home-search-box"
@@ -1513,22 +1785,20 @@ export function HomePage({ mode = 'run' }) {
                     onChange={setAutomationQuery}
                     onAction={() => setAutomationQuery((current) => String(current || '').trim())}
                     actionLabel="Search"
-                    placeholder="What do you want to build?"
+                    placeholder="Search workflows to run..."
                     countText=""
                   />
                 </div>
                 <div className="automation-home-list-scroll">
                   {!isLoadingAutomations && !automations.length ? (
                     <div className="home-empty-card builder-empty-state">
-                      <RuntimeSignal label="Builder preview" />
-                      <p className="home-empty">Your first workflow system can start anywhere.</p>
+                      <p className="home-empty">Run your first workflow.</p>
                       <p className="home-empty-note">
-                        Clone a starter, sketch an operator, or build reusable logic from a
-                        messy task you do every week.
+                        Use a ready example, then customize it once it produces a result.
                       </p>
                       <BuilderPreviewStrip items={RUN_STARTER_SYSTEMS} />
                       <Link className="home-create-button builder-empty-action" to="/marketplace">
-                        <span>Explore systems to remix</span>
+                        <span>Explore workflows</span>
                         <span className="builder-empty-action-icon" aria-hidden="true">→</span>
                       </Link>
                     </div>
@@ -1536,9 +1806,9 @@ export function HomePage({ mode = 'run' }) {
 
                   {!isLoadingAutomations && automations.length && !visibleAutomations.length ? (
                     <div className="home-empty-card builder-empty-state">
-                      <p className="home-empty">No local systems match yet.</p>
+                      <p className="home-empty">No workflows match yet.</p>
                       <p className="home-empty-note">
-                        Search Builder Hub below or open Explore to clone a system into this runtime.
+                        Try a broader search or explore ready workflows.
                       </p>
                     </div>
                   ) : null}
@@ -1549,24 +1819,13 @@ export function HomePage({ mode = 'run' }) {
                         <div key={automation.installationId} className="automation-list-row">
                           <div className="automation-list-main">
                             <div className="builder-row-title-line">
-                              <RuntimeSignal label="Ready" />
                               <span className="automation-list-title">{automation.title}</span>
                             </div>
-                            <div className="automation-list-chips">
-                              {firstAutomationFileField(automation) ? (
-                                <span className="settings-item-chip">File operator</span>
-                              ) : visibleAutomationInputSchema(automation).length ? (
-                                <span className="settings-item-chip">Prompt input</span>
-                              ) : null}
-                              {automationTriggers.some(
-                                (trigger) =>
-                                  String((trigger && trigger.installationId) || '').trim() ===
-                                  String(automation.installationId || '').trim(),
-                              ) ? (
-                                <span className="settings-item-chip">Live operator</span>
-                              ) : null}
-                              <span className="settings-item-chip">Reusable logic</span>
-                            </div>
+                            {automation.description ? (
+                              <div className="automation-list-description">
+                                {automation.description}
+                              </div>
+                            ) : null}
                           </div>
                           <div className="automation-list-actions">
                             <button
@@ -1574,7 +1833,7 @@ export function HomePage({ mode = 'run' }) {
                               className="home-secondary-button automation-inline-button automation-trigger-button"
                               onClick={() => handleConfigureAutomationTrigger(automation)}
                             >
-                              Operator
+                              Trigger
                             </button>
                             <button
                               type="button"
@@ -1585,7 +1844,7 @@ export function HomePage({ mode = 'run' }) {
                                   : handleRunAutomationClick(automation)
                               }
                             >
-                              Start
+                              Run
                             </button>
                           </div>
                         </div>
@@ -1596,16 +1855,16 @@ export function HomePage({ mode = 'run' }) {
                   {String(automationQuery || '').trim() ? (
                     <div className="automation-hub-results">
                       <div className="automation-hub-results-head">
-                        <span>Builder Hub matches</span>
+                        <span>More workflows</span>
                         <Link className="home-secondary-link" to="/marketplace">
-                          Explore more systems
+                          Explore
                         </Link>
                       </div>
                       {isLoadingHubAutomations ? (
-                        <div className="home-empty-note">Searching the workflow ecosystem...</div>
+                        <div className="home-empty-note">Searching workflows...</div>
                       ) : null}
                       {!isLoadingHubAutomations && !visibleHubAutomations.length ? (
-                        <div className="home-empty-note">No matching systems yet. Try a broader builder intent.</div>
+                        <div className="home-empty-note">No matching workflows yet. Try a broader search.</div>
                       ) : null}
                       {!isLoadingHubAutomations && visibleHubAutomations.length ? (
                         <div className="automation-list">
@@ -1616,9 +1875,8 @@ export function HomePage({ mode = 'run' }) {
                             >
                               <div className="automation-list-main">
                                 <div className="builder-row-title-line">
-                                  <RuntimeSignal label="Remixable" />
                                   <span className="automation-list-title">
-                                    {String((automation && automation.title) || 'Untitled system')}
+                                    {String((automation && automation.title) || 'Untitled workflow')}
                                   </span>
                                 </div>
                               </div>
@@ -1635,7 +1893,7 @@ export function HomePage({ mode = 'run' }) {
                                   {installingHubAutomationId ===
                                   String((automation && automation.id) || '').trim()
                                     ? 'Cloning...'
-                                    : 'Clone & Remix'}
+                                    : 'Use Workflow'}
                                 </button>
                               </div>
                             </div>
@@ -1656,7 +1914,7 @@ export function HomePage({ mode = 'run' }) {
                     <div className="automation-composer-head">
                       <div>
                         <h3>{selectedAutomation.title}</h3>
-                        <p>Runtime inputs for this workflow system.</p>
+                        <p>Add the input this workflow needs.</p>
                       </div>
                     </div>
 
@@ -1745,7 +2003,7 @@ export function HomePage({ mode = 'run' }) {
                         className="home-create-button automation-run-button"
                         disabled={!canRunSelectedAutomation || isSubmittingAutomation}
                       >
-                        {isSubmittingAutomation ? 'Starting...' : 'Start'}
+                        {isSubmittingAutomation ? 'Running...' : 'Run'}
                       </button>
                     </div>
 
@@ -1801,49 +2059,6 @@ export function HomePage({ mode = 'run' }) {
           )
         }
       />
-      {deleteSheetDialog ? (
-        <div
-          className="app-dialog-overlay"
-          role="presentation"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setDeleteSheetDialog(null);
-          }}
-        >
-          <div
-            className="app-dialog-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-sheet-dialog-title"
-          >
-            <div className="app-dialog-header">
-              <h2 id="delete-sheet-dialog-title" className="app-dialog-title">
-                Delete metacell?
-              </h2>
-              <p className="app-dialog-description">
-                This will permanently remove "
-                {deleteSheetDialog.sheetName}
-                ".
-              </p>
-            </div>
-            <div className="app-dialog-actions">
-              <button
-                type="button"
-                className="app-dialog-button"
-                onClick={() => setDeleteSheetDialog(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="app-dialog-button app-dialog-button-primary is-danger"
-                onClick={confirmDeleteSheet}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </>
   );
 }

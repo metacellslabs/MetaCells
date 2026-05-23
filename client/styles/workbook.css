@@ -1687,12 +1687,12 @@ td > .cell-actions {
   top: 0;
   left: 0;
   width: 22px;
-  height: 22px;
+  height: 21px;
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
   gap: 0;
-  z-index: calc(var(--z-high) + 28);
+  z-index: 239;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1707,6 +1707,10 @@ td > .cell-actions {
   visibility: visible;
   pointer-events: auto;
   transition-delay: 0ms, 0ms;
+}
+
+.floating-cell-actions.is-open {
+  z-index: calc(var(--z-high) + 28);
 }
 
 .cell-action {
@@ -1725,8 +1729,8 @@ td > .cell-actions {
   width: 22px;
   min-width: 22px;
   max-width: 22px;
-  height: 22px;
-  min-height: 22px;
+  height: 21px;
+  min-height: 21px;
   transition:
     background-color var(--motion-fast) ease,
     color var(--motion-fast) ease,
@@ -1747,25 +1751,38 @@ td > .cell-actions {
 
 td.has-attachment .cell-action-trigger {
   background: var(--panel-muted);
-  border-left: 1px solid var(--ink-alpha-1);
   box-shadow: var(--shadow-none);
 }
 
 td:hover .cell-action-trigger,
 td:focus-within .cell-action-trigger,
 .cell-actions.is-open .cell-action-trigger {
-  background: var(--bg);
+  background: var(--panel-muted);
   border-left-color: transparent;
 }
 
 .cell-action:hover {
-  background: var(--bg);
+  background: var(--panel-muted);
 }
 
 .cell-action-trigger {
   font-weight: 700;
-  letter-spacing: 0.02em;
-  border-left: 1px solid var(--ink-alpha-1);
+  letter-spacing: 0;
+  overflow: hidden;
+  position: relative;
+  text-indent: -999px;
+}
+
+.cell-action-trigger::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 3px;
+  background:
+    radial-gradient(circle, currentColor 0 1.5px, transparent 1.6px) left center / 3px 3px no-repeat,
+    radial-gradient(circle, currentColor 0 1.5px, transparent 1.6px) center center / 3px 3px no-repeat,
+    radial-gradient(circle, currentColor 0 1.5px, transparent 1.6px) right center / 3px 3px no-repeat;
+  text-indent: 0;
 }
 
 .cell-action-menu {
@@ -2058,30 +2075,42 @@ td.dependency-ref::after {
   content: none;
 }
 
-tr:first-child td.selected-col-header,
-td:first-child.selected-row-header,
-tr:first-child td.selected-corner-header {
-  background: color-mix(in srgb, var(--ui-accent-soft) 78%, var(--panel-muted));
+.table-wrap > table.workbook-grid > tbody > tr:first-child > td.selected-col-header,
+.table-wrap > table.workbook-grid > tbody > tr > td:first-child.selected-row-header,
+.table-wrap > table.workbook-grid > tbody > tr:first-child > td.selected-corner-header {
+  background: color-mix(in srgb, var(--selection-accent) 14%, var(--panel-muted));
   color: var(--control-active-fg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--selection-accent) 20%, transparent);
 }
 
-tr:first-child td.selected-col-header.active-col-header,
-td:first-child.selected-row-header.active-row-header {
-  background: color-mix(in srgb, var(--ui-accent-soft) 78%, var(--panel-muted));
+.table-wrap > table.workbook-grid > tbody > tr:first-child > td.selected-col-header.active-col-header,
+.table-wrap > table.workbook-grid > tbody > tr > td:first-child.selected-row-header.active-row-header {
+  background: color-mix(in srgb, var(--selection-accent) 16%, var(--panel-muted));
   color: var(--control-active-fg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--selection-accent) 24%, transparent);
 }
 
-tr:first-child td.active-col-header,
-td:first-child.active-row-header {
-  background: color-mix(in srgb, var(--ui-accent-soft) 90%, var(--panel-muted));
+.table-wrap > table.workbook-grid > tbody > tr:first-child > td.active-col-header,
+.table-wrap > table.workbook-grid > tbody > tr > td:first-child.active-row-header {
+  background: color-mix(in srgb, var(--selection-accent) 12%, var(--panel-muted));
   color: var(--control-fg-strong);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--selection-accent) 18%, transparent);
 }
 
-tr:first-child td.dependency-col-header,
-td:first-child.dependency-row-header {
+.table-wrap > table.workbook-grid > tbody > tr:first-child > td.active-col-header {
+  box-shadow:
+    inset 0 -2px 0 var(--selection-accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--selection-accent) 18%, transparent);
+}
+
+.table-wrap > table.workbook-grid > tbody > tr > td:first-child.active-row-header {
+  box-shadow:
+    inset -2px 0 0 var(--selection-accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--selection-accent) 18%, transparent);
+}
+
+.table-wrap > table.workbook-grid > tbody > tr:first-child > td.dependency-col-header,
+.table-wrap > table.workbook-grid > tbody > tr > td:first-child.dependency-row-header {
   background: var(--surface-alpha-1);
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--ink-alpha-2);

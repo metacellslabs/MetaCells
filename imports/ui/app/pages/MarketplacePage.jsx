@@ -12,12 +12,34 @@ import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
+import { WorkflowCard } from '../components/WorkflowCard.jsx';
+import { WorkflowPageTemplate } from '../components/WorkflowPageTemplate.jsx';
 import {
   notifyAppError,
   notifyAppMessage,
 } from '../notifications.js';
+import '../../../../client/styles/pages/home.css';
 import './marketplace-page.css';
 import './settings-page.css';
+
+function BellIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M15 17H5.8a1 1 0 0 1-.8-1.6l1.4-1.9A5 5 0 0 0 7.4 10.5V9a4.6 4.6 0 1 1 9.2 0v1.5a5 5 0 0 0 1 2.99l1.4 1.9a1 1 0 0 1-.8 1.6H15Z" />
+      <path d="M10 19a2 2 0 0 0 4 0" />
+    </svg>
+  );
+}
 
 const SORT_OPTIONS = [
   { id: 'popular', label: 'Popular' },
@@ -29,51 +51,26 @@ const BUILDER_HUB_STARTERS = [
   {
     title: 'AI Startup Generator',
     description: 'Turn a raw idea into positioning, experiments, and launch tasks.',
-    meta: 'Recently remixed',
   },
   {
     title: 'Research Workflow',
     description: 'Collect sources, extract claims, and produce a reusable brief.',
-    meta: 'Active workflow',
   },
   {
-    title: 'Inbox Operator',
+    title: 'Inbox Assistant',
     description: 'Classify, summarize, and prepare responses from incoming messages.',
-    meta: 'Builder-created',
   },
 ];
 
-function RuntimeSignal({ label = 'Runtime live' }) {
-  return (
-    <span className="builder-runtime-signal">
-      <span className="builder-runtime-dot" aria-hidden="true" />
-      {label}
-    </span>
-  );
-}
-
-function SystemGraphPreview() {
-  return (
-    <div className="marketplace-system-graph" aria-hidden="true">
-      <span />
-      <span />
-      <span />
-      <i />
-    </div>
-  );
-}
-
 function BuilderHubStarterGrid() {
   return (
-    <div className="builder-preview-strip marketplace-builder-starters" aria-label="Featured systems">
+    <div className="builder-preview-strip marketplace-builder-starters" aria-label="Featured workflows">
       {BUILDER_HUB_STARTERS.map((item) => (
         <div key={item.title} className="builder-preview-card">
-          <SystemGraphPreview />
           <div className="builder-preview-copy">
             <span className="builder-preview-title">{item.title}</span>
             <span className="builder-preview-description">{item.description}</span>
           </div>
-          <span className="builder-preview-meta">{item.meta}</span>
         </div>
       ))}
     </div>
@@ -259,10 +256,10 @@ function inferMarketplaceCategory(item) {
     return { label: 'Integrations', tone: 'integrations', icon: 'Link' };
   }
   return item && item.marketplaceType === 'formulas'
-    ? { label: 'Reusable logic', tone: 'default', icon: 'Fx' }
+    ? { label: 'Workflow', tone: 'default', icon: 'Fx' }
     : item && item.marketplaceType === 'channels'
-      ? { label: 'Operator', tone: 'integrations', icon: 'Link' }
-    : { label: 'System', tone: 'default', icon: 'Grid' };
+      ? { label: 'Workflow', tone: 'integrations', icon: 'Link' }
+    : { label: 'Workflow', tone: 'default', icon: 'Grid' };
 }
 
 function buildMarketplaceCapabilityChips(item) {
@@ -392,7 +389,7 @@ async function fetchPublicMarketplaceWorkbook(solutionId) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(
-      normalizeText(payload && payload.error) || 'Failed to load Builder Hub system',
+      normalizeText(payload && payload.error) || 'Failed to load workflow',
     );
   }
   return payload && payload.workbook && typeof payload.workbook === 'object'
@@ -471,7 +468,7 @@ export function MarketplacePage() {
         setInstalledFormulaNames(names);
       })
       .catch((error) => {
-        console.error('Failed to load cloned workflow logic for Builder Hub', error);
+        console.error('Failed to load added workflows for Explore', error);
       });
     rpc('channelPackages.listLocalPackages')
       .then((records) => {
@@ -486,7 +483,7 @@ export function MarketplacePage() {
         setInstalledChannelTitles(titles);
       })
       .catch((error) => {
-        console.error('Failed to load cloned operators for Builder Hub', error);
+        console.error('Failed to load workflow connections for Explore', error);
       });
   }, [auth.authenticated, auth.enabled, auth.ready]);
 
@@ -545,9 +542,9 @@ export function MarketplacePage() {
         setIsLoading(false);
       })
       .catch((error) => {
-        console.error('Failed to load Builder Hub', error);
+        console.error('Failed to load Explore', error);
         setIsLoading(false);
-        notifyAppError(error.reason || error.message || 'Failed to load Builder Hub');
+        notifyAppError(error.reason || error.message || 'Failed to load workflows');
       });
   }, [auth.authenticated, auth.enabled, auth.ready, directWorkbookSlug, searchQuery, selectedType]);
 
@@ -572,7 +569,7 @@ export function MarketplacePage() {
         setDirectWorkbookItem(null);
         setDirectWorkbookLoading(false);
         setDirectWorkbookError(
-          normalizeText(error && error.message) || 'Failed to load Builder Hub system',
+          normalizeText(error && error.message) || 'Failed to load workflow',
         );
       });
     return () => {
@@ -659,7 +656,7 @@ export function MarketplacePage() {
   const handleHubSignIn = (provider = '') => {
     if (auth.enabled === true && auth.configured === true) {
       auth.login(
-        directWorkbookSlug ? buildWorkbookExperimentPath(directWorkbookSlug) : '/hub',
+        directWorkbookSlug ? buildWorkbookExperimentPath(directWorkbookSlug) : '/marketplace',
         provider,
       );
       return;
@@ -724,7 +721,7 @@ export function MarketplacePage() {
             );
             if (needsConfig) {
               throw new Error(
-                'This reusable logic needs setup. Clone it from the workflow tracker inside a system.',
+                'This workflow needs setup before it can be used here.',
               );
             }
             return rpc('hub.importMarketplaceVirtualFormula', {
@@ -765,7 +762,7 @@ export function MarketplacePage() {
           setInstalledFormulaResult({
             name:
               `${installedLabel || 'logic'}${
-                activatedChannels ? ` (+${String(activatedChannels)} operator)` : ''
+                activatedChannels ? ` (+${String(activatedChannels)} trigger)` : ''
               }`,
           });
           return;
@@ -777,15 +774,15 @@ export function MarketplacePage() {
               result.package.blueprint &&
               result.package.blueprint.name
               ? result.package.blueprint.name
-            : item.title || item.slug || item.id || 'operator',
+            : item.title || item.slug || item.id || 'workflow',
           ).trim();
           const installedName = installedLabel.toUpperCase();
           setInstalledChannelTitles((current) =>
             current.includes(installedName) ? current : current.concat(installedName),
           );
           setInstalledChannelResult({
-            name: installedLabel || 'operator',
-            mode: String((result && result.mode) || '').trim() || 'cloned',
+            name: installedLabel || 'workflow',
+            mode: String((result && result.mode) || '').trim() || 'ready',
           });
           return;
         }
@@ -797,10 +794,10 @@ export function MarketplacePage() {
           error.reason ||
             error.message ||
             (itemType === 'formulas'
-              ? 'Failed to clone reusable logic'
+              ? 'Failed to add workflow'
               : itemType === 'channels'
-                ? 'Failed to clone operator package'
-              : 'Failed to clone system'),
+                ? 'Failed to add workflow'
+              : 'Failed to add workflow'),
         );
       });
   };
@@ -822,7 +819,7 @@ export function MarketplacePage() {
         (directVisibleWorkbook && directVisibleWorkbook.shortDescription) ||
           (directVisibleWorkbook && directVisibleWorkbook.fullDescription),
       ) ||
-      'Clone this published MetaCells workbook into your account and start experimenting with a private copy.';
+      'Use this workflow as a private copy you can run and customize.';
     const primaryProvider = webAuthProviders[0] || 'google';
     const secondaryProviders = webAuthProviders.filter((provider) => provider !== primaryProvider);
 
@@ -845,13 +842,12 @@ export function MarketplacePage() {
                   decorative
                 />
               </Link>
-              <Link className="home-secondary-link app-page-back-link" to="/hub">
-                Back to Hub
+              <Link className="home-secondary-link app-page-back-link" to="/marketplace">
+                Back to Explore
               </Link>
             </div>
-            <section className="marketplace-template-hero" aria-label="Workbook template">
+            <section className="marketplace-template-hero" aria-label="Workflow template">
               <div className="marketplace-template-copy">
-                <RuntimeSignal label={hubPublishReady ? 'Opening template' : 'Workbook template'} />
                 <h1>{directTitle}</h1>
                 <p>{directDescription}</p>
                 {directWorkbookError ? (
@@ -871,7 +867,7 @@ export function MarketplacePage() {
                         )
                       }
                     >
-                      {importingSlug ? 'Cloning workbook...' : 'Clone workbook'}
+                      {importingSlug ? 'Adding workflow...' : 'Use Workflow'}
                     </button>
                   ) : auth.enabled === true && auth.configured === true ? (
                     <>
@@ -904,13 +900,10 @@ export function MarketplacePage() {
                       onClick={() => directVisibleWorkbook && handleImport(directVisibleWorkbook)}
                       disabled={directWorkbookLoading || !directVisibleWorkbook}
                     >
-                      {directWorkbookLoading ? 'Loading template...' : 'Clone workbook'}
+                      {directWorkbookLoading ? 'Loading workflow...' : 'Use Workflow'}
                     </button>
                   )}
                 </div>
-                <p className="marketplace-template-note">
-                  New accounts receive starter AI credits for experiments.
-                </p>
               </div>
               <div className="marketplace-template-preview" aria-hidden="true">
                 {normalizeText(directVisibleWorkbook && directVisibleWorkbook.previewImageUrl) ? (
@@ -920,7 +913,7 @@ export function MarketplacePage() {
                     loading="lazy"
                   />
                 ) : (
-                  <SystemGraphPreview />
+                  <div className="marketplace-template-placeholder" />
                 )}
               </div>
             </section>
@@ -932,135 +925,98 @@ export function MarketplacePage() {
 
   return (
     <>
-      <AppPageTemplate
-        className="home-page marketplace-page"
-        headerClassName="home-card marketplace-shell-header app-page-shell-header"
-        bodyClassName="home-card app-page-shell-body marketplace-layout marketplace-layout--single-column"
-        sidebarClassName="marketplace-sidebar marketplace-sidebar--hidden"
-        contentClassName="app-page-shell-content marketplace-content"
-        header={
-          <AppPageHeader
-            showLogo={false}
-            showAccountMenu={false}
-            top={
-              <div className="marketplace-topbar">
-                <Link className="app-page-header__brand marketplace-brand" to="/" aria-label="Go to home">
-                  <MetaCellsLogo
-                    className="app-page-header__logo marketplace-logo"
-                    decorative
-                  />
-                </Link>
-                <div className="marketplace-header-actions">
-                  <Link className="home-secondary-link app-page-back-link" to="/run">
-                    ← Back
-                  </Link>
-                  {!hubPublishReady && auth.ready === true ? (
-                    <button
-                      type="button"
-                      className="settings-primary-button marketplace-signin-button"
-                      onClick={() => handleHubSignIn(webAuthProviders[0] || '')}
-                    >
-                      {getAuthProviderLabel(webAuthProviders[0] || 'google')}
-                    </button>
-                  ) : null}
-                  <AccountDropdown />
-                </div>
-              </div>
-            }
-            title="Builder Hub"
-            subtitle="Explore reusable AI systems, clone working logic, and remix workflows into your own runtime."
-          />
-        }
-        sidebar={null}
-        content={
+      <WorkflowPageTemplate
+        activePage="explore"
+        title="Explore"
+        subtitle="AI workflows that do work for you."
+        search={{
+          value: searchQuery,
+          onChange: setSearchQuery,
+          onAction: () => setSearchQuery((current) => String(current || '').trim()),
+          placeholder: 'Search workflows...',
+        }}
+        headerActions={
           <>
+            <Link
+              className="home-dashboard-approval-icon"
+              to="/actions"
+              aria-label="Open approvals"
+              title="Review pending confirmation requests"
+            >
+              <BellIcon />
+            </Link>
             {!hubPublishReady && auth.ready === true ? (
-              <div className="home-empty-card marketplace-auth-callout">
-                <p className="home-empty marketplace-empty-title">
-                  Sign in to remix systems from Builder Hub.
-                </p>
-                <p className="home-empty-note marketplace-empty-note">
-                  {hubPublishBlockedReason}
-                </p>
-                {auth.enabled === true && auth.configured === true ? (
-                  <div className="marketplace-auth-actions">
-                    {webAuthProviders.map((provider) => (
-                      <button
-                        key={provider}
-                        type="button"
-                        className="settings-primary-button marketplace-auth-callout-button"
-                        onClick={() => handleHubSignIn(provider)}
-                        disabled={directWorkbookLoading}
-                      >
-                        {getAuthProviderLabel(provider)}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
+              <button
+                type="button"
+                className="settings-primary-button marketplace-signin-button"
+                onClick={() => handleHubSignIn(webAuthProviders[0] || '')}
+              >
+                {getAuthProviderLabel(webAuthProviders[0] || 'google')}
+              </button>
             ) : null}
-            <div className="builder-runtime-panel marketplace-ecosystem-panel">
-              <div>
-                <RuntimeSignal label="Living workflow ecosystem" />
-                <h2>Find systems to clone, inspect, and evolve</h2>
-                <p>
-                  Builder-created workflows, operators, and reusable logic for operational AI.
-                  Not polished. Very alive.
-                </p>
-              </div>
-              <div className="builder-runtime-metrics" aria-label="Builder Hub activity">
-                <span>{formatMetric(totalInstalls, 'remixes')}</span>
-                <span>{installedCount} in your runtime</span>
-                <span>Experimental builds</span>
-              </div>
+          </>
+        }
+        beforeToolbar={
+          !hubPublishReady && auth.ready === true ? (
+            <div className="home-empty-card marketplace-auth-callout">
+              <p className="home-empty marketplace-empty-title">
+                Sign in to use workflows.
+              </p>
+              <p className="home-empty-note marketplace-empty-note">
+                {hubPublishBlockedReason}
+              </p>
+              {auth.enabled === true && auth.configured === true ? (
+                <div className="marketplace-auth-actions">
+                  {webAuthProviders.map((provider) => (
+                    <button
+                      key={provider}
+                      type="button"
+                      className="settings-primary-button marketplace-auth-callout-button"
+                      onClick={() => handleHubSignIn(provider)}
+                      disabled={directWorkbookLoading}
+                    >
+                      {getAuthProviderLabel(provider)}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            <div className="marketplace-search-row">
-              <UniversalSearchBox
-                className="marketplace-search-box"
-                label=""
-                value={searchQuery}
-                onChange={setSearchQuery}
-                onAction={() => setSearchQuery((current) => String(current || '').trim())}
-                actionLabel="Search"
-                placeholder="Search workflows, systems, operators..."
-                countText=""
-              />
-            </div>
+          ) : null
+        }
+      >
+          <>
             <div className="marketplace-results-head">
               <div className="marketplace-filter-label">
-                {isLoading ? 'Loading ecosystem...' : `${visibleItems.length} remixable systems`}
+                {isLoading ? 'Loading workflows...' : 'Ready to use'}
               </div>
             </div>
 
             {!isLoading && !visibleItems.length ? (
               <div className="home-empty-card marketplace-empty-card builder-empty-state">
-                <RuntimeSignal label="Builder preview" />
-                <p className="home-empty marketplace-empty-title">No exact system yet.</p>
+                <p className="home-empty marketplace-empty-title">No exact workflow yet.</p>
                 <p className="home-empty-note marketplace-empty-note">
-                  Try a broader search, or start from a featured system and remix the logic.
+                  Try a broader search, or start from a featured workflow.
                 </p>
                 <BuilderHubStarterGrid />
               </div>
             ) : null}
 
             {isLoading ? (
-              <div className="marketplace-grid">
+              <div className="workflow-grid marketplace-grid">
                 {Array.from({ length: 6 }).map((_, index) => (
-                  <article key={`skeleton-${index}`} className="marketplace-card marketplace-card-skeleton">
-                    <div className="marketplace-card-copy">
+                  <article key={`skeleton-${index}`} className="workflow-card marketplace-card-skeleton">
+                    <div className="workflow-card-copy">
                       <div className="marketplace-skeleton-line short" />
                       <div className="marketplace-skeleton-line medium" />
                     </div>
-                    <div className="marketplace-card-actions">
-                      <div className="marketplace-skeleton-button" />
-                    </div>
+                    <div className="marketplace-skeleton-button" />
                   </article>
                 ))}
               </div>
             ) : null}
 
             {!isLoading && visibleItems.length ? (
-              <div className="marketplace-grid">
+              <div className="workflow-grid marketplace-grid">
                 {visibleItems.map((item) => {
                   const isInstalledFormula =
                     item.marketplaceType === 'formulas' &&
@@ -1073,68 +1029,30 @@ export function MarketplacePage() {
                       String((item && item.title) || '').trim().toUpperCase(),
                     );
                   const isInstalled = isInstalledFormula || isInstalledChannel;
-                  const category = inferMarketplaceCategory(item);
-                  const visibleTags = [category.label]
-                    .concat(
-                      (Array.isArray(item && item.tags) ? item.tags : []).filter(
-                        (tag) =>
-                          String(tag || '').trim() &&
-                          String(tag || '').trim() !== category.label,
-                      ),
-                    )
-                    .slice(0, 2);
-
                   return (
-                    <article
+                    <WorkflowCard
                       key={item.id || item.slug}
-                      className={`marketplace-card tone-${category.tone}${isInstalled ? ' is-installed' : ''}`}
-                    >
-                      <SystemGraphPreview />
-                      <div className="marketplace-card-copy">
-                        <RuntimeSignal label={isInstalled ? 'In your runtime' : 'Remixable'} />
-                        <h3>{item.title}</h3>
-                        <p>{item.shortDescription || item.fullDescription}</p>
-                        {visibleTags.length ? (
-                          <div className="marketplace-tags">
-                            {visibleTags.map((tag) => (
-                              <span
-                                key={`${item.id || item.slug}-${tag}`}
-                                className="marketplace-tag"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className="marketplace-card-actions">
-                        <button
-                          type="button"
-                          className={`home-create-button marketplace-install-button${isInstalled ? ' is-installed' : ''}`}
-                          onClick={() => handleImport(item)}
-                          disabled={
-                            importingSlug === String(item.id || item.slug || '') || isInstalled
-                          }
-                        >
-                          {isInstalled
-                            ? 'Remixed'
-                            : importingSlug === String(item.id || item.slug || '')
-                              ? 'Cloning...'
-                              : item.marketplaceType === 'formulas'
-                                ? 'Clone & Remix'
-                              : item.marketplaceType === 'channels'
-                                  ? 'Clone & Remix'
-                                  : 'Clone & Remix'}
-                        </button>
-                      </div>
-                    </article>
+                      className={isInstalled ? 'is-installed' : ''}
+                      title={item.title}
+                      description={item.shortDescription || item.fullDescription}
+                      actionLabel={
+                        isInstalled
+                          ? 'Added'
+                          : importingSlug === String(item.id || item.slug || '')
+                            ? 'Adding...'
+                            : 'Use Workflow'
+                      }
+                      onAction={() => handleImport(item)}
+                      disabled={
+                        importingSlug === String(item.id || item.slug || '') || isInstalled
+                      }
+                    />
                   );
                 })}
               </div>
             ) : null}
           </>
-        }
-      />
+      </WorkflowPageTemplate>
       {installedFormulaResult ? (
         <div
           className="app-dialog-overlay"
@@ -1152,15 +1070,15 @@ export function MarketplacePage() {
             aria-labelledby="marketplace-installed-formula-title"
           >
             <div className="app-dialog-header">
-              <div className="workbook-publish-result-badge">Remixed</div>
+              <div className="workbook-publish-result-badge">Added</div>
               <h2
                 id="marketplace-installed-formula-title"
                 className="app-dialog-title"
               >
-                Reusable logic added to your runtime
+                Workflow added
               </h2>
               <p className="app-dialog-description">
-                The workflow logic is now available in this app and ready to remix.
+                The workflow is now available to run.
               </p>
             </div>
             <div className="app-dialog-body workbook-publish-result-body">
@@ -1197,20 +1115,20 @@ export function MarketplacePage() {
             aria-labelledby="marketplace-installed-channel-title"
           >
             <div className="app-dialog-header">
-              <div className="workbook-publish-result-badge">Remixed</div>
+              <div className="workbook-publish-result-badge">Added</div>
               <h2
                 id="marketplace-installed-channel-title"
                 className="app-dialog-title"
               >
-                Operator added to your runtime
+                Workflow added
               </h2>
               <p className="app-dialog-description">
-                The operator package is now stored locally and ready to connect to workflow systems.
+                The workflow is now available to run.
               </p>
             </div>
             <div className="app-dialog-body workbook-publish-result-body">
               <div className="marketplace-installed-formula-chip">
-                @{String(installedChannelResult.name || '').trim() || 'operator'}
+                  @{String(installedChannelResult.name || '').trim() || 'workflow'}
               </div>
               <div className="marketplace-tags" style={{ marginTop: 12 }}>
                 <span className="marketplace-tag">

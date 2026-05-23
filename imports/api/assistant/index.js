@@ -830,7 +830,7 @@ function buildMediaCapabilitiesManifest(formulas) {
     ],
     guidance: [
       'Use IMAGE, VIDEO, AUDIO, SPEAK, FILE, PDF, DOCX, XLS, and WEBSITE formulas when the user asks to generate or package media, files, documents, spreadsheets, websites, or previews.',
-      'Use @cell or @name mentions to pass generated attachments between formulas, for example VIDEO(prompt, @imageCell) or PDF("report.pdf", @A1:D12).',
+      'Use @cell or @name mentions to pass generated files between formulas, for example passing an image cell into a video prompt or a range cell into a document formula.',
       'Assistant chat uploads are available as chatFiles context. To place an uploaded file on the sheet, use assistant upload/file tools rather than inventing attachment JSON manually.',
     ],
   };

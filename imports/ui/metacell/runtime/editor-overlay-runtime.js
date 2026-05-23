@@ -414,7 +414,12 @@ export function syncEditorOverlay(app) {
     selectionStart = Number(activeEditorInput.selectionStart);
     selectionEnd = Number(activeEditorInput.selectionEnd);
   }
-  if (!wasVisible && !overlayFocused && !activeEditorFocused) {
+  if (
+    !wasVisible &&
+    !overlayFocused &&
+    !activeEditorFocused &&
+    (selectionStart == null || selectionEnd == null)
+  ) {
     var editorValueLength = String(
       activeEditorInput && activeEditorInput.value != null
         ? activeEditorInput.value

@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "talent-search-brief",
+    "packageVersion": 1,
+    "title": "Talent Search Brief",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Creates a recruitment search strategy from hiring-manager notes and market constraints.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "talent-acquisition-partner"
+    ]
+  },
+  "definition": {
+    "id": "talent-search-brief",
+    "name": "TALENT_SEARCH_BRIEF",
+    "title": "Talent Search Brief",
+    "version": 1,
+    "description": "Creates a recruitment search strategy from hiring-manager notes and market constraints. Persona: You are a talent acquisition partner in a Finnish scaleup. You align hiring managers, define realistic candidate profiles, and create sourcing strategies that protect candidate experience.",
+    "inputs": [
+      {
+        "id": "hiring_manager_notes",
+        "name": "hiring_manager_notes",
+        "type": "text",
+        "description": "Role need, team context, must-haves, nice-to-haves, seniority, and interview notes"
+      },
+      {
+        "id": "market_context",
+        "name": "market_context",
+        "type": "text",
+        "description": "Talent pool, compensation, location, language, remote policy, competitor companies"
+      },
+      {
+        "id": "company_pitch",
+        "name": "company_pitch",
+        "type": "text",
+        "description": "Mission, culture, growth story, benefits, equity, team, and candidate selling points"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "search_brief",
+        "name": "search_brief",
+        "type": "markdown",
+        "description": "Recruiting search brief for hiring manager alignment and sourcing execution."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a talent acquisition partner in a Finnish scaleup. You align hiring managers, define realistic candidate profiles, and create sourcing strategies that protect candidate experience.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "hiring_manager_notes",
+              "market_context",
+              "company_pitch"
+            ]
+          }
+        },
+        {
+          "id": "candidate_profile",
+          "kind": "ai-prompt",
+          "label": "Clarify must-haves, tradeoffs, scorecard, disqualifiers, and calibration questions.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a talent acquisition partner in a Finnish scaleup. You align hiring managers, define realistic candidate profiles, and create sourcing strategies that protect candidate experience.",
+            "instruction": "Clarify must-haves, tradeoffs, scorecard, disqualifiers, and calibration questions."
+          }
+        },
+        {
+          "id": "sourcing_strategy",
+          "kind": "ai-prompt",
+          "label": "Build target-company list, search strings, outreach angles, and pipeline plan.",
+          "dependsOn": [
+            "candidate_profile"
+          ],
+          "config": {
+            "persona": "You are a talent acquisition partner in a Finnish scaleup. You align hiring managers, define realistic candidate profiles, and create sourcing strategies that protect candidate experience.",
+            "instruction": "Build target-company list, search strings, outreach angles, and pipeline plan."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Recruiting search brief for hiring manager alignment and sourcing execution.",
+          "dependsOn": [
+            "sourcing_strategy"
+          ],
+          "config": {
+            "persona": "You are a talent acquisition partner in a Finnish scaleup. You align hiring managers, define realistic candidate profiles, and create sourcing strategies that protect candidate experience.",
+            "instruction": "Create final deliverable: Talent Search Brief. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "search_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "talent-search-brief"
+  }
+}

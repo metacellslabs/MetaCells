@@ -559,6 +559,19 @@ export function bindOverlayEditingInputEvents(app) {
     }
   });
 
+  var syncOverlayFormulaAutocompletePosition = function () {
+    if (typeof app.updateFormulaAutocomplete !== 'function') return;
+    requestAnimationFrame(function () {
+      var sourceInput = getSourceInput();
+      if (!sourceInput || !app.isEditingCell(sourceInput)) return;
+      app.updateFormulaAutocomplete(overlayInput);
+    });
+  };
+
+  overlayInput.addEventListener('keyup', syncOverlayFormulaAutocompletePosition);
+  overlayInput.addEventListener('click', syncOverlayFormulaAutocompletePosition);
+  overlayInput.addEventListener('select', syncOverlayFormulaAutocompletePosition);
+
   overlayInput.addEventListener('paste', function (e) {
     clearPendingPasteFallback(app);
     var sourceInput = getSourceInput();

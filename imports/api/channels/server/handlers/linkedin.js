@@ -4,6 +4,15 @@ import net from 'node:net';
 import { defineModel } from '../../../../../lib/orm.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
+import { Sheets } from '../../../sheets/index.js';
+import { StorageService } from '../../../../engine/storage-service.js';
+import { WorkbookStorageAdapter } from '../../../../engine/server-workbook-storage-adapter.js';
+import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../../../sheets/runtime-workbook-merge.js';
+import {
+  normalizeChannelAttachment,
+  resolveAttachmentFromWorkbookStorage,
+} from '../../attachment-cell.js';
+import { getArtifactBinary } from '../../../artifacts/index.js';
 import {
   findConfiguredChannelByConnectorId,
   getChannelSettingsContextFromSource,
@@ -35,7 +44,21 @@ const LINKEDIN_OAUTH_SESSION_TTL_MS = 15 * 60 * 1000;
 const LINKEDIN_MEDIA_FETCH_TIMEOUT_MS = 30 * 1000;
 const LINKEDIN_MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 const LINKEDIN_CONNECTOR_ID = 'linkedin';
-const LINKEDIN_DEFAULT_OAUTH_SCOPES = 'openid profile w_member_social';
+const LINKEDIN_DEFAULT_OAUTH_SCOPES = [
+  'openid',
+  'profile',
+  'email',
+  'r_basicprofile',
+  'w_member_social',
+  'r_organization_social',
+  'rw_organization_admin',
+  'r_organization_admin',
+  'w_organization_social',
+  'r_ads',
+  'r_ads_reporting',
+  'rw_ads',
+  'r_1st_connections_size',
+].join(' ');
 const LINKEDIN_DEFAULT_MARKETING_VERSION =
   process.env.METACELLS_LINKEDIN_VERSION || '202602';
 
@@ -80,12 +103,18 @@ function sha256(value) {
   return crypto.createHash('sha256').update(String(value || '')).digest('hex');
 }
 
+function normalizeLinkedInOauthScopes(value) {
+  const required = normalizeScopeList(LINKEDIN_DEFAULT_OAUTH_SCOPES);
+  const configured = normalizeScopeList(value);
+  return Array.from(new Set([...required, ...configured]));
+}
+
 function normalizeLinkedInSettings(settings) {
   const source = settings && typeof settings === 'object' ? settings : {};
   return {
     accessToken: normalizeText(source.accessToken),
     authorUrn: normalizeText(source.authorUrn),
-    oauthScopes: normalizeScopeList(source.oauthScopes || LINKEDIN_DEFAULT_OAUTH_SCOPES),
+    oauthScopes: normalizeLinkedInOauthScopes(source.oauthScopes),
     apiBaseUrl: normalizeText(source.apiBaseUrl || 'https://api.linkedin.com').replace(
       /\/+$/,
       '',
@@ -100,8 +129,10 @@ function buildLinkedInPostRequestSignature(source) {
     JSON.stringify({
       channelId: normalizeText(payload.channelId),
       body: normalizeText(payload.body),
+      mediaRef: normalizeText(payload.mediaRef),
       imageUrl: normalizeText(payload.imageUrl),
       videoUrl: normalizeText(payload.videoUrl),
+      binaryArtifactId: normalizeText(payload.binaryArtifactId),
       authorUrn: normalizeLinkedInAuthorUrn(payload.authorUrn || payload.author, {
         allowEmpty: true,
       }),
@@ -283,6 +314,152 @@ function normalizeLinkedInMediaKind(value) {
   return '';
 }
 
+async function loadWorkbookStorage(sheetDocumentId) {
+  const normalizedId = normalizeText(sheetDocumentId);
+  if (!normalizedId) throw new Error('Sheet document id is required');
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: normalizedId },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
+  );
+  if (!sheetDocument) throw new Error('Workbook not found for LinkedIn formula');
+  const mergedWorkbook = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    sheetDocument.workbook || {},
+    sheetDocument.runtimeWorkbook || {},
+  );
+  const adapter = new WorkbookStorageAdapter(mergedWorkbook);
+  const storageService = new StorageService(adapter);
+  return { sheetDocument, workbook: mergedWorkbook, adapter, storageService };
+}
+
+function findSheetIdByName(storageService, sheetName) {
+  const tabs =
+    storageService && typeof storageService.readTabs === 'function'
+      ? storageService.readTabs()
+      : [];
+  const target = normalizeText(sheetName).toLowerCase();
+  if (!target) return '';
+  for (let index = 0; index < tabs.length; index += 1) {
+    const tab = tabs[index];
+    if (!tab || String(tab.type || 'sheet') !== 'sheet') continue;
+    if (normalizeText(tab.name).toLowerCase() === target) {
+      return normalizeText(tab.id);
+    }
+  }
+  return '';
+}
+
+function parseLinkedInFormulaReference(rawReference) {
+  const text = normalizeText(rawReference);
+  if (!text || text.charAt(0) !== '@') return null;
+
+  let match =
+    /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/i.exec(text);
+  if (match) {
+    return {
+      kind: 'sheet-cell',
+      sheetName: normalizeText(match[1] || match[2]),
+      cellId: normalizeText(match[3]).toUpperCase(),
+    };
+  }
+
+  match = /^@([A-Za-z]+[0-9]+)$/i.exec(text);
+  if (match) {
+    return {
+      kind: 'cell',
+      cellId: normalizeText(match[1]).toUpperCase(),
+    };
+  }
+
+  match = /^@([A-Za-z_][A-Za-z0-9_]*)$/i.exec(text);
+  if (match) {
+    return {
+      kind: 'named',
+      name: normalizeText(match[1]),
+    };
+  }
+
+  return null;
+}
+
+function resolveLinkedInFormulaReferenceTarget(storageService, activeSheetId, rawReference) {
+  const reference = parseLinkedInFormulaReference(rawReference);
+  if (!reference) return null;
+
+  if (reference.kind === 'sheet-cell') {
+    const sheetId = findSheetIdByName(storageService, reference.sheetName);
+    return sheetId ? { sheetId, cellId: reference.cellId } : null;
+  }
+
+  if (reference.kind === 'cell') {
+    return activeSheetId ? { sheetId: normalizeText(activeSheetId), cellId: reference.cellId } : null;
+  }
+
+  if (reference.kind === 'named') {
+    const named =
+      storageService && typeof storageService.resolveNamedCell === 'function'
+        ? storageService.resolveNamedCell(reference.name)
+        : null;
+    if (named && named.sheetId && named.cellId) {
+      return {
+        sheetId: normalizeText(named.sheetId),
+        cellId: normalizeText(named.cellId).toUpperCase(),
+      };
+    }
+  }
+
+  return null;
+}
+
+function normalizeLinkedInAttachmentMedia(attachment) {
+  const normalized = normalizeChannelAttachment(attachment);
+  if (!normalized) return null;
+  const url = firstNonEmpty(normalized.url, normalized.downloadUrl, normalized.previewUrl);
+  return {
+    kind:
+      normalizeLinkedInMediaKind(normalized.type) ||
+      normalizeLinkedInMediaKind(normalized.mimeType) ||
+      normalizeLinkedInMediaKind(normalized.contentType) ||
+      'image',
+    url,
+    binaryArtifactId: normalizeText(normalized.binaryArtifactId),
+    title: firstNonEmpty(normalized.name, normalized.fileName),
+    description: normalizeText(normalized.description),
+    contentType: firstNonEmpty(normalized.type, normalized.mimeType, normalized.contentType),
+  };
+}
+
+async function resolveLinkedInFormulaMediaInput(input) {
+  const payload = asPlainObject(input);
+  const directMedia = resolveLinkedInMediaInput(payload);
+  if (directMedia) return directMedia;
+
+  const mediaRef = normalizeText(payload.mediaRef);
+  if (!mediaRef) return null;
+
+  const { storageService } = await loadWorkbookStorage(payload.sheetDocumentId);
+  const target = resolveLinkedInFormulaReferenceTarget(
+    storageService,
+    payload.activeSheetId,
+    mediaRef,
+  );
+  if (!target) {
+    throw new Error('LINKEDIN_POST requires a valid @MEDIA attachment reference');
+  }
+  const attachment = resolveAttachmentFromWorkbookStorage(
+    storageService,
+    target.sheetId,
+    target.cellId,
+  );
+  const media = normalizeLinkedInAttachmentMedia(attachment);
+  if (!media || (!media.url && !media.binaryArtifactId)) {
+    throw new Error('LINKEDIN_POST attachment must expose media content');
+  }
+  return {
+    ...media,
+    mediaCell: `${target.sheetId}:${target.cellId}`,
+  };
+}
+
 function resolveLinkedInMediaInput(source) {
   const payload = asPlainObject(source);
   const directVideoUrl = firstNonEmpty(payload.videoUrl);
@@ -304,25 +481,22 @@ function resolveLinkedInMediaInput(source) {
     };
   }
 
+  const directAttachment = normalizeLinkedInAttachmentMedia(payload.mediaAttachment);
+  if (directAttachment) return directAttachment;
+
   const attachments = Array.isArray(payload.attachments)
     ? payload.attachments.filter((item) => item && typeof item === 'object')
     : [];
   if (!attachments.length) return null;
-  const attachment = attachments[0];
-  const url = firstNonEmpty(attachment.url, attachment.downloadUrl, attachment.previewUrl);
-  if (!url) return null;
-  const kind =
-    normalizeLinkedInMediaKind(attachment.type) ||
-    normalizeLinkedInMediaKind(attachment.mimeType) ||
-    normalizeLinkedInMediaKind(attachment.contentType);
+  const attachmentMedia = normalizeLinkedInAttachmentMedia(attachments[0]);
+  if (!attachmentMedia) return null;
   return {
-    kind: kind || 'image',
-    url,
-    title: firstNonEmpty(payload.mediaTitle, payload.title, attachment.name),
+    ...attachmentMedia,
+    title: firstNonEmpty(payload.mediaTitle, payload.title, attachmentMedia.title),
     description: firstNonEmpty(
       payload.mediaDescription,
       payload.description,
-      attachment.description,
+      attachmentMedia.description,
     ),
   };
 }
@@ -374,6 +548,23 @@ function validateFetchableLinkedInMediaUrl(value) {
 }
 
 async function fetchLinkedInMediaBinary(media) {
+  const binaryArtifactId = normalizeText(media && media.binaryArtifactId);
+  if (binaryArtifactId) {
+    const artifact = await getArtifactBinary(binaryArtifactId);
+    if (!artifact || !Buffer.isBuffer(artifact.buffer)) {
+      throw new Error('LinkedIn media artifact is not available');
+    }
+    if (artifact.buffer.byteLength > LINKEDIN_MAX_MEDIA_BYTES) {
+      throw new Error('LinkedIn media file is too large');
+    }
+    return {
+      buffer: artifact.buffer,
+      contentType:
+        normalizeText(media && media.contentType) ||
+        normalizeText(artifact.mimeType) ||
+        (media && media.kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+    };
+  }
   const url = validateFetchableLinkedInMediaUrl(media && media.url);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LINKEDIN_MEDIA_FETCH_TIMEOUT_MS);
@@ -1061,11 +1252,15 @@ async function resolveLinkedInFormulaInvocation(source) {
       ? (parseLinkedInPageInput(authorInput) || {}).author || authorInput
       : '';
     assertLinkedInOrganizationPublishScopes(channel, author);
+    const mediaInput = await resolveLinkedInFormulaMediaInput(input);
+    const mediaHasArtifact = !!normalizeText(mediaInput && mediaInput.binaryArtifactId);
     const requestSignature = buildLinkedInPostRequestSignature({
       channelId: normalizeText(channel && channel.id),
       body: input.body,
-      imageUrl: input.imageUrl,
-      videoUrl: input.videoUrl,
+      mediaRef: input.mediaRef,
+      imageUrl: mediaInput && mediaInput.kind === 'image' ? mediaInput.url : input.imageUrl,
+      videoUrl: mediaInput && mediaInput.kind === 'video' ? mediaInput.url : input.videoUrl,
+      binaryArtifactId: mediaInput && mediaInput.binaryArtifactId,
       authorUrn: author,
     });
     const previous = await LinkedInFormulaState.findOneAsync(stateId);
@@ -1098,9 +1293,15 @@ async function resolveLinkedInFormulaInvocation(source) {
       settings,
       channel,
       body: input.body,
-      imageUrl: input.imageUrl,
-      videoUrl: input.videoUrl,
-      attachments: input.attachments,
+      imageUrl:
+        !mediaHasArtifact && mediaInput && mediaInput.kind === 'image'
+          ? mediaInput.url
+          : input.imageUrl,
+      videoUrl:
+        !mediaHasArtifact && mediaInput && mediaInput.kind === 'video'
+          ? mediaInput.url
+          : input.videoUrl,
+      attachments: mediaInput ? [mediaInput] : input.attachments,
       authorUrn: author,
     });
     const postId = normalizeText(result && result.postId) || 'published';
@@ -1109,8 +1310,11 @@ async function resolveLinkedInFormulaInvocation(source) {
       channelId: normalizeText(channel && channel.id),
       channelLabel,
       body: normalizeText(input.body),
-      imageUrl: normalizeText(input.imageUrl),
-      videoUrl: normalizeText(input.videoUrl),
+      mediaRef: normalizeText(input.mediaRef),
+      mediaCell: normalizeText(mediaInput && mediaInput.mediaCell),
+      imageUrl: normalizeText(mediaInput && mediaInput.kind === 'image' ? mediaInput.url : input.imageUrl),
+      videoUrl: normalizeText(mediaInput && mediaInput.kind === 'video' ? mediaInput.url : input.videoUrl),
+      binaryArtifactId: normalizeText(mediaInput && mediaInput.binaryArtifactId),
       author: normalizeText(result && result.author),
       postId,
       mediaAsset: normalizeText(result && result.mediaAsset),

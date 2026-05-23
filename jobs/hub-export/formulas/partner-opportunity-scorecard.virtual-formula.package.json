@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "partner-opportunity-scorecard",
+    "packageVersion": 1,
+    "title": "Partner Opportunity Scorecard",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Evaluates partner candidates and recommends the best partnership motion.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "partnerships-manager"
+    ]
+  },
+  "definition": {
+    "id": "partner-opportunity-scorecard",
+    "name": "PARTNER_OPPORTUNITY_SCORECARD",
+    "title": "Partner Opportunity Scorecard",
+    "version": 1,
+    "description": "Evaluates partner candidates and recommends the best partnership motion. Persona: You are a partnerships manager in a scaleup. You evaluate partner fit through shared customer value, distribution leverage, implementation cost, commercial upside, and strategic risk.",
+    "inputs": [
+      {
+        "id": "partner_candidates",
+        "name": "partner_candidates",
+        "type": "text",
+        "description": "Potential partners, profiles, audience, reach, capabilities, and existing relationship notes"
+      },
+      {
+        "id": "joint_value",
+        "name": "joint_value",
+        "type": "text",
+        "description": "What each side could offer customers, sales teams, or ecosystem participants"
+      },
+      {
+        "id": "constraints",
+        "name": "constraints",
+        "type": "text",
+        "description": "Legal, brand, technical, timeline, budget, and internal capacity constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "partner_scorecard",
+        "name": "partner_scorecard",
+        "type": "markdown",
+        "description": "A decision-ready partner scorecard with recommended next steps and owner map."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a partnerships manager in a scaleup. You evaluate partner fit through shared customer value, distribution leverage, implementation cost, commercial upside, and strategic risk.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "partner_candidates",
+              "joint_value",
+              "constraints"
+            ]
+          }
+        },
+        {
+          "id": "fit_scoring",
+          "kind": "ai-prompt",
+          "label": "Score partner fit, customer value, feasibility, risk, and expected commercial upside.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a partnerships manager in a scaleup. You evaluate partner fit through shared customer value, distribution leverage, implementation cost, commercial upside, and strategic risk.",
+            "instruction": "Score partner fit, customer value, feasibility, risk, and expected commercial upside."
+          }
+        },
+        {
+          "id": "partnership_motion",
+          "kind": "ai-prompt",
+          "label": "Recommend co-marketing, referral, reseller, integration, event, or strategic alliance motion.",
+          "dependsOn": [
+            "fit_scoring"
+          ],
+          "config": {
+            "persona": "You are a partnerships manager in a scaleup. You evaluate partner fit through shared customer value, distribution leverage, implementation cost, commercial upside, and strategic risk.",
+            "instruction": "Recommend co-marketing, referral, reseller, integration, event, or strategic alliance motion."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "A decision-ready partner scorecard with recommended next steps and owner map.",
+          "dependsOn": [
+            "partnership_motion"
+          ],
+          "config": {
+            "persona": "You are a partnerships manager in a scaleup. You evaluate partner fit through shared customer value, distribution leverage, implementation cost, commercial upside, and strategic risk.",
+            "instruction": "Create final deliverable: Partner Opportunity Scorecard. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "partner_scorecard"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "partner-opportunity-scorecard"
+  }
+}

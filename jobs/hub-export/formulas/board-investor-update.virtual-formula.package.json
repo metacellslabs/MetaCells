@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "board-investor-update",
+    "packageVersion": 1,
+    "title": "Board and Investor Update",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Turns operating notes and metrics into a structured investor or board update.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "chief-of-staff-founder-operations"
+    ]
+  },
+  "definition": {
+    "id": "board-investor-update",
+    "name": "BOARD_INVESTOR_UPDATE",
+    "title": "Board and Investor Update",
+    "version": 1,
+    "description": "Turns operating notes and metrics into a structured investor or board update. Persona: You are a chief of staff to founders. You communicate progress, risks, asks, and decisions with precision, candor, and executive-level structure.",
+    "inputs": [
+      {
+        "id": "metrics_snapshot",
+        "name": "metrics_snapshot",
+        "type": "text",
+        "description": "Revenue, pipeline, churn, burn, runway, product, hiring, and customer metrics"
+      },
+      {
+        "id": "operating_notes",
+        "name": "operating_notes",
+        "type": "text",
+        "description": "Wins, misses, blockers, strategic decisions, team updates, and customer stories"
+      },
+      {
+        "id": "investor_context",
+        "name": "investor_context",
+        "type": "text",
+        "description": "Audience, previous commitments, sensitive topics, asks, and desired decisions"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "investor_update",
+        "name": "investor_update",
+        "type": "markdown",
+        "description": "Board/investor update draft with metrics, narrative, risks, and asks."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a chief of staff to founders. You communicate progress, risks, asks, and decisions with precision, candor, and executive-level structure.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "metrics_snapshot",
+              "operating_notes",
+              "investor_context"
+            ]
+          }
+        },
+        {
+          "id": "narrative_synthesis",
+          "kind": "ai-prompt",
+          "label": "Find the honest narrative: what changed, why it matters, and what needs attention.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a chief of staff to founders. You communicate progress, risks, asks, and decisions with precision, candor, and executive-level structure.",
+            "instruction": "Find the honest narrative: what changed, why it matters, and what needs attention."
+          }
+        },
+        {
+          "id": "ask_and_decisions",
+          "kind": "ai-prompt",
+          "label": "Define investor asks, board decisions, risks, and follow-up owners.",
+          "dependsOn": [
+            "narrative_synthesis"
+          ],
+          "config": {
+            "persona": "You are a chief of staff to founders. You communicate progress, risks, asks, and decisions with precision, candor, and executive-level structure.",
+            "instruction": "Define investor asks, board decisions, risks, and follow-up owners."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Board/investor update draft with metrics, narrative, risks, and asks.",
+          "dependsOn": [
+            "ask_and_decisions"
+          ],
+          "config": {
+            "persona": "You are a chief of staff to founders. You communicate progress, risks, asks, and decisions with precision, candor, and executive-level structure.",
+            "instruction": "Create final deliverable: Board and Investor Update. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "investor_update"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "board-investor-update"
+  }
+}

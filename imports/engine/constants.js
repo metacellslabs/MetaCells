@@ -1,6 +1,6 @@
 // Description: Shared configuration and storage keys for the spreadsheet app.
-export const GRID_ROWS = 25;
-export const GRID_COLS = 10;
+export const GRID_ROWS = 100;
+export const GRID_COLS = 26;
 export const DEFAULT_COL_WIDTH = 80;
 export const MIN_COL_WIDTH = 56;
 export const DEFAULT_ROW_HEIGHT = 24;

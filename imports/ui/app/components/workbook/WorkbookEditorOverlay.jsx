@@ -583,6 +583,28 @@ export function WorkbookEditorOverlay({ workbookUiState, appRef }) {
                 ) {
                   event.preventDefault();
                   event.stopPropagation();
+                  if (event.nativeEvent?.stopImmediatePropagation) {
+                    event.nativeEvent.stopImmediatePropagation();
+                  }
+                  return;
+                }
+                if (
+                  app.formulaAutocompleteState &&
+                  app.handleFormulaAutocompleteKeydown &&
+                  app.handleFormulaAutocompleteKeydown(event.nativeEvent || event, input)
+                ) {
+                  const nextValue = String(input.value || '');
+                  setDraftValue(nextValue);
+                  if (overlayEditMode === 'formula') {
+                    setFormulaDraft(nextValue);
+                  } else {
+                    setValueDraft(nextValue);
+                  }
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.nativeEvent?.stopImmediatePropagation) {
+                    event.nativeEvent.stopImmediatePropagation();
+                  }
                 }
               }}
               onInput={(event) => {

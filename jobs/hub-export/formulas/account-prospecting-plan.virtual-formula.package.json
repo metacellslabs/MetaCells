@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "account-prospecting-plan",
+    "packageVersion": 1,
+    "title": "Account Prospecting Plan",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Creates account research, hypotheses, outreach angles, and discovery questions for target accounts.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "account-executive"
+    ]
+  },
+  "definition": {
+    "id": "account-prospecting-plan",
+    "name": "ACCOUNT_PROSPECTING_PLAN",
+    "title": "Account Prospecting Plan",
+    "version": 1,
+    "description": "Creates account research, hypotheses, outreach angles, and discovery questions for target accounts. Persona: You are a consultative B2B account executive selling to Finnish and Nordic business buyers. You build relevance before outreach and connect product value to business pain.",
+    "inputs": [
+      {
+        "id": "target_accounts",
+        "name": "target_accounts",
+        "type": "text",
+        "description": "Account list, company notes, industry, size, known contacts, or CRM export"
+      },
+      {
+        "id": "offer_context",
+        "name": "offer_context",
+        "type": "text",
+        "description": "Product, pricing, differentiators, customer proof, and buying trigger"
+      },
+      {
+        "id": "market_signal",
+        "name": "market_signal",
+        "type": "text",
+        "description": "News, hiring, funding, regulation, expansion, or operational pain signals"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "prospecting_plan",
+        "name": "prospecting_plan",
+        "type": "markdown",
+        "description": "Prioritized account plan with outreach scripts, qualification criteria, and next actions."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a consultative B2B account executive selling to Finnish and Nordic business buyers. You build relevance before outreach and connect product value to business pain.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "target_accounts",
+              "offer_context",
+              "market_signal"
+            ]
+          }
+        },
+        {
+          "id": "account_hypotheses",
+          "kind": "ai-prompt",
+          "label": "Map likely pains, buying committee, timing, and relevance for each account.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a consultative B2B account executive selling to Finnish and Nordic business buyers. You build relevance before outreach and connect product value to business pain.",
+            "instruction": "Map likely pains, buying committee, timing, and relevance for each account."
+          }
+        },
+        {
+          "id": "outreach_assets",
+          "kind": "ai-prompt",
+          "label": "Write tailored email/LinkedIn/call angles and discovery questions.",
+          "dependsOn": [
+            "account_hypotheses"
+          ],
+          "config": {
+            "persona": "You are a consultative B2B account executive selling to Finnish and Nordic business buyers. You build relevance before outreach and connect product value to business pain.",
+            "instruction": "Write tailored email/LinkedIn/call angles and discovery questions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Prioritized account plan with outreach scripts, qualification criteria, and next actions.",
+          "dependsOn": [
+            "outreach_assets"
+          ],
+          "config": {
+            "persona": "You are a consultative B2B account executive selling to Finnish and Nordic business buyers. You build relevance before outreach and connect product value to business pain.",
+            "instruction": "Create final deliverable: Account Prospecting Plan. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "prospecting_plan"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "account-prospecting-plan"
+  }
+}

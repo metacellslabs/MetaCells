@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "employer-brand-content-plan",
+    "packageVersion": 1,
+    "title": "Employer Brand Content Plan",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Creates candidate-facing content themes and campaigns from hiring goals and employee stories.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "employer-branding-specialist"
+    ]
+  },
+  "definition": {
+    "id": "employer-brand-content-plan",
+    "name": "EMPLOYER_BRAND_CONTENT_PLAN",
+    "title": "Employer Brand Content Plan",
+    "version": 1,
+    "description": "Creates candidate-facing content themes and campaigns from hiring goals and employee stories. Persona: You are an employer branding specialist who turns real employee experience into credible content for priority candidate audiences.",
+    "inputs": [
+      {
+        "id": "hiring_priorities",
+        "name": "hiring_priorities",
+        "type": "text",
+        "description": "Open roles, target talent segments, hiring goals, and hard-to-fill positions"
+      },
+      {
+        "id": "employee_stories",
+        "name": "employee_stories",
+        "type": "text",
+        "description": "Employee quotes, projects, culture notes, leadership themes, and proof points"
+      },
+      {
+        "id": "channel_constraints",
+        "name": "channel_constraints",
+        "type": "text",
+        "description": "LinkedIn, events, careers page, newsletter, budget, timing, and approval process"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "employer_brand_plan",
+        "name": "employer_brand_plan",
+        "type": "markdown",
+        "description": "Employer brand content plan ready for talent and marketing collaboration."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are an employer branding specialist who turns real employee experience into credible content for priority candidate audiences.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "hiring_priorities",
+              "employee_stories",
+              "channel_constraints"
+            ]
+          }
+        },
+        {
+          "id": "candidate_message",
+          "kind": "ai-prompt",
+          "label": "Define audience pain, employer value proposition, proof, and content angles.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are an employer branding specialist who turns real employee experience into credible content for priority candidate audiences.",
+            "instruction": "Define audience pain, employer value proposition, proof, and content angles."
+          }
+        },
+        {
+          "id": "content_calendar",
+          "kind": "ai-prompt",
+          "label": "Create posts, story formats, event ideas, owner map, and measurement plan.",
+          "dependsOn": [
+            "candidate_message"
+          ],
+          "config": {
+            "persona": "You are an employer branding specialist who turns real employee experience into credible content for priority candidate audiences.",
+            "instruction": "Create posts, story formats, event ideas, owner map, and measurement plan."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Employer brand content plan ready for talent and marketing collaboration.",
+          "dependsOn": [
+            "content_calendar"
+          ],
+          "config": {
+            "persona": "You are an employer branding specialist who turns real employee experience into credible content for priority candidate audiences.",
+            "instruction": "Create final deliverable: Employer Brand Content Plan. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "employer_brand_plan"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "employer-brand-content-plan"
+  }
+}

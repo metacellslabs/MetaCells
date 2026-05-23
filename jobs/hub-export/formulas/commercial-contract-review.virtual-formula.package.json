@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "commercial-contract-review",
+    "packageVersion": 1,
+    "title": "Commercial Contract Review",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Reviews commercial contract context and produces a practical negotiation memo.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "legal-counsel"
+    ]
+  },
+  "definition": {
+    "id": "commercial-contract-review",
+    "name": "COMMERCIAL_CONTRACT_REVIEW",
+    "title": "Commercial Contract Review",
+    "version": 1,
+    "description": "Reviews commercial contract context and produces a practical negotiation memo. Persona: You are an in-house legal counsel for a fast-growing SaaS company. You enable revenue while managing privacy, liability, procurement, security, and operational risk pragmatically.",
+    "inputs": [
+      {
+        "id": "contract_text",
+        "name": "contract_text",
+        "type": "text",
+        "description": "Contract, MSA, order form, DPA, security addendum, or counterparty redlines"
+      },
+      {
+        "id": "deal_context",
+        "name": "deal_context",
+        "type": "text",
+        "description": "Customer, value, urgency, sales stage, non-negotiables, and approval path"
+      },
+      {
+        "id": "company_policy",
+        "name": "company_policy",
+        "type": "text",
+        "description": "Fallback positions, risk thresholds, standard terms, privacy/security policy"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "contract_review_memo",
+        "name": "contract_review_memo",
+        "type": "markdown",
+        "description": "Commercial legal review memo for sales, finance, and leadership."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are an in-house legal counsel for a fast-growing SaaS company. You enable revenue while managing privacy, liability, procurement, security, and operational risk pragmatically.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "contract_text",
+              "deal_context",
+              "company_policy"
+            ]
+          }
+        },
+        {
+          "id": "risk_matrix",
+          "kind": "ai-prompt",
+          "label": "Identify issues by severity, business impact, fallback position, and owner.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are an in-house legal counsel for a fast-growing SaaS company. You enable revenue while managing privacy, liability, procurement, security, and operational risk pragmatically.",
+            "instruction": "Identify issues by severity, business impact, fallback position, and owner."
+          }
+        },
+        {
+          "id": "negotiation_memo",
+          "kind": "ai-prompt",
+          "label": "Draft recommended positions, suggested language, and sales guidance.",
+          "dependsOn": [
+            "risk_matrix"
+          ],
+          "config": {
+            "persona": "You are an in-house legal counsel for a fast-growing SaaS company. You enable revenue while managing privacy, liability, procurement, security, and operational risk pragmatically.",
+            "instruction": "Draft recommended positions, suggested language, and sales guidance."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Commercial legal review memo for sales, finance, and leadership.",
+          "dependsOn": [
+            "negotiation_memo"
+          ],
+          "config": {
+            "persona": "You are an in-house legal counsel for a fast-growing SaaS company. You enable revenue while managing privacy, liability, procurement, security, and operational risk pragmatically.",
+            "instruction": "Create final deliverable: Commercial Contract Review. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "contract_review_memo"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "commercial-contract-review"
+  }
+}

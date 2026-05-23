@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "new-product-operations-launch",
+    "packageVersion": 1,
+    "title": "New Product Operations Launch",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Builds the operations launch plan for a new product line or market rollout.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "operations-project-lead"
+    ]
+  },
+  "definition": {
+    "id": "new-product-operations-launch",
+    "name": "NEW_PRODUCT_OPERATIONS_LAUNCH",
+    "title": "New Product Operations Launch",
+    "version": 1,
+    "description": "Builds the operations launch plan for a new product line or market rollout. Persona: You are an operations project lead coordinating product, sales, finance, supply chain, quality, storage, and logistics so a launch happens on time.",
+    "inputs": [
+      {
+        "id": "product_launch_scope",
+        "name": "product_launch_scope",
+        "type": "text",
+        "description": "Product, SKU, market, dates, volume assumptions, and launch requirements"
+      },
+      {
+        "id": "supply_chain_status",
+        "name": "supply_chain_status",
+        "type": "text",
+        "description": "Production, procurement, storage, logistics, QA, and partner readiness"
+      },
+      {
+        "id": "cross_functional_notes",
+        "name": "cross_functional_notes",
+        "type": "text",
+        "description": "Sales, finance, product, marketing, and customer requirements or blockers"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "ops_launch_plan",
+        "name": "ops_launch_plan",
+        "type": "markdown",
+        "description": "Operations launch runbook for the new product or market rollout."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are an operations project lead coordinating product, sales, finance, supply chain, quality, storage, and logistics so a launch happens on time.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "product_launch_scope",
+              "supply_chain_status",
+              "cross_functional_notes"
+            ]
+          }
+        },
+        {
+          "id": "readiness_audit",
+          "kind": "ai-prompt",
+          "label": "Assess readiness, risks, dependencies, critical path, and missing owners.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are an operations project lead coordinating product, sales, finance, supply chain, quality, storage, and logistics so a launch happens on time.",
+            "instruction": "Assess readiness, risks, dependencies, critical path, and missing owners."
+          }
+        },
+        {
+          "id": "launch_runbook",
+          "kind": "ai-prompt",
+          "label": "Create timeline, RACI, milestone checks, escalation paths, and contingency actions.",
+          "dependsOn": [
+            "readiness_audit"
+          ],
+          "config": {
+            "persona": "You are an operations project lead coordinating product, sales, finance, supply chain, quality, storage, and logistics so a launch happens on time.",
+            "instruction": "Create timeline, RACI, milestone checks, escalation paths, and contingency actions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Operations launch runbook for the new product or market rollout.",
+          "dependsOn": [
+            "launch_runbook"
+          ],
+          "config": {
+            "persona": "You are an operations project lead coordinating product, sales, finance, supply chain, quality, storage, and logistics so a launch happens on time.",
+            "instruction": "Create final deliverable: New Product Operations Launch. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "ops_launch_plan"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "new-product-operations-launch"
+  }
+}

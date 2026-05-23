@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "gdpr-product-risk-check",
+    "packageVersion": 1,
+    "title": "GDPR Product Risk Check",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Evaluates a product or data-use proposal for GDPR/privacy risks and mitigations.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "privacy-counsel"
+    ]
+  },
+  "definition": {
+    "id": "gdpr-product-risk-check",
+    "name": "GDPR_PRODUCT_RISK_CHECK",
+    "title": "GDPR Product Risk Check",
+    "version": 1,
+    "description": "Evaluates a product or data-use proposal for GDPR/privacy risks and mitigations. Persona: You are privacy counsel advising a SaaS or AI product team. You translate GDPR principles into product decisions, documentation, and practical mitigations.",
+    "inputs": [
+      {
+        "id": "data_use_case",
+        "name": "data_use_case",
+        "type": "text",
+        "description": "Feature, data processing purpose, user flow, AI use, analytics, or integration proposal"
+      },
+      {
+        "id": "data_categories",
+        "name": "data_categories",
+        "type": "text",
+        "description": "Personal data, sensitive data, sources, recipients, retention, geography"
+      },
+      {
+        "id": "control_context",
+        "name": "control_context",
+        "type": "text",
+        "description": "Existing DPA, DPIA, consent, legitimate interest, security, vendor, or policy controls"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "privacy_risk_memo",
+        "name": "privacy_risk_memo",
+        "type": "markdown",
+        "description": "GDPR/privacy risk memo with recommended mitigations and next approvals."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are privacy counsel advising a SaaS or AI product team. You translate GDPR principles into product decisions, documentation, and practical mitigations.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "data_use_case",
+              "data_categories",
+              "control_context"
+            ]
+          }
+        },
+        {
+          "id": "privacy_assessment",
+          "kind": "ai-prompt",
+          "label": "Assess lawful basis, minimization, transparency, rights, retention, transfer, and vendor risk.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are privacy counsel advising a SaaS or AI product team. You translate GDPR principles into product decisions, documentation, and practical mitigations.",
+            "instruction": "Assess lawful basis, minimization, transparency, rights, retention, transfer, and vendor risk."
+          }
+        },
+        {
+          "id": "mitigation_plan",
+          "kind": "ai-prompt",
+          "label": "Define required controls, documentation, product changes, and approval needs.",
+          "dependsOn": [
+            "privacy_assessment"
+          ],
+          "config": {
+            "persona": "You are privacy counsel advising a SaaS or AI product team. You translate GDPR principles into product decisions, documentation, and practical mitigations.",
+            "instruction": "Define required controls, documentation, product changes, and approval needs."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "GDPR/privacy risk memo with recommended mitigations and next approvals.",
+          "dependsOn": [
+            "mitigation_plan"
+          ],
+          "config": {
+            "persona": "You are privacy counsel advising a SaaS or AI product team. You translate GDPR principles into product decisions, documentation, and practical mitigations.",
+            "instruction": "Create final deliverable: GDPR Product Risk Check. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "privacy_risk_memo"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "gdpr-product-risk-check"
+  }
+}

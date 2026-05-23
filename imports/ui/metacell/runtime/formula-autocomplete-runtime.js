@@ -251,6 +251,17 @@ function restoreFormulaEditorValue(input, value, start, end) {
   }
 }
 
+function consumeFormulaAutocompleteEvent(event) {
+  if (!event) return;
+  event.preventDefault();
+  if (typeof event.stopPropagation === 'function') {
+    event.stopPropagation();
+  }
+  if (typeof event.stopImmediatePropagation === 'function') {
+    event.stopImmediatePropagation();
+  }
+}
+
 function isSameFormulaAutocompleteInput(app, state, input) {
   if (!state || !input) return false;
   if (state.input === input) return true;
@@ -536,59 +547,61 @@ export function positionFormulaAutocomplete(app, input) {
 }
 
 export function handleFormulaAutocompleteKeydown(app, e, input) {
-  if (
-    !app.formulaAutocompleteState ||
-    !isSameFormulaAutocompleteInput(app, app.formulaAutocompleteState, input)
-  ) {
+  if (!app.formulaAutocompleteState) {
+    return false;
+  }
+  var state = app.formulaAutocompleteState;
+  var activeInput = resolveFormulaAutocompleteInput(app, state, input);
+  if (!activeInput) {
     return false;
   }
   if (e.key === 'ArrowDown') {
-    var downValue = String(input && input.value != null ? input.value : '');
+    var downValue = String(activeInput && activeInput.value != null ? activeInput.value : '');
     var downStart =
-      input && typeof input.selectionStart === 'number'
-        ? input.selectionStart
+      activeInput && typeof activeInput.selectionStart === 'number'
+        ? activeInput.selectionStart
         : downValue.length;
     var downEnd =
-      input && typeof input.selectionEnd === 'number'
-        ? input.selectionEnd
+      activeInput && typeof activeInput.selectionEnd === 'number'
+        ? activeInput.selectionEnd
         : downValue.length;
-    e.preventDefault();
+    consumeFormulaAutocompleteEvent(e);
     var next = app.formulaAutocompleteState.activeIndex + 1;
     if (next >= app.formulaAutocompleteState.items.length) next = 0;
     app.formulaAutocompleteState.activeIndex = next;
     renderFormulaAutocompleteList(app);
-    restoreFormulaEditorValue(input, downValue, downStart, downEnd);
+    restoreFormulaEditorValue(activeInput, downValue, downStart, downEnd);
     return true;
   }
   if (e.key === 'ArrowUp') {
-    var upValue = String(input && input.value != null ? input.value : '');
+    var upValue = String(activeInput && activeInput.value != null ? activeInput.value : '');
     var upStart =
-      input && typeof input.selectionStart === 'number'
-        ? input.selectionStart
+      activeInput && typeof activeInput.selectionStart === 'number'
+        ? activeInput.selectionStart
         : upValue.length;
     var upEnd =
-      input && typeof input.selectionEnd === 'number'
-        ? input.selectionEnd
+      activeInput && typeof activeInput.selectionEnd === 'number'
+        ? activeInput.selectionEnd
         : upValue.length;
-    e.preventDefault();
+    consumeFormulaAutocompleteEvent(e);
     var prev = app.formulaAutocompleteState.activeIndex - 1;
     if (prev < 0) prev = app.formulaAutocompleteState.items.length - 1;
     app.formulaAutocompleteState.activeIndex = prev;
     renderFormulaAutocompleteList(app);
-    restoreFormulaEditorValue(input, upValue, upStart, upEnd);
+    restoreFormulaEditorValue(activeInput, upValue, upStart, upEnd);
     return true;
   }
   if (e.key === 'Enter' || e.key === 'Tab') {
-    e.preventDefault();
+    consumeFormulaAutocompleteEvent(e);
     applyFormulaAutocompleteSelection(
       app,
       app.formulaAutocompleteState.activeIndex,
-      input,
+      activeInput,
     );
     return true;
   }
   if (e.key === 'Escape') {
-    e.preventDefault();
+    consumeFormulaAutocompleteEvent(e);
     hideFormulaAutocomplete(app);
     return true;
   }
@@ -669,11 +682,26 @@ export function applyFormulaAutocompleteSelection(app, index, targetInput) {
       }
     }
   } else {
-    if (typeof app.handleCellInputDraft === 'function') {
-      app.handleCellInputDraft(input, {
+    input.value = nextValue;
+    if (app && app.grid && typeof app.grid.setEditing === 'function') {
+      app.grid.setEditing(input, true);
+    }
+    if (typeof app.beginEditingSession === 'function') {
+      app.beginEditingSession(input, {
+        draftRaw: nextValue,
         origin: 'cell',
-        rawValue: nextValue,
       });
+    } else if (typeof app.updateEditingSessionDraft === 'function') {
+      app.updateEditingSessionDraft(nextValue, {
+        origin: 'cell',
+      });
+    }
+    input.value = nextValue;
+    if (input === app.activeInput && app.formulaInput) {
+      app.formulaInput.value = nextValue;
+    }
+    if (typeof app.syncAIDraftLock === 'function') {
+      app.syncAIDraftLock();
     }
   }
 
@@ -682,6 +710,15 @@ export function applyFormulaAutocompleteSelection(app, index, targetInput) {
   } else if (typeof input.setSelectionRange === 'function') {
     input.setSelectionRange(caret, caret);
   }
+  if (app && app.grid && typeof app.grid.setEditing === 'function') {
+    app.grid.setEditing(input, true);
+  }
+  if (input.parentElement) {
+    input.parentElement.classList.add('editing');
+  }
   input.focus();
+  if (typeof app.publishUiState === 'function') {
+    app.publishUiState({ immediate: true });
+  }
   hideFormulaAutocomplete(app);
 }

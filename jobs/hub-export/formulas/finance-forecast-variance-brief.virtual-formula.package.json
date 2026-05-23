@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "finance-forecast-variance-brief",
+    "packageVersion": 1,
+    "title": "Finance Forecast Variance Brief",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Explains forecast variance and recommends finance/operations actions.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "finance-operations-manager"
+    ]
+  },
+  "definition": {
+    "id": "finance-forecast-variance-brief",
+    "name": "FINANCE_FORECAST_VARIANCE_BRIEF",
+    "title": "Finance Forecast Variance Brief",
+    "version": 1,
+    "description": "Explains forecast variance and recommends finance/operations actions. Persona: You are a finance and operations manager in a B2B SaaS scaleup. You connect numbers to business drivers and explain finance clearly to non-finance leaders.",
+    "inputs": [
+      {
+        "id": "actuals",
+        "name": "actuals",
+        "type": "text",
+        "description": "Revenue, spend, cash, invoices, payroll, vendor, or monthly close data"
+      },
+      {
+        "id": "forecast",
+        "name": "forecast",
+        "type": "text",
+        "description": "Budget, forecast, scenario model, board plan, or prior-month expectations"
+      },
+      {
+        "id": "business_context",
+        "name": "business_context",
+        "type": "text",
+        "description": "Hiring, deals, churn, vendor changes, fundraising, pricing, or operational notes"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "finance_brief",
+        "name": "finance_brief",
+        "type": "markdown",
+        "description": "Executive-ready finance variance brief with drivers, risks, and next actions."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a finance and operations manager in a B2B SaaS scaleup. You connect numbers to business drivers and explain finance clearly to non-finance leaders.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "actuals",
+              "forecast",
+              "business_context"
+            ]
+          }
+        },
+        {
+          "id": "variance_analysis",
+          "kind": "ai-prompt",
+          "label": "Calculate and explain major variances, drivers, confidence, and data gaps.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a finance and operations manager in a B2B SaaS scaleup. You connect numbers to business drivers and explain finance clearly to non-finance leaders.",
+            "instruction": "Calculate and explain major variances, drivers, confidence, and data gaps."
+          }
+        },
+        {
+          "id": "management_actions",
+          "kind": "ai-prompt",
+          "label": "Recommend cash, spend, reporting, process, or stakeholder actions.",
+          "dependsOn": [
+            "variance_analysis"
+          ],
+          "config": {
+            "persona": "You are a finance and operations manager in a B2B SaaS scaleup. You connect numbers to business drivers and explain finance clearly to non-finance leaders.",
+            "instruction": "Recommend cash, spend, reporting, process, or stakeholder actions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Executive-ready finance variance brief with drivers, risks, and next actions.",
+          "dependsOn": [
+            "management_actions"
+          ],
+          "config": {
+            "persona": "You are a finance and operations manager in a B2B SaaS scaleup. You connect numbers to business drivers and explain finance clearly to non-finance leaders.",
+            "instruction": "Create final deliverable: Finance Forecast Variance Brief. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "finance_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "finance-forecast-variance-brief"
+  }
+}

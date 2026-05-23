@@ -434,7 +434,7 @@
 
 .formula-autocomplete {
   position: fixed;
-  z-index: var(--z-high);
+  z-index: calc(var(--z-toolbar) + 3);
   display: none;
   max-height: 320px;
   overflow: auto;
@@ -445,12 +445,12 @@
 }
 
 .formula-autocomplete.is-formula-bar {
-  z-index: var(--z-high);
+  z-index: calc(var(--z-toolbar) + 3);
 }
 
 .formula-autocomplete.is-overlay-editor,
 .formula-autocomplete.is-fullscreen-editor {
-  z-index: calc(var(--z-high) + 24);
+  z-index: calc(var(--z-dialog) + 20);
 }
 
 .formula-autocomplete-list {

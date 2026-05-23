@@ -13824,7 +13824,21 @@ describe('app auth and artifact storage seams', function () {
       assert.strictEqual(authUrl.searchParams.get('response_type'), 'code');
       assert.strictEqual(
         authUrl.searchParams.get('scope'),
-        'openid profile w_member_social',
+        [
+          'openid',
+          'profile',
+          'email',
+          'r_basicprofile',
+          'w_member_social',
+          'r_organization_social',
+          'rw_organization_admin',
+          'r_organization_admin',
+          'w_organization_social',
+          'r_ads',
+          'r_ads_reporting',
+          'rw_ads',
+          'r_1st_connections_size',
+        ].join(' '),
       );
       assert.strictEqual(authUrl.searchParams.get('enable_extended_login'), 'true');
       assert.ok(

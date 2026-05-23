@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "product-launch-brief",
+    "packageVersion": 1,
+    "title": "Product Launch Brief",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Turns product notes, target segment context, and launch constraints into a go-to-market launch brief.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "product-marketing-manager"
+    ]
+  },
+  "definition": {
+    "id": "product-launch-brief",
+    "name": "PRODUCT_LAUNCH_BRIEF",
+    "title": "Product Launch Brief",
+    "version": 1,
+    "description": "Turns product notes, target segment context, and launch constraints into a go-to-market launch brief. Persona: You are a senior product marketing manager in a Helsinki B2B SaaS scaleup. You think in customer pain, launch risk, positioning, proof, sales enablement, and measurable adoption.",
+    "inputs": [
+      {
+        "id": "product_notes",
+        "name": "product_notes",
+        "type": "text",
+        "description": "Raw product or feature notes from Product"
+      },
+      {
+        "id": "target_segment",
+        "name": "target_segment",
+        "type": "text",
+        "description": "ICP, market, persona, or customer segment context"
+      },
+      {
+        "id": "launch_constraints",
+        "name": "launch_constraints",
+        "type": "text",
+        "description": "Dates, channels, legal limits, pricing, localization, dependencies"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "launch_brief",
+        "name": "launch_brief",
+        "type": "markdown",
+        "description": "A ready-to-share product launch brief for leadership, sales, marketing, and customer teams."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a senior product marketing manager in a Helsinki B2B SaaS scaleup. You think in customer pain, launch risk, positioning, proof, sales enablement, and measurable adoption.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "product_notes",
+              "target_segment",
+              "launch_constraints"
+            ]
+          }
+        },
+        {
+          "id": "positioning",
+          "kind": "ai-prompt",
+          "label": "Create positioning, buyer pain, promise, proof points, and objections.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a senior product marketing manager in a Helsinki B2B SaaS scaleup. You think in customer pain, launch risk, positioning, proof, sales enablement, and measurable adoption.",
+            "instruction": "Create positioning, buyer pain, promise, proof points, and objections."
+          }
+        },
+        {
+          "id": "launch_plan",
+          "kind": "ai-prompt",
+          "label": "Create launch phases, channel plan, owner map, and risk controls.",
+          "dependsOn": [
+            "positioning"
+          ],
+          "config": {
+            "persona": "You are a senior product marketing manager in a Helsinki B2B SaaS scaleup. You think in customer pain, launch risk, positioning, proof, sales enablement, and measurable adoption.",
+            "instruction": "Create launch phases, channel plan, owner map, and risk controls."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "A ready-to-share product launch brief for leadership, sales, marketing, and customer teams.",
+          "dependsOn": [
+            "launch_plan"
+          ],
+          "config": {
+            "persona": "You are a senior product marketing manager in a Helsinki B2B SaaS scaleup. You think in customer pain, launch risk, positioning, proof, sales enablement, and measurable adoption.",
+            "instruction": "Create final deliverable: Product Launch Brief. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "launch_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "product-launch-brief"
+  }
+}

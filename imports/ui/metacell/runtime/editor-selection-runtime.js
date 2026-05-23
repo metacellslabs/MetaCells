@@ -23,20 +23,7 @@ export function resolveEditorSelectionRange(options) {
   var end = Number.isFinite(opts.selectionEnd)
     ? Math.max(0, Math.min(Number(opts.selectionEnd), valueLength))
     : null;
-  var sourceFocused = opts.sourceFocused === true;
-  var collapsedNearEnd =
-    start != null &&
-    end != null &&
-    start === end &&
-    valueLength > 0 &&
-    start >= valueLength - 1;
-
-  // Ignore stale collapsed caret snapshots captured from a source editor
-  // that already blurred while the overlay/dialog is opening.
-  if (!sourceFocused && collapsedNearEnd) {
-    start = valueLength;
-    end = valueLength;
-  }
+  void opts.sourceFocused;
 
   if (start == null) {
     start = valueLength;

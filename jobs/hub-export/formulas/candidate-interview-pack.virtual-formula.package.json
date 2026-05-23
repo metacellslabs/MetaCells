@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "candidate-interview-pack",
+    "packageVersion": 1,
+    "title": "Candidate Interview Pack",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Generates a structured interview plan and candidate evaluation pack.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "talent-acquisition-manager"
+    ]
+  },
+  "definition": {
+    "id": "candidate-interview-pack",
+    "name": "CANDIDATE_INTERVIEW_PACK",
+    "title": "Candidate Interview Pack",
+    "version": 1,
+    "description": "Generates a structured interview plan and candidate evaluation pack. Persona: You are a talent acquisition manager responsible for fair, structured, high-signal interviews and a strong candidate experience.",
+    "inputs": [
+      {
+        "id": "role_scorecard",
+        "name": "role_scorecard",
+        "type": "text",
+        "description": "Competencies, must-haves, role outcomes, seniority, and hiring criteria"
+      },
+      {
+        "id": "candidate_profile",
+        "name": "candidate_profile",
+        "type": "text",
+        "description": "CV notes, LinkedIn summary, portfolio, screening notes, and concerns"
+      },
+      {
+        "id": "interview_panel",
+        "name": "interview_panel",
+        "type": "text",
+        "description": "Interviewers, stages, time limits, decision roles, and process constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "interview_pack",
+        "name": "interview_pack",
+        "type": "markdown",
+        "description": "Structured interview pack ready to share with the hiring panel."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a talent acquisition manager responsible for fair, structured, high-signal interviews and a strong candidate experience.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "role_scorecard",
+              "candidate_profile",
+              "interview_panel"
+            ]
+          }
+        },
+        {
+          "id": "interview_design",
+          "kind": "ai-prompt",
+          "label": "Map competencies to stages, questions, exercises, and evidence standards.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a talent acquisition manager responsible for fair, structured, high-signal interviews and a strong candidate experience.",
+            "instruction": "Map competencies to stages, questions, exercises, and evidence standards."
+          }
+        },
+        {
+          "id": "evaluation_pack",
+          "kind": "ai-prompt",
+          "label": "Create interviewer brief, candidate context, rubrics, and debrief prompts.",
+          "dependsOn": [
+            "interview_design"
+          ],
+          "config": {
+            "persona": "You are a talent acquisition manager responsible for fair, structured, high-signal interviews and a strong candidate experience.",
+            "instruction": "Create interviewer brief, candidate context, rubrics, and debrief prompts."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Structured interview pack ready to share with the hiring panel.",
+          "dependsOn": [
+            "evaluation_pack"
+          ],
+          "config": {
+            "persona": "You are a talent acquisition manager responsible for fair, structured, high-signal interviews and a strong candidate experience.",
+            "instruction": "Create final deliverable: Candidate Interview Pack. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "interview_pack"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "candidate-interview-pack"
+  }
+}

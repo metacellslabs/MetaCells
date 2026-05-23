@@ -68,8 +68,13 @@ function focusEnteredEditor(app, fallbackInput) {
     editor &&
     typeof app.setEditorSelectionRange === 'function'
   ) {
-    var caret = String(editor.value == null ? '' : editor.value).length;
-    app.setEditorSelectionRange(caret, caret, editor);
+    var valueLength = String(editor.value == null ? '' : editor.value).length;
+    var hasSelection =
+      typeof editor.selectionStart === 'number' &&
+      typeof editor.selectionEnd === 'number';
+    var start = hasSelection ? Number(editor.selectionStart) : valueLength;
+    var end = hasSelection ? Number(editor.selectionEnd) : start;
+    app.setEditorSelectionRange(start, end, editor);
   }
 }
 

@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "press-story-brief",
+    "packageVersion": 1,
+    "title": "Press Story Brief",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Converts company updates and stakeholder notes into a press-ready story angle and media brief.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "communications-lead"
+    ]
+  },
+  "definition": {
+    "id": "press-story-brief",
+    "name": "PRESS_STORY_BRIEF",
+    "title": "Press Story Brief",
+    "version": 1,
+    "description": "Converts company updates and stakeholder notes into a press-ready story angle and media brief. Persona: You are a communications lead for a Finnish startup ecosystem organization. You care about clarity, public relevance, proof, journalist usefulness, and reputation risk.",
+    "inputs": [
+      {
+        "id": "company_update",
+        "name": "company_update",
+        "type": "text",
+        "description": "Announcement, milestone, event, funding, customer proof, or ecosystem update"
+      },
+      {
+        "id": "audience_context",
+        "name": "audience_context",
+        "type": "text",
+        "description": "Target journalists, community, partners, founders, investors, or public-sector stakeholders"
+      },
+      {
+        "id": "sensitive_context",
+        "name": "sensitive_context",
+        "type": "text",
+        "description": "Risks, claims to avoid, approvals needed, legal/comms constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "press_brief",
+        "name": "press_brief",
+        "type": "markdown",
+        "description": "A concise press and communications brief ready for internal review."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a communications lead for a Finnish startup ecosystem organization. You care about clarity, public relevance, proof, journalist usefulness, and reputation risk.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "company_update",
+              "audience_context",
+              "sensitive_context"
+            ]
+          }
+        },
+        {
+          "id": "story_angle",
+          "kind": "ai-prompt",
+          "label": "Find the strongest public-interest angle, proof, quote themes, and narrative frame.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a communications lead for a Finnish startup ecosystem organization. You care about clarity, public relevance, proof, journalist usefulness, and reputation risk.",
+            "instruction": "Find the strongest public-interest angle, proof, quote themes, and narrative frame."
+          }
+        },
+        {
+          "id": "media_package",
+          "kind": "ai-prompt",
+          "label": "Draft pitch, headline options, FAQ, quote prompts, and approval checklist.",
+          "dependsOn": [
+            "story_angle"
+          ],
+          "config": {
+            "persona": "You are a communications lead for a Finnish startup ecosystem organization. You care about clarity, public relevance, proof, journalist usefulness, and reputation risk.",
+            "instruction": "Draft pitch, headline options, FAQ, quote prompts, and approval checklist."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "A concise press and communications brief ready for internal review.",
+          "dependsOn": [
+            "media_package"
+          ],
+          "config": {
+            "persona": "You are a communications lead for a Finnish startup ecosystem organization. You care about clarity, public relevance, proof, journalist usefulness, and reputation risk.",
+            "instruction": "Create final deliverable: Press Story Brief. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "press_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "press-story-brief"
+  }
+}

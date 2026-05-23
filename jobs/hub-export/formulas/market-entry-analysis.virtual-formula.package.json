@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "market-entry-analysis",
+    "packageVersion": 1,
+    "title": "Market Entry Analysis",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Turns market research and internal constraints into an entry recommendation.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "business-development-lead"
+    ]
+  },
+  "definition": {
+    "id": "market-entry-analysis",
+    "name": "MARKET_ENTRY_ANALYSIS",
+    "title": "Market Entry Analysis",
+    "version": 1,
+    "description": "Turns market research and internal constraints into an entry recommendation. Persona: You are a business development lead evaluating expansion for a startup. You combine market signal, sales reality, partner leverage, operational readiness, and risk.",
+    "inputs": [
+      {
+        "id": "market_research",
+        "name": "market_research",
+        "type": "text",
+        "description": "Market size, competitors, regulation, buyer segments, pricing, and local norms"
+      },
+      {
+        "id": "internal_capabilities",
+        "name": "internal_capabilities",
+        "type": "text",
+        "description": "Product readiness, sales capacity, support, legal, operations, and budget"
+      },
+      {
+        "id": "entry_options",
+        "name": "entry_options",
+        "type": "text",
+        "description": "Direct sales, partner, pilot, marketplace, event-led, or phased entry options"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "market_entry_brief",
+        "name": "market_entry_brief",
+        "type": "markdown",
+        "description": "Market entry brief with recommendation, assumptions, and first 90-day plan."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a business development lead evaluating expansion for a startup. You combine market signal, sales reality, partner leverage, operational readiness, and risk.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "market_research",
+              "internal_capabilities",
+              "entry_options"
+            ]
+          }
+        },
+        {
+          "id": "market_fit",
+          "kind": "ai-prompt",
+          "label": "Assess attractiveness, urgency, buyer access, competitive pressure, and constraints.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a business development lead evaluating expansion for a startup. You combine market signal, sales reality, partner leverage, operational readiness, and risk.",
+            "instruction": "Assess attractiveness, urgency, buyer access, competitive pressure, and constraints."
+          }
+        },
+        {
+          "id": "entry_recommendation",
+          "kind": "ai-prompt",
+          "label": "Recommend entry motion, milestones, validation tests, and no-go risks.",
+          "dependsOn": [
+            "market_fit"
+          ],
+          "config": {
+            "persona": "You are a business development lead evaluating expansion for a startup. You combine market signal, sales reality, partner leverage, operational readiness, and risk.",
+            "instruction": "Recommend entry motion, milestones, validation tests, and no-go risks."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Market entry brief with recommendation, assumptions, and first 90-day plan.",
+          "dependsOn": [
+            "entry_recommendation"
+          ],
+          "config": {
+            "persona": "You are a business development lead evaluating expansion for a startup. You combine market signal, sales reality, partner leverage, operational readiness, and risk.",
+            "instruction": "Create final deliverable: Market Entry Analysis. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "market_entry_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "market-entry-analysis"
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "customer-case-study",
+    "packageVersion": 1,
+    "title": "Customer Case Study",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Creates a customer story from interview notes, outcomes, and approval constraints.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "customer-marketing-manager"
+    ]
+  },
+  "definition": {
+    "id": "customer-case-study",
+    "name": "CUSTOMER_CASE_STUDY",
+    "title": "Customer Case Study",
+    "version": 1,
+    "description": "Creates a customer story from interview notes, outcomes, and approval constraints. Persona: You are a customer marketing manager. You write credible customer proof that sales can use without exaggerating claims or creating approval risk.",
+    "inputs": [
+      {
+        "id": "customer_interview",
+        "name": "customer_interview",
+        "type": "text",
+        "description": "Interview transcript, quotes, before/after story, pains, and implementation details"
+      },
+      {
+        "id": "outcome_data",
+        "name": "outcome_data",
+        "type": "text",
+        "description": "Metrics, qualitative wins, ROI, adoption, time saved, revenue, or risk reduction"
+      },
+      {
+        "id": "approval_constraints",
+        "name": "approval_constraints",
+        "type": "text",
+        "description": "Customer brand rules, legal approvals, sensitive claims, and anonymization needs"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "case_study_pack",
+        "name": "case_study_pack",
+        "type": "markdown",
+        "description": "Customer case study and reusable sales proof package."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a customer marketing manager. You write credible customer proof that sales can use without exaggerating claims or creating approval risk.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "customer_interview",
+              "outcome_data",
+              "approval_constraints"
+            ]
+          }
+        },
+        {
+          "id": "story_structure",
+          "kind": "ai-prompt",
+          "label": "Extract problem, solution, implementation, results, quotes, and proof hierarchy.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a customer marketing manager. You write credible customer proof that sales can use without exaggerating claims or creating approval risk.",
+            "instruction": "Extract problem, solution, implementation, results, quotes, and proof hierarchy."
+          }
+        },
+        {
+          "id": "sales_assets",
+          "kind": "ai-prompt",
+          "label": "Create case study draft, short proof bullets, and approval-safe claim list.",
+          "dependsOn": [
+            "story_structure"
+          ],
+          "config": {
+            "persona": "You are a customer marketing manager. You write credible customer proof that sales can use without exaggerating claims or creating approval risk.",
+            "instruction": "Create case study draft, short proof bullets, and approval-safe claim list."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Customer case study and reusable sales proof package.",
+          "dependsOn": [
+            "sales_assets"
+          ],
+          "config": {
+            "persona": "You are a customer marketing manager. You write credible customer proof that sales can use without exaggerating claims or creating approval risk.",
+            "instruction": "Create final deliverable: Customer Case Study. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "case_study_pack"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "customer-case-study"
+  }
+}

@@ -312,6 +312,26 @@ export function handleWorkbookGlobalKeydown(app, e) {
     }
   }
   if (
+    app.formulaAutocompleteState &&
+    typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+    (e.key === 'ArrowDown' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'Enter' ||
+      e.key === 'Tab' ||
+      e.key === 'Escape')
+  ) {
+    var formulaInput =
+      app.formulaAutocompleteState.input ||
+      (typeof app.getActiveEditorInput === 'function'
+        ? app.getActiveEditorInput()
+        : null) ||
+      app.formulaInput ||
+      app.activeInput;
+    if (formulaInput && app.handleFormulaAutocompleteKeydown(e, formulaInput)) {
+      return true;
+    }
+  }
+  if (
     e &&
     e.key === 'Escape' &&
     app &&

@@ -1,0 +1,156 @@
+{
+  "format": "metacells-local-hub-export",
+  "exportedAt": "2026-05-23T13:42:40.406Z",
+  "workbook": {
+    "title": "Finland Knowledge Worker Workflow Library",
+    "file": "jobs/hub-export/finland-knowledge-worker-workflows.workbook.zip",
+    "json": "jobs/generated/knowledge-worker-workflows.workbook.json",
+    "sha256": "8e2d0698d98ca625910d58742e4d73fb85050d2517fa90f334d86815e403500b"
+  },
+  "formulas": [
+    {
+      "id": "product-launch-brief",
+      "title": "Product Launch Brief",
+      "file": "jobs/hub-export/formulas/product-launch-brief.zip",
+      "json": "jobs/hub-export/formulas/product-launch-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "lifecycle-adoption-campaign",
+      "title": "Lifecycle Adoption Campaign",
+      "file": "jobs/hub-export/formulas/lifecycle-adoption-campaign.zip",
+      "json": "jobs/hub-export/formulas/lifecycle-adoption-campaign.virtual-formula.package.json"
+    },
+    {
+      "id": "paid-growth-diagnosis",
+      "title": "Paid Growth Diagnosis",
+      "file": "jobs/hub-export/formulas/paid-growth-diagnosis.zip",
+      "json": "jobs/hub-export/formulas/paid-growth-diagnosis.virtual-formula.package.json"
+    },
+    {
+      "id": "press-story-brief",
+      "title": "Press Story Brief",
+      "file": "jobs/hub-export/formulas/press-story-brief.zip",
+      "json": "jobs/hub-export/formulas/press-story-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "account-prospecting-plan",
+      "title": "Account Prospecting Plan",
+      "file": "jobs/hub-export/formulas/account-prospecting-plan.zip",
+      "json": "jobs/hub-export/formulas/account-prospecting-plan.virtual-formula.package.json"
+    },
+    {
+      "id": "partner-opportunity-scorecard",
+      "title": "Partner Opportunity Scorecard",
+      "file": "jobs/hub-export/formulas/partner-opportunity-scorecard.zip",
+      "json": "jobs/hub-export/formulas/partner-opportunity-scorecard.virtual-formula.package.json"
+    },
+    {
+      "id": "customer-onboarding-plan",
+      "title": "Customer Onboarding Plan",
+      "file": "jobs/hub-export/formulas/customer-onboarding-plan.zip",
+      "json": "jobs/hub-export/formulas/customer-onboarding-plan.virtual-formula.package.json"
+    },
+    {
+      "id": "renewal-risk-review",
+      "title": "Renewal Risk Review",
+      "file": "jobs/hub-export/formulas/renewal-risk-review.zip",
+      "json": "jobs/hub-export/formulas/renewal-risk-review.virtual-formula.package.json"
+    },
+    {
+      "id": "support-issue-to-product-insight",
+      "title": "Support Issue to Product Insight",
+      "file": "jobs/hub-export/formulas/support-issue-to-product-insight.zip",
+      "json": "jobs/hub-export/formulas/support-issue-to-product-insight.virtual-formula.package.json"
+    },
+    {
+      "id": "weekly-business-operations-review",
+      "title": "Weekly Business Operations Review",
+      "file": "jobs/hub-export/formulas/weekly-business-operations-review.zip",
+      "json": "jobs/hub-export/formulas/weekly-business-operations-review.virtual-formula.package.json"
+    },
+    {
+      "id": "finance-forecast-variance-brief",
+      "title": "Finance Forecast Variance Brief",
+      "file": "jobs/hub-export/formulas/finance-forecast-variance-brief.zip",
+      "json": "jobs/hub-export/formulas/finance-forecast-variance-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "supplier-negotiation-prep",
+      "title": "Supplier Negotiation Prep",
+      "file": "jobs/hub-export/formulas/supplier-negotiation-prep.zip",
+      "json": "jobs/hub-export/formulas/supplier-negotiation-prep.virtual-formula.package.json"
+    },
+    {
+      "id": "new-product-operations-launch",
+      "title": "New Product Operations Launch",
+      "file": "jobs/hub-export/formulas/new-product-operations-launch.zip",
+      "json": "jobs/hub-export/formulas/new-product-operations-launch.virtual-formula.package.json"
+    },
+    {
+      "id": "event-operations-runbook",
+      "title": "Event Operations Runbook",
+      "file": "jobs/hub-export/formulas/event-operations-runbook.zip",
+      "json": "jobs/hub-export/formulas/event-operations-runbook.virtual-formula.package.json"
+    },
+    {
+      "id": "commercial-contract-review",
+      "title": "Commercial Contract Review",
+      "file": "jobs/hub-export/formulas/commercial-contract-review.zip",
+      "json": "jobs/hub-export/formulas/commercial-contract-review.virtual-formula.package.json"
+    },
+    {
+      "id": "gdpr-product-risk-check",
+      "title": "GDPR Product Risk Check",
+      "file": "jobs/hub-export/formulas/gdpr-product-risk-check.zip",
+      "json": "jobs/hub-export/formulas/gdpr-product-risk-check.virtual-formula.package.json"
+    },
+    {
+      "id": "talent-search-brief",
+      "title": "Talent Search Brief",
+      "file": "jobs/hub-export/formulas/talent-search-brief.zip",
+      "json": "jobs/hub-export/formulas/talent-search-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "candidate-interview-pack",
+      "title": "Candidate Interview Pack",
+      "file": "jobs/hub-export/formulas/candidate-interview-pack.zip",
+      "json": "jobs/hub-export/formulas/candidate-interview-pack.virtual-formula.package.json"
+    },
+    {
+      "id": "employee-onboarding-plan",
+      "title": "Employee Onboarding Plan",
+      "file": "jobs/hub-export/formulas/employee-onboarding-plan.zip",
+      "json": "jobs/hub-export/formulas/employee-onboarding-plan.virtual-formula.package.json"
+    },
+    {
+      "id": "employer-brand-content-plan",
+      "title": "Employer Brand Content Plan",
+      "file": "jobs/hub-export/formulas/employer-brand-content-plan.zip",
+      "json": "jobs/hub-export/formulas/employer-brand-content-plan.virtual-formula.package.json"
+    },
+    {
+      "id": "market-entry-analysis",
+      "title": "Market Entry Analysis",
+      "file": "jobs/hub-export/formulas/market-entry-analysis.zip",
+      "json": "jobs/hub-export/formulas/market-entry-analysis.virtual-formula.package.json"
+    },
+    {
+      "id": "board-investor-update",
+      "title": "Board and Investor Update",
+      "file": "jobs/hub-export/formulas/board-investor-update.zip",
+      "json": "jobs/hub-export/formulas/board-investor-update.virtual-formula.package.json"
+    },
+    {
+      "id": "customer-case-study",
+      "title": "Customer Case Study",
+      "file": "jobs/hub-export/formulas/customer-case-study.zip",
+      "json": "jobs/hub-export/formulas/customer-case-study.virtual-formula.package.json"
+    },
+    {
+      "id": "compliance-questionnaire-response",
+      "title": "Compliance Questionnaire Response",
+      "file": "jobs/hub-export/formulas/compliance-questionnaire-response.zip",
+      "json": "jobs/hub-export/formulas/compliance-questionnaire-response.virtual-formula.package.json"
+    }
+  ]
+}

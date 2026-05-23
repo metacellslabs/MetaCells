@@ -10,6 +10,7 @@ import {
 import { getAppUserById, issueAccessToken } from '../auth/index.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
+import { scanPublishAsset } from '../publish-security/index.js';
 import '../channel-packages/index.js';
 import '../provider-packages/index.js';
 
@@ -483,12 +484,62 @@ async function buildChannelPackageZipBuffer(pkg, publishInput) {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+function assertHubPublishSecurityReport(report) {
+  if (!report || report.decision !== 'reject') return;
+  const topFinding = Array.isArray(report.findings) && report.findings.length
+    ? report.findings[0]
+    : null;
+  throw new AppError(
+    'publish-security-rejected',
+    topFinding && topFinding.title
+      ? `Publish security rejected this submission: ${topFinding.title}`
+      : 'Publish security rejected this submission',
+    { securityReport: report },
+  );
+}
+
+async function buildWorkbookPublishSecurityReport(context, input) {
+  const sheetData = await invokeMethodWithContext(
+    context,
+    'sheets.one',
+    String(input && input.sheetId ? input.sheetId : ''),
+  );
+  if (!sheetData) {
+    throw new AppError('not-found', 'Workbook not found');
+  }
+  return {
+    sheetData,
+    securityReport: scanPublishAsset({
+      kind: 'workbook',
+      payload: sheetData.workbook || {},
+      policy: input && input.policy,
+    }),
+  };
+}
+
+function buildVirtualFormulaPackagePublishSecurityReport(input) {
+  const pkg = input && input.package && typeof input.package === 'object'
+    ? input.package
+    : {};
+  return scanPublishAsset({
+    kind: 'formula-package',
+    payload: pkg,
+    policy: input && input.policy,
+  });
+}
+
 async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publishInput) {
   const title = String(publishInput.title || '').trim();
   const description = String(publishInput.description || '').trim();
   const images = Array.isArray(publishInput.images) ? publishInput.images : [];
   const hubTags = buildVirtualFormulaHubTags(publishInput.tags, pkg);
   const namespace = normalizeHubNamespace(publishInput.namespace);
+  const securityReport = scanPublishAsset({
+    kind: 'formula-package',
+    payload: pkg,
+    policy: publishInput.policy,
+  });
+  assertHubPublishSecurityReport(securityReport);
 
   const zipBuffer = await buildVirtualFormulaZipBuffer(pkg, {
     title,
@@ -588,6 +639,7 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
       buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'formula', solutionPayload.slug || solutionPayload.id) ||
       buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
     packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
+    securityReport,
     requiredChannelPackages:
       pkg &&
       pkg.definition &&
@@ -1578,12 +1630,53 @@ registerMethods({
     };
   },
 
+  async 'hub.precheckPublishWorkbook'(input) {
+    check(input, {
+      sheetId: String,
+      policy: Match.Maybe(Object),
+    });
+    const { securityReport } = await buildWorkbookPublishSecurityReport(this, input);
+    return securityReport;
+  },
+
+  async 'hub.precheckVirtualFormula'(input) {
+    check(input, {
+      definitionId: String,
+      policy: Match.Maybe(Object),
+    });
+    const definitionId = String(input && input.definitionId ? input.definitionId : '').trim();
+    if (!definitionId) {
+      throw new AppError('virtual-formula-not-found', 'Virtual formula definition id is required');
+    }
+    const pkg = await invokeMethod('virtualFormulas.exportDefinition', definitionId);
+    if (!pkg || typeof pkg !== 'object') {
+      throw new AppError(
+        'virtual-formula-not-found',
+        'Virtual formula definition could not be exported',
+      );
+    }
+    return scanPublishAsset({
+      kind: 'formula-package',
+      payload: pkg,
+      policy: input && input.policy,
+    });
+  },
+
+  async 'hub.precheckVirtualFormulaPackage'(input) {
+    check(input, {
+      package: Object,
+      policy: Match.Maybe(Object),
+    });
+    return buildVirtualFormulaPackagePublishSecurityReport(input);
+  },
+
   async 'hub.publishWorkbook'(input) {
     check(input, {
       sheetId: String,
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      policy: Match.Maybe(Object),
       images: Match.Maybe([
         {
           name: Match.Maybe(String),
@@ -1621,14 +1714,11 @@ registerMethods({
     }
 
     const token = await loginToHub(apiBaseUrl, settings, this);
-    const sheetData = await invokeMethodWithContext(
+    const { sheetData, securityReport } = await buildWorkbookPublishSecurityReport(
       this,
-      'sheets.one',
-      String(input.sheetId || ''),
+      input,
     );
-    if (!sheetData) {
-      throw new AppError('not-found', 'Workbook not found');
-    }
+    assertHubPublishSecurityReport(securityReport);
 
     const zipBuffer = await buildWorkbookZipBuffer(sheetData, {
       title,
@@ -1722,6 +1812,7 @@ registerMethods({
         buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'workbook', solutionPayload.slug || solutionPayload.id) ||
         buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
       appWorkbookUrl: buildAppMarketplaceWorkbookUrl(solutionPayload.id),
+      securityReport,
     };
   },
 
@@ -1731,6 +1822,7 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      policy: Match.Maybe(Object),
       images: Match.Maybe([
         {
           name: Match.Maybe(String),
@@ -1785,6 +1877,7 @@ registerMethods({
       tags,
       images,
       namespace,
+      policy: input && input.policy,
     });
   },
 
@@ -1794,6 +1887,7 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      policy: Match.Maybe(Object),
       images: Match.Maybe([
         {
           name: Match.Maybe(String),
@@ -1835,6 +1929,7 @@ registerMethods({
       tags,
       images,
       namespace,
+      policy: input && input.policy,
     });
   },
 

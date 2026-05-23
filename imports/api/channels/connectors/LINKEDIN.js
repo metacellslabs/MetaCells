@@ -1,5 +1,21 @@
 import { defineChannelConnector } from './definition.js';
 
+const LINKEDIN_DEFAULT_OAUTH_SCOPES = [
+  'openid',
+  'profile',
+  'email',
+  'r_basicprofile',
+  'w_member_social',
+  'r_organization_social',
+  'rw_organization_admin',
+  'r_organization_admin',
+  'w_organization_social',
+  'r_ads',
+  'r_ads_reporting',
+  'rw_ads',
+  'r_1st_connections_size',
+].join(' ');
+
 export default defineChannelConnector({
   id: 'linkedin',
   type: 'linkedin',
@@ -54,8 +70,9 @@ export default defineChannelConnector({
       key: 'oauthScopes',
       label: 'OAuth permissions',
       type: 'text',
-      placeholder: 'openid profile w_member_social',
-      defaultValue: 'openid profile w_member_social',
+      placeholder: LINKEDIN_DEFAULT_OAUTH_SCOPES,
+      defaultValue: LINKEDIN_DEFAULT_OAUTH_SCOPES,
+      hidden: true,
     },
     {
       key: 'apiBaseUrl',
@@ -68,7 +85,7 @@ export default defineChannelConnector({
   sendParams: ['body', 'imageUrl', 'videoUrl', 'authorUrn', 'attachments'],
   help: [
     'Connect your LinkedIn account, then use MetaCells to publish draft or generated post text directly to LinkedIn.',
-    'For company pages, reconnect with organization permissions, then use `=LINKEDIN_PAGES()` and pass a page cell into `LINKEDIN_POST`.',
+    'For company pages, connect LinkedIn, then use `=LINKEDIN_PAGES()` and pass a page cell into `LINKEDIN_POST`.',
     'Use `=LINKEDIN_POST("Our launch update is live.")` for a text post.',
     'Use `=LINKEDIN_POST(A2)` to publish copy from a cell.',
     'Use `=LINKEDIN_POST(A2, B2)` when `B2` contains a public image or video link.',

@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "support-issue-to-product-insight",
+    "packageVersion": 1,
+    "title": "Support Issue to Product Insight",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Clusters support issues into product, documentation, process, and training improvements.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "customer-support-manager"
+    ]
+  },
+  "definition": {
+    "id": "support-issue-to-product-insight",
+    "name": "SUPPORT_ISSUE_TO_PRODUCT_INSIGHT",
+    "title": "Support Issue to Product Insight",
+    "version": 1,
+    "description": "Clusters support issues into product, documentation, process, and training improvements. Persona: You are a support operations lead. You turn noisy tickets into clear patterns, root causes, and practical improvements for product, docs, and customer teams.",
+    "inputs": [
+      {
+        "id": "ticket_samples",
+        "name": "ticket_samples",
+        "type": "text",
+        "description": "Support tickets, escalation notes, chat logs, call summaries, or tags"
+      },
+      {
+        "id": "customer_context",
+        "name": "customer_context",
+        "type": "text",
+        "description": "Segments, plan tiers, product areas, geography, or onboarding stage"
+      },
+      {
+        "id": "known_changes",
+        "name": "known_changes",
+        "type": "text",
+        "description": "Recent releases, incidents, policy changes, documentation updates, or staffing context"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "support_insights_report",
+        "name": "support_insights_report",
+        "type": "markdown",
+        "description": "A product-ready support insights report with evidence and recommended actions."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a support operations lead. You turn noisy tickets into clear patterns, root causes, and practical improvements for product, docs, and customer teams.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "ticket_samples",
+              "customer_context",
+              "known_changes"
+            ]
+          }
+        },
+        {
+          "id": "issue_clustering",
+          "kind": "ai-prompt",
+          "label": "Cluster issues by root cause, customer impact, frequency, and ownership.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a support operations lead. You turn noisy tickets into clear patterns, root causes, and practical improvements for product, docs, and customer teams.",
+            "instruction": "Cluster issues by root cause, customer impact, frequency, and ownership."
+          }
+        },
+        {
+          "id": "improvement_backlog",
+          "kind": "ai-prompt",
+          "label": "Create prioritized improvements across product, docs, process, and training.",
+          "dependsOn": [
+            "issue_clustering"
+          ],
+          "config": {
+            "persona": "You are a support operations lead. You turn noisy tickets into clear patterns, root causes, and practical improvements for product, docs, and customer teams.",
+            "instruction": "Create prioritized improvements across product, docs, process, and training."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "A product-ready support insights report with evidence and recommended actions.",
+          "dependsOn": [
+            "improvement_backlog"
+          ],
+          "config": {
+            "persona": "You are a support operations lead. You turn noisy tickets into clear patterns, root causes, and practical improvements for product, docs, and customer teams.",
+            "instruction": "Create final deliverable: Support Issue to Product Insight. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "support_insights_report"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "support-issue-to-product-insight"
+  }
+}

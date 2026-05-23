@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MetaCells YC-Style Pitch Deck</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050805;
+      --panel: #081108;
+      --panel-soft: #0d1a0d;
+      --text: #d9ffe1;
+      --muted: #7aa883;
+      --line: #1f3d25;
+      --accent: #65ff89;
+      --accent-soft: rgba(101, 255, 137, 0.12);
+      --warning: #f7e26b;
+      --shadow: rgba(0, 0, 0, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background:
+        linear-gradient(rgba(101, 255, 137, 0.035) 1px, transparent 1px),
+        radial-gradient(circle at 20% 10%, rgba(101, 255, 137, 0.08), transparent 28rem),
+        var(--bg);
+      background-size: 100% 4px, auto, auto;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      line-height: 1.55;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .shell {
+      width: min(1180px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 24px 0 64px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      margin: 0 -16px 28px;
+      padding: 12px 16px;
+      background: rgba(5, 8, 5, 0.9);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(10px);
+    }
+
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      width: min(1180px, 100%);
+      margin: 0 auto;
+    }
+
+    .prompt {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    .prompt strong {
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .cursor {
+      display: inline-block;
+      width: 8px;
+      height: 16px;
+      background: var(--accent);
+      box-shadow: 0 0 16px rgba(101, 255, 137, 0.8);
+      animation: blink 1.1s steps(2, start) infinite;
+    }
+
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    .nav {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: thin;
+    }
+
+    .nav a {
+      flex: 0 0 auto;
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+      color: var(--muted);
+      font-size: 12px;
+      text-decoration: none;
+    }
+
+    .nav a:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+      gap: 22px;
+      align-items: stretch;
+      margin-bottom: 22px;
+    }
+
+    .hero-card,
+    .status-card,
+    .slide {
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(13, 26, 13, 0.96), rgba(8, 17, 8, 0.96));
+      box-shadow: 0 18px 50px var(--shadow);
+    }
+
+    .hero-card {
+      padding: clamp(24px, 4vw, 46px);
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--accent);
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow::before {
+      content: ">";
+      color: var(--warning);
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 820px;
+      margin-bottom: 18px;
+      color: #f2fff5;
+      font-size: clamp(34px, 7vw, 78px);
+      line-height: 0.95;
+      letter-spacing: -0.04em;
+    }
+
+    .lede {
+      max-width: 780px;
+      margin-bottom: 0;
+      color: #bdf7ca;
+      font-size: clamp(17px, 2vw, 22px);
+    }
+
+    .status-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 100%;
+      padding: 22px;
+    }
+
+    .status-list {
+      display: grid;
+      gap: 12px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .status-list li {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px dashed var(--line);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .status-list strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 20px;
+    }
+
+    .tag {
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+    }
+
+    .deck {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .slide {
+      min-height: 320px;
+      padding: 22px;
+      scroll-margin-top: 82px;
+      break-after: page;
+      page-break-after: always;
+    }
+
+    .slide-wide {
+      grid-column: 1 / -1;
+    }
+
+    .slide-number {
+      display: inline-flex;
+      margin-bottom: 18px;
+      color: var(--warning);
+      font-size: 12px;
+    }
+
+    h2 {
+      margin-bottom: 14px;
+      color: #f2fff5;
+      font-size: clamp(22px, 3vw, 36px);
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+    }
+
+    .slide p {
+      color: #b5e9bf;
+    }
+
+    ul {
+      display: grid;
+      gap: 8px;
+      margin: 14px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    li {
+      position: relative;
+      padding-left: 18px;
+      color: #b5e9bf;
+    }
+
+    li::before {
+      content: "+";
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+    }
+
+    .metric-grid,
+    .product-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .metric,
+    .product-item {
+      min-height: 92px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      background: rgba(5, 8, 5, 0.45);
+    }
+
+    .metric strong {
+      display: block;
+      color: var(--accent);
+      font-size: 28px;
+      line-height: 1;
+    }
+
+    .metric span,
+    .product-item span {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .product-item strong {
+      color: var(--text);
+      font-size: 14px;
+    }
+
+    .terminal-block {
+      margin-top: 18px;
+      padding: 16px;
+      border: 1px solid var(--line);
+      background: #020402;
+      color: var(--accent);
+      font-size: 13px;
+      overflow-x: auto;
+    }
+
+    .terminal-block span {
+      color: var(--muted);
+    }
+
+    .footer {
+      margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 860px) {
+      .topbar-inner,
+      .hero,
+      .deck {
+        grid-template-columns: 1fr;
+      }
+
+      .topbar-inner {
+        display: grid;
+      }
+
+      .slide-wide {
+        grid-column: auto;
+      }
+
+      .metric-grid,
+      .product-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      @page {
+        size: A4 landscape;
+        margin: 12mm;
+      }
+
+      html {
+        scroll-behavior: auto;
+      }
+
+      body {
+        background: var(--bg);
+      }
+
+      .topbar,
+      .footer {
+        display: none;
+      }
+
+      .shell {
+        width: 100%;
+        padding: 0;
+      }
+
+      .hero,
+      .deck {
+        display: block;
+      }
+
+      .hero {
+        break-after: page;
+        page-break-after: always;
+      }
+
+      .hero-card,
+      .status-card,
+      .slide {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-start;
+        width: 100%;
+        min-height: 0;
+        height: 186mm;
+        margin: 0;
+        padding: 12mm;
+        box-shadow: none;
+        overflow: hidden;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      .status-card {
+        display: none;
+      }
+
+      h1 {
+        font-size: 54px;
+        line-height: 1;
+      }
+
+      h2 {
+        font-size: 36px;
+        line-height: 1.08;
+      }
+
+      .slide-number {
+        margin-bottom: 10mm;
+        font-size: 15px;
+      }
+
+      .lede {
+        font-size: 18px;
+      }
+
+      .slide p,
+      li {
+        font-size: 13px;
+        line-height: 1.42;
+      }
+
+      ul {
+        gap: 5px;
+        margin-top: 10px;
+      }
+
+      .metric-grid,
+      .product-grid {
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .metric,
+      .product-item {
+        min-height: 66px;
+        padding: 10px;
+      }
+
+      .metric strong {
+        font-size: 22px;
+      }
+
+      .metric span,
+      .product-item span {
+        margin-top: 5px;
+        font-size: 11px;
+      }
+
+      .terminal-block {
+        margin-top: 12px;
+        padding: 10px;
+        font-size: 11px;
+      }
+
+      .slide:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <div class="prompt">
+        <strong>metacells@yc</strong>
+        <span>~/pitchdeck</span>
+        <span>$ open deck.html</span>
+        <span class="cursor" aria-hidden="true"></span>
+      </div>
+      <nav class="nav" aria-label="Pitch deck sections">
+        <a href="#problem">problem</a>
+        <a href="#market">market</a>
+        <a href="#solution">solution</a>
+        <a href="#product">product</a>
+        <a href="#revenue">revenue</a>
+        <a href="#channels">channels</a>
+        <a href="#factory">factory</a>
+        <a href="#competition">competition</a>
+        <a href="#status">status</a>
+        <a href="#ask">ask</a>
+      </nav>
+    </div>
+  </div>
+
+  <main class="shell">
+    <section class="hero" aria-labelledby="title">
+      <article class="hero-card">
+        <span class="eyebrow">YC-style pitch deck</span>
+        <h1 id="title">MetaCells helps people turn repeated work into AI workflows.</h1>
+        <p class="lede">
+          People build the workflow in cells, like a spreadsheet. No code. No hidden agent logic.
+        </p>
+        <div class="tag-row" aria-label="Core product tags">
+          <span class="tag">workbook-native</span>
+          <span class="tag">AI formulas</span>
+          <span class="tag">human approvals</span>
+          <span class="tag">mobile operations</span>
+          <span class="tag">marketplace packages</span>
+        </div>
+      </article>
+
+      <aside class="status-card" aria-label="Snapshot">
+        <ul class="status-list">
+          <li><strong>Mode</strong><span>Preparing to go live</span></li>
+          <li><strong>Demos</strong><span>About 10 company demos, and more to individuals</span></li>
+          <li><strong>Core</strong><span>Web, workbook, marketplace</span></li>
+          <li><strong>Revenue</strong><span>Billing + Stripe payments</span></li>
+          <li><strong>Channels</strong><span>LinkedIn, Instagram, email, voice, SMS</span></li>
+          <li><strong>Wedge</strong><span>Spreadsheet builders + mobile operators</span></li>
+        </ul>
+        <div class="terminal-block" aria-label="Deck command">
+          $ run --workflow content-factory<br />
+          <span>idea -> copy -> visuals -> approvals -> publish</span>
+        </div>
+      </aside>
+    </section>
+
+    <section class="deck">
+      <article class="slide" id="problem">
+        <span class="slide-number">01 / problem</span>
+        <h2>Repeated work still eats time and money.</h2>
+        <p>
+          More than 1B people use spreadsheets. Millions of them know the exact business rules behind
+          sales, finance, marketing, support, research, and operations work. But most still copy,
+          paste, check, rewrite, approve, and send work by hand every day.
+        </p>
+        <ul>
+          <li>hours lost every week on repeated manual work</li>
+          <li>expensive AI and automation projects blocked by engineers</li>
+          <li>business rules trapped in Excel, email, and people's heads</li>
+          <li>mistakes from copy-paste, missed approvals, and scattered files</li>
+          <li>end users stuck waiting instead of running tasks themselves</li>
+        </ul>
+      </article>
+
+      <article class="slide" id="market">
+        <span class="slide-number">02 / market</span>
+        <h2>Builders make workflows. End users run them.</h2>
+        <p>
+          MetaCells has two user groups. Spreadsheet users are the builders. They already use cells
+          to plan and manage work. They can turn their process into a reusable AI workflow.
+        </p>
+        <p>
+          End users are the operators. They do not need to edit the workbook. They use the mobile app
+          to send inputs, check results, approve actions, and run daily tasks.
+        </p>
+        <div class="metric-grid">
+          <div class="metric"><strong>1B+</strong><span>spreadsheet users</span></div>
+          <div class="metric"><strong>3M+</strong><span>possible AI workflow builders</span></div>
+          <div class="metric"><strong>New</strong><span>AI workbooks for daily operations</span></div>
+        </div>
+      </article>
+
+      <article class="slide slide-wide" id="solution">
+        <span class="slide-number">03 / solution</span>
+        <h2>An AI workbook for real work.</h2>
+        <p>
+          Users put the steps of a job into cells: inputs, rules, prompts, AI formulas, files,
+          approvals, outputs, actions, and reusable packages. The workflow is visible, easy to
+          change, and easy to run again.
+        </p>
+        <div class="product-grid">
+          <div class="product-item"><strong>Visible</strong><span>People can see each step.</span></div>
+          <div class="product-item"><strong>Connected</strong><span>Prompts use cells, files, and outputs.</span></div>
+          <div class="product-item"><strong>Repeatable</strong><span>Run the same workflow with new inputs.</span></div>
+          <div class="product-item"><strong>Approved</strong><span>People can check before actions happen.</span></div>
+          <div class="product-item"><strong>Shareable</strong><span>Workflows can be shared or sold.</span></div>
+          <div class="product-item"><strong>Mobile</strong><span>End users can run tasks from the phone.</span></div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <span class="slide-number">04 / why now</span>
+        <h2>AI is ready. The work screen is missing.</h2>
+        <p>
+          AI can now read, write, search, reason, create files, and call tools. But teams still need
+          a simple place to build real AI work.
+        </p>
+        <p>
+          Spreadsheets are already familiar. MetaCells adds AI, files, approvals, connectors, and
+          mobile runs to that same cell-based idea.
+        </p>
+      </article>
+
+      <article class="slide" id="product">
+        <span class="slide-number">05 / product</span>
+        <h2>Builder, marketplace, payments, mobile runs.</h2>
+        <ul>
+          <li>web workbook builder</li>
+          <li>marketplace for reusable workflows</li>
+          <li>billing and payments</li>
+          <li>AI formulas</li>
+          <li>generated files and outputs</li>
+          <li>approvals by real people</li>
+          <li>mobile app for daily runs</li>
+          <li>connectors to outside services</li>
+        </ul>
+      </article>
+
+      <article class="slide" id="revenue">
+        <span class="slide-number">06 / revenue</span>
+        <h2>Subscription, AI compute margin, marketplace fees.</h2>
+        <ul>
+          <li>$20/month web subscription for the workflow IDE and backend automation runs</li>
+          <li>AI compute margin fee, 30% now</li>
+          <li>future marketplace fee from paid automations made by experts</li>
+        </ul>
+        <p>
+          The AI compute margin can go down later if MetaCells becomes visible and works as a
+          distribution partner for major AI cloud providers.
+        </p>
+      </article>
+
+      <article class="slide" id="channels">
+        <span class="slide-number">07 / channels</span>
+        <h2>Core system plus connectors.</h2>
+        <p>
+          The core system runs cells, formulas, files, jobs, approvals, packages, billing, and
+          workflow runs. Connectors let workflows do real work in other systems.
+        </p>
+        <ul>
+          <li>LinkedIn</li>
+          <li>Instagram</li>
+          <li>email</li>
+          <li>voice calls</li>
+          <li>SMS</li>
+        </ul>
+      </article>
+
+      <article class="slide slide-wide" id="factory">
+        <span class="slide-number">08 / content factory</span>
+        <h2>From one idea to promo materials in seconds.</h2>
+        <p>
+          Content Factory is a demo workflow. One idea becomes positioning, post text, visual ideas,
+          images or videos, campaign variants, approvals, and publishing actions.
+        </p>
+        <div class="terminal-block">
+          $ content-factory --input "new product idea"<br />
+          <span>idea -> text -> visuals -> media -> approval -> publish</span>
+        </div>
+      </article>
+
+      <article class="slide" id="competition">
+        <span class="slide-number">09 / competition</span>
+        <h2>Other tools start somewhere else.</h2>
+        <ul>
+          <li>AI spreadsheets: Rows, Excel Copilot, Google Sheets Gemini</li>
+          <li>work tools: Airtable, Coda, Notion</li>
+          <li>automation tools: Zapier, Make, n8n, Power Automate</li>
+          <li>app and agent builders: Retool, Bubble, Zapier Agents</li>
+        </ul>
+      </article>
+
+      <article class="slide">
+        <span class="slide-number">10 / difference</span>
+        <h2>MetaCells starts with the work process.</h2>
+        <p>
+          MetaCells is not just AI added to a spreadsheet. It is a workflow engine built around
+          cells. People can see the logic, use live data, keep files with the workflow, approve
+          actions, and share or sell the result.
+        </p>
+        <p>
+          Formulas in MetaCells work like skills for AI agents. Users can create formulas that act
+          like a person, a team, a department, or even a whole company.
+        </p>
+      </article>
+
+      <article class="slide slide-wide" id="status">
+        <span class="slide-number">11 / status</span>
+        <h2>Getting ready to go live.</h2>
+        <p>
+          MetaCells has done about 10 demos with companies and possible users. Their feedback changed
+          the product, mobile app, workflow packages, and connector priorities.
+        </p>
+        <p>
+          Completed or available: web app, marketplace, billing, Stripe payments, workbook runtime,
+          reusable workflow packages, mobile run and review flow, and connectors for LinkedIn,
+          Instagram, email, voice calls, and SMS.
+        </p>
+        <p>
+          There is still technical debt and rough edges, but the main parts now work together well
+          enough for early users and pilots.
+        </p>
+      </article>
+
+      <article class="slide">
+        <span class="slide-number">12 / go-to-market</span>
+        <h2>Find the strongest real use cases.</h2>
+        <p>
+          The first wedge is AI media content for a target audience.
+        </p>
+        <ul>
+          <li>user picks a target audience</li>
+          <li>MetaCells creates content ideas, copy, images, videos, and variants</li>
+          <li>workflow can include review, approval, and publishing steps</li>
+          <li>one-click start makes the first run easy</li>
+          <li>demo credits let users test fast without setup friction</li>
+        </ul>
+        <p>
+          The goal is to learn which workflows create the clearest value, then turn the best ones
+          into reusable marketplace packages.
+        </p>
+      </article>
+
+      <article class="slide">
+        <span class="slide-number">13 / vision</span>
+        <h2>The place where AI work runs.</h2>
+        <p>
+          Instead of custom scripts, messy no-code flows, or hidden agents, teams can build visible
+          AI workflows.
+        </p>
+        <p>
+          They can run them, share them, and sell them. The long-term goal is an ecosystem of cells,
+          formulas, connectors, mobile runs, and marketplace workflows.
+        </p>
+        <p>
+          A company can turn its best experts into reusable formulas. These formulas take real-world
+          inputs and run the internal logic of people, departments, or the full organization.
+        </p>
+      </article>
+
+      <article class="slide slide-wide" id="ask">
+        <span class="slide-number">14 / ask</span>
+        <h2>Turn the product into repeated real use.</h2>
+        <ul>
+          <li>launch focused workflow packages</li>
+          <li>onboard early builders and operators</li>
+          <li>prove that workflows are run again and again</li>
+          <li>move useful workflows into the marketplace</li>
+          <li>improve the product with real customer use</li>
+        </ul>
+      </article>
+    </section>
+
+    <footer class="footer">
+      MetaCells YC-style pitch deck. Source: docs/yc-pitchdeck.md.
+    </footer>
+  </main>
+</body>
+</html>

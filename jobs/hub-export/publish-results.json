@@ -1,0 +1,190 @@
+{
+  "apiBaseUrl": "https://hub.metacells.dev",
+  "namespace": "yuriy",
+  "publishedAt": "2026-05-23T13:51:20.187Z",
+  "workbook": {
+    "skipped": true
+  },
+  "formulas": [
+    {
+      "id": "account-prospecting-plan",
+      "title": "Account Prospecting Plan",
+      "ok": true,
+      "solutionId": "cmpieltn9001eq901l4vin1g0",
+      "slug": "account-prospecting-plan",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/account-prospecting-plan"
+    },
+    {
+      "id": "partner-opportunity-scorecard",
+      "title": "Partner Opportunity Scorecard",
+      "ok": true,
+      "solutionId": "cmpielttc001lq901u2nvha71",
+      "slug": "partner-opportunity-scorecard",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/partner-opportunity-scorecard"
+    },
+    {
+      "id": "customer-onboarding-plan",
+      "title": "Customer Onboarding Plan",
+      "ok": true,
+      "solutionId": "cmpieltyv001sq901k56osc6n",
+      "slug": "customer-onboarding-plan",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/customer-onboarding-plan"
+    },
+    {
+      "id": "renewal-risk-review",
+      "title": "Renewal Risk Review",
+      "ok": true,
+      "solutionId": "cmpielu48001zq901tv1ohoe8",
+      "slug": "renewal-risk-review",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/renewal-risk-review"
+    },
+    {
+      "id": "support-issue-to-product-insight",
+      "title": "Support Issue to Product Insight",
+      "ok": true,
+      "solutionId": "cmpielu9s0026q901jepnh1jh",
+      "slug": "support-issue-to-product-insight",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/support-issue-to-product-insight"
+    },
+    {
+      "id": "weekly-business-operations-review",
+      "title": "Weekly Business Operations Review",
+      "ok": true,
+      "solutionId": "cmpien5kz002dq901dx21ixw0",
+      "slug": "weekly-business-operations-review",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/weekly-business-operations-review"
+    },
+    {
+      "id": "finance-forecast-variance-brief",
+      "title": "Finance Forecast Variance Brief",
+      "ok": true,
+      "solutionId": "cmpien5qy002kq901laohqe74",
+      "slug": "finance-forecast-variance-brief",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/finance-forecast-variance-brief"
+    },
+    {
+      "id": "supplier-negotiation-prep",
+      "title": "Supplier Negotiation Prep",
+      "ok": true,
+      "solutionId": "cmpien5wu002rq90177tathma",
+      "slug": "supplier-negotiation-prep",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/supplier-negotiation-prep"
+    },
+    {
+      "id": "new-product-operations-launch",
+      "title": "New Product Operations Launch",
+      "ok": true,
+      "solutionId": "cmpien62u002yq901chwu1t98",
+      "slug": "new-product-operations-launch",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/new-product-operations-launch"
+    },
+    {
+      "id": "event-operations-runbook",
+      "title": "Event Operations Runbook",
+      "ok": true,
+      "solutionId": "cmpien68d0035q901e1l3zryg",
+      "slug": "event-operations-runbook",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/event-operations-runbook"
+    },
+    {
+      "id": "commercial-contract-review",
+      "title": "Commercial Contract Review",
+      "ok": true,
+      "solutionId": "cmpieohmz003cq901ihap9ghu",
+      "slug": "commercial-contract-review",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/commercial-contract-review"
+    },
+    {
+      "id": "gdpr-product-risk-check",
+      "title": "GDPR Product Risk Check",
+      "ok": true,
+      "solutionId": "cmpieohsk003jq901yyd447n2",
+      "slug": "gdpr-product-risk-check",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/gdpr-product-risk-check"
+    },
+    {
+      "id": "talent-search-brief",
+      "title": "Talent Search Brief",
+      "ok": true,
+      "solutionId": "cmpieohy8003qq901dpjb0q88",
+      "slug": "talent-search-brief",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/talent-search-brief"
+    },
+    {
+      "id": "candidate-interview-pack",
+      "title": "Candidate Interview Pack",
+      "ok": true,
+      "solutionId": "cmpieoi40003xq901b6gcxdgw",
+      "slug": "candidate-interview-pack",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/candidate-interview-pack"
+    },
+    {
+      "id": "employee-onboarding-plan",
+      "title": "Employee Onboarding Plan",
+      "ok": true,
+      "solutionId": "cmpieoi9x0044q901ctkvpqxe",
+      "slug": "employee-onboarding-plan",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/employee-onboarding-plan"
+    },
+    {
+      "id": "employer-brand-content-plan",
+      "title": "Employer Brand Content Plan",
+      "ok": true,
+      "solutionId": "cmpieptn5004bq901xkqmx4lw",
+      "slug": "employer-brand-content-plan",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/employer-brand-content-plan"
+    },
+    {
+      "id": "market-entry-analysis",
+      "title": "Market Entry Analysis",
+      "ok": true,
+      "solutionId": "cmpieptth004iq90190yn28hb",
+      "slug": "market-entry-analysis",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/market-entry-analysis"
+    },
+    {
+      "id": "board-investor-update",
+      "title": "Board and Investor Update",
+      "ok": true,
+      "solutionId": "cmpieptz0004pq901hxm8p019",
+      "slug": "board-and-investor-update",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/board-and-investor-update"
+    },
+    {
+      "id": "customer-case-study",
+      "title": "Customer Case Study",
+      "ok": true,
+      "solutionId": "cmpiepu4p004wq90134bbhlz4",
+      "slug": "customer-case-study",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/customer-case-study"
+    },
+    {
+      "id": "compliance-questionnaire-response",
+      "title": "Compliance Questionnaire Response",
+      "ok": true,
+      "solutionId": "cmpiepuae0053q90137s9wnj2",
+      "slug": "compliance-questionnaire-response",
+      "status": "REVIEW",
+      "solutionUrl": "https://hub.metacells.dev/@yuriy/formulas/compliance-questionnaire-response"
+    }
+  ]
+}

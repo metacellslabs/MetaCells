@@ -13,8 +13,10 @@ import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.j
 import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
 
 var FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS = 500;
-var FLOATING_CELL_ACTIONS_SIZE_PX = 22;
-var FLOATING_CELL_ACTIONS_GAP_PX = 6;
+var FLOATING_CELL_ACTIONS_WIDTH_PX = 22;
+var FLOATING_CELL_ACTIONS_HEIGHT_PX = 21;
+var FLOATING_CELL_ACTIONS_HORIZONTAL_INSET_PX = 2;
+var FLOATING_CELL_ACTIONS_VERTICAL_INSET_PX = 2;
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -493,52 +495,21 @@ function resolveFloatingCellActionsPosition(app, input) {
   var cell = input.parentElement;
   if (!cell.getBoundingClientRect) return null;
   var cellRect = cell.getBoundingClientRect();
-  var width = FLOATING_CELL_ACTIONS_SIZE_PX;
-  var height = FLOATING_CELL_ACTIONS_SIZE_PX;
-  var wrapRect =
-    app.tableWrap && typeof app.tableWrap.getBoundingClientRect === 'function'
-      ? app.tableWrap.getBoundingClientRect()
-      : null;
-  var viewportWidth =
-    typeof window !== 'undefined' && window && Number(window.innerWidth)
-      ? Number(window.innerWidth)
-      : wrapRect
-        ? Math.ceil(Number(wrapRect.right || 0))
-        : Math.ceil(Number(cellRect.right || 0) + width + FLOATING_CELL_ACTIONS_GAP_PX + 8);
-  var leftBoundary = Math.max(8, wrapRect ? Math.floor(Number(wrapRect.left || 0)) + 2 : 8);
-  var rightBoundary = wrapRect
-    ? Math.max(leftBoundary + width, Math.ceil(Number(wrapRect.right || 0)) - 2)
-    : Math.max(leftBoundary + width, viewportWidth - 8);
-  var preferredCenter = wrapRect
-    ? Number(wrapRect.left || 0) + Number(wrapRect.width || 0) / 2
-    : viewportWidth / 2;
-  var cellCenter = Number(cellRect.left || 0) + Number(cellRect.width || 0) / 2;
-  var preferredSide = cellCenter <= preferredCenter ? 'right' : 'left';
-  var rightCandidate = Number(cellRect.right || 0) + FLOATING_CELL_ACTIONS_GAP_PX;
-  var leftCandidate = Number(cellRect.left || 0) - width - FLOATING_CELL_ACTIONS_GAP_PX;
-  var fitsRight = rightCandidate + width <= rightBoundary;
-  var fitsLeft = leftCandidate >= leftBoundary;
-  var side = preferredSide;
-
-  if (preferredSide === 'right' && !fitsRight && fitsLeft) {
-    side = 'left';
-  } else if (preferredSide === 'left' && !fitsLeft && fitsRight) {
-    side = 'right';
-  } else if (!fitsLeft && !fitsRight) {
-    side =
-      rightBoundary - Number(cellRect.right || 0) >= Number(cellRect.left || 0) - leftBoundary
-        ? 'right'
-        : 'left';
+  var width = FLOATING_CELL_ACTIONS_WIDTH_PX;
+  var height = FLOATING_CELL_ACTIONS_HEIGHT_PX;
+  var horizontalInset = FLOATING_CELL_ACTIONS_HORIZONTAL_INSET_PX;
+  var verticalInset = FLOATING_CELL_ACTIONS_VERTICAL_INSET_PX;
+  if (Number(cellRect.width || 0) < width + horizontalInset * 2) {
+    return null;
   }
 
-  var left = Number(cellRect.right || 0) - width - 2;
-  left = Math.min(Math.max(left, leftBoundary), Math.max(leftBoundary, rightBoundary - width));
+  var left = Number(cellRect.right || 0) - width - horizontalInset;
   return {
-    top: cellRect.top + 2,
+    top: Number(cellRect.top || 0) + verticalInset,
     left: left,
     width: width,
     height: height,
-    side: side,
+    side: 'left',
   };
 }
 

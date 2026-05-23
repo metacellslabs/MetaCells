@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "renewal-risk-review",
+    "packageVersion": 1,
+    "title": "Renewal Risk Review",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Diagnoses renewal risk from customer signals and creates a save/expand plan.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "renewals-manager"
+    ]
+  },
+  "definition": {
+    "id": "renewal-risk-review",
+    "name": "RENEWAL_RISK_REVIEW",
+    "title": "Renewal Risk Review",
+    "version": 1,
+    "description": "Diagnoses renewal risk from customer signals and creates a save/expand plan. Persona: You are a renewals manager who protects revenue by reading weak signals early, aligning stakeholders, and turning vague risk into concrete actions.",
+    "inputs": [
+      {
+        "id": "account_health",
+        "name": "account_health",
+        "type": "text",
+        "description": "Usage, support tickets, NPS, stakeholder changes, invoices, adoption, and meeting notes"
+      },
+      {
+        "id": "contract_context",
+        "name": "contract_context",
+        "type": "text",
+        "description": "Renewal date, contract value, terms, procurement path, expansion history"
+      },
+      {
+        "id": "customer_feedback",
+        "name": "customer_feedback",
+        "type": "text",
+        "description": "Customer complaints, desired outcomes, blockers, or executive sentiment"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "renewal_brief",
+        "name": "renewal_brief",
+        "type": "markdown",
+        "description": "Renewal risk brief with recommended action plan and forecast confidence."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a renewals manager who protects revenue by reading weak signals early, aligning stakeholders, and turning vague risk into concrete actions.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "account_health",
+              "contract_context",
+              "customer_feedback"
+            ]
+          }
+        },
+        {
+          "id": "risk_diagnosis",
+          "kind": "ai-prompt",
+          "label": "Classify risk type, severity, evidence, missing information, and likely root causes.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a renewals manager who protects revenue by reading weak signals early, aligning stakeholders, and turning vague risk into concrete actions.",
+            "instruction": "Classify risk type, severity, evidence, missing information, and likely root causes."
+          }
+        },
+        {
+          "id": "save_plan",
+          "kind": "ai-prompt",
+          "label": "Create action plan for stakeholder engagement, value proof, concessions, and timeline.",
+          "dependsOn": [
+            "risk_diagnosis"
+          ],
+          "config": {
+            "persona": "You are a renewals manager who protects revenue by reading weak signals early, aligning stakeholders, and turning vague risk into concrete actions.",
+            "instruction": "Create action plan for stakeholder engagement, value proof, concessions, and timeline."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Renewal risk brief with recommended action plan and forecast confidence.",
+          "dependsOn": [
+            "save_plan"
+          ],
+          "config": {
+            "persona": "You are a renewals manager who protects revenue by reading weak signals early, aligning stakeholders, and turning vague risk into concrete actions.",
+            "instruction": "Create final deliverable: Renewal Risk Review. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "renewal_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "renewal-risk-review"
+  }
+}

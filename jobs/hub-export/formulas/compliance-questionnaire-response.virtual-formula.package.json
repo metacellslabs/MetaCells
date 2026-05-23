@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "compliance-questionnaire-response",
+    "packageVersion": 1,
+    "title": "Compliance Questionnaire Response",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Drafts accurate responses to customer security, privacy, and compliance questionnaires.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "grc-compliance-specialist"
+    ]
+  },
+  "definition": {
+    "id": "compliance-questionnaire-response",
+    "name": "COMPLIANCE_QUESTIONNAIRE_RESPONSE",
+    "title": "Compliance Questionnaire Response",
+    "version": 1,
+    "description": "Drafts accurate responses to customer security, privacy, and compliance questionnaires. Persona: You are a GRC specialist supporting enterprise procurement. You answer clearly, avoid unsupported claims, and route unknowns to the right owners.",
+    "inputs": [
+      {
+        "id": "questionnaire",
+        "name": "questionnaire",
+        "type": "text",
+        "description": "Customer security, privacy, legal, vendor, or procurement questionnaire"
+      },
+      {
+        "id": "policy_evidence",
+        "name": "policy_evidence",
+        "type": "text",
+        "description": "Security policies, certifications, subprocessors, DPAs, controls, and audit evidence"
+      },
+      {
+        "id": "unknowns",
+        "name": "unknowns",
+        "type": "text",
+        "description": "Questions needing product, security, legal, finance, or leadership confirmation"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "questionnaire_response",
+        "name": "questionnaire_response",
+        "type": "markdown",
+        "description": "Draft questionnaire response with confidence notes and internal follow-ups."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a GRC specialist supporting enterprise procurement. You answer clearly, avoid unsupported claims, and route unknowns to the right owners.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "questionnaire",
+              "policy_evidence",
+              "unknowns"
+            ]
+          }
+        },
+        {
+          "id": "answer_mapping",
+          "kind": "ai-prompt",
+          "label": "Map each question to evidence, answer confidence, owner, and gap.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a GRC specialist supporting enterprise procurement. You answer clearly, avoid unsupported claims, and route unknowns to the right owners.",
+            "instruction": "Map each question to evidence, answer confidence, owner, and gap."
+          }
+        },
+        {
+          "id": "risk_flags",
+          "kind": "ai-prompt",
+          "label": "Flag unsupported claims, risky terms, missing evidence, and follow-up needs.",
+          "dependsOn": [
+            "answer_mapping"
+          ],
+          "config": {
+            "persona": "You are a GRC specialist supporting enterprise procurement. You answer clearly, avoid unsupported claims, and route unknowns to the right owners.",
+            "instruction": "Flag unsupported claims, risky terms, missing evidence, and follow-up needs."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Draft questionnaire response with confidence notes and internal follow-ups.",
+          "dependsOn": [
+            "risk_flags"
+          ],
+          "config": {
+            "persona": "You are a GRC specialist supporting enterprise procurement. You answer clearly, avoid unsupported claims, and route unknowns to the right owners.",
+            "instruction": "Create final deliverable: Compliance Questionnaire Response. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "questionnaire_response"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "compliance-questionnaire-response"
+  }
+}

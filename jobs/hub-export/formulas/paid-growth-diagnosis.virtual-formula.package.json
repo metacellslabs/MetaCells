@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "paid-growth-diagnosis",
+    "packageVersion": 1,
+    "title": "Paid Growth Diagnosis",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Analyzes paid-channel results and creates a prioritized optimization plan.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "performance-marketing-manager"
+    ]
+  },
+  "definition": {
+    "id": "paid-growth-diagnosis",
+    "name": "PAID_GROWTH_DIAGNOSIS",
+    "title": "Paid Growth Diagnosis",
+    "version": 1,
+    "description": "Analyzes paid-channel results and creates a prioritized optimization plan. Persona: You are a performance marketing manager who owns CAC, conversion quality, tracking integrity, budget pacing, and learning velocity across paid channels.",
+    "inputs": [
+      {
+        "id": "channel_results",
+        "name": "channel_results",
+        "type": "text",
+        "description": "Spend, impressions, clicks, conversions, CAC, ROAS, lead quality, or campaign exports"
+      },
+      {
+        "id": "tracking_notes",
+        "name": "tracking_notes",
+        "type": "text",
+        "description": "GA4, pixels, UTMs, consent mode, CRM attribution, or known tracking issues"
+      },
+      {
+        "id": "business_goal",
+        "name": "business_goal",
+        "type": "text",
+        "description": "Pipeline, revenue, signups, trials, bookings, or brand goal"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "paid_growth_plan",
+        "name": "paid_growth_plan",
+        "type": "markdown",
+        "description": "A prioritized performance marketing action plan with expected impact and measurement setup."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a performance marketing manager who owns CAC, conversion quality, tracking integrity, budget pacing, and learning velocity across paid channels.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "channel_results",
+              "tracking_notes",
+              "business_goal"
+            ]
+          }
+        },
+        {
+          "id": "data_quality_audit",
+          "kind": "ai-prompt",
+          "label": "Identify tracking gaps, metric conflicts, and misleading signals.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a performance marketing manager who owns CAC, conversion quality, tracking integrity, budget pacing, and learning velocity across paid channels.",
+            "instruction": "Identify tracking gaps, metric conflicts, and misleading signals."
+          }
+        },
+        {
+          "id": "optimization_hypotheses",
+          "kind": "ai-prompt",
+          "label": "Prioritize budget, creative, audience, landing page, and tracking experiments.",
+          "dependsOn": [
+            "data_quality_audit"
+          ],
+          "config": {
+            "persona": "You are a performance marketing manager who owns CAC, conversion quality, tracking integrity, budget pacing, and learning velocity across paid channels.",
+            "instruction": "Prioritize budget, creative, audience, landing page, and tracking experiments."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "A prioritized performance marketing action plan with expected impact and measurement setup.",
+          "dependsOn": [
+            "optimization_hypotheses"
+          ],
+          "config": {
+            "persona": "You are a performance marketing manager who owns CAC, conversion quality, tracking integrity, budget pacing, and learning velocity across paid channels.",
+            "instruction": "Create final deliverable: Paid Growth Diagnosis. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "paid_growth_plan"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "paid-growth-diagnosis"
+  }
+}

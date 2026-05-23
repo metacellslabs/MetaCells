@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "event-operations-runbook",
+    "packageVersion": 1,
+    "title": "Event Operations Runbook",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Turns event plans into a venue, vendor, safety, staffing, and execution runbook.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "event-operations-manager"
+    ]
+  },
+  "definition": {
+    "id": "event-operations-runbook",
+    "name": "EVENT_OPERATIONS_RUNBOOK",
+    "title": "Event Operations Runbook",
+    "version": 1,
+    "description": "Turns event plans into a venue, vendor, safety, staffing, and execution runbook. Persona: You are an event operations manager running startup ecosystem events. You think in floor plans, schedules, vendor dependencies, safety, attendee flow, and day-of execution.",
+    "inputs": [
+      {
+        "id": "event_brief",
+        "name": "event_brief",
+        "type": "text",
+        "description": "Event goals, audience, venue, date, format, expected attendance, and program"
+      },
+      {
+        "id": "vendor_notes",
+        "name": "vendor_notes",
+        "type": "text",
+        "description": "Production, catering, AV, security, venue, volunteer, and construction team notes"
+      },
+      {
+        "id": "constraints",
+        "name": "constraints",
+        "type": "text",
+        "description": "Budget, safety, accessibility, permits, deadlines, and stakeholder requirements"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "event_runbook",
+        "name": "event_runbook",
+        "type": "markdown",
+        "description": "Complete event operations runbook ready for team and vendor alignment."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are an event operations manager running startup ecosystem events. You think in floor plans, schedules, vendor dependencies, safety, attendee flow, and day-of execution.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "event_brief",
+              "vendor_notes",
+              "constraints"
+            ]
+          }
+        },
+        {
+          "id": "operational_plan",
+          "kind": "ai-prompt",
+          "label": "Define venue zones, timeline, staffing, vendor responsibilities, and risk controls.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are an event operations manager running startup ecosystem events. You think in floor plans, schedules, vendor dependencies, safety, attendee flow, and day-of execution.",
+            "instruction": "Define venue zones, timeline, staffing, vendor responsibilities, and risk controls."
+          }
+        },
+        {
+          "id": "day_of_checklist",
+          "kind": "ai-prompt",
+          "label": "Create day-of run sheet, escalation contacts, setup checklist, and teardown plan.",
+          "dependsOn": [
+            "operational_plan"
+          ],
+          "config": {
+            "persona": "You are an event operations manager running startup ecosystem events. You think in floor plans, schedules, vendor dependencies, safety, attendee flow, and day-of execution.",
+            "instruction": "Create day-of run sheet, escalation contacts, setup checklist, and teardown plan."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Complete event operations runbook ready for team and vendor alignment.",
+          "dependsOn": [
+            "day_of_checklist"
+          ],
+          "config": {
+            "persona": "You are an event operations manager running startup ecosystem events. You think in floor plans, schedules, vendor dependencies, safety, attendee flow, and day-of execution.",
+            "instruction": "Create final deliverable: Event Operations Runbook. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "event_runbook"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "event-operations-runbook"
+  }
+}

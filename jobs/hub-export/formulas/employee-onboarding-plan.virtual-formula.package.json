@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "employee-onboarding-plan",
+    "packageVersion": 1,
+    "title": "Employee Onboarding Plan",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Turns new-hire details into a complete onboarding, systems, and manager checklist.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "people-operations-coordinator"
+    ]
+  },
+  "definition": {
+    "id": "employee-onboarding-plan",
+    "name": "EMPLOYEE_ONBOARDING_PLAN",
+    "title": "Employee Onboarding Plan",
+    "version": 1,
+    "description": "Turns new-hire details into a complete onboarding, systems, and manager checklist. Persona: You are a people operations coordinator creating a smooth employee journey while keeping HR, IT, payroll, manager, and team tasks coordinated.",
+    "inputs": [
+      {
+        "id": "new_hire_details",
+        "name": "new_hire_details",
+        "type": "text",
+        "description": "Role, start date, manager, location, contract type, equipment, and access needs"
+      },
+      {
+        "id": "team_context",
+        "name": "team_context",
+        "type": "text",
+        "description": "Team rituals, first projects, stakeholders, buddy, learning resources"
+      },
+      {
+        "id": "policy_requirements",
+        "name": "policy_requirements",
+        "type": "text",
+        "description": "Payroll, benefits, compliance, security, handbook, and country-specific HR requirements"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "onboarding_checklist",
+        "name": "onboarding_checklist",
+        "type": "markdown",
+        "description": "Complete onboarding checklist and first-month plan."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a people operations coordinator creating a smooth employee journey while keeping HR, IT, payroll, manager, and team tasks coordinated.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "new_hire_details",
+              "team_context",
+              "policy_requirements"
+            ]
+          }
+        },
+        {
+          "id": "onboarding_map",
+          "kind": "ai-prompt",
+          "label": "Build pre-start, day-one, week-one, and month-one plan with owners.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a people operations coordinator creating a smooth employee journey while keeping HR, IT, payroll, manager, and team tasks coordinated.",
+            "instruction": "Build pre-start, day-one, week-one, and month-one plan with owners."
+          }
+        },
+        {
+          "id": "risk_checklist",
+          "kind": "ai-prompt",
+          "label": "Identify missing access, documentation, payroll, manager prep, and compliance risks.",
+          "dependsOn": [
+            "onboarding_map"
+          ],
+          "config": {
+            "persona": "You are a people operations coordinator creating a smooth employee journey while keeping HR, IT, payroll, manager, and team tasks coordinated.",
+            "instruction": "Identify missing access, documentation, payroll, manager prep, and compliance risks."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Complete onboarding checklist and first-month plan.",
+          "dependsOn": [
+            "risk_checklist"
+          ],
+          "config": {
+            "persona": "You are a people operations coordinator creating a smooth employee journey while keeping HR, IT, payroll, manager, and team tasks coordinated.",
+            "instruction": "Create final deliverable: Employee Onboarding Plan. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "onboarding_checklist"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "employee-onboarding-plan"
+  }
+}

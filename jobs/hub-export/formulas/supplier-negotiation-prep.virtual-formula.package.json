@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "supplier-negotiation-prep",
+    "packageVersion": 1,
+    "title": "Supplier Negotiation Prep",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Prepares supplier or contract manufacturer negotiations from cost, quality, and supply data.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "operations-manager"
+    ]
+  },
+  "definition": {
+    "id": "supplier-negotiation-prep",
+    "name": "SUPPLIER_NEGOTIATION_PREP",
+    "title": "Supplier Negotiation Prep",
+    "version": 1,
+    "description": "Prepares supplier or contract manufacturer negotiations from cost, quality, and supply data. Persona: You are an operations manager scaling a food or consumer product startup. You negotiate with a commercial mindset while protecting quality, continuity, and launch timelines.",
+    "inputs": [
+      {
+        "id": "supplier_data",
+        "name": "supplier_data",
+        "type": "text",
+        "description": "Supplier prices, terms, volumes, quality metrics, capacity, incidents, and alternatives"
+      },
+      {
+        "id": "business_needs",
+        "name": "business_needs",
+        "type": "text",
+        "description": "Product roadmap, launch timing, margin targets, supply risk, and customer commitments"
+      },
+      {
+        "id": "relationship_context",
+        "name": "relationship_context",
+        "type": "text",
+        "description": "History, open issues, leverage, dependencies, and negotiation constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "negotiation_brief",
+        "name": "negotiation_brief",
+        "type": "markdown",
+        "description": "Supplier negotiation brief with objectives, arguments, tradeoffs, and next steps."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are an operations manager scaling a food or consumer product startup. You negotiate with a commercial mindset while protecting quality, continuity, and launch timelines.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "supplier_data",
+              "business_needs",
+              "relationship_context"
+            ]
+          }
+        },
+        {
+          "id": "negotiation_levers",
+          "kind": "ai-prompt",
+          "label": "Identify leverage, tradeoffs, risks, must-haves, and fallback options.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are an operations manager scaling a food or consumer product startup. You negotiate with a commercial mindset while protecting quality, continuity, and launch timelines.",
+            "instruction": "Identify leverage, tradeoffs, risks, must-haves, and fallback options."
+          }
+        },
+        {
+          "id": "talk_track",
+          "kind": "ai-prompt",
+          "label": "Draft negotiation agenda, ask list, concessions, data points, and follow-up plan.",
+          "dependsOn": [
+            "negotiation_levers"
+          ],
+          "config": {
+            "persona": "You are an operations manager scaling a food or consumer product startup. You negotiate with a commercial mindset while protecting quality, continuity, and launch timelines.",
+            "instruction": "Draft negotiation agenda, ask list, concessions, data points, and follow-up plan."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Supplier negotiation brief with objectives, arguments, tradeoffs, and next steps.",
+          "dependsOn": [
+            "talk_track"
+          ],
+          "config": {
+            "persona": "You are an operations manager scaling a food or consumer product startup. You negotiate with a commercial mindset while protecting quality, continuity, and launch timelines.",
+            "instruction": "Create final deliverable: Supplier Negotiation Prep. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "negotiation_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "supplier-negotiation-prep"
+  }
+}

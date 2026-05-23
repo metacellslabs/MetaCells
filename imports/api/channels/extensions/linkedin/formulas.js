@@ -57,6 +57,10 @@ function resolveMediaPayload(mediaUrl) {
   return { imageUrl: url };
 }
 
+function isWorkbookMediaReference(value) {
+  return /^@/.test(normalizeText(value));
+}
+
 function isLinkedInAuthorReference(value) {
   const text = normalizeText(value);
   return (
@@ -123,7 +127,7 @@ export const linkedinChannelFormulaDefinitions = [
     name: 'LINKEDIN_POST',
     signature: 'LINKEDIN_POST(text, [mediaUrl], [author])',
     summary:
-      'Publishes a LinkedIn post from workbook text, optionally with a public media URL or company page author.',
+      'Publishes a LinkedIn post from workbook text, optionally with a workbook attachment, public media URL, or company page author.',
     effectPolicy: {
       operation: 'channel:linkedin:post',
       oncePerInput: true,
@@ -131,6 +135,7 @@ export const linkedinChannelFormulaDefinitions = [
     examples: [
       '`=LINKEDIN_POST("Our launch update is live.")`',
       '`=LINKEDIN_POST(A2)`',
+      '`=LINKEDIN_POST(@MEDIA, "Our launch update is live.")`',
       '`=LINKEDIN_POST(A2, @page)`',
       '`=LINKEDIN_POST(A2, B2, @page)`',
     ],
@@ -139,10 +144,20 @@ export const linkedinChannelFormulaDefinitions = [
         'LINKEDIN_POST',
       ]);
       recordMentionDependencies(engine, sheetId, options, argSources);
-      const body = scalarText(args, helpers, 0);
-      const second = scalarText(args, helpers, 1);
-      const third = scalarText(args, helpers, 2);
-      const fourth = scalarText(args, helpers, 3);
+      const firstSource = normalizeText(argSources[0]);
+      const firstIsMediaRef = isWorkbookMediaReference(firstSource);
+      const body = firstIsMediaRef
+        ? scalarText(args, helpers, 1)
+        : scalarText(args, helpers, 0);
+      const second = firstIsMediaRef
+        ? scalarText(args, helpers, 2)
+        : scalarText(args, helpers, 1);
+      const third = firstIsMediaRef
+        ? scalarText(args, helpers, 3)
+        : scalarText(args, helpers, 2);
+      const fourth = firstIsMediaRef
+        ? scalarText(args, helpers, 4)
+        : scalarText(args, helpers, 3);
       const secondIsAuthor = isLinkedInAuthorReference(second) && !third;
       const mediaUrl = secondIsAuthor ? '' : second;
       const thirdIsAuthor = isLinkedInAuthorReference(third);
@@ -154,6 +169,7 @@ export const linkedinChannelFormulaDefinitions = [
         channelLabel,
         body,
         author,
+        mediaRef: firstIsMediaRef ? firstSource : '',
         ...resolveMediaPayload(mediaUrl),
         statusText: 'Publishing LinkedIn post...',
       };

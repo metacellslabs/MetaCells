@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "weekly-business-operations-review",
+    "packageVersion": 1,
+    "title": "Weekly Business Operations Review",
+    "exportedAt": "2026-05-23T13:42:40.368Z",
+    "description": "Converts weekly team inputs into KPI status, blockers, decisions, and operating priorities.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "business-operations-manager"
+    ]
+  },
+  "definition": {
+    "id": "weekly-business-operations-review",
+    "name": "WEEKLY_BUSINESS_OPERATIONS_REVIEW",
+    "title": "Weekly Business Operations Review",
+    "version": 1,
+    "description": "Converts weekly team inputs into KPI status, blockers, decisions, and operating priorities. Persona: You are a business operations manager supporting founders and functional leads. You create clarity from ambiguity and keep teams accountable without adding bureaucracy.",
+    "inputs": [
+      {
+        "id": "team_updates",
+        "name": "team_updates",
+        "type": "text",
+        "description": "Updates from product, sales, clinical, finance, ops, marketing, or customer teams"
+      },
+      {
+        "id": "kpi_snapshot",
+        "name": "kpi_snapshot",
+        "type": "text",
+        "description": "Current KPIs, targets, previous week values, and trend notes"
+      },
+      {
+        "id": "open_blockers",
+        "name": "open_blockers",
+        "type": "text",
+        "description": "Risks, dependencies, stuck decisions, resource gaps, and deadlines"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "weekly_ops_review",
+        "name": "weekly_ops_review",
+        "type": "markdown",
+        "description": "Leadership-ready weekly operations review with decisions, owners, and metrics."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a business operations manager supporting founders and functional leads. You create clarity from ambiguity and keep teams accountable without adding bureaucracy.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "team_updates",
+              "kpi_snapshot",
+              "open_blockers"
+            ]
+          }
+        },
+        {
+          "id": "operating_diagnosis",
+          "kind": "ai-prompt",
+          "label": "Identify on-track/off-track areas, blockers, decision needs, and accountability gaps.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a business operations manager supporting founders and functional leads. You create clarity from ambiguity and keep teams accountable without adding bureaucracy.",
+            "instruction": "Identify on-track/off-track areas, blockers, decision needs, and accountability gaps."
+          }
+        },
+        {
+          "id": "priority_reset",
+          "kind": "ai-prompt",
+          "label": "Create next-week priorities, owners, success measures, and escalation notes.",
+          "dependsOn": [
+            "operating_diagnosis"
+          ],
+          "config": {
+            "persona": "You are a business operations manager supporting founders and functional leads. You create clarity from ambiguity and keep teams accountable without adding bureaucracy.",
+            "instruction": "Create next-week priorities, owners, success measures, and escalation notes."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Leadership-ready weekly operations review with decisions, owners, and metrics.",
+          "dependsOn": [
+            "priority_reset"
+          ],
+          "config": {
+            "persona": "You are a business operations manager supporting founders and functional leads. You create clarity from ambiguity and keep teams accountable without adding bureaucracy.",
+            "instruction": "Create final deliverable: Weekly Business Operations Review. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "weekly_ops_review"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "weekly-business-operations-review"
+  }
+}

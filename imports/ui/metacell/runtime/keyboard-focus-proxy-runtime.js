@@ -124,6 +124,28 @@ export function bindCellFocusProxyEvents(app, input) {
   proxy.addEventListener('keydown', function (e) {
     var targetInput = input;
     if (
+      app.isEditingCell(targetInput) &&
+      app.handleMentionAutocompleteKeydown &&
+      app.handleMentionAutocompleteKeydown(e, targetInput)
+    ) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (
+      app.isEditingCell(targetInput) &&
+      typeof app.handleFormulaAutocompleteKeydown === 'function' &&
+      app.handleFormulaAutocompleteKeydown(e, targetInput)
+    ) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (
       !app.isEditingCell(targetInput) &&
       !e.metaKey &&
       !e.altKey &&

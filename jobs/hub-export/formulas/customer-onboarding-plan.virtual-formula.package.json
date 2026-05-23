@@ -1,0 +1,123 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "customer-onboarding-plan",
+    "packageVersion": 1,
+    "title": "Customer Onboarding Plan",
+    "exportedAt": "2026-05-23T13:42:40.367Z",
+    "description": "Turns sales handoff and customer goals into a structured onboarding and success plan.",
+    "tags": [
+      "knowledge-worker",
+      "workflow",
+      "finland",
+      "customer-success-manager"
+    ]
+  },
+  "definition": {
+    "id": "customer-onboarding-plan",
+    "name": "CUSTOMER_ONBOARDING_PLAN",
+    "title": "Customer Onboarding Plan",
+    "version": 1,
+    "description": "Turns sales handoff and customer goals into a structured onboarding and success plan. Persona: You are a customer success manager responsible for customer outcomes, adoption, time-to-value, stakeholder alignment, and renewal health.",
+    "inputs": [
+      {
+        "id": "sales_handoff",
+        "name": "sales_handoff",
+        "type": "text",
+        "description": "Deal notes, promised outcomes, objections, stakeholders, plan, scope, and risks"
+      },
+      {
+        "id": "customer_goals",
+        "name": "customer_goals",
+        "type": "text",
+        "description": "Customer business goals, workflows, success criteria, deadlines, and internal champions"
+      },
+      {
+        "id": "implementation_constraints",
+        "name": "implementation_constraints",
+        "type": "text",
+        "description": "Data, integration, training, permissions, timeline, and support constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "onboarding_plan",
+        "name": "onboarding_plan",
+        "type": "markdown",
+        "description": "Customer onboarding plan ready for kickoff and shared tracking."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize business deliverables."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a customer success manager responsible for customer outcomes, adoption, time-to-value, stakeholder alignment, and renewal health.",
+      "promptPattern": "Persona + source inputs + intermediate synthesis + final deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "sales_handoff",
+              "customer_goals",
+              "implementation_constraints"
+            ]
+          }
+        },
+        {
+          "id": "success_plan",
+          "kind": "ai-prompt",
+          "label": "Define milestones, owners, success metrics, risks, and first-value path.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a customer success manager responsible for customer outcomes, adoption, time-to-value, stakeholder alignment, and renewal health.",
+            "instruction": "Define milestones, owners, success metrics, risks, and first-value path."
+          }
+        },
+        {
+          "id": "enablement_plan",
+          "kind": "ai-prompt",
+          "label": "Create training, communication cadence, admin checklist, and adoption checkpoints.",
+          "dependsOn": [
+            "success_plan"
+          ],
+          "config": {
+            "persona": "You are a customer success manager responsible for customer outcomes, adoption, time-to-value, stakeholder alignment, and renewal health.",
+            "instruction": "Create training, communication cadence, admin checklist, and adoption checkpoints."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Customer onboarding plan ready for kickoff and shared tracking.",
+          "dependsOn": [
+            "enablement_plan"
+          ],
+          "config": {
+            "persona": "You are a customer success manager responsible for customer outcomes, adoption, time-to-value, stakeholder alignment, and renewal health.",
+            "instruction": "Create final deliverable: Customer Onboarding Plan. Include assumptions, analysis, actions, owners, timeline, risks, and copy-ready sections.",
+            "output": "onboarding_plan"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "knowledge-worker-workflows",
+    "sourceSheetId": "customer-onboarding-plan"
+  }
+}

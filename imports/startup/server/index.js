@@ -19,6 +19,7 @@ import { startChannelPollingWorker } from '../../api/channels/server/index.js';
 import '../../api/files/index.js';
 import '../../api/hub/index.js';
 import '../../api/jobs/index.js';
+import '../../api/publish-security/index.js';
 import '../../api/provider-packages/index.js';
 import '../../api/schedules/index.js';
 import '../../api/settings/index.js';

@@ -134,12 +134,12 @@ export function WorkbookSelectionOverlay({ workbookUiState, appRef: _appRef }) {
           className="selection-overlay-fill-handle"
           style={{
             position: 'absolute',
-            left: `${Number(fillHandleRect.left || 0) - horizontalLineShift - activeHandleOuterSize / 2 + Number(fillHandleRect.width || 0)}px`,
-            top: `${Number(fillHandleRect.top || 0) - activeHandleOuterSize / 2 + Number(fillHandleRect.height || 0)}px`,
+            left: `${Number(fillHandleRect.left || 0) - horizontalLineShift - activeHandleOuterSize / 2 + Number(fillHandleRect.width || 0) + 0.5}px`,
+            top: `${Number(fillHandleRect.top || 0) - activeHandleOuterSize / 2 + Number(fillHandleRect.height || 0) + 0.5}px`,
             width: `${activeHandleOuterSize}px`,
             height: `${activeHandleOuterSize}px`,
             borderRadius: '999px',
-            background: '#fff',
+            background: 'var(--cell-bg, var(--panel))',
             boxSizing: 'border-box',
             pointerEvents: 'none',
             zIndex: 2,
