@@ -161,7 +161,7 @@ test('publish security scanner detects structural package risks', () => {
         bundledResources: [
           {
             name: '.env',
-            content: 'OPENAI_API_KEY=sk-example-not-real-token',
+            content: 'OPENAI_API_KEY=example-not-real-token',
           },
         ],
         defaults: {

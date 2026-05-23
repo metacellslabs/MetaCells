@@ -252,6 +252,19 @@ function emptyAutomationValues(automation) {
   return next;
 }
 
+function formatWorkflowDisplayTitle(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'Untitled workflow';
+  const normalized = raw.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalized) return raw;
+  if (raw === raw.toUpperCase()) {
+    return normalized
+      .toLowerCase()
+      .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+  }
+  return normalized;
+}
+
 function readFileAsDataUrl(file) {
   if (!file) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
@@ -1403,40 +1416,33 @@ export function HomePage({ mode = 'run' }) {
               ) : null}
 
               {!isLoadingAutomations && visibleAutomations.length ? (
-                <div className="automation-list">
+                <div className="workflow-grid automation-workflow-grid">
                   {visibleAutomations.slice(0, 12).map((automation) => (
-                    <div key={automation.installationId} className="automation-list-row">
-                      <div className="automation-list-main">
-                        <div className="builder-row-title-line">
-                          <span className="automation-list-title">{automation.title}</span>
-                        </div>
-                        {automation.description ? (
-                          <div className="automation-list-description">
-                            {automation.description}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className="automation-list-actions">
-                        <button
-                          type="button"
-                          className="home-secondary-button automation-inline-button automation-trigger-button"
-                          onClick={() => handleConfigureAutomationTrigger(automation)}
-                        >
-                          Trigger
-                        </button>
-                        <button
-                          type="button"
-                          className="home-secondary-button automation-inline-button automation-run-list-button"
-                          onClick={() =>
-                            firstAutomationFileField(automation)
-                              ? pickAutomationFile(automation)
-                              : handleRunAutomationClick(automation)
-                          }
-                        >
-                          Run
-                        </button>
-                      </div>
-                    </div>
+                    <WorkflowCard
+                      key={automation.installationId}
+                      className={
+                        selectedAutomationId === automation.installationId
+                          ? 'is-selected'
+                          : ''
+                      }
+                      title={formatWorkflowDisplayTitle(automation.title)}
+                      description={automation.description || 'Run this workflow and get a useful output.'}
+                      actionLabel={
+                        isSubmittingAutomation &&
+                        selectedAutomationId === automation.installationId
+                          ? 'Running...'
+                          : 'Run'
+                      }
+                      onAction={() =>
+                        firstAutomationFileField(automation)
+                          ? pickAutomationFile(automation)
+                          : handleRunAutomationClick(automation)
+                      }
+                      disabled={
+                        isSubmittingAutomation &&
+                        selectedAutomationId === automation.installationId
+                      }
+                    />
                   ))}
                 </div>
               ) : null}
@@ -1458,36 +1464,31 @@ export function HomePage({ mode = 'run' }) {
                     </div>
                   ) : null}
                   {!isLoadingHubAutomations && visibleHubAutomations.length ? (
-                    <div className="automation-list">
+                    <div className="workflow-grid automation-workflow-grid">
                       {visibleHubAutomations.slice(0, 8).map((automation) => (
-                        <div
+                        <WorkflowCard
                           key={String((automation && automation.id) || (automation && automation.slug) || '')}
-                          className="automation-list-row automation-list-row-hub"
-                        >
-                          <div className="automation-list-main">
-                            <div className="builder-row-title-line">
-                              <span className="automation-list-title">
-                                {String((automation && automation.title) || 'Untitled workflow')}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="automation-list-actions">
-                            <button
-                              type="button"
-                              className="home-secondary-button automation-inline-button"
-                              onClick={() => handleInstallHubAutomation(automation)}
-                              disabled={
-                                installingHubAutomationId ===
-                                String((automation && automation.id) || '').trim()
-                              }
-                            >
-                              {installingHubAutomationId ===
-                              String((automation && automation.id) || '').trim()
-                                ? 'Cloning...'
-                                : 'Use Workflow'}
-                            </button>
-                          </div>
-                        </div>
+                          title={formatWorkflowDisplayTitle(
+                            String((automation && automation.title) || 'Untitled workflow'),
+                          )}
+                          description={
+                            String(
+                              (automation && (automation.shortDescription || automation.description)) ||
+                              'Add this workflow to run it.'
+                            )
+                          }
+                          actionLabel={
+                            installingHubAutomationId ===
+                            String((automation && automation.id) || '').trim()
+                              ? 'Adding...'
+                              : 'Use Workflow'
+                          }
+                          onAction={() => handleInstallHubAutomation(automation)}
+                          disabled={
+                            installingHubAutomationId ===
+                            String((automation && automation.id) || '').trim()
+                          }
+                        />
                       ))}
                     </div>
                   ) : null}
