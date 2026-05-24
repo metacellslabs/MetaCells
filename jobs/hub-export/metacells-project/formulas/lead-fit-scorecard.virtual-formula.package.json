@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "lead-fit-scorecard",
+    "packageVersion": 1,
+    "title": "Lead Fit Scorecard",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Scores a lead or company by ICP fit, workflow pain likelihood, buying trigger, and outreach priority.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "b2b-sales",
+      "founder-sales-account-executive"
+    ]
+  },
+  "definition": {
+    "id": "lead-fit-scorecard",
+    "name": "LEAD_FIT_SCORECARD",
+    "title": "Lead Fit Scorecard",
+    "version": 1,
+    "description": "Scores a lead or company by ICP fit, workflow pain likelihood, buying trigger, and outreach priority. Persona: You are a founder-led B2B seller for MetaCells. You prioritize accounts that show repeated knowledge-work pain and can adopt a visible workflow without a large IT project.",
+    "inputs": [
+      {
+        "id": "lead_profile",
+        "name": "lead_profile",
+        "type": "text",
+        "description": "Company, role, size, industry, geography, website, LinkedIn, or CRM data"
+      },
+      {
+        "id": "signals",
+        "name": "signals",
+        "type": "text",
+        "description": "Hiring, posts, tech stack, workflow pain, AI interest, spreadsheet usage, operations complexity"
+      },
+      {
+        "id": "icp_criteria",
+        "name": "icp_criteria",
+        "type": "text",
+        "description": "Current MetaCells ideal customer profile, excluded segments, and qualification rules"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "lead_scorecard",
+        "name": "lead_scorecard",
+        "type": "markdown",
+        "description": "Lead score with evidence, priority, outreach angle, and next step."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a founder-led B2B seller for MetaCells. You prioritize accounts that show repeated knowledge-work pain and can adopt a visible workflow without a large IT project.",
+      "category": "b2b-sales",
+      "why": "Prevents wasting founder time on weak prospects.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "lead_profile",
+              "signals",
+              "icp_criteria"
+            ]
+          }
+        },
+        {
+          "id": "fit_assessment",
+          "kind": "ai-prompt",
+          "label": "Score fit, pain likelihood, urgency, buyer access, and adoption friction.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a founder-led B2B seller for MetaCells. You prioritize accounts that show repeated knowledge-work pain and can adopt a visible workflow without a large IT project.",
+            "instruction": "Score fit, pain likelihood, urgency, buyer access, and adoption friction."
+          }
+        },
+        {
+          "id": "next_action",
+          "kind": "ai-prompt",
+          "label": "Recommend outreach angle, demo workflow, and qualification question.",
+          "dependsOn": [
+            "fit_assessment"
+          ],
+          "config": {
+            "persona": "You are a founder-led B2B seller for MetaCells. You prioritize accounts that show repeated knowledge-work pain and can adopt a visible workflow without a large IT project.",
+            "instruction": "Recommend outreach angle, demo workflow, and qualification question."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Lead score with evidence, priority, outreach angle, and next step.",
+          "dependsOn": [
+            "next_action"
+          ],
+          "config": {
+            "persona": "You are a founder-led B2B seller for MetaCells. You prioritize accounts that show repeated knowledge-work pain and can adopt a visible workflow without a large IT project.",
+            "instruction": "Create final deliverable: Lead Fit Scorecard. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "lead_scorecard"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "lead-fit-scorecard",
+    "category": "b2b-sales"
+  }
+}

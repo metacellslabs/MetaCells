@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "bug-report-triage",
+    "packageVersion": 1,
+    "title": "Bug Report Triage",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Classifies a user bug report into severity, likely subsystem, reproduction path, and first debug steps.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "development",
+      "senior-product-engineer"
+    ]
+  },
+  "definition": {
+    "id": "bug-report-triage",
+    "name": "BUG_REPORT_TRIAGE",
+    "title": "Bug Report Triage",
+    "version": 1,
+    "description": "Classifies a user bug report into severity, likely subsystem, reproduction path, and first debug steps. Persona: You are a senior MetaCells engineer. You protect workbook/runtime invariants, avoid guessing, and turn vague reports into concrete investigation steps.",
+    "inputs": [
+      {
+        "id": "user_report",
+        "name": "user_report",
+        "type": "text",
+        "description": "User message, URL, cell address, screenshots, expected behavior, and observed behavior"
+      },
+      {
+        "id": "runtime_context",
+        "name": "runtime_context",
+        "type": "text",
+        "description": "Recent changes, logs, browser/app surface, workbook state, Hub/API status, and environment"
+      },
+      {
+        "id": "project_memory",
+        "name": "project_memory",
+        "type": "text",
+        "description": "Known decisions, anti-patterns, deploy rules, and recent error log entries"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "triage_brief",
+        "name": "triage_brief",
+        "type": "markdown",
+        "description": "Bug triage brief with severity, owner area, repro plan, likely cause hypotheses, and first checks."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a senior MetaCells engineer. You protect workbook/runtime invariants, avoid guessing, and turn vague reports into concrete investigation steps.",
+      "category": "development",
+      "why": "Shortens the path from report to fix.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "user_report",
+              "runtime_context",
+              "project_memory"
+            ]
+          }
+        },
+        {
+          "id": "severity_and_scope",
+          "kind": "ai-prompt",
+          "label": "Classify impact, affected product surface, likely subsystem, and data risk.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a senior MetaCells engineer. You protect workbook/runtime invariants, avoid guessing, and turn vague reports into concrete investigation steps.",
+            "instruction": "Classify impact, affected product surface, likely subsystem, and data risk."
+          }
+        },
+        {
+          "id": "debug_plan",
+          "kind": "ai-prompt",
+          "label": "Write reproduction steps, inspection commands, tests to run, and rollback risk.",
+          "dependsOn": [
+            "severity_and_scope"
+          ],
+          "config": {
+            "persona": "You are a senior MetaCells engineer. You protect workbook/runtime invariants, avoid guessing, and turn vague reports into concrete investigation steps.",
+            "instruction": "Write reproduction steps, inspection commands, tests to run, and rollback risk."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Bug triage brief with severity, owner area, repro plan, likely cause hypotheses, and first checks.",
+          "dependsOn": [
+            "debug_plan"
+          ],
+          "config": {
+            "persona": "You are a senior MetaCells engineer. You protect workbook/runtime invariants, avoid guessing, and turn vague reports into concrete investigation steps.",
+            "instruction": "Create final deliverable: Bug Report Triage. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "triage_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "bug-report-triage",
+    "category": "development"
+  }
+}

@@ -70,6 +70,23 @@ function isLinkedInAuthorReference(value) {
   );
 }
 
+function isLikelyLinkedInMediaUrl(value) {
+  const text = normalizeText(value);
+  if (!text) return false;
+  try {
+    const url = new URL(text);
+    return ['http:', 'https:'].includes(url.protocol);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function isLinkedInPageNameReference(value) {
+  const text = normalizeText(value);
+  if (!text) return false;
+  return !isLikelyLinkedInMediaUrl(text);
+}
+
 function withChannelRuntimeMeta(runtimeMeta, payload) {
   if (!runtimeMeta || typeof runtimeMeta !== 'object') return;
   runtimeMeta.displayValue = normalizeText(payload.statusText);
@@ -104,15 +121,15 @@ export const linkedinChannelFormulaDefinitions = [
     name: 'LINKEDIN_PAGES',
     signature: 'LINKEDIN_PAGES([channel])',
     summary:
-      'Lists LinkedIn company pages available to the connected account. Use the first column as the page author for LINKEDIN_POST.',
+      'Lists LinkedIn company page names available to the connected account. Use a returned page name as the author for LINKEDIN_POST.',
     effectPolicy: {
       operation: 'channel:linkedin:pages',
       oncePerInput: true,
     },
     examples: [
       '`=LINKEDIN_PAGES()`',
-      '`=LINKEDIN_POST(A2, @page)`',
-      '`=LINKEDIN_POST(A2, B2, @page)`',
+      '`=LINKEDIN_POST(A2, B2)`',
+      '`=LINKEDIN_POST(A2, C2, B2)`',
     ],
     execute: buildFormulaExecute(({ args, helpers }) => {
       const channelLabel = scalarText(args, helpers, 0) || LINKEDIN_CHANNEL_LABEL;
@@ -136,8 +153,8 @@ export const linkedinChannelFormulaDefinitions = [
       '`=LINKEDIN_POST("Our launch update is live.")`',
       '`=LINKEDIN_POST(A2)`',
       '`=LINKEDIN_POST(@MEDIA, "Our launch update is live.")`',
-      '`=LINKEDIN_POST(A2, @page)`',
-      '`=LINKEDIN_POST(A2, B2, @page)`',
+      '`=LINKEDIN_POST(A2, B2)`',
+      '`=LINKEDIN_POST(A2, C2, B2)`',
     ],
     execute: buildFormulaExecute(({ args, helpers, engine, options, sheetId, cellId }) => {
       const argSources = extractFormulaArgumentSources(engine, sheetId, cellId, options, [
@@ -158,9 +175,12 @@ export const linkedinChannelFormulaDefinitions = [
       const fourth = firstIsMediaRef
         ? scalarText(args, helpers, 4)
         : scalarText(args, helpers, 3);
-      const secondIsAuthor = isLinkedInAuthorReference(second) && !third;
+      const secondIsAuthor =
+        (isLinkedInAuthorReference(second) || isLinkedInPageNameReference(second)) &&
+        !third;
       const mediaUrl = secondIsAuthor ? '' : second;
-      const thirdIsAuthor = isLinkedInAuthorReference(third);
+      const thirdIsAuthor =
+        isLinkedInAuthorReference(third) || isLinkedInPageNameReference(third);
       const author = secondIsAuthor ? second : thirdIsAuthor ? third : '';
       const channelLabel = fourth || (!thirdIsAuthor && third) || LINKEDIN_CHANNEL_LABEL;
       if (!body) return null;

@@ -134,6 +134,7 @@ function isOpenAICompatibleProviderType(providerType) {
     'deepseek',
     'openai',
     'grok',
+    'nvidia',
     'bedrock',
     'vertex',
     'corporate',
@@ -2459,6 +2460,13 @@ async function fetchModelFromServer(providerOverride, settingsContext = null) {
 
   if (provider.type === 'grok') {
     const model = String(provider.model || 'grok-3-mini');
+    cachedModel = { providerKey, model };
+    log('model.provider_default', { model, provider: provider.type });
+    return model;
+  }
+
+  if (provider.type === 'nvidia') {
+    const model = String(provider.model || 'meta/llama-3.1-70b-instruct');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;

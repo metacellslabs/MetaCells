@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "investor-update-builder",
+    "packageVersion": 1,
+    "title": "Investor Update Builder",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns metrics, milestones, blockers, asks, and learnings into a structured investor update.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "fundraising",
+      "founder-chief-of-staff"
+    ]
+  },
+  "definition": {
+    "id": "investor-update-builder",
+    "name": "INVESTOR_UPDATE_BUILDER",
+    "title": "Investor Update Builder",
+    "version": 1,
+    "description": "Turns metrics, milestones, blockers, asks, and learnings into a structured investor update. Persona: You are a founder writing to investors. You are concise, candid, metric-aware, and clear about what changed, what was learned, and what help is needed.",
+    "inputs": [
+      {
+        "id": "metrics_snapshot",
+        "name": "metrics_snapshot",
+        "type": "text",
+        "description": "Revenue, usage, pilots, demos, installs, product progress, burn, runway, and growth metrics"
+      },
+      {
+        "id": "operating_notes",
+        "name": "operating_notes",
+        "type": "text",
+        "description": "Wins, misses, blockers, customer signals, product changes, hires, and launches"
+      },
+      {
+        "id": "investor_context",
+        "name": "investor_context",
+        "type": "text",
+        "description": "Audience, previous update, sensitive items, asks, and desired perception"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "investor_update",
+        "name": "investor_update",
+        "type": "markdown",
+        "description": "Investor update draft with metrics, narrative, risks, asks, and next goals."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a founder writing to investors. You are concise, candid, metric-aware, and clear about what changed, what was learned, and what help is needed.",
+      "category": "fundraising",
+      "why": "Keeps fundraising communication consistent and credible.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "metrics_snapshot",
+              "operating_notes",
+              "investor_context"
+            ]
+          }
+        },
+        {
+          "id": "narrative_synthesis",
+          "kind": "ai-prompt",
+          "label": "Find the honest story of the period and separate progress from activity.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a founder writing to investors. You are concise, candid, metric-aware, and clear about what changed, what was learned, and what help is needed.",
+            "instruction": "Find the honest story of the period and separate progress from activity."
+          }
+        },
+        {
+          "id": "ask_design",
+          "kind": "ai-prompt",
+          "label": "Write specific asks, risks, next milestones, and supporting metrics.",
+          "dependsOn": [
+            "narrative_synthesis"
+          ],
+          "config": {
+            "persona": "You are a founder writing to investors. You are concise, candid, metric-aware, and clear about what changed, what was learned, and what help is needed.",
+            "instruction": "Write specific asks, risks, next milestones, and supporting metrics."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Investor update draft with metrics, narrative, risks, asks, and next goals.",
+          "dependsOn": [
+            "ask_design"
+          ],
+          "config": {
+            "persona": "You are a founder writing to investors. You are concise, candid, metric-aware, and clear about what changed, what was learned, and what help is needed.",
+            "instruction": "Create final deliverable: Investor Update Builder. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "investor_update"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "investor-update-builder",
+    "category": "fundraising"
+  }
+}

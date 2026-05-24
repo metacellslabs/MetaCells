@@ -57,8 +57,10 @@ export default defineChannelConnector({
     '/x:send:shipping update is live',
   ],
   help: [
-    'Connect an X account with the shared app OAuth credentials, or paste a user token manually if you need to rotate credentials.',
-    'This first version sends text-only posts. Workbook attachments are not uploaded to X yet.',
-    'The API base URL defaults to `https://api.x.com` and should usually be left unchanged.',
+    '**Connect an authorized X account** with the shared app OAuth credentials, or paste a user token manually for testing.',
+    'Use this channel to publish **approved text posts** from workbook cells.',
+    'Workbook attachments are **not uploaded to X yet**.',
+    'The API base URL defaults to **`https://api.x.com`** and should usually be left unchanged.',
+    'Tokens stay in **channel settings/server runtime** and are not exposed in workbook formulas.',
   ],
 });

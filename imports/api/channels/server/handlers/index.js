@@ -2,6 +2,7 @@ import claudeCodeHandler from './claude-code.js';
 import imapHandler from './imap.js';
 import instagramHandler from './instagram.js';
 import telegramHandler from './telegram.js';
+import tiktokHandler from './tiktok.js';
 import twitterHandler from './twitter.js';
 import linkedinHandler from './linkedin.js';
 import redditHandler from './reddit.js';
@@ -28,6 +29,7 @@ const ALL_CHANNEL_HANDLERS = [
   imapHandler,
   instagramHandler,
   telegramHandler,
+  tiktokHandler,
   twitterHandler,
   linkedinHandler,
   redditHandler,

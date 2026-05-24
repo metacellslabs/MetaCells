@@ -189,6 +189,36 @@
   letter-spacing: 0.04em;
 }
 
+.workbook-publish-visibility {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--accent-alpha-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-alpha-2);
+  color: var(--text);
+}
+
+.workbook-publish-visibility input {
+  margin: 3px 0 0;
+}
+
+.workbook-publish-visibility span {
+  display: grid;
+  gap: 4px;
+}
+
+.workbook-publish-visibility strong {
+  font-size: var(--type-md);
+}
+
+.workbook-publish-visibility small {
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  line-height: var(--line-md);
+}
+
 .workbook-publish-textarea {
   min-height: 120px;
   padding: 12px 14px;

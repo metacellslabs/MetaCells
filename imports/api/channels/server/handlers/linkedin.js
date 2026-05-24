@@ -709,6 +709,10 @@ async function resolveLinkedInAuthor(settings, channel = null) {
   return `urn:li:person:${sub}`;
 }
 
+function normalizeLinkedInPageNameKey(value) {
+  return normalizeText(value).replace(/\s+/g, ' ').toLowerCase();
+}
+
 function parseLinkedInPageInput(value) {
   const text = normalizeText(value);
   if (!text) return null;
@@ -748,8 +752,38 @@ function parseLinkedInPageInput(value) {
 }
 
 async function resolveLinkedInPostAuthor(settings, channel = null, authorInput = '') {
+  const text = normalizeText(authorInput);
+  if (/^urn:li:(?:person|organization|organizationBrand):[A-Za-z0-9_-]+$/i.test(text)) {
+    return normalizeLinkedInAuthorUrn(text);
+  }
   const page = parseLinkedInPageInput(authorInput);
-  if (page && page.author) return page.author;
+  if (page && page.author) {
+    return normalizeLinkedInAuthorUrn(page.author);
+  }
+  if (text) {
+    const targetKey = normalizeLinkedInPageNameKey(text);
+    const pages = await listLinkedInPages(settings, channel);
+    const match = pages.find((item) => {
+      const candidates = [
+        item.name,
+        item.label,
+        item.localizedName,
+        item.vanityName,
+        item.author,
+        item.organizationUrn,
+        item.urn,
+      ];
+      return candidates.some(
+        (candidate) => normalizeLinkedInPageNameKey(candidate) === targetKey,
+      );
+    });
+    if (match && match.author) {
+      return normalizeLinkedInAuthorUrn(match.author);
+    }
+    throw new Error(
+      `LinkedIn page "${text}" was not found. Use one of the names returned by LINKEDIN_PAGES().`,
+    );
+  }
   return resolveLinkedInAuthor(settings, channel);
 }
 
@@ -779,6 +813,7 @@ function normalizeLinkedInPageAcl(item) {
   const role = normalizeText(source.role);
   const organizationDetails = asPlainObject(source['organization~']);
   const name = normalizeLinkedInOrganizationName(organizationDetails);
+  const vanityName = normalizeText(organizationDetails.vanityName);
   const idMatch = /:(\d+)$/.exec(organization);
   return {
     id: idMatch ? idMatch[1] : organization,
@@ -786,6 +821,7 @@ function normalizeLinkedInPageAcl(item) {
     author: organization,
     organizationUrn: organization,
     name: name || organization,
+    vanityName,
     role,
     state: normalizeText(source.state),
   };
@@ -1206,10 +1242,7 @@ async function resolveLinkedInFormulaInvocation(source) {
     if (kind === 'pages') {
       const pages = await listLinkedInPages(settings, channel);
       const spillMatrix = pages.map((page) => [
-        normalizeText(page.author || page.organizationUrn || page.urn),
-        normalizeText(page.name),
-        normalizeText(page.role),
-        normalizeText(page.state),
+        normalizeText(page.name || page.author || page.organizationUrn || page.urn),
       ]);
       const displayValue =
         spillMatrix.length > 0 ? normalizeText(spillMatrix[0][0]) : 'No LinkedIn pages found';
@@ -1248,9 +1281,7 @@ async function resolveLinkedInFormulaInvocation(source) {
     const authorInput = normalizeText(
       input.authorUrn || input.author || input.page || input.organization,
     );
-    const author = authorInput
-      ? (parseLinkedInPageInput(authorInput) || {}).author || authorInput
-      : '';
+    const author = await resolveLinkedInPostAuthor(settings, channel, authorInput);
     assertLinkedInOrganizationPublishScopes(channel, author);
     const mediaInput = await resolveLinkedInFormulaMediaInput(input);
     const mediaHasArtifact = !!normalizeText(mediaInput && mediaInput.binaryArtifactId);

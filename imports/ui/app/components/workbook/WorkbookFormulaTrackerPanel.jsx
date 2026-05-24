@@ -102,11 +102,15 @@ async function submitRuntimeVirtualFormulaPublish(app, pkg, values) {
     description,
     tags,
     images: [],
+    visibility: values && values.forMeOnly ? 'private' : 'public',
+    forMeOnly: values && values.forMeOnly === true,
   });
   setTrackerNotice(
     app,
     'success',
-    `Published to Hub: ${String((result && result.slug) || title)}`,
+    result && String(result.visibility || '').toLowerCase() === 'private'
+      ? `Saved to Hub drafts: ${String((result && result.slug) || title)}`
+      : `Published to Hub: ${String((result && result.slug) || title)}`,
   );
   return result;
 }

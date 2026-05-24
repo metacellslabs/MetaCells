@@ -162,6 +162,7 @@ function getProviderEnvAliases(provider) {
   if (providerId === 'gemini' || providerType === 'gemini') keys.push('GEMINI', 'GOOGLE_AI');
   if (providerId === 'grok' || providerType === 'grok') keys.push('GROK', 'XAI');
   if (providerId === 'deepseek' || providerType === 'deepseek') keys.push('DEEPSEEK');
+  if (providerId === 'nvidia' || providerType === 'nvidia') keys.push('NVIDIA');
   if (providerId === 'aws-bedrock' || providerType === 'bedrock') {
     keys.push('AWS_BEDROCK', 'BEDROCK');
   }

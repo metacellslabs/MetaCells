@@ -136,6 +136,7 @@ function readProviderEnv(provider, suffix) {
   if (source.id === 'openai' || source.type === 'openai') aliases.push('OPENAI');
   if (source.id === 'gemini' || source.type === 'gemini') aliases.push('GEMINI', 'GOOGLE_AI');
   if (source.id === 'deepseek' || source.type === 'deepseek') aliases.push('DEEPSEEK');
+  if (source.id === 'nvidia' || source.type === 'nvidia') aliases.push('NVIDIA');
   const normalizedSuffix = normalizeText(suffix).toUpperCase();
   for (const alias of Array.from(new Set(aliases))) {
     const value = readEnv(`METACELLS_AI_PROVIDER_${alias}_${normalizedSuffix}`);

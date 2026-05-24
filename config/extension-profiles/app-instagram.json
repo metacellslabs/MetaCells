@@ -38,6 +38,16 @@
       "enabled": true
     },
     {
+      "id": "metacells.channels.facebook",
+      "version": "local",
+      "enabled": true
+    },
+    {
+      "id": "metacells.channels.tiktok",
+      "version": "local",
+      "enabled": true
+    },
+    {
       "id": "metacells.channels.google-places",
       "version": "local",
       "enabled": true

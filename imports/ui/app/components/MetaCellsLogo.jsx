@@ -7,6 +7,7 @@ function joinClassNames(...values) {
 
 const ROBOT_LOGO_SRC = '/robot-logo.png';
 const GAZE_MAX_OFFSET = 0.052;
+const BROW_GESTURE_DURATION = 980;
 
 function randomBetween(min, max) {
   return min + Math.random() * (max - min);
@@ -18,6 +19,7 @@ function useOccasionalRobotGaze(enabled) {
   const frameRef = useRef(0);
   const activeRef = useRef(false);
   const [isWatching, setIsWatching] = useState(false);
+  const [isBrowGesturing, setIsBrowGesturing] = useState(false);
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return undefined;
@@ -68,9 +70,19 @@ function useOccasionalRobotGaze(enabled) {
       scheduleTimers.push(restTimer);
     };
 
+    const triggerBrowGesture = () => {
+      setIsBrowGesturing(true);
+      const endTimer = window.setTimeout(() => {
+        setIsBrowGesturing(false);
+      }, BROW_GESTURE_DURATION);
+      const nextTimer = window.setTimeout(triggerBrowGesture, randomBetween(5200, 13800));
+      scheduleTimers.push(endTimer, nextTimer);
+    };
+
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     const initialTimer = window.setTimeout(startWatching, randomBetween(700, 2600));
-    scheduleTimers.push(initialTimer);
+    const initialBrowTimer = window.setTimeout(triggerBrowGesture, randomBetween(3000, 9000));
+    scheduleTimers.push(initialTimer, initialBrowTimer);
 
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
@@ -79,7 +91,7 @@ function useOccasionalRobotGaze(enabled) {
     };
   }, [enabled]);
 
-  return { robotRef, isWatching };
+  return { robotRef, isWatching, isBrowGesturing };
 }
 
 export function MetaCellsLogo({
@@ -92,7 +104,7 @@ export function MetaCellsLogo({
 }) {
   const accessibleLabel = decorative ? undefined : title;
   const isHero = variant === 'hero' && !iconOnly;
-  const { robotRef, isWatching } = useOccasionalRobotGaze(true);
+  const { robotRef, isWatching, isBrowGesturing } = useOccasionalRobotGaze(true);
 
   return (
     <span
@@ -136,9 +148,18 @@ export function MetaCellsLogo({
             className={joinClassNames(
               'metacells-logo__robot-wrap',
               isWatching ? 'metacells-logo__robot-wrap--watching' : '',
+              isBrowGesturing ? 'metacells-logo__robot-wrap--brow-gesture' : '',
             )}
           >
             <img className="metacells-logo__robot" src={ROBOT_LOGO_SRC} alt="" />
+            <span
+              className="metacells-logo__robot-brow metacells-logo__robot-brow--left"
+              aria-hidden="true"
+            />
+            <span
+              className="metacells-logo__robot-brow metacells-logo__robot-brow--right"
+              aria-hidden="true"
+            />
             <span className="metacells-logo__robot-eye" aria-hidden="true">
               <span className="metacells-logo__robot-iris" />
             </span>

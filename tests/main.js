@@ -7999,11 +7999,16 @@ describe('metacells', function () {
       assert.ok(providers.some((item) => item.id === 'ltx-video'));
       assert.ok(providers.some((item) => item.id === 'ltx-video-generator'));
       assert.ok(providers.some((item) => item.id === 'lm-studio'));
+      assert.ok(providers.some((item) => item.id === 'nvidia'));
+      const nvidia = providers.find((item) => item && item.id === 'nvidia');
+      assert.strictEqual(nvidia.type, 'nvidia');
+      assert.ok(nvidia.fields.some((field) => field.key === 'apiKey'));
       assert.ok(manifest.some((item) => item.file === 'AWS_BEDROCK.js'));
       assert.ok(manifest.some((item) => item.file === 'CORPORATE_AI_MODEL.js'));
       assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO.js'));
       assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO_GENERATOR.js'));
       assert.ok(manifest.some((item) => item.file === 'LM_STUDIO.js'));
+      assert.ok(manifest.some((item) => item.file === 'NVIDIA.js'));
       assert.ok(
         manifest.every((item) =>
           /^[0-9a-f]{8}$/.test(String(item.discoveryHash || '')),

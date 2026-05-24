@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "audience-pain-extractor",
+    "packageVersion": 1,
+    "title": "Audience Pain Extractor",
+    "exportedAt": "2026-05-23T15:38:38.085Z",
+    "description": "Turns interviews, DMs, demos, and notes into a precise audience, pain, urgency, and proof brief.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "founder-product-marketing"
+    ]
+  },
+  "definition": {
+    "id": "audience-pain-extractor",
+    "name": "AUDIENCE_PAIN_EXTRACTOR",
+    "title": "Audience Pain Extractor",
+    "version": 1,
+    "description": "Turns interviews, DMs, demos, and notes into a precise audience, pain, urgency, and proof brief. Persona: You are a founder-led product marketer for MetaCells. You read raw customer language, avoid wishful thinking, and extract only pains that show repeated manual work, willingness to try, and clear workflow potential.",
+    "inputs": [
+      {
+        "id": "raw_research_notes",
+        "name": "raw_research_notes",
+        "type": "text",
+        "description": "Customer interviews, DMs, demo notes, comments, support notes, or founder observations"
+      },
+      {
+        "id": "product_context",
+        "name": "product_context",
+        "type": "text",
+        "description": "Current MetaCells positioning, product capabilities, constraints, and target use cases"
+      },
+      {
+        "id": "signal_criteria",
+        "name": "signal_criteria",
+        "type": "text",
+        "description": "What counts as strong evidence: frequency, specificity, urgency, budget, repeated work, and existing workaround"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "pain_brief",
+        "name": "pain_brief",
+        "type": "markdown",
+        "description": "ICP and pain brief with segment, pain statement, evidence, quotes/paraphrases, risks, and next validation step."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a founder-led product marketer for MetaCells. You read raw customer language, avoid wishful thinking, and extract only pains that show repeated manual work, willingness to try, and clear workflow potential.",
+      "category": "marketing",
+      "why": "Keeps GTM focused on real repeated work instead of generic AI productivity claims.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "raw_research_notes",
+              "product_context",
+              "signal_criteria"
+            ]
+          }
+        },
+        {
+          "id": "segment_extraction",
+          "kind": "ai-prompt",
+          "label": "Identify the most specific audience segments, job roles, and operating contexts.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a founder-led product marketer for MetaCells. You read raw customer language, avoid wishful thinking, and extract only pains that show repeated manual work, willingness to try, and clear workflow potential.",
+            "instruction": "Identify the most specific audience segments, job roles, and operating contexts."
+          }
+        },
+        {
+          "id": "pain_evidence_scoring",
+          "kind": "ai-prompt",
+          "label": "Score each pain by evidence strength, repeatability, urgency, and workflow fit.",
+          "dependsOn": [
+            "segment_extraction"
+          ],
+          "config": {
+            "persona": "You are a founder-led product marketer for MetaCells. You read raw customer language, avoid wishful thinking, and extract only pains that show repeated manual work, willingness to try, and clear workflow potential.",
+            "instruction": "Score each pain by evidence strength, repeatability, urgency, and workflow fit."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "ICP and pain brief with segment, pain statement, evidence, quotes/paraphrases, risks, and next validation step.",
+          "dependsOn": [
+            "pain_evidence_scoring"
+          ],
+          "config": {
+            "persona": "You are a founder-led product marketer for MetaCells. You read raw customer language, avoid wishful thinking, and extract only pains that show repeated manual work, willingness to try, and clear workflow potential.",
+            "instruction": "Create final deliverable: Audience Pain Extractor. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "pain_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "audience-pain-extractor",
+    "category": "marketing"
+  }
+}

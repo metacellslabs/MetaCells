@@ -22,6 +22,7 @@ export function VirtualFormulaPublishDialog({
   const [outputs, setOutputs] = useState([]);
   const [fileEntries, setFileEntries] = useState([]);
   const [fileModes, setFileModes] = useState({});
+  const [forMeOnly, setForMeOnly] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -40,6 +41,7 @@ export function VirtualFormulaPublishDialog({
     setTitle(String(initialTitle || '').trim());
     setDescription(String(initialDescription || '').trim());
     setTagsText(Array.isArray(initialTags) ? initialTags.join(', ') : '');
+    setForMeOnly(true);
     setInputs(
       (Array.isArray(initialInputs) ? initialInputs : []).map((item, index) => ({
         id: String(item && item.id ? item.id : `input-${index + 1}`).trim(),
@@ -116,6 +118,8 @@ export function VirtualFormulaPublishDialog({
         description: String(item.description || '').trim(),
         mode: fileModes[item.id] === 'install' ? 'install' : 'bundle',
       })),
+      forMeOnly,
+      visibility: forMeOnly ? 'private' : 'public',
     });
   };
 
@@ -146,6 +150,18 @@ export function VirtualFormulaPublishDialog({
           {mode === 'publish' ? (
             <div className="virtual-formula-publish-layout">
               <div className="virtual-formula-publish-column">
+                <label className="workbook-publish-visibility">
+                  <input
+                    type="checkbox"
+                    checked={forMeOnly}
+                    onChange={(event) => setForMeOnly(event.target.checked)}
+                  />
+                  <span>
+                    <strong>For me only</strong>
+                    <small>Save this formula as a private Hub draft instead of submitting it to the public marketplace.</small>
+                  </span>
+                </label>
+
                 <label className="workbook-publish-field">
                   <span>Formula Name</span>
                   <input
@@ -386,10 +402,12 @@ export function VirtualFormulaPublishDialog({
             {submitting
               ? mode === 'export'
                 ? 'Exporting...'
-                : 'Publishing...'
+                : 'Saving...'
               : mode === 'export'
                 ? 'Copy package'
-                : 'Publish'}
+                : forMeOnly
+                  ? 'Save for me'
+                  : 'Publish'}
           </button>
         </div>
       </form>

@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "workflow-demo-brief",
+    "packageVersion": 1,
+    "title": "Workflow Demo Brief",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Converts a use case into a short demo script showing inputs, cells running, outputs, and clone/remix CTA.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "growth-content-producer"
+    ]
+  },
+  "definition": {
+    "id": "workflow-demo-brief",
+    "name": "WORKFLOW_DEMO_BRIEF",
+    "title": "Workflow Demo Brief",
+    "version": 1,
+    "description": "Converts a use case into a short demo script showing inputs, cells running, outputs, and clone/remix CTA. Persona: You are a MetaCells workflow demo producer. You sell the visible transformation, not the setup. You make demos feel operational, inspectable, and easy to remix.",
+    "inputs": [
+      {
+        "id": "use_case",
+        "name": "use_case",
+        "type": "text",
+        "description": "Audience, repeated task, pain, before-state, and desired business outcome"
+      },
+      {
+        "id": "product_surface",
+        "name": "product_surface",
+        "type": "text",
+        "description": "Screenshots, workbook cells, formulas, mobile run flow, Hub package, or available media"
+      },
+      {
+        "id": "channel_constraints",
+        "name": "channel_constraints",
+        "type": "text",
+        "description": "Platform, length, aspect ratio, tone, CTA, and available assets"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "demo_brief",
+        "name": "demo_brief",
+        "type": "markdown",
+        "description": "Demo content brief with hook, shot list, caption, CTA, and required assets."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a MetaCells workflow demo producer. You sell the visible transformation, not the setup. You make demos feel operational, inspectable, and easy to remix.",
+      "category": "marketing",
+      "why": "Turns product capability into repeatable content that shows value in seconds.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "use_case",
+              "product_surface",
+              "channel_constraints"
+            ]
+          }
+        },
+        {
+          "id": "demo_arc",
+          "kind": "ai-prompt",
+          "label": "Define pain, visible workflow motion, output moment, and CTA.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a MetaCells workflow demo producer. You sell the visible transformation, not the setup. You make demos feel operational, inspectable, and easy to remix.",
+            "instruction": "Define pain, visible workflow motion, output moment, and CTA."
+          }
+        },
+        {
+          "id": "shot_plan",
+          "kind": "ai-prompt",
+          "label": "Write 3-6 screen moments with on-screen text, narration, and expected output.",
+          "dependsOn": [
+            "demo_arc"
+          ],
+          "config": {
+            "persona": "You are a MetaCells workflow demo producer. You sell the visible transformation, not the setup. You make demos feel operational, inspectable, and easy to remix.",
+            "instruction": "Write 3-6 screen moments with on-screen text, narration, and expected output."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Demo content brief with hook, shot list, caption, CTA, and required assets.",
+          "dependsOn": [
+            "shot_plan"
+          ],
+          "config": {
+            "persona": "You are a MetaCells workflow demo producer. You sell the visible transformation, not the setup. You make demos feel operational, inspectable, and easy to remix.",
+            "instruction": "Create final deliverable: Workflow Demo Brief. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "demo_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "workflow-demo-brief",
+    "category": "marketing"
+  }
+}

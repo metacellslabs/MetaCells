@@ -171,6 +171,7 @@ export async function fetchProviderModelCatalog(providerType, baseUrl, apiKey) {
     (
       normalizedType === 'openai' ||
       normalizedType === 'grok' ||
+      normalizedType === 'nvidia' ||
       normalizedType === 'deepseek' ||
       normalizedType === 'bedrock' ||
       normalizedType === 'vertex' ||

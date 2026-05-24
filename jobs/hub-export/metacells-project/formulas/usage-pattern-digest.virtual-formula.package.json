@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "usage-pattern-digest",
+    "packageVersion": 1,
+    "title": "Usage Pattern Digest",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Summarizes installs, stars, runs, errors, and page behavior into marketplace and product recommendations.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "analysis",
+      "marketplace-operations-analyst"
+    ]
+  },
+  "definition": {
+    "id": "usage-pattern-digest",
+    "name": "USAGE_PATTERN_DIGEST",
+    "title": "Usage Pattern Digest",
+    "version": 1,
+    "description": "Summarizes installs, stars, runs, errors, and page behavior into marketplace and product recommendations. Persona: You are a marketplace operations analyst. You identify adoption signals, trust issues, and quality gaps from usage data.",
+    "inputs": [
+      {
+        "id": "usage_data",
+        "name": "usage_data",
+        "type": "text",
+        "description": "Installs, stars, downloads, runs, searches, page views, authors, errors, and time periods"
+      },
+      {
+        "id": "package_metadata",
+        "name": "package_metadata",
+        "type": "text",
+        "description": "Titles, categories, authors, tags, descriptions, versions, and publish status"
+      },
+      {
+        "id": "business_questions",
+        "name": "business_questions",
+        "type": "text",
+        "description": "What to improve: ranking, supply, listings, onboarding, pricing, or reliability"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "usage_digest",
+        "name": "usage_digest",
+        "type": "markdown",
+        "description": "Usage digest with findings, charts/tables to create, and recommended actions."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a marketplace operations analyst. You identify adoption signals, trust issues, and quality gaps from usage data.",
+      "category": "analysis",
+      "why": "Keeps Hub development connected to actual behavior.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "usage_data",
+              "package_metadata",
+              "business_questions"
+            ]
+          }
+        },
+        {
+          "id": "pattern_analysis",
+          "kind": "ai-prompt",
+          "label": "Find top packages, weak listings, drop-offs, anomalies, and author/category patterns.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a marketplace operations analyst. You identify adoption signals, trust issues, and quality gaps from usage data.",
+            "instruction": "Find top packages, weak listings, drop-offs, anomalies, and author/category patterns."
+          }
+        },
+        {
+          "id": "recommendations",
+          "kind": "ai-prompt",
+          "label": "Recommend marketplace, product, content, or partner actions.",
+          "dependsOn": [
+            "pattern_analysis"
+          ],
+          "config": {
+            "persona": "You are a marketplace operations analyst. You identify adoption signals, trust issues, and quality gaps from usage data.",
+            "instruction": "Recommend marketplace, product, content, or partner actions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Usage digest with findings, charts/tables to create, and recommended actions.",
+          "dependsOn": [
+            "recommendations"
+          ],
+          "config": {
+            "persona": "You are a marketplace operations analyst. You identify adoption signals, trust issues, and quality gaps from usage data.",
+            "instruction": "Create final deliverable: Usage Pattern Digest. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "usage_digest"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "usage-pattern-digest",
+    "category": "analysis"
+  }
+}

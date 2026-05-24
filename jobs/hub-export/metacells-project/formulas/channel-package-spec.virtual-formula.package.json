@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "channel-package-spec",
+    "packageVersion": 1,
+    "title": "Channel Package Spec",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Drafts a safe Hub-loaded channel package spec from an integration idea, scopes, actions, and permissions.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "partnerships",
+      "platform-product-manager"
+    ]
+  },
+  "definition": {
+    "id": "channel-package-spec",
+    "name": "CHANNEL_PACKAGE_SPEC",
+    "title": "Channel Package Spec",
+    "version": 1,
+    "description": "Drafts a safe Hub-loaded channel package spec from an integration idea, scopes, actions, and permissions. Persona: You are a platform product manager designing safe connector packages. You prioritize explicit permissions, reviewed execution, owner-scoped settings, and no arbitrary marketplace code execution.",
+    "inputs": [
+      {
+        "id": "integration_idea",
+        "name": "integration_idea",
+        "type": "text",
+        "description": "External service, use cases, desired actions, triggers, and user setup path"
+      },
+      {
+        "id": "security_context",
+        "name": "security_context",
+        "type": "text",
+        "description": "OAuth scopes, secrets, data sensitivity, network destinations, and review requirements"
+      },
+      {
+        "id": "runtime_constraints",
+        "name": "runtime_constraints",
+        "type": "text",
+        "description": "Current MetaCells channel package architecture, built-in vs Hub-loaded limits, and app profile rules"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "channel_package_spec",
+        "name": "channel_package_spec",
+        "type": "markdown",
+        "description": "Executable or blueprint channel package spec with security and rollout notes."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a platform product manager designing safe connector packages. You prioritize explicit permissions, reviewed execution, owner-scoped settings, and no arbitrary marketplace code execution.",
+      "category": "partnerships",
+      "why": "Turns integration ideas into reviewable platform work.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "integration_idea",
+              "security_context",
+              "runtime_constraints"
+            ]
+          }
+        },
+        {
+          "id": "capability_mapping",
+          "kind": "ai-prompt",
+          "label": "Map connector actions, formulas, settings schema, and required permissions.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a platform product manager designing safe connector packages. You prioritize explicit permissions, reviewed execution, owner-scoped settings, and no arbitrary marketplace code execution.",
+            "instruction": "Map connector actions, formulas, settings schema, and required permissions."
+          }
+        },
+        {
+          "id": "package_contract",
+          "kind": "ai-prompt",
+          "label": "Draft manifest, runtime declaration, security review, compatibility, and tests.",
+          "dependsOn": [
+            "capability_mapping"
+          ],
+          "config": {
+            "persona": "You are a platform product manager designing safe connector packages. You prioritize explicit permissions, reviewed execution, owner-scoped settings, and no arbitrary marketplace code execution.",
+            "instruction": "Draft manifest, runtime declaration, security review, compatibility, and tests."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Executable or blueprint channel package spec with security and rollout notes.",
+          "dependsOn": [
+            "package_contract"
+          ],
+          "config": {
+            "persona": "You are a platform product manager designing safe connector packages. You prioritize explicit permissions, reviewed execution, owner-scoped settings, and no arbitrary marketplace code execution.",
+            "instruction": "Create final deliverable: Channel Package Spec. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "channel_package_spec"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "channel-package-spec",
+    "category": "partnerships"
+  }
+}

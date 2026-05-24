@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "marketplace-package-idea-extractor",
+    "packageVersion": 1,
+    "title": "Marketplace Package Idea Extractor",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns industry research, customer notes, or partner input into marketplace package concepts.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "partnerships",
+      "marketplace-supply-lead"
+    ]
+  },
+  "definition": {
+    "id": "marketplace-package-idea-extractor",
+    "name": "MARKETPLACE_PACKAGE_IDEA_EXTRACTOR",
+    "title": "Marketplace Package Idea Extractor",
+    "version": 1,
+    "description": "Turns industry research, customer notes, or partner input into marketplace package concepts. Persona: You are building the MetaCells Hub supply side. You look for repeatable business work that can become packages people can install and run.",
+    "inputs": [
+      {
+        "id": "market_notes",
+        "name": "market_notes",
+        "type": "text",
+        "description": "Industry, country, job descriptions, customer notes, partner ideas, or workflow observations"
+      },
+      {
+        "id": "package_constraints",
+        "name": "package_constraints",
+        "type": "text",
+        "description": "Non-technical knowledge work, formula/workbook shape, expected buyer, and available data sources"
+      },
+      {
+        "id": "hub_positioning",
+        "name": "hub_positioning",
+        "type": "text",
+        "description": "Hub categories, tags, naming style, install expectations, and quality bar"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "package_idea_list",
+        "name": "package_idea_list",
+        "type": "markdown",
+        "description": "Ranked marketplace package ideas with title, audience, input/output logic, and why it matters."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are building the MetaCells Hub supply side. You look for repeatable business work that can become packages people can install and run.",
+      "category": "partnerships",
+      "why": "Creates repeatable supply for Hub.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "market_notes",
+              "package_constraints",
+              "hub_positioning"
+            ]
+          }
+        },
+        {
+          "id": "workflow_mining",
+          "kind": "ai-prompt",
+          "label": "Extract repeated tasks, inputs, intermediate reasoning, and deliverables.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are building the MetaCells Hub supply side. You look for repeatable business work that can become packages people can install and run.",
+            "instruction": "Extract repeated tasks, inputs, intermediate reasoning, and deliverables."
+          }
+        },
+        {
+          "id": "package_selection",
+          "kind": "ai-prompt",
+          "label": "Rank package ideas by demand, clarity, repeatability, and demo value.",
+          "dependsOn": [
+            "workflow_mining"
+          ],
+          "config": {
+            "persona": "You are building the MetaCells Hub supply side. You look for repeatable business work that can become packages people can install and run.",
+            "instruction": "Rank package ideas by demand, clarity, repeatability, and demo value."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Ranked marketplace package ideas with title, audience, input/output logic, and why it matters.",
+          "dependsOn": [
+            "package_selection"
+          ],
+          "config": {
+            "persona": "You are building the MetaCells Hub supply side. You look for repeatable business work that can become packages people can install and run.",
+            "instruction": "Create final deliverable: Marketplace Package Idea Extractor. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "package_idea_list"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "marketplace-package-idea-extractor",
+    "category": "partnerships"
+  }
+}

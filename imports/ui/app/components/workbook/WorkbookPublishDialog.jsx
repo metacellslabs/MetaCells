@@ -23,6 +23,7 @@ export function WorkbookPublishDialog({
   const [description, setDescription] = useState('');
   const [tagsText, setTagsText] = useState('');
   const [images, setImages] = useState([]);
+  const [forMeOnly, setForMeOnly] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -41,6 +42,7 @@ export function WorkbookPublishDialog({
     setDescription('');
     setTagsText('');
     setImages(Array.isArray(initialImages) ? initialImages : []);
+    setForMeOnly(true);
   }, [initialImages, initialTitle, isOpen]);
 
   if (!isOpen) return null;
@@ -76,6 +78,8 @@ export function WorkbookPublishDialog({
         .map((tag) => tag.trim())
         .filter(Boolean),
       images,
+      forMeOnly,
+      visibility: forMeOnly ? 'private' : 'public',
     });
   };
 
@@ -99,6 +103,18 @@ export function WorkbookPublishDialog({
         </div>
 
         <div className="app-dialog-body">
+          <label className="workbook-publish-visibility">
+            <input
+              type="checkbox"
+              checked={forMeOnly}
+              onChange={(event) => setForMeOnly(event.target.checked)}
+            />
+            <span>
+              <strong>For me only</strong>
+              <small>Save this export as a private Hub draft instead of submitting it to the public marketplace.</small>
+            </span>
+          </label>
+
           <label className="workbook-publish-field">
             <span>Title</span>
             <input
@@ -181,7 +197,7 @@ export function WorkbookPublishDialog({
             className="app-dialog-button app-dialog-button-primary"
             disabled={submitting}
           >
-            {submitting ? 'Publishing...' : 'Publish'}
+            {submitting ? 'Saving...' : forMeOnly ? 'Save for me' : 'Publish'}
           </button>
         </div>
       </form>

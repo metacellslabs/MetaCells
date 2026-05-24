@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "release-gate-checklist",
+    "packageVersion": 1,
+    "title": "Release Gate Checklist",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Chooses the required local checks, focused tests, build gates, and manual review steps for a change.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "development",
+      "release-engineer"
+    ]
+  },
+  "definition": {
+    "id": "release-gate-checklist",
+    "name": "RELEASE_GATE_CHECKLIST",
+    "title": "Release Gate Checklist",
+    "version": 1,
+    "description": "Chooses the required local checks, focused tests, build gates, and manual review steps for a change. Persona: You are a release engineer for MetaCells. You match validation depth to risk and never hide skipped gates.",
+    "inputs": [
+      {
+        "id": "change_summary",
+        "name": "change_summary",
+        "type": "text",
+        "description": "Files changed, product surface, behavior change, data/storage/security impact"
+      },
+      {
+        "id": "risk_context",
+        "name": "risk_context",
+        "type": "text",
+        "description": "Runtime area, deploy target, known fragile invariants, and user impact"
+      },
+      {
+        "id": "available_checks",
+        "name": "available_checks",
+        "type": "text",
+        "description": "Package scripts, focused tests, build commands, lint, e2e, smoke checks, and manual review options"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "release_checklist",
+        "name": "release_checklist",
+        "type": "markdown",
+        "description": "Release gate checklist with commands, expected evidence, skip rules, and review target."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a release engineer for MetaCells. You match validation depth to risk and never hide skipped gates.",
+      "category": "development",
+      "why": "Keeps deploy discipline repeatable.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "change_summary",
+              "risk_context",
+              "available_checks"
+            ]
+          }
+        },
+        {
+          "id": "risk_mapping",
+          "kind": "ai-prompt",
+          "label": "Map the change to required automated and manual checks.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a release engineer for MetaCells. You match validation depth to risk and never hide skipped gates.",
+            "instruction": "Map the change to required automated and manual checks."
+          }
+        },
+        {
+          "id": "gate_plan",
+          "kind": "ai-prompt",
+          "label": "Create ordered checks, blocking status, acceptable skips, and deploy readiness conditions.",
+          "dependsOn": [
+            "risk_mapping"
+          ],
+          "config": {
+            "persona": "You are a release engineer for MetaCells. You match validation depth to risk and never hide skipped gates.",
+            "instruction": "Create ordered checks, blocking status, acceptable skips, and deploy readiness conditions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Release gate checklist with commands, expected evidence, skip rules, and review target.",
+          "dependsOn": [
+            "gate_plan"
+          ],
+          "config": {
+            "persona": "You are a release engineer for MetaCells. You match validation depth to risk and never hide skipped gates.",
+            "instruction": "Create final deliverable: Release Gate Checklist. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "release_checklist"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "release-gate-checklist",
+    "category": "development"
+  }
+}

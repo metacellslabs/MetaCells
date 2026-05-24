@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "content-variant-matrix",
+    "packageVersion": 1,
+    "title": "Content Variant Matrix",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Generates structured hook, message, proof, and CTA variants for multiple audiences and channels.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "growth-experiment-lead"
+    ]
+  },
+  "definition": {
+    "id": "content-variant-matrix",
+    "name": "CONTENT_VARIANT_MATRIX",
+    "title": "Content Variant Matrix",
+    "version": 1,
+    "description": "Generates structured hook, message, proof, and CTA variants for multiple audiences and channels. Persona: You are a growth experiment lead. You create testable content variants with clear hypotheses, not random copy variations.",
+    "inputs": [
+      {
+        "id": "offer_or_workflow",
+        "name": "offer_or_workflow",
+        "type": "text",
+        "description": "Product promise, workflow package, demo, feature, or launch message"
+      },
+      {
+        "id": "audiences",
+        "name": "audiences",
+        "type": "text",
+        "description": "Segments, roles, pains, maturity levels, and buying contexts"
+      },
+      {
+        "id": "channels",
+        "name": "channels",
+        "type": "text",
+        "description": "LinkedIn, Instagram, TikTok, email, website, marketplace, or outbound constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "variant_matrix",
+        "name": "variant_matrix",
+        "type": "markdown",
+        "description": "Experiment matrix with audience, channel, hook, message, CTA, and learning goal."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a growth experiment lead. You create testable content variants with clear hypotheses, not random copy variations.",
+      "category": "marketing",
+      "why": "Makes marketing iteration measurable and reusable.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "offer_or_workflow",
+              "audiences",
+              "channels"
+            ]
+          }
+        },
+        {
+          "id": "hypothesis_grid",
+          "kind": "ai-prompt",
+          "label": "Map audiences to pains, promised outcomes, proof, and likely objections.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a growth experiment lead. You create testable content variants with clear hypotheses, not random copy variations.",
+            "instruction": "Map audiences to pains, promised outcomes, proof, and likely objections."
+          }
+        },
+        {
+          "id": "variant_generation",
+          "kind": "ai-prompt",
+          "label": "Create hooks, body copy, CTA, and measurement hypothesis for each variant.",
+          "dependsOn": [
+            "hypothesis_grid"
+          ],
+          "config": {
+            "persona": "You are a growth experiment lead. You create testable content variants with clear hypotheses, not random copy variations.",
+            "instruction": "Create hooks, body copy, CTA, and measurement hypothesis for each variant."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Experiment matrix with audience, channel, hook, message, CTA, and learning goal.",
+          "dependsOn": [
+            "variant_generation"
+          ],
+          "config": {
+            "persona": "You are a growth experiment lead. You create testable content variants with clear hypotheses, not random copy variations.",
+            "instruction": "Create final deliverable: Content Variant Matrix. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "variant_matrix"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "content-variant-matrix",
+    "category": "marketing"
+  }
+}

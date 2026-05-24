@@ -86,6 +86,44 @@ test('LINKEDIN_POST formula accepts Instagram-style workbook media reference', (
   assert.equal(runtimeMeta.channelFormulaInvocation.body, 'Launch day');
 });
 
+test('LINKEDIN_POST formula accepts a page name as author argument', () => {
+  const definition = getRegisteredChannelFormulaDefinitions().find(
+    (item) => String(item && item.name) === 'LINKEDIN_POST',
+  );
+  assert.ok(definition, 'expected LINKEDIN_POST to be registered');
+
+  const runtimeMeta = {};
+  const result = definition.execute({
+    args: ['Launch day', 'MetaCells Labs'],
+    helpers: {
+      firstScalar(value) {
+        return value;
+      },
+    },
+    engine: {
+      getCellSourceValue() {
+        return '=LINKEDIN_POST(A2, B2)';
+      },
+      splitFormulaArgumentList(text) {
+        return String(text || '').split(',').map((item) => item.trim().replace(/^"|"$/g, ''));
+      },
+      recordExplicitMentionDependenciesFromText() {},
+      recordDependencyChannel() {},
+      getRuntimeMeta() {
+        return runtimeMeta;
+      },
+    },
+    options: {},
+    sheetId: 'sheet-1',
+    cellId: 'A1',
+  });
+
+  assert.equal(result, '...');
+  assert.equal(runtimeMeta.channelFormulaInvocation.body, 'Launch day');
+  assert.equal(runtimeMeta.channelFormulaInvocation.author, 'MetaCells Labs');
+  assert.equal(runtimeMeta.channelFormulaInvocation.imageUrl, undefined);
+});
+
 test('LINKEDIN_POST publishes once and reuses the cached post on recalculation', async () => {
   await connectTestDb();
   await ensureDefaultSettings();
@@ -450,10 +488,8 @@ test('LINKEDIN_PAGES lists administered organization pages', async () => {
     });
 
     assert.equal(result.state, 'resolved');
-    assert.equal(result.displayValue, 'urn:li:organization:12345');
-    assert.deepEqual(result.spillMatrix, [
-      ['urn:li:organization:12345', 'MetaCells Labs', 'ADMINISTRATOR', 'APPROVED'],
-    ]);
+    assert.equal(result.displayValue, 'MetaCells Labs');
+    assert.deepEqual(result.spillMatrix, [['MetaCells Labs']]);
     assert.equal(result.record.pages[0].author, 'urn:li:organization:12345');
     assert.equal(result.record.pages[0].name, 'MetaCells Labs');
   } finally {
@@ -544,6 +580,132 @@ test('LINKEDIN_POST reports missing organization publish scope before calling Li
     assert.equal(result.state, 'error');
     assert.match(result.error, /w_organization_social/);
     assert.equal(fetchCalled, false);
+  } finally {
+    global.fetch = originalFetch;
+    await LinkedInFormulaState.removeAsync({ _id: stateId });
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          communicationChannels: originalChannels,
+          updatedAt: new Date(),
+        },
+      },
+    );
+  }
+});
+
+test('LINKEDIN_POST can publish as an organization page author by page name', async () => {
+  await connectTestDb();
+  await ensureDefaultSettings();
+
+  const current = await AppSettings.findOneAsync(DEFAULT_SETTINGS_ID);
+  const originalChannels = structuredClone(
+    Array.isArray(current && current.communicationChannels)
+      ? current.communicationChannels
+      : [],
+  );
+  const channelId = 'linkedin-org-post-name-test-channel';
+  const stateId = 'linkedin:linkedin-org-post-name-test:sheet-1:A3:post';
+  const originalFetch = global.fetch;
+  const fetchCalls = [];
+
+  global.fetch = async (url, options = {}) => {
+    fetchCalls.push(String(url));
+    if (
+      String(url) ===
+      'https://api.linkedin.test/v2/organizationAcls?q=roleAssignee&state=APPROVED&projection=(elements*(*,organization~(localizedName,vanityName,name)))'
+    ) {
+      assert.equal(String(options.method || 'GET'), 'GET');
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        async text() {
+          return JSON.stringify({
+            elements: [
+              {
+                role: 'ADMINISTRATOR',
+                state: 'APPROVED',
+                organization: 'urn:li:organization:12345',
+                'organization~': { localizedName: 'MetaCells Labs' },
+              },
+            ],
+          });
+        },
+      };
+    }
+    if (String(url) === 'https://api.linkedin.test/v2/ugcPosts') {
+      assert.equal(String(options.method || 'GET'), 'POST');
+      const body = JSON.parse(String(options.body || '{}'));
+      assert.equal(body.author, 'urn:li:organization:12345');
+      return {
+        ok: true,
+        status: 201,
+        statusText: 'Created',
+        async text() {
+          return JSON.stringify({ id: 'urn:li:share:org-name-post' });
+        },
+      };
+    }
+    throw new Error(`Unexpected fetch URL in LinkedIn page name test: ${url}`);
+  };
+
+  try {
+    await LinkedInFormulaState.removeAsync({ _id: stateId });
+    await AppSettings.updateAsync(
+      { _id: DEFAULT_SETTINGS_ID },
+      {
+        $set: {
+          communicationChannels: originalChannels.concat([
+            {
+              id: channelId,
+              connectorId: 'linkedin',
+              type: 'linkedin',
+              label: 'linkedin-org-post-name-test',
+              enabled: true,
+              status: 'connected',
+              authState: 'connected',
+              grantedScopes: [
+                'openid',
+                'profile',
+                'w_member_social',
+                'w_organization_social',
+                'r_organization_social',
+                'rw_organization_admin',
+              ],
+              settings: {
+                accessToken: 'linkedin-access-token',
+                authorUrn: 'urn:li:person:test-member',
+                apiBaseUrl: 'https://api.linkedin.test',
+              },
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          ]),
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    const result = await resolveChannelFormulaInvocation({
+      connectorId: 'linkedin',
+      kind: 'post',
+      channelLabel: 'linkedin-org-post-name-test',
+      body: 'Company update',
+      authorUrn: 'MetaCells Labs',
+      sheetDocumentId: 'linkedin-org-post-name-test',
+      activeSheetId: 'sheet-1',
+      rootCellId: 'A3',
+    });
+
+    assert.equal(result.state, 'resolved');
+    assert.equal(result.displayValue, 'urn:li:share:org-name-post');
+    assert.equal(result.record.author, 'urn:li:organization:12345');
+    assert.deepEqual(fetchCalls, [
+      'https://api.linkedin.test/v2/organizationAcls?q=roleAssignee&state=APPROVED&projection=(elements*(*,organization~(localizedName,vanityName,name)))',
+      'https://api.linkedin.test/v2/ugcPosts',
+    ]);
   } finally {
     global.fetch = originalFetch;
     await LinkedInFormulaState.removeAsync({ _id: stateId });

@@ -180,10 +180,10 @@ export function buildGenericSocialProviderHelp(options = {}) {
   const connectOnly = normalizeBoolean(source.connectOnly, false);
   return [
     connectOnly
-      ? `Configure the ${providerName} app credentials and connect the remote account through OAuth.`
-      : `Configure the ${providerName} OAuth token plus the remote account/page/user ID for the channel.`,
-    'The social-provider template is meant for outbound publishing plus inbound comment/feed polling and post analytics.',
-    'Use channel blueprints/packages for reusable metadata, then keep connector-specific OAuth and media upload behavior in the runtime handler.',
-    'Do not persist large media bodies, generated captions, or fetched channel payloads inline in workbook/runtimeWorkbook; persist refs and hydrate the content only when preview or server compute needs it.',
+      ? `Configure the **${providerName} app credentials** and connect the remote account through OAuth.`
+      : `Configure the **${providerName} OAuth token** plus the remote account/page/user ID for the channel.`,
+    'Use the channel for **outbound publishing**, optional comment/feed polling, and post analytics where the provider permits it.',
+    'Keep reusable setup in **channel blueprints/packages**; connector-specific OAuth and media upload behavior stays in the runtime handler.',
+    'Do **not** persist large media bodies, generated captions, or fetched channel payloads inline in workbook/runtimeWorkbook; persist refs and hydrate content only when needed.',
   ].concat(extraHelp);
 }

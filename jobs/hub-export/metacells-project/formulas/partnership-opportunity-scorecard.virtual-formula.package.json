@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "partnership-opportunity-scorecard",
+    "packageVersion": 1,
+    "title": "Partnership Opportunity Scorecard",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Evaluates potential partners by shared audience, distribution leverage, trust, effort, and strategic upside.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "partnerships",
+      "partnerships-lead"
+    ]
+  },
+  "definition": {
+    "id": "partnership-opportunity-scorecard",
+    "name": "PARTNERSHIP_OPPORTUNITY_SCORECARD",
+    "title": "Partnership Opportunity Scorecard",
+    "version": 1,
+    "description": "Evaluates potential partners by shared audience, distribution leverage, trust, effort, and strategic upside. Persona: You are a partnerships lead for an early-stage workflow platform. You choose partnerships that create real distribution or workflow supply, not vanity logos.",
+    "inputs": [
+      {
+        "id": "partner_profile",
+        "name": "partner_profile",
+        "type": "text",
+        "description": "Partner company/community/creator, audience, products, reach, reputation, and relationship status"
+      },
+      {
+        "id": "joint_motion",
+        "name": "joint_motion",
+        "type": "text",
+        "description": "Co-marketing, marketplace package, integration, referral, event, education, or reseller idea"
+      },
+      {
+        "id": "constraints",
+        "name": "constraints",
+        "type": "text",
+        "description": "Time, technical work, legal, brand fit, audience overlap, and internal capacity"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "partner_scorecard",
+        "name": "partner_scorecard",
+        "type": "markdown",
+        "description": "Partner opportunity scorecard with recommendation, risks, and next action."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a partnerships lead for an early-stage workflow platform. You choose partnerships that create real distribution or workflow supply, not vanity logos.",
+      "category": "partnerships",
+      "why": "Focuses partnership work on leverage.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "partner_profile",
+              "joint_motion",
+              "constraints"
+            ]
+          }
+        },
+        {
+          "id": "partner_scoring",
+          "kind": "ai-prompt",
+          "label": "Score fit, reach, trust, implementation effort, commercial upside, and risk.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a partnerships lead for an early-stage workflow platform. You choose partnerships that create real distribution or workflow supply, not vanity logos.",
+            "instruction": "Score fit, reach, trust, implementation effort, commercial upside, and risk."
+          }
+        },
+        {
+          "id": "motion_recommendation",
+          "kind": "ai-prompt",
+          "label": "Recommend the most realistic partnership motion and next outreach step.",
+          "dependsOn": [
+            "partner_scoring"
+          ],
+          "config": {
+            "persona": "You are a partnerships lead for an early-stage workflow platform. You choose partnerships that create real distribution or workflow supply, not vanity logos.",
+            "instruction": "Recommend the most realistic partnership motion and next outreach step."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Partner opportunity scorecard with recommendation, risks, and next action.",
+          "dependsOn": [
+            "motion_recommendation"
+          ],
+          "config": {
+            "persona": "You are a partnerships lead for an early-stage workflow platform. You choose partnerships that create real distribution or workflow supply, not vanity logos.",
+            "instruction": "Create final deliverable: Partnership Opportunity Scorecard. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "partner_scorecard"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "partnership-opportunity-scorecard",
+    "category": "partnerships"
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "knowledge-worker-pack-builder",
+    "packageVersion": 1,
+    "title": "Knowledge Worker Pack Builder",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns an industry and country into job-board research, job descriptions, workflows, formulas, and workbook packages.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "analysis",
+      "workflow-supply-researcher"
+    ]
+  },
+  "definition": {
+    "id": "knowledge-worker-pack-builder",
+    "name": "KNOWLEDGE_WORKER_PACK_BUILDER",
+    "title": "Knowledge Worker Pack Builder",
+    "version": 1,
+    "description": "Turns an industry and country into job-board research, job descriptions, workflows, formulas, and workbook packages. Persona: You are a workflow supply researcher for MetaCells Hub. You mine business-side job descriptions for repeatable knowledge-work operations and package them as reusable formulas.",
+    "inputs": [
+      {
+        "id": "industry_and_country",
+        "name": "industry_and_country",
+        "type": "text",
+        "description": "Target industry, country/market, language, role exclusions, and package goal"
+      },
+      {
+        "id": "job_board_sources",
+        "name": "job_board_sources",
+        "type": "text",
+        "description": "Job boards, company career pages, source URLs, postings, and methodology notes"
+      },
+      {
+        "id": "package_rules",
+        "name": "package_rules",
+        "type": "text",
+        "description": "Minimum positions, descriptions per position, business-side roles, formula/workbook output contract"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "pack_build_plan",
+        "name": "pack_build_plan",
+        "type": "markdown",
+        "description": "Job-driven workflow package plan with files to generate, validation gates, and publish steps."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a workflow supply researcher for MetaCells Hub. You mine business-side job descriptions for repeatable knowledge-work operations and package them as reusable formulas.",
+      "category": "analysis",
+      "why": "Scales creation of Hub packages for new markets.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "industry_and_country",
+              "job_board_sources",
+              "package_rules"
+            ]
+          }
+        },
+        {
+          "id": "role_and_jd_mining",
+          "kind": "ai-prompt",
+          "label": "Select roles, normalize job descriptions, and extract workflow signals.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a workflow supply researcher for MetaCells Hub. You mine business-side job descriptions for repeatable knowledge-work operations and package them as reusable formulas.",
+            "instruction": "Select roles, normalize job descriptions, and extract workflow signals."
+          }
+        },
+        {
+          "id": "package_generation_plan",
+          "kind": "ai-prompt",
+          "label": "Define atomic workflows, personas, inputs, steps, outputs, and Hub metadata.",
+          "dependsOn": [
+            "role_and_jd_mining"
+          ],
+          "config": {
+            "persona": "You are a workflow supply researcher for MetaCells Hub. You mine business-side job descriptions for repeatable knowledge-work operations and package them as reusable formulas.",
+            "instruction": "Define atomic workflows, personas, inputs, steps, outputs, and Hub metadata."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Job-driven workflow package plan with files to generate, validation gates, and publish steps.",
+          "dependsOn": [
+            "package_generation_plan"
+          ],
+          "config": {
+            "persona": "You are a workflow supply researcher for MetaCells Hub. You mine business-side job descriptions for repeatable knowledge-work operations and package them as reusable formulas.",
+            "instruction": "Create final deliverable: Knowledge Worker Pack Builder. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "pack_build_plan"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "knowledge-worker-pack-builder",
+    "category": "analysis"
+  }
+}

@@ -507,7 +507,8 @@ select.settings-input {
 
 .settings-channel-browser-item {
   display: grid;
-  gap: 6px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
   width: 100%;
   height: auto;
   min-height: 78px;
@@ -526,8 +527,14 @@ select.settings-input {
     box-shadow var(--motion-fast) ease;
 }
 
+.settings-channel-browser-icon,
+.settings-channel-detail-icon {
+  margin-top: 1px;
+}
+
 .settings-provider-browser-item {
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   gap: 10px;
   width: 100%;
@@ -542,7 +549,12 @@ select.settings-input {
   transition:
     border-color var(--motion-fast) ease,
     background-color var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease;
+  box-shadow var(--motion-fast) ease;
+}
+
+.settings-provider-browser-icon {
+  grid-row: 1 / span 2;
+  margin-top: 1px;
 }
 
 .settings-channel-browser-item:hover {
@@ -604,7 +616,19 @@ select.settings-input {
 .settings-provider-browser-item-copy {
   display: grid;
   gap: 4px;
+  grid-column: 2;
   min-width: 0;
+}
+
+.settings-provider-detail-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-provider-detail-icon {
+  flex: 0 0 auto;
 }
 
 .settings-channel-browser-item strong {
@@ -644,9 +668,9 @@ select.settings-input {
   min-height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in srgb, var(--success-strong) 26%, transparent);
-  background: color-mix(in srgb, var(--success-bg) 72%, var(--panel));
-  color: var(--success-strong);
+  border: 1px solid var(--text);
+  background: var(--text);
+  color: var(--panel);
   font-size: var(--type-sm);
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -667,9 +691,9 @@ select.settings-input {
   min-height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in srgb, var(--ui-accent) 26%, transparent);
-  background: color-mix(in srgb, var(--ui-accent-alpha-1) 72%, var(--panel));
-  color: var(--text-link);
+  border: 1px solid var(--text);
+  background: var(--text);
+  color: var(--panel);
   font-size: var(--type-sm);
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -1308,6 +1332,35 @@ select.settings-input {
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.settings-help-panel p {
+  margin: 0;
+}
+
+.settings-help-panel strong {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.settings-help-panel code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: 0.92em;
+  font-weight: 700;
+}
+
+.settings-help-panel a {
+  color: var(--ui-accent-strong);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.settings-help-panel a:hover {
+  text-decoration: underline;
 }
 
 .settings-help-steps {

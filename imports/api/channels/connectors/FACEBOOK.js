@@ -71,9 +71,10 @@ export default defineChannelConnector({
     '/fb:send:shipping update is live',
   ],
   help: [
-    'Connect a Facebook account with the shared Meta app credentials, or paste a Page token manually if you need to rotate credentials.',
-    'If one Facebook account manages multiple Pages, set `Page ID` before connect so MetaCells binds the channel to the intended Page.',
-    'This first version posts plain text through the Graph API Page feed endpoint.',
-    'Media upload, comments, reactions, and inbound event polling are not included yet.',
+    '**Connect a Facebook Page you manage** through the shared Meta app, or paste a Page token manually for testing.',
+    'If one Facebook account manages multiple Pages, set **`Page ID`** before connecting so MetaCells binds the intended Page.',
+    'Use **`=FACEBOOK_POST(@media, caption, channel)`** for approved image or video posts, or omit media for text-only Page posts.',
+    'Publishing uses the official **Graph API** for Page feed, photo, and video endpoints.',
+    'MetaCells stores tokens **server-side only** and does not scrape Facebook or collect unrelated user data.',
   ],
 });

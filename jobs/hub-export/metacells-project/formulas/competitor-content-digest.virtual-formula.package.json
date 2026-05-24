@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "competitor-content-digest",
+    "packageVersion": 1,
+    "title": "Competitor Content Digest",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Clusters rival posts, comments, and metrics into themes, hooks, audience pains, and content opportunities.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "competitive-content-analyst"
+    ]
+  },
+  "definition": {
+    "id": "competitor-content-digest",
+    "name": "COMPETITOR_CONTENT_DIGEST",
+    "title": "Competitor Content Digest",
+    "version": 1,
+    "description": "Clusters rival posts, comments, and metrics into themes, hooks, audience pains, and content opportunities. Persona: You are a competitive content analyst. You separate surface-level virality from useful audience demand signals.",
+    "inputs": [
+      {
+        "id": "rival_posts",
+        "name": "rival_posts",
+        "type": "text",
+        "description": "Competitor post text, images, captions, likes, comments, dates, and profile context"
+      },
+      {
+        "id": "rival_comments",
+        "name": "rival_comments",
+        "type": "text",
+        "description": "Meaningful comments, questions, objections, and audience language"
+      },
+      {
+        "id": "metacells_positioning",
+        "name": "metacells_positioning",
+        "type": "text",
+        "description": "Current product angle, ICP, claims to avoid, and differentiation"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "content_digest",
+        "name": "content_digest",
+        "type": "markdown",
+        "description": "Competitive content digest with themes, examples, opportunities, and next posts."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a competitive content analyst. You separate surface-level virality from useful audience demand signals.",
+      "category": "marketing",
+      "why": "Feeds content strategy from live market signals.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "rival_posts",
+              "rival_comments",
+              "metacells_positioning"
+            ]
+          }
+        },
+        {
+          "id": "theme_clustering",
+          "kind": "ai-prompt",
+          "label": "Cluster formats, hooks, pains, objections, and high-engagement patterns.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a competitive content analyst. You separate surface-level virality from useful audience demand signals.",
+            "instruction": "Cluster formats, hooks, pains, objections, and high-engagement patterns."
+          }
+        },
+        {
+          "id": "opportunity_mapping",
+          "kind": "ai-prompt",
+          "label": "Translate findings into MetaCells-safe content ideas and test priorities.",
+          "dependsOn": [
+            "theme_clustering"
+          ],
+          "config": {
+            "persona": "You are a competitive content analyst. You separate surface-level virality from useful audience demand signals.",
+            "instruction": "Translate findings into MetaCells-safe content ideas and test priorities."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Competitive content digest with themes, examples, opportunities, and next posts.",
+          "dependsOn": [
+            "opportunity_mapping"
+          ],
+          "config": {
+            "persona": "You are a competitive content analyst. You separate surface-level virality from useful audience demand signals.",
+            "instruction": "Create final deliverable: Competitor Content Digest. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "content_digest"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "competitor-content-digest",
+    "category": "marketing"
+  }
+}

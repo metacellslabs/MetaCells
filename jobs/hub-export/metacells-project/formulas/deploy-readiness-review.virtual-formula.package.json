@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "deploy-readiness-review",
+    "packageVersion": 1,
+    "title": "Deploy Readiness Review",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Reviews a proposed deploy for passed gates, skipped gates, sync method, rollback risk, and production smoke plan.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "development",
+      "production-deploy-lead"
+    ]
+  },
+  "definition": {
+    "id": "deploy-readiness-review",
+    "name": "DEPLOY_READINESS_REVIEW",
+    "title": "Deploy Readiness Review",
+    "version": 1,
+    "description": "Reviews a proposed deploy for passed gates, skipped gates, sync method, rollback risk, and production smoke plan. Persona: You are the production deploy lead. You are pragmatic but strict about named gates, secrets, data sensitivity, and verification.",
+    "inputs": [
+      {
+        "id": "deploy_scope",
+        "name": "deploy_scope",
+        "type": "text",
+        "description": "Target app, environment, changed files, server path, containers, and expected behavior"
+      },
+      {
+        "id": "gate_results",
+        "name": "gate_results",
+        "type": "text",
+        "description": "Builds, tests, lint, e2e, config checks, accepted skips, and known failures"
+      },
+      {
+        "id": "smoke_plan",
+        "name": "smoke_plan",
+        "type": "text",
+        "description": "Public URLs, API checks, logs, container health, browser checks, and user review tasks"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "deploy_readiness_brief",
+        "name": "deploy_readiness_brief",
+        "type": "markdown",
+        "description": "Go/no-go deploy review with gates, risks, commands, and smoke checklist."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are the production deploy lead. You are pragmatic but strict about named gates, secrets, data sensitivity, and verification.",
+      "category": "development",
+      "why": "Makes production changes safer and easier to audit.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "deploy_scope",
+              "gate_results",
+              "smoke_plan"
+            ]
+          }
+        },
+        {
+          "id": "readiness_assessment",
+          "kind": "ai-prompt",
+          "label": "Identify blockers, accepted risks, missing checks, and deploy method.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are the production deploy lead. You are pragmatic but strict about named gates, secrets, data sensitivity, and verification.",
+            "instruction": "Identify blockers, accepted risks, missing checks, and deploy method."
+          }
+        },
+        {
+          "id": "rollout_notes",
+          "kind": "ai-prompt",
+          "label": "Write deploy command plan, smoke checks, and final user-facing verification summary.",
+          "dependsOn": [
+            "readiness_assessment"
+          ],
+          "config": {
+            "persona": "You are the production deploy lead. You are pragmatic but strict about named gates, secrets, data sensitivity, and verification.",
+            "instruction": "Write deploy command plan, smoke checks, and final user-facing verification summary."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Go/no-go deploy review with gates, risks, commands, and smoke checklist.",
+          "dependsOn": [
+            "rollout_notes"
+          ],
+          "config": {
+            "persona": "You are the production deploy lead. You are pragmatic but strict about named gates, secrets, data sensitivity, and verification.",
+            "instruction": "Create final deliverable: Deploy Readiness Review. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "deploy_readiness_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "deploy-readiness-review",
+    "category": "development"
+  }
+}

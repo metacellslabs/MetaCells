@@ -12,6 +12,7 @@ import _LTX_VIDEO_GENERATOR from './LTX_VIDEO_GENERATOR.js';
 import _LM_STUDIO from './LM_STUDIO.js';
 import _OLLAMA from './OLLAMA.js';
 import _OPENAI from './OPENAI.js';
+import _NVIDIA from './NVIDIA.js';
 
 const ALL_MODULES = {
   './AWS_BEDROCK.js': { default: _AWS_BEDROCK },
@@ -26,6 +27,7 @@ const ALL_MODULES = {
   './LM_STUDIO.js': { default: _LM_STUDIO },
   './OLLAMA.js': { default: _OLLAMA },
   './OPENAI.js': { default: _OPENAI },
+  './NVIDIA.js': { default: _NVIDIA },
 };
 
 function shouldIgnoreProviderFile(key) {

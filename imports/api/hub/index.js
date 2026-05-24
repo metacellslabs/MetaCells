@@ -108,6 +108,14 @@ function normalizeTagList(tags) {
     });
 }
 
+function isPrivateHubVisibility(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  return (
+    source.forMeOnly === true ||
+    String(source.visibility || '').trim().toLowerCase() === 'private'
+  );
+}
+
 function buildAbsoluteHubUrl(apiBaseUrl, rawUrl) {
   const value = String(rawUrl || '').trim();
   if (!value) return '';
@@ -534,6 +542,7 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
   const images = Array.isArray(publishInput.images) ? publishInput.images : [];
   const hubTags = buildVirtualFormulaHubTags(publishInput.tags, pkg);
   const namespace = normalizeHubNamespace(publishInput.namespace);
+  const privateVisibility = isPrivateHubVisibility(publishInput);
   const securityReport = scanPublishAsset({
     kind: 'formula-package',
     payload: pkg,
@@ -607,6 +616,29 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
     );
   }
 
+  if (privateVisibility) {
+    return {
+      ok: true,
+      solutionId: String(solutionPayload.id || ''),
+      slug: String(solutionPayload.slug || ''),
+      namespace,
+      status: String(solutionPayload.status || 'NEW'),
+      visibility: 'private',
+      dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
+      solutionUrl:
+        buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'formula', solutionPayload.slug || solutionPayload.id) ||
+        buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
+      packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
+      securityReport,
+      requiredChannelPackages:
+        pkg &&
+        pkg.definition &&
+        Array.isArray(pkg.definition.requiredChannels)
+          ? pkg.definition.requiredChannels
+          : [],
+    };
+  }
+
   const submitResponse = await fetch(
     `${apiBaseUrl}/api/solutions/${encodeURIComponent(solutionPayload.id)}/submit`,
     {
@@ -634,6 +666,7 @@ async function publishVirtualFormulaPackageToHub(apiBaseUrl, token, pkg, publish
     slug: String(solutionPayload.slug || ''),
     namespace,
     status: String(submitPayload.status || solutionPayload.status || ''),
+    visibility: 'public',
     dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
     solutionUrl:
       buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'formula', solutionPayload.slug || solutionPayload.id) ||
@@ -887,6 +920,7 @@ async function publishChannelPackageToHub(apiBaseUrl, token, pkg, publishInput) 
   const title = String(publishInput.title || '').trim();
   const description = String(publishInput.description || '').trim();
   const images = Array.isArray(publishInput.images) ? publishInput.images : [];
+  const privateVisibility = isPrivateHubVisibility(publishInput);
   const tags = normalizeTagList([
     ...(Array.isArray(publishInput.tags) ? publishInput.tags : []),
     'channel',
@@ -956,6 +990,18 @@ async function publishChannelPackageToHub(apiBaseUrl, token, pkg, publishInput) 
     );
   }
 
+  if (privateVisibility) {
+    return {
+      ok: true,
+      solutionId: String(solutionPayload.id || ''),
+      slug: String(solutionPayload.slug || ''),
+      status: String(solutionPayload.status || 'NEW'),
+      visibility: 'private',
+      dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
+      packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
+    };
+  }
+
   const submitResponse = await fetch(
     `${apiBaseUrl}/api/solutions/${encodeURIComponent(solutionPayload.id)}/submit`,
     {
@@ -982,6 +1028,7 @@ async function publishChannelPackageToHub(apiBaseUrl, token, pkg, publishInput) 
     solutionId: String(solutionPayload.id || ''),
     slug: String(solutionPayload.slug || ''),
     status: String(submitPayload.status || solutionPayload.status || ''),
+    visibility: 'public',
     dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
     packageId: String(pkg && pkg.manifest && pkg.manifest.id ? pkg.manifest.id : ''),
   };
@@ -1676,6 +1723,8 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      visibility: Match.Maybe(String),
+      forMeOnly: Match.Maybe(Boolean),
       policy: Match.Maybe(Object),
       images: Match.Maybe([
         {
@@ -1693,6 +1742,7 @@ registerMethods({
     ).trim();
     const tags = normalizeTagList(input && input.tags);
     const images = Array.isArray(input && input.images) ? input.images : [];
+    const privateVisibility = isPrivateHubVisibility(input);
 
     if (title.length < 3) {
       throw new AppError('invalid-title', 'Title must be at least 3 characters');
@@ -1780,6 +1830,23 @@ registerMethods({
       );
     }
 
+    if (privateVisibility) {
+      return {
+        ok: true,
+        solutionId: String(solutionPayload.id || ''),
+        slug: String(solutionPayload.slug || ''),
+        namespace,
+        status: String(solutionPayload.status || 'NEW'),
+        visibility: 'private',
+        dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
+        solutionUrl:
+          buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'workbook', solutionPayload.slug || solutionPayload.id) ||
+          buildHubSolutionUrl(apiBaseUrl, solutionPayload.id),
+        appWorkbookUrl: buildAppMarketplaceWorkbookUrl(solutionPayload.id),
+        securityReport,
+      };
+    }
+
     const submitResponse = await fetch(
       `${apiBaseUrl}/api/solutions/${encodeURIComponent(solutionPayload.id)}/submit`,
       {
@@ -1807,6 +1874,7 @@ registerMethods({
       slug: String(solutionPayload.slug || ''),
       namespace,
       status: String(submitPayload.status || solutionPayload.status || ''),
+      visibility: 'public',
       dashboardUrl: `${apiBaseUrl.replace(/\/api$/, '')}/dashboard`,
       solutionUrl:
         buildNamespaceSolutionUrl(apiBaseUrl, namespace, 'workbook', solutionPayload.slug || solutionPayload.id) ||
@@ -1822,6 +1890,8 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      visibility: Match.Maybe(String),
+      forMeOnly: Match.Maybe(Boolean),
       policy: Match.Maybe(Object),
       images: Match.Maybe([
         {
@@ -1877,6 +1947,8 @@ registerMethods({
       tags,
       images,
       namespace,
+      visibility: input && input.visibility,
+      forMeOnly: input && input.forMeOnly === true,
       policy: input && input.policy,
     });
   },
@@ -1887,6 +1959,8 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      visibility: Match.Maybe(String),
+      forMeOnly: Match.Maybe(Boolean),
       policy: Match.Maybe(Object),
       images: Match.Maybe([
         {
@@ -1929,6 +2003,8 @@ registerMethods({
       tags,
       images,
       namespace,
+      visibility: input && input.visibility,
+      forMeOnly: input && input.forMeOnly === true,
       policy: input && input.policy,
     });
   },
@@ -1939,6 +2015,8 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      visibility: Match.Maybe(String),
+      forMeOnly: Match.Maybe(Boolean),
       images: Match.Maybe([
         {
           name: Match.Maybe(String),
@@ -1975,6 +2053,8 @@ registerMethods({
       description,
       tags,
       images,
+      visibility: input && input.visibility,
+      forMeOnly: input && input.forMeOnly === true,
     });
   },
 
@@ -1984,6 +2064,8 @@ registerMethods({
       title: String,
       description: String,
       tags: Match.Maybe([String]),
+      visibility: Match.Maybe(String),
+      forMeOnly: Match.Maybe(Boolean),
       images: Match.Maybe([
         {
           name: Match.Maybe(String),
@@ -2021,6 +2103,8 @@ registerMethods({
       description,
       tags,
       images,
+      visibility: input && input.visibility,
+      forMeOnly: input && input.forMeOnly === true,
     });
   },
 });

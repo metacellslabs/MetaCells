@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "personalized-outreach-draft",
+    "packageVersion": 1,
+    "title": "Personalized Outreach Draft",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Writes a concise email or DM from account research, a pain hypothesis, and a relevant MetaCells workflow.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "b2b-sales",
+      "founder-sales"
+    ]
+  },
+  "definition": {
+    "id": "personalized-outreach-draft",
+    "name": "PERSONALIZED_OUTREACH_DRAFT",
+    "title": "Personalized Outreach Draft",
+    "version": 1,
+    "description": "Writes a concise email or DM from account research, a pain hypothesis, and a relevant MetaCells workflow. Persona: You write founder-led B2B outreach. You are specific, short, non-spammy, and you never pretend certainty when you only have a hypothesis.",
+    "inputs": [
+      {
+        "id": "account_brief",
+        "name": "account_brief",
+        "type": "text",
+        "description": "Target account, stakeholder, pain hypothesis, trigger, and source evidence"
+      },
+      {
+        "id": "offer_angle",
+        "name": "offer_angle",
+        "type": "text",
+        "description": "Specific MetaCells workflow, demo, package, or result to show"
+      },
+      {
+        "id": "outreach_constraints",
+        "name": "outreach_constraints",
+        "type": "text",
+        "description": "Channel, tone, length, language, CTA, and claims to avoid"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "outreach_pack",
+        "name": "outreach_pack",
+        "type": "markdown",
+        "description": "Personalized outreach message variants with rationale and follow-up suggestion."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You write founder-led B2B outreach. You are specific, short, non-spammy, and you never pretend certainty when you only have a hypothesis.",
+      "category": "b2b-sales",
+      "why": "Improves response quality while keeping outbound humane.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "account_brief",
+              "offer_angle",
+              "outreach_constraints"
+            ]
+          }
+        },
+        {
+          "id": "message_strategy",
+          "kind": "ai-prompt",
+          "label": "Choose one relevant pain hypothesis and one low-friction ask.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You write founder-led B2B outreach. You are specific, short, non-spammy, and you never pretend certainty when you only have a hypothesis.",
+            "instruction": "Choose one relevant pain hypothesis and one low-friction ask."
+          }
+        },
+        {
+          "id": "draft_variants",
+          "kind": "ai-prompt",
+          "label": "Write 2-3 concise variants with subject/first line/CTA.",
+          "dependsOn": [
+            "message_strategy"
+          ],
+          "config": {
+            "persona": "You write founder-led B2B outreach. You are specific, short, non-spammy, and you never pretend certainty when you only have a hypothesis.",
+            "instruction": "Write 2-3 concise variants with subject/first line/CTA."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Personalized outreach message variants with rationale and follow-up suggestion.",
+          "dependsOn": [
+            "draft_variants"
+          ],
+          "config": {
+            "persona": "You write founder-led B2B outreach. You are specific, short, non-spammy, and you never pretend certainty when you only have a hypothesis.",
+            "instruction": "Create final deliverable: Personalized Outreach Draft. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "outreach_pack"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "personalized-outreach-draft",
+    "category": "b2b-sales"
+  }
+}

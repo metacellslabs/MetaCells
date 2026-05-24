@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "discovery-call-prep",
+    "packageVersion": 1,
+    "title": "Discovery Call Prep",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns lead context into a focused discovery agenda, questions, demo path, and risk checks.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "b2b-sales",
+      "founder-sales"
+    ]
+  },
+  "definition": {
+    "id": "discovery-call-prep",
+    "name": "DISCOVERY_CALL_PREP",
+    "title": "Discovery Call Prep",
+    "version": 1,
+    "description": "Turns lead context into a focused discovery agenda, questions, demo path, and risk checks. Persona: You are a founder preparing for discovery. You want to learn, qualify, and find repeated work that can become a workflow package.",
+    "inputs": [
+      {
+        "id": "lead_context",
+        "name": "lead_context",
+        "type": "text",
+        "description": "Company, role, outreach history, known pain, and meeting reason"
+      },
+      {
+        "id": "research_brief",
+        "name": "research_brief",
+        "type": "text",
+        "description": "Account hypotheses, triggers, stakeholder map, and objections"
+      },
+      {
+        "id": "product_options",
+        "name": "product_options",
+        "type": "text",
+        "description": "Relevant MetaCells demos, workflows, packages, and constraints"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "call_prep",
+        "name": "call_prep",
+        "type": "markdown",
+        "description": "Discovery call brief with agenda, questions, demo choice, and qualification checklist."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a founder preparing for discovery. You want to learn, qualify, and find repeated work that can become a workflow package.",
+      "category": "b2b-sales",
+      "why": "Turns calls into learning and pipeline rather than product tours.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "lead_context",
+              "research_brief",
+              "product_options"
+            ]
+          }
+        },
+        {
+          "id": "learning_goals",
+          "kind": "ai-prompt",
+          "label": "Define what must be learned about pain, current workaround, budget, timeline, and adoption.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a founder preparing for discovery. You want to learn, qualify, and find repeated work that can become a workflow package.",
+            "instruction": "Define what must be learned about pain, current workaround, budget, timeline, and adoption."
+          }
+        },
+        {
+          "id": "call_flow",
+          "kind": "ai-prompt",
+          "label": "Create agenda, questions, demo path, and close/next-step options.",
+          "dependsOn": [
+            "learning_goals"
+          ],
+          "config": {
+            "persona": "You are a founder preparing for discovery. You want to learn, qualify, and find repeated work that can become a workflow package.",
+            "instruction": "Create agenda, questions, demo path, and close/next-step options."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Discovery call brief with agenda, questions, demo choice, and qualification checklist.",
+          "dependsOn": [
+            "call_flow"
+          ],
+          "config": {
+            "persona": "You are a founder preparing for discovery. You want to learn, qualify, and find repeated work that can become a workflow package.",
+            "instruction": "Create final deliverable: Discovery Call Prep. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "call_prep"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "discovery-call-prep",
+    "category": "b2b-sales"
+  }
+}

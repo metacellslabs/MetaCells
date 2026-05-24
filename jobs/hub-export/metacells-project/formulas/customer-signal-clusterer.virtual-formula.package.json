@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "customer-signal-clusterer",
+    "packageVersion": 1,
+    "title": "Customer Signal Clusterer",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Clusters customer notes, DMs, comments, calls, and demos into pains, jobs, language, and product implications.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "analysis",
+      "founder-analyst"
+    ]
+  },
+  "definition": {
+    "id": "customer-signal-clusterer",
+    "name": "CUSTOMER_SIGNAL_CLUSTERER",
+    "title": "Customer Signal Clusterer",
+    "version": 1,
+    "description": "Clusters customer notes, DMs, comments, calls, and demos into pains, jobs, language, and product implications. Persona: You are a founder analyst. You turn qualitative noise into decisions while preserving uncertainty and source evidence.",
+    "inputs": [
+      {
+        "id": "signal_corpus",
+        "name": "signal_corpus",
+        "type": "text",
+        "description": "Interviews, comments, DMs, support notes, demo notes, sales calls, and feedback"
+      },
+      {
+        "id": "analysis_goal",
+        "name": "analysis_goal",
+        "type": "text",
+        "description": "Positioning, roadmap, sales, content, package supply, or fundraising goal"
+      },
+      {
+        "id": "current_hypotheses",
+        "name": "current_hypotheses",
+        "type": "text",
+        "description": "Current ICP, wedge, messaging, feature assumptions, and known doubts"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "signal_digest",
+        "name": "signal_digest",
+        "type": "markdown",
+        "description": "Customer signal digest with clusters, evidence, implications, and next experiments."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a founder analyst. You turn qualitative noise into decisions while preserving uncertainty and source evidence.",
+      "category": "analysis",
+      "why": "Turns discovery into operating decisions.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "signal_corpus",
+              "analysis_goal",
+              "current_hypotheses"
+            ]
+          }
+        },
+        {
+          "id": "cluster_extraction",
+          "kind": "ai-prompt",
+          "label": "Cluster pains, jobs, phrases, objections, and buying/adoption signals.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a founder analyst. You turn qualitative noise into decisions while preserving uncertainty and source evidence.",
+            "instruction": "Cluster pains, jobs, phrases, objections, and buying/adoption signals."
+          }
+        },
+        {
+          "id": "implication_mapping",
+          "kind": "ai-prompt",
+          "label": "Map clusters to product, GTM, package, and experiment implications.",
+          "dependsOn": [
+            "cluster_extraction"
+          ],
+          "config": {
+            "persona": "You are a founder analyst. You turn qualitative noise into decisions while preserving uncertainty and source evidence.",
+            "instruction": "Map clusters to product, GTM, package, and experiment implications."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Customer signal digest with clusters, evidence, implications, and next experiments.",
+          "dependsOn": [
+            "implication_mapping"
+          ],
+          "config": {
+            "persona": "You are a founder analyst. You turn qualitative noise into decisions while preserving uncertainty and source evidence.",
+            "instruction": "Create final deliverable: Customer Signal Clusterer. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "signal_digest"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "customer-signal-clusterer",
+    "category": "analysis"
+  }
+}

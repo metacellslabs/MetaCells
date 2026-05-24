@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "package-positioning-brief",
+    "packageVersion": 1,
+    "title": "Package Positioning Brief",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Writes title, summary, tags, full description, examples, and listing angle for a workflow package.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "partnerships",
+      "hub-marketplace-editor"
+    ]
+  },
+  "definition": {
+    "id": "package-positioning-brief",
+    "name": "PACKAGE_POSITIONING_BRIEF",
+    "title": "Package Positioning Brief",
+    "version": 1,
+    "description": "Writes title, summary, tags, full description, examples, and listing angle for a workflow package. Persona: You are a Hub marketplace editor. You make workflow packages easy to understand, search, trust, and install.",
+    "inputs": [
+      {
+        "id": "package_definition",
+        "name": "package_definition",
+        "type": "text",
+        "description": "Workflow title, persona, inputs, steps, outputs, examples, and source workbook"
+      },
+      {
+        "id": "target_user",
+        "name": "target_user",
+        "type": "text",
+        "description": "Role, use case, urgency, skill level, and expected install reason"
+      },
+      {
+        "id": "marketplace_rules",
+        "name": "marketplace_rules",
+        "type": "text",
+        "description": "Tags, category, claims to avoid, author info, screenshots, and version notes"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "hub_listing_brief",
+        "name": "hub_listing_brief",
+        "type": "markdown",
+        "description": "Hub-ready listing copy and metadata for workbook or formula package."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a Hub marketplace editor. You make workflow packages easy to understand, search, trust, and install.",
+      "category": "partnerships",
+      "why": "Improves package discoverability and install conversion.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "package_definition",
+              "target_user",
+              "marketplace_rules"
+            ]
+          }
+        },
+        {
+          "id": "listing_angle",
+          "kind": "ai-prompt",
+          "label": "Choose the most concrete outcome, buyer language, and search tags.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a Hub marketplace editor. You make workflow packages easy to understand, search, trust, and install.",
+            "instruction": "Choose the most concrete outcome, buyer language, and search tags."
+          }
+        },
+        {
+          "id": "listing_copy",
+          "kind": "ai-prompt",
+          "label": "Write summary, full description, example use cases, and trust notes.",
+          "dependsOn": [
+            "listing_angle"
+          ],
+          "config": {
+            "persona": "You are a Hub marketplace editor. You make workflow packages easy to understand, search, trust, and install.",
+            "instruction": "Write summary, full description, example use cases, and trust notes."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Hub-ready listing copy and metadata for workbook or formula package.",
+          "dependsOn": [
+            "listing_copy"
+          ],
+          "config": {
+            "persona": "You are a Hub marketplace editor. You make workflow packages easy to understand, search, trust, and install.",
+            "instruction": "Create final deliverable: Package Positioning Brief. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "hub_listing_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "package-positioning-brief",
+    "category": "partnerships"
+  }
+}

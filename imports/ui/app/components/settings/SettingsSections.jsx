@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   providerHasMatchingTest,
   providerLooksConfigured,
@@ -75,6 +75,34 @@ function normalizeSettingsSearchText(value) {
     .replace(/\s+/g, ' ');
 }
 
+function renderSettingsInlineMarkdown(text, keyPrefix = 'settings-md') {
+  const source = String(text == null ? '' : text);
+  const tokens = source.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g);
+  return tokens.map((token, index) => {
+    const key = `${keyPrefix}-${index}`;
+    if (/^`[^`]+`$/.test(token)) {
+      return <code key={key}>{token.slice(1, -1)}</code>;
+    }
+    if (/^\*\*[^*]+\*\*$/.test(token)) {
+      return <strong key={key}>{renderSettingsInlineMarkdown(token.slice(2, -2), key)}</strong>;
+    }
+    if (/^\*[^*]+\*$/.test(token)) {
+      return <em key={key}>{renderSettingsInlineMarkdown(token.slice(1, -1), key)}</em>;
+    }
+    const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (linkMatch) {
+      const href = String(linkMatch[2] || '').trim();
+      const safeHref = /^(https?:|\/|#)/i.test(href) ? href : '#';
+      return (
+        <a key={key} href={safeHref} target="_blank" rel="noreferrer">
+          {linkMatch[1]}
+        </a>
+      );
+    }
+    return <Fragment key={key}>{token}</Fragment>;
+  });
+}
+
 function normalizePublicImageUrl(value) {
   const text = String(value || '').trim();
   if (!text) return '';
@@ -142,7 +170,7 @@ function resolveChannelEntryType(connector, channel) {
   }
   if (
     connectorType === 'social-media' ||
-    ['instagram', 'twitter', 'facebook', 'linkedin', 'reddit'].includes(connectorId)
+    ['instagram', 'twitter', 'facebook', 'tiktok', 'linkedin', 'reddit'].includes(connectorId)
   ) {
     return 'social-media';
   }
@@ -167,11 +195,18 @@ function getChannelConnectionLabel(status, authState) {
   return normalizedStatus || normalizedAuthState || 'Not connected';
 }
 
-function isSystemLevelVoiceChannelEntry(entry) {
+function isSystemLevelChannelEntry(entry) {
   const connectorId = String(entry?.connectorId || entry?.id || entry?.type || '')
     .trim()
     .toLowerCase();
-  return connectorId === 'voice';
+  return (
+    connectorId === 'voice' ||
+    connectorId === 'google-places' ||
+    connectorId === 'cards' ||
+    connectorId === 'claude-code' ||
+    connectorId === 'google-drive' ||
+    connectorId === 'reddit'
+  );
 }
 
 function getChannelUserIssue(connectorId, issue) {
@@ -507,6 +542,13 @@ export function SettingsAIProvidersSection(props) {
                       }
                     }}
                   >
+                    <ServiceBadge
+                      kind="provider"
+                      id={provider.id}
+                      name={provider.name}
+                      size="md"
+                      className="settings-provider-browser-icon"
+                    />
                     <div className="settings-provider-browser-item-head">
                       <div className="settings-provider-browser-item-badges">
                         {isProviderActive ? (
@@ -548,7 +590,16 @@ export function SettingsAIProvidersSection(props) {
                       {'<- Back'}
                     </button>
                   ) : null}
-                  <strong>{selectedProvider.name}</strong>
+                  <div className="settings-provider-detail-title-row">
+                    <ServiceBadge
+                      kind="provider"
+                      id={selectedProvider.id}
+                      name={selectedProvider.name}
+                      size="md"
+                      className="settings-provider-detail-icon"
+                    />
+                    <strong>{selectedProvider.name}</strong>
+                  </div>
                 </div>
               </div>
               <p className="settings-provider-note">
@@ -1007,9 +1058,9 @@ export function SettingsChannelsSection(props) {
     const connectors = (Array.isArray(registeredChannelConnectors)
       ? registeredChannelConnectors
       : []
-    ).filter((connector) => !isSystemLevelVoiceChannelEntry(connector));
+    ).filter((connector) => !isSystemLevelChannelEntry(connector));
     const visibleChannels = (Array.isArray(communicationChannels) ? communicationChannels : [])
-      .filter((channel) => !isSystemLevelVoiceChannelEntry(channel));
+      .filter((channel) => !isSystemLevelChannelEntry(channel));
     const connectorById = new Map(
       connectors
         .filter((connector) => connector && String(connector.id || '').trim())
@@ -1344,6 +1395,13 @@ export function SettingsChannelsSection(props) {
                     className={`settings-channel-browser-item${isSelected ? ' active' : ''}`}
                     onClick={() => setSelectedConnectorId(group.key)}
                   >
+                    <ServiceBadge
+                      kind="channel"
+                      id={group.connectorId}
+                      name={group.label}
+                      size="md"
+                      className="settings-channel-browser-icon"
+                    />
                     <div className="settings-channel-browser-item-copy">
                       <div className="settings-channel-browser-item-title-row">
                         <strong>{group.label || group.connectorId}</strong>
@@ -1352,7 +1410,7 @@ export function SettingsChannelsSection(props) {
                             Action
                           </span>
                         ) : group.accounts.length ? (
-                          <span className="settings-channel-browser-badge">Connected</span>
+                          <span className="settings-channel-browser-badge">Active</span>
                         ) : null}
                       </div>
                       <span className="settings-provider-subtitle">
@@ -1381,6 +1439,13 @@ export function SettingsChannelsSection(props) {
             <div className="settings-provider-card settings-channel-detail-card">
               <div className="settings-provider-head">
                 <div className="settings-provider-title">
+                  <ServiceBadge
+                    kind="channel"
+                    id={selectedGroup.connectorId}
+                    name={selectedGroup.label}
+                    size="md"
+                    className="settings-channel-detail-icon"
+                  />
                   <div className="settings-provider-title-copy">
                     <strong>{selectedGroup.label || selectedGroup.connectorId}</strong>
                     <span className="settings-provider-subtitle">
@@ -1568,6 +1633,26 @@ export function SettingsChannelsSection(props) {
                 )}
               </div>
 
+              {selectedConnector?.help?.length ? (
+                <div className="settings-channel-section">
+                  <div className="settings-channel-section-head">
+                    <div>
+                      <div className="settings-channel-section-title">How It Works</div>
+                    </div>
+                  </div>
+                  <div className="settings-help-panel">
+                    {selectedConnector.help.map((item, index) => (
+                      <p key={`${selectedConnector.id || 'channel'}-help-${index}`}>
+                        {renderSettingsInlineMarkdown(
+                          item,
+                          `${selectedConnector.id || 'channel'}-help-${index}`,
+                        )}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {selectedChannel ? (
                 <>
                   <div className="settings-channel-section">
@@ -1737,21 +1822,6 @@ export function SettingsChannelsSection(props) {
                   </div>
                 </>
               ) : null}
-
-              {selectedConnector?.help?.length ? (
-                <div className="settings-channel-section">
-                  <div className="settings-channel-section-head">
-                    <div>
-                      <div className="settings-channel-section-title">How It Works</div>
-                    </div>
-                  </div>
-                  <div className="settings-help-panel">
-                    {selectedConnector.help.map((item) => (
-                      <p key={item}>{item}</p>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
             </div>
           )}
         </div>
@@ -1887,9 +1957,13 @@ export function SettingsFormulasSection({
                     <div key={packageId} className="settings-provider-card settings-formula-card">
                       <div className="settings-formula-card-head">
                         <div className="settings-formula-card-head-main">
-                          <div className="settings-formula-badge">
-                            @{String(blueprint.connectorId || manifest.connectorId || 'CHANNEL')}
-                          </div>
+                          <ServiceBadge
+                            kind="channel"
+                            id={blueprint.connectorId || manifest.connectorId || packageId}
+                            name={blueprint.name || manifest.title || packageId || 'Channel'}
+                            size="md"
+                            className="settings-formula-service-badge"
+                          />
                           <div className="settings-provider-title-copy">
                             <strong className="settings-formula-title">
                               {blueprint.name || manifest.title || packageId || 'Unnamed channel'}
@@ -1983,9 +2057,13 @@ export function SettingsFormulasSection({
                     <div key={blueprintId} className="settings-provider-card settings-formula-card">
                       <div className="settings-formula-card-head">
                         <div className="settings-formula-card-head-main">
-                          <div className="settings-formula-badge">
-                            @{String(item.connectorId || 'CHANNEL')}
-                          </div>
+                          <ServiceBadge
+                            kind="channel"
+                            id={item.connectorId || blueprintId}
+                            name={item.name || blueprintId || 'Channel'}
+                            size="md"
+                            className="settings-formula-service-badge"
+                          />
                           <div className="settings-provider-title-copy">
                             <strong className="settings-formula-title">
                               {item.name || blueprintId || 'Blueprint'}

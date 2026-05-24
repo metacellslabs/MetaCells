@@ -1,3 +1,7 @@
+import crypto from 'node:crypto';
+
+import { getPublicAppBaseUrl } from '../../../../../lib/service-defaults.js';
+import { defineModel } from '../../../../../lib/orm.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
 import { getAppAuthConfig } from '../../../auth/index.js';
@@ -19,12 +23,27 @@ import {
   markOauthChannelError,
 } from '../oauth-channel-state.js';
 import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
+import {
+  findConfiguredChannelByConnectorId,
+  getChannelSettingsContextFromSource,
+} from '../../configured-channels.js';
+import { Sheets } from '../../../sheets/index.js';
+import { StorageService } from '../../../../engine/storage-service.js';
+import { WorkbookStorageAdapter } from '../../../../engine/server-workbook-storage-adapter.js';
+import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../../../sheets/runtime-workbook-merge.js';
+import {
+  normalizeChannelAttachment,
+  resolveAttachmentFromWorkbookStorage,
+} from '../../attachment-cell.js';
 
 const FACEBOOK_GRAPH_VERSION = 'v23.0';
+const FACEBOOK_CONNECTOR_ID = 'facebook';
 const FACEBOOK_AUTHORIZE_URL = `https://www.facebook.com/${FACEBOOK_GRAPH_VERSION}/dialog/oauth`;
 const FACEBOOK_TOKEN_URL = `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/oauth/access_token`;
 const FACEBOOK_OAUTH_CALLBACK_PATH = '/channels/facebook/oauth/callback';
 const FACEBOOK_OAUTH_SESSION_TTL_MS = 15 * 60 * 1000;
+
+export const FacebookFormulaState = defineModel('facebook_formula_state');
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -43,6 +62,225 @@ function formatNestedError(error) {
 
 function logFacebook(event, payload) {
   logChannelServerMessage('channels.facebook', event, payload);
+}
+
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(String(value || '')).digest('hex');
+}
+
+function buildFacebookFormulaStateId(payload) {
+  return [
+    FACEBOOK_CONNECTOR_ID,
+    normalizeText(payload.sheetDocumentId) || 'no-doc',
+    normalizeText(payload.activeSheetId) || 'no-sheet',
+    normalizeText(payload.rootCellId).toUpperCase() || 'no-cell',
+    normalizeText(payload.kind).toLowerCase() || 'post',
+  ].join(':');
+}
+
+function buildFacebookPostRequestSignature(payload) {
+  return sha256(
+    JSON.stringify({
+      channelId: normalizeText(payload.channelId),
+      body: normalizeText(payload.body),
+      mediaRef: normalizeText(payload.mediaRef),
+      mediaUrl: normalizeText(payload.mediaUrl),
+      mediaKind: normalizeText(payload.mediaKind),
+      binaryArtifactId: normalizeText(payload.binaryArtifactId),
+    }),
+  );
+}
+
+async function resolveFacebookChannelContext(channelLabel, contextOrOptions = null) {
+  const channel = await findConfiguredChannelByConnectorId(FACEBOOK_CONNECTOR_ID, {
+    preferredLabel: channelLabel || FACEBOOK_CONNECTOR_ID,
+    contextOrOptions,
+    includeDisabled: false,
+  });
+  if (!channel) {
+    throw new Error('Facebook channel is not configured');
+  }
+  return {
+    channel,
+    settings: asPlainObject(channel.settings),
+  };
+}
+
+async function loadWorkbookStorage(sheetDocumentId) {
+  const normalizedId = normalizeText(sheetDocumentId);
+  if (!normalizedId) throw new Error('Sheet document id is required');
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: normalizedId },
+    { fields: { workbook: 1, runtimeWorkbook: 1 } },
+  );
+  if (!sheetDocument) throw new Error('Workbook not found for Facebook formula');
+  const mergedWorkbook = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    sheetDocument.workbook || {},
+    sheetDocument.runtimeWorkbook || {},
+  );
+  const adapter = new WorkbookStorageAdapter(mergedWorkbook);
+  const storageService = new StorageService(adapter);
+  return { sheetDocument, workbook: mergedWorkbook, adapter, storageService };
+}
+
+function findSheetIdByName(storageService, sheetName) {
+  const tabs =
+    storageService && typeof storageService.readTabs === 'function'
+      ? storageService.readTabs()
+      : [];
+  const target = normalizeText(sheetName).toLowerCase();
+  if (!target) return '';
+  for (let index = 0; index < tabs.length; index += 1) {
+    const tab = tabs[index];
+    if (!tab || String(tab.type || 'sheet') !== 'sheet') continue;
+    if (normalizeText(tab.name).toLowerCase() === target) {
+      return normalizeText(tab.id);
+    }
+  }
+  return '';
+}
+
+function parseFacebookFormulaReference(rawReference) {
+  const text = normalizeText(rawReference);
+  if (!text || text.charAt(0) !== '@') return null;
+
+  let match =
+    /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$/i.exec(text);
+  if (match) {
+    return {
+      kind: 'sheet-cell',
+      sheetName: normalizeText(match[1] || match[2]),
+      cellId: normalizeText(match[3]).toUpperCase(),
+    };
+  }
+
+  match = /^@([A-Za-z]+[0-9]+)$/i.exec(text);
+  if (match) {
+    return {
+      kind: 'cell',
+      cellId: normalizeText(match[1]).toUpperCase(),
+    };
+  }
+
+  match = /^@([A-Za-z_][A-Za-z0-9_]*)$/i.exec(text);
+  if (match) {
+    return {
+      kind: 'named',
+      name: normalizeText(match[1]),
+    };
+  }
+
+  return null;
+}
+
+function resolveFacebookFormulaReferenceTarget(storageService, activeSheetId, rawReference) {
+  const reference = parseFacebookFormulaReference(rawReference);
+  if (!reference) return null;
+
+  if (reference.kind === 'sheet-cell') {
+    const sheetId = findSheetIdByName(storageService, reference.sheetName);
+    return sheetId ? { sheetId, cellId: reference.cellId } : null;
+  }
+
+  if (reference.kind === 'cell') {
+    return activeSheetId
+      ? { sheetId: normalizeText(activeSheetId), cellId: reference.cellId }
+      : null;
+  }
+
+  if (reference.kind === 'named') {
+    const named =
+      storageService && typeof storageService.resolveNamedCell === 'function'
+        ? storageService.resolveNamedCell(reference.name)
+        : null;
+    if (named && named.sheetId && named.cellId) {
+      return {
+        sheetId: normalizeText(named.sheetId),
+        cellId: normalizeText(named.cellId).toUpperCase(),
+      };
+    }
+  }
+
+  return null;
+}
+
+function normalizeFacebookMediaKind(value) {
+  const text = normalizeText(value).toLowerCase();
+  if (!text) return '';
+  if (text.startsWith('video/') || /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(text)) {
+    return 'video';
+  }
+  if (text.startsWith('image/') || /\.(?:jpg|jpeg|png|gif|webp)(?:$|[?#])/i.test(text)) {
+    return 'image';
+  }
+  return '';
+}
+
+function normalizeFacebookAttachmentMedia(attachment, publicBaseUrl = '') {
+  const normalized = normalizeChannelAttachment(attachment, { publicBaseUrl });
+  if (!normalized) return null;
+  const url = firstNonEmpty(normalized.url, normalized.downloadUrl, normalized.previewUrl);
+  const kind =
+    normalizeFacebookMediaKind(normalized.type) ||
+    normalizeFacebookMediaKind(normalized.mimeType) ||
+    normalizeFacebookMediaKind(normalized.contentType) ||
+    normalizeFacebookMediaKind(url) ||
+    'image';
+  return {
+    kind,
+    url,
+    binaryArtifactId: normalizeText(normalized.binaryArtifactId),
+    title: firstNonEmpty(normalized.name, normalized.fileName),
+    contentType: firstNonEmpty(normalized.type, normalized.mimeType, normalized.contentType),
+  };
+}
+
+async function resolveFacebookFormulaMediaInput(input, settings = {}) {
+  const payload = asPlainObject(input);
+  const publicBaseUrl =
+    normalizeText(settings && settings.publicBaseUrl) || getPublicAppBaseUrl();
+  const directAttachments = Array.isArray(payload.attachments)
+    ? payload.attachments.filter((item) => item && typeof item === 'object')
+    : [];
+  const directAttachment =
+    payload.mediaAttachment && typeof payload.mediaAttachment === 'object'
+      ? payload.mediaAttachment
+      : directAttachments[0] || null;
+  if (directAttachment) {
+    const media = normalizeFacebookAttachmentMedia(directAttachment, publicBaseUrl);
+    if (media && media.url) return media;
+  }
+
+  const mediaRef = normalizeText(payload.mediaRef);
+  if (!mediaRef) return null;
+
+  const { storageService } = await loadWorkbookStorage(payload.sheetDocumentId);
+  const target = resolveFacebookFormulaReferenceTarget(
+    storageService,
+    payload.activeSheetId,
+    mediaRef,
+  );
+  if (!target) {
+    throw new Error('FACEBOOK_POST requires a valid @MEDIA attachment reference');
+  }
+  const attachment = resolveAttachmentFromWorkbookStorage(
+    storageService,
+    target.sheetId,
+    target.cellId,
+    { publicBaseUrl },
+  );
+  const media = normalizeFacebookAttachmentMedia(attachment, publicBaseUrl);
+  if (!media || !media.url) {
+    throw new Error('FACEBOOK_POST attachment must expose a public media URL');
+  }
+  return {
+    ...media,
+    mediaCell: `${target.sheetId}:${target.cellId}`,
+  };
 }
 
 function normalizeFacebookSettings(settings) {
@@ -535,12 +773,46 @@ export async function sendFacebookMessage(payload) {
   const attachments = Array.isArray(source.attachments)
     ? source.attachments.filter((item) => item && typeof item === 'object')
     : [];
+  const media =
+    source.media && typeof source.media === 'object'
+      ? source.media
+      : attachments.length
+        ? normalizeFacebookAttachmentMedia(
+            attachments[0],
+            normalizeText(settings && settings.publicBaseUrl) || getPublicAppBaseUrl(),
+          )
+        : null;
 
   if (!body) {
     throw new Error('Facebook send requires a message body');
   }
-  if (attachments.length) {
-    throw new Error('Facebook send does not support attachments yet');
+
+  if (media && media.url) {
+    const mediaKind = media.kind === 'video' ? 'video' : 'image';
+    const response = await callFacebookApi(
+      validated,
+      `/${encodeURIComponent(validated.pageId)}/${mediaKind === 'video' ? 'videos' : 'photos'}`,
+      {
+        method: 'POST',
+        body:
+          mediaKind === 'video'
+            ? {
+                file_url: media.url,
+                description: body,
+              }
+            : {
+                url: media.url,
+                message: body,
+              },
+      },
+    );
+
+    return {
+      ok: true,
+      postId: firstNonEmpty(response && response.post_id, response && response.id),
+      mediaId: normalizeText(response && response.id),
+      mediaKind,
+    };
   }
 
   const response = await callFacebookApi(
@@ -558,6 +830,162 @@ export async function sendFacebookMessage(payload) {
     ok: true,
     postId: normalizeText(response && response.id),
   };
+}
+
+async function resolveFacebookFormulaInvocation(source) {
+  const input = asPlainObject(source);
+  const kind = normalizeText(input.kind).toLowerCase();
+  const channelLabel = normalizeText(input.channelLabel || FACEBOOK_CONNECTOR_ID);
+  const stateId = buildFacebookFormulaStateId(input);
+
+  if (!kind) {
+    return {
+      pending: false,
+      state: 'error',
+      error: 'Facebook formula invocation is missing kind',
+      computedValue: '#ERROR',
+      displayValue: '#ERROR',
+    };
+  }
+
+  try {
+    if (kind !== 'post') {
+      throw new Error(`Unsupported Facebook formula invocation kind: ${kind}`);
+    }
+
+    const settingsContext = await getChannelSettingsContextFromSource(input);
+    const { channel, settings } = await resolveFacebookChannelContext(
+      channelLabel,
+      settingsContext,
+    );
+    const body = normalizeText(input.body);
+    if (!body) {
+      throw new Error('FACEBOOK_POST requires a message body');
+    }
+    const mediaInput = await resolveFacebookFormulaMediaInput(input, settings);
+
+    const requestSignature = buildFacebookPostRequestSignature({
+      channelId: normalizeText(channel && channel.id),
+      body,
+      mediaRef: input.mediaRef,
+      mediaUrl: mediaInput && mediaInput.url,
+      mediaKind: mediaInput && mediaInput.kind,
+      binaryArtifactId: mediaInput && mediaInput.binaryArtifactId,
+    });
+    const previous = await FacebookFormulaState.findOneAsync(stateId);
+    const previousRecord = asPlainObject(previous && previous.record);
+    const previousSignature = normalizeText(previous && previous.requestSignature);
+    const previousPostId = normalizeText(previousRecord.postId || previous && previous.postId);
+
+    if (previousSignature && previousSignature === requestSignature && previousPostId) {
+      logFacebook('formula.post.reused', {
+        stateId,
+        channelId: normalizeText(channel && channel.id),
+        postId: previousPostId,
+      });
+      return {
+        pending: false,
+        state: 'resolved',
+        computedValue: previousPostId,
+        displayValue: previousPostId,
+        record: {
+          ...previousRecord,
+          stateId,
+          channelId: normalizeText(channel && channel.id),
+          channelLabel,
+          postId: previousPostId,
+        },
+      };
+    }
+
+    const result = await sendFacebookMessage({
+      settings,
+      channel,
+      body,
+      media: mediaInput,
+    });
+    const postId = normalizeText(result && result.postId) || 'published';
+    const record = {
+      stateId,
+      channelId: normalizeText(channel && channel.id),
+      channelLabel,
+      pageId: normalizeText(settings && settings.pageId),
+      body,
+      mediaRef: normalizeText(input.mediaRef),
+      mediaCell: normalizeText(mediaInput && mediaInput.mediaCell),
+      mediaUrl: normalizeText(mediaInput && mediaInput.url),
+      mediaKind: normalizeText(mediaInput && mediaInput.kind),
+      binaryArtifactId: normalizeText(mediaInput && mediaInput.binaryArtifactId),
+      postId,
+      mediaId: normalizeText(result && result.mediaId),
+      publishedAt: new Date().toISOString(),
+    };
+
+    await FacebookFormulaState.upsertAsync({ _id: stateId }, {
+      $set: {
+        _id: stateId,
+        kind,
+        connectorId: FACEBOOK_CONNECTOR_ID,
+        sheetDocumentId: normalizeText(input.sheetDocumentId),
+        activeSheetId: normalizeText(input.activeSheetId),
+        rootCellId: normalizeText(input.rootCellId).toUpperCase(),
+        requestSignature,
+        postId,
+        record,
+      },
+    });
+
+    logFacebook('formula.post.published', {
+      stateId,
+      channelId: normalizeText(channel && channel.id),
+      postId,
+    });
+
+    return {
+      pending: false,
+      state: 'resolved',
+      computedValue: postId,
+      displayValue: postId,
+      record,
+    };
+  } catch (error) {
+    const message = formatNestedError(error) || 'Facebook formula invocation failed';
+    logFacebook('formula.failed', {
+      stateId,
+      kind,
+      channelLabel,
+      message,
+    });
+    await FacebookFormulaState.upsertAsync({ _id: stateId }, {
+      $set: {
+        _id: stateId,
+        kind,
+        connectorId: FACEBOOK_CONNECTOR_ID,
+        sheetDocumentId: normalizeText(input.sheetDocumentId),
+        activeSheetId: normalizeText(input.activeSheetId),
+        rootCellId: normalizeText(input.rootCellId).toUpperCase(),
+        error: message,
+        record: {
+          stateId,
+          channelLabel,
+          error: message,
+          failedAt: new Date().toISOString(),
+        },
+      },
+    });
+    return {
+      pending: false,
+      state: 'error',
+      error: message,
+      computedValue: '#ERROR',
+      displayValue: '#ERROR',
+      record: {
+        stateId,
+        channelLabel,
+        error: message,
+      },
+    };
+  }
 }
 
 const FACEBOOK_HANDLER = defineChannelHandler({
@@ -587,6 +1015,7 @@ const FACEBOOK_HANDLER = defineChannelHandler({
   testConnection: async ({ channel, settings }) => testFacebookConnection(settings, channel),
   send: async ({ channel, settings, payload }) =>
     sendFacebookMessage({ ...(payload || {}), settings, channel }),
+  resolveFormulaInvocation: async (input) => resolveFacebookFormulaInvocation(input),
   getConnectUrl: async (input) =>
     beginFacebookOAuthConnect({
       channelId: String(input && input.channelId ? input.channelId : ''),

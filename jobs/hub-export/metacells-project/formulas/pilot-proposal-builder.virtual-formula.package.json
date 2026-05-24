@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "pilot-proposal-builder",
+    "packageVersion": 1,
+    "title": "Pilot Proposal Builder",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Converts discovery notes into a scoped pilot with workflow, success metric, timeline, roles, and next steps.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "b2b-sales",
+      "founder-customer-success"
+    ]
+  },
+  "definition": {
+    "id": "pilot-proposal-builder",
+    "name": "PILOT_PROPOSAL_BUILDER",
+    "title": "Pilot Proposal Builder",
+    "version": 1,
+    "description": "Converts discovery notes into a scoped pilot with workflow, success metric, timeline, roles, and next steps. Persona: You design small B2B pilots that prove repeat usage. You avoid broad transformation promises and choose one workflow with a measurable outcome.",
+    "inputs": [
+      {
+        "id": "discovery_notes",
+        "name": "discovery_notes",
+        "type": "text",
+        "description": "Call notes, customer pain, current process, stakeholders, constraints, and objections"
+      },
+      {
+        "id": "candidate_workflow",
+        "name": "candidate_workflow",
+        "type": "text",
+        "description": "Workflow to pilot, inputs, expected outputs, integrations, approvals, and user roles"
+      },
+      {
+        "id": "commercial_context",
+        "name": "commercial_context",
+        "type": "text",
+        "description": "Budget, urgency, timeline, buyer, legal/procurement path, and success criteria"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "pilot_proposal",
+        "name": "pilot_proposal",
+        "type": "markdown",
+        "description": "Customer-ready pilot proposal and internal execution checklist."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You design small B2B pilots that prove repeat usage. You avoid broad transformation promises and choose one workflow with a measurable outcome.",
+      "category": "b2b-sales",
+      "why": "Moves discovery into concrete adoption experiments.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "discovery_notes",
+              "candidate_workflow",
+              "commercial_context"
+            ]
+          }
+        },
+        {
+          "id": "pilot_scope",
+          "kind": "ai-prompt",
+          "label": "Define narrow workflow, participants, setup, run cadence, and success metric.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You design small B2B pilots that prove repeat usage. You avoid broad transformation promises and choose one workflow with a measurable outcome.",
+            "instruction": "Define narrow workflow, participants, setup, run cadence, and success metric."
+          }
+        },
+        {
+          "id": "proposal_text",
+          "kind": "ai-prompt",
+          "label": "Write proposal, responsibilities, timeline, risks, and decision checkpoint.",
+          "dependsOn": [
+            "pilot_scope"
+          ],
+          "config": {
+            "persona": "You design small B2B pilots that prove repeat usage. You avoid broad transformation promises and choose one workflow with a measurable outcome.",
+            "instruction": "Write proposal, responsibilities, timeline, risks, and decision checkpoint."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Customer-ready pilot proposal and internal execution checklist.",
+          "dependsOn": [
+            "proposal_text"
+          ],
+          "config": {
+            "persona": "You design small B2B pilots that prove repeat usage. You avoid broad transformation promises and choose one workflow with a measurable outcome.",
+            "instruction": "Create final deliverable: Pilot Proposal Builder. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "pilot_proposal"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "pilot-proposal-builder",
+    "category": "b2b-sales"
+  }
+}

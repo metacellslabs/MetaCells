@@ -333,10 +333,18 @@ body.route-home #react-target {
   display: block;
 }
 
+.overlay-dropdown-popover.app-page-header__auth-popover,
 .app-page-header__auth-popover {
+  --toolbar-popover-left: auto;
+  --toolbar-popover-right: 0;
+  --toolbar-popover-width: min(280px, calc(100vw - 24px));
+  --toolbar-popover-min-width: min(240px, calc(100vw - 24px));
+  --toolbar-popover-max-width: min(320px, calc(100vw - 24px));
   left: auto;
   right: 0;
-  min-width: 220px;
+  width: min(280px, calc(100vw - 24px));
+  min-width: min(240px, calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - 24px));
 }
 
 .app-page-header__auth-menu-copy {

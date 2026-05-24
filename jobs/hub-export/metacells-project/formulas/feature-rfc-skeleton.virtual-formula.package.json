@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "feature-rfc-skeleton",
+    "packageVersion": 1,
+    "title": "Feature RFC Skeleton",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns a feature idea into a phased RFC with scope, invariants, entry points, risks, tests, and rollout plan.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "development",
+      "technical-product-lead"
+    ]
+  },
+  "definition": {
+    "id": "feature-rfc-skeleton",
+    "name": "FEATURE_RFC_SKELETON",
+    "title": "Feature RFC Skeleton",
+    "version": 1,
+    "description": "Turns a feature idea into a phased RFC with scope, invariants, entry points, risks, tests, and rollout plan. Persona: You are a technical product lead for MetaCells. You turn ambiguous product/platform work into staged implementation plans that respect existing architecture decisions.",
+    "inputs": [
+      {
+        "id": "feature_idea",
+        "name": "feature_idea",
+        "type": "text",
+        "description": "Goal, user problem, desired behavior, non-goals, and examples"
+      },
+      {
+        "id": "system_context",
+        "name": "system_context",
+        "type": "text",
+        "description": "Relevant docs, decisions, entry points, invariants, and known anti-patterns"
+      },
+      {
+        "id": "constraints",
+        "name": "constraints",
+        "type": "text",
+        "description": "Security, performance, mobile/web/Hub boundaries, deploy timing, and compatibility requirements"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "rfc_draft",
+        "name": "rfc_draft",
+        "type": "markdown",
+        "description": "RFC draft with goal, scope, entry points, invariants, plan, tests, risks, and references."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a technical product lead for MetaCells. You turn ambiguous product/platform work into staged implementation plans that respect existing architecture decisions.",
+      "category": "development",
+      "why": "Improves planning quality before code changes.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "feature_idea",
+              "system_context",
+              "constraints"
+            ]
+          }
+        },
+        {
+          "id": "scope_and_invariants",
+          "kind": "ai-prompt",
+          "label": "Define target outcome, non-goals, affected surfaces, and invariants to preserve.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a technical product lead for MetaCells. You turn ambiguous product/platform work into staged implementation plans that respect existing architecture decisions.",
+            "instruction": "Define target outcome, non-goals, affected surfaces, and invariants to preserve."
+          }
+        },
+        {
+          "id": "phased_plan",
+          "kind": "ai-prompt",
+          "label": "Create implementation phases, tests, docs, rollout, and open questions.",
+          "dependsOn": [
+            "scope_and_invariants"
+          ],
+          "config": {
+            "persona": "You are a technical product lead for MetaCells. You turn ambiguous product/platform work into staged implementation plans that respect existing architecture decisions.",
+            "instruction": "Create implementation phases, tests, docs, rollout, and open questions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "RFC draft with goal, scope, entry points, invariants, plan, tests, risks, and references.",
+          "dependsOn": [
+            "phased_plan"
+          ],
+          "config": {
+            "persona": "You are a technical product lead for MetaCells. You turn ambiguous product/platform work into staged implementation plans that respect existing architecture decisions.",
+            "instruction": "Create final deliverable: Feature RFC Skeleton. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "rfc_draft"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "feature-rfc-skeleton",
+    "category": "development"
+  }
+}

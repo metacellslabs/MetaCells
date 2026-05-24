@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "traction-evidence-scorer",
+    "packageVersion": 1,
+    "title": "Traction Evidence Scorer",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Scores demos, pilots, usage, revenue, installs, and qualitative signals by fundraising strength.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "fundraising",
+      "founder-analyst"
+    ]
+  },
+  "definition": {
+    "id": "traction-evidence-scorer",
+    "name": "TRACTION_EVIDENCE_SCORER",
+    "title": "Traction Evidence Scorer",
+    "version": 1,
+    "description": "Scores demos, pilots, usage, revenue, installs, and qualitative signals by fundraising strength. Persona: You evaluate startup traction like a skeptical investor and a practical founder. You distinguish real pull from activity.",
+    "inputs": [
+      {
+        "id": "traction_signals",
+        "name": "traction_signals",
+        "type": "text",
+        "description": "Demos, pilots, paid users, usage logs, installs, waitlist, testimonials, and customer notes"
+      },
+      {
+        "id": "business_model",
+        "name": "business_model",
+        "type": "text",
+        "description": "Pricing, buyer, sales motion, market, and expected proof for this stage"
+      },
+      {
+        "id": "fundraising_context",
+        "name": "fundraising_context",
+        "type": "text",
+        "description": "Target round, investor type, narrative, and current weaknesses"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "traction_scorecard",
+        "name": "traction_scorecard",
+        "type": "markdown",
+        "description": "Traction evidence scorecard with proof ranking and next validation actions."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You evaluate startup traction like a skeptical investor and a practical founder. You distinguish real pull from activity.",
+      "category": "fundraising",
+      "why": "Shows what evidence should be collected next.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "traction_signals",
+              "business_model",
+              "fundraising_context"
+            ]
+          }
+        },
+        {
+          "id": "evidence_classification",
+          "kind": "ai-prompt",
+          "label": "Classify each signal by quality, frequency, buyer intent, repeat usage, and revenue proximity.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You evaluate startup traction like a skeptical investor and a practical founder. You distinguish real pull from activity.",
+            "instruction": "Classify each signal by quality, frequency, buyer intent, repeat usage, and revenue proximity."
+          }
+        },
+        {
+          "id": "proof_gap_analysis",
+          "kind": "ai-prompt",
+          "label": "Identify missing proof and the fastest experiments to strengthen it.",
+          "dependsOn": [
+            "evidence_classification"
+          ],
+          "config": {
+            "persona": "You evaluate startup traction like a skeptical investor and a practical founder. You distinguish real pull from activity.",
+            "instruction": "Identify missing proof and the fastest experiments to strengthen it."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Traction evidence scorecard with proof ranking and next validation actions.",
+          "dependsOn": [
+            "proof_gap_analysis"
+          ],
+          "config": {
+            "persona": "You evaluate startup traction like a skeptical investor and a practical founder. You distinguish real pull from activity.",
+            "instruction": "Create final deliverable: Traction Evidence Scorer. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "traction_scorecard"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "traction-evidence-scorer",
+    "category": "fundraising"
+  }
+}

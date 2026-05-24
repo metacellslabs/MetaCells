@@ -1364,6 +1364,7 @@ async function callProviderChat(messages, settingsContext = null) {
     (
       provider.type === 'deepseek' ||
       provider.type === 'openai' ||
+      provider.type === 'nvidia' ||
       provider.type === 'bedrock' ||
       provider.type === 'vertex' ||
       provider.type === 'corporate'

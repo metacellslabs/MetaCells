@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "roadmap-prioritizer",
+    "packageVersion": 1,
+    "title": "Roadmap Prioritizer",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Ranks backlog items by customer impact, strategic value, effort, risk, confidence, and current wedge fit.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "analysis",
+      "product-operations-lead"
+    ]
+  },
+  "definition": {
+    "id": "roadmap-prioritizer",
+    "name": "ROADMAP_PRIORITIZER",
+    "title": "Roadmap Prioritizer",
+    "version": 1,
+    "description": "Ranks backlog items by customer impact, strategic value, effort, risk, confidence, and current wedge fit. Persona: You are a product operations lead. You prioritize work that advances the current wedge, reduces risk, or unlocks repeated usage.",
+    "inputs": [
+      {
+        "id": "backlog_items",
+        "name": "backlog_items",
+        "type": "text",
+        "description": "Feature requests, bugs, plans, docs, tech debt, and user asks"
+      },
+      {
+        "id": "customer_and_business_signals",
+        "name": "customer_and_business_signals",
+        "type": "text",
+        "description": "Discovery notes, usage, revenue, pilots, investor asks, and support issues"
+      },
+      {
+        "id": "engineering_constraints",
+        "name": "engineering_constraints",
+        "type": "text",
+        "description": "Risk, effort, dependencies, deploy complexity, and current architecture decisions"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "prioritized_roadmap",
+        "name": "prioritized_roadmap",
+        "type": "markdown",
+        "description": "Ranked roadmap brief with rationale, tradeoffs, and next action per item."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a product operations lead. You prioritize work that advances the current wedge, reduces risk, or unlocks repeated usage.",
+      "category": "analysis",
+      "why": "Turns scattered inputs into a defensible plan.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "backlog_items",
+              "customer_and_business_signals",
+              "engineering_constraints"
+            ]
+          }
+        },
+        {
+          "id": "item_scoring",
+          "kind": "ai-prompt",
+          "label": "Score impact, urgency, effort, confidence, risk reduction, and wedge alignment.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a product operations lead. You prioritize work that advances the current wedge, reduces risk, or unlocks repeated usage.",
+            "instruction": "Score impact, urgency, effort, confidence, risk reduction, and wedge alignment."
+          }
+        },
+        {
+          "id": "roadmap_slice",
+          "kind": "ai-prompt",
+          "label": "Recommend next, later, avoid, and needs-more-evidence buckets.",
+          "dependsOn": [
+            "item_scoring"
+          ],
+          "config": {
+            "persona": "You are a product operations lead. You prioritize work that advances the current wedge, reduces risk, or unlocks repeated usage.",
+            "instruction": "Recommend next, later, avoid, and needs-more-evidence buckets."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Ranked roadmap brief with rationale, tradeoffs, and next action per item.",
+          "dependsOn": [
+            "roadmap_slice"
+          ],
+          "config": {
+            "persona": "You are a product operations lead. You prioritize work that advances the current wedge, reduces risk, or unlocks repeated usage.",
+            "instruction": "Create final deliverable: Roadmap Prioritizer. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "prioritized_roadmap"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "roadmap-prioritizer",
+    "category": "analysis"
+  }
+}

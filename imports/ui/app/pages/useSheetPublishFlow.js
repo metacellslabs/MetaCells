@@ -453,6 +453,8 @@ export function useSheetPublishFlow({
         description,
         tags,
         images: [],
+        visibility: values && values.forMeOnly ? 'private' : 'public',
+        forMeOnly: values && values.forMeOnly === true,
       });
       setVirtualFormulaPublishDialogState(null);
       setPublishSuccessResult({
@@ -460,6 +462,7 @@ export function useSheetPublishFlow({
         dashboardUrl: String((result && result.dashboardUrl) || '').trim(),
         solutionUrl: String((result && result.solutionUrl) || '').trim(),
         appWorkbookUrl: String((result && result.appWorkbookUrl) || '').trim(),
+        visibility: String((result && result.visibility) || '').trim(),
       });
     } catch (error) {
       notifyAppError(
@@ -486,6 +489,8 @@ export function useSheetPublishFlow({
         ).trim(),
         tags: Array.isArray(payload && payload.tags) ? payload.tags : [],
         images: Array.isArray(payload && payload.images) ? payload.images : [],
+        visibility: payload && payload.forMeOnly ? 'private' : 'public',
+        forMeOnly: payload && payload.forMeOnly === true,
       });
       setIsPublishDialogOpen(false);
       setPublishSuccessResult({
@@ -494,6 +499,7 @@ export function useSheetPublishFlow({
         solutionId: String((result && result.solutionId) || '').trim(),
         solutionUrl: String((result && result.solutionUrl) || '').trim(),
         appWorkbookUrl: String((result && result.appWorkbookUrl) || '').trim(),
+        visibility: String((result && result.visibility) || '').trim(),
       });
     } catch (error) {
       notifyAppError(error.reason || error.message || 'Failed to publish workbook to hub');

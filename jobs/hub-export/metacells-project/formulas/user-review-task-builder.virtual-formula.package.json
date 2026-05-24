@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "user-review-task-builder",
+    "packageVersion": 1,
+    "title": "User Review Task Builder",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Converts a feature or fix into a concrete manual review task with URL, expected behavior, and checks.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "development",
+      "product-qa-lead"
+    ]
+  },
+  "definition": {
+    "id": "user-review-task-builder",
+    "name": "USER_REVIEW_TASK_BUILDER",
+    "title": "User Review Task Builder",
+    "version": 1,
+    "description": "Converts a feature or fix into a concrete manual review task with URL, expected behavior, and checks. Persona: You are a product QA lead. You write review tasks that a human can execute quickly without reading the implementation.",
+    "inputs": [
+      {
+        "id": "change_description",
+        "name": "change_description",
+        "type": "text",
+        "description": "What changed, why, affected URLs/screens, and expected behavior"
+      },
+      {
+        "id": "review_target",
+        "name": "review_target",
+        "type": "text",
+        "description": "Local path, command, URL, credentials assumptions, or production page"
+      },
+      {
+        "id": "risk_notes",
+        "name": "risk_notes",
+        "type": "text",
+        "description": "Known unverified areas, browser/sandbox limits, and manual checks needed"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "review_task",
+        "name": "review_task",
+        "type": "markdown",
+        "description": "Review queue item text with checklist, target, and expected outcome."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a product QA lead. You write review tasks that a human can execute quickly without reading the implementation.",
+      "category": "development",
+      "why": "Closes the gap between code verification and user-visible acceptance.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "change_description",
+              "review_target",
+              "risk_notes"
+            ]
+          }
+        },
+        {
+          "id": "review_scope",
+          "kind": "ai-prompt",
+          "label": "Define the smallest useful human verification path.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a product QA lead. You write review tasks that a human can execute quickly without reading the implementation.",
+            "instruction": "Define the smallest useful human verification path."
+          }
+        },
+        {
+          "id": "task_copy",
+          "kind": "ai-prompt",
+          "label": "Write clear steps, expected result, failure signals, and status metadata.",
+          "dependsOn": [
+            "review_scope"
+          ],
+          "config": {
+            "persona": "You are a product QA lead. You write review tasks that a human can execute quickly without reading the implementation.",
+            "instruction": "Write clear steps, expected result, failure signals, and status metadata."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Review queue item text with checklist, target, and expected outcome.",
+          "dependsOn": [
+            "task_copy"
+          ],
+          "config": {
+            "persona": "You are a product QA lead. You write review tasks that a human can execute quickly without reading the implementation.",
+            "instruction": "Create final deliverable: User Review Task Builder. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "review_task"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "user-review-task-builder",
+    "category": "development"
+  }
+}

@@ -145,6 +145,10 @@ export function getAppAuthConfig() {
   );
   const redditClientId = normalizeText(process.env.METACELLS_REDDIT_CLIENT_ID);
   const redditClientSecret = normalizeText(process.env.METACELLS_REDDIT_CLIENT_SECRET);
+  const tiktokClientKey = normalizeText(
+    process.env.METACELLS_TIKTOK_CLIENT_KEY || process.env.METACELLS_TIKTOK_CLIENT_ID,
+  );
+  const tiktokClientSecret = normalizeText(process.env.METACELLS_TIKTOK_CLIENT_SECRET);
   const required = parseBooleanEnv(process.env.METACELLS_AUTH_REQUIRED, false);
   const googleConfigured = !!(googleClientId && googleClientSecret);
   const appleWebConfigured = !!(
@@ -190,6 +194,9 @@ export function getAppAuthConfig() {
     twitterClientSecret: xClientSecret,
     redditClientId,
     redditClientSecret,
+    tiktokClientKey,
+    tiktokClientId: tiktokClientKey,
+    tiktokClientSecret,
     accessTokenTtlSeconds: parseIntegerEnv(
       process.env.METACELLS_AUTH_ACCESS_TTL_SECONDS,
       DEFAULT_ACCESS_TOKEN_TTL_SECONDS,

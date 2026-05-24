@@ -1,0 +1,229 @@
+{
+  "format": "metacells-local-hub-export",
+  "exportedAt": "2026-05-23T15:38:38.136Z",
+  "workbook": {
+    "title": "MetaCells Project Workflow Library",
+    "file": "jobs/hub-export/metacells-project/metacells-project-workflows.workbook.zip",
+    "json": "jobs/generated/metacells-project-workflows.workbook.json",
+    "sha256": "ea8a1eb70c82bd6d73a5cdd3c10c8388b27516ead7dc7cddc2684491dfcd1eee"
+  },
+  "formulas": [
+    {
+      "id": "audience-pain-extractor",
+      "title": "Audience Pain Extractor",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/audience-pain-extractor.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/audience-pain-extractor.virtual-formula.package.json"
+    },
+    {
+      "id": "workflow-demo-brief",
+      "title": "Workflow Demo Brief",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/workflow-demo-brief.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/workflow-demo-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "formula-card-generator",
+      "title": "Formula Card Generator",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/formula-card-generator.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/formula-card-generator.virtual-formula.package.json"
+    },
+    {
+      "id": "prompt-upgrade-post",
+      "title": "Weak vs Better Prompt Post",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/prompt-upgrade-post.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/prompt-upgrade-post.virtual-formula.package.json"
+    },
+    {
+      "id": "spreadsheet-pain-reframer",
+      "title": "Spreadsheet Pain Reframer",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/spreadsheet-pain-reframer.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/spreadsheet-pain-reframer.virtual-formula.package.json"
+    },
+    {
+      "id": "content-variant-matrix",
+      "title": "Content Variant Matrix",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/content-variant-matrix.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/content-variant-matrix.virtual-formula.package.json"
+    },
+    {
+      "id": "competitor-content-digest",
+      "title": "Competitor Content Digest",
+      "category": "marketing",
+      "file": "jobs/hub-export/metacells-project/formulas/competitor-content-digest.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/competitor-content-digest.virtual-formula.package.json"
+    },
+    {
+      "id": "lead-fit-scorecard",
+      "title": "Lead Fit Scorecard",
+      "category": "b2b-sales",
+      "file": "jobs/hub-export/metacells-project/formulas/lead-fit-scorecard.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/lead-fit-scorecard.virtual-formula.package.json"
+    },
+    {
+      "id": "account-research-brief",
+      "title": "Account Research Brief",
+      "category": "b2b-sales",
+      "file": "jobs/hub-export/metacells-project/formulas/account-research-brief.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/account-research-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "personalized-outreach-draft",
+      "title": "Personalized Outreach Draft",
+      "category": "b2b-sales",
+      "file": "jobs/hub-export/metacells-project/formulas/personalized-outreach-draft.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/personalized-outreach-draft.virtual-formula.package.json"
+    },
+    {
+      "id": "discovery-call-prep",
+      "title": "Discovery Call Prep",
+      "category": "b2b-sales",
+      "file": "jobs/hub-export/metacells-project/formulas/discovery-call-prep.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/discovery-call-prep.virtual-formula.package.json"
+    },
+    {
+      "id": "pilot-proposal-builder",
+      "title": "Pilot Proposal Builder",
+      "category": "b2b-sales",
+      "file": "jobs/hub-export/metacells-project/formulas/pilot-proposal-builder.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/pilot-proposal-builder.virtual-formula.package.json"
+    },
+    {
+      "id": "partnership-opportunity-scorecard",
+      "title": "Partnership Opportunity Scorecard",
+      "category": "partnerships",
+      "file": "jobs/hub-export/metacells-project/formulas/partnership-opportunity-scorecard.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/partnership-opportunity-scorecard.virtual-formula.package.json"
+    },
+    {
+      "id": "marketplace-package-idea-extractor",
+      "title": "Marketplace Package Idea Extractor",
+      "category": "partnerships",
+      "file": "jobs/hub-export/metacells-project/formulas/marketplace-package-idea-extractor.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/marketplace-package-idea-extractor.virtual-formula.package.json"
+    },
+    {
+      "id": "package-positioning-brief",
+      "title": "Package Positioning Brief",
+      "category": "partnerships",
+      "file": "jobs/hub-export/metacells-project/formulas/package-positioning-brief.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/package-positioning-brief.virtual-formula.package.json"
+    },
+    {
+      "id": "channel-package-spec",
+      "title": "Channel Package Spec",
+      "category": "partnerships",
+      "file": "jobs/hub-export/metacells-project/formulas/channel-package-spec.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/channel-package-spec.virtual-formula.package.json"
+    },
+    {
+      "id": "investor-update-builder",
+      "title": "Investor Update Builder",
+      "category": "fundraising",
+      "file": "jobs/hub-export/metacells-project/formulas/investor-update-builder.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/investor-update-builder.virtual-formula.package.json"
+    },
+    {
+      "id": "yc-deck-tightener",
+      "title": "YC Deck Tightener",
+      "category": "fundraising",
+      "file": "jobs/hub-export/metacells-project/formulas/yc-deck-tightener.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/yc-deck-tightener.virtual-formula.package.json"
+    },
+    {
+      "id": "traction-evidence-scorer",
+      "title": "Traction Evidence Scorer",
+      "category": "fundraising",
+      "file": "jobs/hub-export/metacells-project/formulas/traction-evidence-scorer.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/traction-evidence-scorer.virtual-formula.package.json"
+    },
+    {
+      "id": "wedge-selector",
+      "title": "Use Case Wedge Selector",
+      "category": "fundraising",
+      "file": "jobs/hub-export/metacells-project/formulas/wedge-selector.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/wedge-selector.virtual-formula.package.json"
+    },
+    {
+      "id": "bug-report-triage",
+      "title": "Bug Report Triage",
+      "category": "development",
+      "file": "jobs/hub-export/metacells-project/formulas/bug-report-triage.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/bug-report-triage.virtual-formula.package.json"
+    },
+    {
+      "id": "error-closeout-writer",
+      "title": "Error Closeout Writer",
+      "category": "development",
+      "file": "jobs/hub-export/metacells-project/formulas/error-closeout-writer.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/error-closeout-writer.virtual-formula.package.json"
+    },
+    {
+      "id": "release-gate-checklist",
+      "title": "Release Gate Checklist",
+      "category": "development",
+      "file": "jobs/hub-export/metacells-project/formulas/release-gate-checklist.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/release-gate-checklist.virtual-formula.package.json"
+    },
+    {
+      "id": "deploy-readiness-review",
+      "title": "Deploy Readiness Review",
+      "category": "development",
+      "file": "jobs/hub-export/metacells-project/formulas/deploy-readiness-review.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/deploy-readiness-review.virtual-formula.package.json"
+    },
+    {
+      "id": "user-review-task-builder",
+      "title": "User Review Task Builder",
+      "category": "development",
+      "file": "jobs/hub-export/metacells-project/formulas/user-review-task-builder.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/user-review-task-builder.virtual-formula.package.json"
+    },
+    {
+      "id": "feature-rfc-skeleton",
+      "title": "Feature RFC Skeleton",
+      "category": "development",
+      "file": "jobs/hub-export/metacells-project/formulas/feature-rfc-skeleton.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/feature-rfc-skeleton.virtual-formula.package.json"
+    },
+    {
+      "id": "customer-signal-clusterer",
+      "title": "Customer Signal Clusterer",
+      "category": "analysis",
+      "file": "jobs/hub-export/metacells-project/formulas/customer-signal-clusterer.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/customer-signal-clusterer.virtual-formula.package.json"
+    },
+    {
+      "id": "workflow-roi-estimator",
+      "title": "Workflow ROI Estimator",
+      "category": "analysis",
+      "file": "jobs/hub-export/metacells-project/formulas/workflow-roi-estimator.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/workflow-roi-estimator.virtual-formula.package.json"
+    },
+    {
+      "id": "usage-pattern-digest",
+      "title": "Usage Pattern Digest",
+      "category": "analysis",
+      "file": "jobs/hub-export/metacells-project/formulas/usage-pattern-digest.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/usage-pattern-digest.virtual-formula.package.json"
+    },
+    {
+      "id": "roadmap-prioritizer",
+      "title": "Roadmap Prioritizer",
+      "category": "analysis",
+      "file": "jobs/hub-export/metacells-project/formulas/roadmap-prioritizer.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/roadmap-prioritizer.virtual-formula.package.json"
+    },
+    {
+      "id": "knowledge-worker-pack-builder",
+      "title": "Knowledge Worker Pack Builder",
+      "category": "analysis",
+      "file": "jobs/hub-export/metacells-project/formulas/knowledge-worker-pack-builder.zip",
+      "json": "jobs/hub-export/metacells-project/formulas/knowledge-worker-pack-builder.virtual-formula.package.json"
+    }
+  ]
+}

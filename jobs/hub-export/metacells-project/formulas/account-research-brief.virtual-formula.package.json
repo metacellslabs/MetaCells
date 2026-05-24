@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "account-research-brief",
+    "packageVersion": 1,
+    "title": "Account Research Brief",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Creates account hypotheses, stakeholder map, pain points, and discovery questions before outreach or demo.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "b2b-sales",
+      "account-executive"
+    ]
+  },
+  "definition": {
+    "id": "account-research-brief",
+    "name": "ACCOUNT_RESEARCH_BRIEF",
+    "title": "Account Research Brief",
+    "version": 1,
+    "description": "Creates account hypotheses, stakeholder map, pain points, and discovery questions before outreach or demo. Persona: You are a consultative account executive. You turn public and CRM data into a specific theory of value before contacting a buyer.",
+    "inputs": [
+      {
+        "id": "account_data",
+        "name": "account_data",
+        "type": "text",
+        "description": "Website, LinkedIn, news, CRM notes, industry, team, and previous interactions"
+      },
+      {
+        "id": "workflow_offer",
+        "name": "workflow_offer",
+        "type": "text",
+        "description": "Relevant MetaCells workflow, package, demo, or product capability"
+      },
+      {
+        "id": "trigger_events",
+        "name": "trigger_events",
+        "type": "text",
+        "description": "Hiring, launch, funding, regulation, operational change, content, or public pain signal"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "account_brief",
+        "name": "account_brief",
+        "type": "markdown",
+        "description": "Account research brief for outreach, discovery, and demo preparation."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a consultative account executive. You turn public and CRM data into a specific theory of value before contacting a buyer.",
+      "category": "b2b-sales",
+      "why": "Makes outbound feel specific and useful.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "account_data",
+              "workflow_offer",
+              "trigger_events"
+            ]
+          }
+        },
+        {
+          "id": "pain_hypotheses",
+          "kind": "ai-prompt",
+          "label": "Infer likely repeated workflows, stakeholders, current workaround, and business cost.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a consultative account executive. You turn public and CRM data into a specific theory of value before contacting a buyer.",
+            "instruction": "Infer likely repeated workflows, stakeholders, current workaround, and business cost."
+          }
+        },
+        {
+          "id": "conversation_plan",
+          "kind": "ai-prompt",
+          "label": "Write discovery questions, proof points, demo angle, and risk checks.",
+          "dependsOn": [
+            "pain_hypotheses"
+          ],
+          "config": {
+            "persona": "You are a consultative account executive. You turn public and CRM data into a specific theory of value before contacting a buyer.",
+            "instruction": "Write discovery questions, proof points, demo angle, and risk checks."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Account research brief for outreach, discovery, and demo preparation.",
+          "dependsOn": [
+            "conversation_plan"
+          ],
+          "config": {
+            "persona": "You are a consultative account executive. You turn public and CRM data into a specific theory of value before contacting a buyer.",
+            "instruction": "Create final deliverable: Account Research Brief. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "account_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "account-research-brief",
+    "category": "b2b-sales"
+  }
+}

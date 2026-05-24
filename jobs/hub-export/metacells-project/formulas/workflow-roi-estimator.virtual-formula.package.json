@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "workflow-roi-estimator",
+    "packageVersion": 1,
+    "title": "Workflow ROI Estimator",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Estimates saved time, reduced errors, adoption value, and business impact for a workflow candidate.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "analysis",
+      "business-analyst"
+    ]
+  },
+  "definition": {
+    "id": "workflow-roi-estimator",
+    "name": "WORKFLOW_ROI_ESTIMATOR",
+    "title": "Workflow ROI Estimator",
+    "version": 1,
+    "description": "Estimates saved time, reduced errors, adoption value, and business impact for a workflow candidate. Persona: You are a business analyst evaluating automation ROI. You use explicit assumptions, ranges, and sensitivity rather than false precision.",
+    "inputs": [
+      {
+        "id": "workflow_description",
+        "name": "workflow_description",
+        "type": "text",
+        "description": "Manual task, frequency, owners, current process, inputs, outputs, and pain"
+      },
+      {
+        "id": "baseline_metrics",
+        "name": "baseline_metrics",
+        "type": "text",
+        "description": "Time spent, salary/cost, error rate, rework, delay, customer impact, and volume"
+      },
+      {
+        "id": "automation_assumptions",
+        "name": "automation_assumptions",
+        "type": "text",
+        "description": "Expected adoption, setup effort, AI cost, review effort, and quality improvement"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "roi_estimate",
+        "name": "roi_estimate",
+        "type": "markdown",
+        "description": "Workflow ROI estimate with assumptions, ranges, value drivers, and measurement plan."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a business analyst evaluating automation ROI. You use explicit assumptions, ranges, and sensitivity rather than false precision.",
+      "category": "analysis",
+      "why": "Helps sell pilots and prioritize packages.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "workflow_description",
+              "baseline_metrics",
+              "automation_assumptions"
+            ]
+          }
+        },
+        {
+          "id": "baseline_model",
+          "kind": "ai-prompt",
+          "label": "Estimate current time/cost/error burden with clear assumptions.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a business analyst evaluating automation ROI. You use explicit assumptions, ranges, and sensitivity rather than false precision.",
+            "instruction": "Estimate current time/cost/error burden with clear assumptions."
+          }
+        },
+        {
+          "id": "roi_model",
+          "kind": "ai-prompt",
+          "label": "Estimate low/base/high impact, payback, risks, and measurement plan.",
+          "dependsOn": [
+            "baseline_model"
+          ],
+          "config": {
+            "persona": "You are a business analyst evaluating automation ROI. You use explicit assumptions, ranges, and sensitivity rather than false precision.",
+            "instruction": "Estimate low/base/high impact, payback, risks, and measurement plan."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Workflow ROI estimate with assumptions, ranges, value drivers, and measurement plan.",
+          "dependsOn": [
+            "roi_model"
+          ],
+          "config": {
+            "persona": "You are a business analyst evaluating automation ROI. You use explicit assumptions, ranges, and sensitivity rather than false precision.",
+            "instruction": "Create final deliverable: Workflow ROI Estimator. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "roi_estimate"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "workflow-roi-estimator",
+    "category": "analysis"
+  }
+}

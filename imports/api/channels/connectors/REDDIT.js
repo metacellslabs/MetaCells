@@ -64,9 +64,10 @@ export default defineChannelConnector({
     '/reddit:send:{"title":"Weekly status","body":"This uses the default subreddit from channel settings."}',
   ],
   help: [
-    'Connect a Reddit account with the shared app OAuth credentials, or paste a bearer token manually if you need to rotate credentials.',
-    'Posts are submitted as text/self posts via the official `POST /api/submit` endpoint.',
-    'Set `Default subreddit` in the channel settings if you want formulas to omit the subreddit field.',
-    'This first version creates text posts only. Link posts, media posts, flair selection, and comment actions are not included yet.',
+    '**Connect an authorized Reddit account** with the shared app OAuth credentials, or paste a bearer token manually for testing.',
+    'Posts are submitted as **text/self posts** through the official **`POST /api/submit`** endpoint.',
+    'Set **`Default subreddit`** in channel settings when formulas should omit the subreddit field.',
+    'This version creates **text posts only**. Link posts, media posts, flair selection, and comment actions are not included yet.',
+    'MetaCells does **not** scrape Reddit discussions; it publishes only through authorized account access.',
   ],
 });

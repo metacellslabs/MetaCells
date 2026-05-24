@@ -118,11 +118,11 @@ export default defineChannelConnector({
     providerName: 'Instagram',
     connectOnly: true,
     extraHelp: [
-      'Use the shared Meta app configured for the main app, then connect an Instagram professional account.',
-      'Send payloads with `imageUrl` or `videoUrl` to publish media. If `commentId` or `parentCommentId` is set, MetaCells posts a reply instead.',
-      'Workbook image attachments for `INSTAGRAM_POST(@media, ...)` must end up as JPEG or video at publish time. PNG workbook images are converted to JPEG automatically before the Instagram publish request.',
-      'Polling fetches recent media and comment threads and stores new comments as channel events.',
-      'Search can inspect recent remote media by caption/permalink and surfaces lightweight metrics such as like/comment counts when available.',
+      '**Connect an Instagram Business or Creator account** through the shared Meta app before publishing.',
+      'Use **`=INSTAGRAM_POST(@media, caption, channel)`** to publish approved workbook images or videos.',
+      'Workbook image attachments must publish as **JPEG or video**. PNG images are converted to JPEG automatically before the Instagram request.',
+      'If `commentId` or `parentCommentId` is set, MetaCells posts a **comment reply** instead of a new post.',
+      'Polling fetches **authorized recent media, comments, and lightweight metrics** such as like/comment counts.',
     ],
   }),
 });

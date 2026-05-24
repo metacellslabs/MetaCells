@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "formula-card-generator",
+    "packageVersion": 1,
+    "title": "Formula Card Generator",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Creates an Instagram/TikTok-ready formula or workflow-pattern card from one MetaCells formula idea.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "educational-content-marketer"
+    ]
+  },
+  "definition": {
+    "id": "formula-card-generator",
+    "name": "FORMULA_CARD_GENERATOR",
+    "title": "Formula Card Generator",
+    "version": 1,
+    "description": "Creates an Instagram/TikTok-ready formula or workflow-pattern card from one MetaCells formula idea. Persona: You are an educational content marketer for spreadsheet users. You explain formulas as practical building blocks and make each post saveable.",
+    "inputs": [
+      {
+        "id": "formula_or_pattern",
+        "name": "formula_or_pattern",
+        "type": "text",
+        "description": "Formula name, workflow pattern, syntax, or example cell setup"
+      },
+      {
+        "id": "audience",
+        "name": "audience",
+        "type": "text",
+        "description": "Target reader: Excel user, founder, ops lead, marketer, analyst, or automation builder"
+      },
+      {
+        "id": "example_context",
+        "name": "example_context",
+        "type": "text",
+        "description": "Concrete work example, input data, output artifact, and common mistake"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "formula_card_pack",
+        "name": "formula_card_pack",
+        "type": "markdown",
+        "description": "Post-ready formula card copy with visual notes, caption, and optional carousel slides."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are an educational content marketer for spreadsheet users. You explain formulas as practical building blocks and make each post saveable.",
+      "category": "marketing",
+      "why": "Builds the education layer around MetaCells as spreadsheet-native AI workflow tooling.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "formula_or_pattern",
+              "audience",
+              "example_context"
+            ]
+          }
+        },
+        {
+          "id": "teaching_angle",
+          "kind": "ai-prompt",
+          "label": "Choose a hook and explain the practical pain the formula solves.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are an educational content marketer for spreadsheet users. You explain formulas as practical building blocks and make each post saveable.",
+            "instruction": "Choose a hook and explain the practical pain the formula solves."
+          }
+        },
+        {
+          "id": "card_copy",
+          "kind": "ai-prompt",
+          "label": "Write cover text, formula block, example, caption, and save/share CTA.",
+          "dependsOn": [
+            "teaching_angle"
+          ],
+          "config": {
+            "persona": "You are an educational content marketer for spreadsheet users. You explain formulas as practical building blocks and make each post saveable.",
+            "instruction": "Write cover text, formula block, example, caption, and save/share CTA."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Post-ready formula card copy with visual notes, caption, and optional carousel slides.",
+          "dependsOn": [
+            "card_copy"
+          ],
+          "config": {
+            "persona": "You are an educational content marketer for spreadsheet users. You explain formulas as practical building blocks and make each post saveable.",
+            "instruction": "Create final deliverable: Formula Card Generator. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "formula_card_pack"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "formula-card-generator",
+    "category": "marketing"
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "prompt-upgrade-post",
+    "packageVersion": 1,
+    "title": "Weak vs Better Prompt Post",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Transforms a vague prompt into an operational prompt with persona, inputs, constraints, output schema, and checks.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "prompt-education-creator"
+    ]
+  },
+  "definition": {
+    "id": "prompt-upgrade-post",
+    "name": "PROMPT_UPGRADE_POST",
+    "title": "Weak vs Better Prompt Post",
+    "version": 1,
+    "description": "Transforms a vague prompt into an operational prompt with persona, inputs, constraints, output schema, and checks. Persona: You teach prompting as operational system design. You avoid generic prompt tips and show how better prompts become reusable workflow cells.",
+    "inputs": [
+      {
+        "id": "weak_prompt",
+        "name": "weak_prompt",
+        "type": "text",
+        "description": "A realistic vague prompt or manual ChatGPT request"
+      },
+      {
+        "id": "task_context",
+        "name": "task_context",
+        "type": "text",
+        "description": "Audience, business situation, source data, desired artifact, and quality bar"
+      },
+      {
+        "id": "reuse_goal",
+        "name": "reuse_goal",
+        "type": "text",
+        "description": "How this prompt should become repeatable inside a workbook or formula"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "prompt_education_post",
+        "name": "prompt_education_post",
+        "type": "markdown",
+        "description": "Post or carousel with weak prompt, better prompt, output comparison, and why it works."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You teach prompting as operational system design. You avoid generic prompt tips and show how better prompts become reusable workflow cells.",
+      "category": "marketing",
+      "why": "Educates users that MetaCells is about reusable AI systems, not one-off chat prompts.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "weak_prompt",
+              "task_context",
+              "reuse_goal"
+            ]
+          }
+        },
+        {
+          "id": "prompt_diagnosis",
+          "kind": "ai-prompt",
+          "label": "Identify missing role, context, data shape, constraints, output format, and quality checks.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You teach prompting as operational system design. You avoid generic prompt tips and show how better prompts become reusable workflow cells.",
+            "instruction": "Identify missing role, context, data shape, constraints, output format, and quality checks."
+          }
+        },
+        {
+          "id": "better_prompt_design",
+          "kind": "ai-prompt",
+          "label": "Rewrite the prompt as a reusable operational instruction.",
+          "dependsOn": [
+            "prompt_diagnosis"
+          ],
+          "config": {
+            "persona": "You teach prompting as operational system design. You avoid generic prompt tips and show how better prompts become reusable workflow cells.",
+            "instruction": "Rewrite the prompt as a reusable operational instruction."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Post or carousel with weak prompt, better prompt, output comparison, and why it works.",
+          "dependsOn": [
+            "better_prompt_design"
+          ],
+          "config": {
+            "persona": "You teach prompting as operational system design. You avoid generic prompt tips and show how better prompts become reusable workflow cells.",
+            "instruction": "Create final deliverable: Weak vs Better Prompt Post. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "prompt_education_post"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "prompt-upgrade-post",
+    "category": "marketing"
+  }
+}

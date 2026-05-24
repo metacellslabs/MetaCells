@@ -18,6 +18,7 @@ import _SAS_INSTITUTE from './SAS_INSTITUTE.js';
 import _SHELL from './SHELL.js';
 import _SHAREPOINT from './SHAREPOINT.js';
 import _TELEGRAM from './TELEGRAM.js';
+import _TIKTOK from './TIKTOK.js';
 import _TWITTER from './TWITTER.js';
 import _VOICE from './VOICE.js';
 import _WISE_CARDS from './WISE_CARDS.js';
@@ -40,6 +41,7 @@ const ALL_MODULES = {
   './SHELL.js': { default: _SHELL },
   './SHAREPOINT.js': { default: _SHAREPOINT },
   './TELEGRAM.js': { default: _TELEGRAM },
+  './TIKTOK.js': { default: _TIKTOK },
   './TWITTER.js': { default: _TWITTER },
   './VOICE.js': { default: _VOICE },
   './WISE_CARDS.js': { default: _WISE_CARDS },

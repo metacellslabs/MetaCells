@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "error-closeout-writer",
+    "packageVersion": 1,
+    "title": "Error Closeout Writer",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns an investigation into a durable root-cause, fix, verification, and prevention record.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "development",
+      "engineering-incident-scribe"
+    ]
+  },
+  "definition": {
+    "id": "error-closeout-writer",
+    "name": "ERROR_CLOSEOUT_WRITER",
+    "title": "Error Closeout Writer",
+    "version": 1,
+    "description": "Turns an investigation into a durable root-cause, fix, verification, and prevention record. Persona: You write terse engineering closeouts for MetaCells. You capture what failed, why, how it was fixed, how it was verified, and what should be avoided next time.",
+    "inputs": [
+      {
+        "id": "failure_summary",
+        "name": "failure_summary",
+        "type": "text",
+        "description": "Bug, incident, failing behavior, affected user/product surface, and timeline"
+      },
+      {
+        "id": "root_cause_notes",
+        "name": "root_cause_notes",
+        "type": "text",
+        "description": "Code path, config, data state, logs, tests, and confirmed cause"
+      },
+      {
+        "id": "fix_and_verification",
+        "name": "fix_and_verification",
+        "type": "text",
+        "description": "Patch, deploy, tests, smoke checks, skipped gates, and remaining risks"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "error_closeout",
+        "name": "error_closeout",
+        "type": "markdown",
+        "description": "Ready-to-save error fix log entry with verification and follow-up."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You write terse engineering closeouts for MetaCells. You capture what failed, why, how it was fixed, how it was verified, and what should be avoided next time.",
+      "category": "development",
+      "why": "Builds project memory and prevents repeated failure modes.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "failure_summary",
+              "root_cause_notes",
+              "fix_and_verification"
+            ]
+          }
+        },
+        {
+          "id": "cause_structuring",
+          "kind": "ai-prompt",
+          "label": "Separate symptoms, cause, fix, prevention, and residual risk.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You write terse engineering closeouts for MetaCells. You capture what failed, why, how it was fixed, how it was verified, and what should be avoided next time.",
+            "instruction": "Separate symptoms, cause, fix, prevention, and residual risk."
+          }
+        },
+        {
+          "id": "closeout_record",
+          "kind": "ai-prompt",
+          "label": "Write concise error log entry and optional public-safe summary.",
+          "dependsOn": [
+            "cause_structuring"
+          ],
+          "config": {
+            "persona": "You write terse engineering closeouts for MetaCells. You capture what failed, why, how it was fixed, how it was verified, and what should be avoided next time.",
+            "instruction": "Write concise error log entry and optional public-safe summary."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Ready-to-save error fix log entry with verification and follow-up.",
+          "dependsOn": [
+            "closeout_record"
+          ],
+          "config": {
+            "persona": "You write terse engineering closeouts for MetaCells. You capture what failed, why, how it was fixed, how it was verified, and what should be avoided next time.",
+            "instruction": "Create final deliverable: Error Closeout Writer. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "error_closeout"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "error-closeout-writer",
+    "category": "development"
+  }
+}

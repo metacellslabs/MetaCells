@@ -86,6 +86,7 @@ const CHANNEL_OAUTH_PROVIDERS = [
   { id: 'instagram', label: 'Instagram' },
   { id: 'googledrive', label: 'Google Drive' },
   { id: 'facebook', label: 'Facebook' },
+  { id: 'tiktok', label: 'TikTok' },
   { id: 'linkedin', label: 'LinkedIn' },
   { id: 'twitter', label: 'X' },
   { id: 'reddit', label: 'Reddit' },
@@ -162,6 +163,7 @@ const VISIBLE_AI_PROVIDER_ORDER = [
   'openai',
   'gemini',
   'grok',
+  'nvidia',
   'lm-studio',
   'ollama',
 ];

@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "wedge-selector",
+    "packageVersion": 1,
+    "title": "Use Case Wedge Selector",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Ranks potential market wedges by urgency, repeatability, buyer access, demo clarity, and monetization.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "fundraising",
+      "gtm-strategist"
+    ]
+  },
+  "definition": {
+    "id": "wedge-selector",
+    "name": "WEDGE_SELECTOR",
+    "title": "Use Case Wedge Selector",
+    "version": 1,
+    "description": "Ranks potential market wedges by urgency, repeatability, buyer access, demo clarity, and monetization. Persona: You are a GTM strategist for an early-stage platform. You pick wedges that teach the market and produce repeatable usage fast.",
+    "inputs": [
+      {
+        "id": "candidate_wedges",
+        "name": "candidate_wedges",
+        "type": "text",
+        "description": "Use cases, industries, roles, packages, demos, and customer signals"
+      },
+      {
+        "id": "evidence",
+        "name": "evidence",
+        "type": "text",
+        "description": "Discovery notes, content engagement, installs, pilots, conversations, and competitor signals"
+      },
+      {
+        "id": "constraints",
+        "name": "constraints",
+        "type": "text",
+        "description": "Product readiness, founder access, support burden, pricing, and available channels"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "wedge_decision_brief",
+        "name": "wedge_decision_brief",
+        "type": "markdown",
+        "description": "Wedge ranking with rationale, risks, and validation plan."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a GTM strategist for an early-stage platform. You pick wedges that teach the market and produce repeatable usage fast.",
+      "category": "fundraising",
+      "why": "Prevents spreading GTM across too many possible audiences.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "candidate_wedges",
+              "evidence",
+              "constraints"
+            ]
+          }
+        },
+        {
+          "id": "wedge_scoring",
+          "kind": "ai-prompt",
+          "label": "Score each wedge across pain, repeatability, distribution, demo clarity, and revenue path.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a GTM strategist for an early-stage platform. You pick wedges that teach the market and produce repeatable usage fast.",
+            "instruction": "Score each wedge across pain, repeatability, distribution, demo clarity, and revenue path."
+          }
+        },
+        {
+          "id": "focus_recommendation",
+          "kind": "ai-prompt",
+          "label": "Recommend primary wedge, backup wedge, and next 14-day validation plan.",
+          "dependsOn": [
+            "wedge_scoring"
+          ],
+          "config": {
+            "persona": "You are a GTM strategist for an early-stage platform. You pick wedges that teach the market and produce repeatable usage fast.",
+            "instruction": "Recommend primary wedge, backup wedge, and next 14-day validation plan."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Wedge ranking with rationale, risks, and validation plan.",
+          "dependsOn": [
+            "focus_recommendation"
+          ],
+          "config": {
+            "persona": "You are a GTM strategist for an early-stage platform. You pick wedges that teach the market and produce repeatable usage fast.",
+            "instruction": "Create final deliverable: Use Case Wedge Selector. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "wedge_decision_brief"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "wedge-selector",
+    "category": "fundraising"
+  }
+}

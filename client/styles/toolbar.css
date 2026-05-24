@@ -153,8 +153,82 @@
   user-select: none;
 }
 
+.metacells-logo__robot-wrap::before,
+.metacells-logo__robot-wrap::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(246, 253, 255, 0.98) 0 18%, transparent 44%),
+    linear-gradient(135deg, #e9f8fb 0%, #d6edf4 56%, #c1dce6 100%);
+  box-shadow: 0 0 0.028em rgba(175, 205, 215, 0.36);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.metacells-logo__robot-wrap::before {
+  left: 33.6%;
+  top: 43.2%;
+  width: 20.8%;
+  height: 10.4%;
+  transform: translate(-50%, -50%) rotate(-10deg);
+}
+
+.metacells-logo__robot-wrap::after {
+  left: 65.7%;
+  top: 48.8%;
+  width: 21.4%;
+  height: 10.2%;
+  transform: translate(-50%, -50%) rotate(16deg);
+}
+
+.metacells-logo__robot-wrap--brow-gesture::before {
+  animation: metacells-logo-brow-mask-left 980ms ease-in-out both;
+}
+
+.metacells-logo__robot-wrap--brow-gesture::after {
+  animation: metacells-logo-brow-mask-right 980ms ease-in-out both;
+}
+
+.metacells-logo__robot-brow {
+  position: absolute;
+  z-index: 2;
+  width: 13.6%;
+  height: 3.6%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #16242c 0%, #071016 100%);
+  box-shadow:
+    inset 0 0.012em 0.018em rgba(255, 255, 255, 0.14),
+    inset 0 -0.012em 0.022em rgba(0, 0, 0, 0.3),
+    0 0.008em 0.018em rgba(30, 49, 56, 0.18);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.metacells-logo__robot-brow--left {
+  left: 30.8%;
+  top: 40.8%;
+  transform: translate(-50%, -50%) rotate(-9deg);
+}
+
+.metacells-logo__robot-brow--right {
+  left: 64.8%;
+  top: 46.4%;
+  transform: translate(-50%, -50%) rotate(16deg);
+}
+
+.metacells-logo__robot-wrap--brow-gesture .metacells-logo__robot-brow--left {
+  animation: metacells-logo-brow-left 980ms ease-in-out both;
+}
+
+.metacells-logo__robot-wrap--brow-gesture .metacells-logo__robot-brow--right {
+  animation: metacells-logo-brow-right 980ms ease-in-out both;
+}
+
 .metacells-logo__robot-eye {
   position: absolute;
+  z-index: 2;
   left: 36.8%;
   top: 57.6%;
   width: 18.2%;
@@ -193,6 +267,76 @@
 
 .metacells-logo__robot-wrap--watching .metacells-logo__robot-iris {
   transition-duration: 80ms;
+}
+
+@keyframes metacells-logo-brow-mask-left {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-10deg);
+  }
+
+  10%,
+  84% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-10deg);
+  }
+}
+
+@keyframes metacells-logo-brow-mask-right {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(16deg);
+  }
+
+  10%,
+  84% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(16deg);
+  }
+}
+
+@keyframes metacells-logo-brow-left {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-9deg);
+  }
+
+  16%,
+  70% {
+    opacity: 0.96;
+  }
+
+  32% {
+    transform: translate(-50%, -72%) rotate(-15deg);
+  }
+
+  56% {
+    transform: translate(-50%, -32%) rotate(-5deg);
+  }
+}
+
+@keyframes metacells-logo-brow-right {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(16deg);
+  }
+
+  16%,
+  70% {
+    opacity: 0.96;
+  }
+
+  32% {
+    transform: translate(-50%, -72%) rotate(21deg);
+  }
+
+  56% {
+    transform: translate(-50%, -34%) rotate(11deg);
+  }
 }
 
 .metacells-logo__frame {

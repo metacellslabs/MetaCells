@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "spreadsheet-pain-reframer",
+    "packageVersion": 1,
+    "title": "Spreadsheet Pain Reframer",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Turns a spreadsheet pain into a MetaCells angle: manual spreadsheet work becomes a visible AI workflow.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "marketing",
+      "spreadsheet-audience-marketer"
+    ]
+  },
+  "definition": {
+    "id": "spreadsheet-pain-reframer",
+    "name": "SPREADSHEET_PAIN_REFRAMER",
+    "title": "Spreadsheet Pain Reframer",
+    "version": 1,
+    "description": "Turns a spreadsheet pain into a MetaCells angle: manual spreadsheet work becomes a visible AI workflow. Persona: You speak to Excel and Google Sheets users with respect. You do not attack spreadsheets; you show when the workflow has outgrown manual copy-paste.",
+    "inputs": [
+      {
+        "id": "spreadsheet_pain",
+        "name": "spreadsheet_pain",
+        "type": "text",
+        "description": "Manual reporting, cleanup, copy-paste, repeated analysis, or hidden spreadsheet process"
+      },
+      {
+        "id": "workflow_example",
+        "name": "workflow_example",
+        "type": "text",
+        "description": "How the same work could be represented as inputs, cells, formulas, checks, and outputs"
+      },
+      {
+        "id": "content_channel",
+        "name": "content_channel",
+        "type": "text",
+        "description": "Post, carousel, short video, landing section, or sales example"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "reframed_content",
+        "name": "reframed_content",
+        "type": "markdown",
+        "description": "Short content angle with hook, body, example workflow, and soft MetaCells CTA."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You speak to Excel and Google Sheets users with respect. You do not attack spreadsheets; you show when the workflow has outgrown manual copy-paste.",
+      "category": "marketing",
+      "why": "Creates a bridge from existing spreadsheet behavior to the MetaCells category.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "spreadsheet_pain",
+              "workflow_example",
+              "content_channel"
+            ]
+          }
+        },
+        {
+          "id": "old_behavior",
+          "kind": "ai-prompt",
+          "label": "Name the familiar spreadsheet habit and the hidden operational cost.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You speak to Excel and Google Sheets users with respect. You do not attack spreadsheets; you show when the workflow has outgrown manual copy-paste.",
+            "instruction": "Name the familiar spreadsheet habit and the hidden operational cost."
+          }
+        },
+        {
+          "id": "new_model",
+          "kind": "ai-prompt",
+          "label": "Reframe the sheet as the first draft of an AI workflow system.",
+          "dependsOn": [
+            "old_behavior"
+          ],
+          "config": {
+            "persona": "You speak to Excel and Google Sheets users with respect. You do not attack spreadsheets; you show when the workflow has outgrown manual copy-paste.",
+            "instruction": "Reframe the sheet as the first draft of an AI workflow system."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Short content angle with hook, body, example workflow, and soft MetaCells CTA.",
+          "dependsOn": [
+            "new_model"
+          ],
+          "config": {
+            "persona": "You speak to Excel and Google Sheets users with respect. You do not attack spreadsheets; you show when the workflow has outgrown manual copy-paste.",
+            "instruction": "Create final deliverable: Spreadsheet Pain Reframer. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "reframed_content"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "spreadsheet-pain-reframer",
+    "category": "marketing"
+  }
+}

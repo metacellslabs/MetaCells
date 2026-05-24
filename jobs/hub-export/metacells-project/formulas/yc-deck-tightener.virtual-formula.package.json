@@ -1,0 +1,131 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "yc-deck-tightener",
+    "packageVersion": 1,
+    "title": "YC Deck Tightener",
+    "exportedAt": "2026-05-23T15:38:38.086Z",
+    "description": "Reviews a YC-style deck for clarity, narrative strength, missing proof, and sharper wording.",
+    "tags": [
+      "metacells",
+      "workflow",
+      "fundraising",
+      "fundraising-story-editor"
+    ]
+  },
+  "definition": {
+    "id": "yc-deck-tightener",
+    "name": "YC_DECK_TIGHTENER",
+    "title": "YC Deck Tightener",
+    "version": 1,
+    "description": "Reviews a YC-style deck for clarity, narrative strength, missing proof, and sharper wording. Persona: You are a blunt but useful fundraising story editor. You improve clarity and evidence without adding fake traction or over-polished SaaS language.",
+    "inputs": [
+      {
+        "id": "deck_text",
+        "name": "deck_text",
+        "type": "text",
+        "description": "Current pitch deck, one-liner, problem, solution, market, traction, GTM, ask, and notes"
+      },
+      {
+        "id": "company_context",
+        "name": "company_context",
+        "type": "text",
+        "description": "Product status, demos, users, revenue, team, market, constraints, and current goals"
+      },
+      {
+        "id": "review_goals",
+        "name": "review_goals",
+        "type": "text",
+        "description": "Audience, stage, desired tone, length, and known weak sections"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "deck_review",
+        "name": "deck_review",
+        "type": "markdown",
+        "description": "Deck critique with revised copy suggestions, missing evidence, and priority fixes."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "ai-prompting",
+        "name": "AI prompting",
+        "description": "Uses persona-rich prompts to synthesize operational business deliverables."
+      },
+      {
+        "id": "workflow-ops",
+        "name": "Workflow operations",
+        "description": "Transforms messy work inputs into structured actions, briefs, and decisions."
+      }
+    ],
+    "defaults": {
+      "persona": "You are a blunt but useful fundraising story editor. You improve clarity and evidence without adding fake traction or over-polished SaaS language.",
+      "category": "fundraising",
+      "why": "Improves investor narrative before calls.",
+      "promptPattern": "Persona + source inputs + intermediate analysis + final operational deliverable"
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "collect-inputs",
+          "kind": "input",
+          "label": "Collect source data",
+          "dependsOn": [],
+          "config": {
+            "inputs": [
+              "deck_text",
+              "company_context",
+              "review_goals"
+            ]
+          }
+        },
+        {
+          "id": "deck_diagnosis",
+          "kind": "ai-prompt",
+          "label": "Identify unclear claims, weak proof, missing sequencing, and jargon.",
+          "dependsOn": [
+            "collect-inputs"
+          ],
+          "config": {
+            "persona": "You are a blunt but useful fundraising story editor. You improve clarity and evidence without adding fake traction or over-polished SaaS language.",
+            "instruction": "Identify unclear claims, weak proof, missing sequencing, and jargon."
+          }
+        },
+        {
+          "id": "section_rewrite",
+          "kind": "ai-prompt",
+          "label": "Propose sharper section-level edits and unanswered investor questions.",
+          "dependsOn": [
+            "deck_diagnosis"
+          ],
+          "config": {
+            "persona": "You are a blunt but useful fundraising story editor. You improve clarity and evidence without adding fake traction or over-polished SaaS language.",
+            "instruction": "Propose sharper section-level edits and unanswered investor questions."
+          }
+        },
+        {
+          "id": "final-output",
+          "kind": "ai-prompt",
+          "label": "Deck critique with revised copy suggestions, missing evidence, and priority fixes.",
+          "dependsOn": [
+            "section_rewrite"
+          ],
+          "config": {
+            "persona": "You are a blunt but useful fundraising story editor. You improve clarity and evidence without adding fake traction or over-polished SaaS language.",
+            "instruction": "Create final deliverable: YC Deck Tightener. Include assumptions, analysis, recommendations, next actions, risks, and copy-ready sections.",
+            "output": "deck_review"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "MetaCells",
+    "sourceWorkbookId": "metacells-project-workflows",
+    "sourceSheetId": "yc-deck-tightener",
+    "category": "fundraising"
+  }
+}
