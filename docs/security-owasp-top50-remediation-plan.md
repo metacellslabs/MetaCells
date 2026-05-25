@@ -408,10 +408,8 @@ P0 work should be completed before exposing this app to untrusted users or netwo
     - Acceptance:
       - Another local process cannot call desktop RPC without the launch secret.
 
-32. Remove committed runtime databases and debug artifacts.
+32. Remove committed runtime and debug artifacts.
     - Files:
-      - `metacells-state.db`
-      - `metacells-runtime.db`
       - `debug-log-blocks.json`
       - `output.gif`
       - `public/hello.pdf`

@@ -15,14 +15,6 @@ import {
   startJobsExecutionBackend as startInlineBackend,
 } from './inline.js';
 import {
-  enqueueJobToExecutionBackend as enqueueSqliteJob,
-  buildJobCancellationUpdate as buildSqliteCancellationUpdate,
-  ensureJobsExecutionBackendType as ensureSqliteType,
-  getActiveJobsSelector as getSqliteActiveJobsSelector,
-  getJobsBackendCapabilities as getSqliteCapabilities,
-  startJobsExecutionBackend as startSqliteBackend,
-} from './sqlite.js';
-import {
   normalizeJobsBackendKind,
   validateJobsBackendImplementation,
 } from './contract.js';
@@ -45,23 +37,14 @@ function getActiveBackend() {
         buildJobCancellationUpdate: buildJetStreamCancellationUpdate,
         startJobsExecutionBackend: startJetStreamBackend,
       })
-    : getJobsBackendKind() === 'inline'
-      ? validateJobsBackendImplementation('inline', {
-          enqueueJobToExecutionBackend: enqueueInlineJob,
-          ensureJobsExecutionBackendType: ensureInlineType,
-          getJobsBackendCapabilities: getInlineCapabilities,
-          getActiveJobsSelector: getInlineActiveJobsSelector,
-          buildJobCancellationUpdate: buildInlineCancellationUpdate,
-          startJobsExecutionBackend: startInlineBackend,
-        })
-      : validateJobsBackendImplementation('sqlite', {
-        enqueueJobToExecutionBackend: enqueueSqliteJob,
-        ensureJobsExecutionBackendType: ensureSqliteType,
-        getJobsBackendCapabilities: getSqliteCapabilities,
-        getActiveJobsSelector: getSqliteActiveJobsSelector,
-        buildJobCancellationUpdate: buildSqliteCancellationUpdate,
-        startJobsExecutionBackend: startSqliteBackend,
-        });
+    : validateJobsBackendImplementation('inline', {
+        enqueueJobToExecutionBackend: enqueueInlineJob,
+        ensureJobsExecutionBackendType: ensureInlineType,
+        getJobsBackendCapabilities: getInlineCapabilities,
+        getActiveJobsSelector: getInlineActiveJobsSelector,
+        buildJobCancellationUpdate: buildInlineCancellationUpdate,
+        startJobsExecutionBackend: startInlineBackend,
+      });
   return implementation;
 }
 

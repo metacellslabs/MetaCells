@@ -8323,6 +8323,130 @@ function shouldUseBulkRecomputeMode(options, changedSignals, explicitTargetCellM
   return false;
 }
 
+function normalizeRepairTargetCellIds(targetCellIds) {
+  if (!Array.isArray(targetCellIds)) return [];
+  const seen = new Set();
+  const normalized = [];
+  targetCellIds.forEach((cellId) => {
+    const nextCellId = String(cellId || '').trim().toUpperCase();
+    if (!nextCellId || seen.has(nextCellId)) return;
+    seen.add(nextCellId);
+    normalized.push(nextCellId);
+  });
+  return normalized;
+}
+
+function isRepairableRuntimeCell(cellRecord) {
+  const source = getCellSourceText(cellRecord);
+  if (!source || (!isExplicitAsyncAIFormula(source) && !source.trim().startsWith('@@'))) {
+    return false;
+  }
+  const state = getCellStateText(cellRecord);
+  if (state === 'pending' || state === 'stale' || state === 'error') return true;
+  const display = getCellDisplayValueText(cellRecord).toLowerCase();
+  const error = getCellErrorText(cellRecord).toLowerCase();
+  return (
+    display.includes('superseded by newer ai job') ||
+    error.includes('superseded by newer ai job') ||
+    display.includes('timed out waiting for job') ||
+    error.includes('timed out waiting for job')
+  );
+}
+
+function collectRepairTargetCellIds(workbook, activeSheetId, explicitTargetCellIds) {
+  const normalizedExplicit = normalizeRepairTargetCellIds(explicitTargetCellIds);
+  if (normalizedExplicit.length) return normalizedExplicit;
+  return listWorkbookSheetCellEntries(workbook, activeSheetId)
+    .filter((entry) => isRepairableRuntimeCell(entry && entry.cell))
+    .map((entry) => String(entry.cellId || '').toUpperCase())
+    .filter(Boolean);
+}
+
+async function cancelActiveSheetAIJobsForTargets({
+  sheetDocumentId,
+  activeSheetId,
+  targetCellIds,
+  staleAfterMs,
+  cancelActiveJobs,
+}) {
+  const normalizedSheetDocumentId = String(sheetDocumentId || '').trim();
+  const normalizedActiveSheetId = String(activeSheetId || '').trim();
+  const normalizedTargets = normalizeRepairTargetCellIds(targetCellIds);
+  if (!normalizedSheetDocumentId || !normalizedActiveSheetId || !normalizedTargets.length) {
+    return 0;
+  }
+  const selector = {
+    type: 'ai.request_chat',
+    status: {
+      $in: [
+        JOB_STATUS.QUEUED,
+        JOB_STATUS.LEASED,
+        JOB_STATUS.RUNNING,
+        JOB_STATUS.RETRYING,
+      ],
+    },
+    'payload.queueMeta.sheetDocumentId': normalizedSheetDocumentId,
+    'payload.queueMeta.activeSheetId': normalizedActiveSheetId,
+    'payload.queueMeta.sourceCellId': { $in: normalizedTargets },
+  };
+  if (cancelActiveJobs !== true) {
+    const cutoffMs = Date.now() - Math.max(60_000, Number(staleAfterMs) || 10 * 60_000);
+    selector.updatedAt = { $lte: new Date(cutoffMs) };
+  }
+  const cancelledAt = new Date();
+  const result = await Jobs.updateAsync(
+    selector,
+    {
+      $set: {
+        status: JOB_STATUS.CANCELLED,
+        updatedAt: cancelledAt,
+        completedAt: cancelledAt,
+        lastError: 'Cancelled by stuck-cell repair',
+        lockUntil: null,
+      },
+      $unset: {
+        leaseTimeoutMs: '',
+        heartbeatIntervalMs: '',
+        lockToken: '',
+      },
+    },
+    { multi: true },
+  );
+  return Number(result || 0);
+}
+
+function markRepairTargetsStale(workbook, activeSheetId, targetCellIds) {
+  const changed = [];
+  normalizeRepairTargetCellIds(targetCellIds).forEach((cellId) => {
+    const existing = getWorkbookCellRecord(workbook, activeSheetId, cellId);
+    if (!existing || !isRepairableRuntimeCell(existing)) return;
+    setWorkbookCellRecord(workbook, activeSheetId, cellId, {
+      ...existing,
+      state: 'stale',
+      value: '',
+      displayValue: '',
+      displayShort: '',
+      displayTruncated: false,
+      error: '',
+      generatedBy: '',
+      runtime: {
+        ...(existing && existing.runtime && typeof existing.runtime === 'object'
+          ? existing.runtime
+          : {}),
+        state: 'stale',
+        value: '',
+        displayValue: '',
+        displayShort: '',
+        displayTruncated: false,
+        error: '',
+        generatedBy: '',
+      },
+    });
+    changed.push(cellId);
+  });
+  return changed;
+}
+
 export async function applyRuntimeWorkbookMutation({
   sheetDocumentId,
   activeSheetId = '',
@@ -9459,6 +9583,59 @@ registerMethods({
       documentRevision: toWorkbookRevision(persistedAt),
       runtimeRevision: toWorkbookRevision(persistedAt),
       acknowledgedClientMutationId: clientMutationId,
+    };
+  },
+
+  async 'sheets.repairStuckCells'(sheetId, activeSheetId, options) {
+    check(sheetId, String);
+    check(activeSheetId, String);
+    check(options, Match.Maybe(isPlainObject));
+    const opts = options && typeof options === 'object' ? options : {};
+    const sheetDocument = await requireAccessibleSheetDocument(sheetId, this);
+    const previousWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
+    const targetCellIds = collectRepairTargetCellIds(
+      previousWorkbook,
+      activeSheetId,
+      opts.targetCellIds,
+    );
+    if (!targetCellIds.length) {
+      return {
+        targetCellIds: [],
+        markedStaleCellIds: [],
+        cancelledJobCount: 0,
+        runtimeRevision: getRuntimeRevisionFromSheetDocument(sheetDocument),
+      };
+    }
+
+    const cancelledJobCount = await cancelActiveSheetAIJobsForTargets({
+      sheetDocumentId: sheetId,
+      activeSheetId,
+      targetCellIds,
+      staleAfterMs: opts.staleAfterMs,
+      cancelActiveJobs: opts.cancelActiveJobs === true,
+    });
+    const nextWorkbook = decodeWorkbookDocument(previousWorkbook);
+    const markedStaleCellIds = markRepairTargetsStale(
+      nextWorkbook,
+      activeSheetId,
+      targetCellIds,
+    );
+    let runtimeRevision = getRuntimeRevisionFromSheetDocument(sheetDocument);
+    if (markedStaleCellIds.length) {
+      const mutation = await applyRuntimeWorkbookMutation({
+        sheetDocumentId: sheetId,
+        activeSheetId,
+        debugTraceId: String(opts.traceId || 'repair-stuck-cells'),
+        previousWorkbook,
+        nextWorkbook,
+      });
+      runtimeRevision = String(mutation && mutation.runtimeRevision ? mutation.runtimeRevision : '');
+    }
+    return {
+      targetCellIds,
+      markedStaleCellIds,
+      cancelledJobCount,
+      runtimeRevision,
     };
   },
 

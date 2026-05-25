@@ -89,7 +89,7 @@ test('save success still fetches remote snapshot while socket is disconnected', 
   ]);
 });
 
-test('save conflict with a server revision retries the pending local patch', () => {
+test('save conflict with a server revision refreshes remotely and retries with backoff', () => {
   const result = reduceWorkbookSyncEvent(
     {
       lifecycle: 'saving',
@@ -114,7 +114,15 @@ test('save conflict with a server revision retries the pending local patch', () 
   assert.equal(result.state.flushScheduled, true);
   assert.equal(result.state.flushTimerActive, true);
   assert.equal(result.state.documentRevision, '2026-04-20T10:00:05.000Z');
-  assert.deepStrictEqual(result.effects, [{ type: 'SCHEDULE_SAVE_FLUSH' }]);
+  assert.equal(result.state.conflictRetryCount, 1);
+  assert.deepStrictEqual(result.effects, [
+    { type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' },
+    {
+      type: 'SCHEDULE_SAVE_FLUSH',
+      delayMs: 1000,
+      reason: 'save-conflict',
+    },
+  ]);
 });
 
 test('save conflict without a usable revision still requests a remote snapshot', () => {
@@ -136,10 +144,50 @@ test('save conflict without a usable revision still requests a remote snapshot',
     },
   );
 
-  assert.equal(result.state.lifecycle, 'conflicted');
+  assert.equal(result.state.lifecycle, 'ready');
   assert.equal(result.state.dirty, true);
-  assert.equal(result.state.flushScheduled, false);
+  assert.equal(result.state.flushScheduled, true);
   assert.deepStrictEqual(result.effects, [
     { type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' },
+    {
+      type: 'SCHEDULE_SAVE_FLUSH',
+      delayMs: 1000,
+      reason: 'save-conflict',
+    },
   ]);
+});
+
+test('repeated save conflicts use exponential backoff capped at eight seconds', () => {
+  let state = {
+    lifecycle: 'saving',
+    dirty: true,
+    localRevision: 2,
+    persistedRevision: 1,
+    saveInFlight: true,
+    flushScheduled: false,
+    flushTimerActive: false,
+    documentRevision: '2026-04-20T10:00:00.000Z',
+    runtimeRevision: '2026-04-20T10:00:00.000Z',
+    conflictRetryCount: 0,
+  };
+
+  const delays = [];
+  for (let i = 0; i < 5; i += 1) {
+    const result = reduceWorkbookSyncEvent(state, {
+      type: 'SAVE_CONFLICT',
+      documentRevision: '2026-04-20T10:00:05.000Z',
+    });
+    const retryEffect = result.effects.find(
+      (effect) => effect.type === 'SCHEDULE_SAVE_FLUSH',
+    );
+    delays.push(retryEffect && retryEffect.delayMs);
+    state = {
+      ...result.state,
+      saveInFlight: true,
+      flushScheduled: false,
+      flushTimerActive: false,
+    };
+  }
+
+  assert.deepStrictEqual(delays, [1000, 2000, 4000, 8000, 8000]);
 });

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { defineModel } from '../lib/orm.js';
 import {
   AppSettings,
@@ -30,11 +30,7 @@ const TestSheets = defineModel('sheets');
 process.env.METACELLS_VOICE_CALLS_ENABLED ||= '1';
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
 function snapshotEnv(keys) {

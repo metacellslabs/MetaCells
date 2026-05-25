@@ -1,13 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
-import path from 'node:path';
-import fs from 'node:fs/promises';
-
-import {
-  closeDatabase,
-  connectToDatabase,
-} from '../lib/db.js';
+import { withPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import {
   AppSettings,
   buildSettingsDocumentId,
@@ -20,14 +13,30 @@ import { invokeMethod } from '../lib/rpc.js';
 import { providerLooksConfigured } from '../imports/api/settings/provider-status.js';
 
 async function withTempDatabase(fn) {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-ai-provider-'));
-  const dbPath = path.join(tempDir, 'test.db');
+  return withPostgresTestDatabase(fn);
+}
+
+async function withEnv(values, fn) {
+  const previous = Object.fromEntries(
+    Object.keys(values).map((key) => [key, process.env[key]]),
+  );
+  Object.entries(values).forEach(([key, value]) => {
+    if (value == null) {
+      delete process.env[key];
+    } else {
+      process.env[key] = String(value);
+    }
+  });
   try {
-    await connectToDatabase(dbPath);
     await fn();
   } finally {
-    await closeDatabase();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    Object.entries(previous).forEach(([key, value]) => {
+      if (typeof value === 'undefined') {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    });
   }
 }
 
@@ -331,7 +340,7 @@ test('workbook provider picker matches text and vision capability defaults', () 
 });
 
 test('saving provider model preserves selected live catalog model', async () => {
-  await withTempDatabase(async () => {
+  await withEnv({ METACELLS_DESKTOP_RUNTIME: 'true' }, async () => withTempDatabase(async () => {
     await getSettingsDoc();
     await AppSettings.updateAsync(
       { _id: 'default' },
@@ -380,6 +389,44 @@ test('saving provider model preserves selected live catalog model', async () => 
 
     assert.equal(lmStudio.model, 'second-model');
     assert.equal(lmStudio.defaultModelId, 'second-model');
+  }));
+});
+
+test('settings payload exposes local AI providers only in desktop runtime', async () => {
+  await withTempDatabase(async () => {
+    await getSettingsDoc();
+
+    await withEnv({ METACELLS_DESKTOP_RUNTIME: null }, async () => {
+      const webSettings = await invokeMethod('settings.get');
+      assert.equal(
+        webSettings.availableAIProviders.some((provider) => provider.id === 'lm-studio'),
+        false,
+      );
+      assert.equal(
+        webSettings.availableAIProviders.some((provider) => provider.id === 'ollama'),
+        false,
+      );
+      assert.equal(
+        webSettings.aiProviders.some((provider) => provider.id === 'lm-studio'),
+        false,
+      );
+    });
+
+    await withEnv({ METACELLS_DESKTOP_RUNTIME: 'true' }, async () => {
+      const desktopSettings = await invokeMethod('settings.get');
+      assert.equal(
+        desktopSettings.availableAIProviders.some((provider) => provider.id === 'lm-studio'),
+        true,
+      );
+      assert.equal(
+        desktopSettings.availableAIProviders.some((provider) => provider.id === 'ollama'),
+        true,
+      );
+      assert.equal(
+        desktopSettings.aiProviders.some((provider) => provider.id === 'lm-studio'),
+        true,
+      );
+    });
   });
 });
 

@@ -4366,10 +4366,7 @@ async function runAIChatJob(job) {
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
         status: String(olderActiveJob.status || ''),
       });
-      return buildJobResultEnvelope('', {
-        reason: 'skip_duplicate_active',
-        providerFetch: false,
-      });
+      return deferJobExecution(2000, 'waiting for active duplicate AI job');
     }
     let dependencyBlock = null;
     if (!fastPreparedSheetAI) {
@@ -6390,56 +6387,6 @@ export async function enqueueAIImageRequest(
   queueMeta,
   options = {},
 ) {
-  if (getJobsBackendKind() === 'sqlite') {
-    const inlineTask = {
-      _id: `inline-image:${Date.now()}`,
-      createdAt: new Date(),
-      dedupeKey: cacheKey || '',
-      payload: {
-        prompt,
-        cacheKey,
-        fileName,
-        queueMeta,
-      },
-    };
-    try {
-      return await runAIImageJob(inlineTask);
-    } catch (error) {
-      const failureSource = buildFailedGeneratedImageAttachmentSource(
-        fileName,
-        error && error.message ? error.message : String(error),
-      );
-      const normalizedMeta = normalizeQueueMeta(queueMeta || null);
-      if (
-        normalizedMeta &&
-        normalizedMeta.sheetDocumentId &&
-        typeof applyQueuedSheetResultHook === 'function'
-      ) {
-        try {
-          await applyQueuedSheetResultHook(
-            {
-              ...normalizedMeta,
-              dedupeKey: String(cacheKey || '').trim(),
-            },
-            {
-              content: failureSource,
-              cacheKey: String(cacheKey || '').trim(),
-              cacheKind: 'ask',
-            },
-          );
-        } catch (hookError) {
-          log('method.ai.generateImage.inline_failure_apply.error', {
-            message:
-              hookError && hookError.message
-                ? hookError.message
-                : String(hookError),
-            sourceCellId: String(normalizedMeta.sourceCellId || '').trim().toUpperCase(),
-          });
-        }
-      }
-      return failureSource;
-    }
-  }
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
     'image',

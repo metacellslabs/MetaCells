@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { invokeMethod } from '../lib/rpc.js';
-import { Sheets } from '../imports/api/sheets/index.js';
+import { Sheets, applyRuntimeWorkbookMutation } from '../imports/api/sheets/index.js';
+import { Jobs, JOB_STATUS } from '../imports/api/jobs/index.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 import {
   hasUncomputedCells,
@@ -36,11 +37,7 @@ import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
 function createClassList(initialNames = []) {
@@ -166,6 +163,98 @@ test('compute conflict RPC errors are classified as recoverable refresh races', 
     }),
     false,
   );
+});
+
+test('sheets.repairStuckCells marks non-final AI cells stale and cancels active jobs', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Repair stuck cells workbook',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        A1: {
+          source: '@@ say hello',
+          value: '',
+          displayValue: '',
+          state: 'stale',
+          sourceVersion: 1,
+        },
+      },
+    },
+  };
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const runtimeWorkbook = createEmptyWorkbook();
+    runtimeWorkbook.tabs = workbook.tabs;
+    runtimeWorkbook.activeTabId = workbook.activeTabId;
+    runtimeWorkbook.sheets = {
+      'sheet-1': {
+        name: 'Sheet 1',
+        cells: {
+          A1: {
+            source: '@@ say hello',
+            value: '#AI_ERROR: Superseded by newer AI job for the same source cell',
+            displayValue: '#AI_ERROR: Superseded by newer AI job for the same source cell',
+            state: 'error',
+            sourceVersion: 1,
+            computedVersion: 1,
+            dependencyVersion: 1,
+          },
+        },
+      },
+    };
+    await applyRuntimeWorkbookMutation({
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      nextWorkbook: runtimeWorkbook,
+      suppressEvents: true,
+    });
+    const jobId = await Jobs.insertAsync({
+      type: 'ai.request_chat',
+      status: JOB_STATUS.RUNNING,
+      payload: {
+        queueMeta: {
+          sheetDocumentId,
+          activeSheetId: 'sheet-1',
+          sourceCellId: 'A1',
+        },
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const result = await invokeMethod(
+      'sheets.repairStuckCells',
+      sheetDocumentId,
+      'sheet-1',
+      {
+        targetCellIds: ['A1'],
+        cancelActiveJobs: true,
+      },
+    );
+
+    assert.deepStrictEqual(result.targetCellIds, ['A1']);
+    assert.deepStrictEqual(result.markedStaleCellIds, ['A1']);
+    assert.equal(result.cancelledJobCount, 1);
+    const repaired = await invokeMethod('sheets.one', sheetDocumentId);
+    assert.equal(repaired.workbook.sheets['sheet-1'].cells.A1.state, 'stale');
+    assert.equal(repaired.workbook.sheets['sheet-1'].cells.A1.displayValue, '');
+    const job = await Jobs.findOneAsync(jobId);
+    assert.equal(job.status, JOB_STATUS.CANCELLED);
+  } finally {
+    await Jobs.removeAsync({
+      'payload.queueMeta.sheetDocumentId': sheetDocumentId,
+    });
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
 });
 
 test('computeGrid runtime patch externalizes long text payloads for explicit target cells', async () => {

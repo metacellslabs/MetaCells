@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { invokeMethodWithContext, SYSTEM_METHOD_CONTEXT } from '../lib/rpc.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 import { updateSheetRuntimeFields } from '../imports/api/sheets/sheet-update-helpers.js';
@@ -13,11 +13,7 @@ const { readPublicWebsiteLinkHtml } = await import('../imports/api/sheets/index.
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
 test('public website links accept WEBSITE aliases such as WEBPAGE', async () => {

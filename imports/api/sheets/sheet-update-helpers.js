@@ -1,5 +1,5 @@
 import { defineModel } from '../../../lib/orm.js';
-import { withSqliteBusyRetry } from '../../../lib/db.js';
+import { withDatabaseBusyRetry } from '../../../lib/db.js';
 
 const SheetsWithoutTimestamps = defineModel('sheets', { timestamps: false });
 
@@ -25,7 +25,7 @@ export async function updateSheetDocumentFields(sheetId, options = {}) {
   if (nextSet.updatedAt === undefined) {
     nextSet.updatedAt = new Date();
   }
-  return withSqliteBusyRetry(() =>
+  return withDatabaseBusyRetry(() =>
     SheetsWithoutTimestamps.updateAsync(
       { _id: String(sheetId || '') },
       buildSheetUpdate(nextSet, nextUnset),
@@ -37,7 +37,7 @@ export async function updateSheetRuntimeFields(sheetId, options = {}) {
   const opts = isPlainObject(options) ? options : {};
   const nextSet = isPlainObject(opts.set) ? { ...opts.set } : {};
   const nextUnset = isPlainObject(opts.unset) ? { ...opts.unset } : {};
-  return withSqliteBusyRetry(() =>
+  return withDatabaseBusyRetry(() =>
     SheetsWithoutTimestamps.updateAsync(
       { _id: String(sheetId || '') },
       buildSheetUpdate(nextSet, nextUnset),

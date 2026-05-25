@@ -37,11 +37,60 @@ test('buildMentionTokenParts preserves text between mention tokens', () => {
   ]);
 });
 
+test('collectMentionTokenRanges includes raw, sheet, and channel mention types', () => {
+  assert.deepEqual(
+    collectMentionTokenRanges("Use _@'Sheet 1'!A4:B5, @Sheet 2!C7:9, and /email"),
+    [
+      {
+        start: 4,
+        end: 21,
+        token: "_@'Sheet 1'!A4:B5",
+        marker: '@',
+        body: "'Sheet 1'!A4:B5",
+        kind: 'raw-source',
+      },
+      {
+        start: 23,
+        end: 36,
+        token: '@Sheet 2!C7:9',
+        marker: '@',
+        body: 'Sheet 2!C7:9',
+        kind: 'mention',
+      },
+      {
+        start: 42,
+        end: 48,
+        token: '/email',
+        marker: '/',
+        body: 'email',
+        kind: 'channel',
+      },
+    ],
+  );
+});
+
 test('renderMentionTokensHtml highlights cell and named mentions', () => {
   var html = renderMentionTokensHtml('Use @A4, @@brief, and @D4:E4');
   assert.match(html, /<span class='mention-token-highlight'>@A4<\/span>/);
   assert.match(html, /<span class='mention-token-highlight'>@@brief<\/span>/);
   assert.match(html, /<span class='mention-token-highlight'>@D4:E4<\/span>/);
+});
+
+test('renderMentionTokensHtml highlights all edit-dialog mention forms', () => {
+  var html = renderMentionTokensHtml(
+    "Use _@A4, @@brief, @'Sheet 1'!B2:C3, @Sheet 2!D4:6, and /slack",
+  );
+  assert.match(html, /<span class='mention-token-highlight'>_@A4<\/span>/);
+  assert.match(html, /<span class='mention-token-highlight'>@@brief<\/span>/);
+  assert.match(
+    html,
+    /<span class='mention-token-highlight'>@&#39;Sheet 1&#39;!B2:C3<\/span>/,
+  );
+  assert.match(
+    html,
+    /<span class='mention-token-highlight'>@Sheet 2!D4:6<\/span>/,
+  );
+  assert.match(html, /<span class='mention-token-highlight'>\/slack<\/span>/);
 });
 
 test('renderMentionTokensHtml escapes html before inserting highlight spans', () => {

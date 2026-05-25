@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
-import path from 'node:path';
-import fs from 'node:fs/promises';
 
 import {
   closeDatabase,
@@ -13,6 +10,7 @@ import {
   getDatabaseBackendKind,
   resolveDatabaseBackendKind,
 } from '../lib/db.js';
+import { POSTGRES_TEST_DATABASE_URL } from './helpers/postgres-test-db.mjs';
 
 test('storage date envelopes do not produce invalid Date instances', () => {
   assert.equal(
@@ -22,22 +20,21 @@ test('storage date envelopes do not produce invalid Date instances', () => {
   assert.equal(encodeForStorage(new Date('not-a-date')), '');
 });
 
-test('database backend defaults to sqlite and exposes the document-store contract', async () => {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-db-backend-'));
-  const dbPath = path.join(tempDir, 'test.db');
+test('database backend defaults to postgres and exposes the document-store contract', async () => {
   const originalEnv = process.env.METACELLS_DB_BACKEND;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
 
   try {
     delete process.env.METACELLS_DB_BACKEND;
-    assert.equal(resolveDatabaseBackendKind(), 'sqlite');
+    process.env.DATABASE_URL = POSTGRES_TEST_DATABASE_URL;
+    assert.equal(resolveDatabaseBackendKind(), 'postgres');
 
-    const connection = await connectToDatabase(dbPath);
-    assert.equal(connection.backend, 'sqlite');
-    assert.equal(getDatabaseBackendKind(), 'sqlite');
+    const connection = await connectToDatabase();
+    assert.equal(connection.backend, 'postgres');
+    assert.equal(getDatabaseBackendKind(), 'postgres');
     assert.deepEqual(getDatabaseBackendContract(), {
-      kind: 'sqlite',
+      kind: 'postgres',
       documentStore: true,
-      nativeSqliteHandles: true,
       stores: ['state', 'runtime'],
       defaultStore: 'state',
       runtimeStore: 'runtime',
@@ -48,23 +45,31 @@ test('database backend defaults to sqlite and exposes the document-store contrac
     } else {
       process.env.METACELLS_DB_BACKEND = originalEnv;
     }
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
+    }
     await closeDatabase();
-    await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
 
 test('postgres backend selection requires an explicit managed database url', async () => {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-db-postgres-'));
-  const dbPath = path.join(tempDir, 'test.db');
+  const originalDatabaseUrl = process.env.DATABASE_URL;
 
   try {
+    delete process.env.DATABASE_URL;
     assert.equal(resolveDatabaseBackendKind({ backend: 'postgresql' }), 'postgres');
     await assert.rejects(
-      () => connectToDatabase({ backend: 'postgres', statePath: dbPath }),
-      /DATABASE_URL is required when METACELLS_DB_BACKEND=postgres/u,
+      () => connectToDatabase({ backend: 'postgres' }),
+      /DATABASE_URL is required for the Postgres database backend/u,
     );
   } finally {
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
+    }
     await closeDatabase();
-    await fs.rm(tempDir, { recursive: true, force: true });
   }
 });

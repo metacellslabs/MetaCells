@@ -52,6 +52,19 @@ function isWorkbookMediaReference(value) {
   return /^@/.test(normalizeText(value));
 }
 
+function looksLikeMediaReferenceName(value) {
+  const text = normalizeText(value).replace(/^@+/, '').toLowerCase();
+  return /(?:media|image|photo|video|asset|attachment|file)/.test(text);
+}
+
+function isWorkbookCellMention(value) {
+  const text = normalizeText(value);
+  return (
+    /^@[A-Za-z]+[0-9]+$/i.test(text) ||
+    /^@(?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)![A-Za-z]+[0-9]+$/i.test(text)
+  );
+}
+
 function withChannelRuntimeMeta(runtimeMeta, payload) {
   if (!runtimeMeta || typeof runtimeMeta !== 'object') return;
   runtimeMeta.displayValue = normalizeText(payload.statusText);
@@ -84,7 +97,7 @@ function buildFormulaExecute(buildPayload) {
 export const facebookChannelFormulaDefinitions = [
   defineFormula({
     name: 'FACEBOOK_POST',
-    signature: 'FACEBOOK_POST(text, [channel]) or FACEBOOK_POST(@MEDIA, text, [channel])',
+    signature: 'FACEBOOK_POST(text, [media], [channel]) or FACEBOOK_POST(@MEDIA, text, [channel])',
     summary:
       'Publishes a text, image, or video post to a connected Facebook Page.',
     effectPolicy: {
@@ -94,6 +107,8 @@ export const facebookChannelFormulaDefinitions = [
     examples: [
       '`=FACEBOOK_POST("Our launch update is live.")`',
       '`=FACEBOOK_POST(A2)`',
+      '`=FACEBOOK_POST(@text)`',
+      '`=FACEBOOK_POST(@text, @MEDIA)`',
       '`=FACEBOOK_POST(@MEDIA, "Our launch update is live.")`',
       '`=FACEBOOK_POST(@A2, B2)`',
       '`=FACEBOOK_POST(A2, "facebook")`',
@@ -104,19 +119,30 @@ export const facebookChannelFormulaDefinitions = [
       ]);
       recordMentionDependencies(engine, sheetId, options, argSources);
       const firstSource = normalizeText(argSources[0]);
-      const firstIsMediaRef = isWorkbookMediaReference(firstSource);
-      const body = firstIsMediaRef
-        ? scalarText(args, helpers, 1)
-        : scalarText(args, helpers, 0);
+      const secondSource = normalizeText(argSources[1]);
+      const firstValue = scalarText(args, helpers, 0);
+      const secondValue = scalarText(args, helpers, 1);
+      const secondIsMediaRef = isWorkbookMediaReference(secondSource);
+      const firstIsMediaRef =
+        isWorkbookMediaReference(firstSource) &&
+        (!firstValue ||
+          looksLikeMediaReferenceName(firstSource) ||
+          isWorkbookCellMention(firstSource));
+      const textFirst = !firstIsMediaRef;
+      const body = textFirst ? firstValue : secondValue;
       const channelLabel =
-        (firstIsMediaRef ? scalarText(args, helpers, 2) : scalarText(args, helpers, 1)) ||
+        (firstIsMediaRef
+          ? scalarText(args, helpers, 2)
+          : secondIsMediaRef
+            ? scalarText(args, helpers, 2)
+            : secondValue) ||
         FACEBOOK_CHANNEL_LABEL;
       if (!body) return null;
       return {
         kind: 'post',
         channelLabel,
         body,
-        mediaRef: firstIsMediaRef ? firstSource : '',
+        mediaRef: firstIsMediaRef ? firstSource : secondIsMediaRef ? secondSource : '',
         statusText: 'Publishing Facebook post...',
       };
     }),

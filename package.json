@@ -26,7 +26,8 @@
     "test:client:dsl": "node scripts/run-workbook-client-e2e.mjs",
     "test:client:profile:ai": "node scripts/run-workbook-client-e2e.mjs --script tests/e2e-profile/ai-request-profile.dsl --keep-auto-created-workbook",
     "typecheck:cell-state": "node node_modules/typescript/bin/tsc -p tsconfig.cell-state.json --pretty false",
-    "build": "node node_modules/vite/bin/vite.js build",
+    "build": "node scripts/desktop-build-all.cjs",
+    "build:frontend": "node node_modules/vite/bin/vite.js build",
     "export:frontend": "node scripts/export-frontend-repo.mjs",
     "check": "node scripts/run-checks.mjs",
     "preview": "node server.js",
@@ -35,6 +36,8 @@
     "desktop:dist:tauri": "node scripts/tauri-run.cjs build --config src-tauri/tauri.conf.json",
     "desktop:dist:tauri:mac": "node scripts/tauri-package-mac.cjs",
     "desktop:dist:tauri:win": "node scripts/tauri-package-win.cjs",
+    "desktop:dist:tauri:win:arm64": "node scripts/tauri-package-win.cjs arm64",
+    "desktop:dist:tauri:win:x64": "node scripts/tauri-package-win.cjs x64",
     "desktop:release:manifest": "node scripts/desktop-release-manifest.cjs",
     "desktop:rollout:test": "node tests/desktop-update-rollout-worker.test.mjs"
   },

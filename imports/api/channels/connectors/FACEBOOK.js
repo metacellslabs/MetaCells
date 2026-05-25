@@ -73,7 +73,7 @@ export default defineChannelConnector({
   help: [
     '**Connect a Facebook Page you manage** through the shared Meta app, or paste a Page token manually for testing.',
     'If one Facebook account manages multiple Pages, set **`Page ID`** before connecting so MetaCells binds the intended Page.',
-    'Use **`=FACEBOOK_POST(@media, caption, channel)`** for approved image or video posts, or omit media for text-only Page posts.',
+    'Use **`=FACEBOOK_POST(@text, @media, channel)`** for approved image or video posts, or omit media for text-only Page posts.',
     'Publishing uses the official **Graph API** for Page feed, photo, and video endpoints.',
     'MetaCells stores tokens **server-side only** and does not scrape Facebook or collect unrelated user data.',
   ],

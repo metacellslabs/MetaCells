@@ -4392,25 +4392,9 @@ const BIND_IP = String(process.env.BIND_IP || '').trim() || '0.0.0.0';
 const SERVER_STARTUP_MARKER = `${process.pid}:${Date.now()}`;
 
 function getDatabasePaths() {
-  const databaseBackend = String(process.env.METACELLS_DB_BACKEND || '').trim().toLowerCase();
-  if (databaseBackend === 'postgres' || databaseBackend === 'postgresql') {
-    return {
-      backend: 'postgres',
-      databaseUrl: String(process.env.DATABASE_URL || '').trim(),
-    };
-  }
-
-  const dataDir = path.join(__dirname, '.data', 'sqlite');
-  fs.mkdirSync(dataDir, { recursive: true });
-  const legacyPath = String(process.env.SQLITE_PATH || '').trim();
   return {
-    statePath:
-      String(process.env.SQLITE_STATE_PATH || '').trim() ||
-      path.join(dataDir, 'metacells-state.db'),
-    runtimePath:
-      String(process.env.SQLITE_RUNTIME_PATH || '').trim() ||
-      path.join(dataDir, 'metacells-runtime.db'),
-    legacyPath: legacyPath || path.join(dataDir, 'metacells.db'),
+    backend: 'postgres',
+    databaseUrl: String(process.env.DATABASE_URL || '').trim(),
   };
 }
 
@@ -4458,7 +4442,7 @@ async function main() {
   });
   const shouldRunLocalJobsWorker =
     getJobSettingsSync().workerEnabled &&
-    (isWorkerRuntime() || getJobsBackendKind() === 'sqlite');
+    isWorkerRuntime();
   registerJobsRuntimeHooks({
     isWorkerEnabled: () => shouldRunLocalJobsWorker,
   });

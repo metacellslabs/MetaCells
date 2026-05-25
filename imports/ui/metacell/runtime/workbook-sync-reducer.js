@@ -58,6 +58,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           deferredSheetData: null,
           deferredSyncKey: '',
           deferredReason: '',
+          conflictRetryCount: 0,
           lastError: null,
         },
         [],
@@ -173,6 +174,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
             Number(state.lastAckMutationId || 0),
             Number(event.acknowledgedClientMutationId || 0),
           ),
+          conflictRetryCount: 0,
           lastError: null,
         },
         effects,
@@ -185,7 +187,17 @@ export function reduceWorkbookSyncEvent(prevState, event) {
       );
       const dirty =
         Number(state.persistedRevision || 0) < Number(state.localRevision || 0);
-      const canRetry = !!(dirty && documentRevision);
+      const canRetry = !!dirty;
+      const retryCount = Number(state.conflictRetryCount || 0) + 1;
+      const retryDelayMs = Math.min(8000, 1000 * Math.pow(2, Math.min(3, retryCount - 1)));
+      const effects = [{ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' }];
+      if (canRetry) {
+        effects.push({
+          type: 'SCHEDULE_SAVE_FLUSH',
+          delayMs: retryDelayMs,
+          reason: 'save-conflict',
+        });
+      }
       return withEffects(
         {
           ...state,
@@ -195,11 +207,10 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           lifecycle: canRetry ? 'ready' : 'conflicted',
           documentRevision,
           dirty,
+          conflictRetryCount: retryCount,
           lastError: 'conflict',
         },
-        canRetry
-          ? [{ type: 'SCHEDULE_SAVE_FLUSH' }]
-          : [{ type: 'FETCH_REMOTE_SNAPSHOT', reason: 'save-conflict' }],
+        effects,
       );
     }
 
@@ -213,6 +224,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           flushTimerActive: dirty,
           lifecycle: 'ready',
           dirty,
+          conflictRetryCount: 0,
           lastError: String(event.message || 'save_failed'),
         },
         dirty ? [{ type: 'SCHEDULE_SAVE_FLUSH' }] : [],
@@ -323,6 +335,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           deferredSheetData: null,
           deferredSyncKey: '',
           deferredReason: '',
+          conflictRetryCount: 0,
           lastError: null,
         },
         [],

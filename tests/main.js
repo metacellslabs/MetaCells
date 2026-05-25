@@ -11590,7 +11590,7 @@ describe('metacells', function () {
       assert.strictEqual(workbookMentionsChannel(workbook, 'other'), false);
     });
 
-    it('runs durable jobs through the SQLite-backed worker', async function () {
+    it('runs durable jobs through the Postgres-backed worker', async function () {
       const { Jobs, registerJobHandler, enqueueDurableJobAndWait } =
         await import('../imports/api/jobs/index.js');
       registerJobHandler('test.echo', {
@@ -11742,16 +11742,14 @@ describe('metacells', function () {
       }
     });
 
-    it('exposes portable backend capabilities, selectors, and cancel updates across sqlite inline and jetstream', async function () {
+    it('exposes portable backend capabilities, selectors, and cancel updates across inline and jetstream', async function () {
       const {
         validateJobsBackendImplementation,
       } = await import('../imports/api/jobs/backend/contract.js');
-      const sqliteBackend = await import('../imports/api/jobs/backend/sqlite.js');
       const inlineBackend = await import('../imports/api/jobs/backend/inline.js');
       const jetstreamBackend = await import('../imports/api/jobs/backend/jetstream.js');
 
       const backends = [
-        ['sqlite', sqliteBackend],
         ['inline', inlineBackend],
         ['jetstream', jetstreamBackend],
       ];
@@ -11777,54 +11775,6 @@ describe('metacells', function () {
         assert.strictEqual(modifier.$set.status, 'cancelled');
         assert.strictEqual(modifier.$set.lastError, 'test cancel');
       });
-    });
-
-    it('wakes the sqlite backend through the enqueue contract without a signal bus', async function () {
-      const previousBackend = process.env.METACELLS_JOBS_BACKEND;
-      process.env.METACELLS_JOBS_BACKEND = 'sqlite';
-
-      try {
-        const {
-          enqueueJobToExecutionBackend,
-          ensureJobsExecutionBackendType,
-          getJobsBackendCapabilities,
-        } = await import('../imports/api/jobs/backend/index.js');
-
-        const wakeups = [];
-        await ensureJobsExecutionBackendType('test.sqlite.wakeup', {
-          onEnqueue: (request) => {
-            wakeups.push({
-              type: String(request && request.type ? request.type : ''),
-              jobId: String(request && request.jobId ? request.jobId : ''),
-            });
-            return true;
-          },
-        });
-
-        const accepted = await enqueueJobToExecutionBackend({
-          type: 'test.sqlite.wakeup',
-          jobId: 'sqlite-job-1',
-        });
-
-        assert.strictEqual(getJobsBackendCapabilities().needsLocalDrainWakeup, true);
-        assert.strictEqual(accepted, true);
-
-        await tick();
-        await tick();
-
-        assert.deepStrictEqual(wakeups, [
-          {
-            type: 'test.sqlite.wakeup',
-            jobId: 'sqlite-job-1',
-          },
-        ]);
-      } finally {
-        if (previousBackend === undefined) {
-          delete process.env.METACELLS_JOBS_BACKEND;
-        } else {
-          process.env.METACELLS_JOBS_BACKEND = previousBackend;
-        }
-      }
     });
 
     it('defers inline delivery until notBeforeAt from the enqueue contract', async function () {

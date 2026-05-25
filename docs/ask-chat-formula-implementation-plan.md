@@ -1,5 +1,13 @@
 # ASK Chat Formula Implementation Plan
 
+## Status
+
+Superseded for public formula shape by
+[ask-formula-rfc.md](ask-formula-rfc.md).
+
+This implementation plan still captures useful runtime integration notes, but the
+current product contract is `=ASK(@task)`, not `=ASK(@text, system_prompt)`.
+
 ## Goal
 
 Add a formula:

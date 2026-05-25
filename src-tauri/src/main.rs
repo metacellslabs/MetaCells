@@ -50,13 +50,6 @@ struct RuntimeManifest {
   postgres_pkglib_dir: String,
 }
 
-#[derive(Debug)]
-struct SqlitePaths {
-  state_path: PathBuf,
-  runtime_path: PathBuf,
-  legacy_path: PathBuf,
-}
-
 #[derive(Serialize)]
 struct DesktopUpdateStatus {
   available: bool,
@@ -508,21 +501,13 @@ fn start_dev_backend(
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
   set_startup_detail(window, "Prepared desktop log directory.");
-  let sqlite_legacy_path = data_root.join("metacells.db");
-  let sqlite_state_path = data_root.join("metacells-state.db");
-  let sqlite_runtime_path = data_root.join("metacells-runtime.db");
-  let sqlite_paths = SqlitePaths {
-    state_path: sqlite_state_path,
-    runtime_path: sqlite_runtime_path,
-    legacy_path: sqlite_legacy_path,
-  };
   let log_path = logs_dir.join("tauri-backend-dev.log");
   let node_binary = resolve_dev_node_binary();
   set_startup_detail(window, "Resolved local Node runtime.");
   write_bootstrap_log(
     app,
     &format!(
-      "start_dev_backend node={} server={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} log={}",
+      "start_dev_backend node={} server={} cwd={} url={} log={}",
       node_binary.display(),
       server_entry.display(),
       server_entry
@@ -530,9 +515,6 @@ fn start_dev_backend(
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
-      sqlite_paths.state_path.display(),
-      sqlite_paths.runtime_path.display(),
-      sqlite_paths.legacy_path.display(),
       log_path.display()
     ),
   );
@@ -545,9 +527,16 @@ fn start_dev_backend(
       .parent()
       .ok_or_else(|| String::from("Failed to resolve dev server directory"))?,
     &app_url,
-    Some(&sqlite_paths),
     &log_path,
-    &[],
+    &[
+      ("METACELLS_DB_BACKEND", "postgres".to_string()),
+      (
+        "DATABASE_URL",
+        std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+          String::from("postgresql://metacells:metacells_dev@127.0.0.1:5433/metacells_dev")
+        }),
+      ),
+    ],
   )?;
 
   set_startup_detail(window, "Local backend process started.");
@@ -627,15 +616,6 @@ fn start_bundled_backend(
   fs::create_dir_all(&logs_dir)
     .map_err(|error| format!("Failed to create logs dir: {error}"))?;
   set_startup_detail(window, "Prepared desktop log directory.");
-  let sqlite_paths = if manifest.database_backend == "sqlite" {
-    Some(SqlitePaths {
-      state_path: data_root.join("metacells-state.db"),
-      runtime_path: data_root.join("metacells-runtime.db"),
-      legacy_path: data_root.join("metacells.db"),
-    })
-  } else {
-    None
-  };
   let nats_store_dir = data_root.join("nats").join("jetstream");
   fs::create_dir_all(&nats_store_dir)
     .map_err(|error| format!("Failed to create NATS store dir: {error}"))?;
@@ -647,7 +627,7 @@ fn start_bundled_backend(
   write_bootstrap_log(
     app,
     &format!(
-      "start_bundled_backend source_runtime={} staged_runtime={} node={} server={} worker={} nats={} cwd={} url={} sqlite_state={} sqlite_runtime={} sqlite_legacy={} nats_url={} nats_store={} db_backend={} log={} worker_log={} nats_log={} postgres_log={}",
+      "start_bundled_backend source_runtime={} staged_runtime={} node={} server={} worker={} nats={} cwd={} url={} nats_url={} nats_store={} db_backend={} log={} worker_log={} nats_log={} postgres_log={}",
       source_runtime_root.display(),
       runtime_root.display(),
       node_binary.display(),
@@ -659,18 +639,6 @@ fn start_bundled_backend(
         .map(|value| value.display().to_string())
         .unwrap_or_default(),
       app_url,
-      sqlite_paths
-        .as_ref()
-        .map(|paths| paths.state_path.display().to_string())
-        .unwrap_or_default(),
-      sqlite_paths
-        .as_ref()
-        .map(|paths| paths.runtime_path.display().to_string())
-        .unwrap_or_default(),
-      sqlite_paths
-        .as_ref()
-        .map(|paths| paths.legacy_path.display().to_string())
-        .unwrap_or_default(),
       nats_url,
       nats_store_dir.display(),
       manifest.database_backend,
@@ -682,33 +650,28 @@ fn start_bundled_backend(
   );
 
   let mut children = Vec::new();
-  let database_url = if manifest.database_backend == "postgres" {
-    set_startup_detail(window, "Launching bundled database...");
-    let postgres_port = get_free_port()?;
-    set_startup_detail(window, &format!("Allocated local database port {postgres_port}."));
-    let postgres_data_dir = data_root.join("postgres").join("data");
-    let postgres_socket_dir = std::env::temp_dir().join(format!("metacells-pg-{postgres_port}"));
-    fs::create_dir_all(&postgres_socket_dir)
-      .map_err(|error| format!("Failed to create Postgres socket dir: {error}"))?;
-    set_startup_detail(window, "Prepared database socket directory.");
-    let postgres_child = spawn_postgres_process(
-      &runtime_root,
-      &manifest,
-      &postgres_data_dir,
-      &postgres_socket_dir,
-      postgres_port,
-      &postgres_log_path,
-    )?;
-    set_startup_detail(window, "Bundled database process started.");
-    set_startup_detail(window, "Waiting for database TCP readiness...");
-    wait_for_tcp("127.0.0.1", postgres_port, STARTUP_TIMEOUT)?;
-    set_startup_detail(window, "Bundled database is ready.");
-    children.push(postgres_child);
-    Some(format!("postgresql://metacells@127.0.0.1:{postgres_port}/postgres"))
-  } else {
-    set_startup_detail(window, "Using bundled SQLite storage.");
-    None
-  };
+  set_startup_detail(window, "Launching bundled database...");
+  let postgres_port = get_free_port()?;
+  set_startup_detail(window, &format!("Allocated local database port {postgres_port}."));
+  let postgres_data_dir = data_root.join("postgres").join("data");
+  let postgres_socket_dir = std::env::temp_dir().join(format!("metacells-pg-{postgres_port}"));
+  fs::create_dir_all(&postgres_socket_dir)
+    .map_err(|error| format!("Failed to create Postgres socket dir: {error}"))?;
+  set_startup_detail(window, "Prepared database socket directory.");
+  let postgres_child = spawn_postgres_process(
+    &runtime_root,
+    &manifest,
+    &postgres_data_dir,
+    &postgres_socket_dir,
+    postgres_port,
+    &postgres_log_path,
+  )?;
+  set_startup_detail(window, "Bundled database process started.");
+  set_startup_detail(window, "Waiting for database TCP readiness...");
+  wait_for_tcp("127.0.0.1", postgres_port, STARTUP_TIMEOUT)?;
+  set_startup_detail(window, "Bundled database is ready.");
+  children.push(postgres_child);
+  let database_url = format!("postgresql://metacells@127.0.0.1:{postgres_port}/postgres");
 
   set_startup_detail(window, "Launching bundled broker...");
   let nats_child = spawn_nats_process(
@@ -733,10 +696,8 @@ fn start_bundled_backend(
     ("METACELLS_NATS_URL", nats_url.clone()),
     ("NATS_URL", nats_url.clone()),
   ];
-  if let Some(value) = database_url.as_ref() {
-    web_extra_env.push(("METACELLS_DB_BACKEND", "postgres".to_string()));
-    web_extra_env.push(("DATABASE_URL", value.clone()));
-  }
+  web_extra_env.push(("METACELLS_DB_BACKEND", "postgres".to_string()));
+  web_extra_env.push(("DATABASE_URL", database_url.clone()));
 
   set_startup_detail(window, "Launching bundled backend...");
   let child = spawn_backend_process(
@@ -746,7 +707,6 @@ fn start_bundled_backend(
       .parent()
       .ok_or_else(|| String::from("Failed to resolve bundled server directory"))?,
     &app_url,
-    sqlite_paths.as_ref(),
     &log_path,
     &web_extra_env,
   )?;
@@ -762,10 +722,8 @@ fn start_bundled_backend(
       ("METACELLS_NATS_URL", nats_url.clone()),
       ("NATS_URL", nats_url.clone()),
     ];
-    if let Some(value) = database_url.as_ref() {
-      worker_extra_env.push(("METACELLS_DB_BACKEND", "postgres".to_string()));
-      worker_extra_env.push(("DATABASE_URL", value.clone()));
-    }
+    worker_extra_env.push(("METACELLS_DB_BACKEND", "postgres".to_string()));
+    worker_extra_env.push(("DATABASE_URL", database_url.clone()));
 
     set_startup_detail(window, "Launching bundled worker...");
     let worker_child = spawn_backend_process(
@@ -775,7 +733,6 @@ fn start_bundled_backend(
         .parent()
         .ok_or_else(|| String::from("Failed to resolve bundled worker directory"))?,
       &app_url,
-      sqlite_paths.as_ref(),
       &worker_log_path,
       &worker_extra_env,
     )?;
@@ -1149,9 +1106,9 @@ fn read_runtime_manifest(runtime_root: &Path) -> Result<RuntimeManifest, String>
   if node_binary.is_empty() {
     return Err(String::from("Runtime manifest is missing node.binary"));
   }
-  if database_backend != "postgres" && database_backend != "sqlite" {
+  if database_backend != "postgres" {
     return Err(format!(
-      "Runtime manifest database.backend must be postgres or sqlite, got {}",
+      "Runtime manifest database.backend must be postgres, got {}",
       database_backend
     ));
   }
@@ -1182,7 +1139,6 @@ fn spawn_backend_process(
   server_entry: &Path,
   cwd: &Path,
   app_url: &str,
-  sqlite_paths: Option<&SqlitePaths>,
   log_path: &Path,
   extra_env: &[(&str, String)],
 ) -> Result<Child, String> {
@@ -1191,11 +1147,6 @@ fn spawn_backend_process(
   command.current_dir(cwd);
   command.env("PWD", cwd);
   command.env("PORT", app_url_port(app_url)?.to_string());
-  if let Some(paths) = sqlite_paths {
-    command.env("SQLITE_STATE_PATH", &paths.state_path);
-    command.env("SQLITE_RUNTIME_PATH", &paths.runtime_path);
-    command.env("SQLITE_PATH", &paths.legacy_path);
-  }
   command.env("BIND_IP", "127.0.0.1");
   command.stdin(Stdio::null());
   for (name, value) in extra_env.iter() {

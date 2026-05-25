@@ -1,12 +1,8 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   connectToDatabase,
   closeDatabase,
-  getDb,
-  deserializeDocument,
-  serializeDocument,
 } from '../lib/db.js';
+import { Collection } from '../lib/collections.js';
 import {
   VirtualFormulaRuns,
   VirtualFormulaRunSteps,
@@ -28,9 +24,15 @@ import {
 } from '../imports/api/virtual-formulas/payload-store.js';
 import { debugLog } from '../imports/lib/debug-log.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
+const RuntimeCollections = new Map();
+
+function runtimeCollection(collectionName) {
+  const normalizedName = String(collectionName || '').trim();
+  if (!RuntimeCollections.has(normalizedName)) {
+    RuntimeCollections.set(normalizedName, new Collection(normalizedName, { store: 'runtime' }));
+  }
+  return RuntimeCollections.get(normalizedName);
+}
 
 function compactLargeString(value, limit = 4096) {
   const text = String(value == null ? '' : value);
@@ -60,47 +62,21 @@ function stableSize(value) {
   return Buffer.byteLength(JSON.stringify(value == null ? null : value), 'utf8');
 }
 
-function loadRuntimeDocument(collectionName, id) {
-  const row = getDb('runtime')
-    .prepare(
-      `
-        SELECT doc
-        FROM documents
-        WHERE collection_name = ? AND id = ?
-        LIMIT 1
-      `,
-    )
-    .get(String(collectionName || ''), String(id || ''));
-  return row && row.doc ? deserializeDocument(row.doc) : null;
+async function loadRuntimeDocument(collectionName, id) {
+  return runtimeCollection(collectionName).findOneAsync(String(id || ''));
 }
 
-function updateRuntimeDocument(collectionName, id, doc) {
-  getDb('runtime')
-    .prepare(
-      `
-        UPDATE documents
-        SET doc = ?
-        WHERE collection_name = ? AND id = ?
-      `,
-    )
-    .run(serializeDocument(doc), String(collectionName || ''), String(id || ''));
+async function updateRuntimeDocument(collectionName, id, doc) {
+  await runtimeCollection(collectionName).updateAsync(String(id || ''), { $set: doc });
 }
 
 async function compactJobsPayloads() {
-  const rows = getDb('runtime')
-    .prepare(
-      `
-        SELECT id
-        FROM documents
-        WHERE collection_name = 'jobs'
-      `,
-    )
-    .all();
+  const rows = await runtimeCollection('jobs').find({}, { fields: { _id: 1 } }).fetchAsync();
   let changed = 0;
   let savedBytes = 0;
   for (let index = 0; index < rows.length; index += 1) {
-    const rowId = String((rows[index] && rows[index].id) || '').trim();
-    const row = rowId ? loadRuntimeDocument('jobs', rowId) : null;
+    const rowId = String((rows[index] && rows[index]._id) || '').trim();
+    const row = rowId ? await loadRuntimeDocument('jobs', rowId) : null;
     if (!row) continue;
     const before = row.payload || {};
     const after = await externalizeJobPayloadValue(before, {
@@ -125,7 +101,7 @@ async function compactJobsPayloads() {
     ) {
       continue;
     }
-    updateRuntimeDocument('jobs', row._id || rowId, {
+    await updateRuntimeDocument('jobs', row._id || rowId, {
       ...row,
       payload: after,
       ...(hasResult ? { result: afterResult } : {}),
@@ -138,20 +114,12 @@ async function compactJobsPayloads() {
 }
 
 async function compactDeadLetterJobs() {
-  const rows = getDb('runtime')
-    .prepare(
-      `
-        SELECT id
-        FROM documents
-        WHERE collection_name = 'dead_letter_jobs'
-      `,
-    )
-    .all();
+  const rows = await runtimeCollection('dead_letter_jobs').find({}, { fields: { _id: 1 } }).fetchAsync();
   let changed = 0;
   let savedBytes = 0;
   for (let index = 0; index < rows.length; index += 1) {
-    const rowId = String((rows[index] && rows[index].id) || '').trim();
-    const row = rowId ? loadRuntimeDocument('dead_letter_jobs', rowId) : null;
+    const rowId = String((rows[index] && rows[index]._id) || '').trim();
+    const row = rowId ? await loadRuntimeDocument('dead_letter_jobs', rowId) : null;
     if (!row) continue;
     const beforePayload = row.payload || {};
     const nextPayload = await externalizeJobPayloadValue(beforePayload, {
@@ -171,7 +139,7 @@ async function compactDeadLetterJobs() {
     ) {
       continue;
     }
-    updateRuntimeDocument('dead_letter_jobs', row._id || rowId, {
+    await updateRuntimeDocument('dead_letter_jobs', row._id || rowId, {
       ...row,
       payload: nextPayload,
       snapshot: nextSnapshot,
@@ -183,38 +151,18 @@ async function compactDeadLetterJobs() {
   return { scanned: rows.length, changed, savedBytes };
 }
 
-function deleteRuntimeDocument(collectionName, id) {
-  return getDb('runtime')
-    .prepare(
-      `
-        DELETE FROM documents
-        WHERE collection_name = ? AND id = ?
-      `,
-    )
-    .run(String(collectionName || ''), String(id || '')).changes;
+async function deleteRuntimeDocument(collectionName, id) {
+  return runtimeCollection(collectionName).removeAsync(String(id || ''));
 }
 
 async function gcTerminalJobPayloadEntries() {
   const terminalStatuses = ['completed', 'failed', 'cancelled'];
-  const jobRows = getDb('runtime')
-    .prepare(
-      `
-        SELECT 'jobs' AS collectionName, id, doc
-        FROM documents
-        WHERE collection_name = 'jobs'
-          AND json_extract(doc, '$.status') IN ('completed', 'failed', 'cancelled')
-      `,
-    )
-    .all();
-  const deadLetterRows = getDb('runtime')
-    .prepare(
-      `
-        SELECT 'dead_letter_jobs' AS collectionName, id, doc
-        FROM documents
-        WHERE collection_name = 'dead_letter_jobs'
-      `,
-    )
-    .all();
+  const jobRows = (await runtimeCollection('jobs')
+    .find({ status: { $in: terminalStatuses } })
+    .fetchAsync()).map((doc) => ({ collectionName: 'jobs', id: doc._id, doc }));
+  const deadLetterRows = (await runtimeCollection('dead_letter_jobs')
+    .find({})
+    .fetchAsync()).map((doc) => ({ collectionName: 'dead_letter_jobs', id: doc._id, doc }));
   const rows = jobRows.concat(deadLetterRows);
   let scanned = 0;
   let changed = 0;
@@ -222,7 +170,7 @@ async function gcTerminalJobPayloadEntries() {
   let savedBytes = 0;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index] || {};
-    const doc = row.doc ? deserializeDocument(row.doc) : null;
+    const doc = row.doc || null;
     if (!doc) continue;
     const collectionName = String(row.collectionName || 'jobs').trim();
     if (
@@ -234,17 +182,17 @@ async function gcTerminalJobPayloadEntries() {
     scanned += 1;
     const ref = parseJobPayloadRef(doc.payload);
     if (!ref || !ref.entryId) continue;
-    const entry = loadRuntimeDocument('job_payload_entries', ref.entryId);
+    const entry = await loadRuntimeDocument('job_payload_entries', ref.entryId);
     const beforeBytes = stableSize(doc.payload || {}) + stableSize(entry || {});
     const nextPayload = buildJobPayloadSummary(doc.payload || {});
     delete nextPayload.__jobPayloadRef;
-    updateRuntimeDocument(collectionName, doc._id || row.id, {
+    await updateRuntimeDocument(collectionName, doc._id || row.id, {
       ...doc,
       payload: nextPayload,
       payloadGarbageCollectedAt: new Date(),
       updatedAt: doc.updatedAt || new Date(),
     });
-    const deleted = deleteRuntimeDocument('job_payload_entries', ref.entryId);
+    const deleted = await deleteRuntimeDocument('job_payload_entries', ref.entryId);
     const afterBytes = stableSize(nextPayload);
     changed += 1;
     deletedEntries += deleted ? 1 : 0;
@@ -374,10 +322,7 @@ async function compactTerminalVirtualRuns() {
 }
 
 async function main() {
-  const dbPath = process.env.SQLITE_PATH
-    ? String(process.env.SQLITE_PATH)
-    : path.join(appRoot, '.data', 'sqlite', 'metacells.db');
-  await connectToDatabase(dbPath);
+  await connectToDatabase({ backend: 'postgres', databaseUrl: process.env.DATABASE_URL });
 
   const jobsSummary = await compactJobsPayloads();
   const deadLettersSummary = await compactDeadLetterJobs();
@@ -391,16 +336,14 @@ async function main() {
     : await compactTerminalVirtualRuns();
 
   if (process.argv.includes('--vacuum')) {
-    const db = getDb('runtime');
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    db.exec('VACUUM;');
+    console.warn('--vacuum is ignored for Postgres-backed compaction; use PostgreSQL maintenance tooling if needed.');
   }
 
   debugLog(
     'compactDbHistory',
     JSON.stringify(
       {
-        dbPath,
+        databaseBackend: 'postgres',
         jobs: jobsSummary,
         deadLetters: deadLettersSummary,
         jobPayloadGc: jobPayloadGcSummary,

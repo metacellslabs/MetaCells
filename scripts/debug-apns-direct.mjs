@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { connect as connectHttp2, constants as http2Constants } from 'node:http2';
-import { DatabaseSync } from 'node:sqlite';
 import '../lib/load-env.js';
+import { closeDatabase, connectToDatabase } from '../lib/db.js';
+import { Collection } from '../lib/collections.js';
 
 function base64UrlEncode(value) {
   return Buffer.from(value).toString('base64url');
@@ -66,15 +67,12 @@ const topic = String(process.env.METACELLS_PUSH_APNS_TOPIC || 'com.metacells.app
 const privateKey = fs.readFileSync(keyPath, 'utf8');
 const providerToken = buildProviderToken({ teamId, keyId, privateKey });
 
-const db = new DatabaseSync('apps/app/.data/sqlite/metacells-state.db');
-const rows = db.prepare(
-  `SELECT id, doc
-   FROM documents
-   WHERE collection_name = 'mobile_push_devices'
-     AND json_extract(doc, '$.provider') = 'apns'
-   ORDER BY COALESCE(json_extract(doc, '$.updatedAt.__metacellsDate'), json_extract(doc, '$.updatedAt')) DESC`,
-).all().slice(0, 2);
-db.close();
+await connectToDatabase({ backend: 'postgres', databaseUrl: process.env.DATABASE_URL });
+const MobilePushDevices = new Collection('mobile_push_devices', { store: 'state' });
+const rows = await MobilePushDevices.find(
+  { provider: 'apns' },
+  { sort: { updatedAt: -1 }, limit: 2 },
+).fetchAsync();
 
 const payload = {
   aps: {
@@ -92,7 +90,7 @@ const payload = {
 
 const results = [];
 for (const row of rows) {
-  const doc = JSON.parse(row.doc);
+  const doc = row || {};
   const deviceToken = String(doc.pushToken || '');
   for (const endpoint of ['https://api.sandbox.push.apple.com', 'https://api.push.apple.com']) {
     try {
@@ -128,3 +126,4 @@ for (const row of rows) {
 }
 
 console.log(JSON.stringify(results, null, 2));
+await closeDatabase();

@@ -46,12 +46,44 @@ Do not copy the private key into source files, docs, release notes, logs, or scr
 
 ## Build
 
-Build the desktop package from `apps/app`:
+Build signed desktop packages from `apps/app`:
 
 ```sh
+npm run build
+```
+
+`npm run build` runs the frontend build, then builds the macOS package on macOS and the Windows
+package either on Windows or through a configured VMware Fusion Windows guest. The platform-specific
+commands remain available when only one bundle is needed:
+
+```sh
+npm run build:frontend
 npm run desktop:dist:tauri:mac
 npm run desktop:dist:tauri:win
+npm run desktop:dist:tauri:win:arm64
+npm run desktop:dist:tauri:win:x64
 ```
+
+`npm run desktop:dist:tauri:win` builds both Windows ARM64 and Windows x64 by default. To build a
+custom subset, set `METACELLS_WINDOWS_TARGETS=arm64`, `METACELLS_WINDOWS_TARGETS=x64`, or
+`METACELLS_WINDOWS_TARGETS=arm64,x64`.
+
+On macOS, set these variables before running `npm run build` to route the Windows build through
+VMware Fusion:
+
+```sh
+export METACELLS_WINDOWS_VM_VMX="/path/to/Windows.vmwarevm/Windows.vmx"
+export METACELLS_WINDOWS_VM_USER="<guest user>"
+export METACELLS_WINDOWS_VM_PASSWORD="<guest password>"
+export METACELLS_WINDOWS_VM_PROJECT_DIR="Z:\\MetaCells\\apps\\app"
+# Optional when Build Tools are installed in a non-default location:
+export METACELLS_WINDOWS_VM_VSDEVCMD="C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\Common7\\Tools\\VsDevCmd.bat"
+```
+
+`METACELLS_WINDOWS_VM_PROJECT_DIR` must be the path of this checkout as seen from inside the
+Windows guest. The guest must have Node, npm, Rust, Tauri prerequisites, and updater signing
+credentials configured. For targeted local work, `METACELLS_BUILD_DESKTOP_MAC=0` or
+`METACELLS_BUILD_DESKTOP_WINDOWS=0` skips one platform.
 
 With `bundle.createUpdaterArtifacts` enabled, Tauri also emits updater artifacts and matching
 `.sig` files. Upload both the installer files and the updater artifacts to the GitHub release.
@@ -175,7 +207,7 @@ Run the strongest local gate practical before dispatching the release workflow:
 
 ```sh
 npm run check
-npm run build
+npm run build:frontend
 npm run typecheck:cell-state
 npm run desktop:rollout:test
 ```

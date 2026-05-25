@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import {
   AppAuthOneTimeTokens,
   AppUsers,
@@ -19,11 +19,7 @@ import { registerAppAuthRoutes } from '../imports/api/auth/server.js';
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
 test('google user upsert marks only the first sign-in as firstSignIn', async () => {

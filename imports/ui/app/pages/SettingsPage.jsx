@@ -181,6 +181,7 @@ function filterVisibleAIProviders(providers) {
 }
 
 function getVisibleAIProvidersFromSettings(data) {
+  if (!data || typeof data !== 'object') return [];
   const registered =
     Array.isArray(data && data.availableAIProviders) && data.availableAIProviders.length
       ? data.availableAIProviders
@@ -302,11 +303,11 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const handledChannelOauthResultRef = useRef('');
   const [tabParam, setTabParam] = useSearchParam('tab');
+  const isDesktopApp = isTauriDesktopApp();
   const [registeredProviders, setRegisteredProviders] = useState(() =>
-    filterVisibleAIProviders(DEFAULT_AI_PROVIDERS),
+    filterVisibleAIProviders([]),
   );
   const registeredChannelConnectors = DEFAULT_CHANNEL_CONNECTORS;
-  const isDesktopApp = isTauriDesktopApp();
   const visibleSettingsTabs = isDesktopApp ? DESKTOP_SETTINGS_TABS : SETTINGS_TABS;
   const visibleSettingsTabIds = isDesktopApp ? DESKTOP_SETTINGS_TAB_IDS : SETTINGS_TAB_IDS;
   const defaultProviderId = String(
@@ -791,8 +792,11 @@ export function SettingsPage() {
       Array.isArray(settings && settings.aiProviders) ? settings.aiProviders : [],
     );
     const configuredActiveId = String((settings && settings.activeAIProviderId) || '');
+    const visibleProviderIds = new Set(
+      nextRegisteredProviders.map((provider) => String((provider && provider.id) || '')),
+    );
     const nextActiveId =
-      VISIBLE_AI_PROVIDER_IDS.has(configuredActiveId)
+      visibleProviderIds.has(configuredActiveId)
         ? configuredActiveId
         : String((nextRegisteredProviders[0] && nextRegisteredProviders[0].id) || '');
     setActiveProviderId(nextActiveId);

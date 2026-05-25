@@ -51,7 +51,7 @@ debugLog('startupJobsSettings', '[runtime] jobs.settings', {
 });
 const shouldRunLocalJobsWorker =
   getJobSettingsSync().workerEnabled &&
-  (isWorkerRuntime() || getJobsBackendKind() === 'sqlite');
+  isWorkerRuntime();
 registerJobsRuntimeHooks({
   isWorkerEnabled: () => shouldRunLocalJobsWorker,
 });

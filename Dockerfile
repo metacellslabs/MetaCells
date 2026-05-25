@@ -16,7 +16,7 @@ RUN npm ci
 FROM deps AS build
 
 COPY . .
-RUN npm run build \
+RUN npm run build:frontend \
   && node node_modules/typescript/bin/tsc -p server/tools/file-converter-npm/tsconfig.json
 
 FROM base AS runtime

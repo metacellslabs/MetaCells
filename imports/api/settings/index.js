@@ -27,6 +27,7 @@ import {
   INTERNAL_URL_PARSE_BASE,
   getPublicAppBaseUrl,
 } from '../../../lib/service-defaults.js';
+import { isDesktopRuntime } from '../../../lib/runtime-env.js';
 import {
   getVoiceCallFeatureDisabledMessage,
   isVoiceCallFeatureEnabled,
@@ -45,6 +46,7 @@ export const DEFAULT_ACTIVE_AI_PROVIDER =
   getRegisteredAIProviderById('openai');
 export const DEFAULT_LM_STUDIO_PROVIDER =
   getRegisteredAIProviderById('lm-studio');
+const DESKTOP_LOCAL_AI_PROVIDER_IDS = new Set(['lm-studio', 'ollama']);
 const DEFAULT_MARKETPLACE_URL = 'https://hub.metacells.dev';
 export const DEFAULT_HUB_PUBLISH_SETTINGS = {
   apiBaseUrl: DEFAULT_MARKETPLACE_URL,
@@ -645,10 +647,25 @@ function normalizeInstalledProviderPackageRecord(definition, runtimeState) {
   };
 }
 
-async function listAvailableAIProviders() {
+function filterAIProvidersForSettingsRuntime(providers, options = {}) {
+  const includeDesktopLocalProviders = options.includeDesktopLocalProviders === true;
+  return (Array.isArray(providers) ? providers : []).filter((provider) => {
+    const providerId = String((provider && provider.id) || '').trim();
+    if (!providerId) return false;
+    if (!includeDesktopLocalProviders && DESKTOP_LOCAL_AI_PROVIDER_IDS.has(providerId)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+async function listAvailableAIProviders(options = {}) {
   const builtInProviders = getRegisteredAIProviders().map((provider) =>
     normalizeProvider(provider, provider),
   );
+  const visibilityOptions = {
+    includeDesktopLocalProviders: options.includeDesktopLocalProviders === true,
+  };
   try {
     const { ProviderPackageDefinitions, ProviderRuntimeStates } = await import('../provider-packages/index.js');
     const [definitions, runtimeStates] = await Promise.all([
@@ -673,16 +690,19 @@ async function listAvailableAIProviders() {
       )
       .filter((item) => item && item.id);
     const seenIds = new Set();
-    return installedProviders
+    return filterAIProvidersForSettingsRuntime(
+      installedProviders
       .concat(builtInProviders)
       .filter((provider) => {
         const providerId = String(provider && provider.id ? provider.id : '').trim();
         if (!providerId || seenIds.has(providerId)) return false;
         seenIds.add(providerId);
         return true;
-      });
+      }),
+      visibilityOptions,
+    );
   } catch (_error) {
-    return builtInProviders;
+    return filterAIProvidersForSettingsRuntime(builtInProviders, visibilityOptions);
   }
 }
 
@@ -809,10 +829,11 @@ function normalizeProvider(provider, fallback, liveCatalog) {
   return nextProvider;
 }
 
-function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS, liveCatalogs) {
+function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS, liveCatalogs, options = {}) {
   const input = Array.isArray(providers) ? providers : [];
   const availableProviders = Array.isArray(catalog) && catalog.length ? catalog : DEFAULT_AI_PROVIDERS;
   const normalizedLiveCatalogs = normalizeProviderModelCatalogs(liveCatalogs);
+  const includeUnknownProviders = options.includeUnknownProviders !== false;
   const byId = new Map();
   const byType = new Map();
   const typeCounts = availableProviders.reduce((acc, provider) => {
@@ -835,45 +856,67 @@ function normalizeProviders(providers, catalog = DEFAULT_AI_PROVIDERS, liveCatal
     const matched = byId.get(provider.id) || byType.get(provider.type) || null;
     return normalizeProvider(matched, provider, normalizedLiveCatalogs[provider.id] || null);
   });
-  input.forEach((provider) => {
-    const providerId = String(provider && provider.id ? provider.id : '').trim();
-    if (!providerId) return;
-    const exists = normalized.some((item) => item && item.id === providerId);
-    if (!exists) {
-      normalized.push(
-        normalizeProvider(
-          provider,
-          provider,
-          normalizedLiveCatalogs[providerId] || null,
-        ),
-      );
-    }
-  });
+  if (includeUnknownProviders) {
+    input.forEach((provider) => {
+      const providerId = String(provider && provider.id ? provider.id : '').trim();
+      if (!providerId) return;
+      const exists = normalized.some((item) => item && item.id === providerId);
+      if (!exists) {
+        normalized.push(
+          normalizeProvider(
+            provider,
+            provider,
+            normalizedLiveCatalogs[providerId] || null,
+          ),
+        );
+      }
+    });
+  }
   return normalized;
 }
 
-async function getNormalizedSettingsDoc(rawSettings) {
+async function getNormalizedSettingsDoc(rawSettings, options = {}) {
   const settings = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
-  const availableAIProviders = await listAvailableAIProviders();
+  const publicSettingsPayload = options.publicSettingsPayload === true;
+  const availableAIProviders = await listAvailableAIProviders({
+    includeDesktopLocalProviders:
+      options.includeDesktopLocalProviders === true ||
+      (!publicSettingsPayload && isDesktopRuntime()),
+  });
   const aiProviderModelCatalogs = normalizeProviderModelCatalogs(
     settings.aiProviderModelCatalogs,
   );
-  const activeAIProviderId = String(
+  const configuredActiveAIProviderId = String(
     settings.activeAIProviderId ||
       DEFAULT_ACTIVE_AI_PROVIDER?.id ||
       DEFAULT_AI_PROVIDERS[0]?.id ||
       '',
   ).trim();
+  const activeAIProviderId =
+    publicSettingsPayload &&
+    !availableAIProviders.some(
+      (provider) => provider && provider.id === configuredActiveAIProviderId,
+    )
+      ? String(
+          DEFAULT_ACTIVE_AI_PROVIDER?.id ||
+            availableAIProviders[0]?.id ||
+            DEFAULT_AI_PROVIDERS[0]?.id ||
+            '',
+        ).trim()
+      : configuredActiveAIProviderId;
   return {
     ...settings,
     aiProviders: normalizeProviders(
       settings.aiProviders,
       availableAIProviders,
       aiProviderModelCatalogs,
+      { includeUnknownProviders: !publicSettingsPayload },
     ),
     defaultAIProviders: normalizeDefaultAIProviders(
       settings.defaultAIProviders,
-      normalizeProviders(settings.aiProviders, availableAIProviders, aiProviderModelCatalogs),
+      normalizeProviders(settings.aiProviders, availableAIProviders, aiProviderModelCatalogs, {
+        includeUnknownProviders: !publicSettingsPayload,
+      }),
       activeAIProviderId,
     ),
     activeAIProviderId,
@@ -881,6 +924,7 @@ async function getNormalizedSettingsDoc(rawSettings) {
       availableAIProviders,
       availableAIProviders,
       aiProviderModelCatalogs,
+      { includeUnknownProviders: false },
     ),
     aiProviderModelCatalogs,
     general: normalizeGeneralSettings(settings.general, settings.communicationChannels),
@@ -1998,7 +2042,12 @@ export async function initSettings() {
 registerMethods({
   async 'settings.get'() {
     const doc = await getSettingsDoc(this);
-    const normalized = redactOperatorManagedSettings(await getNormalizedSettingsDoc(doc));
+    const normalized = redactOperatorManagedSettings(
+      await getNormalizedSettingsDoc(doc, {
+        publicSettingsPayload: true,
+        includeDesktopLocalProviders: isDesktopRuntime(),
+      }),
+    );
     const userId = getSettingsContextUserId(this);
     const user = userId ? await AppUsersForSettingsMigration.findOneAsync({ _id: userId }) : null;
     return {

@@ -111,3 +111,35 @@ test('targeted retry dispatches a server refresh for collected cell ids only', (
   assert.equal(app.getRefreshCalls()[0].bypassPendingEdit, true);
   assert.equal(app.getRefreshCalls()[0].skipExpectedRevision, true);
 });
+
+test('targeted retry repairs stuck cells on the server before recompute when available', async () => {
+  const app = createRetryTestApp({
+    A1: { raw: '=ASK("x")', display: '...', computed: '...', state: 'pending' },
+  });
+  const repairCalls = [];
+  app.repairStuckCellsOnServer = function repairStuckCellsOnServer(
+    activeSheetId,
+    targetCellIds,
+    options,
+  ) {
+    repairCalls.push({ activeSheetId, targetCellIds, options });
+    return Promise.resolve({ ok: true });
+  };
+
+  const result = runTargetedStuckCellRetry(app, {
+    cancelActiveJobs: true,
+    staleAfterMs: 1234,
+  });
+  await result.request;
+
+  assert.equal(result.dispatched, true);
+  assert.deepStrictEqual(repairCalls, [
+    {
+      activeSheetId: 'sheet-1',
+      targetCellIds: ['A1'],
+      options: { cancelActiveJobs: true, staleAfterMs: 1234 },
+    },
+  ]);
+  assert.equal(app.getRefreshCalls().length, 1);
+  assert.deepStrictEqual(app.getRefreshCalls()[0].targetCellIds, ['A1']);
+});

@@ -27,18 +27,14 @@ import {
   buildCalcGraphRuntimeSnapshot,
   readCalcGraphRuntimeSnapshot,
 } from '../imports/api/sheets/calc-graph/in-memory-calc-graph.js';
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { WorkbookStorageAdapter } from '../imports/engine/workbook-storage-adapter.js';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
 test('buildRuntimeWorkbookSnapshot preserves named cells for runtime dependency checks', () => {

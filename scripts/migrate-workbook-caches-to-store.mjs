@@ -1,19 +1,9 @@
 #!/usr/bin/env node
 
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import {
-  closeDatabase,
-  connectToDatabase,
-  getDb,
-} from '../lib/db.js';
+import { closeDatabase, connectToDatabase } from '../lib/db.js';
 import {
   migrateAllSheetWorkbookCaches,
 } from '../imports/api/sheets/index.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
 
 function parseArgs(argv) {
   const args = Array.isArray(argv) ? argv : [];
@@ -52,26 +42,14 @@ function parseArgs(argv) {
 
 async function main() {
   const { sheetIds, limit, vacuum } = parseArgs(process.argv.slice(2));
-  const dbPaths = {
-    statePath: path.join(appRoot, '.data', 'sqlite', 'metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data', 'sqlite', 'metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data', 'sqlite', 'metacells.db'),
-  };
-
-  await connectToDatabase(dbPaths);
+  await connectToDatabase({ backend: 'postgres', databaseUrl: process.env.DATABASE_URL });
 
   const summary = await migrateAllSheetWorkbookCaches({
     sheetIds,
     limit,
   });
-
   if (vacuum) {
-    const stateDb = getDb('state');
-    const runtimeDb = getDb('runtime');
-    stateDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    runtimeDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    stateDb.exec('VACUUM;');
-    runtimeDb.exec('VACUUM;');
+    console.warn('--vacuum is ignored for Postgres-backed migrations; use PostgreSQL maintenance tooling if needed.');
   }
 
   console.log(

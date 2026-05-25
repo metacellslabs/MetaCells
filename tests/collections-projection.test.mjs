@@ -2,20 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { Collection } from '../lib/collections.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
-test('sqlite collection projection returns nested and object fields without full document shape', async () => {
+test('postgres collection projection returns nested and object fields without full document shape', async () => {
   await connectTestDb();
 
   const jobsCollection = new Collection('jobs', { store: 'runtime' });
@@ -63,7 +59,7 @@ test('sqlite collection projection returns nested and object fields without full
   assert.equal(Object.prototype.hasOwnProperty.call(row.payload, 'giantText'), false);
 });
 
-test('sqlite collection id mutations honor extra selector conditions', async () => {
+test('postgres collection id mutations honor extra selector conditions', async () => {
   await connectTestDb();
 
   const collection = new Collection('collection_fast_path_checks', { store: 'runtime' });
@@ -109,7 +105,7 @@ test('sqlite collection id mutations honor extra selector conditions', async () 
   assert.equal(await collection.findOneAsync(id), null);
 });
 
-test('sqlite collection mutations support simple non-id selectors', async () => {
+test('postgres collection mutations support simple non-id selectors', async () => {
   await connectTestDb();
 
   const collection = new Collection('collection_simple_selector_checks', { store: 'runtime' });
@@ -153,7 +149,7 @@ test('sqlite collection mutations support simple non-id selectors', async () => 
   assert.equal((await collection.findOneAsync(`${prefix}-c`)).value, 3);
 });
 
-test('sqlite collection removes documents with starts-with selectors', async () => {
+test('postgres collection removes documents with starts-with selectors', async () => {
   await connectTestDb();
 
   const collection = new Collection('collection_prefix_selector_checks', { store: 'runtime' });
@@ -184,7 +180,7 @@ test('sqlite collection removes documents with starts-with selectors', async () 
   assert.equal((await collection.findOneAsync(`${prefix}-c`)).ownerId, `${prefix}-other:job-c`);
 });
 
-test('sqlite collection supports SQL-filtered top-level $or selectors', async () => {
+test('postgres collection supports SQL-filtered top-level $or selectors', async () => {
   await connectTestDb();
 
   const collection = new Collection('collection_or_selector_checks', { store: 'runtime' });

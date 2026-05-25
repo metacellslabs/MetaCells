@@ -134,19 +134,37 @@ export function runTargetedStuckCellRetry(app, options) {
   if (!targetCellIds.length) {
     return { targetCellIds: [], dispatched: false };
   }
-  var result = requestRecompute(app, {
-    reason: 'manual-retry',
-    preferServerRefresh: true,
-    computeOptions: {
-      bypassPendingEdit: true,
-      skipExpectedRevision: true,
-      forceRefreshAI: opts.forceRefreshAI === true,
-      targetCellIds: targetCellIds,
-    },
-  });
+  var recompute = function () {
+    return requestRecompute(app, {
+      reason: 'manual-retry',
+      preferServerRefresh: true,
+      computeOptions: {
+        bypassPendingEdit: true,
+        skipExpectedRevision: true,
+        forceRefreshAI: opts.forceRefreshAI === true,
+        targetCellIds: targetCellIds,
+      },
+    });
+  };
+  var repairRequest = null;
+  if (opts.serverRepair !== false && typeof app.repairStuckCellsOnServer === 'function') {
+    repairRequest = Promise.resolve(
+      app.repairStuckCellsOnServer(getVisibleSheetId(app), targetCellIds, {
+        cancelActiveJobs: opts.cancelActiveJobs === true,
+        staleAfterMs: opts.staleAfterMs,
+      }),
+    ).catch(function () {
+      return null;
+    });
+  }
+  var request = repairRequest
+    ? repairRequest.then(function () {
+        return recompute();
+      })
+    : recompute();
   return {
     targetCellIds: targetCellIds,
-    dispatched: result !== false,
-    request: result,
+    dispatched: request !== false,
+    request: request,
   };
 }

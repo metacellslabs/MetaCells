@@ -21,22 +21,38 @@ export function collectMentionTokenRanges(value) {
   var text = String(value == null ? '' : value);
   if (!text) return [];
   var pattern =
-    /(^|[^@A-Za-z0-9_])(@@?)(\$?[A-Za-z]+\$?[0-9]+(?::\$?[A-Za-z]+\$?[0-9]+)?|[A-Za-z_][A-Za-z0-9_-]*)/g;
+    /(^|[^@A-Za-z0-9_:/<])((?:_)?@@?(?:(?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!)?\$?[A-Za-z]+\$?[0-9]+(?::\$?[A-Za-z]+\$?[0-9]+|:\$?[0-9]+)?|(?:_)?@@?[A-Za-z_][A-Za-z0-9_-]*|\/[A-Za-z][A-Za-z0-9_-]*)/g;
   var ranges = [];
   var match;
   while ((match = pattern.exec(text))) {
     var start = match.index;
     var leading = String(match[1] || '');
-    var marker = String(match[2] || '');
-    var tokenBody = String(match[3] || '');
+    var token = String(match[2] || '');
     var tokenStart = start + leading.length;
+    var marker = '@';
+    var bodyStart = 1;
+    var kind = 'mention';
+    if (token.charAt(0) === '/') {
+      marker = '/';
+      bodyStart = 1;
+      kind = 'channel';
+    } else {
+      var markerStart = token.indexOf('@');
+      marker = token.slice(markerStart, markerStart + 2) === '@@' ? '@@' : '@';
+      bodyStart = markerStart + marker.length;
+      if (markerStart > 0) {
+        kind = 'raw-source';
+      } else if (marker === '@@') {
+        kind = 'hidden-context';
+      }
+    }
     ranges.push({
       start: tokenStart,
-      end: tokenStart + marker.length + tokenBody.length,
-      token: marker + tokenBody,
+      end: tokenStart + token.length,
+      token: token,
       marker: marker,
-      body: tokenBody,
-      kind: marker === '@@' ? 'hidden-context' : 'mention',
+      body: token.slice(bodyStart),
+      kind: kind,
     });
   }
   return ranges;

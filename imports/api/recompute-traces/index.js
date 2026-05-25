@@ -1,5 +1,5 @@
 import { defineModel } from '../../../lib/orm.js';
-import { isSqliteBusyError, withSqliteBusyRetry } from '../../../lib/db.js';
+import { isTransientDatabaseError, withDatabaseBusyRetry } from '../../../lib/db.js';
 import { debugLog } from '../../lib/debug-log.js';
 
 export const RecomputeTraces = defineModel('recompute_traces', {
@@ -86,14 +86,14 @@ export async function recordRecomputeTrace(entry) {
     createdAt: source.createdAt instanceof Date ? source.createdAt : new Date(),
   };
   try {
-    await withSqliteBusyRetry(() => RecomputeTraces.insertAsync(traceDoc), {
+    await withDatabaseBusyRetry(() => RecomputeTraces.insertAsync(traceDoc), {
       maxAttempts: 8,
       baseDelayMs: 50,
     });
     return true;
   } catch (error) {
-    if (isSqliteBusyError(error)) {
-      debugLog('recomputeTraces', '[recompute-traces] record skipped: sqlite busy', {
+    if (isTransientDatabaseError(error)) {
+      debugLog('recomputeTraces', '[recompute-traces] record skipped: database busy', {
         kind,
         reason: traceDoc.reason,
         strategy: traceDoc.strategy,

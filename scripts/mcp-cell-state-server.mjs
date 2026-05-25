@@ -662,8 +662,6 @@ async function runStatus(argumentsObject) {
       METACELLS_DEBUG_BASE_URL: normalizeOptionalString(process.env.METACELLS_DEBUG_BASE_URL),
       PORT: normalizeOptionalString(process.env.PORT),
       METACELLS_DB_BACKEND: normalizeOptionalString(process.env.METACELLS_DB_BACKEND),
-      SQLITE_STATE_PATH: normalizeOptionalString(process.env.SQLITE_STATE_PATH),
-      SQLITE_RUNTIME_PATH: normalizeOptionalString(process.env.SQLITE_RUNTIME_PATH),
       DATABASE_URL: process.env.DATABASE_URL ? '<configured>' : '',
       [AUTH_SESSION_JSON_ENV_NAME]: process.env[AUTH_SESSION_JSON_ENV_NAME] ? '<configured>' : '',
       [AUTH_SESSION_FILE_ENV_NAME]: process.env[AUTH_SESSION_FILE_ENV_NAME] ? '<configured>' : '',

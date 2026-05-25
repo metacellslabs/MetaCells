@@ -368,10 +368,18 @@
   line-height: var(--line-lg);
   font-size: var(--type-md);
   background: var(--panel);
+  color: var(--text);
+}
+
+.mention-token-input-mirror.cell-editor-overlay-mention-mirror
+  .mention-token-highlight {
+  color: var(--info-strong);
+  font-weight: 800;
 }
 
 .cell-editor-overlay-input.mention-token-highlight-control {
   background: transparent;
+  color: transparent;
   caret-color: var(--text);
 }
 

@@ -888,6 +888,21 @@ export class SpreadsheetApp {
     return runTargetedStuckCellRetry(this, options);
   }
 
+  repairStuckCellsOnServer(activeSheetId, targetCellIds, options) {
+    const sheetDocumentId = String(this.sheetDocumentId || '');
+    const sheetId = String(activeSheetId || this.activeSheetId || '');
+    if (!sheetDocumentId || !sheetId || !Array.isArray(targetCellIds) || !targetCellIds.length) {
+      return Promise.resolve(null);
+    }
+    const opts = options && typeof options === 'object' ? options : {};
+    return rpc('sheets.repairStuckCells', sheetDocumentId, sheetId, {
+      targetCellIds,
+      cancelActiveJobs: opts.cancelActiveJobs === true,
+      staleAfterMs: opts.staleAfterMs,
+      traceId: `client-retry-stuck:${Date.now()}`,
+    });
+  }
+
   getTargetedRetryCellIds(options) {
     return collectTargetedRetryCellIds(this, options);
   }

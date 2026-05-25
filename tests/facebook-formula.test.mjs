@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { connectToDatabase } from '../lib/db.js';
+import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
@@ -16,11 +16,7 @@ import { FacebookFormulaState } from '../imports/api/channels/server/handlers/fa
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
-  await connectToDatabase({
-    statePath: path.join(appRoot, '.data/sqlite/metacells-state.db'),
-    runtimePath: path.join(appRoot, '.data/sqlite/metacells-runtime.db'),
-    legacyPath: path.join(appRoot, '.data/sqlite/metacells.db'),
-  });
+  await connectToPostgresTestDatabase();
 }
 
 test('FACEBOOK_POST formula is registered as a channel formula', () => {
@@ -30,7 +26,7 @@ test('FACEBOOK_POST formula is registered as a channel formula', () => {
   assert.ok(definition, 'expected FACEBOOK_POST to be registered');
   assert.equal(
     definition.signature,
-    'FACEBOOK_POST(text, [channel]) or FACEBOOK_POST(@MEDIA, text, [channel])',
+    'FACEBOOK_POST(text, [media], [channel]) or FACEBOOK_POST(@MEDIA, text, [channel])',
   );
 });
 
@@ -108,6 +104,93 @@ test('FACEBOOK_POST formula accepts Instagram-style workbook media reference', (
   assert.deepEqual(mentionDependencies, [{ sheetId: 'sheet-1', text: '@B2' }]);
   assert.equal(runtimeMeta.channelFormulaInvocation.mediaRef, '@B2');
   assert.equal(runtimeMeta.channelFormulaInvocation.body, 'Launch day');
+  assert.equal(runtimeMeta.channelFormulaInvocation.channelLabel, 'facebook-main');
+});
+
+test('FACEBOOK_POST formula accepts named text reference without media', () => {
+  const definition = getRegisteredChannelFormulaDefinitions().find(
+    (item) => String(item && item.name) === 'FACEBOOK_POST',
+  );
+  assert.ok(definition, 'expected FACEBOOK_POST to be registered');
+
+  const runtimeMeta = {};
+  const mentionDependencies = [];
+  const result = definition.execute({
+    args: ['Launch day from named text'],
+    helpers: {
+      firstScalar(value) {
+        return value;
+      },
+    },
+    engine: {
+      getCellSourceValue() {
+        return '=FACEBOOK_POST(@text)';
+      },
+      splitFormulaArgumentList(text) {
+        return String(text || '').split(',').map((item) => item.trim().replace(/^"|"$/g, ''));
+      },
+      recordExplicitMentionDependenciesFromText(sheetId, text) {
+        mentionDependencies.push({ sheetId, text });
+      },
+      recordDependencyChannel() {},
+      getRuntimeMeta() {
+        return runtimeMeta;
+      },
+    },
+    options: {},
+    sheetId: 'sheet-1',
+    cellId: 'A1',
+  });
+
+  assert.equal(result, '...');
+  assert.deepEqual(mentionDependencies, [{ sheetId: 'sheet-1', text: '@text' }]);
+  assert.equal(runtimeMeta.channelFormulaInvocation.mediaRef, '');
+  assert.equal(runtimeMeta.channelFormulaInvocation.body, 'Launch day from named text');
+  assert.equal(runtimeMeta.channelFormulaInvocation.channelLabel, 'facebook');
+});
+
+test('FACEBOOK_POST formula accepts named text reference with optional media', () => {
+  const definition = getRegisteredChannelFormulaDefinitions().find(
+    (item) => String(item && item.name) === 'FACEBOOK_POST',
+  );
+  assert.ok(definition, 'expected FACEBOOK_POST to be registered');
+
+  const runtimeMeta = {};
+  const mentionDependencies = [];
+  const result = definition.execute({
+    args: ['Launch day from named text', '', 'facebook-main'],
+    helpers: {
+      firstScalar(value) {
+        return value;
+      },
+    },
+    engine: {
+      getCellSourceValue() {
+        return '=FACEBOOK_POST(@text, @media, "facebook-main")';
+      },
+      splitFormulaArgumentList(text) {
+        return String(text || '').split(',').map((item) => item.trim().replace(/^"|"$/g, ''));
+      },
+      recordExplicitMentionDependenciesFromText(sheetId, text) {
+        mentionDependencies.push({ sheetId, text });
+      },
+      recordDependencyChannel() {},
+      getRuntimeMeta() {
+        return runtimeMeta;
+      },
+    },
+    options: {},
+    sheetId: 'sheet-1',
+    cellId: 'A1',
+  });
+
+  assert.equal(result, '...');
+  assert.deepEqual(mentionDependencies, [
+    { sheetId: 'sheet-1', text: '@text' },
+    { sheetId: 'sheet-1', text: '@media' },
+  ]);
+  assert.equal(runtimeMeta.channelFormulaInvocation.mediaRef, '@media');
+  assert.equal(runtimeMeta.channelFormulaInvocation.body, 'Launch day from named text');
   assert.equal(runtimeMeta.channelFormulaInvocation.channelLabel, 'facebook-main');
 });
 

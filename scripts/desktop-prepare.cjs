@@ -327,6 +327,10 @@ function resolveNodeBinarySource() {
     return managedNodeBinary;
   }
 
+  if (targetPlatform === 'win32' && !isCrossTargetBuild()) {
+    return process.execPath;
+  }
+
   if (desktopMode === 'dev' && !isCrossTargetBuild()) {
     if (targetPlatform !== 'darwin' || isPortableMacNodeBinary(process.execPath)) {
       return process.execPath;
@@ -1069,7 +1073,7 @@ async function stageServerBundle() {
 
   const clientDistSrc = path.join(projectRoot, 'dist', 'client');
   if (!fs.existsSync(clientDistSrc)) {
-    await run('npm', ['run', 'build'], { cwd: projectRoot });
+    await run('npm', ['run', 'build:frontend'], { cwd: projectRoot });
   }
   if (!fs.existsSync(clientDistSrc)) {
     throw new Error('Missing dist/client after build; cannot stage desktop frontend');
@@ -1141,9 +1145,9 @@ function shouldBundlePostgres() {
 }
 
 function assertSupportedDesktopDatabaseBackend() {
-  if (shouldBundlePostgres() || desktopDatabaseBackend === 'sqlite') return;
+  if (shouldBundlePostgres()) return;
   throw new Error(
-    `Unsupported desktop database backend "${desktopDatabaseBackend}". Expected postgres or sqlite.`,
+    `Unsupported desktop database backend "${desktopDatabaseBackend}". Expected postgres.`,
   );
 }
 
@@ -1464,19 +1468,15 @@ function writeManifest(nodeInfo, natsInfo, postgresInfo) {
     broker: {
       natsServer: `nats/${path.basename(natsInfo.targetBinary)}`,
     },
-    database: postgresInfo
-      ? {
-          backend: 'postgres',
-          postgres: 'postgres/bin/postgres.masked',
-          initdb: 'postgres/bin/initdb.masked',
-          pgCtl: 'postgres/bin/pg_ctl.masked',
-          libDir: 'postgres/lib',
-          pkglibDir: 'postgres/lib',
-          masked: true,
-        }
-      : {
-          backend: 'sqlite',
-        },
+    database: {
+      backend: 'postgres',
+      postgres: 'postgres/bin/postgres.masked',
+      initdb: 'postgres/bin/initdb.masked',
+      pgCtl: 'postgres/bin/pg_ctl.masked',
+      libDir: 'postgres/lib',
+      pkglibDir: 'postgres/lib',
+      masked: true,
+    },
   };
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 }

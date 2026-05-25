@@ -170,6 +170,16 @@ export function createWorkbookSyncController(input) {
     }, 250);
   }
 
+  function scheduleSaveFlushEffect(effect) {
+    if (typeof window === 'undefined') return;
+    if (saveFlushTimer) return;
+    const delayMs = Math.max(250, Math.min(10000, Number(effect && effect.delayMs) || 250));
+    saveFlushTimer = window.setTimeout(() => {
+      saveFlushTimer = null;
+      dispatch({ type: 'SAVE_TIMER_FIRED' });
+    }, delayMs);
+  }
+
   function sendSave(effect) {
     if (
       !storage ||
@@ -295,7 +305,7 @@ export function createWorkbookSyncController(input) {
         }
 
         if (type === 'SCHEDULE_SAVE_FLUSH') {
-          scheduleSaveFlushTimer();
+          scheduleSaveFlushEffect(effect);
           return;
         }
 

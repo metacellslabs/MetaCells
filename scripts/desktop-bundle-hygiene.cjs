@@ -43,8 +43,6 @@ const SECRET_VALUE_PATTERNS = [
   /\b(?:OPENAI|ANTHROPIC|GEMINI|GOOGLE|STRIPE|AWS|SUPABASE|NEON)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY)\s*[:=]\s*["']?[A-Za-z0-9_./+=-]{16,}/,
 ];
 
-const allowSqliteBundle = process.env.METACELLS_DESKTOP_ALLOW_SQLITE_BUNDLE === '1';
-
 function walkFiles(rootPath) {
   const files = [];
   const stack = [rootPath];
@@ -86,10 +84,8 @@ function assertDesktopBundleHygiene(appBundlePath) {
   if (!databaseBackend) {
     throw new Error('Desktop runtime manifest is missing database.backend');
   }
-  if (databaseBackend === 'sqlite' && !allowSqliteBundle) {
-    throw new Error(
-      'Desktop bundle uses SQLite database backend. Set METACELLS_DESKTOP_ALLOW_SQLITE_BUNDLE=1 for an intentional SQLite desktop build.',
-    );
+  if (databaseBackend !== 'postgres') {
+    throw new Error(`Desktop bundle must use Postgres database backend, got "${databaseBackend}".`);
   }
 
   const offenders = [];

@@ -1,15 +1,9 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { defineModel } from '../lib/orm.js';
 import { connectToDatabase, closeDatabase } from '../lib/db.js';
 import {
   decodeWorkbookDocument,
   encodeWorkbookForDocument,
 } from '../imports/api/sheets/workbook-codec.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
 const Sheets = defineModel('sheets', { timestamps: false });
 
 function isPlainObject(value) {
@@ -98,12 +92,9 @@ function migrateWorkbook(workbookValue) {
 }
 
 async function main() {
-  const dbPath = process.env.SQLITE_PATH
-    ? String(process.env.SQLITE_PATH)
-    : path.join(appRoot, '.data', 'sqlite', 'metacells.db');
   const dryRun = process.argv.includes('--dry-run');
 
-  await connectToDatabase(dbPath);
+  await connectToDatabase({ backend: 'postgres', databaseUrl: process.env.DATABASE_URL });
 
   const docs = await Sheets.find(
     {},

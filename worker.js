@@ -71,25 +71,9 @@ async function withTimeout(promise, label, timeoutMs = WORKER_STARTUP_TIMEOUT_MS
 }
 
 function getDatabasePaths() {
-  const databaseBackend = String(process.env.METACELLS_DB_BACKEND || '').trim().toLowerCase();
-  if (databaseBackend === 'postgres' || databaseBackend === 'postgresql') {
-    return {
-      backend: 'postgres',
-      databaseUrl: String(process.env.DATABASE_URL || '').trim(),
-    };
-  }
-
-  const dataDir = path.join(__dirname, '.data', 'sqlite');
-  fs.mkdirSync(dataDir, { recursive: true });
-  const legacyPath = String(process.env.SQLITE_PATH || '').trim();
   return {
-    statePath:
-      String(process.env.SQLITE_STATE_PATH || '').trim() ||
-      path.join(dataDir, 'metacells-state.db'),
-    runtimePath:
-      String(process.env.SQLITE_RUNTIME_PATH || '').trim() ||
-      path.join(dataDir, 'metacells-runtime.db'),
-    legacyPath: legacyPath || path.join(dataDir, 'metacells.db'),
+    backend: 'postgres',
+    databaseUrl: String(process.env.DATABASE_URL || '').trim(),
   };
 }
 

@@ -507,7 +507,7 @@ async function getLatestAdvanceJobsForRun(runId) {
   };
 }
 
-function parseSqliteJsonValue(value) {
+function parseStoredJsonValue(value) {
   if (value == null || typeof value !== 'string') return value;
   const trimmed = value.trim();
   if (!trimmed) return '';
@@ -571,7 +571,7 @@ function normalizeRecentRunSummaryRow(row, definitionsById = new Map()) {
   const invocationArgs = Array.isArray(source.invocationArgs) ? source.invocationArgs : [];
   const firstInvocationArg = invocationArgs.length
     ? invocationArgs[0]
-    : parseSqliteJsonValue(source.firstInvocationArg);
+    : parseStoredJsonValue(source.firstInvocationArg);
   const invocationArgSummary = String(source.invocationArgSummary || '').trim();
   return {
     _id: String(source._id || source.id || '').trim(),
@@ -595,7 +595,7 @@ function normalizeRecentRunSummaryRow(row, definitionsById = new Map()) {
     statusText: compactLargeString(String(source.statusText || '').trim(), 240),
     currentStepId: String(source.currentStepId || '').trim(),
     currentPhase: String(source.currentPhase || '').trim(),
-    waitingOn: normalizeStringArray(source.waitingOn || parseSqliteJsonValue(source.waitingOn)),
+    waitingOn: normalizeStringArray(source.waitingOn || parseStoredJsonValue(source.waitingOn)),
     error: compactLargeString(String(source.error || '').trim(), 240),
     sheetDocumentId: String(source.sheetDocumentId || '').trim(),
     activeSheetId: String(source.activeSheetId || '').trim(),
