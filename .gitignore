@@ -39,6 +39,8 @@ npm-debug.log*
 # Builds
 dist/
 build/
+docs-site/.docusaurus/
+docs-site/build/
 .electron/
 *.log
 src-tauri/target/

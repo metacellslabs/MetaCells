@@ -23,6 +23,11 @@ const ActionRequestsPage = lazy(() =>
     default: module.ActionRequestsPage,
   })),
 );
+const MediaLibraryPage = lazy(() =>
+  import('./pages/MediaLibraryPage.jsx').then((module) => ({
+    default: module.MediaLibraryPage,
+  })),
+);
 const SheetPage = lazy(() =>
   import('./pages/SheetPage.jsx').then((module) => ({
     default: module.SheetPage,
@@ -110,6 +115,7 @@ export function buildAppRoutes(onOpenHelp) {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/actions" element={<ActionRequestsPage />} />
+      <Route path="/media" element={<MediaLibraryPage />} />
       <Route path="/hub" element={<MarketplacePage />} />
       <Route path="/marketplace/workbook/:workbookSlug" element={<MarketplacePage />} />
       <Route path="/marketplace/workbooks/:workbookSlug" element={<MarketplacePage />} />

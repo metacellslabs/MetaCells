@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { withPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
+import { Jobs, JobLogs, JOB_STATUS } from '../imports/api/jobs/index.js';
+import {
+  enqueueAIImageRequestAccepted,
+  registerAIQueueSheetRuntimeHooks,
+} from '../imports/api/ai/index.js';
+
+function stablePayloadHash(text) {
+  const source = String(text || '');
+  let hash = 2166136261;
+  for (let i = 0; i < source.length; i += 1) {
+    hash ^= source.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function buildMediaDedupeKey(type, queueMeta) {
+  const queueIdentity = [
+    queueMeta.sheetDocumentId,
+    queueMeta.activeSheetId || '',
+    String(queueMeta.sourceCellId || '').toUpperCase(),
+    queueMeta.formulaKind,
+    '',
+  ].join(':');
+  const payloadText = JSON.stringify({
+    messages: [],
+    queueMeta: {
+      queueIdentity,
+      formulaKind: String(queueMeta.formulaKind || ''),
+      outputFormat: '',
+      preparedCacheKey: '',
+      preparedCacheKind: '',
+      aiProviderOverride: null,
+      virtualFormula: null,
+      forceRefresh: false,
+      refreshNonce: '',
+    },
+  });
+  return `${type}:${queueIdentity}:${stablePayloadHash(payloadText)}`;
+}
+
+function buildWorkbook(cell) {
+  return {
+    version: 1,
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    activeTabId: 'sheet-1',
+    aiMode: 'auto',
+    namedCells: {},
+    sheets: {
+      'sheet-1': {
+        cells: {
+          A1: cell,
+        },
+      },
+    },
+    caches: {},
+    globals: {},
+  };
+}
+
+test('accepted media requests reuse completed dedupe jobs without logging completed hits', async () => {
+  await withPostgresTestDatabase(async () => {
+    const sheetDocumentId = `test-media-dedupe-${Date.now()}`;
+    const queueMeta = {
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      sourceCellId: 'A1',
+      formulaKind: 'image',
+      triggeredBy: 'auto',
+    };
+    const dedupeKey = buildMediaDedupeKey('image', queueMeta);
+    const jobId = `${sheetDocumentId}:job`;
+
+    registerAIQueueSheetRuntimeHooks({
+      loadSheetDocumentStorage: async (requestedSheetDocumentId) =>
+        requestedSheetDocumentId === sheetDocumentId
+          ? buildWorkbook({
+              source: '=IMAGE("reuse me")',
+              sourceType: 'formula',
+              value: '',
+              state: 'pending',
+            })
+          : null,
+    });
+
+    await Jobs.removeAsync({ _id: jobId });
+    await JobLogs.removeAsync({
+      $or: [
+        { jobId },
+        { 'details.dedupeKey': dedupeKey },
+      ],
+    });
+
+    try {
+      await Jobs.insertAsync({
+        _id: jobId,
+        type: 'ai.generate_image',
+        status: JOB_STATUS.COMPLETED,
+        attempts: 1,
+        dedupeKey,
+        payload: {
+          prompt: 'reuse me',
+          cacheKey: 'AI_IMAGE_CACHE:\n---\nreuse me',
+          fileName: 'reuse-me.png',
+          queueMeta,
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        completedAt: new Date(),
+      });
+
+      const accepted = await enqueueAIImageRequestAccepted(
+        'reuse me',
+        'AI_IMAGE_CACHE:\n---\nreuse me',
+        'reuse-me.png',
+        queueMeta,
+      );
+
+      assert.equal(accepted.accepted, true);
+      assert.equal(accepted.jobId, jobId);
+
+      const completedHitLogs = await JobLogs.find({
+        jobId,
+        event: 'dedupe_hit_completed',
+      }).fetchAsync();
+      assert.equal(completedHitLogs.length, 0);
+    } finally {
+      await Jobs.removeAsync({ _id: jobId });
+      await JobLogs.removeAsync({
+        $or: [
+          { jobId },
+          { 'details.dedupeKey': dedupeKey },
+        ],
+      });
+    }
+  });
+});

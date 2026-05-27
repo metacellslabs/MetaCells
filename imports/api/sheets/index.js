@@ -4,6 +4,9 @@ import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { logOperationalEvent } from '../../../lib/operational-log.js';
+import { getPublicAppBaseUrl } from '../../../lib/service-defaults.js';
+import { getAppAuthConfig } from '../auth/index.js';
+import { signHs256Token } from '../auth/token.js';
 import {
   buildExplicitTargetCellMap,
   buildTargetCellMap,
@@ -25,10 +28,12 @@ import {
   buildAttachmentSourceValue,
   createTextArtifact,
   getArtifactById,
+  getArtifactBinary,
   getArtifactText,
   parseAttachmentSourceValue,
   stripWorkbookAttachmentInlineData,
 } from '../artifacts/index.js';
+import { createImageAttachmentThumbnails } from '../files/image-thumbnail-pipeline.js';
 import {
   assertWorkbookHasNoInlineCacheEntries,
   externalizeWorkbookCacheEntriesAsync,
@@ -133,6 +138,10 @@ import { FormulaEngine } from '../../engine/formula-engine.js';
 import { AIService } from '../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
+import {
+  isSelectFormulaRaw,
+  parseSelectDisplayValue,
+} from '../../engine/formulas/select-runtime.js';
 import { GRID_COLS, GRID_ROWS } from '../../engine/constants.js';
 import { buildAttachmentLinksMarkdown } from '../channels/mentioning.js';
 import { createServerCellUpdateProfiler } from '../../lib/cell-update-profile.js';
@@ -477,6 +486,305 @@ function getSheetDocumentOwnerUserId(sheetDocument) {
       ? sheetDocument.ownerUserId
       : '',
   );
+}
+
+function normalizeMediaLibraryLimit(value) {
+  const parsed = parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 500;
+  return Math.min(Math.max(parsed, 1), 1000);
+}
+
+function normalizeMediaLibrarySize(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+function getArtifactMediaKind(artifact) {
+  const mimeType = String(artifact && artifact.mimeType || '').trim().toLowerCase();
+  const fileName = String(artifact && artifact.fileName || '').trim().toLowerCase();
+  if (mimeType.indexOf('image/') === 0 || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(fileName)) {
+    return 'image';
+  }
+  if (mimeType.indexOf('video/') === 0 || /\.(mp4|mov|webm|m4v)$/i.test(fileName)) {
+    return 'video';
+  }
+  if (mimeType === 'application/pdf' || /\.pdf$/i.test(fileName)) {
+    return 'pdf';
+  }
+  return '';
+}
+
+function isMediaLibraryThumbnailArtifact(artifact) {
+  const fileName = String(artifact && artifact.fileName || '').trim();
+  return /\.(cell|preview)\.(png|jpe?g|webp)$/i.test(fileName);
+}
+
+function buildMediaLibraryVariantFileName(fileName, variantKey) {
+  const raw = String(fileName || 'attachment').trim() || 'attachment';
+  const stem = raw.replace(/\.[^./\\]+$/, '') || 'attachment';
+  return `${stem}.${String(variantKey || 'preview').trim() || 'preview'}.png`;
+}
+
+function buildAbsoluteAppUrl(pathname) {
+  const pathText = String(pathname || '').trim();
+  if (/^https?:\/\//i.test(pathText)) return pathText;
+  const base = String(getPublicAppBaseUrl() || '').replace(/\/+$/g, '');
+  return `${base}${pathText.startsWith('/') ? '' : '/'}${pathText}`;
+}
+
+function buildMediaLibraryOwnerQuery(sheetIds, extra = {}) {
+  const ids = (Array.isArray(sheetIds) ? sheetIds : [])
+    .map((sheetId) => String(sheetId || '').trim())
+    .filter(Boolean);
+  if (!ids.length) return null;
+  return {
+    ...extra,
+    ownerType: 'workbook-cell',
+    $or: ids.map((sheetId) => ({ ownerId: { $startsWith: `${sheetId}:` } })),
+  };
+}
+
+function splitWorkbookCellOwnerId(ownerId) {
+  const parts = String(ownerId || '').split(':');
+  return {
+    sheetDocumentId: String(parts[0] || '').trim(),
+    sheetId: String(parts[1] || '').trim(),
+    cellId: String(parts[2] || '').trim().toUpperCase(),
+  };
+}
+
+function getPromptArtifactKey(ownerId, fileName) {
+  return `${String(ownerId || '').trim()}\n${String(fileName || '').trim()}.prompt.txt`;
+}
+
+async function maybeCreateMediaLibraryThumbnail(artifact) {
+  const source = artifact && typeof artifact === 'object' ? artifact : null;
+  if (!source) return null;
+  const ownerId = String(source.ownerId || '').trim();
+  if (!ownerId) return null;
+  try {
+    const binary = await getArtifactBinary(String(source._id || ''));
+    const buffer = binary && Buffer.isBuffer(binary.buffer) ? binary.buffer : null;
+    if (!buffer || !buffer.length) return null;
+    return await createImageAttachmentThumbnails({
+      buffer,
+      mimeType: String(binary.mimeType || source.mimeType || 'application/octet-stream'),
+      fileName: String(binary.fileName || source.fileName || 'artifact'),
+      owner: {
+        ownerType: 'workbook-cell',
+        ownerId,
+      },
+    });
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function requireAccessibleMediaArtifact(context, artifactId) {
+  assertSheetMethodContext(
+    context,
+    'Media library access requires an authenticated user',
+  );
+  await maybeClaimLegacySheetsForContext(context);
+  const normalizedArtifactId = String(artifactId || '').trim();
+  if (!normalizedArtifactId) {
+    throw new AppError('artifact-required', 'Media artifact id is required');
+  }
+  const artifact = await Artifacts.findOneAsync(
+    { _id: normalizedArtifactId },
+    {
+      fields: {
+        _id: 1,
+        kind: 1,
+        mimeType: 1,
+        fileName: 1,
+        ownerId: 1,
+        ownerType: 1,
+      },
+    },
+  );
+  if (!artifact || String(artifact.kind || '') !== 'binary') {
+    throw new AppError('artifact-not-found', 'Media artifact was not found');
+  }
+  if (String(artifact.ownerType || '') !== 'workbook-cell') {
+    throw new AppError('forbidden', 'Media artifact is not part of a workbook');
+  }
+  if (!getArtifactMediaKind(artifact) || isMediaLibraryThumbnailArtifact(artifact)) {
+    throw new AppError('unsupported-artifact', 'Media artifact cannot be shared');
+  }
+  const owner = splitWorkbookCellOwnerId(artifact.ownerId);
+  const sheetDocument = await Sheets.findOneAsync(
+    { _id: owner.sheetDocumentId },
+    { fields: { _id: 1, ownerUserId: 1 } },
+  );
+  if (!canAccessSheetDocument(sheetDocument, context)) {
+    throw new AppError('forbidden', 'Media artifact access is forbidden');
+  }
+  return artifact;
+}
+
+export async function createMediaPublicLink(context, artifactId) {
+  const artifact = await requireAccessibleMediaArtifact(context, artifactId);
+  const config = getAppAuthConfig();
+  const secret = String(config && config.secret || '').trim();
+  if (!secret) {
+    throw new AppError(
+      'public-link-unavailable',
+      'Public media links require app auth secret configuration',
+    );
+  }
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const token = signHs256Token(
+    {
+      iss: 'metacells-app',
+      typ: 'metacells-artifact-public',
+      artifactId: String(artifact._id || ''),
+      iat: nowSeconds,
+      exp: nowSeconds + 30 * 24 * 60 * 60,
+    },
+    secret,
+  );
+  const path = `${buildArtifactPath(artifact._id)}?public_token=${encodeURIComponent(token)}`;
+  return {
+    artifactId: String(artifact._id || ''),
+    publicUrl: buildAbsoluteAppUrl(path),
+    expiresAt: new Date((nowSeconds + 30 * 24 * 60 * 60) * 1000),
+  };
+}
+
+async function listMediaLibraryArtifacts(context, options = {}) {
+  assertSheetMethodContext(
+    context,
+    'Media library access requires an authenticated user',
+  );
+  await maybeClaimLegacySheetsForContext(context);
+  const ownerUserId = getMethodUserId(context);
+  const sheetRows = await Sheets.find(
+    isSheetOwnershipEnforced(context) ? { ownerUserId } : {},
+    {
+      fields: { _id: 1, name: 1, ownerUserId: 1, createdAt: 1, updatedAt: 1 },
+      sort: { updatedAt: -1, createdAt: -1 },
+    },
+  ).fetchAsync();
+  const sheetIds = sheetRows
+    .map((row) => String(row && row._id || '').trim())
+    .filter(Boolean);
+  if (!sheetIds.length) return [];
+
+  const sheetNameById = new Map(
+    sheetRows.map((row) => [
+      String(row && row._id || '').trim(),
+      String(row && row.name || 'Untitled').trim() || 'Untitled',
+    ]),
+  );
+  const limit = normalizeMediaLibraryLimit(options && options.limit);
+  const mediaQuery = buildMediaLibraryOwnerQuery(sheetIds, { kind: 'binary' });
+  const promptQuery = buildMediaLibraryOwnerQuery(sheetIds, { kind: 'text' });
+  const [binaryArtifacts, promptArtifacts] = await Promise.all([
+    Artifacts.find(mediaQuery, {
+      fields: {
+        _id: 1,
+        kind: 1,
+        mimeType: 1,
+        fileName: 1,
+        size: 1,
+        ownerId: 1,
+        ownerType: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      sort: { createdAt: -1 },
+      limit,
+    }).fetchAsync(),
+    Artifacts.find(promptQuery, {
+      fields: {
+        _id: 1,
+        fileName: 1,
+        ownerId: 1,
+        text: 1,
+        createdAt: 1,
+      },
+      sort: { createdAt: -1 },
+      limit: Math.max(limit * 2, 1000),
+    }).fetchAsync(),
+  ]);
+  const promptByOwnerAndName = new Map();
+  (Array.isArray(promptArtifacts) ? promptArtifacts : []).forEach((artifact) => {
+    const fileName = String(artifact && artifact.fileName || '').trim();
+    if (!/\.prompt\.txt$/i.test(fileName)) return;
+    const key = `${String(artifact && artifact.ownerId || '').trim()}\n${fileName}`;
+    if (!promptByOwnerAndName.has(key)) {
+      promptByOwnerAndName.set(key, String(artifact && artifact.text || ''));
+    }
+  });
+
+  const thumbnailByOwnerAndName = new Map();
+  (Array.isArray(binaryArtifacts) ? binaryArtifacts : []).forEach((artifact) => {
+    if (!isMediaLibraryThumbnailArtifact(artifact)) return;
+    const key = `${String(artifact && artifact.ownerId || '').trim()}\n${String(artifact && artifact.fileName || '').trim()}`;
+    if (!thumbnailByOwnerAndName.has(key)) {
+      thumbnailByOwnerAndName.set(key, {
+        _id: String(artifact && artifact._id || ''),
+        url: buildArtifactPath(artifact && artifact._id),
+        name: String(artifact && artifact.fileName || '').trim(),
+        type: String(artifact && artifact.mimeType || 'image/png').trim(),
+      });
+    }
+  });
+
+  const originalArtifacts = (Array.isArray(binaryArtifacts) ? binaryArtifacts : [])
+    .filter((artifact) => !isMediaLibraryThumbnailArtifact(artifact));
+  const missingThumbnailArtifacts = originalArtifacts
+    .filter((artifact) => {
+      const mediaKind = getArtifactMediaKind(artifact);
+      if (mediaKind !== 'image' && mediaKind !== 'video') return false;
+      const name = String(artifact && artifact.fileName || 'artifact').trim() || 'artifact';
+      return !thumbnailByOwnerAndName.has(
+        `${String(artifact && artifact.ownerId || '').trim()}\n${buildMediaLibraryVariantFileName(name, 'preview')}`,
+      );
+    })
+    .slice(0, 24);
+  for (const artifact of missingThumbnailArtifacts) {
+    const thumbnails = await maybeCreateMediaLibraryThumbnail(artifact);
+    const preview = normalizeAttachmentThumbnails(thumbnails)?.preview || null;
+    if (!preview) continue;
+    const key = `${String(artifact && artifact.ownerId || '').trim()}\n${String(preview.name || '').trim()}`;
+    thumbnailByOwnerAndName.set(key, {
+      _id: String(preview.binaryArtifactId || ''),
+      url: String(preview.url || ''),
+      name: String(preview.name || ''),
+      type: String(preview.type || 'image/png'),
+    });
+  }
+
+  return originalArtifacts
+    .map((artifact) => {
+      const fileType = getArtifactMediaKind(artifact);
+      if (!fileType) return null;
+      const owner = splitWorkbookCellOwnerId(artifact && artifact.ownerId);
+      const name = String(artifact && artifact.fileName || 'artifact').trim() || 'artifact';
+      const previewThumbnail = thumbnailByOwnerAndName.get(
+        `${String(artifact && artifact.ownerId || '').trim()}\n${buildMediaLibraryVariantFileName(name, 'preview')}`,
+      );
+      return {
+        _id: String(artifact && artifact._id || ''),
+        name,
+        type: String(artifact && artifact.mimeType || 'application/octet-stream').trim(),
+        fileType,
+        size: normalizeMediaLibrarySize(artifact && artifact.size),
+        createdAt: artifact && artifact.createdAt ? new Date(artifact.createdAt) : null,
+        updatedAt: artifact && artifact.updatedAt ? new Date(artifact.updatedAt) : null,
+        ownerId: String(artifact && artifact.ownerId || '').trim(),
+        sheetDocumentId: owner.sheetDocumentId,
+        sheetId: owner.sheetId,
+        cellId: owner.cellId,
+        workbookName: sheetNameById.get(owner.sheetDocumentId) || 'Untitled',
+        prompt: promptByOwnerAndName.get(getPromptArtifactKey(artifact && artifact.ownerId, name)) || '',
+        url: buildArtifactPath(artifact && artifact._id),
+        thumbnailUrl: String(previewThumbnail && previewThumbnail.url || ''),
+      };
+    })
+    .filter(Boolean);
 }
 
 function canAccessSheetDocument(sheetDocument, context) {
@@ -1919,16 +2227,23 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
   sheetDocumentId,
   sheetId,
   cellId,
+  options = {},
 ) {
   const source = attachment && typeof attachment === 'object' ? attachment : {};
   const payload = job && job.payload && typeof job.payload === 'object' ? job.payload : {};
-  const result = job && job.result && typeof job.result === 'object' ? job.result : {};
+  const resultAttachment = parseAttachmentSourceValue(job && job.result);
+  const result =
+    job && job.result && typeof job.result === 'object'
+      ? job.result
+      : resultAttachment || {};
   const binaryArtifactId = String(
     result.binaryArtifactId || payload.binaryArtifactId || '',
   ).trim();
   if (!binaryArtifactId) return null;
   const extractedContent =
-    job && Object.prototype.hasOwnProperty.call(job, 'result')
+    resultAttachment
+      ? String(resultAttachment.content || '')
+      : job && Object.prototype.hasOwnProperty.call(job, 'result')
       ? typeof job.result === 'object' && job.result
         ? String(job.result.content || '')
         : String(job.result == null ? '' : job.result)
@@ -2003,10 +2318,15 @@ async function buildResolvedAttachmentPayloadFromCompletedJob(
           String(sheetDocumentId || '').trim(),
           String(sheetId || '').trim(),
           String(cellId || '').trim().toUpperCase(),
-          'source',
+          String(options.ownerField || 'source').trim() || 'source',
         ].join(':'),
       },
-      fileName: `${String(binaryArtifact.fileName || source.name || 'attachment')}.txt`,
+      fileName: `${String(
+        (binaryArtifact && binaryArtifact.fileName) ||
+          result.name ||
+          source.name ||
+          'attachment',
+      )}.txt`,
     },
   );
 }
@@ -2062,7 +2382,9 @@ async function findLatestAttachmentJobsForRecovery(
     };
   }
   const selector = {
-    type: 'files.extract_content',
+    type: {
+      $in: ['files.extract_content', 'ai.generate_image', 'ai.generate_video'],
+    },
     'payload.queueMeta.sheetDocumentId': normalizedSheetDocumentId,
     'payload.queueMeta.activeSheetId': normalizedSheetId,
     'payload.queueMeta.sourceCellId': normalizedCellId,
@@ -2149,6 +2471,30 @@ async function findLatestAttachmentJobsForRecovery(
   };
 }
 
+function getPendingAttachmentRecoveryCandidate(cell) {
+  const sourceAttachment = parseAttachmentSourceValue(getCellSourceText(cell));
+  if (
+    sourceAttachment &&
+    (sourceAttachment.pending === true || sourceAttachment.converting === true)
+  ) {
+    return {
+      attachment: sourceAttachment,
+      field: 'source',
+    };
+  }
+  const valueAttachment = parseAttachmentSourceValue(getCellRuntimeValueText(cell));
+  if (
+    valueAttachment &&
+    (valueAttachment.pending === true || valueAttachment.converting === true)
+  ) {
+    return {
+      attachment: valueAttachment,
+      field: 'value',
+    };
+  }
+  return null;
+}
+
 async function reconcilePendingAttachmentJobsForSheetDocument(
   sheetDocumentId,
   sheetDocument,
@@ -2183,11 +2529,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
           return false;
         }
       }
-      const attachment = parseAttachmentSourceValue(getCellSourceText(cell));
-      return !!(
-        attachment &&
-        (attachment.pending === true || attachment.converting === true)
-      );
+      return !!getPendingAttachmentRecoveryCandidate(cell);
     },
   );
   if (!candidateEntries.length) {
@@ -2216,7 +2558,9 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
     if (!currentSheetId || !currentCellId) continue;
     const currentCell = getWorkbookCellRecord(nextWorkbook, currentSheetId, currentCellId);
     if (!currentCell) continue;
-    const attachment = parseAttachmentSourceValue(getCellSourceText(currentCell));
+    const candidate = getPendingAttachmentRecoveryCandidate(currentCell);
+    const attachment = candidate ? candidate.attachment : null;
+    const recoveryField = candidate ? String(candidate.field || 'source') : 'source';
     if (!attachment || (attachment.pending !== true && attachment.converting !== true)) {
       continue;
     }
@@ -2263,6 +2607,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
         normalizedSheetDocumentId,
         currentSheetId,
         currentCellId,
+        { ownerField: recoveryField === 'value' ? 'value' : 'source' },
       );
       payloadBuildMs += Date.now() - payloadStartedAt;
     }
@@ -2278,6 +2623,24 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
           currentCellId,
           failedJob.payload,
         );
+      }
+    }
+
+    if (!nextAttachment) {
+      const artifactMatch = await findLatestWorkbookCellOwnedArtifacts(
+        normalizedSheetDocumentId,
+        currentSheetId,
+        currentCellId,
+      );
+      if (artifactMatch) {
+        nextAttachment = buildRecoveredAttachmentFromOwnedArtifacts({
+          sheetDocumentId: normalizedSheetDocumentId,
+          sheetId: currentSheetId,
+          cellId: currentCellId,
+          currentAttachment: attachment,
+          textArtifact: artifactMatch.textArtifact,
+          binaryArtifact: artifactMatch.binaryArtifact,
+        });
       }
     }
 
@@ -2331,16 +2694,34 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
       continue;
     }
     const cellWriteStartedAt = Date.now();
-    await setWorkbookCellSourceCompact(
-      nextWorkbook,
-      currentSheetId,
-      currentCellId,
-      buildAttachmentSourceValue(nextAttachment),
-      {
+    const nextAttachmentSource = buildAttachmentSourceValue(nextAttachment);
+    if (recoveryField === 'value') {
+      const adapter = new WorkbookStorageAdapter(nextWorkbook, {
         sheetDocumentId: normalizedSheetDocumentId,
-        scope: 'runtime-workbook',
-      },
-    );
+      });
+      adapter.setComputedCellValue(
+        currentSheetId,
+        currentCellId,
+        nextAttachmentSource,
+        nextAttachment.error ? 'error' : 'resolved',
+        String(nextAttachment.error || ''),
+        {
+          displayValue: String(nextAttachment.name || '').trim(),
+        },
+      );
+      nextWorkbook = adapter.snapshot();
+    } else {
+      await setWorkbookCellSourceCompact(
+        nextWorkbook,
+        currentSheetId,
+        currentCellId,
+        nextAttachmentSource,
+        {
+          sheetDocumentId: normalizedSheetDocumentId,
+          scope: 'runtime-workbook',
+        },
+      );
+    }
     cellWriteMs += Date.now() - cellWriteStartedAt;
     if (!changedSheetIds[currentSheetId]) {
       changedSheetIds[currentSheetId] = true;
@@ -3000,6 +3381,19 @@ function buildRecoveredAttachmentFromOwnedArtifacts({
   };
 }
 
+function shouldRecoverAttachmentFromOwnedArtifacts(sourceText, attachment) {
+  const normalizedSource = String(sourceText || '').trim();
+  if (!normalizedSource) return true;
+  const source = attachment && typeof attachment === 'object' ? attachment : null;
+  if (!source) return false;
+  if (source.pending === true || source.converting === true) return true;
+  if (!String(source.error || '').trim()) return false;
+  return (
+    !String(source.binaryArtifactId || '').trim() &&
+    !String(source.contentArtifactId || '').trim()
+  );
+}
+
 async function recoverWorkbookAttachmentsFromOwnedArtifacts(
   sheetDocumentId,
   sheetDocument,
@@ -3014,7 +3408,7 @@ async function recoverWorkbookAttachmentsFromOwnedArtifacts(
   listWorkbookCellEntries(workbook).forEach(({ sheetId, cellId, cell }) => {
     const sourceText = getCellSourceText(cell);
     const attachment = parseAttachmentSourceValue(sourceText);
-    if (attachment && (attachment.pending === true || attachment.converting === true)) {
+    if (shouldRecoverAttachmentFromOwnedArtifacts(sourceText, attachment)) {
       candidateKeys.add(`${String(sheetId || '').trim()}:${String(cellId || '').trim().toUpperCase()}`);
     }
   });
@@ -3045,13 +3439,9 @@ async function recoverWorkbookAttachmentsFromOwnedArtifacts(
     const currentCell = getWorkbookCellRecord(workbook, sheetId, cellId);
     const currentSource = getCellSourceText(currentCell);
     const currentAttachment = parseAttachmentSourceValue(currentSource);
-    const shouldRecover =
-      !String(currentSource || '').trim() ||
-      !!(
-        currentAttachment &&
-        (currentAttachment.pending === true || currentAttachment.converting === true)
-      );
-    if (!shouldRecover) continue;
+    if (!shouldRecoverAttachmentFromOwnedArtifacts(currentSource, currentAttachment)) {
+      continue;
+    }
     const artifactMatch = await findLatestWorkbookCellOwnedArtifacts(
       normalizedSheetDocumentId,
       sheetId,
@@ -5077,8 +5467,18 @@ function isPortableRegionRef(ref) {
   return String(item.kind || '').trim().toLowerCase().includes('region');
 }
 
-function buildVirtualFormulaMobileFieldMetadata(ref, type) {
+function buildVirtualFormulaMobileFieldMetadata(ref, type, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
   const normalizedType = String(type || '').trim().toLowerCase();
+  if (normalizedType === 'select' || normalizedType === 'choice') {
+    return {
+      kind: 'select',
+      acceptsText: true,
+      acceptsFiles: false,
+      multipleFiles: false,
+      options: Array.isArray(opts.options) ? opts.options.slice() : [],
+    };
+  }
   if (isPortableRegionRef(ref) || normalizedType === 'region' || normalizedType === 'table') {
     return {
       kind: 'region',
@@ -5107,6 +5507,68 @@ function buildVirtualFormulaMobileFieldMetadata(ref, type) {
     acceptsFiles: false,
     multipleFiles: false,
   };
+}
+
+function resolveSelectInputControl(formulaEngine, storageService, sheetId, cellId) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  if (!normalizedSheetId || !normalizedCellId || !storageService) return null;
+  const displayControl = parseSelectDisplayValue(
+    typeof storageService.getCellDisplayValue === 'function'
+      ? storageService.getCellDisplayValue(normalizedSheetId, normalizedCellId)
+      : '',
+  );
+  if (displayControl) {
+    const selectedValue = String(
+      (typeof storageService.getCellComputedValue === 'function'
+        ? storageService.getCellComputedValue(normalizedSheetId, normalizedCellId)
+        : '') ||
+        displayControl.selectedValue ||
+        '',
+    );
+    const selectedItem =
+      displayControl.optionItems.find((option) => option.value === selectedValue) ||
+      displayControl.optionItems.find((option) => option.label === displayControl.selected) ||
+      displayControl.optionItems[0] ||
+      null;
+    return {
+      options: displayControl.options,
+      optionItems: displayControl.optionItems,
+      selected: selectedItem ? selectedItem.label : displayControl.selected,
+      selectedValue: selectedItem ? selectedItem.value : selectedValue,
+    };
+  }
+
+  const raw = String(
+    typeof storageService.getCellValue === 'function'
+      ? storageService.getCellValue(normalizedSheetId, normalizedCellId)
+      : '',
+  );
+  if (!isSelectFormulaRaw(raw) || !formulaEngine) return null;
+  const runtimeMeta = {};
+  try {
+    const selected = formulaEngine.evaluateCell(
+      normalizedSheetId,
+      normalizedCellId,
+      {},
+      { forceRefreshAI: false, runtimeMeta },
+    );
+    const evaluatedControl = parseSelectDisplayValue(runtimeMeta.displayValue);
+    if (!evaluatedControl) return null;
+    const selectedValue = String(selected || evaluatedControl.selectedValue || '');
+    const selectedItem =
+      evaluatedControl.optionItems.find((option) => option.value === selectedValue) ||
+      evaluatedControl.optionItems[0] ||
+      null;
+    return {
+      options: evaluatedControl.options,
+      optionItems: evaluatedControl.optionItems,
+      selected: selectedItem ? selectedItem.label : evaluatedControl.selected,
+      selectedValue: selectedItem ? selectedItem.value : selectedValue,
+    };
+  } catch (_error) {
+    return null;
+  }
 }
 
 function buildVirtualFormulaFieldSourceRef(ref) {
@@ -5309,6 +5771,15 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
     outputTargets.length,
     'output',
   );
+  const inputSelectControls = inputTargets.map((entry) => {
+    const source = entry && typeof entry === 'object' ? entry : {};
+    return resolveSelectInputControl(
+      formulaEngine,
+      storageService,
+      source.sheetId,
+      source.cellId,
+    );
+  });
   const requiredChannels = await resolveRequiredChannelsForFormula(
     sheetDocument,
     normalizedActiveSheetId,
@@ -5335,10 +5806,16 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
                 cellId: String(entry.cellId || '').trim().toUpperCase(),
               }
             : null);
-        const type = isPortableRegionRef(sourceRef)
+        const selectControl =
+          inputSelectControls[index] && typeof inputSelectControls[index] === 'object'
+            ? inputSelectControls[index]
+            : null;
+        const type = selectControl
+          ? 'select'
+          : isPortableRegionRef(sourceRef)
           ? 'region'
           : String(inputMetadata[index] && inputMetadata[index].type) || 'string';
-        return {
+        const field = {
           id: `input-${index + 1}`,
           name:
             String(inputMetadata[index] && inputMetadata[index].name) ||
@@ -5348,10 +5825,18 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
           description: String(
             (inputMetadata[index] && inputMetadata[index].description) || '',
           ).trim(),
-          defaultValue: '',
+          defaultValue: selectControl
+            ? String(selectControl.selectedValue || selectControl.selected || '')
+            : '',
           sourceRef,
-          mobile: buildVirtualFormulaMobileFieldMetadata(sourceRef, type),
+          mobile: buildVirtualFormulaMobileFieldMetadata(sourceRef, type, {
+            options: selectControl ? selectControl.optionItems || selectControl.options : [],
+          }),
         };
+        if (selectControl) {
+          field.options = (selectControl.optionItems || selectControl.options).slice();
+        }
+        return field;
       }),
       outputs: outputTargets.map((entry, index) => {
         const sourceRef = buildVirtualFormulaFieldSourceRef(portableOutputRefs[index]);
@@ -7530,19 +8015,35 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
       sheetDocumentId: normalizedMeta.sheetDocumentId,
     });
     const storageService = new StorageService(rawStorage);
+    const canonicalAttachment =
+      parseAttachmentSourceValue(canonicalResultContent) || resultAttachment;
+    storageService.setComputedCellValue(
+      sourceSheetId,
+      sourceCellId,
+      canonicalResultContent,
+      'resolved',
+      '',
+      {
+        displayValue: String(
+          canonicalAttachment && canonicalAttachment.name
+            ? canonicalAttachment.name
+            : '',
+        ).trim(),
+      },
+    );
     if (result && result.cacheKey) {
       storageService.setCacheValue(
         String(result.cacheKey),
         canonicalResultContent,
       );
-      await applyRuntimeWorkbookMutation({
-        sheetDocumentId: normalizedMeta.sheetDocumentId,
-        activeSheetId: sourceSheetId,
-        debugTraceId: String(source.debugTraceId || ''),
-        previousWorkbook,
-        nextWorkbook: rawStorage.snapshot(),
-      });
     }
+    await applyRuntimeWorkbookMutation({
+      sheetDocumentId: normalizedMeta.sheetDocumentId,
+      activeSheetId: sourceSheetId,
+      debugTraceId: String(source.debugTraceId || ''),
+      previousWorkbook,
+      nextWorkbook: rawStorage.snapshot(),
+    });
     await continueAsyncContinuationSuccess(
       ASYNC_CONTINUATION_KIND.VIRTUAL_FORMULA_EXTERNAL,
       normalizedMeta,
@@ -8771,6 +9272,16 @@ export async function initSheets() {
 }
 
 registerMethods({
+  async 'artifacts.listMediaLibrary'(options = {}) {
+    check(options, Match.Maybe(Object));
+    return listMediaLibraryArtifacts(this, options || {});
+  },
+
+  async 'artifacts.createMediaPublicLink'(artifactId) {
+    check(artifactId, String);
+    return createMediaPublicLink(this, artifactId);
+  },
+
   async 'sheets.list'() {
     assertSheetMethodContext(this);
     await maybeClaimLegacySheetsForContext(this);
@@ -8862,6 +9373,22 @@ registerMethods({
         updatedAt: recoveredAt,
       };
       mergedWorkbook = getMergedWorkbookFromSheetDocument(sheetDocument);
+    }
+    const recoveredPendingAttachments =
+      await reconcilePendingAttachmentJobsForSheetDocument(
+        String(sheetDocument._id || sheetId || ''),
+        sheetDocument,
+        mergedWorkbook,
+      );
+    if (recoveredPendingAttachments && recoveredPendingAttachments.recoveredCells > 0) {
+      sheetDocument =
+        (await normalizeSheetDocument(String(sheetDocument._id || sheetId || ''))) ||
+        sheetDocument;
+      mergedWorkbook =
+        recoveredPendingAttachments.workbook &&
+        typeof recoveredPendingAttachments.workbook === 'object'
+          ? decodeWorkbookDocument(recoveredPendingAttachments.workbook)
+          : getMergedWorkbookFromSheetDocument(sheetDocument);
     }
     const responseWorkbookSource = shouldHydrateCaches
       ? await hydrateWorkbookCacheEntriesAsync(mergedWorkbook)

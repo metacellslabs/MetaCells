@@ -300,6 +300,7 @@ td.formula-bar-editing input.editing {
 .cell-output .attachment-remove,
 .cell-output .embedded-attachment-open,
 .cell-output .embedded-attachment-download,
+.cell-output .cell-select-control,
 .cell-react-shell .cell-output a[href],
 .cell-react-shell .cell-output button,
 .cell-react-shell .cell-output [role='button'],
@@ -308,6 +309,7 @@ td.formula-bar-editing input.editing {
 .cell-react-shell .cell-output .attachment-remove,
 .cell-react-shell .cell-output .embedded-attachment-open,
 .cell-react-shell .cell-output .embedded-attachment-download,
+.cell-react-shell .cell-output .cell-select-control,
 .cell-react-shell .cell-status.has-request-link,
 .cell-react-shell .cell-status.has-request-link * {
   pointer-events: auto;
@@ -316,6 +318,131 @@ td.formula-bar-editing input.editing {
 .cell-output.has-confirmation-request-link {
   z-index: var(--z-mid);
   padding-right: 56px;
+}
+
+.cell-output.has-select-control {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.cell-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cell-select-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  flex: 0 0 18px;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.cell-select-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.cell-select-thumbnail,
+.cell-select-menu__thumbnail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.cell-select-thumbnail {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}
+
+.cell-select-thumbnail img,
+.cell-select-menu__thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cell-select-trigger:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cell-select-menu {
+  position: fixed;
+  z-index: var(--z-popover);
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+  padding: 4px;
+}
+
+.cell-select-menu__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.cell-select-menu__thumbnail {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+}
+
+.cell-select-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-select-menu__option:hover,
+.cell-select-menu__option:focus-visible,
+.cell-select-menu__option.is-selected {
+  background: var(--surface-hover);
 }
 
 td.has-locked-cell .cell-output,
@@ -775,6 +902,93 @@ td.display-border-left {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-fast) ease;
+}
+
+.cell-status[data-run-title]:not([data-run-title='']) {
+  pointer-events: auto;
+  cursor: help;
+}
+
+.cell-run-status-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+  width: min(320px, calc(100vw - 16px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+
+.cell-run-status-popover[hidden] {
+  display: none;
+}
+
+.cell-run-status-popover__title {
+  color: var(--text-strong);
+  font-size: var(--type-md);
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.cell-run-status-popover__detail,
+.cell-run-status-popover__note {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  line-height: 1.35;
+}
+
+.cell-run-status-popover__note {
+  color: var(--success-soft);
+  font-weight: 700;
+}
+
+.cell-run-status-popover__refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.cell-run-status-popover__refs button,
+.cell-run-status-popover__actions button {
+  appearance: none;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--type-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cell-run-status-popover__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cell-run-status-popover__actions button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--panel);
+}
+
+.cell-run-status-popover__refs button:hover,
+.cell-run-status-popover__actions button:hover {
+  border-color: var(--border-strong);
+  background: var(--ink-alpha-1);
+}
+
+.cell-run-status-popover__actions button.is-primary:hover {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
 }
 
 .cell-status.has-request-link {
@@ -2701,6 +2915,11 @@ body.is-column-resizing .col-resize-handle::after {
   font-size: var(--type-md);
   line-height: 1.45;
   resize: vertical;
+}
+
+.report-linked-select {
+  min-height: 44px;
+  resize: none;
 }
 
 .report-file-shell {

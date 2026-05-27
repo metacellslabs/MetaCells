@@ -633,7 +633,13 @@ export class FormulaEngine {
           } else if (attachmentMeta.type) {
             displayValue = String(attachmentMeta.type || '');
           }
-          if (displayValue) this.setDisplayPlaceholder(options, displayValue);
+          var runtimeMeta = this.getRuntimeMeta(options);
+          if (
+            displayValue &&
+            !(runtimeMeta && String(runtimeMeta.displayValue || ''))
+          ) {
+            this.setDisplayPlaceholder(options, displayValue);
+          }
         }
         return result;
       } catch (error) {

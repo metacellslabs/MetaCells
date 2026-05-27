@@ -748,6 +748,11 @@ registerMethods({
   async 'artifacts.get'(artifactId) {
     return getArtifactById(String(artifactId || ''));
   },
+  async 'artifacts.createMediaPublicLink'(artifactId) {
+    check(artifactId, String);
+    const sheetsModule = await import('../sheets/index.js');
+    return sheetsModule.createMediaPublicLink(this, artifactId);
+  },
   async 'artifacts.createDirectUpload'(input) {
     check(
       input,

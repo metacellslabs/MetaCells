@@ -18,7 +18,7 @@ import {
   getHubPublishBlockedReason,
   useAuth,
 } from '../auth.jsx';
-import { Link, useNavigate, useParams } from '../router.jsx';
+import { Link, useLocation, useNavigate, useParams } from '../router.jsx';
 import {
   preserveMoreCompleteLocalAttachments,
 } from './sheetPageWorkbookHelpers.js';
@@ -30,6 +30,7 @@ import { useSheetDocumentLoader } from './useSheetDocumentLoader.js';
 import { useSheetApprovals } from './useSheetApprovals.js';
 import { useSheetPublishFlow } from './useSheetPublishFlow.js';
 import { SheetApprovalsSidebar } from '../components/workbook/SheetApprovalsSidebar.jsx';
+import { WorkbookCellInspectorSidebar } from '../components/workbook/WorkbookCellInspectorSidebar.jsx';
 
 const SheetFormulaBarMainRow = lazy(() =>
   import('../components/workbook/SheetFormulaBarMainRow.jsx').then((module) => ({
@@ -97,6 +98,49 @@ function isWorkbookHostReady() {
   );
 }
 
+function normalizeCellLinkTarget(value) {
+  const cellId = String(value || '').trim().toUpperCase();
+  return /^[A-Z]+[1-9][0-9]*$/.test(cellId) ? cellId : '';
+}
+
+function focusWorkbookCell(app, cellId, behavior = 'smooth') {
+  const targetCellId = normalizeCellLinkTarget(cellId);
+  if (!app || !targetCellId) return false;
+  if (typeof app.ensureGridCapacityForCellIds === 'function') {
+    app.ensureGridCapacityForCellIds([targetCellId]);
+  }
+  const input =
+    typeof app.getCellInput === 'function'
+      ? app.getCellInput(targetCellId)
+      : app.inputById
+        ? app.inputById[targetCellId]
+        : null;
+  const cell =
+    typeof app.getCellElement === 'function'
+      ? app.getCellElement(targetCellId)
+      : null;
+  if (cell && typeof cell.scrollIntoView === 'function') {
+    cell.scrollIntoView({
+      behavior,
+      block: 'center',
+      inline: 'center',
+    });
+  } else if (input && typeof input.scrollIntoView === 'function') {
+    input.scrollIntoView({
+      behavior,
+      block: 'center',
+      inline: 'center',
+    });
+  }
+  if (input) {
+    app.activeInput = input;
+    app.activeCellId = targetCellId;
+    if (typeof app.focusCellProxy === 'function') app.focusCellProxy(input);
+    else if (typeof input.focus === 'function') input.focus();
+  }
+  return !!(input || cell);
+}
+
 export function SheetPage({
   sheetId: sheetIdProp,
   initialTabId: initialTabIdProp,
@@ -107,10 +151,14 @@ export function SheetPage({
   syncRouteWithActiveSheet = true,
 }) {
   const auth = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const params = useParams();
   const sheetId = String(sheetIdProp || params.sheetId || '');
   const initialTabId = String(initialTabIdProp || params.tabId || '');
+  const linkedCellId = useMemo(() => {
+    return normalizeCellLinkTarget(new URLSearchParams(location.search || '').get('cell') || '');
+  }, [location.search]);
   const appRef = useRef(null);
   const cellContentStoreRef = useRef(null);
   const storageRef = useRef(null);
@@ -120,6 +168,7 @@ export function SheetPage({
   const retryStuckRunIdRef = useRef(0);
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
+  const [isCellInspectorOpen, setIsCellInspectorOpen] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [bgColorCustomValue, setBgColorCustomValue] = useState('#fff7cc');
   const [retryStuckUiState, setRetryStuckUiState] = useState({
@@ -128,6 +177,7 @@ export function SheetPage({
     remainingCount: 0,
     totalCount: 0,
     checkCount: 0,
+    statusText: '',
   });
   const { isLoading, sheet, settings, loadErrorText, setSheet } =
     useSheetDocumentLoader(sheetId);
@@ -769,6 +819,24 @@ export function SheetPage({
   }, [initialTabId, publishedMode]);
 
   useEffect(() => {
+    if (!linkedCellId || typeof window === 'undefined') return undefined;
+    let attempts = 0;
+    let timerId = 0;
+    const focusLinkedCell = () => {
+      attempts += 1;
+      const didFocus = focusWorkbookCell(appRef.current, linkedCellId, attempts > 1 ? 'auto' : 'smooth');
+      if (didFocus || attempts >= 20) {
+        window.clearInterval(timerId);
+      }
+    };
+    timerId = window.setInterval(focusLinkedCell, 100);
+    window.requestAnimationFrame(focusLinkedCell);
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, [linkedCellId, initialTabId, workbookUiState && workbookUiState.activeSheetId]);
+
+  useEffect(() => {
     if (isLoading || !sheet || !appRef.current || !storageRef.current) return;
     if (syncControllerRef.current) {
       syncControllerRef.current.dispatch({
@@ -853,6 +921,8 @@ export function SheetPage({
           : nextState.remainingCount,
       checkCount:
         nextState.checkCount == null ? current.checkCount : nextState.checkCount,
+      statusText:
+        nextState.statusText == null ? current.statusText : nextState.statusText,
     }));
   };
 
@@ -874,6 +944,7 @@ export function SheetPage({
           remainingCount: 0,
           progress: 100,
           checkCount: nextCheckCount,
+          statusText: 'All clear',
         });
         return;
       }
@@ -882,6 +953,7 @@ export function SheetPage({
           remainingCount,
           progress: 100,
           checkCount: nextCheckCount,
+          statusText: `Still waiting for ${remainingCount}`,
         });
         return;
       }
@@ -891,6 +963,7 @@ export function SheetPage({
         remainingCount,
         checkCount: nextCheckCount,
         progress: getRetryProgress(totalCount, remainingCount, nextCheckCount),
+        statusText: '',
       });
       if (typeof app.retryStuckCells !== 'function') {
         scheduleRetryStuckCheck(runId, totalCount, nextCheckCount);
@@ -928,6 +1001,7 @@ export function SheetPage({
         remainingCount: 0,
         totalCount: 0,
         checkCount: 0,
+        statusText: 'No stuck cells',
       });
       return;
     }
@@ -937,6 +1011,7 @@ export function SheetPage({
       remainingCount: targetCellIds.length,
       totalCount: targetCellIds.length,
       checkCount: 0,
+      statusText: '',
     });
     Promise.resolve(retryResult && retryResult.request)
       .catch(() => null)
@@ -944,6 +1019,37 @@ export function SheetPage({
         if (retryStuckRunIdRef.current !== runId) return;
         scheduleRetryStuckCheck(runId, targetCellIds.length, 0);
       });
+  };
+
+  const handleOpenCalculationIssues = (targetCellId) => {
+    const app = appRef.current;
+    const issuesUi =
+      workbookUiState &&
+      workbookUiState.calculationIssuesUi &&
+      typeof workbookUiState.calculationIssuesUi === 'object'
+        ? workbookUiState.calculationIssuesUi
+        : {};
+    const firstCellId = String(targetCellId || issuesUi.firstCellId || '').trim().toUpperCase();
+    if (!app || !firstCellId) return;
+    const input =
+      typeof app.getCellInput === 'function'
+        ? app.getCellInput(firstCellId)
+        : app.inputById
+          ? app.inputById[firstCellId]
+          : null;
+    if (!input) return;
+    if (typeof app.focusCellProxy === 'function') app.focusCellProxy(input);
+    else if (typeof input.focus === 'function') input.focus();
+    if (typeof app.openCellRunStatusForCell === 'function') {
+      const opened = app.openCellRunStatusForCell(firstCellId);
+      if (!opened && typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          if (appRef.current === app && typeof app.openCellRunStatusForCell === 'function') {
+            app.openCellRunStatusForCell(firstCellId);
+          }
+        });
+      }
+    }
   };
 
   const handleExportPdf = () => {
@@ -1216,6 +1322,14 @@ export function SheetPage({
     appRef.current.toggleAssistantPanel();
   };
 
+  const handleToggleCellInspector = () => {
+    setIsCellInspectorOpen((open) => !open);
+  };
+
+  const handleCloseCellInspector = () => {
+    setIsCellInspectorOpen(false);
+  };
+
   const handleToggleFormulaTrackerPanel = () => {
     if (
       !appRef.current ||
@@ -1303,7 +1417,9 @@ export function SheetPage({
       }
     >
       <div
-        className={`sheet-page-shell${publishedMode ? ' is-published-report' : ''}`}
+        className={`sheet-page-shell${publishedMode ? ' is-published-report' : ''}${
+          isCellInspectorOpen ? ' is-cell-inspector-open' : ''
+        }`}
       >
         <header className="sheet-chrome">
           <div className="formula-bar">
@@ -1326,7 +1442,10 @@ export function SheetPage({
               onToggleDisplayModePicker={handleToggleDisplayModePicker}
               onApplyDisplayMode={handleApplyDisplayMode}
               onToggleAssistantPanel={handleToggleAssistantPanel}
+              onToggleCellInspector={handleToggleCellInspector}
+              isCellInspectorOpen={isCellInspectorOpen}
               onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel}
+              onOpenCalculationIssues={handleOpenCalculationIssues}
               activeVirtualFormulaUi={publishFlow.activeVirtualFormulaUi}
               onOpenApprovals={approvals.handleToggleApprovalSidebar}
               approvalsCount={approvals.approvalRequests.length}
@@ -1412,6 +1531,12 @@ export function SheetPage({
           onLoadMoreApprovalArchive={approvals.handleLoadMoreApprovalArchive}
           onClose={approvals.handleCloseApprovalSidebar}
           onBackFromInteraction={approvals.handleBackFromInteraction}
+        />
+        <WorkbookCellInspectorSidebar
+          isOpen={isCellInspectorOpen}
+          workbookUiState={workbookUiState}
+          appRef={appRef}
+          onClose={handleCloseCellInspector}
         />
         <footer className="sheet-footer">
           <WorkbookTabBar

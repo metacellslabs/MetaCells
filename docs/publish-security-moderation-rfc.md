@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Proposed |
-| Owner | MetaCells app/runtime/hub |
+| Owner | MetaCells runtime/hub |
 | Last updated | 2026-05-23 |
 | Primary surfaces | Publish dialog, Hub submission, moderation tab, marketplace review |
 

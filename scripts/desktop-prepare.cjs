@@ -112,6 +112,7 @@ function run(command, args, options = {}) {
       cwd: projectRoot,
       stdio: 'inherit',
       env: getSpawnEnv(),
+      shell: process.platform === 'win32',
       ...options,
     });
 
@@ -276,7 +277,21 @@ function resolveManagedNodeBinarySource() {
   const candidates = fs
     .readdirSync(desktopToolsRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name.includes(targetSuffix))
-    .map((entry) => path.join(desktopToolsRoot, entry.name, 'bin', nodeFilename))
+    .flatMap((entry) => {
+      const entryRoot = path.join(desktopToolsRoot, entry.name);
+      const directCandidates = [
+        path.join(entryRoot, nodeFilename),
+        path.join(entryRoot, 'bin', nodeFilename),
+      ];
+      const nestedCandidates = fs
+        .readdirSync(entryRoot, { withFileTypes: true })
+        .filter((nestedEntry) => nestedEntry.isDirectory())
+        .flatMap((nestedEntry) => [
+          path.join(entryRoot, nestedEntry.name, nodeFilename),
+          path.join(entryRoot, nestedEntry.name, 'bin', nodeFilename),
+        ]);
+      return [...directCandidates, ...nestedCandidates];
+    })
     .filter((candidatePath) => fs.existsSync(candidatePath))
     .sort()
     .reverse();
@@ -304,6 +319,44 @@ function resolveManagedNatsServerSource() {
       path.join(desktopToolsRoot, entry.name, 'bin', natsFilename),
     ])
     .filter((candidatePath) => fs.existsSync(candidatePath))
+    .sort()
+    .reverse();
+
+  return candidates[0] || '';
+}
+
+function resolveManagedPostgresRuntimeSource() {
+  const explicitPath = String(process.env.METACELLS_DESKTOP_POSTGRES_ROOT || '').trim();
+  if (explicitPath) {
+    const resolved = path.resolve(projectRoot, explicitPath);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`METACELLS_DESKTOP_POSTGRES_ROOT does not exist: ${resolved}`);
+    }
+    return resolved;
+  }
+
+  if (!fs.existsSync(desktopToolsRoot)) return '';
+
+  const targetSuffix = getDesktopToolsTargetSuffix();
+  const candidates = fs
+    .readdirSync(desktopToolsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => {
+      const entryRoot = path.join(desktopToolsRoot, entry.name);
+      const roots = [entryRoot, path.join(entryRoot, 'pgsql')];
+      if (entry.name.includes(targetSuffix)) {
+        return roots;
+      }
+      if (targetPlatform === 'win32' && entry.name.includes('win32-x64')) {
+        return roots;
+      }
+      return [];
+    })
+    .filter((candidatePath) =>
+      fs.existsSync(path.join(candidatePath, 'bin', targetPlatform === 'win32' ? 'postgres.exe' : 'postgres')) &&
+      fs.existsSync(path.join(candidatePath, 'bin', targetPlatform === 'win32' ? 'initdb.exe' : 'initdb')) &&
+      fs.existsSync(path.join(candidatePath, 'share')),
+    )
     .sort()
     .reverse();
 
@@ -1351,12 +1404,64 @@ function patchPostgresMacCompiledPaths(filePaths, sourceLibDir, sourceShareDir) 
 
 function listPostgresLoadableModuleSources(pkglibDir) {
   if (!fs.existsSync(pkglibDir)) return [];
+  const moduleExtension = targetPlatform === 'win32' ? '.dll' : '.so';
   return fs
     .readdirSync(pkglibDir)
-    .filter((entry) => entry.endsWith('.so'))
+    .filter((entry) => entry.toLowerCase().endsWith(moduleExtension))
     .map((entry) => path.join(pkglibDir, entry))
     .filter((entryPath) => fs.existsSync(entryPath))
     .sort();
+}
+
+function createPostgresWindowsLoadableModuleAliases(pkglibDir) {
+  if (targetPlatform !== 'win32' || !fs.existsSync(pkglibDir)) return;
+  for (const sourcePath of listPostgresLoadableModuleSources(pkglibDir)) {
+    const aliasPath = path.join(pkglibDir, path.basename(sourcePath, '.dll'));
+    if (fs.existsSync(aliasPath)) continue;
+    fs.copyFileSync(sourcePath, aliasPath);
+  }
+}
+
+function pruneManagedPostgresWindowsRuntime(postgresRoot) {
+  if (targetPlatform !== 'win32') return;
+  for (const relativePath of [
+    'pgAdmin 4',
+    'StackBuilder',
+    'doc',
+    'include',
+    'lib/pgxs',
+    'share/locale',
+  ]) {
+    removeDirRobust(path.join(postgresRoot, relativePath));
+  }
+  for (const entry of fs.readdirSync(postgresRoot)) {
+    if (/^(?:pgAdmin|StackBuilder|commandlinetools)_.*\.txt$/i.test(entry)) {
+      fs.rmSync(path.join(postgresRoot, entry), { force: true });
+    }
+  }
+  const binDir = path.join(postgresRoot, 'bin');
+  if (fs.existsSync(binDir)) {
+    const executableAllowlist = new Set(['postgres.exe', 'initdb.exe', 'pg_ctl.exe']);
+    for (const entry of fs.readdirSync(binDir)) {
+      const lowerEntry = entry.toLowerCase();
+      const entryPath = path.join(binDir, entry);
+      if (lowerEntry.endsWith('.exe') && !executableAllowlist.has(lowerEntry)) {
+        fs.rmSync(entryPath, { force: true });
+        continue;
+      }
+      if (/^wx.*\.dll$/i.test(entry) || lowerEntry === 'testplug.dll' || lowerEntry.endsWith('.lib')) {
+        fs.rmSync(entryPath, { force: true });
+      }
+    }
+  }
+  const libDir = path.join(postgresRoot, 'lib');
+  if (fs.existsSync(libDir)) {
+    for (const entry of fs.readdirSync(libDir)) {
+      if (/\.(?:a|lib)$/i.test(entry)) {
+        fs.rmSync(path.join(libDir, entry), { force: true });
+      }
+    }
+  }
 }
 
 function normalizePostgresRuntimePermissions(rootPath) {
@@ -1386,6 +1491,24 @@ function normalizePostgresRuntimePermissions(rootPath) {
 
 function stagePostgresRuntime() {
   if (!shouldBundlePostgres()) return null;
+  const managedPostgresRoot = resolveManagedPostgresRuntimeSource();
+  if (managedPostgresRoot && targetPlatform === 'win32') {
+    removeDirRobust(stagedPostgresRoot);
+    copyDirectoryPlain(managedPostgresRoot, stagedPostgresRoot);
+    pruneManagedPostgresWindowsRuntime(stagedPostgresRoot);
+    const stagedPkglibDir = path.join(stagedPostgresRoot, 'lib');
+    createPostgresWindowsLoadableModuleAliases(stagedPkglibDir);
+    normalizePostgresRuntimePermissions(stagedPostgresRoot);
+    return {
+      sourceRoot: managedPostgresRoot,
+      binary: path.join(stagedPostgresRoot, 'bin', 'postgres.exe'),
+      initdb: path.join(stagedPostgresRoot, 'bin', 'initdb.exe'),
+      pgCtl: path.join(stagedPostgresRoot, 'bin', 'pg_ctl.exe'),
+      libDir: stagedPkglibDir,
+      pkglibDir: stagedPkglibDir,
+      masked: false,
+    };
+  }
   if (targetPlatform !== process.platform || targetArch !== process.arch) {
     throw new Error('Bundled Postgres desktop builds require a native host build for this experiment.');
   }
@@ -1447,7 +1570,14 @@ function stagePostgresRuntime() {
     binary: path.join(stagedPostgresRoot, 'bin', `${postgresBinaryName}.masked`),
     initdb: path.join(stagedPostgresRoot, 'bin', `${initdbBinaryName}.masked`),
     pgCtl: path.join(stagedPostgresRoot, 'bin', `${pgCtlBinaryName}.masked`),
+    libDir: path.join(stagedPostgresRoot, 'lib'),
+    pkglibDir: path.join(stagedPostgresRoot, 'lib'),
+    masked: true,
   };
+}
+
+function runtimeRelativePath(filePath) {
+  return path.relative(runtimeRoot, filePath).split(path.sep).join('/');
 }
 
 function writeManifest(nodeInfo, natsInfo, postgresInfo) {
@@ -1470,12 +1600,12 @@ function writeManifest(nodeInfo, natsInfo, postgresInfo) {
     },
     database: {
       backend: 'postgres',
-      postgres: 'postgres/bin/postgres.masked',
-      initdb: 'postgres/bin/initdb.masked',
-      pgCtl: 'postgres/bin/pg_ctl.masked',
-      libDir: 'postgres/lib',
-      pkglibDir: 'postgres/lib',
-      masked: true,
+      postgres: postgresInfo ? runtimeRelativePath(postgresInfo.binary) : '',
+      initdb: postgresInfo ? runtimeRelativePath(postgresInfo.initdb) : '',
+      pgCtl: postgresInfo ? runtimeRelativePath(postgresInfo.pgCtl) : '',
+      libDir: postgresInfo && postgresInfo.libDir ? runtimeRelativePath(postgresInfo.libDir) : '',
+      pkglibDir: postgresInfo && postgresInfo.pkglibDir ? runtimeRelativePath(postgresInfo.pkglibDir) : '',
+      masked: Boolean(postgresInfo && postgresInfo.masked),
     },
   };
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));

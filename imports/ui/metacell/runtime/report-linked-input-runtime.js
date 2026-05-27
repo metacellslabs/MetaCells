@@ -4,6 +4,7 @@ import {
 } from './report-mention-runtime.js';
 import {
   applyLinkedReportInputValue,
+  readLinkedReportSelectControl,
   refreshLinkedReportInputElementValue,
 } from './report-input-facade.js';
 import {
@@ -71,6 +72,37 @@ export function injectLinkedInputsFromPlaceholders(app, root) {
 }
 
 export function createLinkedReportInputElement(app, inputResolved) {
+  var selectControl = readLinkedReportSelectControl(
+    app,
+    inputResolved.sheetId,
+    inputResolved.cellId,
+  );
+  if (selectControl) {
+    var select = document.createElement('select');
+    select.className = 'report-linked-input report-linked-select';
+    select.disabled = false;
+    select.dataset.sheetId = inputResolved.sheetId;
+    select.dataset.cellId = inputResolved.cellId;
+    select.dataset.key = inputResolved.sheetId + ':' + inputResolved.cellId;
+    select.dataset.control = 'select';
+    select.value = selectControl.selectedValue || selectControl.selected;
+    var optionItems =
+      Array.isArray(selectControl.optionItems) && selectControl.optionItems.length
+        ? selectControl.optionItems
+        : selectControl.options.map(function (optionValue) {
+            return { label: optionValue, value: optionValue };
+          });
+    for (var i = 0; i < optionItems.length; i++) {
+      var optionItem = optionItems[i];
+      var option = document.createElement('option');
+      option.value = optionItem.value;
+      option.textContent = optionItem.label;
+      option.selected = optionItem.value === (selectControl.selectedValue || selectControl.selected);
+      select.appendChild(option);
+    }
+    return select;
+  }
+
   var linked = document.createElement('textarea');
   linked.className = 'report-linked-input';
   linked.disabled = false;
@@ -224,6 +256,7 @@ export function refreshLinkedReportInputValue(app, input) {
   var cellId = String(input.dataset.cellId || '').toUpperCase();
   var fallbackValue = readLinkedInputValue(app, sheetId, cellId);
   refreshLinkedReportInputElementValue(app, input);
+  if (String(input.dataset.control || '') === 'select') return;
   if (!sheetId || !cellId) return;
   loadLinkedReportInputValue(app, sheetId, cellId, fallbackValue)
     .then(function (value) {

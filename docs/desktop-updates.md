@@ -68,6 +68,17 @@ npm run desktop:dist:tauri:win:x64
 custom subset, set `METACELLS_WINDOWS_TARGETS=arm64`, `METACELLS_WINDOWS_TARGETS=x64`, or
 `METACELLS_WINDOWS_TARGETS=arm64,x64`.
 
+Windows builds need managed desktop runtimes under `.desktop-tools`. Prepare them on the Windows
+builder with:
+
+```sh
+npm run desktop:tools:win
+```
+
+The tool fetches Node and NATS for both `win32-arm64` and `win32-x64`, plus the PostgreSQL Windows
+x64 runtime. Windows ARM64 builds use that PostgreSQL x64 runtime through Windows-on-ARM emulation
+until a supported PostgreSQL ARM64 runtime is available.
+
 On macOS, set these variables before running `npm run build` to route the Windows build through
 VMware Fusion:
 

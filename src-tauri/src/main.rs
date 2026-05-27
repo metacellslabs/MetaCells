@@ -1201,7 +1201,7 @@ fn patch_postgres_share_library_paths(runtime_root: &Path, manifest: &RuntimeMan
     return Ok(());
   }
   let lib_dir = runtime_root.join(&manifest.postgres_lib_dir);
-  let replacement = format!("{}/", lib_dir.display());
+  let replacement = format!("{}/", lib_dir.display()).replace('\\', "/");
   let mut stack = vec![share_dir];
 
   while let Some(current_path) = stack.pop() {

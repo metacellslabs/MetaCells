@@ -20,6 +20,17 @@ function logSearchEmbedding(event, payload) {
   debugLog('searchEmbedding', `[search] ${event}`, payload);
 }
 
+function formatSearchFetchError(error) {
+  const source = error && typeof error === 'object' ? error : {};
+  const cause = source.cause && typeof source.cause === 'object' ? source.cause : {};
+  const code = String(cause.code || source.code || '').trim();
+  const address = String(cause.address || source.address || '').trim();
+  const port = String(cause.port || source.port || '').trim();
+  const message = String(source.message || error || 'fetch failed').trim();
+  const details = [code, address, port].filter(Boolean).join(' ');
+  return details ? `${message} (${details})` : message;
+}
+
 function normalizeEmbeddingInputType(inputType) {
   return String(inputType || 'passage').trim().toLowerCase() === 'query'
     ? 'query'
@@ -118,7 +129,9 @@ async function fetchSearchEmbeddingsViaHttp(inputs, inputType) {
     if (message === 'This operation was aborted' || error?.name === 'AbortError') {
       throw new Error(`search.embed timed out after ${SEARCH_EMBED_TIMEOUT_MS} ms`);
     }
-    throw error;
+    throw new Error(
+      `search.embed request to ${baseUrl}/embed failed: ${formatSearchFetchError(error)}`,
+    );
   } finally {
     clearTimeout(timeoutId);
   }

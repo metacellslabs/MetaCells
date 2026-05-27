@@ -220,3 +220,83 @@ test('selection UI exposes fill drag preview relative to the table surface', () 
     height: 48,
   });
 });
+
+test('calculation issues UI summarizes unresolved cell run statuses', () => {
+  const makeInput = (id, dataset) => ({
+    id,
+    parentElement: {
+      dataset,
+    },
+  });
+  const inputs = [
+    makeInput('a1', {
+      runTitle: 'Waiting for B2',
+      runDetail: 'This cell will continue after B2 finishes.',
+      runState: 'waiting',
+      runReason: 'waiting_dependency',
+      runOwnership: 'unknown',
+      runRecoverable: 'false',
+      runAffectedCells: 'b2, c3',
+    }),
+    makeInput('B2', {
+      runTitle: 'No result returned',
+      runDetail: 'The AI provider returned an empty response.',
+      runState: 'error',
+      runReason: 'empty_response',
+      runOwnership: 'provider',
+      runRecoverable: 'true',
+    }),
+    makeInput('C3', {
+      runTitle: 'Resolved',
+      runState: 'resolved',
+    }),
+    makeInput('D4', {
+      runTitle: 'Idle',
+      runState: 'idle',
+    }),
+    makeInput('A1', {
+      runTitle: 'Duplicate should be ignored',
+      runState: 'error',
+    }),
+  ];
+  const app = {
+    activeSheetId: 'sheet-1',
+    inputs,
+    getSelectionActiveCellId() {
+      return '';
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    getMountedInputs() {
+      return inputs;
+    },
+  };
+
+  const snapshot = collectAppUiStateSnapshot(app);
+
+  assert.equal(snapshot.calculationIssuesUi.count, 2);
+  assert.equal(snapshot.calculationIssuesUi.firstCellId, 'A1');
+  assert.deepEqual(snapshot.calculationIssuesUi.issues, [
+    {
+      cellId: 'A1',
+      title: 'Waiting for B2',
+      detail: 'This cell will continue after B2 finishes.',
+      state: 'waiting',
+      reason: 'waiting_dependency',
+      ownership: 'unknown',
+      recoverable: false,
+      affectedCells: ['B2', 'C3'],
+    },
+    {
+      cellId: 'B2',
+      title: 'No result returned',
+      detail: 'The AI provider returned an empty response.',
+      state: 'error',
+      reason: 'empty_response',
+      ownership: 'provider',
+      recoverable: true,
+      affectedCells: [],
+    },
+  ]);
+});

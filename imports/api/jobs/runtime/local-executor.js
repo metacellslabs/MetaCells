@@ -46,6 +46,10 @@ function toErrorMessage(error) {
   return String(error);
 }
 
+function isNonRetryableJobError(error) {
+  return !!(error && typeof error === 'object' && error.retryable === false);
+}
+
 function buildAIJobTraceId(job) {
   const source = job && typeof job === 'object' ? job : {};
   const payload = source.payload && typeof source.payload === 'object' ? source.payload : {};
@@ -462,7 +466,7 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
       ),
     );
 
-    if ((job.attempts || 0) < maxAttempts) {
+    if (!isNonRetryableJobError(error) && (job.attempts || 0) < maxAttempts) {
       const runAt = new Date(Date.now() + nextDelayMs);
       await Jobs.rawCollection().findOneAndUpdate(
         {

@@ -26,6 +26,7 @@
     "createUpdaterArtifacts": true,
     "icon": [
       "icons/icon.png",
+      "icons/icon.ico",
       "icons/icon.icns"
     ],
     "resources": [

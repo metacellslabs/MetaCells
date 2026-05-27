@@ -5,6 +5,7 @@ import { PNG } from 'pngjs';
 import {
   buildExternalThumbnailCommands,
   buildImageThumbnailVariants,
+  buildVideoThumbnailCommands,
 } from '../imports/api/files/image-thumbnail-pipeline.js';
 
 function buildPngBuffer(width, height) {
@@ -35,8 +36,8 @@ test('buildImageThumbnailVariants creates bounded cell and preview variants for 
   });
 
   assert.ok(variants);
-  assert.equal(variants.cell.width, 48);
-  assert.equal(variants.cell.height, 36);
+  assert.equal(variants.cell.width, 64);
+  assert.equal(variants.cell.height, 48);
   assert.equal(variants.cell.mimeType, 'image/png');
   assert.match(variants.cell.fileName, /poster\.cell\.png$/);
   assert.ok(Buffer.isBuffer(variants.cell.buffer));
@@ -101,4 +102,35 @@ test('buildExternalThumbnailCommands rasterizes the first frame and writes PNG o
       '/tmp/thumb.preview.png',
     ],
   });
+});
+
+test('buildVideoThumbnailCommands extracts a bounded first-frame PNG with ffmpeg', () => {
+  const commands = buildVideoThumbnailCommands(
+    '/tmp/source.mp4',
+    '/tmp/thumb.preview.png',
+    200,
+    200,
+  );
+
+  assert.deepEqual(commands[0], {
+    command: 'ffmpeg',
+    args: [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-ss',
+      '0.1',
+      '-i',
+      '/tmp/source.mp4',
+      '-frames:v',
+      '1',
+      '-vf',
+      'scale=200:200:force_original_aspect_ratio=decrease',
+      '/tmp/thumb.preview.png',
+    ],
+  });
+  assert.ok(
+    commands.some((entry) => entry.command === '/opt/homebrew/bin/ffmpeg'),
+  );
 });

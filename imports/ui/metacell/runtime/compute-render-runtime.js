@@ -106,6 +106,10 @@ export function buildRenderSignature(app, model) {
     displayValue: String(model.displayValue == null ? '' : model.displayValue),
     errorHint: String(model.errorHint || ''),
     cellState: String(model.cellState || ''),
+    runStatusState: String(model.runStatus && model.runStatus.state || ''),
+    runStatusReason: String(model.runStatus && model.runStatus.reason || ''),
+    runStatusOwnership: String(model.runStatus && model.runStatus.ownership || ''),
+    runStatusTitle: String(model.runStatus && model.runStatus.title || ''),
     generatedBy: String(model.generatedBy || ''),
     attachmentName:
       model.attachment && model.attachment.name
@@ -332,6 +336,49 @@ export function applyComputedCellRender(app, input, options) {
   } else {
     input.parentElement.removeAttribute('data-error-hint');
   }
+  var runStatus = model.runStatus && typeof model.runStatus === 'object'
+    ? model.runStatus
+    : null;
+  if (runStatus) {
+    input.parentElement.setAttribute('data-run-state', String(runStatus.state || ''));
+    input.parentElement.setAttribute('data-run-reason', String(runStatus.reason || ''));
+    input.parentElement.setAttribute(
+      'data-run-ownership',
+      String(runStatus.ownership || ''),
+    );
+    input.parentElement.setAttribute('data-run-title', String(runStatus.title || ''));
+    input.parentElement.setAttribute('data-run-detail', String(runStatus.detail || ''));
+    input.parentElement.setAttribute(
+      'data-run-affected-cells',
+      Array.isArray(runStatus.affectedCells) ? runStatus.affectedCells.join(',') : '',
+    );
+    input.parentElement.setAttribute(
+      'data-run-recoverable',
+      runStatus.recoverable === true ? 'true' : 'false',
+    );
+    input.parentElement.setAttribute(
+      'data-run-primary-action',
+      runStatus.primaryAction && runStatus.primaryAction.action
+        ? String(runStatus.primaryAction.action)
+        : '',
+    );
+    input.parentElement.setAttribute(
+      'data-run-primary-label',
+      runStatus.primaryAction && runStatus.primaryAction.label
+        ? String(runStatus.primaryAction.label)
+        : '',
+    );
+  } else {
+    input.parentElement.removeAttribute('data-run-state');
+    input.parentElement.removeAttribute('data-run-reason');
+    input.parentElement.removeAttribute('data-run-ownership');
+    input.parentElement.removeAttribute('data-run-title');
+    input.parentElement.removeAttribute('data-run-detail');
+    input.parentElement.removeAttribute('data-run-affected-cells');
+    input.parentElement.removeAttribute('data-run-recoverable');
+    input.parentElement.removeAttribute('data-run-primary-action');
+    input.parentElement.removeAttribute('data-run-primary-label');
+  }
   app.grid.renderCellValue(
     input,
     model.displayValue,
@@ -345,6 +392,7 @@ export function applyComputedCellRender(app, input, options) {
       error: !!model.errorHint,
       errorTitle: model.errorHint,
       state: model.cellState,
+      runStatus: runStatus,
       alignRight: !model.showFormulas && model.formatMeta.isNumeric,
       align: model.showFormulas ? 'left' : model.formatMeta.align,
       wrapText: !model.showFormulas && model.formatMeta.wrapText,
@@ -374,6 +422,9 @@ export function applyComputedCellRender(app, input, options) {
           ? app.openConfirmationRequestForCell
           : null,
       callRecordingUrl: model.callRecordingUrl,
+      selectControl: model.selectControl,
+      sheetId: model.sheetId,
+      cellId: model.cellId,
     },
   );
   if (cell) {

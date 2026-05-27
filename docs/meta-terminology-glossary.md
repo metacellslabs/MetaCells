@@ -54,7 +54,7 @@ A packaged capability group, such as formulas, channels, handlers, or skills, th
 
 ## Product Surfaces
 
-### MetaCells App
+### MetaCells Runtime
 
 The primary runtime product in `apps/app`. It owns workbook runtime, formula engine, app auth, jobs, files, artifacts, channels, and desktop packaging.
 

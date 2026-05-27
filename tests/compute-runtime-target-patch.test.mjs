@@ -1048,7 +1048,8 @@ test('AI render model does not show previous result after source edit', () => {
     },
   };
   const model = buildCellRenderModel(app, 'sheet-1', 'D5', {});
-  assert.equal(model.displayValue, '...asking');
+  assert.equal(model.displayValue, 'AI running');
+  assert.equal(model.runStatus.reason, 'ai_running');
   assert.equal(model.showAISkeleton, false);
 });
 
@@ -1108,7 +1109,8 @@ test('AI render model hides previous call recording while source edit is pending
     },
   };
   const model = buildCellRenderModel(app, 'sheet-1', 'D5', {});
-  assert.equal(model.displayValue, '...asking');
+  assert.equal(model.displayValue, 'AI running');
+  assert.equal(model.runStatus.reason, 'ai_running');
   assert.equal(model.callRecordingUrl, '');
 });
 
@@ -1351,7 +1353,8 @@ test('render model shows VIDEO formulas as pending when runtime value is empty',
   };
 
   const model = buildCellRenderModel(app, 'sheet-1', 'D10', {});
-  assert.equal(model.displayValue, '...asking');
+  assert.equal(model.displayValue, 'AI running');
+  assert.equal(model.runStatus.reason, 'ai_running');
   assert.equal(model.showAISkeleton, false);
 });
 

@@ -544,15 +544,15 @@ body.route-home #react-target {
   min-width: 0;
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 4px;
-  border: 0;
-  border-radius: calc(var(--control-radius-sm) + 6px);
+  padding: var(--space-2xs);
+  border: var(--border-width-thin) solid var(--accent-alpha-3);
+  border-radius: var(--control-radius-sm);
   background: var(--surface-alpha-1);
   box-shadow: none;
   align-self: center;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: var(--space-xs);
   flex-wrap: nowrap;
 }
 
@@ -560,7 +560,7 @@ body.route-home #react-target {
 .home-dashboard-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-xs);
   flex-wrap: nowrap;
 }
 
@@ -578,7 +578,7 @@ body.route-home #react-target {
 
 .home-dashboard-controls .app-page-header__auth-trigger {
   --ui-dropdown-bg: transparent;
-  --ui-dropdown-bg-hover: var(--surface-alpha-2);
+  --ui-dropdown-bg-hover: var(--hover-surface);
   --ui-dropdown-border: transparent;
   --ui-dropdown-border-hover: transparent;
 }
@@ -592,7 +592,7 @@ body.route-home #react-target {
   justify-content: center;
   border: 1px solid transparent;
   border-radius: var(--control-radius-sm);
-  background: var(--surface-alpha-2);
+  background: transparent;
   color: var(--text);
   text-decoration: none;
   box-shadow: none;
@@ -615,7 +615,7 @@ body.route-home #react-target {
 
 .home-page--dashboard .home-secondary-link,
 .home-page--dashboard .home-secondary-button {
-  background: var(--surface-alpha-2);
+  background: transparent;
   border-color: transparent;
   min-height: calc(var(--control-height-md) + var(--space-2xs));
   padding: 0 var(--space-md);
@@ -653,10 +653,10 @@ body.route-home #react-target {
   align-items: center;
   gap: var(--space-xs);
   width: auto;
-  padding: var(--space-2xs);
-  border: var(--border-width-thin) solid var(--accent-alpha-3);
-  border-radius: var(--control-radius-sm);
-  background: var(--surface-alpha-1);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .home-workspace-tab {

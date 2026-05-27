@@ -37,6 +37,7 @@ import _RUN_AT from './RUN_AT.js';
 import _RUN_ON from './RUN_ON.js';
 import _SET_NAME from './SET_NAME.js';
 import _SHORT from './SHORT.js';
+import _SELECT from './SELECT.js';
 import _SPEAK from './SPEAK.js';
 import _STATS from './STATS.js';
 import _SUM from './SUM.js';
@@ -87,6 +88,7 @@ const ALL_MODULES = {
   './RUN_ON.js': { default: _RUN_ON },
   './SET_NAME.js': { default: _SET_NAME },
   './SHORT.js': { default: _SHORT },
+  './SELECT.js': { default: _SELECT },
   './SPEAK.js': { default: _SPEAK },
   './STATS.js': { default: _STATS },
   './SUM.js': { default: _SUM },

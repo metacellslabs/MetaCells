@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { Link, useLocation, useNavigate, useSearchParam } from '../router.jsx';
-import { AccountDropdown } from '../components/AccountDropdown.jsx';
-import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
-import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import { MainAppHeader } from '../components/MainAppHeader.jsx';
 import './billing-page.css';
 
 function formatMoney(cents, currency = 'eur') {
@@ -121,36 +119,25 @@ function BillingShell({ title, subtitle, children }) {
       sidebarClassName="billing-sidebar billing-sidebar--hidden"
       contentClassName="app-page-shell-content billing-content"
       header={
-        <AppPageHeader
-          showLogo={false}
-          showAccountMenu={false}
-          top={
-            <div className="billing-topbar">
-              <Link className="app-page-header__brand billing-brand" to="/" aria-label="Go to home">
-                <MetaCellsLogo
-                  className="app-page-header__logo billing-logo"
-                  decorative
-                />
+        <MainAppHeader
+          headerActions={
+            <>
+              <Link className="home-secondary-link app-page-back-link" to="/run">
+                ← Back
               </Link>
-              <div className="billing-header-actions">
-                <Link className="home-secondary-link app-page-back-link" to="/run">
-                  ← Back
-                </Link>
-                <Link className="home-secondary-link billing-header-link" to="/billing">
-                  Balance
-                </Link>
-                <Link className="home-secondary-link billing-header-link" to="/settings?tab=billing">
-                  Payments
-                </Link>
-                <Link className="home-secondary-link billing-header-link" to="/billing/usage">
-                  Usage
-                </Link>
-                <Link className="home-primary-link billing-header-primary" to="/billing/top-up">
-                  Top up
-                </Link>
-                <AccountDropdown />
-              </div>
-            </div>
+              <Link className="home-secondary-link billing-header-link" to="/billing">
+                Balance
+              </Link>
+              <Link className="home-secondary-link billing-header-link" to="/settings?tab=billing">
+                Payments
+              </Link>
+              <Link className="home-secondary-link billing-header-link" to="/billing/usage">
+                Usage
+              </Link>
+              <Link className="home-primary-link billing-header-primary" to="/billing/top-up">
+                Top up
+              </Link>
+            </>
           }
           title={title}
           subtitle={subtitle}

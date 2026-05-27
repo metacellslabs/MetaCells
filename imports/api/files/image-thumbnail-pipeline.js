@@ -25,6 +25,10 @@ function isPngMime(mimeType) {
   return String(mimeType || '').trim().toLowerCase() === 'image/png';
 }
 
+function isVideoMime(mimeType) {
+  return String(mimeType || '').trim().toLowerCase().indexOf('video/') === 0;
+}
+
 function decodeRasterImage(buffer, mimeType) {
   const source = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
   if (!source.length) return null;
@@ -161,6 +165,10 @@ function buildInputFileName(fileName, mimeType) {
   if (normalizedMimeType === 'image/svg+xml') return `${baseName}.svg`;
   if (normalizedMimeType === 'image/png') return `${baseName}.png`;
   if (isJpegMime(normalizedMimeType)) return `${baseName}.jpg`;
+  if (normalizedMimeType === 'video/mp4') return `${baseName}.mp4`;
+  if (normalizedMimeType === 'video/webm') return `${baseName}.webm`;
+  if (normalizedMimeType === 'video/quicktime') return `${baseName}.mov`;
+  if (normalizedMimeType.indexOf('video/') === 0) return `${baseName}.mp4`;
   return `${baseName}.img`;
 }
 
@@ -214,6 +222,54 @@ export function buildExternalThumbnailCommands(
   ];
 }
 
+export function buildVideoThumbnailCommands(
+  inputPath,
+  outputPath,
+  maxWidth,
+  maxHeight,
+) {
+  const normalizedInputPath = String(inputPath || '');
+  const normalizedOutputPath = String(outputPath || '');
+  const width = Math.max(1, Number(maxWidth) || 1);
+  const height = Math.max(1, Number(maxHeight) || 1);
+  const commandCandidates = [
+    process.env.FFMPEG_PATH,
+    'ffmpeg',
+    '/opt/homebrew/bin/ffmpeg',
+    '/usr/local/bin/ffmpeg',
+    '/usr/bin/ffmpeg',
+  ]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+  const seenCommands = new Set();
+  return [
+    ...commandCandidates
+      .filter((command) => {
+        if (seenCommands.has(command)) return false;
+        seenCommands.add(command);
+        return true;
+      })
+      .map((command) => ({
+        command,
+        args: [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-y',
+          '-ss',
+          '0.1',
+          '-i',
+          normalizedInputPath,
+          '-frames:v',
+          '1',
+          '-vf',
+          `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
+          normalizedOutputPath,
+        ],
+      })),
+  ];
+}
+
 async function runExternalThumbnailCommand(command, args) {
   try {
     await execFile(command, args, {
@@ -250,6 +306,60 @@ async function buildImageThumbnailVariantsWithExternalTool({
         buildVariantFileName(fileName, variantKey, 'png'),
       );
       const commands = buildExternalThumbnailCommands(
+        inputPath,
+        outputPath,
+        variantSize.maxWidth,
+        variantSize.maxHeight,
+      );
+      let success = false;
+      for (const tool of commands) {
+        if (await runExternalThumbnailCommand(tool.command, tool.args)) {
+          success = true;
+          break;
+        }
+      }
+      if (!success) continue;
+      const outputBuffer = await fs.readFile(outputPath).catch(() => null);
+      if (!outputBuffer || !outputBuffer.length) continue;
+      const decoded = PNG.sync.read(outputBuffer);
+      variants[variantKey] = {
+        buffer: outputBuffer,
+        width: Number(decoded.width) || 0,
+        height: Number(decoded.height) || 0,
+        mimeType: 'image/png',
+        fileName: buildVariantFileName(fileName, variantKey, 'png'),
+      };
+    }
+    return Object.keys(variants).length ? variants : null;
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function buildVideoThumbnailVariantsWithExternalTool({
+  buffer,
+  mimeType,
+  fileName,
+}) {
+  const sourceBuffer = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+  if (!sourceBuffer.length) return null;
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'metacells-video-thumb-'));
+  const inputPath = path.join(
+    tempDir,
+    buildInputFileName(fileName, mimeType),
+  );
+
+  try {
+    await fs.writeFile(inputPath, sourceBuffer);
+    const variants = {};
+    for (const [variantKey, variantSize] of Object.entries(
+      ATTACHMENT_IMAGE_THUMBNAIL_VARIANTS,
+    )) {
+      const outputPath = path.join(
+        tempDir,
+        buildVariantFileName(fileName, variantKey, 'png'),
+      );
+      const commands = buildVideoThumbnailCommands(
         inputPath,
         outputPath,
         variantSize.maxWidth,
@@ -323,11 +433,17 @@ export async function createImageAttachmentThumbnails({
   fileName,
   owner = null,
 }) {
-  let variants = buildImageThumbnailVariants({
-    buffer,
-    mimeType,
-    fileName,
-  });
+  let variants = isVideoMime(mimeType)
+    ? await buildVideoThumbnailVariantsWithExternalTool({
+        buffer,
+        mimeType,
+        fileName,
+      })
+    : buildImageThumbnailVariants({
+        buffer,
+        mimeType,
+        fileName,
+      });
   if (!variants) {
     variants = await buildImageThumbnailVariantsWithExternalTool({
       buffer,

@@ -28,6 +28,14 @@ function resolveFloatingAttachmentPreviewRoot(target) {
     : null;
 }
 
+function isCellInspectorSidebarOpen() {
+  return !!(
+    typeof document !== 'undefined' &&
+    typeof document.querySelector === 'function' &&
+    document.querySelector('.cell-inspector-sidebar.is-open')
+  );
+}
+
 function isWithinPreviewHoverSurface(app, target, anchor) {
   if (!target) return false;
   if (anchor && anchor.contains && anchor.contains(target)) return true;
@@ -200,7 +208,7 @@ function isHtmlAttachmentContent(attachment) {
   );
 }
 
-async function loadAttachmentContentText(attachment) {
+export async function loadAttachmentContentText(attachment) {
   var source = attachment && typeof attachment === 'object' ? attachment : {};
   var inlineContent = String(source.content || '');
   var artifactId = String(source.contentArtifactId || '').trim();
@@ -347,6 +355,14 @@ export function setupAttachmentLinkPreview(app) {
     document.addEventListener('keydown', app.handleAttachmentContentOverlayKeydown);
   }
   app.handleAttachmentPreviewMouseOver = function (event) {
+    if (isCellInspectorSidebarOpen()) {
+      if (app.attachmentPreviewTimer) {
+        clearTimeout(app.attachmentPreviewTimer);
+        app.attachmentPreviewTimer = null;
+      }
+      hideFloatingAttachmentPreview(app);
+      return;
+    }
     var target = resolveAttachmentPreviewAnchor(event && event.target);
     if (!target && resolveFloatingAttachmentPreviewRoot(event && event.target)) {
       clearAttachmentPreviewHideTimer(app);
@@ -396,6 +412,7 @@ export function setupAttachmentLinkPreview(app) {
 
 export function showFloatingAttachmentPreview(app, anchor) {
   if (!anchor) return;
+  if (isCellInspectorSidebarOpen()) return;
   clearAttachmentPreviewHideTimer(app);
   var previewUrl = String(anchor.getAttribute('data-preview-url') || '');
   var previewKind = String(anchor.getAttribute('data-preview-kind') || '');

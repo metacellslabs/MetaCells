@@ -79,3 +79,32 @@ test('materializeMetaCellsArtifactImagesForProvider inlines artifact images and 
     'https://images.example.test/public.png',
   );
 });
+
+test('materializeMetaCellsArtifactImagesForProvider treats missing local artifacts as non-retryable', async () => {
+  const messages = [
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'image_url',
+          image_url: { url: '/artifacts/missing-image' },
+        },
+      ],
+    },
+  ];
+
+  await assert.rejects(
+    () =>
+      materializeMetaCellsArtifactImagesForProvider(messages, {
+        resolveArtifactBinary() {
+          return Promise.resolve(null);
+        },
+      }),
+    (error) => {
+      assert.equal(error.retryable, false);
+      assert.equal(error.reason, 'artifact_image_not_found');
+      assert.equal(error.artifactId, 'missing-image');
+      return true;
+    },
+  );
+});

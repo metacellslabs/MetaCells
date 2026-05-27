@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import { defineChannelHandler } from '../handler-definition.js';
 import { logChannelServerMessage } from '../logging.js';
 import { getAppAuthConfig } from '../../../auth/index.js';
+import { ChannelEvents, insertChannelEvent } from '../../events.js';
+import {
+  findConfiguredChannelById,
+  listConfiguredChannelsByConnectorId,
+} from '../../configured-channels.js';
 import { updateOauthGrant, upsertOauthAccount, upsertOauthGrant } from '../../../oauth/index.js';
 import {
   beginChannelOauthConnect,
@@ -24,6 +29,7 @@ import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
 const TWITTER_AUTHORIZE_URL = 'https://x.com/i/oauth2/authorize';
 const TWITTER_TOKEN_URL = 'https://api.x.com/2/oauth2/token';
 const TWITTER_OAUTH_CALLBACK_PATH = '/channels/twitter/oauth/callback';
+const TWITTER_WEBHOOK_PATH = '/channels/twitter/webhook';
 const TWITTER_OAUTH_SESSION_TTL_MS = 15 * 60 * 1000;
 const TWITTER_TOKEN_REFRESH_SKEW_MS = 60 * 1000;
 
@@ -58,6 +64,53 @@ function normalizeTwitterSettings(settings) {
       '',
     ),
   };
+}
+
+function getTwitterWebhookConsumerSecret() {
+  return firstNonEmpty(
+    process.env.METACELLS_X_WEBHOOK_CONSUMER_SECRET,
+    process.env.METACELLS_TWITTER_WEBHOOK_CONSUMER_SECRET,
+    getAppAuthConfig().xClientSecret,
+  );
+}
+
+function hmacSha256Base64(secret, payload) {
+  return crypto
+    .createHmac('sha256', String(secret || ''))
+    .update(Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload || ''), 'utf8'))
+    .digest('base64');
+}
+
+export function buildTwitterWebhookCrcResponse(crcToken, secret = getTwitterWebhookConsumerSecret()) {
+  const token = normalizeText(crcToken);
+  const resolvedSecret = normalizeText(secret);
+  if (!token) throw new Error('X webhook CRC token is required');
+  if (!resolvedSecret) throw new Error('X webhook consumer secret is not configured');
+  return {
+    response_token: `sha256=${hmacSha256Base64(resolvedSecret, token)}`,
+  };
+}
+
+function safeEqualStrings(left, right) {
+  const leftBuffer = Buffer.from(String(left || ''), 'utf8');
+  const rightBuffer = Buffer.from(String(right || ''), 'utf8');
+  if (leftBuffer.length !== rightBuffer.length) return false;
+  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+export function verifyTwitterWebhookSignature({
+  rawBody,
+  signatureHeader,
+  secret = getTwitterWebhookConsumerSecret(),
+}) {
+  const resolvedSecret = normalizeText(secret);
+  const signature = normalizeText(signatureHeader);
+  if (!resolvedSecret || !signature) return false;
+  const expected = `sha256=${hmacSha256Base64(
+    resolvedSecret,
+    Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody || ''), 'utf8'),
+  )}`;
+  return safeEqualStrings(expected, signature);
 }
 
 function resolveTwitterOauthClientSettings(settings) {
@@ -258,6 +311,237 @@ async function callTwitterApi({ accessToken, apiBaseUrl }, path, options = {}) {
   }
 
   return payload;
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : value == null ? [] : [value];
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getHeader(req, name) {
+  const headers = (req && req.headers) || {};
+  const key = String(name || '').toLowerCase();
+  return normalizeText(headers[key] || headers[String(name || '')]);
+}
+
+function getRawBody(req) {
+  if (req && Buffer.isBuffer(req.rawBody)) return req.rawBody;
+  if (req && Buffer.isBuffer(req.body)) return req.body;
+  if (req && typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+  return Buffer.from(JSON.stringify((req && req.body) || {}), 'utf8');
+}
+
+function findIncludedUser(payload, userId) {
+  const normalizedUserId = normalizeText(userId);
+  const users = Array.isArray(payload && payload.includes && payload.includes.users)
+    ? payload.includes.users
+    : [];
+  return (
+    users.find((user) => normalizeText(user && user.id) === normalizedUserId) || null
+  );
+}
+
+function findIncludedTweet(payload, tweetId) {
+  const normalizedTweetId = normalizeText(tweetId);
+  const tweets = Array.isArray(payload && payload.includes && payload.includes.tweets)
+    ? payload.includes.tweets
+    : [];
+  return (
+    tweets.find((tweet) => normalizeText(tweet && tweet.id) === normalizedTweetId) ||
+    null
+  );
+}
+
+function collectTwitterWebhookPosts(payload) {
+  const source = isPlainObject(payload) ? payload : {};
+  const posts = [];
+  asArray(source.data).forEach((item) => {
+    if (isPlainObject(item) && normalizeText(item.id)) posts.push(item);
+  });
+  asArray(source.tweet_create_events).forEach((item) => {
+    if (isPlainObject(item) && normalizeText(item.id || item.id_str)) posts.push(item);
+  });
+  return posts;
+}
+
+function collectMatchingRuleTags(payload) {
+  return asArray(payload && payload.matching_rules)
+    .map((rule) => normalizeText(rule && rule.tag))
+    .filter(Boolean);
+}
+
+function collectChannelIdsFromRuleTags(payload) {
+  return collectMatchingRuleTags(payload)
+    .flatMap((tag) => {
+      const matches = [];
+      const channelMatch = /(?:^|[|,\s])channel(?:Id)?[:=]([A-Za-z0-9_-]+)/i.exec(tag);
+      if (channelMatch && channelMatch[1]) matches.push(channelMatch[1]);
+      return matches;
+    })
+    .filter(Boolean);
+}
+
+function collectTargetUserIds(payload, post) {
+  const ids = new Set();
+  [
+    payload && payload.for_user_id,
+    payload && payload.user_id,
+    payload && payload.target_user_id,
+    payload && payload.subscription_target,
+  ].forEach((value) => {
+    const text = normalizeText(value);
+    if (text) ids.add(text);
+  });
+
+  asArray(post && post.referenced_tweets).forEach((ref) => {
+    const included = findIncludedTweet(payload, ref && ref.id);
+    const authorId = normalizeText(included && included.author_id);
+    if (authorId) ids.add(authorId);
+  });
+
+  return Array.from(ids);
+}
+
+async function resolveTwitterWebhookChannel(payload, post) {
+  const taggedChannelIds = collectChannelIdsFromRuleTags(payload);
+  for (const channelId of taggedChannelIds) {
+    const channel = await findConfiguredChannelById(channelId);
+    if (channel && normalizeText(channel.connectorId || channel.type) === 'twitter') {
+      return channel;
+    }
+  }
+
+  const targetUserIds = collectTargetUserIds(payload, post);
+  if (targetUserIds.length) {
+    const channels = await listConfiguredChannelsByConnectorId('twitter', null, {
+      includeDisabled: true,
+    });
+    const matched = channels.find((channel) => {
+      const accountId = normalizeText(
+        channel && (channel.externalAccountId || channel.accountKey),
+      );
+      return accountId && targetUserIds.includes(accountId);
+    });
+    if (matched) return matched;
+  }
+
+  return null;
+}
+
+function buildTwitterPostNativeUrl(post, author) {
+  const postId = normalizeText(post && (post.id || post.id_str));
+  const username = normalizeText(author && author.username);
+  if (!postId || !username) return '';
+  return `https://x.com/${encodeURIComponent(username)}/status/${encodeURIComponent(postId)}`;
+}
+
+function buildTwitterWebhookEventPayload(payload, post, channel) {
+  const postId = normalizeText(post && (post.id || post.id_str));
+  const authorId = normalizeText(post && (post.author_id || post.user && post.user.id_str));
+  const author = findIncludedUser(payload, authorId) || {};
+  const referencedTweets = asArray(post && post.referenced_tweets);
+  const replyRef =
+    referencedTweets.find((ref) => normalizeText(ref && ref.type) === 'replied_to') ||
+    null;
+  const repliedToId = normalizeText(replyRef && replyRef.id);
+  const quoteRef =
+    referencedTweets.find((ref) => normalizeText(ref && ref.type) === 'quoted') ||
+    null;
+  const event = repliedToId
+    ? 'message.reply'
+    : quoteRef
+      ? 'message.quote'
+      : 'message.new';
+  const text = normalizeText(post && (post.text || post.full_text));
+  const channelLabel = normalizeText(channel && channel.label) || 'twitter';
+
+  return {
+    channelId: normalizeText(channel && channel.id),
+    label: channelLabel,
+    connectorId: 'twitter',
+    event,
+    subchannel: normalizeText(channel && (channel.accountLabel || channel.externalAccountId)),
+    messageId: postId,
+    threadId: normalizeText(post && post.conversation_id) || repliedToId || postId,
+    subject: repliedToId ? `X reply to ${repliedToId}` : 'X post',
+    from: [
+      {
+        id: authorId,
+        name: normalizeText(author.name),
+        username: normalizeText(author.username),
+      },
+    ].filter((item) => item.id || item.name || item.username),
+    date: normalizeText(post && post.created_at) || new Date().toISOString(),
+    text,
+    nativeUrl: buildTwitterPostNativeUrl(post, author),
+    data: {
+      source: 'x-webhook',
+      post,
+      includes: isPlainObject(payload && payload.includes) ? payload.includes : {},
+      matchingRules: asArray(payload && payload.matching_rules),
+      repliedToId,
+      quotedPostId: normalizeText(quoteRef && quoteRef.id),
+      targetUserIds: collectTargetUserIds(payload, post),
+    },
+  };
+}
+
+export function normalizeTwitterWebhookPayload(payload, channel = null) {
+  return collectTwitterWebhookPosts(payload).map((post) =>
+    buildTwitterWebhookEventPayload(payload, post, channel),
+  );
+}
+
+async function insertTwitterWebhookPostEvent(payload, post) {
+  const postId = normalizeText(post && (post.id || post.id_str));
+  if (!postId) return null;
+  const existing = await ChannelEvents.findOneAsync({
+    connectorId: 'twitter',
+    messageId: postId,
+  });
+  if (existing) return existing;
+  const channel = await resolveTwitterWebhookChannel(payload, post);
+  return insertChannelEvent(buildTwitterWebhookEventPayload(payload, post, channel));
+}
+
+export async function acceptTwitterWebhookPayload(payload) {
+  const posts = collectTwitterWebhookPosts(payload);
+  const events = [];
+  for (const post of posts) {
+    const event = await insertTwitterWebhookPostEvent(payload, post);
+    if (event) events.push(event);
+  }
+  return {
+    ok: true,
+    received: posts.length,
+    inserted: events.length,
+    eventIds: events.map((event) => normalizeText(event && event._id)).filter(Boolean),
+  };
+}
+
+export async function acceptTwitterWebhookRequest(req) {
+  const rawBody = getRawBody(req);
+  const signatureHeader = getHeader(req, 'x-twitter-webhooks-signature');
+  if (!getTwitterWebhookConsumerSecret()) {
+    throw new Error('X webhook consumer secret is not configured');
+  }
+  if (
+    !verifyTwitterWebhookSignature({
+      rawBody,
+      signatureHeader,
+    })
+  ) {
+    const error = new Error('X webhook signature verification failed');
+    error.statusCode = 401;
+    throw error;
+  }
+  const payload = isPlainObject(req && req.body)
+    ? req.body
+    : JSON.parse(rawBody.toString('utf8') || '{}');
+  return acceptTwitterWebhookPayload(payload);
 }
 
 async function updateTwitterChannelAfterOauth({
@@ -548,11 +832,12 @@ export async function sendTwitterMessage(payload) {
 const TWITTER_HANDLER = defineChannelHandler({
   id: 'twitter',
   name: 'X',
-  summary: 'X/Twitter outbound posting channel.',
+  summary: 'X/Twitter outbound posting and reply webhook channel.',
   providerFeatures: {
     supportsOAuth: true,
     supportsInteractiveOAuth: true,
     supportsPublishing: true,
+    supportsWebhooks: true,
     supportsMultiAccount: true,
   },
   docs: [
@@ -563,14 +848,15 @@ const TWITTER_HANDLER = defineChannelHandler({
   capabilities: {
     test: true,
     send: true,
-    receive: false,
+    receive: true,
     poll: false,
-    normalizeEvent: false,
+    normalizeEvent: true,
     search: false,
     attachments: false,
     oauth: true,
-    actions: ['test', 'post'],
-    entities: ['tweet', 'user'],
+    webhooks: true,
+    actions: ['test', 'post', 'receive-replies'],
+    entities: ['tweet', 'reply', 'user'],
   },
   testConnection: async ({ channel, settings }) => testTwitterConnection(settings, channel),
   send: async ({ channel, settings, payload }) =>
@@ -599,6 +885,46 @@ const TWITTER_HANDLER = defineChannelHandler({
         res.statusCode = result.status === 'success' ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(renderOauthResultPage('X', result.status, result.message, result.redirectPath));
+        return;
+      }
+      if (
+        new RegExp(`^${TWITTER_WEBHOOK_PATH.replace(/\//g, '\\/')}(?:\\?.*)?$`).test(
+          url,
+        )
+      ) {
+        if (method === 'GET') {
+          try {
+            const crcToken = normalizeText(req && req.query && req.query.crc_token);
+            const payload = buildTwitterWebhookCrcResponse(crcToken);
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify(payload));
+          } catch (error) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: formatNestedError(error) || 'Invalid CRC request' }));
+          }
+          return;
+        }
+        if (method === 'POST') {
+          try {
+            const result = await acceptTwitterWebhookRequest(req);
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify(result));
+          } catch (error) {
+            const statusCode = Number(error && error.statusCode) || 500;
+            const message = formatNestedError(error) || 'X webhook failed';
+            logTwitter('webhook.failed', { statusCode, message });
+            res.statusCode = statusCode;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ ok: false, error: message }));
+          }
+          return;
+        }
+        res.statusCode = 405;
+        res.setHeader('Allow', 'GET, POST');
+        res.end('Method not allowed');
         return;
       }
       next();

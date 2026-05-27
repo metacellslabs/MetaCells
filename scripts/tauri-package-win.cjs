@@ -1,4 +1,6 @@
 const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const { cargoTargetDir, ensureCleanCargoTarget, projectRoot } = require('./tauri-target.cjs');
 const { configureUpdaterSigningEnv } = require('./desktop-updater-signing.cjs');
 
@@ -26,6 +28,7 @@ function run(command, args, options = {}) {
     const child = spawn(command, args, {
       cwd: projectRoot,
       stdio: 'inherit',
+      shell: process.platform === 'win32',
       env: configureUpdaterSigningEnv({
         ...process.env,
         CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || cargoTargetDir,
@@ -79,8 +82,25 @@ function targetsFromEnvOrArgs() {
   ];
 }
 
+function writeWindowsTauriConfig(target) {
+  const configPath = path.join(projectRoot, 'src-tauri', 'tauri.conf.json');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const nodeCommand = process.execPath.replace(/^([A-Z]:)\\Program Files\\/i, '$1\\Progra~1\\');
+  config.build = {
+    ...(config.build || {}),
+    beforeBuildCommand: `${nodeCommand} scripts/desktop-prepare.cjs`,
+  };
+
+  const outputDir = path.join(projectRoot, '.desktop-cache');
+  fs.mkdirSync(outputDir, { recursive: true });
+  const outputPath = path.join(outputDir, `tauri-win-${target.arch}.conf.json`);
+  fs.writeFileSync(outputPath, `${JSON.stringify(config, null, 2)}\n`);
+  return outputPath;
+}
+
 async function buildTarget(target) {
   const tauriCli = process.platform === 'win32' ? 'tauri.cmd' : 'tauri';
+  const tauriConfig = writeWindowsTauriConfig(target);
   await run('rustup', ['target', 'add', target.rustTarget], {
     env: {
       METACELLS_DESKTOP_TARGET_PLATFORM: 'win32',
@@ -90,7 +110,7 @@ async function buildTarget(target) {
   await run(tauriCli, [
     'build',
     '--config',
-    'src-tauri/tauri.conf.json',
+    tauriConfig,
     '--bundles',
     'nsis,msi',
     '--target',

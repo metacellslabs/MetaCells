@@ -44,6 +44,7 @@ export function collectAppUiStateSnapshot(app) {
       ? app.collectToolbarUiState()
       : null;
   var surfaceStatusUi = collectSurfaceStatusUiState(app);
+  var calculationIssuesUi = collectCalculationIssuesUiState(app);
   return {
     tabs: app.getWorkbookTabs ? app.getWorkbookTabs() : [],
     visibleSheetId:
@@ -92,6 +93,7 @@ export function collectAppUiStateSnapshot(app) {
       enabled: app.serverPushEventsEnabled === true,
     },
     surfaceStatusUi: surfaceStatusUi,
+    calculationIssuesUi: calculationIssuesUi,
     editorOverlayUi:
       app.editorOverlayUiState && typeof app.editorOverlayUiState === 'object'
         ? {
@@ -183,6 +185,51 @@ export function collectAppUiStateSnapshot(app) {
     displayMode: String(app.displayMode || 'values'),
     reportMode: reportMode,
     isReportActive: isReportActive,
+  };
+}
+
+function collectCalculationIssuesUiState(app) {
+  if (!app) {
+    return { count: 0, issues: [], firstCellId: '' };
+  }
+  var inputs =
+    typeof app.getMountedInputs === 'function'
+      ? app.getMountedInputs() || []
+      : Array.isArray(app.inputs)
+        ? app.inputs
+        : [];
+  var issues = [];
+  var seen = Object.create(null);
+  for (var i = 0; i < inputs.length; i++) {
+    var input = inputs[i];
+    var cellId = String((input && input.id) || '').trim().toUpperCase();
+    var cell = input && input.parentElement ? input.parentElement : null;
+    var dataset = cell && cell.dataset ? cell.dataset : {};
+    var title = String(dataset.runTitle || '').trim();
+    var state = String(dataset.runState || '').trim();
+    if (!cellId || !title || seen[cellId]) continue;
+    if (state === 'resolved' || state === 'idle') continue;
+    seen[cellId] = true;
+    issues.push({
+      cellId: cellId,
+      title: title,
+      detail: String(dataset.runDetail || '').trim(),
+      state: state,
+      reason: String(dataset.runReason || '').trim(),
+      ownership: String(dataset.runOwnership || '').trim(),
+      recoverable: String(dataset.runRecoverable || '') === 'true',
+      affectedCells: String(dataset.runAffectedCells || '')
+        .split(',')
+        .map(function (entry) {
+          return String(entry || '').trim().toUpperCase();
+        })
+        .filter(Boolean),
+    });
+  }
+  return {
+    count: issues.length,
+    firstCellId: issues.length ? issues[0].cellId : '',
+    issues: issues.slice(0, 20),
   };
 }
 

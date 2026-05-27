@@ -28,6 +28,10 @@
     "typecheck:cell-state": "node node_modules/typescript/bin/tsc -p tsconfig.cell-state.json --pretty false",
     "build": "node scripts/desktop-build-all.cjs",
     "build:frontend": "node node_modules/vite/bin/vite.js build",
+    "docs:search-index": "node scripts/generate-docs-search-index.mjs",
+    "docs:start": "npm run docs:search-index && node_modules/node/bin/node --require ./scripts/docusaurus-esm-client-modules.cjs node_modules/@docusaurus/core/bin/docusaurus.mjs start docs-site --host 127.0.0.1",
+    "docs:build": "npm run docs:search-index && node_modules/node/bin/node --require ./scripts/docusaurus-esm-client-modules.cjs node_modules/@docusaurus/core/bin/docusaurus.mjs build docs-site",
+    "docs:serve": "npm run docs:search-index && node_modules/node/bin/node --require ./scripts/docusaurus-esm-client-modules.cjs node_modules/@docusaurus/core/bin/docusaurus.mjs serve docs-site --host 127.0.0.1",
     "export:frontend": "node scripts/export-frontend-repo.mjs",
     "check": "node scripts/run-checks.mjs",
     "preview": "node server.js",
@@ -38,6 +42,7 @@
     "desktop:dist:tauri:win": "node scripts/tauri-package-win.cjs",
     "desktop:dist:tauri:win:arm64": "node scripts/tauri-package-win.cjs arm64",
     "desktop:dist:tauri:win:x64": "node scripts/tauri-package-win.cjs x64",
+    "desktop:tools:win": "node scripts/desktop-fetch-windows-tools.cjs",
     "desktop:release:manifest": "node scripts/desktop-release-manifest.cjs",
     "desktop:rollout:test": "node tests/desktop-update-rollout-worker.test.mjs"
   },
@@ -59,12 +64,18 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
+    "@docusaurus/core": "^3.8.1",
+    "@docusaurus/preset-classic": "^3.8.1",
+    "@mdx-js/react": "^3.1.1",
     "@tauri-apps/cli": "^2.10.1",
     "@vitejs/plugin-react": "^4.5.2",
     "cross-env": "^7.0.3",
+    "node": "^22.22.3",
+    "prism-react-renderer": "^2.4.1",
     "puppeteer": "^24.40.0",
     "typescript": "^6.0.2",
     "vite": "^6.4.2",
-    "vite-plugin-svgr": "^4.3.0"
+    "vite-plugin-svgr": "^4.3.0",
+    "webpack": "^5.95.0"
   }
 }

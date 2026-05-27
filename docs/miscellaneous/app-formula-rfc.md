@@ -1,3 +1,7 @@
+---
+sidebar_position: 6
+---
+
 # RFC: APP Formula For AI-Generated Server-Served Apps
 
 ## Status

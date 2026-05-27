@@ -1,4 +1,4 @@
-import { enqueueDurableJob } from '../jobs/index.js';
+import { enqueueDurableJob, Jobs, JOB_STATUS } from '../jobs/index.js';
 
 export const IMAGE_THUMBNAIL_REPAIR_JOB_TYPE = 'files.generate_image_thumbnails';
 
@@ -50,16 +50,36 @@ export async function enqueueImageAttachmentThumbnailRepair({
   const normalizedBinaryArtifactId = normalizeText(binaryArtifactId);
   if (!normalizedBinaryArtifactId) return null;
   const normalizedMeta = normalizeThumbnailRepairQueueMeta(queueMeta);
+  const dedupeKey = buildImageThumbnailRepairDedupeKey(
+    normalizedBinaryArtifactId,
+    normalizedMeta,
+  );
+  const existing = await Jobs.findOneAsync(
+    {
+      type: IMAGE_THUMBNAIL_REPAIR_JOB_TYPE,
+      dedupeKey,
+      status: {
+        $in: [
+          JOB_STATUS.QUEUED,
+          JOB_STATUS.LEASED,
+          JOB_STATUS.RUNNING,
+          JOB_STATUS.RETRYING,
+          JOB_STATUS.COMPLETED,
+        ],
+      },
+    },
+    {
+      sort: { completedAt: -1, updatedAt: -1, createdAt: -1 },
+    },
+  );
+  if (existing && existing._id) return existing;
   return enqueueDurableJob({
     type: IMAGE_THUMBNAIL_REPAIR_JOB_TYPE,
     payload: {
       binaryArtifactId: normalizedBinaryArtifactId,
       queueMeta: normalizedMeta,
     },
-    dedupeKey: buildImageThumbnailRepairDedupeKey(
-      normalizedBinaryArtifactId,
-      normalizedMeta,
-    ),
+    dedupeKey,
     stalePolicy:
       normalizedMeta &&
       normalizedMeta.sheetDocumentId &&

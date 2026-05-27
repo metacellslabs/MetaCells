@@ -215,9 +215,15 @@ function buildAITraceId(queueMeta, jobId) {
     .join(':');
 }
 
-async function loadWorkbookForQueueMeta(queueMeta) {
+async function loadWorkbookForQueueMeta(queueMeta, options = {}) {
   const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
   if (!meta) return null;
+  const preferLive =
+    options && options.preferLive === true && meta.sheetDocumentId;
+  if (preferLive && typeof loadSheetDocumentStorageHook === 'function') {
+    const liveWorkbook = await loadSheetDocumentStorageHook(meta.sheetDocumentId);
+    if (liveWorkbook) return liveWorkbook;
+  }
   if (meta.workbookSnapshot && typeof meta.workbookSnapshot === 'object') {
     return decodeWorkbookDocument(meta.workbookSnapshot);
   }
@@ -744,6 +750,19 @@ function isNonRetryableImageGenerationMessage(message) {
     normalized.startsWith('unsupported image generation api style:') ||
     normalized === 'active ai provider image generation model is not configured' ||
     normalized === 'image provider returned no binary image data' ||
+    normalized.includes('safety system') ||
+    normalized.includes('not available in your country')
+  );
+}
+
+function isNonRetryableAIProviderMessage(message) {
+  const normalized = String(message || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized.includes('image url is invalid') ||
+    normalized.includes('attached image artifact was not found') ||
+    normalized.includes('attached artifact is not an image') ||
+    normalized.includes('safety system') ||
     normalized.includes('not available in your country')
   );
 }
@@ -1903,12 +1922,19 @@ async function materializeMetaCellsArtifactImageUrl(url, resolveArtifactBinary) 
   if (!artifactId) return source;
   const binary = await resolveArtifactBinary(artifactId);
   if (!binary || !Buffer.isBuffer(binary.buffer)) {
-    throw new Error('Attached image artifact was not found.');
+    throw createNonRetryableJobError('Attached image artifact was not found.', {
+      reason: 'artifact_image_not_found',
+      artifactId,
+    });
   }
   const mimeType =
     String(binary.mimeType || '').trim() || 'application/octet-stream';
   if (mimeType.toLowerCase().indexOf('image/') !== 0) {
-    throw new Error('Attached artifact is not an image.');
+    throw createNonRetryableJobError('Attached artifact is not an image.', {
+      reason: 'artifact_not_image',
+      artifactId,
+      mimeType,
+    });
   }
   return `data:${mimeType};base64,${binary.buffer.toString('base64')}`;
 }
@@ -3210,7 +3236,7 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
   });
 }
 
-async function getResolvedSourceCellValue(queueMeta) {
+async function getResolvedSourceCellValue(queueMeta, options = {}) {
   if (
     !queueMeta ||
     !queueMeta.activeSheetId ||
@@ -3222,7 +3248,7 @@ async function getResolvedSourceCellValue(queueMeta) {
     return '';
   }
 
-  const workbookData = await loadWorkbookForQueueMeta(queueMeta);
+  const workbookData = await loadWorkbookForQueueMeta(queueMeta, options);
   if (!workbookData) return '';
 
   const rawStorage = new WorkbookStorageAdapter(workbookData, {
@@ -3236,6 +3262,13 @@ async function getResolvedSourceCellValue(queueMeta) {
     ) || '',
   );
   if (state !== 'resolved') return '';
+  const rawValue = String(
+    storageService.getCellValue(
+      queueMeta.activeSheetId,
+      queueMeta.sourceCellId,
+    ) || '',
+  );
+  if (parseAttachmentSourceValue(rawValue)) return rawValue;
   const computedValue = String(
     storageService.getCellComputedValue(
       queueMeta.activeSheetId,
@@ -3291,9 +3324,11 @@ export function isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta) {
   return !!preparedPromptText && normalizedCurrentValue === preparedPromptText;
 }
 
-async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null) {
+async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null, options = {}) {
   if (!queueMeta || queueMeta.forceRefresh === true) return false;
-  const currentValue = String(await getResolvedSourceCellValue(queueMeta) || '').trim();
+  const currentValue = String(
+    await getResolvedSourceCellValue(queueMeta, options) || '',
+  ).trim();
   if (!currentValue) return false;
   if (isInvalidResolvedCellText(currentValue)) return false;
   if (isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta)) return false;
@@ -4707,6 +4742,16 @@ async function runAIChatJob(job) {
             : body;
       } catch (e) {}
       const message = String(details || '').trim();
+      if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+        throw createNonRetryableJobError(message || `HTTP ${response.status}`, {
+          statusCode: response.status,
+        });
+      }
+      if (isNonRetryableAIProviderMessage(message)) {
+        throw createNonRetryableJobError(message || `HTTP ${response.status}`, {
+          statusCode: response.status,
+        });
+      }
       throw new Error(message || `HTTP ${response.status}`);
     }
 
@@ -6157,6 +6202,23 @@ function shouldReapplyCompletedSheetAIJob(job, queueMeta) {
   return false;
 }
 
+async function shouldSkipResolvedAutoMediaEnqueue(queueMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (!meta || !meta.sheetDocumentId || !meta.activeSheetId || !meta.sourceCellId) {
+    return false;
+  }
+  if (String(meta.triggeredBy || '').trim().toLowerCase() === 'user') {
+    return false;
+  }
+  if (meta.manualTriggerAI === true) return false;
+  return shouldSkipQueuedResolvedTask({
+    ...meta,
+    forceRefresh: false,
+  }, null, {
+    preferLive: true,
+  });
+}
+
 function isInvalidCompletedSheetAIJob(job) {
   if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
     return false;
@@ -6282,6 +6344,20 @@ async function enqueueAIMediaRequestJob(
   const stalePolicy = String(
     options && options.stalePolicy ? options.stalePolicy : '',
   ).trim();
+  if (
+    options &&
+    options.skipResolvedAuto === true &&
+    await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)
+  ) {
+    return {
+      _id: '',
+      status: JOB_STATUS.COMPLETED,
+      resultMeta: {
+        skipped: true,
+        reason: 'resolved_auto_media',
+      },
+    };
+  }
   const payload = {
     prompt: String(prompt || '').trim(),
     cacheKey: String(cacheKey || '').trim(),
@@ -6320,7 +6396,28 @@ async function enqueueAIMediaRequestJob(
     return existingExact;
   }
 
-  return enqueueDurableJob({
+  const completedExact = await Jobs.findOneAsync(
+    {
+      type: jobType,
+      dedupeKey,
+      status: JOB_STATUS.COMPLETED,
+    },
+    {
+      sort: { completedAt: -1, updatedAt: -1, createdAt: -1 },
+    },
+  );
+  if (completedExact && completedExact._id) {
+    if (
+      normalizedMeta &&
+      !(await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)) &&
+      shouldReapplyCompletedSheetAIJob(completedExact, normalizedMeta)
+    ) {
+      await reapplyCompletedSheetAIJobResult(completedExact, normalizedMeta);
+    }
+    return completedExact;
+  }
+
+  const job = await enqueueDurableJob({
     type: jobType,
     payload,
     dedupeKey,
@@ -6328,6 +6425,13 @@ async function enqueueAIMediaRequestJob(
     maxAttempts: AI_QUEUE_MAX_RETRIES,
     retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
   });
+  if (
+    normalizedMeta &&
+    shouldReapplyCompletedSheetAIJob(job, normalizedMeta)
+  ) {
+    await reapplyCompletedSheetAIJobResult(job, normalizedMeta);
+  }
+  return job;
 }
 
 export async function enqueueAIChatRequestAccepted(messages, queueMeta) {
@@ -6375,7 +6479,7 @@ export async function enqueueAIImageRequestAccepted(
     queueMeta,
     null,
     null,
-    { stalePolicy: 'cell-latest' },
+    { stalePolicy: 'cell-latest', skipResolvedAuto: true },
   );
   return buildAcceptedEnqueueResponse(job);
 }
@@ -6387,13 +6491,17 @@ export async function enqueueAIImageRequest(
   queueMeta,
   options = {},
 ) {
+  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  if (await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)) {
+    return getResolvedSourceCellValue(normalizedMeta);
+  }
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
     'image',
     prompt,
     cacheKey,
     fileName,
-    queueMeta,
+    normalizedMeta,
     null,
     null,
   );
@@ -6421,7 +6529,7 @@ export async function enqueueAIVideoRequestAccepted(
     queueMeta,
     referenceImage,
     durationSeconds,
-    { stalePolicy: 'cell-latest' },
+    { stalePolicy: 'cell-latest', skipResolvedAuto: true },
   );
   return buildAcceptedEnqueueResponse(job);
 }
@@ -6435,13 +6543,17 @@ export async function enqueueAIVideoRequest(
   durationSeconds = null,
   options = {},
 ) {
+  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  if (await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)) {
+    return getResolvedSourceCellValue(normalizedMeta);
+  }
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_video',
     'video',
     prompt,
     cacheKey,
     fileName,
-    queueMeta,
+    normalizedMeta,
     referenceImage,
     durationSeconds,
   );

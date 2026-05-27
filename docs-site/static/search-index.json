@@ -1,0 +1,999 @@
+{
+  "generatedAt": "2026-05-26T22:22:54.156Z",
+  "records": [
+    {
+      "title": "Desktop App",
+      "path": "/docs/app-desktop-app",
+      "section": "app-desktop-app.md",
+      "headings": [
+        "What It Is For",
+        "What Stays Server-Side",
+        "Local AI Providers",
+        "User Flow",
+        "Related Docs"
+      ],
+      "text": "Desktop App The MetaCells desktop app is the local workstation surface for building and running workbooks. It uses the same app concepts as the web app: sheets, cells, formulas, files, channels, approvals, and generated artifacts. Use the desktop app when the workflow benefits from a local shell, local files, desktop clipboard behavior, or desktop update management. What It Is For Build and edit workbooks on a desktop workstation. Run local and server backed workbook workflows from the same UI. Upload files from the local machine into file cells. Use desktop clipboard and keyboard shortcuts while editing sheets. Review approval and interaction requests in the app. Connect local AI providers such as LM Studio or Ollama for desktop text workflows. Check and install desktop updates from Settings when the Tauri shell is available. What Stays Server Side The desktop app is not a place to store provider secrets in documentation or workbook examples. Auth, channel tokens, billing state, provider configuration, file persistence, run state, and durable jobs remain owned by the app backend or configured server side services. Local AI Providers Desktop users can connect local AI providers when they want workbook AI cells to call a model running on the same machine. Use this for: local draft generation before sending work to a hosted provider; repeated text workflows where hosted API cost is not necessary; offline or low connectivity work after the local model is installed; comparing model behavior before choosing a default provider; keeping early drafts on the workstation instead of sending them to an external AI API. Supported local provider options in Settings include: Provider Base URL Setup LM Studio http://127.0.0.1:1234/v1 Install LM Studio, load a model, start the local server, then use the OpenAI compatible endpoint. Ollama http://127.0.0.1:11434/v1 Install Ollama, pull a model such as llama3.2 , then use the OpenAI compatible endpoint. In both cases, leave the API key empty unless your local server is explicitly configured to require one. Use Settings AI providers provider Load models or type the model id, then Test , then save and activate. Local providers are best for text. Use hosted or specialized providers when a workflow needs stronger reasoning, managed uptime, image generation, video generation, audio generation, or a vision model. User Flow 1. Open the desktop app. 2. Open or create a workbook. 3. Add inputs, formulas, AI prompt cells, and file cells. 4. Run the workflow. 5. Review generated output and pending approvals. 6. Use Settings to manage local preferences, providers, channels, and desktop updates. Related Docs Learn: Desktop App Local AI Providers App Runtime Operations App Help Reference Release operators can also use the repo local docs/desktop updates.md archive for desktop updater rollout details."
+    },
+    {
+      "title": "App Help Reference",
+      "path": "/docs/app-help-reference",
+      "section": "app-help-reference.md",
+      "headings": [
+        "Sections"
+      ],
+      "text": "App Help Reference This section mirrors the in app Help overlay from imports/ui/help/helpContent.js . Use it as a searchable reference for workbook shortcuts, cell types, AI workflows, media, commands, billing, formulas, and mention syntax. Sections Shortcuts Cell Types AI Workflows Local AI Providers AI Operator Formulas Media Share And Public Links Commands Billing Built In Formulas WEBSITE Formula Nested Formula Examples Mentioning Formula examples use the same format: Use fake data and placeholder names when copying examples into docs, packages, or screenshots."
+    },
+    {
+      "title": "AI Operator Formulas",
+      "path": "/docs/app-help-reference/ai-operator-formulas",
+      "section": "app-help-reference",
+      "headings": [
+        "When To Use This Section",
+        "Formula Map",
+        "BRAINSTORM",
+        "PERSON",
+        "CONFIRM",
+        "INTERACT",
+        "Combined Workflow Example",
+        "Safety Rules",
+        "Related Docs"
+      ],
+      "text": "AI Operator Formulas BRAINSTORM , PERSON , CONFIRM , and INTERACT are formulas for building AI operator workflows. Use them when a workflow needs roles, visible context, review, approval, or iterative refinement instead of a single one off AI answer. When To Use This Section Use these formulas when you need to: turn several perspectives into one decision draft; create reusable AI reviewer or specialist behavior; require human approval before external action; review and revise generated output before it becomes final; keep risky AI work visible in the workbook. Formula Map Formula Role In Workflow Best For =BRAINSTORM goal, materials , participants, config structured multi perspective ideation options, angles, risks, decision drafts =PERSON description, materials reusable AI role/profile reviewers, specialists, tone profiles =CONFIRM message, media , channel action human approval gate sending, publishing, sharing, approving files =INTERACT formula, system prompt interactive review loop revising generated text, images, websites, files BRAINSTORM =BRAINSTORM goal, materials , participants, config runs a bounded AI brainstorm over a goal, optional materials, participant prompts, and config. Use it when one answer should consider several perspectives. Arguments: goal : the question or decision target. materials : optional context cells, ranges, files, notes, or lists. participants : required participant prompts, names, roles, or persona cells. config : optional settings such as rounds=2 , guidanceScale=3 , outcome=decision memo , format=table , or style=concise . Examples: Case: Renewal Risk Review 1. Put customer notes in @account notes . 2. Put product usage in @usage export . 3. Create participant cells: @cs lead , @finance reviewer , @support reviewer . 4. Run =BRAINSTORM \"Find renewal risks and next actions\", @account notes, @usage export , @cs lead, @finance reviewer, @support reviewer , \"rounds=2; outcome=decision memo\" . 5. Review the result for unsupported claims. 6. Use the output as context for a follow up draft or report. Best practices: Keep participant roles short and distinct. Use named cells so reviewers can inspect source context. Use rounds=1 for fast synthesis and rounds=2 or rounds=3 when tradeoffs matter. Ask for a concrete output shape in outcome or format . PERSON =PERSON description, materials creates a reusable AI assistant profile/system prompt from a description and optional materials. Use it when the same reviewer, specialist, or voice should be reused across multiple cells. Arguments: description : the role, behavior, limits, and review style. materials : optional policies, examples, scoring rubrics, brand rules, or reference notes. Examples: Case: Reusable Reviewer 1. Put review rules in @review policy . 2. Create the reviewer with =PERSON \"Strict client facing copy reviewer. Check claims, tone, and missing evidence.\", @review policy . 3. Name the result copy reviewer . 4. Mention @copy reviewer in AI prompts or use it as a participant in BRAINSTORM . 5. Update @review policy when client rules change. Best practices: Put stable behavior in PERSON . Put task specific context in the calling prompt or formula. Keep materials small and relevant. Do not store private credentials, legal terms, or customer secrets in persona materials. CONFIRM =CONFIRM message, media , channel action requests human confirmation before using an output or deferred channel action. Use it whenever a workflow reaches a point where a human should approve, reject, or inspect the result. Arguments: message : what the reviewer is approving. media : optional cell, attachment, report, image, PDF, website, or draft output to review. channel action : optional supported channel formula to defer until approval. Examples: Case: Approve Before Send 1. Draft the message in @draft reply . 2. Generate supporting media, such as @renewal brief pdf . 3. Add =CONFIRM \"Approve this customer follow up?\", @renewal brief pdf, GMAIL SEND @recipient, @sub"
+    },
+    {
+      "title": "AI Workflows",
+      "path": "/docs/app-help-reference/ai-workflows",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "AI Workflows PERSON description, materials creates a reusable assistant profile/system prompt from a role description and optional notes, ranges, or named cells. BRAINSTORM goal, materials , participants, config runs a bounded AI session with participant profiles, optional source material, and config such as rounds=2 or guidanceScale=3 . BRAINSTORM goal, participants, config is accepted when you do not need materials. BRAINSTORM materials and participants can come from ranges, named cells, direct text, or arrays such as @marketNotes, \"skeptical CFO\" . View session on a BRAINSTORM cell opens the latest recorded session transcript when a job has run for that cell. Live BRAINSTORM progress appears in the AI assistant chat while the queued session is running. Completed BRAINSTORM sessions can create a markdown transcript artifact linked to the source cell job metadata. Prompt mode AI cells are still best for one off ask/list/table generation; use workflow formulas when you need reusable participants, materials, approvals, schedules, or channel actions."
+    },
+    {
+      "title": "Billing",
+      "path": "/docs/app-help-reference/billing",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Billing Billing shows prepaid balance, top up status, and server side AI usage accounting for managed AI providers. Top up opens Stripe Checkout to add AI credits when managed provider billing is enabled. Balance low in a workbook cell or assistant message means the managed AI call was blocked until the account is topped up. Auto top up can be enabled from Billing settings to charge a saved payment method when balance drops below the configured threshold. Usage lists per call AI provider accounting so managed provider costs can be audited after AI jobs run. BYO or local providers may be outside managed billing depending on operator configuration; managed providers are controlled by the deployment billing settings."
+    },
+    {
+      "title": "Cell Types",
+      "path": "/docs/app-help-reference/cell-types",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Cell Types =formula for calculations. Prompt mode: None keeps the cell as regular text with no AI shortcut. Prompt mode: Value returns one generated value in the current cell. Prompt mode: List returns generated items and spills them downward. Prompt mode: Table returns generated rows and spills them into a grid. ...Waiting for... means the cell is queued or waiting on AI/channel work before a result is ready. ...Asking... means the cell is actively sending or processing a request right now. File cell stores an uploaded file, shows its filename in the sheet, and uses extracted content in formulas and AI prompts."
+    },
+    {
+      "title": "Commands",
+      "path": "/docs/app-help-reference/commands",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Commands recalc condition, cellRef forces a target cell to run again when a condition becomes true. update cellRef, newValue changes another cell from a formula, useful for workflows and chained actions. append cellRef, text appends text to the end of a regular text cell or AI prompt cell. VECSEARCH region, value returns the closest semantic match from a region using the search service embeddings. VECLOOKUPS region, value, columnToReturn, numberOfResults ranks rows by semantic similarity and spills the selected return column."
+    },
+    {
+      "title": "Built-In Formulas",
+      "path": "/docs/app-help-reference/formulas",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Built In Formulas Use examples as shapes. Replace sample cell names with your workbook names. =ABS value returns the absolute value of a number. Examples: =ABS @monthly variance , =ABS @refund delta . =AND value1, value2, ... returns TRUE only when every argument is truthy. Examples: =AND @has budget, @legal approved, @launch date ready , =AND @risk score 80, @contract value 50000 . =AUDIO text generates an audio attachment from text using the local TTS service. Examples: =AUDIO @voiceover script , =AUDIO \"Your weekly pipeline review is ready.\" . =AVERAGE value1, value2, ... returns the arithmetic mean of numeric values. Examples: =AVERAGE @NPS Scores , =AVERAGE @Week1Usage, @Week2Usage, @Week3Usage . =BRAINSTORM goal, materials , participants, config runs a bounded AI brainstorm over a goal, optional materials, participants, and config. Подробнее Examples: =BRAINSTORM \"Find renewal risks\", @account notes, @cs lead,@finance reviewer , \"rounds=2\" , =BRAINSTORM \"Generate launch angles\", @campaign brief,@market notes , @reviewers, \"rounds=3\" . =CONFIRM message, media , channel action requests human confirmation before using an output or deferred channel action. Подробнее Examples: =CONFIRM \"Approve this customer reply?\", @draft reply , =CONFIRM \"Approve this PDF?\", @renewal brief pdf, GMAIL SEND @recipient, @subject, @draft reply . =COUNT value1, value2, ... counts numeric values only. Examples: =COUNT @DealValues , =COUNT @Q1Revenue, @Q2Revenue, @Q3Revenue . =COUNTA value1, value2, ... counts non empty values. Examples: =COUNTA @CandidateNames , =COUNTA @A2:A50 . =COUNTIF range, criteria counts values in a range that match a criteria string. Examples: =COUNTIF @RiskLevel, \"High\" , =COUNTIF @DealValues, \" 50000\" . =DATEDIF startDate, endDate, unit returns the difference between two dates using D , M , or Y . Examples: =DATEDIF @contract start, TODAY , \"M\" , =DATEDIF @trial start, @trial end, \"D\" . =DOCX name, content creates a DOCX attachment from Markdown or text content. Examples: =DOCX \"meeting brief.docx\", @meeting brief , =DOCX \"candidate pack.docx\", @interview summary . =FILE name, content, type creates a downloadable file attachment from content. Examples: =FILE \"support notes.txt\", @support summary , =FILE \"source metadata.txt\", @source file, \"TEXT\" . =FILTER range, criteriaRange, criteria returns rows from range whose aligned criteria values match. Examples: =FILTER @PipelineTable, @PipelineStage, \"Blocked\" , =FILTER @TicketTable, @Priority, \"High\" . =IF condition, valueIfTrue, valueIfFalse returns one value when the condition is truthy and another when it is not. Examples: =IF @risk score 80, \"Escalate\", \"Monitor\" , =IF @approved, @draft reply, \"Waiting for approval\" . =IFERROR value, fallback returns fallback when the value resolves to an error like result. Examples: =IFERROR @generated summary, \"Summary failed. Check source notes.\" , =IFERROR XLOOKUP @AccountId, @AccountIds, @Owners, \"Owner not found\" , \"Check account table\" . =IMAGE prompt generates an image attachment when the active AI provider supports image generation. Examples: =IMAGE \"Clean product mockup on white background for a billing dashboard\" , =IMAGE \"Square social post image for a renewal risk workflow\" . =INDEX range, rowNumber, columnNumber returns a value from a range by 1 based row and optional column index. Examples: =INDEX @TopAccounts, 1 , =INDEX @TopAccounts, 1, 3 . =INTERACT formula, system prompt runs a formula through an interactive review chat before returning the final confirmed result. Подробнее Examples: =INTERACT \"Review @draft reply\" , =INTERACT \"Review @draft reply\", \"Ask for missing evidence before approving\" . =LEFT text, count returns the leftmost characters from text. Examples: =LEFT @AccountId , =LEFT @AccountId, 3 . =LEN value returns the length of a text value. Examples: =LEN @draft subject , =LEN TRIM @company name . =LOWER text converts text to lowercase. Examples: =LOWER @lead email , =LOWER TRIM @domain name . =MATCH lookup"
+    },
+    {
+      "title": "Local AI Providers",
+      "path": "/docs/app-help-reference/local-ai-providers",
+      "section": "app-help-reference",
+      "headings": [
+        "Supported Local Providers",
+        "Configure LM Studio",
+        "Configure Ollama",
+        "Use In Workbooks",
+        "Troubleshooting",
+        "Related Docs"
+      ],
+      "text": "Local AI Providers Local AI providers let the desktop app use a model running on the same workstation instead of a hosted AI API. Use them when you want: local experimentation before choosing a hosted model; lower marginal cost for repeated drafts and internal workflows; offline or low connectivity drafting when the local model is already installed; more control over which model handles workbook text; fewer external provider calls for non sensitive first drafts. Local providers still run through provider settings. Do not paste credentials, private keys, customer data, or private local paths into documentation, screenshots, shared workbooks, or Hub packages. Supported Local Providers Provider Default Base URL API Key Best For LM Studio http://127.0.0.1:1234/v1 Empty unless your local server requires one Desktop model testing, model switching from a GUI, local OpenAI compatible chat completions Ollama http://127.0.0.1:11434/v1 Empty by default Lightweight local models, CLI managed model pulls, repeatable local text workflows Both providers are used as OpenAI compatible endpoints. Text workflows use chat completions. Image generation is disabled for these provider definitions; use a dedicated image generation provider for =IMAGE ... . Configure LM Studio 1. Install LM Studio. 2. Download a model that fits your machine. 3. Start the local server in LM Studio. 4. Enable the OpenAI compatible API endpoint. 5. Open Settings . 6. Open AI providers . 7. Select LM Studio . 8. Set Base URL to http://127.0.0.1:1234/v1 unless your server uses a different host or port. 9. Leave API Key empty unless your LM Studio setup explicitly requires one. 10. Use Load models , select or type the model id, then use Test . 11. Save and activate the provider. Configure Ollama 1. Install Ollama. 2. Start Ollama. 3. Pull a model, for example llama3.2 . 4. Open Settings . 5. Open AI providers . 6. Select Ollama . 7. Set Base URL to http://127.0.0.1:11434/v1 unless your server uses a different host or port. 8. Leave API Key empty for a default local Ollama setup. 9. Set Model to the pulled model name, for example llama3.2 . 10. Use Test . 11. Save and activate the provider. Use In Workbooks After activation, normal AI prompt cells and text AI formulas use the active local provider when the capability matches. Example: Use local providers for draft heavy text work. Use hosted providers when you need stronger reasoning, managed reliability, specific model features, vision support, or image/video/audio generation. Troubleshooting Base URL required : enter the provider URL in Settings. Choose a model : load models or type the model id exactly as the local provider reports it. Connection failed : confirm LM Studio or Ollama is running and the local server is enabled. No models found : pull or download a model first, then use Load models . Desktop app cannot reach the provider: if the backend runs in Docker or another isolated runtime, replace 127.0.0.1 with a host reachable from that runtime. Image formulas do not use LM Studio or Ollama: these local provider definitions do not enable image generation. Related Docs Desktop App Learn: Desktop App AI Workflows"
+    },
+    {
+      "title": "Media",
+      "path": "/docs/app-help-reference/media",
+      "section": "app-help-reference",
+      "headings": [
+        "Media Library"
+      ],
+      "text": "Media File:@cell: Hint in Report View creates a file picker bound to the referenced cell. File cell media is stored as an attachment; images, video, audio, PDFs, documents, and text files keep their filename plus extracted or generated content when available. Image attachment cells are recognized by media type such as image/png , image/jpeg , or image/webp and by an attachment preview/download artifact URL. Video attachment cells are recognized by media type such as video/mp4 and can be previewed or passed to channel actions that accept video. VIDEO prompt, durationSeconds is accepted when you do not need a reference image. Document attachment cells use extracted text in normal formulas and AI prompts when extraction is available; otherwise the filename is only display metadata. Supported extraction files include .xlsx , .xls , .csv , .tsv , .docx , .odt , .pdf , .pptx , .rtf , .epub , .html , .htm , image files .png , .jpg , .jpeg , .tiff , .tif , .bmp , .gif , .webp , .svg , and text/code files such as .txt , .md , .json , .xml , .yaml , .yml , .js , .jsx , .ts , .tsx , .css , .sql , .py , .rb , .java , .c , .cc , .cpp , .h , and .hpp . Extraction limit is 20 MB per uploaded file for converter backed extraction. Larger files can still be stored as attachments when upload succeeds, but extracted text may be unavailable. Unsupported extraction files remain attached with their filename, type, preview/download metadata, and artifact reference when available. AI prompts that mention them only receive extracted text if extraction succeeded. Image extraction uses an image/vision description flow when a visual model is configured. If no visual model is selected, the cell can still keep the image attachment and thumbnail, but text extraction may ask you to choose a visual model. =XLS \"report.xlsx\", @A1:D12 creates a downloadable XLSX workbook from cells, ranges, AI list/table spill cells, or arrays of refs. XLS writes each content argument from A1 downward in the generated workbook; multiple regions are separated by one blank row and copied source cell formatting is preserved when available. @mediaCell in a formula resolves according to the formula: regular formulas usually receive the attachment text/display value, while media aware actions such as CONFIRM ..., @mediaCell, ... and channel publish formulas can use the attachment metadata. @imageCell inside an AI prompt is passed as an image part to the AI provider when the selected provider/model supports vision input. @fileCell inside an AI prompt is passed as attached text content when extracted text is available. @@mediaCell is hidden AI context and is treated as text context; use single @mediaCell when the AI should see the image itself. @mediaCell sends the raw attachment source metadata instead of the computed value or image content. @A1:B5 region mentions serialize values as table like text; they do not attach every media cell in the region as separate image inputs. Vision model required means image mentions are only sent as images when the selected AI provider/model supports image input; otherwise the request keeps the text parts and omits image parts. Local and hosted artifacts are read server side before AI calls, so MetaCells image attachments work from local development and hosted deployments without exposing private artifact URLs to the provider. Media Library Open /media to review generated and uploaded artifacts outside a single workbook cell. Use Media Library when you need to: find old outputs after a cell was recalculated or deleted; search by file name or prompt text; filter by type: images, videos, PDF, DOCX, or XLS; sort by newest, oldest, name, or file type; open a fullscreen preview for image, video, and PDF artifacts; download the stored artifact; jump back to the source workbook or source cell when metadata is available; create a public media link with Copy public link ; use Share to open the browser native share sheet, or copy the public link when native sha"
+    },
+    {
+      "title": "Mentioning",
+      "path": "/docs/app-help-reference/mentioning",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Mentioning A1 , Sheet 1!A1 , A1:B5 , Sheet 1!A1:B5 are direct cell and region references in formulas. 'Sheet 1'!A1 and @'Sheet 1'!A1 are accepted when a sheet name needs explicit quoting. @A1 , @Sheet 1!A1 , @A1:B5 , @Sheet 1!A1:B5 insert cell or region values into formulas, AI prompts, and report content. @A1:10 expands to @A1:A10 for row only mention ranges. @idea inserts the value of the named cell idea . @@idea inserts the named cell as hidden AI context, useful for tone, instructions, or persona. @A1 , @Sheet 1!A1 , @idea insert the raw source instead of the computed value. @@A1 and @@Sheet 1!A1 add hidden AI context from a cell; double at mentions are not visible prompt text. !@idea creates an internal report link to the named cell. Sheet 1:A1 and Sheet 1!A1 both resolve in Report View; formulas use the ! sheet separator. @fileCell inserts extracted file content when the referenced cell is a file cell. @imageCell in AI prompts attaches the image itself when the chosen AI model supports vision input. Input:@cell: Placeholder renders a report text input bound to a cell. File:@cell: Hint renders a report file picker bound to a cell."
+    },
+    {
+      "title": "Nested Formula Examples",
+      "path": "/docs/app-help-reference/nested-formulas",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Nested Formula Examples Use nested formulas when a single cell needs a small, inspectable transformation. Keep large workflows split across named cells. =IFERROR XLOOKUP lookupValue, lookupRange, returnRange, ifNotFound , fallback lookup with a second safety fallback. Examples: =IFERROR XLOOKUP @AccountId, @AccountIds, @AccountOwners, \"Owner not found\" , \"Check account table\" . =IF AND condition1, condition2 , valueIfTrue, valueIfFalse require multiple checks before choosing an output. Examples: =IF AND @risk score 80, @contract value 50000 , \"Escalate\", \"Monitor\" . =IF OR condition1, condition2 , valueIfTrue, valueIfFalse choose an output when any check is true. Examples: =IF OR @is enterprise, @has security review , \"Use enterprise workflow\", \"Use standard workflow\" . =UPPER TRIM text clean pasted text and normalize it to uppercase. Examples: =UPPER TRIM @country code . =ROUND AVERAGE values , digits calculate an average and round it for display. Examples: =ROUND AVERAGE @WeeklyUsage , 1 . =COUNTA FILTER range, criteriaRange, criteria count rows returned by a filtered table. Examples: =COUNTA FILTER @PipelineTable, @PipelineStage, \"Blocked\" . =INDEX VECLOOKUPS region, value, columnToReturn, numberOfResults , rowNumber take the first semantic lookup result. Examples: =INDEX VECLOOKUPS @PolicyTable, @customer question, 2, 3 , 1 . =CONFIRM message, PDF name, content generate a file and ask for human approval before use. Examples: =CONFIRM \"Approve this brief?\", PDF \"renewal brief.pdf\", @renewal brief . =RUN ON description, target, with confirmation schedule a target cell that contains the approval or action logic. Examples: =RUN ON \"friday 15:00\", @weekly pipeline review , put =CONFIRM \"Approve weekly pipeline review?\", @weekly pipeline review in the target workflow when approval is required. =NEWFORMULA name, inputs, outputs package a workflow with named input and output cells instead of nesting the whole workflow in the definition. Examples: =NEWFORMULA \"support review pack\", @customer notes,@support policy , @draft reply,@escalation note,@reply approval , put =CONFIRM \"Approve reply?\", @draft reply in reply approval ."
+    },
+    {
+      "title": "Share And Public Links",
+      "path": "/docs/app-help-reference/share-public-links",
+      "section": "app-help-reference",
+      "headings": [
+        "Link Types",
+        "Website Public Links",
+        "Media Public Links",
+        "Short Links",
+        "Combining WEBSITE And SHORT",
+        "What Public Links Do Not Do",
+        "Safety Rules",
+        "Troubleshooting",
+        "Related Docs"
+      ],
+      "text": "Share And Public Links MetaCells can create shareable links for generated websites, media artifacts, and external URLs. Use public links when another person, channel, or workflow needs to open a preview without entering the workbook. Link Types Type Where it starts What it shares Typical use Website public link Workbook cell or HTML preview A snapshot of a previewable website or attachment cell Share a generated landing page, HTML report, or website preview Media public link Media Library A generated or uploaded media artifact Share an image, video, PDF, or generated file Short link =SHORT url Any URL you pass into the formula Campaign links, report links, channel posts Short link stats =SHORT STATS shortlink, full Click statistics for a short link Follow up, reporting, channel performance Website Public Links Website public links are created from previewable attachment cells. The common source is: When the generated HTML preview is open, use Copy public link or Link in the preview toolbar. MetaCells creates a public path like: The link points to a stored snapshot of that cell preview. Anyone with the link can view that preview. Use it for: generated landing pages; one page HTML reports; microsite drafts; approved website previews; client review links. Good workflow: 1. Generate a page with =WEBSITE @brief, @context . 2. Open the preview. 3. Check copy, media, and links. 4. Add a review gate with =CONFIRM \"Approve this website?\", @website page when the page is for external use. 5. Copy the public link only after approval. 6. Share the link in the target channel. Media Public Links Media public links are created from the Media Library. Use Copy public link to copy the link. Use Share when the browser supports the native share sheet; otherwise MetaCells copies the public link. Before sharing, use Media Library to search for the artifact, open its fullscreen preview, check the source workbook/cell, and confirm the file is the intended reviewed output. Media public links are useful for: generated images from =IMAGE prompt ; generated videos from =VIDEO prompt, referenceImage , durationSeconds ; generated PDFs, DOCX, XLSX, or other stored artifacts; uploaded media that should be reviewed outside the workbook. Media public links use a signed public token. The generated token currently expires after 30 days. Short Links Use =SHORT url when you already have a URL and want a compact, trackable link. Example: Use =SHORT STATS shortlink, full to measure the link. Examples: Use short links for: social posts; campaign URLs; public website links; external reports; channel messages where the destination URL should be compact. Combining WEBSITE And SHORT Use a public website link first, then shorten it when the destination is going into a campaign or channel. Example workflow: 1. Generate the page: 2. Review the page preview. 3. Copy the public website link. 4. Paste that link into @public website url . 5. Create a trackable short link: 6. Use the short link in the post, email, or report. 7. Track clicks: What Public Links Do Not Do Public links do not make the whole workbook public. They expose the specific preview or media artifact represented by the link. Keep source cells, private workbook data, credentials, provider settings, and internal notes out of anything you publish. Safety Rules Review the preview before copying a public link. Do not share previews containing private customer data, credentials, unreleased campaign details, local paths, or provider payloads. Use fake data in documentation, templates, and Hub packages. Treat public links as externally visible. Use short links only for destinations that are already safe to share. If a public media link expires, create a new one from the Media Library. Troubleshooting Public link button is missing: The cell may not be a previewable attachment. Generate or upload an artifact first. For websites, use =WEBSITE ... and open the HTML preview. Website public link fails: Confirm the workbook"
+    },
+    {
+      "title": "Shortcuts",
+      "path": "/docs/app-help-reference/shortcuts",
+      "section": "app-help-reference",
+      "headings": [],
+      "text": "Shortcuts Enter commits edit and moves down; Shift+Enter commits edit and moves up. Tab commits edit and moves right; Shift+Tab commits edit and moves left. F2 starts editing the active cell; Ctrl+E is the Mac friendly fallback when function keys control brightness or media. Esc cancels edit or closes transient overlays. Alt/Option+Enter inserts a line break while editing. Cmd/Ctrl+C copies the active cell or selected range and marks the source with a blue dashed border until paste or Esc . Cmd/Ctrl+X cuts the selection. Cmd/Ctrl+V pastes clipboard text into the active cell or selected range. Delete or Backspace clears selected cells. Cmd/Ctrl+Z undoes committed workbook changes. Cmd/Ctrl+Shift+Z or Ctrl+Y redoes committed workbook changes. Cmd/Ctrl+? or Ctrl+Backquote toggles between Values and Formulas display mode. Cmd/Ctrl+K runs the active manual AI update. Cmd/Ctrl+1 sets the active cell to regular text/no AI prompt mode. Cmd/Ctrl+2 sets the active cell to AI value mode. Cmd/Ctrl+3 sets the active cell to AI list mode. Cmd/Ctrl+4 sets the active cell to AI table mode. Cmd/Ctrl+5 opens file selection for the active cell. Cmd/Ctrl+B toggles bold on the selected cells; Cmd/Ctrl+I toggles italic. Cmd/Ctrl+7 toggles trimmed display for the selected cells. Cmd/Ctrl+8 reruns the selected AI cell with refresh. Cmd/Ctrl+A selects region, then full sheet on second press. Shift+Space selects the active row; Cmd/Ctrl+Space selects the active column. Home and End move to the start or end of the current row; Cmd/Ctrl+Home and Cmd/Ctrl+End move to the first or last grid cell. Arrow keys move active cell, Shift+Arrow extends selection. Cmd/Ctrl+Arrow jumps to the next filled cell or grid edge; Cmd/Ctrl+Shift+Arrow extends selection to that jump target. Cmd/Ctrl+D fills selected cells down from the top row; Ctrl+R fills selected cells right from the left column. Report View supports Input:@cell and File:@cell controls directly inside the report."
+    },
+    {
+      "title": "WEBSITE Formula",
+      "path": "/docs/app-help-reference/website",
+      "section": "app-help-reference",
+      "headings": [
+        "What It Returns",
+        "Arguments",
+        "Examples",
+        "Context Handling",
+        "Good Description Pattern",
+        "Link Rules",
+        "Refining A Website",
+        "Review Workflow",
+        "Public Links",
+        "Common Problems",
+        "Safety Rules",
+        "Related Docs"
+      ],
+      "text": "WEBSITE Formula =WEBSITE description, context... creates a rendered static HTML website attachment from a description and optional context. Use WEBSITE when the output should be a previewable web page, landing page, one page report, microsite draft, or interactive looking static artifact instead of plain text. Aliases: =website description, context... =WEB description, context... =WEBPAGE description, context... =PAGE description, context... What It Returns The formula returns an HTML attachment. During generation the cell can show a pending attachment with status Generating website... . After generation, the cell resolves to an attachment with: file type text/html ; generated kind WEBSITE ; a generated filename based on the description; preview/open/download behavior through the normal artifact UI. The generated page is static HTML. It should not depend on custom JavaScript. Arguments description is required. Use it to describe the page goal, audience, structure, copy direction, design constraints, and call to action. context... is optional. Pass one or more cells, named cells, ranges, or attachment cells. Context can include: text cells; named ranges; tables; generated image attachments; generated video attachments; audio attachments; PDFs or other files with available metadata or extracted text. Examples Simple landing page: Landing page with structured context: Page that uses a generated image: Page from a table: Nested example with generated media: Context Handling Text context is serialized into the generation prompt with a reference label. Range context is serialized row by row. Use named ranges when possible, because names make the prompt easier to inspect: Attachment context is passed as metadata plus a safe placeholder. When an image, video, audio, or file has a stored artifact id, WEBSITE gives the generator a placeholder such as: The generated HTML must use that exact placeholder as src or href when it includes the asset. The runtime can then resolve the placeholder to the real artifact URL for preview. For image attachments, the formula explicitly tells the generator to include the image unless the description says not to. Good Description Pattern Write the description as an implementation brief: Include: audience; purpose; sections; tone; CTA; visual constraints; context cells to reuse. Avoid vague prompts like: Link Rules WEBSITE is strict about links. The generated page should not invent pages that do not exist. Navigation links should point to sections inside the same HTML document, for example: External URLs are allowed only when the description or context explicitly provides them. Refining A Website When WEBSITE is used inside an interactive review flow, MetaCells can pass the current generated HTML back into the next generation step. Use refinement instructions that change the existing page instead of restating the whole original brief: The generator is instructed to preserve useful structure, styling, media references, and copy that still fits. Review Workflow Use a review step before publishing: 1. Put the page brief in @website brief . 2. Put source material in named cells such as @value props , @proof points , and @hero image . 3. Generate the page with =WEBSITE @website brief, @value props, @proof points, @hero image . 4. Open the HTML preview from the cell or Cell Inspector. 5. Check copy, layout, links, and media. 6. Revise the brief or use an interactive refinement. 7. Add =CONFIRM \"Approve this website?\", @website page before using it externally. Public Links After the generated HTML preview is reviewed, use Copy public link or Link in the preview toolbar to create a public website preview link. MetaCells creates a public path like: The link points to a stored snapshot of the previewable cell. Anyone with the link can view that preview, so only create it after checking the generated page. Use public website links for client review, social campaign destinations, lightweight reports, and landing page"
+    },
+    {
+      "title": "Mobile App",
+      "path": "/docs/app-mobile-app",
+      "section": "app-mobile-app.md",
+      "headings": [
+        "Role In The Product",
+        "Current Integration Points",
+        "User Flow",
+        "Formula Examples",
+        "Push Notifications"
+      ],
+      "text": "Mobile App The MetaCells mobile app is the operator surface for workflows built in the web app. Builders create reusable workbook and formula packages; mobile users run those packages, provide inputs, review outputs, and approve the next step without editing the workbook itself. Role In The Product Run installed automations from a phone. Submit text, URL, and file inputs to virtual formulas. Check run status and results from mobile triggered workflows. Respond to approval and interaction requests created by formulas such as CONFIRM and INTERACT . Return to the app after hosted billing or OAuth setup flows. Receive mobile push notifications when production push is configured. The backend in apps/app remains authoritative for auth, channel tokens, workbook execution, billing, files, run state, and push delivery. The mobile app should not store provider tokens locally; OAuth callbacks are completion signals while server side channel settings remain the token owner. Current Integration Points Mobile automation run endpoints are protected app surfaces. Billing return flows can send a user back to the mobile app after top up completion. Channel OAuth flows can use mobile return targets such as metacells mobile app://oauth?... . Push notification setup is documented in docs/mobile push notifications.md . Virtual formula mobile input/output gaps are tracked in the mobile scheduling and multi IO docs under docs/automations/ and docs/virtual formulas multi io .md . User Flow 1. A builder publishes or shares a reusable workflow package. 2. A mobile user installs the workflow. 3. The app checks required inputs and channel readiness. 4. The user runs the workflow with fresh input. 5. The backend executes the workbook or virtual formula run. 6. The user reviews results, downloads generated files, or approves the next action. Formula Examples Use small formula examples in mobile documentation so users understand what they are running: Expected mobile behavior: show a pending approval card with the prompt and relevant context. Expected mobile behavior after durable mobile scheduling exists: show the installed automation's schedule and future run history. Expected mobile behavior: ask for the declared inputs, run the package, and show generated outputs when the backend run completes. Push Notifications Production push should use Firebase Cloud Messaging for Android and iOS, with APNs configured through Firebase for iOS. Device tokens and push sending belong in apps/app ; mobile only registers and refreshes its device token through authenticated app APIs. Never include Firebase service account JSON, APNs keys, OAuth tokens, or real device tokens in documentation, screenshots, or formula examples."
+    },
+    {
+      "title": "App User Guide",
+      "path": "/docs/app-user-guide",
+      "section": "app-user-guide.md",
+      "headings": [
+        "Main Screens",
+        "Workbook Workflow",
+        "Formula Categories",
+        "Channels And Providers",
+        "Files, Media, And Artifacts",
+        "Approvals And Human Actions",
+        "Publishing And Marketplace"
+      ],
+      "text": "App User Guide MetaCells is an AI native spreadsheet runtime. Users build workbooks made of sheets and cells; cells can hold data, formulas, file attachments, AI prompts, connector calls, approvals, and generated outputs. Main Screens / and /home open the main workspace entry point. /metacell/:sheetId and /sheet/:sheetId open an editable workbook sheet. /report/:sheetId/:tabId opens a published report view. /actions lists human approval and interaction requests. /media opens Media Library for generated and uploaded media assets. /marketplace and /hub open reusable workbook and formula packages. /settings manages providers, channels, auth related setup, and local app preferences. /billing , /billing/usage , and /billing/top up expose hosted billing flows when the app is not running as the desktop shell. /runs and /runs/:runId show runtime execution status. Related public surfaces: Website: metacells.dev App: app.metacells.dev Hub: hub.metacells.dev Desktop app: see Desktop App Mobile app: see Mobile App Workbook Workflow 1. Create or open a workbook from the home page, marketplace, or direct sheet URL. 2. Enter normal values or formulas in cells. 3. Use cell references, named cells, mentions, attachments, and formula autocomplete to connect work steps. 4. Run formulas locally or through server backed jobs when the formula requires AI, files, connectors, schedules, or durable execution. 5. Review run status, generated output, artifacts, and approval requests before using or publishing a result. For the in app Help overlay content as a standalone reference, see App Help Reference. For manual runs, retries, scheduled runs, and run status inspection, see Runs. For layered formulas that combine refs, ranges, retrieval, generated artifacts, review gates, schedules, and reusable packages, see Advanced Formulas. For workbook chat, file assisted setup, and plain language workbook edits, see AI Assistant. For workbook side panels such as Cell Inspector, Requests, Generated Result, AI Assistant, and Formula Tracker, see Side Panels. For common symptoms and fixes, see Troubleshooting. For report tabs, linked report inputs, file pickers, and operator facing report surfaces, see Reports. For reusable runtime formulas, package boundaries, mobile ready automations, and Hub publishing preparation, see NEWFORMULA. Formula Categories Spreadsheet formulas: SUM , AVERAGE , COUNT , IF , VLOOKUP , XLOOKUP , FILTER , text helpers, date helpers, and similar deterministic calculations. AI and content formulas: BRAINSTORM , IMAGE , AUDIO , VIDEO , DOCX , PDF , XLS , and website/file helpers. Workflow formulas: CONFIRM , INTERACT , RUN AT , RUN ON , NEWFORMULA , SELECT , and channel backed formulas. Vector/search formulas: VECSEARCH , VECLOOKUPS , and provider backed retrieval helpers. The formula engine in imports/engine is the source of truth for parsing, dependency tracking, recompute, and formula definitions. Channels And Providers Channels connect workbook formulas and automations to external systems. Current connector definitions include Gmail, Google Drive, Instagram, LinkedIn, TikTok, X/Twitter, Reddit, Facebook, Telegram, GitHub, IMAP, OneDrive, SharePoint, Google Places, voice, cards, Shell, Claude Code, and provider specific card integrations. Credentials must be configured through environment variables, channel settings, or server side secret references. Do not paste tokens, API keys, client secrets, private keys, or OAuth refresh tokens into cells, docs, screenshots, or package exports. Files, Media, And Artifacts The app supports uploads, generated files, thumbnails, artifact backed attachments, document rendering, image/audio/video outputs, and media library views. Durable file payloads are represented through artifact references rather than duplicated into every cell payload when possible. Media Library is the /media page for browsing stored artifacts across workbooks. Use it to search old generated outputs, filter by media type, preview i"
+    },
+    {
+      "title": "Client Implementation Guide",
+      "path": "/docs/integrators/client-implementation-guide",
+      "section": "integrators",
+      "headings": [
+        "1. Choose The First Workflow",
+        "2. Map Inputs And Outputs",
+        "3. Build The Workbook Prototype",
+        "4. Add AI Workflows",
+        "5. Use Mentions Correctly",
+        "6. Add Review Gates",
+        "7. Package Stable Workflows",
+        "8. Train Operators",
+        "9. Handoff Checklist",
+        "Related Docs"
+      ],
+      "text": "Client Implementation Guide Use this guide to implement MetaCells for a client without turning the rollout into a black box AI project. The goal is a client owned workflow that is visible, reviewable, reusable, and safe to operate. 1. Choose The First Workflow Pick one workflow that happens often enough to justify automation. Good criteria: the client can describe the current manual steps; inputs are available as cells, files, SaaS records, or channel messages; outputs are reviewable; a human can approve risky steps; success can be checked in one or two weeks. Bad first workflow: unclear owner; no stable input source; no review process; broad autonomous action; sensitive data with no access policy. 2. Map Inputs And Outputs Create a simple inventory: Item Questions Inputs Which spreadsheets, files, forms, emails, CRM records, or folders are used? Context Which policies, examples, notes, or previous outputs should the AI mention? Outputs Is the result a cell value, report, email, document, image, video, website, or public link? Review Who approves the result? What must they check? Systems Which channels or SaaS tools need read/send access? Use placeholder data until the client approves real data access. 3. Build The Workbook Prototype Create workbook sections: 1. Inputs 2. Source context 3. Drafts 4. Review 5. Outputs 6. Run log or status Name important cells: Named cells make formulas and prompts easier to inspect: 4. Add AI Workflows Use AI cells for direct generation. Use formulas when the workflow needs structure, repeatability, artifacts, schedules, review, or packaging. Typical formula choices: =BRAINSTORM ... for structured ideation. =IMAGE prompt for generated image assets. =VIDEO prompt, referenceImage , durationSeconds for generated video drafts. =DOCX name, content for document packages. =PDF name, content for reviewable documents. =WEBSITE description, context... for previewable static pages. =CONFIRM message, media , channel action for human approval. =SHORT url and =SHORT STATS shortlink, full for campaign links. =NEWFORMULA name, inputs, outputs for reusable package boundaries. 5. Use Mentions Correctly Use mentions to make context visible. Examples: Use raw source mentions only when the workflow needs attachment metadata: Do not paste private client data into public examples, screenshots, or Hub packages. 6. Add Review Gates Any external or public action should have an approval step. Require review before: sending email; posting to social channels; publishing a public website link; sharing media; exporting client facing reports; running scheduled actions. Example: 7. Package Stable Workflows After the client has used the workflow successfully, package the reusable part. Use: Package only: stable inputs; expected outputs; sample data; safe defaults; clear review steps; notes about required channels or providers. Do not package private client data, real credentials, or customer specific secrets. 8. Train Operators Train client users on the operational surfaces: how to fill report inputs; how to run or rerun a workflow; how to inspect generated artifacts; how to approve or reject requests; how to use public links safely; how to report failures with enough context. Use short role specific exercises instead of long feature tours. 9. Handoff Checklist Before handoff, confirm: the workflow has named inputs and outputs; formulas are readable; generated artifacts open in preview; approvals are required before external actions; public links are only created after review; sample data is separated from client data; the client knows who owns provider/channel settings; the workflow has a troubleshooting note; the client has licensing and distribution terms if the workflow is being rolled out broadly. For distribution licensing, reseller terms, or client rollout licenses, contact sales@metacells.dev. Related Docs For Integrators And Consultants Solutions Mentioning Reports Runs Share And Public Links"
+    },
+    {
+      "title": "For Integrators And Consultants",
+      "path": "/docs/integrators",
+      "section": "integrators",
+      "headings": [
+        "Who This Is For",
+        "What To Implement",
+        "Implementation Model",
+        "Client Delivery Principles",
+        "Licensing And Distribution",
+        "Start Here"
+      ],
+      "text": "For Integrators And Consultants MetaCells helps integrators, consultants, agencies, and implementation partners turn repeated client work into inspectable AI workflows. Use this section when you implement MetaCells for a client, package workflows for a client team, or build repeatable delivery assets across several clients. For questions about distribution licensing, reseller terms, or client rollout licenses, write to sales@metacells.dev. Who This Is For This section is for: consultants implementing AI operations for client teams; systems integrators connecting spreadsheets, SaaS tools, files, and approvals; agencies packaging repeatable workflows for marketing, sales, support, research, finance, or operations teams; internal transformation teams rolling out AI workflows across departments; solution builders preparing Hub packages for reuse. What To Implement Start with client work that is repeated, reviewable, and currently scattered across spreadsheets, documents, chat, files, and SaaS tools. Good first workflows: weekly reporting; research summaries; lead qualification; proposal drafts; customer support triage; renewal risk reviews; content production; document generation; media generation and approval; public preview or short link campaigns. Avoid starting with workflows that require high risk autonomous action before the client has a review process. Implementation Model Use a phased rollout: 1. Map the client's repeated workflow. 2. Identify source inputs, systems, files, and human approvals. 3. Build a visible workbook prototype. 4. Add formulas, AI cells, mentions, channels, reports, and artifacts. 5. Add CONFIRM gates before external actions. 6. Package stable parts as NEWFORMULA workflows. 7. Train operators on reports, runs, approvals, and public links. 8. Move reusable patterns into Hub or client specific packages. Client Delivery Principles Keep workflows visible: every important input, transformation, generated output, and approval should have a cell, report field, run, or artifact. Use named cells and ranges so the workflow reads like a process. Use mentions instead of copy paste context. Use sample data during discovery and demos. Add review gates before sending email, posting to channels, publishing media, or sharing public links. Package only stable workflows. Document client specific assumptions in the workbook or package notes. Licensing And Distribution If you want to distribute MetaCells to clients, bundle it into managed client offerings, resell seats, publish commercial workflow packages, or negotiate partner terms, contact: sales@metacells.dev Do not embed private license keys, customer contracts, tokens, billing details, or commercial terms in public docs, Hub packages, screenshots, or templates. Start Here Client Implementation Guide Solution Blueprint Approach Solution Best Practices Role Blueprint Template Share And Public Links NEWFORMULA"
+    },
+    {
+      "title": "MetaCells Documentation",
+      "path": "/docs/",
+      "section": "intro.md",
+      "headings": [
+        "Who MetaCells Is For",
+        "Why It Exists"
+      ],
+      "text": "MetaCells Documentation This Docusaurus site documents MetaCells usage: the browser workspace, workbook UI, formulas, AI cells, channels, reports, runs, mobile and desktop user flows, and solution blueprints. The rendered site intentionally separates user facing docs from development and maintenance material. Who MetaCells Is For MetaCells is created for people who already manage real work in spreadsheets, docs, chats, files, and SaaS tools, but need that work to become repeatable AI workflows. Primary users: Operators who run approved workflows, provide inputs, review outputs, and approve the next step. Builders who turn repeated work into visible workbook processes with formulas, AI cells, reports, and packages. Teams that need AI work to stay inspectable, reusable, and reviewable instead of disappearing into one off chats. Agencies and internal operations teams that package repeatable workflows for different roles, clients, or departments. Why It Exists MetaCells exists because most AI work starts as a prompt but quickly becomes an operational process: source data, intermediate reasoning, generated files, approvals, scheduled runs, channel actions, and reusable outputs. A spreadsheet is the interface because it makes that process visible: each step has a cell, formula, report, run, or artifact; inputs and outputs can be named and reused; humans can inspect and approve risky steps; workflows can become NEWFORMULA packages, mobile automations, or Hub solutions. Product links: Website: metacells.dev App: app.metacells.dev Hub: hub.metacells.dev Learning path: Welcome gives a short orientation to the product and core concepts. Quickstart walks through a 10 step workflow with website generation, approval, and sharing. Learn MetaCells explains the app concepts, working techniques, AI cell types, formulas, mentioning, channels, and concrete examples. For Integrators And Consultants explains how to implement MetaCells for clients and package repeatable delivery workflows. Navigation: Use the top right Search Docs field to find pages, formulas, products, and workflows across the docs. Press Cmd+K on macOS or Ctrl+K on other platforms to open the same navigation palette from any docs page. Products: Web App, Mobile App, Desktop App, Hub, Local Search, Links Shortener, Image Generation Service, Local Speech Generation Service, and LTX Video Generation Service. Partner rollout: For distribution licensing, reseller terms, or client rollout licenses, contact sales@metacells.dev. Development, local run commands, scripts, build checks, codebase maps, and documentation maintenance rules live in Miscellaneous. The documentation intentionally describes configuration names and flows without copying private values from local .env files, local databases, generated artifacts, or credential files."
+    },
+    {
+      "title": "Advanced Formulas",
+      "path": "/docs/learn/advanced-formulas",
+      "section": "learn",
+      "headings": [
+        "Core Techniques",
+        "Formula Composition",
+        "Named Refs",
+        "Ref Arrays",
+        "Ranges",
+        "Vector Search",
+        "File And Artifact Formulas",
+        "Human Gates",
+        "Schedules",
+        "Error Handling",
+        "Safe Advanced Formula Design",
+        "Related"
+      ],
+      "text": "Advanced Formulas Advanced formulas combine workbook structure, AI work, generated artifacts, review gates, schedules, and reusable packages. Use them when a workflow needs more than one cell result. Core Techniques Technique Use it for Example Named refs Stable inputs that can move @customer notes Ranges Tables and repeated records @A2:F30 Ref arrays Multiple separate inputs or outputs @brief,@policy,@tone Error fallback User safe output when a lookup or run fails =IFERROR @Draft, \"Needs review\" Review gates Human approval before external use =CONFIRM \"Approve?\", @Draft Подробнее Interactive runs Human in the loop refinement =INTERACT \"Review @Draft\", \"Ask for missing facts\" Подробнее Schedules Repeatable future work =RUN ON \"monday 09:00\", @WeeklyBrief Runtime packages Reusable workflow formulas =NEWFORMULA \"support pack\", @Input, @Output Formula Composition Build advanced formulas in layers. 1. Put raw input in one cell or range. 2. Give important cells names. 3. Create intermediate results in visible cells. 4. Add review gates near risky outputs. 5. Package stable workflows with NEWFORMULA . 6. Schedule only after the manual version works. Avoid hiding the whole workflow inside one giant formula. It is harder to inspect, retry, publish, and debug. Named Refs Use named refs for important workflow boundaries. Then formulas can refer to the stable name: Named refs make AI Assistant edits, report inputs, NEWFORMULA packages, and Hub exports easier to read. Ref Arrays Use arrays when one formula needs several separate inputs. Use arrays for outputs when each result has a different job. Do not use an output array just to split a paragraph. Use separate outputs only when users will inspect, approve, export, or reuse them separately. Ranges Use ranges for tabular work. Ranges work best when each row has the same schema. If the range is part of a reusable workflow, name it before packaging. Vector Search Use vector formulas when exact lookup is too brittle. Good uses: find the closest policy paragraph; match a lead to a similar case; retrieve likely answers from a small table; rank rows by semantic similarity. Keep source tables clean. Vector formulas are retrieval helpers, not a replacement for review. File And Artifact Formulas Use file formulas when the output should be downloaded, previewed, or attached to another workflow. Generated file cells should usually be followed by a preview or approval step. Human Gates Use CONFIRM before: sending a channel message; publishing content; updating an external record; using generated files with customers; triggering a workflow that costs money or changes state. Use INTERACT when the reviewer may need to ask follow up questions. Schedules Use RUN AT for one exact time. Use RUN ON for a recurring or natural language schedule. Schedules should point at a target cell that a user can inspect. Keep the target workflow visible. Error Handling Use IFERROR when the user needs a safe fallback. Use visible fallback text that tells the operator what to fix. Avoid masking errors on cells that trigger sends, writes, or publishing. Review the real error first. Safe Advanced Formula Design Keep secrets out of cells. Keep source data, intermediate outputs, and final outputs separate. Use names for important refs. Add CONFIRM before external action. Use IFERROR for operator facing fallbacks, not for hiding broken workflows. Inspect runs after changing schedules, files, channels, or runtime packages. Package with NEWFORMULA only after the workflow shape is stable. Related Formulas NEWFORMULA Runs Artifacts And Preview Example: Build An Advanced Formula Workflow"
+    },
+    {
+      "title": "AI Assistant",
+      "path": "/docs/learn/ai-assistant",
+      "section": "learn",
+      "headings": [
+        "Where It Lives",
+        "Good Uses",
+        "Poor Uses",
+        "Prompt Pattern",
+        "Assistant With Mentioning",
+        "Assistant With Files",
+        "Assistant With Tool Activity",
+        "Guardrails",
+        "Practice"
+      ],
+      "text": "AI Assistant AI Assistant is the workbook chat panel. Use it when you want to ask for workbook changes in plain language. It is different from an AI cell: AI Assistant changes or analyzes the workbook through chat. AI cells produce values, lists, tables, or files inside cells. Formulas make repeatable workflow steps. AI operators are packaged workflow patterns with boundaries and review gates. Where It Lives Open AI Assistant from the workbook toolbar button labeled Open AI assistant . The panel includes: provider selector conversation messages uploaded file chips recent tool activity message box attach file button clear conversation button Use Cmd/Ctrl+Enter to send a message. Good Uses Use AI Assistant to: create a first workbook layout add or rewrite formulas build a report tab explain what a sheet is doing attach a file and ask how to use it create schedules or review gates convert a rough idea into named cells and steps Poor Uses Do not use AI Assistant to: hide important workflow logic from the sheet send external messages without review store secrets in chat paste real tokens, passwords, provider keys, or private payloads replace final human review for risky actions Prompt Pattern Give the assistant four things: 1. Goal. 2. Source cells or files. 3. Required output shape. 4. Review or safety rule. Example: Assistant With Mentioning Mention cells when the assistant should use existing workbook context. Good: Better: Assistant With Files Attach files when the assistant should use uploaded material to update the workbook. Workflow: 1. Open AI Assistant. 2. Attach a fake sample file. 3. Ask the assistant to put the file into an input cell. 4. Ask it to create a named cell such as source file . 5. Ask it to create a summary or extraction workflow. 6. Review the generated cells before using the output. Assistant With Tool Activity The assistant panel can show recent tool activity. Use this area to check what the assistant attempted. If an action failed, read the tool activity before asking again. Guardrails Ask for small changes. Review workbook changes after each assistant response. Keep repeatable logic in cells and formulas. Put CONFIRM or INTERACT before risky actions. Keep secrets out of chat, cells, screenshots, and package examples. Practice Use Example: Use AI Assistant To Build A Workflow."
+    },
+    {
+      "title": "AI Cell Types",
+      "path": "/docs/learn/ai-cell-types",
+      "section": "learn",
+      "headings": [
+        "Regular Text",
+        "AI Value",
+        "AI List",
+        "AI Table",
+        "File Cell"
+      ],
+      "text": "AI Cell Types MetaCells supports normal cells and AI prompt modes. Regular Text Use regular text for stable data: labels instructions sample input manually reviewed output Shortcut: AI Value AI Value returns one result in the current cell. Use it for: summary classification score title rewritten paragraph Shortcut: Example prompt: AI List AI List returns items downward. Use it for: action items keywords risks content ideas extracted entities Shortcut: Example prompt: AI Table AI Table returns rows and columns. Use it for: triage tables comparison matrices content calendars research extraction lead qualification Shortcut: Example prompt: File Cell A File cell stores an uploaded file and exposes extracted content when available. Use file cells for: PDFs images videos audio DOCX XLSX text files Mention the file: Mention an image when the model supports vision:"
+    },
+    {
+      "title": "AI Operators",
+      "path": "/docs/learn/ai-operators",
+      "section": "learn",
+      "headings": [
+        "Operator Shape",
+        "Use AI Operators For",
+        "Do Not Use AI Operators For",
+        "Build An AI Operator",
+        "Formula Pattern",
+        "Operator Roles",
+        "Mentioning In Operators",
+        "Practice"
+      ],
+      "text": "AI Operators An AI operator is a workbook pattern where AI performs a defined job inside visible boundaries. The human designs the process. The AI operator executes a step. The human reviews risky output before it leaves the workbook. Operator Shape An AI operator has five parts: Role : what the operator is responsible for. Inputs : cells, ranges, files, and channels it may use. Instructions : visible prompt text and hidden context. Tools : formulas, file generation, channels, schedules, approvals. Review gate : human approval before external or risky action. Use AI Operators For support triage customer follow up drafts research extraction weekly business briefs recruiting interview packs content repurposing file to report workflows channel message drafts Do Not Use AI Operators For unreviewed external sends hidden destructive actions private data copied into examples decisions that require legal, medical, financial, or safety authority without expert review workflows where the source context is not visible or inspectable Build An AI Operator 1. Name the job in outcome language. 2. Create named input cells. 3. Add visible context with @mentions . 4. Add policy or tone with @@hidden context when needed. 5. Generate one clear output shape. 6. Add a review cell. 7. Add an approval formula before any channel action. 8. Test with fake sample data. 9. Package the workflow only after the review path is clear. Formula Pattern Create the draft: Add review: Add approval: For detailed BRAINSTORM , PERSON , CONFIRM , and INTERACT cases, read AI Operator Formulas. Operator Roles Operator Inputs Output Review Support triage operator support threads issue table owner checks urgency Finance brief operator metrics export weekly brief finance lead checks assumptions Recruiting operator resume and role notes interview pack recruiter checks fairness and relevance Content operator transcript and brand notes draft posts editor approves public copy Customer success operator notes and usage renewal risk brief CSM approves follow up Mentioning In Operators Use mentions deliberately: @request for visible user input. @A1:D20 for table context. @source file for uploaded file content. @@policy for hidden AI context. @source file for raw file metadata when a formula needs source details. The operator should not depend on context that a reviewer cannot inspect. Practice Use Example: Build And Review An AI Operator."
+    },
+    {
+      "title": "Artifacts And Preview",
+      "path": "/docs/learn/artifacts-preview",
+      "section": "learn",
+      "headings": [
+        "Artifact Types",
+        "Where Artifacts Appear",
+        "Preview Behavior",
+        "Media Library Workflow",
+        "Formula Examples",
+        "Mentioning Artifacts",
+        "Review Pattern",
+        "Safety Rules",
+        "Public Links",
+        "Practice"
+      ],
+      "text": "Artifacts And Preview An artifact is a file or generated output that a workbook can store, preview, download, or pass into a review flow. Artifacts keep large payloads out of normal cell text. The cell shows a label or preview, while the file body is stored behind an artifact reference. Artifact Types Common artifacts: uploaded files generated images generated videos generated audio PDFs DOCX files XLSX files rendered websites or HTML from =WEBSITE description, context... extracted text from attachments Where Artifacts Appear Surface What to check Workbook cell File label, media thumbnail, generated attachment, or download link. Cell Inspector Raw content, formula, displayed value, resolved mentions, and attachment metadata. Media Library Search, filter, preview, download, share, and trace generated or uploaded artifacts back to their source workbook/cell. Requests panel Image, video, link, or artifact attached to an approval. Generated Result panel Preview of an INTERACT result, including media, text, HTML, or PDF. Fullscreen preview Larger view for generated artifacts during review. Preview Behavior Preview depends on artifact type: image: inline image preview video: inline video preview PDF: embedded frame when available HTML: rendered frame when available text: text preview unknown file: label or download/open action If preview is unavailable, inspect the artifact label, file type, source cell, and generated output cell. Media Library Workflow Use Media Library when an output should be reviewed or reused outside the current sheet: 1. Open /media . 2. Search by filename or prompt. 3. Filter by Images, Videos, PDF, DOCX, or XLS. 4. Sort by newest, oldest, name, or type. 5. Open the artifact preview. 6. Use the workbook/source link to inspect the cell that produced it. 7. Download the artifact, or create a public link only after review. Formula Examples Create a PDF artifact: Create a DOCX artifact: Create an XLSX artifact: Create generated media: Mentioning Artifacts Use a normal mention when the formula or AI prompt should use extracted content or supported media input: Use an image mention when the selected AI provider supports vision: Use raw source mention only when the workflow needs attachment metadata: Review Pattern Use preview before approval: 1. Generate artifact in a cell. 2. Open Cell Inspector if the cell label is not enough. 3. Open the generated artifact preview. 4. Check content, media, or file shape. 5. Add CONFIRM before external use. Safety Rules Use fake data in docs and screenshots. Do not screenshot private files, customer data, provider payloads, local paths, or credential material. Do not paste artifact URLs from private environments into docs. Do not publish generated artifacts until a human has reviewed them. Store reusable workflow logic in cells and formulas, not only in preview state. Public Links Some artifact previews can be shared outside the workbook: website/HTML previews can expose a public /w/<code preview link; Media Library items can expose signed public media links; =SHORT url can turn an already safe public URL into a compact link; =SHORT STATS shortlink, full can measure short link performance. Only create public links for artifacts that are safe to show outside the workbook. Read Share And Public Links. Practice Use Example: Generate And Preview An Artifact."
+    },
+    {
+      "title": "Channels",
+      "path": "/docs/learn/channels",
+      "section": "learn",
+      "headings": [
+        "Channel Design Rule",
+        "Common Channel Roles",
+        "Setup Language",
+        "Human Gate",
+        "Channel Workflow Shape",
+        "Practice"
+      ],
+      "text": "Channels Channels connect workbook workflows to external systems. Use channels after the workbook has produced a reviewed output. Channel Design Rule Keep logic in the workbook. Use the channel for the external action. Good: 1. Clean input in cells. 2. Generate draft in cells. 3. Review draft with CONFIRM . 4. Send through a channel. Weak: 1. Put all logic inside a channel action. 2. Send without a visible draft. Common Channel Roles Gmail: read requests, draft replies, send reviewed messages. Google Drive: fetch source files, store generated reports. Hub: package reusable workflows. Telegram: send notifications or updates. GitHub: work with issues, commits, or repo context. Mobile push: notify an operator about approval or completion. Setup Language Docs should name setup requirements, not values. Good: Bad: Human Gate Put a review step before channel actions: Use this for: email sends public posts CRM updates file deletes shell/code actions payment or billing actions Channel Workflow Shape 1. Receive or upload input. 2. Normalize the input. 3. Generate a draft. 4. Ask for approval. 5. Execute the channel action. 6. Store the result or status. Practice Use Example: Draft and approve a channel message."
+    },
+    {
+      "title": "Core Concepts",
+      "path": "/docs/learn/concepts",
+      "section": "learn",
+      "headings": [
+        "Workbook",
+        "Cell",
+        "Sheet",
+        "Formula",
+        "Mention",
+        "AI Cell",
+        "Channel",
+        "Artifact"
+      ],
+      "text": "Core Concepts Workbook A workbook is the container for a repeatable workflow. Use a workbook when the same job will run again with new inputs. Cell A cell can hold: text number formula AI prompt file attachment generated artifact workflow state Sheet A sheet is the visible working surface. Use sheets to separate stages: Inputs Drafts Review Outputs Formula A formula starts with = . Example: Use formulas for calculations, generated files, workflow actions, schedules, and reusable automation. Mention A mention pulls another cell into a formula, prompt, or report. Example: Mentions make AI work inspectable. The user can see where context came from. AI Cell An AI cell asks a model to produce a value, list, or table. Use AI cells for direct generation. Use workflow formulas when you need reuse, approvals, schedules, channels, or artifacts. Channel A channel connects MetaCells to another system. Examples: Gmail Google Drive Hub Telegram GitHub mobile push Use channels at the edge of a workflow. Keep transformation logic in the workbook. Artifact An artifact is a generated or uploaded file. Examples: image video PDF DOCX XLSX website HTML Artifacts should be referenced from cells. Do not paste private file data into docs or examples."
+    },
+    {
+      "title": "Desktop App",
+      "path": "/docs/learn/desktop-app",
+      "section": "learn",
+      "headings": [
+        "Desktop Strengths",
+        "Desktop Boundaries",
+        "Typical Desktop Workflow",
+        "Local File Pattern",
+        "Local AI Provider Pattern",
+        "Update Pattern"
+      ],
+      "text": "Desktop App The desktop app is the best surface for building workflows that need a full keyboard, local files, and repeated editing. Use it for builder work. Use the mobile app for operator runs that should not require workbook editing. Desktop Strengths Fast sheet editing with keyboard shortcuts. Local file selection into file cells. Local AI provider setup with LM Studio or Ollama. Workbook review on a larger screen. Approval and interaction handling in the same workspace. Desktop update controls in Settings when running inside the Tauri shell. Desktop Boundaries Do not paste provider keys or OAuth secrets into cells. Do not document local private paths or screenshots with private files. Do not assume desktop only behavior exists in the web app. Do not use the desktop shell as the only place where workflow state exists. Typical Desktop Workflow 1. Create a workbook from the desktop app. 2. Put stable inputs in named cells. 3. Upload local files into file cells. 4. Build AI Value, AI List, or AI Table cells for generation. 5. Convert repeated logic into formulas where useful. 6. Add CONFIRM or INTERACT before risky actions. 7. Test with fake sample data. 8. Package or share the workflow for web, mobile, or Hub use. Local File Pattern 1. Select an input cell. 2. Use file selection to upload a file. 3. Name the cell source file . 4. Mention it in a prompt: 5. Generate a reviewed output cell. 6. Export the output: Local AI Provider Pattern Use this pattern when the desktop workflow can use a local text model. 1. Install and start a local provider. 2. For LM Studio, load a model and start the local OpenAI compatible server. 3. For Ollama, pull a model such as llama3.2 . 4. Open Settings . 5. Open AI providers . 6. Select LM Studio or Ollama . 7. Confirm the base URL: http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for Ollama. 8. Leave API key empty unless your local server requires one. 9. Load or enter the model id. 10. Use Test , then save and activate the provider. Good first test: Use local providers for draft heavy text work. Switch back to a hosted or specialized provider when the workflow needs vision, image generation, video generation, audio generation, or higher reliability. Update Pattern Desktop update controls are visible only in the desktop shell. 1. Open Settings. 2. Go to the general desktop update area. 3. Check for updates. 4. Review the available version. 5. Install and restart when ready. For detailed local provider setup, see Local AI Providers. For release and packaging operations, use App Runtime Operations. Release operators can also search the repo local docs/desktop updates.md archive for updater rollout details."
+    },
+    {
+      "title": "Example: Build An Advanced Formula Workflow",
+      "path": "/docs/learn/example-advanced-formula-workflow",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Result",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Build An Advanced Formula Workflow Goal: create a reusable support escalation workflow with retrieval, draft output, review, and package boundary. Steps 1. Put a fake customer issue in A1 . 2. Name A1 as customer issue . 3. Put a small fake policy table in C1:D4 . 4. Name C1:D4 as support policy . 5. Retrieve the closest policy in B1 . 6. Draft a reply in B2 . 7. Add a review gate in B3 . 8. Add an operator fallback in B4 . 9. Package the stable workflow in B5 . 10. Run the workflow, inspect B1:B5 in Cell Inspector, and retry only after fixing missing inputs. Result The workflow has: one named customer input; one named policy range; one retrieval step; one draft output; one approval step; one reusable NEWFORMULA package boundary. Technique This example combines retrieval, AI output, human review, fallback text, and packaging. Use the same pattern for: renewal risk review; candidate interview summaries; content approval workflows; incident update drafts; customer onboarding checklists. Next Read Advanced Formulas for the design rules behind the example."
+    },
+    {
+      "title": "Example: Use AI Assistant To Build A Workflow",
+      "path": "/docs/learn/example-ai-assistant-workflow",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Use AI Assistant To Build A Workflow Goal: ask AI Assistant to create a small workbook workflow, then make the result repeatable. Steps 1. Open a workbook. 2. Click the AI Assistant toolbar button. 3. Paste this request: 4. Send with Cmd/Ctrl+Enter . 5. Review the assistant message and recent tool activity. 6. Inspect the cells it created or changed. 7. Rename unclear cells if needed. 8. Add a review gate: 9. Test the workflow with fake meeting notes. 10. Move stable instructions into named cells if the workflow will be reused. Technique AI Assistant is useful for creating the first workbook shape. After that, make the process durable with named cells, formulas, mentioning, and review gates. Next Read AI Assistant, Mentioning, and Formulas."
+    },
+    {
+      "title": "Example: Build And Review An AI Operator",
+      "path": "/docs/learn/example-ai-operator-review",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Build And Review An AI Operator Goal: create a customer success AI operator that drafts a renewal risk brief and asks for review. Steps 1. Create a sheet named Renewal Operator . 2. Put fake account notes in A1 and name the cell account notes . 3. Put fake usage metrics in A2 and name the cell usage metrics . 4. Put review policy in A3 and name the cell renewal policy . 5. In B1 , set AI prompt mode to Value . 6. Enter this prompt: 7. Name B1 as renewal brief . 8. In C1 , add interactive review: 9. Name C1 as reviewed brief . 10. In D1 , add approval before external use: Technique The AI operator has a role, visible inputs, hidden policy context, a predictable output, interactive review, and approval before action. Next Read AI Operators and Mentioning."
+    },
+    {
+      "title": "Example: Generate And Preview An Artifact",
+      "path": "/docs/learn/example-artifact-preview",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Generate And Preview An Artifact Goal: generate a PDF report from workbook text, inspect it, and add a review gate. Steps 1. Put fake source notes in A1 . 2. Name A1 as source notes . 3. In B1 , set AI prompt mode to Value . 4. Enter this prompt: 5. Name B1 as summary text . 6. In C1 , generate a PDF artifact: 7. Name C1 as report pdf . 8. Open Cell Inspector on C1 and check the displayed artifact label. 9. Open the artifact preview or download/open action. 10. In D1 , add approval before sharing: Technique The source, generated text, artifact, and approval are separate cells. That makes the preview useful without hiding the workflow. Next Read Artifacts And Preview, Side Panels, and Mentioning."
+    },
+    {
+      "title": "Example: Draft And Approve A Channel Message",
+      "path": "/docs/learn/example-channel-approval",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Guardrail"
+      ],
+      "text": "Example: Draft And Approve A Channel Message Goal: draft an outbound message and require review before sending or publishing. Steps 1. Put a fake customer request in A1 . 2. Name A1 as customer request . 3. Put response rules in A2 . 4. Name A2 as reply rules . 5. In B1 , set AI prompt mode to Value . 6. Enter this prompt: 7. Name B1 as draft reply . 8. In C1 , add an approval gate: 9. After approval, run the relevant channel action from the reviewed output cell or package workflow. Technique Visible context @customer request shows what the user is replying to. Hidden context @@reply rules adds policy or tone without cluttering the draft prompt. Guardrail Do not connect an external send action until the draft and approval state are visible."
+    },
+    {
+      "title": "Example: Summarize Notes Into A Decision Brief",
+      "path": "/docs/learn/example-decision-brief",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Summarize Notes Into A Decision Brief Goal: turn messy meeting notes into a short decision brief. Steps 1. Create a sheet named Decision Brief . 2. Put raw notes in A1 . 3. Name A1 as meeting notes . 4. In B1 , set AI prompt mode to Value . 5. Enter this prompt: 6. Review the generated brief in B1 . 7. Name B1 as decision brief . 8. In C1 , create a DOCX file: Technique The workflow keeps source notes and output separate. The mention @meeting notes makes the source explicit. Next Use Mentioning to replace @meeting notes with a range or hidden policy context."
+    },
+    {
+      "title": "Example: Turn A File Into A Report",
+      "path": "/docs/learn/example-file-report",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Limit"
+      ],
+      "text": "Example: Turn A File Into A Report Goal: upload a source file and generate a reviewed report. Steps 1. Select A1 . 2. Open file selection with Cmd/Ctrl+5 . 3. Upload a fake sample PDF or text file. 4. Name A1 as source file . 5. In B1 , set AI prompt mode to Value . 6. Enter this prompt: 7. Name B1 as report text . 8. In C1 , create a PDF: Technique Mentioning @source file uses extracted file content when available. Keep the generated report in a separate cell before creating the final artifact. Limit Some file types may not have extracted text. In that case the filename may be the only available display metadata."
+    },
+    {
+      "title": "Example: Use Mentioning To Control AI Context",
+      "path": "/docs/learn/example-mentioning-context",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Use Mentioning To Control AI Context Goal: use visible context, hidden context, ranges, raw source, and report inputs in one small workflow. Steps 1. Put a fake request in A1 and name it request . 2. Put tone rules in A2 and name it tone rules . 3. Put sample prior replies in A4:A8 and name the range reply examples . 4. Put an uploaded fake file in B1 and name it source file . 5. In C1 , set AI prompt mode to Value . 6. Enter this prompt: 7. In D1 , inspect raw file metadata when needed: 8. In Report View, expose only operator inputs: Technique Use @ for visible context, @@ for hidden AI context, @ for raw source data, and report inputs when an operator should run the workflow without editing internal cells. Next Read Mentioning for the full syntax."
+    },
+    {
+      "title": "Example: Package A Workflow With NEWFORMULA",
+      "path": "/docs/learn/example-newformula-package",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Result",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Package A Workflow With NEWFORMULA Goal: turn a working review workflow into a reusable formula. Steps 1. Put fake source notes in A1 . 2. Name A1 as customer notes . 3. Put the draft reply logic in B1 . 4. Name B1 as draft reply . 5. Put the internal escalation logic in C1 . 6. Name C1 as escalation note . 7. Add the NEWFORMULA definition in D1 . 8. Run the workflow and inspect B1 , C1 , and D1 in Cell Inspector. 9. Add a review gate if the reply may be sent externally. 10. Test the package with new fake notes before publishing or installing it on mobile. Result The workbook now has a reusable runtime formula named support review pack . The input is customer notes . The outputs are draft reply and escalation note . Technique Use this pattern whenever a workbook has: one clear input boundary; one or more stable outputs; repeatable work that should become a package; a human review point before external use. Next Read NEWFORMULA for syntax and design rules."
+    },
+    {
+      "title": "Example: Build An Operator Report",
+      "path": "/docs/learn/example-report-operator",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Summary",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Build An Operator Report Goal: create a report tab where an operator uploads notes, runs a summary workflow, and reviews the output. Steps 1. Create input cell A1 and name it brief . 2. Create file cell A2 and name it source file . 3. In B1 , set AI prompt mode to Value . 4. Enter this prompt: 5. Name B1 as summary text . 6. In C1 , add an approval gate: 7. Create a report tab. 8. In report Edit mode, add: 9. Switch to View mode. 10. Test with fake notes and a fake sample file. Technique The report is the operator surface. The sheet keeps the workflow logic. Linked inputs and file inputs let the operator run the workflow without editing grid internals. Next Read Reports, Mentioning, and Artifacts And Preview."
+    },
+    {
+      "title": "Example: Run And Retry A Workflow",
+      "path": "/docs/learn/example-run-workflow",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Run And Retry A Workflow Goal: run a small AI workflow, inspect status, add approval, and know where to retry. Steps 1. Put fake source notes in A1 . 2. Name A1 as source notes . 3. In B1 , set AI prompt mode to Value . 4. Enter this prompt: 5. Run the AI cell with Cmd/Ctrl+K . 6. Watch the cell state: ...Waiting for... , ...Asking... , then output. 7. Open Cell Inspector on B1 and check the run/value state. 8. If the run failed, fix the missing provider, mention, file, or input, then use Retry . 9. Name B1 as summary text . 10. Add approval in C1 : Technique Run one visible step first. Inspect the state before adding schedules, channels, or mobile packaging. Next Read Runs, Troubleshooting, and Side Panels."
+    },
+    {
+      "title": "Example: Inspect And Review With Side Panels",
+      "path": "/docs/learn/example-side-panel-review",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Inspect And Review With Side Panels Goal: use side panels to debug and approve a generated customer reply. Steps 1. Put a fake customer request in A1 . 2. Name A1 as customer request . 3. In B1 , create a draft with AI Value: 4. Name B1 as draft reply . 5. Open Cell Inspector on B1 . 6. Check the prompt, displayed value, and resolved mention context. 7. In C1 , add an approval gate: 8. Open the Requests side panel. 9. Review the request and origin. 10. Approve only if the draft is safe to send. Technique Cell Inspector explains what a cell is using. Requests keeps human approval next to the workbook. Together they make AI output inspectable before action. Next Read Side Panels, AI Assistant, and Mentioning."
+    },
+    {
+      "title": "Example: Build A Support Triage Table",
+      "path": "/docs/learn/example-support-triage",
+      "section": "learn",
+      "headings": [
+        "Steps",
+        "Technique",
+        "Next"
+      ],
+      "text": "Example: Build A Support Triage Table Goal: turn support threads into a table that a team can review. Steps 1. Paste sample support messages into A2:A10 . 2. Name the range support threads . 3. In B1 , set AI prompt mode to Table . 4. Enter this prompt: 5. Review the table that spills from B1 . 6. Add a manual approved column next to the generated table. 7. Mark rows that are safe to act on. 8. In another cell, create an export: Technique Use range mentions for bulk input. Keep approval as a manual column so the workflow stays inspectable. Next Use Channels when approved rows should create external replies or tasks."
+    },
+    {
+      "title": "Examples",
+      "path": "/docs/learn/examples",
+      "section": "learn",
+      "headings": [
+        "Start Here",
+        "What Each Example Teaches"
+      ],
+      "text": "Examples These examples show concrete working techniques in 5 10 steps. Start Here Summarize notes into a decision brief Build a support triage table Turn a file into a report Draft and approve a channel message Use mentioning to control AI context Use AI Assistant to build a workflow Build and review an AI operator Inspect and review with side panels Generate and preview an artifact Build an operator report Run and retry a workflow Package a workflow with NEWFORMULA Build an advanced formula workflow What Each Example Teaches Example Techniques Decision brief AI Value, named cells, predictable output Support triage AI Table, range mentions, review columns File report File cell, file mention, generated PDF Channel approval draft cell, CONFIRM , channel boundary Mentioning context @ , @@ , @ , ranges, report inputs AI Assistant workflow workbook chat, tool activity, named cells, review gate AI operator review role boundaries, hidden policy, INTERACT , CONFIRM Side panel review Cell Inspector, Requests panel, resolved mentions, approval origin Artifact preview generated files, Cell Inspector, preview, CONFIRM Operator report report tab, Input:@cell , File:@cell , !@name , View mode Run workflow Cmd/Ctrl+K , run states, Cell Inspector, retry, CONFIRM NEWFORMULA package reusable formula boundary, named inputs, multi output package, review gate Advanced formula workflow VECSEARCH , named ranges, CONFIRM , IFERROR , NEWFORMULA Use fake sample data when practicing. If an example does not behave as expected, start with Troubleshooting."
+    },
+    {
+      "title": "Formulas",
+      "path": "/docs/learn/formulas",
+      "section": "learn",
+      "headings": [
+        "Basic Pattern",
+        "Calculation Formulas",
+        "AI Workflow Formulas",
+        "File Formulas",
+        "Review Formulas",
+        "Schedule Formulas",
+        "Interactive Formula",
+        "Runtime Formula",
+        "More Reference"
+      ],
+      "text": "Formulas Formulas start with = . Use formulas when the workflow needs structure, repeatability, files, approvals, schedules, or channels. For layered formulas that combine refs, ranges, generated files, review gates, schedules, retrieval, and packages, see Advanced Formulas. Basic Pattern Example: Calculation Formulas Use calculation formulas for deterministic spreadsheet work: AI Workflow Formulas Use workflow formulas when the AI step should be reusable or auditable. For detailed PERSON , BRAINSTORM , CONFIRM , and INTERACT cases, read AI Operator Formulas. File Formulas Create generated files from workbook content: Review Formulas Ask a person before using an output: Use review formulas before external sends, public publishing, destructive actions, or record updates. Подробнее Schedule Formulas Register a future run: Interactive Formula Use INTERACT when a result needs chat style review before final output: Подробнее Runtime Formula Use NEWFORMULA when a working workflow should become reusable: See NEWFORMULA for inputs, outputs, runs, reports, mobile use, and publishing rules. More Reference See App Help Reference for the current in app formula list."
+    },
+    {
+      "title": "Learn MetaCells",
+      "path": "/docs/learn",
+      "section": "learn",
+      "headings": [
+        "Mental Model",
+        "Start With Examples"
+      ],
+      "text": "Learn MetaCells MetaCells is a spreadsheet for repeatable AI work. A workbook stores the process, not only the result. It is built for builders and operators: builders design the workflow in cells, formulas, reports, and packages; operators run the workflow from web, desktop, mobile, or report surfaces; teams keep AI work visible enough to inspect, retry, approve, schedule, and reuse. Use this section to learn the app in small units: 1. Core Concepts 2. Working Techniques 3. AI Cell Types 4. Formulas 5. Advanced Formulas 6. NEWFORMULA 7. Mentioning 8. Channels 9. Desktop App 10. AI Assistant 11. AI Operators 12. Side Panels 13. Artifacts And Preview 14. Reports 15. Runs 16. Troubleshooting 17. Examples Mental Model A MetaCells workflow has five parts: Inputs : text, files, links, rows, named cells, channel data. References : @A1 , @idea , @A1:C10 , hidden context, raw source mentions. Work cells : formulas, AI prompt cells, file cells, approvals, generated artifacts. Human gates : CONFIRM , INTERACT , action requests, manual review. Outputs : cells, reports, files, media, channel actions, Hub packages. Start With Examples Use concrete examples before designing a large system: Example: Summarize notes into a decision brief Example: Build a support triage table Example: Turn a file into a report Example: Draft and approve a channel message Example: Use mentioning to control AI context Example: Use AI Assistant to build a workflow Example: Build and review an AI operator Example: Inspect and review with side panels Example: Generate and preview an artifact Example: Build an operator report Example: Run and retry a workflow Example: Package a workflow with NEWFORMULA Example: Build an advanced formula workflow Each example is 5 10 steps and uses fake data only."
+    },
+    {
+      "title": "Mentioning",
+      "path": "/docs/learn/mentioning",
+      "section": "learn",
+      "headings": [
+        "Direct Cell Mention",
+        "Range Mention",
+        "Sheet Mention",
+        "Named Cell Mention",
+        "Hidden Context Mention",
+        "Raw Source Mention",
+        "File Mention",
+        "Report Input Mention",
+        "Internal Report Link",
+        "Mentioning Rules",
+        "Common Mistakes",
+        "Practice"
+      ],
+      "text": "Mentioning Mentioning is the main way to connect cells, prompts, files, reports, and formulas. Use mentions to make context visible. Direct Cell Mention Use @A1 to insert the computed value of a cell. Range Mention Use @A1:C10 to insert a region as table like text. Range mentions are useful for AI Table prompts and report sections. Sheet Mention Use a sheet name when the source is on another sheet: Quote the sheet name when needed: Named Cell Mention Name important cells, then mention the name: Use named cells for workflow inputs. They survive layout changes better than raw coordinates. Hidden Context Mention Use @@name to provide hidden AI context. The hidden context affects the AI response but does not appear as visible prompt text. Use hidden context for: tone rules policy persona evaluation criteria internal instructions Do not use hidden context to hide risky behavior from reviewers. Raw Source Mention Use @name to pass raw source metadata instead of the computed display value. Use raw source mentions only when the formula or workflow needs source details. File Mention Use @file cell to pass extracted file content when available. Supported extraction formats include spreadsheets, common documents, PDFs, presentations, HTML, CSV/TSV, image files, and text/code files. If the file is unsupported, too large for converter extraction, or an image without a configured vision model, the mention may only provide the attachment label and metadata. See Media for the full supported extraction list. For image aware AI models, @image cell can pass the image itself: Report Input Mention Report View can bind controls to cells: Use report inputs when an operator should run a workflow without editing the sheet grid. Internal Report Link Use !@name to link to a named cell inside a report. Mentioning Rules Use @name for visible context. Use @@name for hidden AI context. Use @name for raw source data. Use @A1:B10 for table like context. Use named cells for reusable workflows. Keep sensitive data out of examples and screenshots. Common Mistakes Referencing a large range when the AI only needs one column. Using coordinates when a named cell would be clearer. Hiding important review instructions in @@context . Mentioning private customer data in examples. Expecting every file type to have extracted text. Practice Use Example: Use mentioning to control AI context to build a small workflow that uses visible context, hidden context, range context, and report inputs."
+    },
+    {
+      "title": "NEWFORMULA",
+      "path": "/docs/learn/newformula",
+      "section": "learn",
+      "headings": [
+        "Shape",
+        "What It Registers",
+        "Good Input Design",
+        "Single Output",
+        "Multiple Outputs",
+        "Range Inputs",
+        "Report Outputs",
+        "Runs",
+        "Publishing",
+        "When Not To Use It",
+        "Practice"
+      ],
+      "text": "NEWFORMULA NEWFORMULA turns a working cell workflow into a reusable runtime formula. Use it when the same workflow should be called again with new inputs, installed on mobile, exported as a package, or published through Hub. If the workflow still mixes retrieval, review gates, file generation, schedules, and fallback logic, first design the pieces with Advanced Formulas. Shape Part Meaning name Formula name users will call later. Use a short lowercase or uppercase name. inputs One cell, a range, a named cell, or an array of refs. outputs One output cell, an output range, a named report, or an array of output refs. Examples: What It Registers The definition cell records a contract: which inputs the reusable workflow expects; which workbook cells or reports are considered outputs; how the runtime should package the workflow for reuse; what dependencies the run needs before it can complete. The definition cell itself usually displays a formula badge. The useful result is in the declared output cell or report. Good Input Design Prefer named inputs: Then define the runtime formula: Names make the package readable in Hub, mobile, AI Assistant plans, and future maintenance. Single Output Use a single output when the workflow creates one final result. Good for: summaries; classifications; final emails; one generated file; one report tab. Multiple Outputs Use an output array when users need separate results. Keep each output cell focused. Do not pack unrelated results into one large text block if users will review, approve, or export them separately. Range Inputs Use a range when the workflow reads a table. Range inputs are best when every row has the same shape. Use named ranges when the range will move. Report Outputs Use a report output when the workflow is meant to be operated from a report surface. Pair this with report inputs such as Input:@cell , File:@cell , and !@name so the report can act as an operator screen. Runs Calling a runtime formula creates a virtual formula run. Inspect it through: the output cell status; Cell Inspector; Requests, if the workflow uses CONFIRM or INTERACT ; /runs when a durable runtime run exists. See Runs for run states and retry behavior. Publishing NEWFORMULA definitions can be exported as portable formula packages. Before publishing: remove private workbook data from sample inputs; replace real customer/provider data with fake examples; check that output cells contain reusable structure, not one off private context; do not include tokens, API keys, OAuth secrets, webhook secrets, private keys, passwords, or local credential paths. When Not To Use It Do not use NEWFORMULA for a one off calculation. Use a normal formula or AI cell when: the workflow will not be reused; the inputs are unclear; the output shape is still changing every run; the workflow depends on private local data that cannot be packaged safely. Practice Use Example: Package A Workflow With NEWFORMULA."
+    },
+    {
+      "title": "Reports",
+      "path": "/docs/learn/reports",
+      "section": "learn",
+      "headings": [
+        "Report Modes",
+        "Good Uses",
+        "Report Mentions",
+        "Linked Inputs",
+        "File Inputs",
+        "Internal Links",
+        "Report Tabs",
+        "Report Workflow Shape",
+        "Safety Rules",
+        "Practice"
+      ],
+      "text": "Reports A report is a workbook tab for presenting and operating a workflow without exposing the whole sheet grid. Use reports when a user should read outputs, provide inputs, upload files, or follow internal links without editing workflow internals. Report Modes Reports have two modes: Edit : write report content, add mentions, add input controls, format text. View : render live values, linked inputs, file pickers, report tabs, and internal links. Use Edit to build the surface. Use View to run it like an operator page. Good Uses Use reports for: operator run screens customer facing summaries internal review pages file upload workflows generated brief dashboards package instructions mobile friendly workflow shape Report Mentions Reports can include workbook values: Report syntax also accepts sheet cell references with : : Formulas should use the ! sheet separator. Reports accept both report friendly and formula style references. Linked Inputs Use Input:@cell: Placeholder to create a text input bound to a cell. When the user edits the report input, the linked cell changes. Use this when the operator should provide input without finding the cell in the grid. File Inputs Use File:@cell: Hint to create a file picker bound to a file cell. Use this for PDF, image, video, audio, DOCX, XLSX, and text upload workflows. Internal Links Use !@name to link to a named cell from the report. Use internal links when the operator may need to inspect the source cell. Report Tabs Reports can use tab markers to split content into sections. Use them when one report has several operator views: setup run review output Report Workflow Shape 1. Keep source inputs and formulas in the sheet. 2. Name important input and output cells. 3. Create a report tab. 4. Add linked inputs for operator provided values. 5. Add file inputs for uploaded source material. 6. Mention generated outputs. 7. Add internal links only where deeper inspection is useful. 8. Switch to View mode and test with fake data. Safety Rules Do not put secrets in report content. Do not expose private workbook internals unless the operator needs them. Do not use report text as the only source of workflow logic. Keep approval gates in formulas such as CONFIRM or INTERACT . Test reports with fake data before sharing. Practice Use Example: Build An Operator Report."
+    },
+    {
+      "title": "Runs",
+      "path": "/docs/learn/runs",
+      "section": "learn",
+      "headings": [
+        "Run Types",
+        "How To Run Work",
+        "Run States",
+        "Where To Inspect Runs",
+        "Scheduled Runs",
+        "Approval Runs",
+        "Retry Pattern",
+        "Good Run Design",
+        "Practice"
+      ],
+      "text": "Runs A run is one execution of workbook work. Use runs to understand what happened, what is still waiting, what failed, and what needs human review. Advanced formulas often create multiple run surfaces: one formula result, one generated artifact, one approval request, and one reusable package run. Keep those cells visible while debugging. Run Types Run type What starts it Manual AI cell run User runs or reruns a selected AI cell. Formula run Formula dependencies change or a formula is refreshed. Effectful formula run A formula creates files, media, approvals, schedules, or channel actions. Scheduled run RUN AT or RUN ON registers future work. Mobile run A mobile operator starts an installed automation. Virtual formula run A reusable package or NEWFORMULA workflow executes with inputs. How To Run Work Common actions: Cmd/Ctrl+K : run the active manual AI update. Cmd/Ctrl+8 : rerun selected AI cell with refresh. Cell Inspector: use Run or Retry when available. Schedule dialog: use Run now for an active RUN AT or RUN ON schedule. Mobile app: run an installed automation with declared inputs. AI Assistant: ask for workbook changes, then inspect the changed cells. Run States Common visible states: ...Waiting for... : the cell is queued or waiting for an upstream dependency. ...Asking... : the app is actively sending or processing a request. pending : work is registered but not complete. running : work is in progress. completed : work finished and output should be available. failed : work ended with an error. retrying : background job is retrying. confirmed : a human approval completed. cancelled : a human stopped the request. Where To Inspect Runs Use the smallest surface first: 1. Cell display: quick status. 2. Cell Inspector: selected cell run state, value, formula, and retry action. 3. Requests panel: pending CONFIRM and INTERACT work. 4. Schedule Run History: runs for RUN AT or RUN ON . 5. /runs and /runs/:runId : runtime execution status pages. 6. Troubleshooting: symptom based checks. Scheduled Runs Use RUN AT for a specific date/time: Use RUN ON for a natural language schedule: The schedule registers future work. It should not hide the workflow logic. Keep the target cell inspectable. Approval Runs Use review gates before risky actions: Approval state is part of the run story. Check Requests before assuming a workflow is stuck. Retry Pattern When a run fails: 1. Read the visible error. 2. Open Cell Inspector. 3. Check mentions and inputs. 4. Check provider/channel setup if the run used AI or external systems. 5. Retry the cell only after fixing the missing dependency. 6. Use fake data if the workflow sends or publishes externally. Good Run Design Name inputs. Keep target cells visible. Keep generated outputs separate from source inputs. Add CONFIRM before external actions. Use schedules only after the manual workflow works. Keep mobile runs short and input driven. Record expected output shape in the workbook or report. Practice Use Example: Run And Retry A Workflow. For reusable runtime packages, use Example: Package A Workflow With NEWFORMULA."
+    },
+    {
+      "title": "Side Panels",
+      "path": "/docs/learn/side-panels",
+      "section": "learn",
+      "headings": [
+        "Panel Types",
+        "Cell Inspector",
+        "Requests Panel",
+        "Generated Result Panel",
+        "AI Assistant Panel",
+        "Formula Tracker Panel",
+        "Working Rule",
+        "Practice"
+      ],
+      "text": "Side Panels Side panels keep workbook context visible while you inspect, review, or change a workflow. Use a side panel when the grid should stay open and the user needs detail next to the selected cell or request. Panel Types Panel Use it for Cell Inspector Inspect selected cell content, formula, computed value, mentions, attachments, and formula help. Requests Review CONFIRM and INTERACT requests without leaving the workbook. Generated Result Continue an INTERACT review thread and approve, proceed, or cancel. AI Assistant Ask for workbook changes, attach files, and inspect recent tool activity. Formula Tracker Inspect runtime virtual formulas and package or publish reusable formulas. Cell Inspector Use Cell Inspector when a cell is doing more than plain text. Good targets: formula cells AI prompt cells file cells SELECT cells cells with @mentions cells with generated artifacts Use it to answer: What is the raw content? What formula is running? What value is displayed? Which mentions are resolved? Is the cell attached to a file or generated artifact? Requests Panel Use Requests for human decisions. It shows pending and archived approvals. It is the right place to review output before an external action. Typical source formulas: Generated Result Panel Use Generated Result for interactive review. The panel can show: source formula changed fields preview text media or artifact preview message thread proceed or cancel actions Use it when the user needs to amend AI output instead of accepting it immediately. AI Assistant Panel Use AI Assistant when the user wants workbook edits in plain language. Examples: After assistant changes, inspect the affected cells. Keep repeatable logic in the sheet. Formula Tracker Panel Use Formula Tracker when working with virtual formulas. Use it to: inspect runtime virtual formula entries jump to formula cells export a formula package prepare a Hub publish flow import reusable formulas from Hub Working Rule Keep the grid as the source of truth. Use side panels to inspect, review, and package. Do not let side panel conversation become the only place where workflow logic exists. Practice Use Example: Inspect And Review With Side Panels."
+    },
+    {
+      "title": "Troubleshooting",
+      "path": "/docs/learn/troubleshooting",
+      "section": "learn",
+      "headings": [
+        "First Checks",
+        "AI Formulas Do Not Run",
+        "Balance Low",
+        "Mention Resolves Wrong Content",
+        "Artifact Preview Is Unavailable",
+        "Channel Action Fails",
+        "Approval Request Does Not Show",
+        "AI Assistant Did Not Change The Workbook",
+        "Desktop Update Controls Missing",
+        "Mobile Workflow Cannot Run",
+        "Docs Page Is Blank Or Throws Runtime Errors",
+        "What To Share In A Bug Report"
+      ],
+      "text": "Troubleshooting Use this page when the app does not do what you expect. Start from the visible symptom, then check the smallest surface that can explain it. First Checks 1. Refresh the workbook. 2. Check whether the cell is in Values or Formulas display mode. 3. Open Cell Inspector for the active cell. 4. Check the Requests panel for pending CONFIRM or INTERACT work. 5. Open Settings if the issue mentions providers, channels, billing, or OAuth. 6. Try again with fake sample data before using real workflow data. AI Formulas Do Not Run Symptom: cell shows ...Waiting for... cell shows ...Asking... for too long AI Assistant says provider setup is needed live indicator says AI formulas are unavailable Check: Settings AI Providers has an active text provider. The selected provider test passes. Desktop users have configured their own provider key when required. Hosted users have enough managed AI balance when managed billing is enabled. The prompt does not depend on a missing mentioned cell or file. Do: 1. Open Settings AI Providers. 2. Select the intended provider. 3. Run the provider test. 4. Save or set it active. 5. Return to the workbook. 6. Rerun the selected AI cell. See Runs for run states, retries, and scheduled run history. Balance Low Symptom: cell or assistant message says Balance low managed provider calls are blocked Check: Billing page shows current prepaid balance. The workflow is using a managed provider, not a BYO/local provider. The app is not running as desktop only provider mode. Do: 1. Open Billing. 2. Top up credits if hosted billing is enabled. 3. Return to the workbook. 4. Rerun the blocked cell. Mention Resolves Wrong Content Symptom: AI output uses stale or unexpected context a named cell points to the wrong value a range is too large or too small Check: Use Cell Inspector on the prompt or formula cell. Compare @name , @@name , and @name . Check whether a sheet name needs quotes. Check whether a range mention like @A1:B10 includes the intended rows. Do: 1. Replace raw coordinates with named cells. 2. Keep visible context as @name . 3. Use @@name only for hidden AI context. 4. Use @name only when raw source metadata is needed. 5. Rerun with a tiny sample range first. Artifact Preview Is Unavailable Symptom: preview says unavailable image, video, PDF, or HTML does not render a generated file only shows a label Check: The source cell actually contains an attachment or generated artifact. The artifact type supports inline preview. Cell Inspector shows the expected file label and attachment metadata. The artifact was not generated from a failed or still pending formula. Do: 1. Open Cell Inspector on the artifact cell. 2. Check the displayed value and raw content. 3. Try the download/open action if inline preview is unavailable. 4. Regenerate the artifact if the source formula failed. 5. Re upload the file if the referenced attachment is missing. Channel Action Fails Symptom: send/publish/update action fails OAuth or provider permission error appears channel test fails in Settings Check: Channel is connected in Settings. Required OAuth scopes were approved. The selected account has access to the target resource. The workflow has a CONFIRM gate before external action. Do: 1. Open Settings Channels. 2. Reconnect the channel. 3. Approve requested permissions. 4. Test the channel if a test action is available. 5. Retry with fake output before sending real content. Approval Request Does Not Show Symptom: CONFIRM or INTERACT formula exists, but no request appears Requests panel says no requests Check: The formula cell has run. The formula is not waiting on an upstream dependency. You are looking at pending mode, not archive mode. The request may already be confirmed or cancelled. Do: 1. Rerun the formula cell. 2. Open the Requests panel. 3. Toggle between Pending and Archive. 4. Open the formula origin from the request when available. AI Assistant Did Not Change The Workbook Symptom: assistant replies, but the sheet di"
+    },
+    {
+      "title": "Working Techniques",
+      "path": "/docs/learn/working-techniques",
+      "section": "learn",
+      "headings": [
+        "Name Important Inputs",
+        "Keep Stages Visible",
+        "Use Small Prompts",
+        "Put Review Before External Actions",
+        "Make Outputs Predictable",
+        "Reuse By Separating Inputs From Logic",
+        "Use Reports For Operators"
+      ],
+      "text": "Working Techniques Name Important Inputs Give important cells names. Good names: customer notes source file approval draft weekly metrics Then mention them: Named cells make formulas easier to reuse. Keep Stages Visible Use one area for each stage: inputs cleanup generation review output Do not hide important logic in one large prompt. Use Small Prompts Ask for one job per cell. Good: Weak: Put Review Before External Actions Use review before anything leaves the workbook. Example: Use this before sending, publishing, updating records, deleting data, or spending money. Make Outputs Predictable Tell the cell what shape to return. Example: Predictable output is easier to inspect, filter, and package. Reuse By Separating Inputs From Logic Put sample data in input cells. Put workflow logic in formulas and prompts. When the input changes, the workflow should still work. Use Reports For Operators Use Report View when a user should run the workflow without editing the sheet. Useful controls:"
+    },
+    {
+      "title": "RFC: APP Formula For AI-Generated Server-Served Apps",
+      "path": "/docs/miscellaneous/app-formula-rfc",
+      "section": "miscellaneous",
+      "headings": [
+        "Status",
+        "Goal",
+        "Non-Goals",
+        "Problem",
+        "Core Decision",
+        "Formula Contract",
+        "Signature",
+        "Result Shape",
+        "AI Provider Contract",
+        "Server Pipeline",
+        "Job Type",
+        "Materialization Steps",
+        "Serving Contract",
+        "Security Model",
+        "Runtime Integration",
+        "Caching And Recompute",
+        "Error States",
+        "Testing",
+        "Open Questions"
+      ],
+      "text": "RFC: APP Formula For AI Generated Server Served Apps Status Draft. Goal Add an effectful APP formula that takes an app description, asks the configured AI provider to generate source code, stores that generated app as a durable artifact, builds it on the server, and serves the built app from a stable MetaCells URL. Canonical examples: The cell should behave like other long running generated artifact formulas: it first shows a pending result, then resolves to an app attachment or link when the server has generated and prepared the app. Non Goals Do not run arbitrary AI generated backend services in v1. Do not allow the model to choose shell commands. Do not let generated source write outside its app artifact directory. Do not require users to understand build tooling before trying APP . Do not make APP a replacement for virtual formulas or workbook native UI. Problem MetaCells can already generate values, lists, tables, images, video, and audio through formulas. A natural next step is a formula that generates a small interactive app from a plain English description. The risky version of this feature would let the model produce arbitrary server code and run it directly. That creates an unnecessary security boundary problem for v1. The useful v1 is narrower: This gives the user the core product experience while keeping generated code behind a static build and serve boundary. Core Decision APP is an effectful generated artifact formula. It should use the same broad runtime shape as IMAGE , VIDEO , and AUDIO : formula definition declares an effect policy formula evaluation returns a pending app attachment/status while work is queued AI work runs through the server queue stale source protection prevents old generated results from overwriting newer cell source the final result is materialized into workbook cell state as a durable app artifact Formula Contract Signature Arguments: description : scalar text, cell reference, or formula result that describes the app to build options : optional object for constrained product options Supported v1 options: title : display title for the generated app framework : initially only \"react\" or omitted theme : optional short text hint Examples: Result Shape While pending, APP should return an attachment like value: When complete, it should return an attachment like app artifact: The UI may render this as an app preview, an open button, or a link. The formula should not return raw source code into the cell by default. AI Provider Contract The AI provider must be asked for strict JSON, not prose. Expected v1 response: The server must treat this as untrusted input. Validation rules: response must parse as JSON files must be an object file paths must be relative file paths must not contain .. file paths must not be absolute file paths must not target dot directories such as .git file count and total byte size must be capped only allow an approved v1 file extension set, such as .json , .js , .jsx , .ts , .tsx , .css , .html , .md ignore or reject AI provided commands outside a server owned allowlist Server Pipeline Job Type Add a job type: The job input should include: normalized description normalized options queue metadata from engine.buildAsyncCellQueueMeta ... expected source version/hash target workbook, sheet, and cell The job output should include: app artifact id source artifact id static build artifact id preview URL title build metadata validation warnings Materialization Steps 1. Normalize formula arguments. 2. Build the AI prompt with strict JSON instructions. 3. Request app source from the active AI provider. 4. Parse and validate the generated file map. 5. Create a source artifact containing the generated files and app manifest. 6. Materialize files into an isolated build directory. 7. Run a server owned static build command for the approved template. 8. Store the built static directory as an app artifact. 9. Serve the built directory from a stable app URL. 10. Apply the completed app atta"
+    },
+    {
+      "title": "App Codebase Map",
+      "path": "/docs/miscellaneous/codebase-map",
+      "section": "miscellaneous",
+      "headings": [
+        "Runtime Entry Points",
+        "Top-Level Directories",
+        "API Modules",
+        "Frontend Pages And Components",
+        "Generated And Local-Only Data"
+      ],
+      "text": "App Codebase Map This map covers the main contents of apps/app as of May 26, 2026. Runtime Entry Points server.js starts the Express HTTP server, API routes, auth routes, artifact and channel middleware, startup validation, websocket server, static frontend serving, and app role handling. worker.js starts the worker runtime for queued jobs. client/main.jsx mounts the React browser app. index.html and vite.config.js define the Vite frontend shell. package.json owns app, worker, docs, test, build, desktop, and migration scripts. Top Level Directories client/ : Vite browser entry files, global CSS, page CSS, workbook CSS, theme tokens, and app shell styling. imports/api/ : server/client API modules registered through the local RPC layer. imports/engine/ : workbook formula engine, formula definitions, storage adapters, parser/recalc/reference logic, and vector/search helpers. imports/ui/app/ : React app shell, route map, pages, reusable app components, settings views, workbook page container, and marketplace/media/action pages. imports/ui/metacell/runtime/ : workbook runtime modules for grid rendering, selection, editing, formula bar, attachments, compute, reports, keyboard behavior, sync, panels, and runtime state facades. imports/lib/ : shared runtime helpers such as debug logging, attachment helpers, service defaults, and cross layer utilities. imports/startup/ : runtime role handling and server startup validation for formulas, AI providers, and channel connectors. lib/ : Node side infrastructure for environment loading, database connection, document store abstraction, RPC registration/invocation, operational logs, startup hooks, and transports. server/ : websocket and server local helpers. services/search/ : local search service with Python API, Dockerfile, tests, and compose file. scripts/ : development runners, checks, migrations, desktop packaging, release helpers, debug tools, and hygiene guards. src tauri/ : Tauri desktop app shell, Rust source, icons, generated mobile/desktop integration files, and desktop runtime wrapper assets. tests/ : unit and integration tests for formulas, APIs, runtime modules, jobs, desktop update behavior, channels, and workbook behavior. docs/ : app local product, architecture, RFC, setup, operations, memory, postmortem, and Docusaurus source docs. jobs/ : local workflow generation and Hub package publishing scripts plus generated package exports. ops/ : deployment, fallback, SIP, rollout, Caddy, and Docker operational files. public/ : static browser assets and provider logos. templates/ : media generation templates. testing/ : profiles and local test input data. tickets/ : local issue/ticket staging. API Modules actions : approval and interaction request persistence. ai : AI request enqueueing, provider execution, local image/video webhooks, and AI related formula support. artifacts : binary/text artifact storage, materialization, URL middleware, and cell attachment integration. assistant : assistant driven workbook creation and actions. auth : Google sign in, JWT access/refresh handling, protected request middleware, and app users. automations : installed automation entry points and mobile triggered runs. billing : usage events, provider pricing normalization, balances, Stripe top up/webhook path, and ledger entries. channels : connector definitions, OAuth/session helpers, universal channel models, handlers, channel event persistence, extension formulas, and polling workers. email : server side email event/template/sender foundations. files : upload, thumbnail, repair, and file processing pipelines. hub : marketplace and package publishing client/server logic. jobs : backend selector, queue contract, job stores, local executor, worker hooks, and durable execution support. oauth : shared OAuth helpers. provider packages : provider package registration and install metadata. publish security : package moderation rules for secret exposure and unsafe content. push : mobile push route registration."
+    },
+    {
+      "title": "App Docs Maintenance",
+      "path": "/docs/miscellaneous/docs-maintenance",
+      "section": "miscellaneous",
+      "headings": [
+        "When To Update Docs",
+        "Where To Put Updates",
+        "Screenshots And Formula Examples",
+        "Secret Hygiene Rule",
+        "Closeout Checklist"
+      ],
+      "text": "App Docs Maintenance Every meaningful change under apps/app should leave the documentation as useful as the code. When To Update Docs Update app docs when a change affects: user facing pages, workflow behavior, settings, channels, formulas, approvals, media, publishing, billing, or auth local setup, run commands, build commands, desktop packaging, deployment, migrations, or tests API contracts, formula syntax, runtime events, workbook patch semantics, storage, jobs, schedules, or channel behavior security, privacy, secret handling, package moderation, or export behavior troubleshooting steps, known limitations, postmortems, or architecture invariants Where To Put Updates Use App Documentation Structure as the source of truth for routing new information. User facing workflow behavior: docs/app user guide.md In app help index: docs/app help reference.md In app help sections, formula quick reference, and mention syntax: docs/app help reference/ Code ownership and subsystem inventory: docs/miscellaneous/codebase map.md Local commands and operations: docs/miscellaneous/runtime operations.md Mobile behavior: docs/app mobile app.md Solutions and role automation blueprints: docs/solutions/ Architecture decisions and invariants: docs/architecture/ or the relevant RFC in docs/ Error investigations: docs/postmortems/ Durable project memory: docs/memory/ When creating a new section or page, start from the closest file in docs/templates/ and remove headings that do not apply. Screenshots And Formula Examples When documentation describes visible UI, include a current screenshot where it helps users recognize the screen or state. Capture screenshots with Puppeteer against a local app or docs server using sanitized workbooks, placeholder accounts, and non secret test data. When documentation describes formula behavior, include one or more copyable formula examples. Prefer small examples that show inputs, expected outputs, and any required channel/provider setup by name only. Do not include real tokens, private prompts, user workbook content, or provider payloads. Good screenshot targets: new or changed pages, panels, dialogs, sidebars, toolbar states, menus, run monitors, media views, marketplace flows, settings tabs, and error states formula UX such as autocomplete, result rendering, attachment previews, approval prompts, and run status displays before/after states only when the contrast materially helps a user understand the change Skip screenshots for backend only, test only, internal refactor, or config only changes unless the user facing result is hard to explain without an image. Secret Hygiene Rule Never copy real secrets or private runtime data into docs. This includes: values from .env , .env.local , .env.server.example when the value is private, or any untracked credential file API keys, OAuth client secrets, refresh/access tokens, webhook signing secrets, passwords, private keys, certificates, .p8 , .pem , .p12 , .jks , database URLs with credentials, or bearer tokens private workbook content, local database rows, raw provider payloads, user files, and generated artifacts that could contain user data screenshots that show credentials, real user data, local private files, raw provider payloads, or private workbook content Use placeholder names such as <provider api key , <oauth client secret , or <database url when examples need a value shape. Closeout Checklist Before ending a code changing session: Check whether the change affects users or operators. Route the update through docs/miscellaneous/documentation structure.md . Update the smallest relevant doc file using a docs/templates/ template when new content is needed. Add Puppeteer screenshots for UI docs and copyable formula examples for formula docs where they materially improve the documentation. Run npm run docs:build when documentation structure or Docusaurus config changed. Run the repo secret scanner or a focused grep when docs mention env, auth, credentials, providers, we"
+    },
+    {
+      "title": "App Documentation Structure",
+      "path": "/docs/miscellaneous/documentation-structure",
+      "section": "miscellaneous",
+      "headings": [
+        "Canonical Docs",
+        "Routing Rules",
+        "Template Use",
+        "Secret Hygiene",
+        "Closeout Checklist"
+      ],
+      "text": "App Documentation Structure This file is the routing map for documentation under apps/app . Use it during session closeout whenever files were changed, added, or deleted. Canonical Docs Information type Primary location Template Learning path, app concepts, working techniques, concrete examples docs/learn/ docs/templates/user workflow.md Advanced formula composition, named refs, ranges, vector retrieval, generated files, review gates, schedules, formula safety docs/learn/advanced formulas.md and docs/learn/example advanced formula workflow.md docs/templates/formula reference.md plus docs/templates/user workflow.md for examples AI Assistant behavior, workbook chat patterns, assistant examples docs/learn/ai assistant.md and docs/learn/example ai assistant workflow.md docs/templates/user workflow.md Side panels, inspector behavior, requests sidebar, formula tracker, generated result review docs/learn/side panels.md docs/templates/user workflow.md Artifacts, file/media previews, generated output preview, artifact safety docs/learn/artifacts preview.md docs/templates/user workflow.md Report tabs, Report View, linked inputs, file inputs, report mentions docs/learn/reports.md docs/templates/user workflow.md Runs, retries, scheduled run history, run status, operator runs docs/learn/runs.md docs/templates/user workflow.md Runtime reusable formulas, NEWFORMULA package boundaries, multi output packages, report/mobile ready formula packages docs/learn/newformula.md and docs/learn/example newformula package.md docs/templates/formula reference.md plus docs/templates/user workflow.md for examples Troubleshooting symptoms, user facing fixes, debug checklists docs/learn/troubleshooting.md docs/templates/user workflow.md User facing pages, workbook flows, actions, media, marketplace, settings, billing, publishing docs/app user guide.md docs/templates/user workflow.md Product overview pages for Web App, Mobile App, Desktop App, and Hub docs/products/ docs/templates/user workflow.md Setup guides for AI providers, local providers, channels, billing, desktop setup, and mobile setup docs/setup/ docs/templates/user workflow.md Desktop app behavior, local workstation workflow, update controls, desktop user docs docs/app desktop app.md and docs/learn/desktop app.md docs/templates/user workflow.md In app help index docs/app help reference.md docs/templates/user workflow.md In app help sections: shortcuts, cell types, AI workflows, media, commands, billing, formulas, nested formulas, mentioning docs/app help reference/ docs/templates/formula reference.md when formulas change Code ownership, subsystem map, changed modules, file responsibilities docs/miscellaneous/codebase map.md docs/templates/architecture decision.md for new boundaries Local setup, commands, services, build/test/deploy, desktop packaging, operational checks docs/miscellaneous/runtime operations.md docs/templates/runtime operations.md Documentation maintenance rules, closeout checklist, screenshot/formula example rules docs/miscellaneous/docs maintenance.md This structure file plus templates Mobile app behavior, operator runs, installed automations, mobile OAuth/setup blockers docs/app mobile app.md docs/templates/user workflow.md Role automation guides, solution packages, Hub packaging, reusable workflow blueprints docs/solutions/ docs/templates/solution blueprint.md Architecture decisions, invariants, cross module contracts, runtime boundaries docs/architecture/ or relevant RFC under docs/ docs/templates/architecture decision.md Errors, incidents, regressions, root cause, verification, follow up docs/postmortems/ docs/templates/postmortem.md Durable project memory and indexes for future Codex sessions docs/memory/ Use the local memory file pattern Routing Rules Update the smallest relevant canonical doc first. Create a new doc only when the information does not fit an existing canonical page or would make it hard to scan. Keep Docusaurus visible user docs in files matched by docs site/d"
+    },
+    {
+      "title": "Miscellaneous",
+      "path": "/docs/miscellaneous",
+      "section": "miscellaneous",
+      "headings": [],
+      "text": "Miscellaneous This section contains material for development, operations, documentation maintenance, and future Codex sessions. It is intentionally separate from user facing learning docs. Use it for: local app and docs commands; scripts, checks, builds, and tests; codebase maps and subsystem ownership; documentation routing and maintenance rules; desktop packaging and operator only release notes. User facing docs live in Learn, Solutions, and App User Guide."
+    },
+    {
+      "title": "App Runtime Operations",
+      "path": "/docs/miscellaneous/runtime-operations",
+      "section": "miscellaneous",
+      "headings": [
+        "Local Development",
+        "Documentation Site",
+        "Checks And Tests",
+        "Desktop Packaging",
+        "Database And Migrations",
+        "Configuration Safety"
+      ],
+      "text": "App Runtime Operations Local Development Install dependencies: Run the local app: Run the standard development watcher: Run the server directly: Run split production style roles: Documentation Site Generate the local docs search index: Run Docusaurus locally: Build static docs: Serve the built docs: docs:start , docs:build , and docs:serve regenerate docs site/static/search index.json before starting Docusaurus. The navbar search button and Cmd+K / Ctrl+K palette are implemented by docs site/src/js/global search.js and styled in docs site/src/css/custom.css . Checks And Tests General check entry point: Frontend build: Workbook client DSL tests: Many focused tests are executable with Node, for example: Desktop Packaging Prepare Tauri assets and runtime: Run desktop development shell: Build desktop packages: Database And Migrations Migration scripts in scripts/ cover workbook payloads, attachment artifact migration, cache migration, runtime workbook compaction, and DB history compaction. Review the target script before running it against shared or production data. Configuration Safety Configuration docs may list variable names, expected shape, defaults, and ownership. They must not include real secret values, OAuth tokens, private keys, passwords, database URLs with credentials, provider API keys, signed webhook secrets, or local credential file contents."
+    },
+    {
+      "title": "Desktop App",
+      "path": "/docs/products/desktop-app",
+      "section": "products",
+      "headings": [
+        "Start Here"
+      ],
+      "text": "Desktop App The Desktop App is the local workstation surface for building and running MetaCells workflows. Use it when the workflow benefits from a full keyboard, local files, desktop clipboard behavior, or desktop update management. It is also the best product surface for local AI providers. Desktop users can run LM Studio or Ollama on the same workstation, connect them in Settings AI providers , and use local text models for drafts, summaries, classification, and internal workbook steps before switching to hosted providers for production grade or media heavy work. Start Here Desktop App Guide Learn: Desktop App Local AI Providers App Runtime Operations"
+    },
+    {
+      "title": "Hub",
+      "path": "/docs/products/hub",
+      "section": "products",
+      "headings": [
+        "Start Here"
+      ],
+      "text": "Hub Hub is the MetaCells surface for reusable workflows, formula packages, and solution blueprints. Use Hub to: discover reusable workbook and formula packages; publish stable NEWFORMULA workflows; share role based solution blueprints; package examples with fake sample data instead of private workbook data; install reusable automations into web, desktop, or mobile operator flows. Primary Hub URL: hub.metacells.dev Start Here Solutions Solution Best Practices NEWFORMULA Example: Package A Workflow With NEWFORMULA"
+    },
+    {
+      "title": "Image Generation Service",
+      "path": "/docs/products/image-generation-service",
+      "section": "products",
+      "headings": [
+        "Limits",
+        "Related Docs"
+      ],
+      "text": "Image Generation Service Image Generation Service creates image attachments from workbook prompts. Use it when a workflow needs to: generate product visuals, thumbnails, social images, ad concepts, or illustration drafts; turn structured workbook inputs into repeatable image prompts; keep generated images attached to the cell that requested them; preview, approve, download, or reuse the generated asset in a later step. Primary formula: Example: Typical workbook pattern: 1. Put product facts, style notes, and constraints into separate cells. 2. Combine them into a final prompt cell. 3. Use =IMAGE @final prompt in the output cell. 4. Review the attachment preview. 5. Reference the approved image in a report, package, or publishing workflow. Limits Generated images should be reviewed before external publishing. Do not include private customer data or secrets in prompts. Use placeholders in documentation examples. Related Docs Artifacts And Preview Reports Media"
+    },
+    {
+      "title": "Products",
+      "path": "/docs/products",
+      "section": "products",
+      "headings": [],
+      "text": "Products MetaCells has product surfaces and supporting services: Web App: build and run workbooks in the browser. Mobile App: run installed automations as an operator. Desktop App: build workflows from a local workstation shell. Hub: discover, package, and reuse workflows. Local Search: retrieve private local or workspace knowledge for AI workflows. Links Shortener: create and measure short links from workbook outputs. Image Generation Service: generate image attachments from prompts. Local Speech Generation Service: preview spoken output from workbook text. LTX Video Generation Service: generate video attachments from prompts and reference images. The product is designed for teams that need AI to operate as a visible process, not as isolated chat messages. Builders create reusable workflows; operators run them with fresh inputs; reviewers approve outputs before external action. Use Learn for workflow techniques and Solutions for role based automation blueprints."
+    },
+    {
+      "title": "Links Shortener",
+      "path": "/docs/products/links-shortener",
+      "section": "products",
+      "headings": [
+        "Limits",
+        "Related Docs"
+      ],
+      "text": "Links Shortener Links Shortener is the MetaCells service for creating trackable public short links from workbook outputs. Use it when a workflow needs to: share a report, preview, landing page, generated artifact, or external URL in a compact form; keep campaign links consistent across channels; track clicks with =SHORT STATS shortlink, full ; generate short links directly from a workbook with =SHORT url . turn a reviewed public website link or media link into a compact campaign URL. Typical workbook pattern: 1. Create or paste the destination URL in a cell. 2. Use =SHORT @destination url to request a short link. 3. Wait for the cell to resolve from pending state to the final link. 4. Use the short link in a report, approval request, social post, or email draft. 5. Use =SHORT STATS @short link when click count matters for follow up. Combine it with public links: 1. Generate and review a website, media artifact, or report preview. 2. Create the public link from the preview or Media Library. 3. Paste the public link into @destination url . 4. Use =SHORT @destination url to create a compact link. 5. Use =SHORT STATS @short link, TRUE when you need detailed performance data. Shortener settings live in the app settings area. Documentation may mention setting names, but must not include real service tokens. Limits Redirects are public on the shortener service. Do not shorten links that expose private workbook data. Keep access tokens out of docs, screenshots, formulas, and shared packages. Related Docs Share And Public Links Reports Runs Formula Reference"
+    },
+    {
+      "title": "Local Search",
+      "path": "/docs/products/local-search",
+      "section": "products",
+      "headings": [
+        "Limits",
+        "Related Docs"
+      ],
+      "text": "Local Search Local Search is the MetaCells service for private retrieval over local or workspace data. Use it when a workflow needs to: search local files, notes, emails, exports, or prepared knowledge folders; find relevant source material before an AI cell writes an answer; keep retrieval close to the user workspace instead of copying data into a public prompt; support semantic lookup with formulas such as =VECSEARCH region, value . Typical workbook pattern: 1. Put source snippets, file summaries, or extracted records into a table. 2. Name the source region, for example @knowledge base . 3. Write the user question in a separate input cell. 4. Use =VECSEARCH @knowledge base, @question to retrieve the closest match. 5. Mention the retrieved result in an AI cell that writes the final answer. Local Search is best for internal knowledge, research packets, support notes, and repeatable workflows where provenance matters. Limits Do not index private files unless the user has approved that source. Use sanitized sample data in shared packages and screenshots. Treat search results as context for review, not as automatic permission to publish or send external messages. Related Docs Mentioning Advanced Formulas AI Assistant"
+    },
+    {
+      "title": "Local Speech Generation Service",
+      "path": "/docs/products/local-speech-generation-service",
+      "section": "products",
+      "headings": [
+        "Limits",
+        "Related Docs"
+      ],
+      "text": "Local Speech Generation Service Local Speech Generation Service turns workbook text into spoken output through local or client side speech tooling. Use it when a workflow needs to: preview scripts, onboarding text, voice prompts, or narration; create operator friendly audio checks before publishing; keep draft speech generation close to the local workstation; use =SPEAK text as a workbook action. Primary formula: Example: Typical workbook pattern: 1. Draft the script in a text cell. 2. Use AI cells to shorten, localize, or adapt the script. 3. Put the final script in a reviewed cell. 4. Use =SPEAK @final script to preview spoken output. 5. Approve or revise the script before sending it to a publishing workflow. Limits Speech output should be reviewed by a human before use in external media. Do not speak private user data in shared demos or public recordings. Local voice availability depends on the runtime and workstation setup. Related Docs AI Workflows Reports Desktop App"
+    },
+    {
+      "title": "LTX Video Generation Service",
+      "path": "/docs/products/ltx-video-generation-service",
+      "section": "products",
+      "headings": [
+        "Limits",
+        "Related Docs"
+      ],
+      "text": "LTX Video Generation Service LTX Video Generation Service creates video attachments from text prompts and optional reference images. Use it when a workflow needs to: generate short video drafts from structured campaign inputs; animate an approved image attachment; create product reveal, social teaser, or concept clips; keep prompt, reference image, duration, output, and review state visible in the workbook. Primary formula: Examples: Typical workbook pattern: 1. Create or approve a reference image. 2. Write the motion prompt in a separate cell. 3. Choose a short duration in seconds. 4. Use =VIDEO @video prompt, @approved image, 6 . 5. Review the generated MP4 attachment before publishing or packaging. Limits Video generation can be slower than text or image generation. Reference images must be stored image attachments. Do not place private customer data, credentials, or unreleased campaign details in shared examples. Related Docs Artifacts And Preview Image Generation Service Media"
+    },
+    {
+      "title": "Mobile App",
+      "path": "/docs/products/mobile-app",
+      "section": "products",
+      "headings": [
+        "Start Here"
+      ],
+      "text": "Mobile App The Mobile App is the operator surface for installed automations. Use it when a user should run a workflow, submit inputs, review outputs, or approve the next step without editing workbook internals. Start Here Mobile App Guide Runs NEWFORMULA Reports"
+    },
+    {
+      "title": "Web App",
+      "path": "/docs/products/web-app",
+      "section": "products",
+      "headings": [
+        "Start Here"
+      ],
+      "text": "Web App The Web App is the main MetaCells workbook builder. Use it to: create and edit workbooks; build formulas, AI cells, reports, and reusable workflow packages; configure channels and providers through app settings; review generated artifacts and approval requests; publish or install reusable packages through Hub flows. Primary app URL: app.metacells.dev Start Here App User Guide Learn Help Reference Runs Reports Artifacts And Preview"
+    },
+    {
+      "title": "Quickstart",
+      "path": "/docs/quickstart",
+      "section": "quickstart.md",
+      "headings": [
+        "10-Step Workflow",
+        "Minimal Formula Set",
+        "Good Naming Pattern",
+        "Safety Checklist",
+        "Next Steps"
+      ],
+      "text": "Quickstart Use this path to build a small reviewable workflow in 10 steps. The example creates a client facing website preview from notes, then adds approval and sharing steps. 10 Step Workflow 1. Open the browser workspace at app.metacells.dev. 2. Create a workbook or open an existing workbook. 3. Put source notes in one cell and name it client notes . 4. Put the page goal in another cell and name it website brief . 5. Generate a website preview: 6. Open the generated HTML preview. 7. Check copy, layout, media, and links. 8. Add an approval gate: 9. After approval, copy a public website link from the preview toolbar. 10. If the link is for a campaign, shorten it: Minimal Formula Set Use these formulas first: =WEBSITE description, context... create a previewable HTML page. =CONFIRM message, media , channel action require human approval. Подробнее =SHORT url create a compact public link. =SHORT STATS shortlink, full measure a short link. =NEWFORMULA name, inputs, outputs package stable workflow logic. Good Naming Pattern Name inputs by purpose: Then formulas read like the workflow: Safety Checklist Before sharing any output: remove private customer data from examples; check every generated link; preview every artifact; use CONFIRM before external actions; only create public links for approved outputs; use fake data in screenshots, templates, and Hub packages. Next Steps Welcome WEBSITE Formula Share And Public Links Artifacts And Preview NEWFORMULA"
+    },
+    {
+      "title": "AI Providers",
+      "path": "/docs/setup/ai-providers",
+      "section": "setup",
+      "headings": [
+        "What To Configure",
+        "Provider Types",
+        "Safety",
+        "Related Docs"
+      ],
+      "text": "AI Providers AI providers power AI prompt cells, assistant workflows, operator formulas, and media generation when the selected provider supports the required capability. What To Configure Open Settings AI providers . For each provider: 1. Select the provider. 2. Open Provider setup . 3. Enter Base URL . 4. Enter API Key only when the provider requires one. 5. Enter or load the model id. 6. Use Test . 7. Save and activate the provider. 8. In capability defaults, pick provider/model for Text, Vision, Image, Video, or Speak when those capabilities are available. Provider Types Hosted providers are useful for stronger reasoning, managed uptime, vision, media generation, and production workflows. Local providers are useful for desktop drafts, repeated text work, model comparison, and lower marginal cost. Specialized providers should be used for image, speech, video, search, or other non text capabilities. Safety Do not paste API keys into cells. Do not include provider secrets in documentation, screenshots, Hub packages, or example workbooks. Use server managed keys or Settings where available. Test with fake data before using private customer context. Related Docs Local AI Providers AI Workflows AI Operators Billing"
+    },
+    {
+      "title": "Billing",
+      "path": "/docs/setup/billing",
+      "section": "setup",
+      "headings": [
+        "Check Before Running",
+        "Rules",
+        "Related Docs"
+      ],
+      "text": "Billing Billing applies to managed hosted provider usage and top up flows. Use this page when you need to understand whether a workflow consumes managed credits or a user owned provider. Check Before Running 1. Open Settings . 2. Check the active AI provider. 3. Open billing or usage pages when hosted billing is enabled. 4. Confirm the provider used by the workflow. 5. Run a small test before a large batch. Rules Managed provider usage can appear in usage accounting. User owned provider keys are separate from managed credit billing unless a provider is explicitly configured as managed. Local providers such as LM Studio and Ollama are best treated as local workstation resources. Do not put billing credentials, provider keys, or payment details in docs or workbook examples. Related Docs Billing Reference AI Providers Local AI Providers"
+    },
+    {
+      "title": "Channels",
+      "path": "/docs/setup/channels",
+      "section": "setup",
+      "headings": [
+        "Setup Pattern",
+        "Good Defaults",
+        "Related Docs"
+      ],
+      "text": "Channels Channels connect workbook workflows to external systems. Use channels when a workflow needs to read, send, publish, comment, upload, download, or synchronize data outside the workbook. Setup Pattern 1. Open Settings . 2. Open channel setup. 3. Choose the channel type. 4. Connect the account or enter server managed settings. 5. Test the connection when the UI provides a test action. 6. Build the workbook with visible draft cells. 7. Add CONFIRM before sending or publishing. 8. Run with fake data before using real accounts. Good Defaults Keep credentials in Settings or server side environment. Keep channel actions after a human review gate. Use named cells for recipients, captions, files, and approval messages. Document required channels by name only in templates and Hub packages. Related Docs Channels Share And Public Links Solution Best Practices"
+    },
+    {
+      "title": "Desktop App Setup",
+      "path": "/docs/setup/desktop-app",
+      "section": "setup",
+      "headings": [
+        "Setup Pattern",
+        "Related Docs"
+      ],
+      "text": "Desktop App Setup Use the desktop app when workflow building benefits from a full keyboard, local files, local AI providers, and desktop update controls. Setup Pattern 1. Install and open the desktop app. 2. Sign in if required by the workspace. 3. Open Settings . 4. Configure AI providers. 5. Configure local providers such as LM Studio or Ollama when needed. 6. Connect channels required by the workflow. 7. Check desktop updates when update controls are visible. 8. Test the workbook with fake data. Related Docs Desktop App Guide Learn: Desktop App Local AI Providers Runtime Operations"
+    },
+    {
+      "title": "Setup",
+      "path": "/docs/setup",
+      "section": "setup",
+      "headings": [],
+      "text": "Setup Use Setup when you need to connect services before a workflow can run. Start here: 1. AI Providers connect hosted or local text/model providers. 2. Local AI Providers configure LM Studio or Ollama for desktop text workflows. 3. Channels connect external systems such as Gmail, Drive, social channels, and messaging. 4. Billing understand managed AI usage and top up flows. 5. Desktop App configure desktop specific workflows. 6. Mobile App prepare operator runs and installed automations. Keep setup values out of docs, screenshots, shared workbooks, and Hub packages. Use placeholders when examples need a value shape."
+    },
+    {
+      "title": "Mobile App Setup",
+      "path": "/docs/setup/mobile-app",
+      "section": "setup",
+      "headings": [
+        "Setup Pattern",
+        "Related Docs"
+      ],
+      "text": "Mobile App Setup Use mobile setup when operators need to run installed automations without editing the workbook grid. Setup Pattern 1. Build and test the workflow in the web or desktop app. 2. Name required inputs clearly. 3. Package stable logic with NEWFORMULA when reuse matters. 4. Confirm required channels and providers are configured. 5. Add review gates for external actions. 6. Test the operator flow with fake inputs. 7. Install or expose the automation for mobile use. Related Docs Mobile App Learn: NEWFORMULA Runs Reports"
+    },
+    {
+      "title": "Solution Best Practices",
+      "path": "/docs/solutions/best-practices",
+      "section": "solutions",
+      "headings": [
+        "Concrete Example: Renewal Risk Review",
+        "Workbook Shape",
+        "Formula Flow",
+        "Review State",
+        "Package Shape",
+        "Verification",
+        "Why This Example Follows The Practices",
+        "Start From Work, Not Features",
+        "Keep The Workflow Visible",
+        "Design For Reuse",
+        "Use Small Formula Examples",
+        "Put Human Gates Before Risky Actions",
+        "Use Channels Deliberately",
+        "Make Mobile Runs Operator-Friendly",
+        "Add Screenshots Where They Reduce Ambiguity",
+        "Verify The Workflow",
+        "Document Limits"
+      ],
+      "text": "Solution Best Practices Use these practices when designing MetaCells automation guides for roles and recurring jobs. Concrete Example: Renewal Risk Review Role: customer success manager. Repeated job: review a renewal account, identify risk, draft a customer follow up, and prepare a short internal brief. Current pain: account notes, usage data, and playbook guidance live in separate places; draft quality depends on who does the review; approvals happen outside the workbook; the workflow is hard to reuse for the next account. Automation goal: make the review visible, repeatable, approved before external use, and packageable as a reusable formula. Workbook Shape Use fake sample data while building the solution. Cell or name Purpose account notes Sample notes about the renewal account. usage export Small usage table or pasted export. playbook Internal renewal risk guidance. risk summary AI or formula output that explains the risk. draft email Customer facing draft that needs approval. renewal brief pdf Optional generated PDF for internal review. Formula Flow Retrieve the closest playbook guidance: Create an operator safe fallback: Generate an internal brief: Add a human gate before external use: Package the workflow only after the inputs and outputs are stable: Review State The reviewer should see the approval request, generated artifact, and cell inputs before anything is sent externally. Package Shape The package should expose clean inputs and predictable outputs. Verification Run the workflow with fake data and check: 1. risk summary names the risk and cites the sample playbook context. 2. draft email is customer safe and does not invent commitments. 3. renewal brief.pdf previews before use. 4. CONFIRM is pending before any channel action. 5. NEWFORMULA exposes only account notes and usage export as inputs. 6. The package contains no real customer data, credentials, provider payloads, or local file paths. Why This Example Follows The Practices Practice How the example applies it Start from work It starts from a renewal review job, not from a feature list. Keep workflow visible Inputs, retrieval, risk summary, PDF, approval, and package boundary are separate cells. Design for reuse NEWFORMULA declares the package boundary after the workflow is stable. Use small formulas Each formula has one job and can be inspected. Human gate CONFIRM blocks external use until a reviewer approves. Channel discipline Gmail or CRM updates are optional and must come after approval. Mobile friendly The final package can run from two clear inputs. Verifiable The success checklist can be repeated with fake data. Start From Work, Not Features Describe the job the role already repeats. A strong solution begins with a concrete business outcome, not with a product capability. Good: renewal risk review for customer success candidate interview pack for recruiting weekly cash variance brief for finance support issue to product insight for support leads Weak: AI assistant for sales summarize documents automate reports Keep The Workflow Visible Prefer a workbook or formula layout where a builder can inspect every step: inputs in named cells intermediate transformations in visible cells or documented formula steps generated outputs in predictable cells or artifacts human review points before irreversible actions Avoid hidden side effects when a cell, formula, or package can make the operation explicit. Design For Reuse Write solution guides so the first workbook can become a reusable package: separate sample data from the reusable workflow name inputs clearly document required channels and optional channels define output shape before adding polish keep role specific assumptions visible Use Small Formula Examples Formula examples should be copyable, short, and safe: Show enough context for the builder to understand the formula. Do not paste private prompts, customer data, provider payloads, API keys, OAuth tokens, or local workbook contents. Put Human Gates Bef"
+    },
+    {
+      "title": "Solutions",
+      "path": "/docs/solutions",
+      "section": "solutions",
+      "headings": [],
+      "text": "Solutions Solutions are role oriented automation guides for MetaCells. Each solution explains how a specific role can turn repeated work into a visible workbook or virtual formula workflow that can be run from the app, mobile app, or Hub package. Use this section for practical blueprints, not abstract feature descriptions. A good solution should help a builder understand: who the automation is for what repeated work it removes what inputs it needs which formulas, channels, files, approvals, and outputs it uses how a user runs it and verifies the result what should be packaged for reuse in Hub Start with the general method in Solution Blueprint Approach, follow Solution Best Practices, then use the Role Blueprint Template when adding a new role guide."
+    },
+    {
+      "title": "Role Blueprint Template",
+      "path": "/docs/solutions/role-blueprint-template",
+      "section": "solutions",
+      "headings": [
+        "Role",
+        "Repeated Job",
+        "Current Pain",
+        "Automation Goal",
+        "Inputs",
+        "Workflow Blueprint",
+        "Formula Examples",
+        "Channels And Setup",
+        "User Flow",
+        "Screenshots",
+        "Verification",
+        "Packaging",
+        "Guardrails"
+      ],
+      "text": "Role Blueprint Template Use this template when creating a new solution guide for a role. Before drafting, review Solution Best Practices. Role Name the role and describe the work context in one short paragraph. Repeated Job Describe the recurring task in outcome language. Current Pain What is copied, checked, rewritten, or approved manually? Which tools and files are involved? What goes wrong when the process is rushed? Automation Goal State the concrete result the automation should produce. Inputs Required cells, files, URLs, channel objects, or uploaded media. Optional inputs and defaults. Sensitive inputs that must stay out of docs, screenshots, and package examples. Workflow Blueprint 1. Capture the input. 2. Normalize or enrich the data. 3. Generate the core output. 4. Ask for human review when needed. 5. Publish, send, export, or store the result. Formula Examples Replace the examples with formulas that match the role guide. Keep examples small, copyable, and sanitized. Channels And Setup List required channels by name only, for example Gmail, Google Drive, Instagram, LinkedIn, Hub, or mobile push. Describe setup prerequisites without embedding credentials. User Flow Describe how the builder sets up the workbook and how the operator runs it from the app, mobile app, or Hub package. Screenshots Add Puppeteer screenshots when the UI state helps: setup screen workbook formula state generated result approval request run monitor mobile/operator view Use fake data only. Verification What should the output look like? Which cells or run monitor states prove success? What tests or manual checks should run? Packaging Describe what becomes reusable: workbook, virtual formula, Hub package, mobile installed automation, or scheduled run. Guardrails List review steps, data privacy limits, approval requirements, and actions that should remain human controlled."
+    },
+    {
+      "title": "Solution Blueprint Approach",
+      "path": "/docs/solutions/solution-blueprint-approach",
+      "section": "solutions",
+      "headings": [
+        "1. Start With The Role",
+        "2. Define The Job",
+        "3. Map The Workflow",
+        "4. Pick Formula Examples",
+        "5. Show The UI When It Helps",
+        "6. Make The Guide Actionable"
+      ],
+      "text": "Solution Blueprint Approach MetaCells solution docs should start from a role and a recurring job, then map that job into a reusable automation. 1. Start With The Role Name the role in everyday business language: sales operations manager recruiter customer support lead finance analyst marketing coordinator founder agency account manager Describe what the role is accountable for, what they repeat weekly or daily, and where the work currently lives: spreadsheets, inboxes, CRM exports, docs, meeting notes, files, tickets, social channels, or payment systems. 2. Define The Job Write the job as a concrete outcome: prepare a renewal risk review turn interview notes into a candidate pack generate a weekly business operations review triage support issues into product insights build a launch content variant matrix Avoid documenting \"use AI to help with work\" as the job. The job should have a recognizable input, decision, output, and next action. 3. Map The Workflow Document the workflow as a small pipeline: 1. Inputs: text, files, URLs, rows, channel objects, or uploaded media. 2. Transformations: spreadsheet formulas, AI formulas, lookup formulas, and file formulas. 3. Human gates: confirmations, interactions, review notes, or approvals. 4. Outputs: tables, documents, summaries, media, tickets, messages, or follow up actions. 5. Reuse: workbook package, virtual formula package, mobile run, schedule, or Hub listing. 4. Pick Formula Examples Include copyable formula examples when they help the builder understand the workflow. Keep them small and sanitized: Use placeholder cell names and sample content. Do not copy private prompts, real customer data, provider payloads, tokens, or local workbook data. 5. Show The UI When It Helps For role guides that describe visible flows, add Puppeteer screenshots from a local sanitized workbook: workbook setup formula autocomplete or formula result rendering approval or interaction request run monitor state mobile/operator facing result Hub package preview Screenshots should use fake data, placeholder accounts, and no secrets. 6. Make The Guide Actionable Each solution guide should end with: what to build first what to verify what can be packaged for Hub what requires channel setup what should not be automated without review The goal is a guide a builder can follow, not a marketing page."
+    },
+    {
+      "title": "Welcome",
+      "path": "/docs/welcome",
+      "section": "welcome.md",
+      "headings": [
+        "What You Can Build",
+        "Core Ideas",
+        "Best First Path",
+        "Where To Go Next"
+      ],
+      "text": "Welcome MetaCells turns repeated spreadsheet, document, file, chat, and SaaS work into visible AI workflows. Use MetaCells when a task is not just one prompt. A real workflow usually has inputs, context, generated outputs, files, approvals, scheduled runs, public links, and reusable package boundaries. What You Can Build A workbook that reads source data, drafts outputs, and asks for approval. A report that operators can fill and run without editing the builder workflow. A generated artifact workflow for PDFs, DOCX, XLSX, images, videos, audio, and websites. A channel workflow that drafts or sends messages through connected systems. A reusable NEWFORMULA package that can be installed, shared, or published through Hub. A mobile ready automation that an operator can run from a simplified surface. Core Ideas Workbook: the visible workspace for a repeatable process. Cell: a place for an input, formula, AI prompt, generated output, attachment, or status. Mention: a reference such as @customer notes that pulls visible context into a formula, prompt, or report. Formula: a reusable operation such as =WEBSITE ... , =IMAGE ... , =CONFIRM ... , or =NEWFORMULA ... . Artifact: a generated or uploaded file that can be previewed, downloaded, approved, shared, or passed to another step. Run: a tracked execution of workflow logic. Approval: a human gate before a result is sent, published, shared, or reused externally. Best First Path 1. Read Quickstart. 2. Create or open a workbook. 3. Name the important inputs. 4. Use mentions instead of copy pasting context. 5. Add one formula or AI cell. 6. Preview the result. 7. Add CONFIRM before external use. 8. Move stable logic into NEWFORMULA . Where To Go Next Quickstart Learn App User Guide Share And Public Links For Integrators And Consultants"
+    }
+  ]
+}

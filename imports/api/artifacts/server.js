@@ -1,5 +1,7 @@
 import { getArtifactBinary, getArtifactById } from './index.js';
 import { authenticateAppRequest } from '../auth/server.js';
+import { getAppAuthConfig } from '../auth/index.js';
+import { verifyHs256Token } from '../auth/token.js';
 
 function contentDisposition(fileName) {
   const raw = String(fileName || 'artifact')
@@ -26,17 +28,34 @@ export function createArtifactMiddleware() {
     }
 
     try {
+      const artifactId = decodeURIComponent(match[1]);
       try {
         await authenticateAppRequest(req, { allowQueryToken: true });
       } catch (_error) {
-        res.statusCode = 401;
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        res.end('Unauthorized');
-        return;
+        const publicToken = String(
+          (req.query && (req.query.public_token || req.query.publicToken)) || '',
+        ).trim();
+        let publicAccess = false;
+        if (publicToken) {
+          try {
+            const config = getAppAuthConfig();
+            const payload = verifyHs256Token(publicToken, config.secret);
+            publicAccess =
+              String(payload && payload.typ || '') === 'metacells-artifact-public' &&
+              String(payload && payload.artifactId || '') === artifactId;
+          } catch (__error) {
+            publicAccess = false;
+          }
+        }
+        if (!publicAccess) {
+          res.statusCode = 401;
+          res.setHeader('WWW-Authenticate', 'Bearer');
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end('Unauthorized');
+          return;
+        }
       }
 
-      const artifactId = decodeURIComponent(match[1]);
       const artifact = await getArtifactById(artifactId);
       if (!artifact) {
         res.statusCode = 404;

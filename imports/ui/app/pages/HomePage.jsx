@@ -8,10 +8,6 @@ import {
   fetchVirtualFormulasCached,
 } from './ui-data-cache.js';
 import { fetchSettingsCachedLazy } from './load-ui-data-cache.js';
-import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
-import { AppPageHeader } from '../components/AppPageHeader.jsx';
-import { AccountDropdown } from '../components/AccountDropdown.jsx';
-import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
 import { WorkflowCard } from '../components/WorkflowCard.jsx';
 import { WorkflowPageTemplate } from '../components/WorkflowPageTemplate.jsx';
@@ -19,25 +15,6 @@ import { notifyAppError } from '../notifications.js';
 import { useAuth } from '../auth.jsx';
 import '../../../../client/styles/pages/home.css';
 import './settings-page.css';
-
-function BellIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M15 17H5.8a1 1 0 0 1-.8-1.6l1.4-1.9A5 5 0 0 0 7.4 10.5V9a4.6 4.6 0 1 1 9.2 0v1.5a5 5 0 0 0 1 2.99l1.4 1.9a1 1 0 0 1-.8 1.6H15Z" />
-      <path d="M10 19a2 2 0 0 0 4 0" />
-    </svg>
-  );
-}
 
 function isHiddenMobileRunSheet(sheet) {
   const name = String((sheet && sheet.name) || '').trim();
@@ -51,6 +28,9 @@ function isHiddenE2EWorkbook(sheet) {
 
 function inferAutomationFieldKind(inputType) {
   const normalized = String(inputType || 'string').trim().toLowerCase();
+  if (normalized === 'select' || normalized === 'choice' || normalized === 'dropdown') {
+    return 'select';
+  }
   if (
     normalized.includes('attachment') ||
     normalized.includes('file') ||
@@ -148,13 +128,17 @@ function buildAutomationInputSchema(packageJson) {
         kind,
         inputType,
         required: item.required !== false,
+        defaultValue: String(item.defaultValue || '').trim(),
         placeholder:
           kind === 'file'
             ? 'Choose a file'
+            : kind === 'select'
+              ? 'Select an option'
             : kind === 'url'
               ? 'https://example.com'
               : String(item.description || '').trim(),
         helpText: String(item.description || '').trim() || `Provide ${inputType}.`,
+        options: normalizeAutomationSelectOptions(item.options),
       };
     })
     .filter(Boolean);
@@ -199,6 +183,23 @@ function buildAutomationInputSchema(packageJson) {
   }
 
   return fields;
+}
+
+function normalizeAutomationSelectOptions(options) {
+  return (Array.isArray(options) ? options : [])
+    .map((option) => {
+      if (option && typeof option === 'object') {
+        const value = String(option.value ?? option.label ?? '').trim();
+        const label = String(option.label ?? option.value ?? '').trim();
+        const kind = String(option.kind || 'text').trim() || 'text';
+        if (!value || !label) return null;
+        return { label, value, kind };
+      }
+      const text = String(option == null ? '' : option).trim();
+      if (!text) return null;
+      return { label: text, value: text, kind: 'text' };
+    })
+    .filter(Boolean);
 }
 
 function visibleAutomationInputSchema(automation) {
@@ -247,7 +248,12 @@ function firstAutomationFileField(automation) {
 function emptyAutomationValues(automation) {
   const next = {};
   visibleAutomationInputSchema(automation).forEach((field) => {
-    if (field.kind !== 'file') next[field.key] = '';
+    if (field.kind !== 'file') {
+      next[field.key] =
+        field.kind === 'select'
+          ? String(field.defaultValue || (field.options && field.options[0] && field.options[0].value) || '')
+          : '';
+    }
   });
   return next;
 }
@@ -1293,14 +1299,6 @@ export function HomePage({ mode = 'run' }) {
         }}
         headerActions={
           <>
-            <Link
-              className="home-dashboard-approval-icon"
-              to="/actions"
-              aria-label="Open approvals"
-              title="Review pending confirmation requests"
-            >
-              <BellIcon />
-            </Link>
             {auth.enabled !== true ? (
               <Link className="home-secondary-button" to="/settings" title="Open settings">
                 Settings
@@ -1375,14 +1373,6 @@ export function HomePage({ mode = 'run' }) {
         }}
         headerActions={
           <>
-            <Link
-              className="home-dashboard-approval-icon"
-              to="/actions"
-              aria-label="Open approvals"
-              title="Review pending confirmation requests"
-            >
-              <BellIcon />
-            </Link>
             {auth.enabled !== true ? (
               <Link className="home-secondary-button" to="/settings" title="Open settings">
                 Settings
@@ -1544,6 +1534,28 @@ export function HomePage({ mode = 'run' }) {
                           />
                         </div>
                       </label>
+                    ) : field.kind === 'select' ? (
+                      <label key={field.key} className="automation-field">
+                        <select
+                          className="settings-input"
+                          value={automationFormValues[field.key] || ''}
+                          onChange={(event) =>
+                            setAutomationFormValues((current) => ({
+                              ...current,
+                              [field.key]: event.currentTarget.value,
+                            }))
+                          }
+                        >
+                          <option value="" disabled>
+                            {field.placeholder || field.label || 'Select an option'}
+                          </option>
+                          {(field.options || []).map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     ) : field.kind === 'textarea' || field.kind === 'text' ? (
                       <label key={field.key} className="automation-field">
                         <textarea
@@ -1610,97 +1622,38 @@ export function HomePage({ mode = 'run' }) {
   }
 
   return (
-    <>
-      <AppPageTemplate
-        className="home-page home-page--dashboard"
-        headerClassName="home-card home-dashboard-header app-page-shell-header"
-        bodyClassName="home-card app-page-shell-body home-workspace-card home-workspace-card--single-column"
-        sidebarClassName="home-layout-sidebar--hidden"
-        contentClassName={`app-page-shell-content${workspaceTab === 'playground' ? ' home-workspace-main' : ''}`}
-        header={
-          <AppPageHeader
-            showLogo={false}
-            showAccountMenu={false}
-            top={
-              <div className="home-dashboard-topbar">
-                <Link className="app-page-header__brand home-dashboard-brand" to="/" aria-label="Go to home">
-                  <MetaCellsLogo className="app-page-header__logo" decorative />
-                </Link>
-                <div className="home-dashboard-controls">
-                  <div className="home-dashboard-nav">
-                    <div className="home-workspace-tabs" role="tablist" aria-label="Main navigation">
-                      <Link
-                        to="/marketplace"
-                        role="tab"
-                        aria-selected={false}
-                        className="home-workspace-tab"
-                      >
-                        Explore
-                      </Link>
-                      <Link
-                        to="/"
-                        role="tab"
-                        aria-selected={workspaceTab === 'playground'}
-                        className={`home-workspace-tab home-workspace-tab--sandbox${workspaceTab === 'playground' ? ' active' : ''}`}
-                      >
-                        Create
-                      </Link>
-                      <Link
-                        to="/run"
-                        role="tab"
-                        aria-selected={workspaceTab === 'run'}
-                        className={`home-workspace-tab home-workspace-tab--run${workspaceTab === 'run' ? ' active' : ''}`}
-                      >
-                        Automations
-                      </Link>
-                    </div>
-                  </div>
-                  <div className="home-dashboard-actions">
-                    <Link
-                      className="home-dashboard-approval-icon"
-                      to="/actions"
-                      aria-label="Open approvals"
-                      title="Review pending confirmation requests"
-                    >
-                      <BellIcon />
-                    </Link>
-                    {auth.enabled !== true ? (
-                      <Link
-                        className="home-secondary-button"
-                        to="/settings"
-                        title="Open settings"
-                      >
-                        Settings
-                      </Link>
-                    ) : null}
-                    <AccountDropdown />
-                  </div>
-                </div>
-              </div>
-            }
-            title={
-              automationTriggerMode
-                ? 'Workflow Trigger'
-                : workspaceTab === 'playground'
-                  ? 'Create'
-                  : 'Automations'
-            }
-            subtitle={
-              automationTriggerMode
-                ? selectedAutomation
-                  ? selectedAutomation.title
-                  : 'Start a workflow from a channel event.'
-                : workspaceTab === 'playground'
-                  ? 'Create workflows from ideas, drafts, and examples.'
-                  : 'Run workflows that produce useful outputs.'
-            }
-          />
-        }
-        sidebar={null}
-        content={
-          automationTriggerMode ? (
-            automationTriggerContent
-          ) : workspaceTab === 'playground' ? (
+    <WorkflowPageTemplate
+      activePage={workspaceTab === 'playground' ? 'create' : 'automations'}
+      title={
+        automationTriggerMode
+          ? 'Workflow Trigger'
+          : workspaceTab === 'playground'
+            ? 'Create'
+            : 'Automations'
+      }
+      subtitle={
+        automationTriggerMode
+          ? selectedAutomation
+            ? selectedAutomation.title
+            : 'Start a workflow from a channel event.'
+          : workspaceTab === 'playground'
+            ? 'Create workflows from ideas, drafts, and examples.'
+            : 'Run workflows that produce useful outputs.'
+      }
+      contentClassName={workspaceTab === 'playground' ? '' : 'home-workspace-main'}
+      headerActions={
+        <>
+          {auth.enabled !== true ? (
+            <Link className="home-secondary-button" to="/settings" title="Open settings">
+              Settings
+            </Link>
+          ) : null}
+        </>
+      }
+    >
+      {automationTriggerMode ? (
+        automationTriggerContent
+      ) : workspaceTab === 'playground' ? (
             <>
               <div className="home-list-toolbar">
                 <UniversalSearchBox
@@ -1956,6 +1909,28 @@ export function HomePage({ mode = 'run' }) {
                               />
                             </div>
                           </label>
+                        ) : field.kind === 'select' ? (
+                          <label key={field.key} className="automation-field">
+                            <select
+                              className="settings-input"
+                              value={automationFormValues[field.key] || ''}
+                              onChange={(event) =>
+                                setAutomationFormValues((current) => ({
+                                  ...current,
+                                  [field.key]: event.currentTarget.value,
+                                }))
+                              }
+                            >
+                              <option value="" disabled>
+                                {field.placeholder || field.label || 'Select an option'}
+                              </option>
+                              {(field.options || []).map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                         ) : field.kind === 'textarea' || field.kind === 'text' ? (
                           <label key={field.key} className="automation-field">
                             <textarea
@@ -2057,9 +2032,7 @@ export function HomePage({ mode = 'run' }) {
                 </div>
               ) : null}
             </div>
-          )
-        }
-      />
-    </>
+      )}
+    </WorkflowPageTemplate>
   );
 }

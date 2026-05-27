@@ -1,6 +1,7 @@
 // Description: Grid/table rendering, resizing, keyboard navigation, fill-handle support, and markdown cell display.
 import {
   buildAttachmentHref,
+  buildAttachmentPreviewHref,
   renderAttachmentValue,
   renderDownloadAttachmentLink,
   renderInternalAttachmentLink,
@@ -43,6 +44,9 @@ import { renderMentionTokensHtml } from './mention-token-highlight-runtime.js';
 function isProgressDisplayText(value) {
   var normalizedValue = value == null ? '' : String(value);
   return (
+    normalizedValue === 'AI running' ||
+    normalizedValue === 'Calculating' ||
+    /^Waiting for\b/.test(normalizedValue) ||
     normalizedValue === '...asking' ||
     normalizedValue === '...asking ai' ||
     normalizedValue === '...waiting'
@@ -94,6 +98,75 @@ function isDesktopAIProviderSetupError(value, errorTitle) {
     lower.indexOf('bearer your_key') !== -1 ||
     (lower.indexOf('provider') !== -1 && lower.indexOf('not configured') !== -1) ||
     (lower.indexOf('api key') !== -1 && lower.indexOf('401') !== -1)
+  );
+}
+
+function normalizeSelectControlOptions(selectControl, grid) {
+  var source =
+    selectControl && typeof selectControl === 'object' ? selectControl : null;
+  if (!source || !Array.isArray(source.options)) return null;
+  var seen = Object.create(null);
+  var options = [];
+  var optionItems = [];
+  var rawItems = Array.isArray(source.optionItems) && source.optionItems.length
+    ? source.optionItems
+    : source.options.map(function (option) {
+        return { label: option, value: option, kind: 'text' };
+      });
+  for (var i = 0; i < rawItems.length; i++) {
+    var item = rawItems[i] && typeof rawItems[i] === 'object'
+      ? rawItems[i]
+      : { label: rawItems[i], value: rawItems[i], kind: 'text' };
+    var label = String(item.label == null ? item.value : item.label).trim();
+    var value = String(item.value == null ? label : item.value);
+    if (!label || !value || seen[value]) continue;
+    seen[value] = true;
+    options.push(label);
+    var option = {
+      label: label,
+      value: value,
+      kind: String(item.kind || 'text'),
+    };
+    if (item.attachment && typeof item.attachment === 'object') {
+      option.attachment = item.attachment;
+    }
+    var thumbnailUrl = String(item.thumbnailUrl || '').trim();
+    if (!thumbnailUrl && option.attachment) {
+      thumbnailUrl = buildAttachmentPreviewHref(grid, option.attachment, 'cell');
+    }
+    if (thumbnailUrl) option.thumbnailUrl = thumbnailUrl;
+    optionItems.push(option);
+  }
+  var selectedValue = String(source.selectedValue == null ? source.selected || '' : source.selectedValue);
+  var selectedItem = optionItems.find(function (option) {
+    return option.value === selectedValue;
+  }) || optionItems.find(function (option) {
+    return option.label === String(source.selected || '');
+  }) || optionItems[0] || null;
+  if (!selectedItem) {
+    selectedItem = { label: '', value: '', kind: 'text' };
+  }
+  return {
+    options: options,
+    optionItems: optionItems,
+    selected: selectedItem.label,
+    selectedValue: selectedItem.value,
+  };
+}
+
+function renderSelectOptionThumbnail(grid, option, className) {
+  var source = option && typeof option === 'object' ? option : {};
+  var thumbnailUrl = String(source.thumbnailUrl || '').trim();
+  if (!thumbnailUrl) return '';
+  var label = String(source.label || 'Option thumbnail');
+  return (
+    "<span class='" +
+    grid.escapeHtml(String(className || 'cell-select-thumbnail')) +
+    "' aria-hidden='true'><img src='" +
+    grid.escapeHtml(thumbnailUrl) +
+    "' alt='" +
+    grid.escapeHtml(label) +
+    "' loading='lazy' /></span>"
   );
 }
 
@@ -561,6 +634,7 @@ export class GridManager {
         '</button>'
       : '';
     var formulaBadgeMatch = /^__FORMULA_BADGE__:(.+)$/.exec(normalizedValue);
+    var selectControl = normalizeSelectControlOptions(opts.selectControl, this);
     var aiSkeletonVariant = String(opts.aiSkeletonVariant || 'default');
     var callRecordingUrl = String(opts.callRecordingUrl || '').trim();
     if (!callRecordingUrl) {
@@ -584,6 +658,7 @@ export class GridManager {
         !!confirmationRequestLinkHtml,
       );
       output.classList.toggle('formula-value', !!hasFormula);
+      output.classList.toggle('has-select-control', !!selectControl);
       output.classList.toggle('error-value', !!opts.error);
       output.classList.toggle('numeric-value', !!opts.alignRight);
       output.classList.toggle('waiting-value', isProgressDisplayValue);
@@ -610,7 +685,32 @@ export class GridManager {
       } else {
         output.removeAttribute('title');
       }
-      if (opts.attachment) {
+      if (selectControl) {
+        var selectedOption = selectControl.selected;
+        var selectedItem =
+          selectControl.optionItems.find(function (option) {
+            return option.value === selectControl.selectedValue;
+          }) ||
+          selectControl.optionItems[0] ||
+          null;
+        var encodedOptions = encodeURIComponent(
+          JSON.stringify(selectControl.optionItems || []),
+        );
+        output.innerHTML =
+          "<button type='button' class='cell-select-trigger' data-sheet-id='" +
+          this.escapeHtml(String(opts.sheetId || '')) +
+          "' data-cell-id='" +
+          this.escapeHtml(String(opts.cellId || '')) +
+          "' data-selected='" +
+          this.escapeHtml(String(selectControl.selectedValue || selectedOption)) +
+          "' data-options='" +
+          this.escapeHtml(encodedOptions) +
+          "' onclick='event.stopPropagation(); window.__metacellsSelectFormulaOpen && window.__metacellsSelectFormulaOpen(this);' onpointerdown='event.stopPropagation();'><span class='cell-select-chevron' aria-hidden='true'>⌄</span>" +
+          renderSelectOptionThumbnail(this, selectedItem, 'cell-select-thumbnail') +
+          "<span class='cell-select-label'>" +
+          this.escapeHtml(selectedOption) +
+          "</span></button>";
+      } else if (opts.attachment) {
         output.innerHTML = this.renderAttachmentValue(opts.attachment);
       } else if (opts.aiSkeleton) {
         if (aiSkeletonVariant === 'table') {
@@ -734,22 +834,70 @@ export class GridManager {
     }
     if (statusNode) {
       var nextState = hasFormula ? String(opts.state || '') : '';
+      var runStatus =
+        opts.runStatus && typeof opts.runStatus === 'object' ? opts.runStatus : null;
       var showStatusBadge = !(
         isProgressDisplayValue ||
         (opts.aiSkeleton && (nextState === 'pending' || nextState === 'stale'))
       );
       var title = '';
+      if (runStatus && statusNode.dataset) {
+        statusNode.dataset.runState = String(runStatus.state || '');
+        statusNode.dataset.runReason = String(runStatus.reason || '');
+        statusNode.dataset.runOwnership = String(runStatus.ownership || '');
+        statusNode.dataset.runTitle = String(runStatus.title || '');
+        statusNode.dataset.runDetail = String(runStatus.detail || '');
+        statusNode.dataset.runAffectedCells = Array.isArray(runStatus.affectedCells)
+          ? runStatus.affectedCells.join(',')
+          : '';
+        statusNode.dataset.runRecoverable =
+          runStatus.recoverable === true ? 'true' : 'false';
+        statusNode.dataset.runPrimaryAction =
+          runStatus.primaryAction && runStatus.primaryAction.action
+            ? String(runStatus.primaryAction.action)
+            : '';
+        statusNode.dataset.runPrimaryLabel =
+          runStatus.primaryAction && runStatus.primaryAction.label
+            ? String(runStatus.primaryAction.label)
+            : '';
+        if (runStatus.title) {
+          statusNode.setAttribute('role', 'button');
+          statusNode.setAttribute('tabindex', '0');
+          statusNode.setAttribute('aria-label', String(runStatus.title));
+          statusNode.removeAttribute('aria-hidden');
+        }
+      } else if (statusNode.dataset) {
+        delete statusNode.dataset.runState;
+        delete statusNode.dataset.runReason;
+        delete statusNode.dataset.runOwnership;
+        delete statusNode.dataset.runTitle;
+        delete statusNode.dataset.runDetail;
+        delete statusNode.dataset.runAffectedCells;
+        delete statusNode.dataset.runRecoverable;
+        delete statusNode.dataset.runPrimaryAction;
+        delete statusNode.dataset.runPrimaryLabel;
+        statusNode.removeAttribute('role');
+        statusNode.removeAttribute('tabindex');
+        statusNode.removeAttribute('aria-label');
+        statusNode.setAttribute('aria-hidden', 'true');
+      }
       if (opts.confirmationRequestLink && confirmationStatusLinkHtml) {
         statusNode.innerHTML = confirmationStatusLinkHtml;
         statusNode.className = 'cell-status has-request-link';
         statusNode.removeAttribute('title');
       } else if (showStatusBadge && (nextState === 'pending' || nextState === 'stale')) {
-        title = nextState === 'stale' ? 'Waiting for recompute' : 'Computing';
+        title =
+          (runStatus && (runStatus.detail || runStatus.title)) ||
+          (nextState === 'stale' ? 'Waiting for recompute' : 'Computing');
         statusNode.innerHTML = '';
         statusNode.className =
           'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
       } else if (nextState === 'error') {
-        title = String(opts.errorTitle || 'Error');
+        title = String(
+          (runStatus && (runStatus.detail || runStatus.title)) ||
+            opts.errorTitle ||
+            'Error',
+        );
         statusNode.innerHTML = '';
         statusNode.className =
           'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
@@ -760,6 +908,14 @@ export class GridManager {
       }
       if (title) statusNode.setAttribute('title', title);
       else statusNode.removeAttribute('title');
+      if (!(runStatus && runStatus.title)) {
+        statusNode.removeAttribute('role');
+        statusNode.removeAttribute('tabindex');
+        statusNode.removeAttribute('aria-label');
+        if (!statusNode.classList || !statusNode.classList.contains('has-request-link')) {
+          statusNode.setAttribute('aria-hidden', 'true');
+        }
+      }
     }
   }
 

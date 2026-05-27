@@ -1,5 +1,6 @@
 import { requestRecompute } from './command-recompute-facade.js';
 import { resolveAttachmentFromStoredValues } from './attachment-cell-facade.js';
+import { deriveCellRunStatus } from './cell-run-status.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -83,6 +84,28 @@ export function isCellNonFinalForTargetedRetry(app, sheetId, cellId, input) {
     typeof app.storage.getCellState === 'function'
       ? String(app.storage.getCellState(sheetId, cellId) || '').trim()
       : '';
+  var error =
+    typeof app.storage.getCellError === 'function'
+      ? String(app.storage.getCellError(sheetId, cellId) || '').trim()
+      : '';
+  var meta =
+    typeof app.storage.getCellMeta === 'function'
+      ? app.storage.getCellMeta(sheetId, cellId)
+      : typeof app.getCellMeta === 'function'
+        ? app.getCellMeta(cellId)
+        : null;
+  var runStatus = deriveCellRunStatus(app, sheetId, cellId, {
+    raw: raw,
+    cellMeta: meta,
+    cellState: state,
+    errorHint: error,
+    displayValue: display,
+    computedValue: computed,
+    isFormula: isFormulaLikeCell(app, cellId, raw),
+  });
+  if (state === 'error' || error) {
+    return !!(runStatus && runStatus.recoverable === true);
+  }
   if (isPendingAttachment(app, raw, computed, display)) return true;
   if (state === 'pending' || state === 'stale') return true;
 

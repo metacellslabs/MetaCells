@@ -19,7 +19,7 @@ function getFormulaDirectory() {
 }
 
 function shouldIgnoreFormulaFile(fileName) {
-  return /^(?:index|definition|helpers|prompt-file-name)\.js$/i.test(String(fileName || ''));
+  return /^(?:index|definition|helpers|prompt-file-name|select-runtime)\.js$/i.test(String(fileName || ''));
 }
 
 function hashFile(filePath) {

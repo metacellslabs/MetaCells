@@ -53,10 +53,8 @@ import {
   openExternalUrl,
   subscribeDesktopDeepLinks,
 } from '../../metacell/runtime/browser-runtime.js';
-import { AccountDropdown } from '../components/AccountDropdown.jsx';
-import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
-import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import { MainAppHeader } from '../components/MainAppHeader.jsx';
 import {
   notifyAppError,
   notifyAppMessage,
@@ -1907,25 +1905,12 @@ export function SettingsPage() {
         sidebarClassName="settings-shell-sidebar"
         contentClassName="app-page-shell-content settings-shell-content"
         header={
-          <AppPageHeader
+          <MainAppHeader
             className="settings-page__header"
-            showLogo={false}
-            showAccountMenu={false}
-            top={
-              <div className="settings-page__topbar">
-                <Link className="app-page-header__brand settings-page__brand" to="/" aria-label="Go to home">
-                  <MetaCellsLogo
-                    className="app-page-header__logo settings-page__logo"
-                    decorative
-                  />
-                </Link>
-                <div className="settings-page__actions">
-                  <Link className="home-secondary-link app-page-back-link" to="/">
-                    ← Back
-                  </Link>
-                  <AccountDropdown />
-                </div>
-              </div>
+            headerActions={
+              <Link className="home-secondary-link app-page-back-link" to="/">
+                ← Back
+              </Link>
             }
             title="Settings"
             subtitle="Manage AI providers and communication channel connections."

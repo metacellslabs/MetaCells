@@ -1,7 +1,7 @@
 import { LucideIcon } from '../icons/LucideIcon.jsx';
 import { MetaCellsLogo } from '../MetaCellsLogo.jsx';
 import { AccountDropdown } from '../AccountDropdown.jsx';
-import { Link, useNavigate } from '../../router.jsx';
+import { Link, useLocation, useNavigate } from '../../router.jsx';
 import { useAuth } from '../../auth.jsx';
 import { rpc } from '../../../../../lib/rpc-client.js';
 import {
@@ -46,6 +46,27 @@ function AssistantToolbarButton({ onClick }) {
         <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
         <path d="M8 9h8" />
         <path d="M8 13h5" />
+      </LucideIcon>
+    </button>
+  );
+}
+
+function CellInspectorToolbarButton({ isOpen, onClick }) {
+  return (
+    <button
+      id="cell-inspector-button"
+      type="button"
+      data-testid="cell-inspector-button"
+      aria-label={isOpen ? 'Close cell sidebar' : 'Open cell sidebar'}
+      title={isOpen ? 'Close cell sidebar' : 'Open cell sidebar'}
+      aria-pressed={isOpen ? 'true' : 'false'}
+      onClick={onClick}
+    >
+      <LucideIcon size={16}>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M15 4v16" />
+        <path d="M8 9h3" />
+        <path d="M8 13h3" />
       </LucideIcon>
     </button>
   );
@@ -177,22 +198,29 @@ export function SheetFormulaBarMainRow({
   onToggleDisplayModePicker,
   onApplyDisplayMode,
   onToggleAssistantPanel,
+  onToggleCellInspector,
+  isCellInspectorOpen = false,
+  onOpenCalculationIssues,
   onOpenApprovals,
   approvalsCount = 0,
   approvalsPulseKey = 0,
   showAccountMenu = true,
 }) {
   const auth = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const aiModePickerRef = useRef(null);
   const displayModePickerRef = useRef(null);
   const workbookPickerRef = useRef(null);
+  const calculationIssuesRef = useRef(null);
   const aiModePickerCloseTimerRef = useRef(null);
   const displayModePickerCloseTimerRef = useRef(null);
   const workbookPickerCloseTimerRef = useRef(null);
+  const calculationIssuesCloseTimerRef = useRef(null);
   const [workbookPickerOpen, setWorkbookPickerOpen] = useState(false);
   const [workbookPickerLoading, setWorkbookPickerLoading] = useState(false);
   const [workbookPickerItems, setWorkbookPickerItems] = useState([]);
+  const [calculationIssuesOpen, setCalculationIssuesOpen] = useState(false);
   const ui =
     workbookUiState && typeof workbookUiState === 'object'
       ? workbookUiState
@@ -228,6 +256,21 @@ export function SheetFormulaBarMainRow({
     Math.min(100, Number(retryUi.progress) || 0),
   );
   const retryRemainingCount = Math.max(0, Number(retryUi.remainingCount) || 0);
+  const retryStatusText = String(retryUi.statusText || '').trim();
+  const retryLabel = retryActive
+    ? retryRemainingCount > 0
+      ? `Retrying ${retryRemainingCount}`
+      : 'Checking'
+    : retryStatusText || 'Retry';
+  const calculationIssuesUi =
+    ui.calculationIssuesUi && typeof ui.calculationIssuesUi === 'object'
+      ? ui.calculationIssuesUi
+      : {};
+  const calculationIssueCount = Math.max(0, Number(calculationIssuesUi.count) || 0);
+  const calculationIssues = Array.isArray(calculationIssuesUi.issues)
+    ? calculationIssuesUi.issues.slice(0, 20)
+    : [];
+  const showCalculationIssuesAction = calculationIssueCount > 0;
   const surfaceStatusUi =
     ui.surfaceStatusUi && typeof ui.surfaceStatusUi === 'object'
       ? ui.surfaceStatusUi
@@ -250,17 +293,109 @@ export function SheetFormulaBarMainRow({
   const showModesZone = isVisible('aiMode') || isVisible('displayMode');
   const showPrimaryActions =
     isVisible('assistant') ||
+    isVisible('cellInspector') ||
     showInlineHelp ||
     showLocalSettingsAction ||
     typeof onOpenApprovals === 'function' ||
     isAccountMenuVisible;
   const showActionsZone =
-    showModesZone || showPrimaryActions || showUpdateAction || showRetryAction;
+    showModesZone ||
+    showPrimaryActions ||
+    showUpdateAction ||
+    showRetryAction ||
+    showCalculationIssuesAction;
+  const routePath = String(location && location.pathname ? location.pathname : '');
+  const accountMenuItems = [
+    ...(routePath.startsWith('/metacell/')
+      ? [
+          {
+            id: 'explore',
+            label: 'Explore',
+            onSelect: () => navigate('/marketplace'),
+          },
+          {
+            id: 'create',
+            label: 'Create',
+            onSelect: () => navigate('/'),
+          },
+          {
+            id: 'automations',
+            label: 'Automations',
+            onSelect: () => navigate('/run'),
+          },
+          {
+            id: 'media',
+            label: 'Media',
+            onSelect: () => navigate('/media'),
+          },
+        ]
+      : []),
+    ...(isVisible('help')
+      ? [
+          {
+            id: 'help',
+            label: 'Help',
+            onSelect: onOpenHelp,
+          },
+        ]
+      : []),
+  ];
 
   const clearWorkbookPickerCloseTimer = () => {
     if (workbookPickerCloseTimerRef.current != null) {
       window.clearTimeout(workbookPickerCloseTimerRef.current);
       workbookPickerCloseTimerRef.current = null;
+    }
+  };
+
+  const clearCalculationIssuesCloseTimer = () => {
+    if (calculationIssuesCloseTimerRef.current != null) {
+      window.clearTimeout(calculationIssuesCloseTimerRef.current);
+      calculationIssuesCloseTimerRef.current = null;
+    }
+  };
+
+  const closeCalculationIssues = () => {
+    clearCalculationIssuesCloseTimer();
+    setCalculationIssuesOpen(false);
+  };
+
+  const handleCalculationIssuesClosePointer = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const handleCalculationIssuesCloseClick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeCalculationIssues();
+  };
+
+  const scheduleCalculationIssuesClose = () => {
+    clearCalculationIssuesCloseTimer();
+    calculationIssuesCloseTimerRef.current = window.setTimeout(() => {
+      calculationIssuesCloseTimerRef.current = null;
+      setCalculationIssuesOpen(false);
+    }, 140);
+  };
+
+  const handleCalculationIssuesClick = () => {
+    if (!showCalculationIssuesAction) return;
+    clearCalculationIssuesCloseTimer();
+    setCalculationIssuesOpen((open) => !open);
+    announceToolbarMenuOpen('calculationIssues');
+  };
+
+  const handleCalculationIssuesPopoverClick = (event) => {
+    const option =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.calculation-issues-option')
+        : null;
+    if (!option) return;
+    const cellId = String(option.getAttribute('data-cell-id') || '').trim();
+    closeCalculationIssues();
+    if (typeof onOpenCalculationIssues === 'function') {
+      onOpenCalculationIssues(cellId);
     }
   };
 
@@ -369,11 +504,18 @@ export function SheetFormulaBarMainRow({
     };
   }, [workbookPickerOpen]);
 
+  useEffect(() => {
+    if (!showCalculationIssuesAction && calculationIssuesOpen) {
+      closeCalculationIssues();
+    }
+  }, [showCalculationIssuesAction, calculationIssuesOpen]);
+
   useEffect(
     () => () => {
       clearAIModePickerCloseTimer();
       clearDisplayModePickerCloseTimer();
       clearWorkbookPickerCloseTimer();
+      clearCalculationIssuesCloseTimer();
     },
     [],
   );
@@ -393,6 +535,9 @@ export function SheetFormulaBarMainRow({
       if (workbookPickerOpen && source !== 'workbookPicker') {
         closeWorkbookPicker();
       }
+      if (calculationIssuesOpen && source !== 'calculationIssues') {
+        closeCalculationIssues();
+      }
     };
     window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
     return () =>
@@ -401,12 +546,18 @@ export function SheetFormulaBarMainRow({
     aiModeUi.pickerOpen,
     displayModeUi.pickerOpen,
     workbookPickerOpen,
+    calculationIssuesOpen,
     onToggleAIModePicker,
     onToggleDisplayModePicker,
   ]);
 
   useEffect(() => {
-    if (!aiModeUi.pickerOpen && !displayModeUi.pickerOpen && !workbookPickerOpen) {
+    if (
+      !aiModeUi.pickerOpen &&
+      !displayModeUi.pickerOpen &&
+      !workbookPickerOpen &&
+      !calculationIssuesOpen
+    ) {
       return undefined;
     }
     const handlePointerDown = (event) => {
@@ -432,13 +583,31 @@ export function SheetFormulaBarMainRow({
       ) {
         closeWorkbookPicker();
       }
+      if (
+        calculationIssuesOpen &&
+        calculationIssuesRef.current &&
+        !calculationIssuesRef.current.contains(target)
+      ) {
+        closeCalculationIssues();
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      if (calculationIssuesOpen) {
+        closeCalculationIssues();
+      }
     };
     window.addEventListener('mousedown', handlePointerDown);
-    return () => window.removeEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [
     aiModeUi.pickerOpen,
     displayModeUi.pickerOpen,
     workbookPickerOpen,
+    calculationIssuesOpen,
     onToggleAIModePicker,
     onToggleDisplayModePicker,
   ]);
@@ -777,6 +946,13 @@ export function SheetFormulaBarMainRow({
                     {isVisible('assistant') ? (
                       <AssistantToolbarButton onClick={onToggleAssistantPanel} />
                     ) : null}
+                    {isVisible('cellInspector') &&
+                    typeof onToggleCellInspector === 'function' ? (
+                      <CellInspectorToolbarButton
+                        isOpen={isCellInspectorOpen}
+                        onClick={onToggleCellInspector}
+                      />
+                    ) : null}
                     {typeof onOpenApprovals === 'function' ? (
                       <ApprovalsToolbarButton
                         count={approvalsCount}
@@ -807,25 +983,100 @@ export function SheetFormulaBarMainRow({
                         menuCopyClassName="workbook-account-menu-copy"
                         nameClassName="workbook-account-name"
                         emailClassName="workbook-account-email"
-                        menuItems={
-                          isVisible('help')
-                            ? [
-                                {
-                                  id: 'help',
-                                  label: 'Help',
-                                  onSelect: onOpenHelp,
-                                },
-                              ]
-                            : []
-                        }
+                        menuItems={accountMenuItems}
                       />
                     ) : null}
                   </div>
                 ) : null}
               </div>
             ) : null}
-            {showUpdateAction || showRetryAction ? (
+            {showUpdateAction || showRetryAction || showCalculationIssuesAction ? (
               <div className="formula-bar-main-tray-secondary">
+                {showCalculationIssuesAction ? (
+                  <div
+                    ref={calculationIssuesRef}
+                    className={`calculation-issues-dropdown${
+                      calculationIssuesOpen ? ' is-open' : ''
+                    }`}
+                    onMouseLeave={scheduleCalculationIssuesClose}
+                    onMouseEnter={clearCalculationIssuesCloseTimer}
+                  >
+                    <button
+                      id="calculation-issues"
+                      type="button"
+                      data-testid="calculation-issues-button"
+                      onClick={handleCalculationIssuesClick}
+                      aria-expanded={calculationIssuesOpen ? 'true' : 'false'}
+                      aria-controls="calculation-issues-popover"
+                      title="Show calculation issues"
+                    >
+                      {calculationIssueCount === 1
+                        ? '1 cell needs attention'
+                        : `${calculationIssueCount} cells need attention`}
+                    </button>
+                    <ToolbarDropdownPopover
+                      id="calculation-issues-popover"
+                      className="calculation-issues-popover"
+                      hidden={!calculationIssuesOpen}
+                      onMouseDown={preventToolbarFocusSteal}
+                      onClick={handleCalculationIssuesPopoverClick}
+                    >
+                      <div className="calculation-issues-popover-header">
+                        <span>
+                          {calculationIssueCount === 1
+                            ? '1 cell needs attention'
+                            : `${calculationIssueCount} cells need attention`}
+                        </span>
+                        <button
+                          type="button"
+                          className="calculation-issues-close"
+                          aria-label="Close calculation issues"
+                          title="Close"
+                          onMouseDown={handleCalculationIssuesClosePointer}
+                          onClick={handleCalculationIssuesCloseClick}
+                        >
+                          <LucideIcon size={14}>
+                            <path d="M18 6 6 18" />
+                            <path d="m6 6 12 12" />
+                          </LucideIcon>
+                        </button>
+                      </div>
+                      {calculationIssues.length ? (
+                        <div className="calculation-issues-list">
+                          {calculationIssues.map((issue) => {
+                            const cellId = String(issue.cellId || '').toUpperCase();
+                            const title = String(issue.title || 'Calculation issue');
+                            const detail = String(issue.detail || '');
+                            return (
+                              <button
+                                key={cellId || title}
+                                type="button"
+                                className="calculation-issues-option"
+                                data-cell-id={cellId}
+                              >
+                                <span className="calculation-issues-option-cell">
+                                  {cellId}
+                                </span>
+                                <span className="calculation-issues-option-copy">
+                                  <span className="calculation-issues-option-title">
+                                    {title}
+                                  </span>
+                                  {detail ? (
+                                    <span className="calculation-issues-option-detail">
+                                      {detail}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="calculation-issues-empty">No visible issues</div>
+                      )}
+                    </ToolbarDropdownPopover>
+                  </div>
+                ) : null}
                 {showRetryAction ? (
                   <button
                     id="retry-stuck-cells"
@@ -835,15 +1086,9 @@ export function SheetFormulaBarMainRow({
                     disabled={retryActive}
                     className={retryActive ? 'is-loading' : ''}
                     aria-busy={retryActive ? 'true' : 'false'}
-                    title="Retry cells that are not final"
+                    title="Retry recoverable calculation issues"
                   >
-                    <span className="retry-stuck-cells-label">
-                      {retryActive
-                        ? retryRemainingCount > 0
-                          ? `Retrying ${retryRemainingCount}`
-                          : 'Checking'
-                        : 'Retry'}
-                    </span>
+                    <span className="retry-stuck-cells-label">{retryLabel}</span>
                     <span
                       className="retry-stuck-cells-progress"
                       aria-hidden="true"

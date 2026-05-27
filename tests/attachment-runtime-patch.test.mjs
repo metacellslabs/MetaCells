@@ -5,6 +5,7 @@ import path from 'node:path';
 import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { invokeMethod } from '../lib/rpc.js';
 import {
+  createBinaryArtifact,
   createTextArtifact,
   buildAttachmentSourceValue,
   hydrateWorkbookAttachmentArtifacts,
@@ -14,6 +15,7 @@ import {
   applyRuntimeWorkbookMutation,
   Sheets,
 } from '../imports/api/sheets/index.js';
+import { Jobs, JOB_STATUS } from '../imports/api/jobs/index.js';
 import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
 
@@ -319,4 +321,200 @@ test('sheets.one recovers attachment cells from workbook-owned artifacts after m
   assert.equal(persistedAttachment?.contentArtifactId, artifact._id);
 
   await Sheets.removeAsync({ _id: sheetDocumentId });
+});
+
+test('sheets.one recovers errored attachment cells from workbook-owned binary artifacts', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Errored attachment artifact recovery',
+  );
+  const fileName = `IMG_0280-${sheetDocumentId}.png`;
+  const brokenAttachmentSource = buildAttachmentSourceValue({
+    name: fileName,
+    type: 'image/png',
+    content: '',
+    contentArtifactId: '',
+    binaryArtifactId: '',
+    downloadUrl: '',
+    previewUrl: '',
+    error: 'File conversion job was not found. Try attaching the file again.',
+    sheetDocumentId,
+    sheetId: 'sheet-1',
+    cellId: 'F15',
+    pending: false,
+    converting: false,
+  });
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        F15: {
+          source: brokenAttachmentSource,
+          value: brokenAttachmentSource,
+          displayValue: fileName,
+          state: 'error',
+        },
+      },
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+  const binaryArtifact = await createBinaryArtifact({
+    base64Data: Buffer.from(`png-bytes-${sheetDocumentId}`).toString('base64'),
+    mimeType: 'image/png',
+    fileName,
+    owner: {
+      ownerType: 'workbook-cell',
+      ownerId: `${sheetDocumentId}:sheet-1:F15`,
+    },
+  });
+
+  const recoveredSheet = await invokeMethod('sheets.one', sheetDocumentId);
+  const recoveredCell =
+    recoveredSheet?.workbook?.sheets?.['sheet-1']?.cells?.F15 || null;
+  const recoveredAttachment = parseAttachmentSourceValue(
+    recoveredCell?.source || '',
+  );
+
+  assert.ok(recoveredAttachment);
+  assert.equal(recoveredAttachment.name, fileName);
+  assert.equal(recoveredAttachment.type, 'image/png');
+  assert.equal(recoveredAttachment.binaryArtifactId, binaryArtifact._id);
+  assert.equal(recoveredAttachment.previewUrl, `/artifacts/${binaryArtifact._id}`);
+  assert.equal(recoveredAttachment.error, '');
+  assert.equal(recoveredCell.state, 'resolved');
+
+  const persistedSheet = await Sheets.findOneAsync({ _id: sheetDocumentId });
+  const persistedAttachment = parseAttachmentSourceValue(
+    persistedSheet?.workbook?.sheets?.['sheet-1']?.cells?.F15?.source || '',
+  );
+  assert.equal(persistedAttachment?.binaryArtifactId, binaryArtifact._id);
+
+  await Sheets.removeAsync({ _id: sheetDocumentId });
+});
+
+test('sheets.one recovers pending generated video value from completed AI job', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Generated video pending value recovery',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        G15: {
+          source: '=video("hello",@F15)',
+          value: '',
+          displayValue: '',
+          state: 'stale',
+          sourceType: 'formula',
+          sourceVersion: 1,
+          version: 1,
+        },
+      },
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+
+  const pendingAttachment = buildAttachmentSourceValue({
+    name: 'hello.mp4',
+    type: 'video/mp4',
+    content: '',
+    generated: true,
+    pending: true,
+    statusText: 'Generating video...',
+    contentArtifactId: '',
+  });
+  const pendingWorkbook = structuredClone(workbook);
+  pendingWorkbook.sheets['sheet-1'].cells.G15.value = pendingAttachment;
+  pendingWorkbook.sheets['sheet-1'].cells.G15.displayValue = 'hello.mp4';
+  pendingWorkbook.sheets['sheet-1'].cells.G15.state = 'pending';
+  pendingWorkbook.sheets['sheet-1'].cells.G15.computedVersion = 1;
+
+  await applyRuntimeWorkbookMutation({
+    sheetDocumentId,
+    activeSheetId: 'sheet-1',
+    previousWorkbook: workbook,
+    nextWorkbook: pendingWorkbook,
+  });
+
+  const binaryArtifact = await createBinaryArtifact({
+    base64Data: Buffer.from('video-bytes').toString('base64'),
+    mimeType: 'video/mp4',
+    fileName: 'hello.mp4',
+    owner: {
+      ownerType: 'workbook-cell',
+      ownerId: `${sheetDocumentId}:sheet-1:G15:value`,
+    },
+  });
+  const contentArtifact = await createTextArtifact({
+    text: 'hello',
+    fileName: 'hello.mp4.txt',
+    owner: {
+      ownerType: 'workbook-cell',
+      ownerId: `${sheetDocumentId}:sheet-1:G15:value`,
+    },
+  });
+  const completedAttachment = buildAttachmentSourceValue({
+    name: 'hello.mp4',
+    type: 'video/mp4',
+    content: 'hello',
+    contentArtifactId: contentArtifact._id,
+    binaryArtifactId: binaryArtifact._id,
+    downloadUrl: `/artifacts/${binaryArtifact._id}`,
+    previewUrl: `/artifacts/${binaryArtifact._id}`,
+    generated: true,
+  });
+  const jobId = `${sheetDocumentId}-generated-video-recovery-job`;
+
+  await Jobs.insertAsync({
+    _id: jobId,
+    type: 'ai.generate_video',
+    status: JOB_STATUS.COMPLETED,
+    payload: {
+      queueMeta: {
+        sheetDocumentId,
+        activeSheetId: 'sheet-1',
+        sourceCellId: 'G15',
+        formulaKind: 'video',
+        sourceVersion: 1,
+      },
+    },
+    result: completedAttachment,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    completedAt: new Date(),
+  });
+
+  const recoveredSheet = await invokeMethod('sheets.one', sheetDocumentId);
+  const recoveredCell =
+    recoveredSheet?.workbook?.sheets?.['sheet-1']?.cells?.G15 || null;
+  const recoveredAttachment = parseAttachmentSourceValue(recoveredCell?.value || '');
+
+  assert.equal(recoveredCell?.source, '=video("hello",@F15)');
+  assert.equal(recoveredCell?.state, 'resolved');
+  assert.ok(recoveredAttachment);
+  assert.equal(recoveredAttachment.pending, false);
+  assert.equal(recoveredAttachment.binaryArtifactId, binaryArtifact._id);
+  assert.equal(recoveredAttachment.contentArtifactId, contentArtifact._id);
+
+  const persistedSheet = await Sheets.findOneAsync({ _id: sheetDocumentId });
+  const persistedAttachment = parseAttachmentSourceValue(
+    persistedSheet?.runtimeWorkbook?.sheets?.['sheet-1']?.cells?.G15?.value || '',
+  );
+  assert.equal(persistedAttachment?.binaryArtifactId, binaryArtifact._id);
+
+  await Sheets.removeAsync({ _id: sheetDocumentId });
+  await Jobs.removeAsync({ _id: jobId });
 });

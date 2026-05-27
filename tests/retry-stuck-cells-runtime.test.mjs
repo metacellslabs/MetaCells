@@ -38,6 +38,12 @@ function createRetryTestApp(cells) {
       getCellState(_sheetId, cellId) {
         return (cells[cellId] && cells[cellId].state) || '';
       },
+      getCellError(_sheetId, cellId) {
+        return (cells[cellId] && cells[cellId].error) || '';
+      },
+      getCellMeta(_sheetId, cellId) {
+        return (cells[cellId] && cells[cellId].meta) || null;
+      },
     },
     getVisibleSheetId() {
       return 'sheet-1';
@@ -142,4 +148,27 @@ test('targeted retry repairs stuck cells on the server before recompute when ava
   ]);
   assert.equal(app.getRefreshCalls().length, 1);
   assert.deepStrictEqual(app.getRefreshCalls()[0].targetCellIds, ['A1']);
+});
+
+test('targeted retry includes recoverable provider errors and skips user-owned formula errors', () => {
+  const app = createRetryTestApp({
+    A1: {
+      raw: '=ASK("x")',
+      display: '',
+      computed: '',
+      state: 'error',
+      error: 'AI provider returned an empty response',
+    },
+    B1: {
+      raw: '=Missing!A1',
+      display: '#REF!',
+      computed: '#REF!',
+      state: 'error',
+      error: 'Unknown sheet: Missing',
+    },
+  });
+
+  assert.deepStrictEqual(collectTargetedRetryCellIds(app), ['A1']);
+  assert.equal(isCellNonFinalForTargetedRetry(app, 'sheet-1', 'A1'), true);
+  assert.equal(isCellNonFinalForTargetedRetry(app, 'sheet-1', 'B1'), false);
 });

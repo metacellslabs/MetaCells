@@ -7,10 +7,8 @@ import {
   getHubPublishBlockedReason,
   useAuth,
 } from '../auth.jsx';
-import { AccountDropdown } from '../components/AccountDropdown.jsx';
-import { AppPageHeader } from '../components/AppPageHeader.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
-import { MetaCellsLogo } from '../components/MetaCellsLogo.jsx';
+import { MainAppHeader } from '../components/MainAppHeader.jsx';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
 import { WorkflowCard } from '../components/WorkflowCard.jsx';
 import { WorkflowPageTemplate } from '../components/WorkflowPageTemplate.jsx';
@@ -21,25 +19,6 @@ import {
 import '../../../../client/styles/pages/home.css';
 import './marketplace-page.css';
 import './settings-page.css';
-
-function BellIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M15 17H5.8a1 1 0 0 1-.8-1.6l1.4-1.9A5 5 0 0 0 7.4 10.5V9a4.6 4.6 0 1 1 9.2 0v1.5a5 5 0 0 0 1 2.99l1.4 1.9a1 1 0 0 1-.8 1.6H15Z" />
-      <path d="M10 19a2 2 0 0 0 4 0" />
-    </svg>
-  );
-}
 
 const SORT_OPTIONS = [
   { id: 'popular', label: 'Popular' },
@@ -826,26 +805,25 @@ export function MarketplacePage() {
     return (
       <AppPageTemplate
         className="home-page marketplace-page marketplace-template-page"
-        headerClassName="marketplace-template-header"
+        headerClassName="home-card home-dashboard-header app-page-shell-header marketplace-template-header"
         bodyClassName="marketplace-template-body"
         sidebarClassName="marketplace-sidebar marketplace-sidebar--hidden"
         contentClassName="marketplace-template-content"
-        header={null}
-        sidebar={null}
-        content={
-          <>
-            <div className="marketplace-template-topbar">
-              <Link className="marketplace-template-brand" to="/" aria-label="Go to home">
-                <MetaCellsLogo
-                  className="marketplace-template-logo"
-                  compact
-                  decorative
-                />
-              </Link>
+        header={
+          <MainAppHeader
+            activePage="explore"
+            title="Explore"
+            subtitle="AI workflows that do work for you."
+            headerActions={
               <Link className="home-secondary-link app-page-back-link" to="/marketplace">
                 Back to Explore
               </Link>
-            </div>
+            }
+          />
+        }
+        sidebar={null}
+        content={
+          <>
             <section className="marketplace-template-hero" aria-label="Workflow template">
               <div className="marketplace-template-copy">
                 <h1>{directTitle}</h1>
@@ -937,14 +915,6 @@ export function MarketplacePage() {
         }}
         headerActions={
           <>
-            <Link
-              className="home-dashboard-approval-icon"
-              to="/actions"
-              aria-label="Open approvals"
-              title="Review pending confirmation requests"
-            >
-              <BellIcon />
-            </Link>
             {!hubPublishReady && auth.ready === true ? (
               <button
                 type="button"

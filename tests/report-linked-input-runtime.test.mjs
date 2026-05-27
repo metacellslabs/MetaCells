@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 
 import { registerMethods, getMethodHandler } from '../lib/rpc.js';
 import {
+  applyLinkedReportInput,
   createLinkedReportFileElement,
   createLinkedReportInputElement,
   refreshLinkedReportInputValue,
 } from '../imports/ui/metacell/runtime/report-linked-input-runtime.js';
+import { parseSelectDisplayValue } from '../imports/engine/formulas/select-runtime.js';
 
 function tick() {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -110,6 +112,213 @@ test('createLinkedReportInputElement uses a multiline textarea for idea-sized re
   } finally {
     global.document = originalDocument;
   }
+});
+
+test('createLinkedReportInputElement renders SELECT formulas as report dropdown inputs', () => {
+  const originalDocument = global.document;
+  global.document = {
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  try {
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return '=SELECT(@region)';
+        },
+        getCellDisplayValue() {
+          return '__SELECT__:{"options":["North","South"],"selected":"South"}';
+        },
+        getCellMeta() {
+          return null;
+        },
+      },
+      readCellComputedValue() {
+        return 'South';
+      },
+    });
+
+    const input = createLinkedReportInputElement(app, {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      placeholder: 'Region',
+    });
+
+    assert.equal(input.tagName, 'SELECT');
+    assert.equal(input.className, 'report-linked-input report-linked-select');
+    assert.equal(input.dataset.control, 'select');
+    assert.equal(input.children.length, 2);
+    assert.equal(input.children[1].value, 'South');
+    assert.equal(input.children[1].selected, true);
+  } finally {
+    global.document = originalDocument;
+  }
+});
+
+test('createLinkedReportInputElement shows typed SELECT labels while using values', () => {
+  const originalDocument = global.document;
+  global.document = {
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  try {
+    const attachmentValue =
+      '__ATTACHMENT__:' +
+      JSON.stringify({
+        name: 'deck.pdf',
+        type: 'application/pdf',
+        binaryArtifactId: 'artifact-1',
+      });
+    const displayValue =
+      '__SELECT__:' +
+      JSON.stringify({
+        options: [
+          {
+            label: 'deck.pdf',
+            value: attachmentValue,
+            kind: 'pdf',
+          },
+          {
+            label: 'Plain',
+            value: 'plain-value',
+            kind: 'text',
+          },
+        ],
+        selectedValue: attachmentValue,
+        selected: 'deck.pdf',
+      });
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return '=SELECT(@files)';
+        },
+        getCellDisplayValue() {
+          return displayValue;
+        },
+        getCellMeta() {
+          return null;
+        },
+      },
+      readCellComputedValue() {
+        return attachmentValue;
+      },
+    });
+
+    const input = createLinkedReportInputElement(app, {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      placeholder: 'File',
+    });
+
+    assert.equal(input.tagName, 'SELECT');
+    assert.equal(input.value, attachmentValue);
+    assert.equal(input.children[0].value, attachmentValue);
+    assert.equal(input.children[0].textContent, 'deck.pdf');
+    assert.equal(input.children[0].selected, true);
+    assert.equal(input.children[1].value, 'plain-value');
+    assert.equal(input.children[1].textContent, 'Plain');
+  } finally {
+    global.document = originalDocument;
+  }
+});
+
+test('createLinkedReportInputElement rebuilds SELECT dropdowns from truncated display payloads', () => {
+  const originalDocument = global.document;
+  global.document = {
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  try {
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return '=select(@F4:F5)';
+        },
+        getCellDisplayValue() {
+          return '__SELECT__:{"options":["aaa","bbb"],"selected":"aa...';
+        },
+        getCellMeta() {
+          return null;
+        },
+      },
+      formulaEngine: {
+        evaluateCell(_sheetId, _cellId, _context, options) {
+          options.runtimeMeta.displayValue =
+            '__SELECT__:{"options":["aaa","bbb"],"selected":"aaa"}';
+          return 'aaa';
+        },
+      },
+      readCellComputedValue() {
+        return 'aaa';
+      },
+    });
+
+    const input = createLinkedReportInputElement(app, {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      placeholder: 'Choice',
+    });
+
+    assert.equal(input.tagName, 'SELECT');
+    assert.equal(input.children.length, 2);
+    assert.equal(input.children[0].value, 'aaa');
+    assert.equal(input.children[0].selected, true);
+    assert.equal(input.children[1].value, 'bbb');
+  } finally {
+    global.document = originalDocument;
+  }
+});
+
+test('applyLinkedReportInput updates SELECT runtime value without replacing formula source', () => {
+  let runtimePatch = null;
+  let rendered = false;
+  const app = createReportApp({
+    storage: {
+      getCellValue() {
+        return '=SELECT(@region)';
+      },
+      getCellDisplayValue() {
+        return '__SELECT__:{"options":["North","South"],"selected":"South"}';
+      },
+      getCellMeta() {
+        return null;
+      },
+      setCellRuntimeState(sheetId, cellId, patch) {
+        runtimePatch = { sheetId, cellId, patch };
+      },
+    },
+    readCellComputedValue() {
+      return 'South';
+    },
+    renderReportLiveValues() {
+      rendered = true;
+    },
+  });
+
+  applyLinkedReportInput(app, {
+    dataset: {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+    },
+    value: 'North',
+  });
+
+  assert.equal(runtimePatch.sheetId, 'sheet-1');
+  assert.equal(runtimePatch.cellId, 'A1');
+  assert.equal(runtimePatch.patch.value, 'North');
+  assert.equal(runtimePatch.patch.state, 'resolved');
+  assert.equal(runtimePatch.patch.error, '');
+  const selectDisplay = parseSelectDisplayValue(runtimePatch.patch.displayValue);
+  assert.deepEqual(selectDisplay.options, ['North', 'South']);
+  assert.equal(selectDisplay.selected, 'North');
+  assert.equal(selectDisplay.selectedValue, 'North');
+  assert.equal(rendered, true);
 });
 
 test('report linked input refresh prefers payload hydration when the local cell has a payload ref', async () => {

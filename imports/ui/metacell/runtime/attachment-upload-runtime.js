@@ -778,6 +778,14 @@ export function pasteAttachmentFromSystemClipboard(app, input) {
   });
 }
 
+function isCellInspectorSidebarOpen() {
+  return !!(
+    typeof document !== 'undefined' &&
+    typeof document.querySelector === 'function' &&
+    document.querySelector('.cell-inspector-sidebar.is-open')
+  );
+}
+
 export function setupAttachmentUploadControls(app) {
   app.syncAttachButtonState();
 
@@ -865,6 +873,9 @@ export function setupAttachmentUploadControls(app) {
         return;
       }
       if (existingAttachment && !existingAttachment.pending) {
+        if (isCellInspectorSidebarOpen()) {
+          return;
+        }
         if (canPreviewAttachmentFile(existingAttachment)) {
           openAttachmentFilePreview(
             app,

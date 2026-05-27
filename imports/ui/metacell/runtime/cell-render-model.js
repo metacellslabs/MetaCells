@@ -12,6 +12,11 @@ import {
 import { parseChannelSendCommand } from '../../../api/channels/commands.js';
 import { getAttachmentDisplayLabel } from './attachment-render-runtime.js';
 import { inferAttachmentFromFormulaRaw } from './attachment-formula-runtime.js';
+import { deriveCellRunStatus } from './cell-run-status.js';
+import {
+  isSelectFormulaRaw,
+  parseSelectDisplayValue,
+} from '../../../engine/formulas/select-runtime.js';
 
 var SHEET_MENTION_REFERENCE_PATTERN = new RegExp(
   `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
@@ -25,7 +30,6 @@ var HIDDEN_CONTEXT_MENTION_PATTERN = new RegExp(
   `@@(?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!${CELL_REFERENCE_SOURCE}|@@${CELL_REFERENCE_SOURCE}|@@[A-Za-z_][A-Za-z0-9_]*`,
   'g',
 );
-
 var dateFormatterCache = {};
 var numberFormatterCache = {};
 
@@ -441,7 +445,10 @@ function isProgressDisplayText(value) {
     normalizedValue === '...' ||
     normalizedValue === '...asking' ||
     normalizedValue === '...asking ai' ||
-    normalizedValue === '...waiting'
+    normalizedValue === '...waiting' ||
+    normalizedValue === 'AI running' ||
+    normalizedValue === 'Calculating' ||
+    /^Waiting for\b/.test(normalizedValue)
   );
 }
 
@@ -510,6 +517,46 @@ function collectFormulaDependencyCellRefs(app, sheetId, rawValue) {
     return _;
   });
   return result;
+}
+
+function evaluateSelectControlFromFormula(app, sheetId, cellId, rawValue) {
+  if (
+    !app ||
+    !app.formulaEngine ||
+    typeof app.formulaEngine.evaluateCell !== 'function' ||
+    !isSelectFormulaRaw(rawValue)
+  ) {
+    return null;
+  }
+  var runtimeMeta = {};
+  try {
+    var selected = app.formulaEngine.evaluateCell(
+      sheetId,
+      cellId,
+      {},
+      { forceRefreshAI: false, runtimeMeta: runtimeMeta },
+    );
+    var parsed = parseSelectDisplayValue(runtimeMeta.displayValue);
+    if (!parsed) return null;
+    var selectedValue = String(selected || parsed.selectedValue || '');
+    var selectedItem =
+      parsed.optionItems.find(function (option) {
+        return option.value === selectedValue;
+      }) ||
+      parsed.optionItems.find(function (option) {
+        return option.label === parsed.selected;
+      }) ||
+      parsed.optionItems[0] ||
+      null;
+    return {
+      options: parsed.options,
+      optionItems: parsed.optionItems,
+      selectedValue: selectedItem ? selectedItem.value : selectedValue,
+      selected: selectedItem ? selectedItem.label : parsed.selected,
+    };
+  } catch (_error) {
+    return null;
+  }
 }
 
 function collectWaitingDependencyRefs(app, sheetId, rawValue) {
@@ -713,14 +760,59 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
       : isChannelCommand && storedDisplay
         ? storedDisplay
         : raw;
-  var attachment = shouldShowRawFormulaInFormulaView(raw, showFormulas)
-    ? null
-    : isFormula
-      ? resolveFormulaAttachmentForRender(app, raw, storedComputed, displayValue)
-      : resolveRenderableAttachment(app, raw, storedComputed, displayValue);
+  var selectControl = null;
+  if (!showFormulas && !errorHint) {
+    selectControl =
+      parseSelectDisplayValue(storedDisplay) ||
+      parseSelectDisplayValue(storedComputed) ||
+      parseSelectDisplayValue(displayValue) ||
+      evaluateSelectControlFromFormula(app, targetSheetId, normalizedCellId, raw);
+  }
+  var attachment =
+    selectControl || shouldShowRawFormulaInFormulaView(raw, showFormulas)
+      ? null
+      : isFormula
+        ? resolveFormulaAttachmentForRender(app, raw, storedComputed, displayValue)
+        : resolveRenderableAttachment(app, raw, storedComputed, displayValue);
 
   if (attachment) {
     displayValue = getAttachmentDisplayLabel(attachment);
+  }
+  if (selectControl) {
+    var computedSelectPayload = parseSelectDisplayValue(storedComputed);
+    var computedSelection = String(
+      computedSelectPayload ? '' : storedComputed || '',
+    );
+    var optionItems = Array.isArray(selectControl.optionItems)
+      ? selectControl.optionItems
+      : [];
+    var selectedItem =
+      optionItems.find(function (option) {
+        return option.value === computedSelection;
+      }) ||
+      optionItems.find(function (option) {
+        return option.value === selectControl.selectedValue;
+      }) ||
+      optionItems.find(function (option) {
+        return option.label === selectControl.selected;
+      }) ||
+      optionItems[0] ||
+      null;
+    var selectedLabel =
+      selectedItem && selectedItem.label
+        ? selectedItem.label
+        : selectControl.options.indexOf(computedSelection) >= 0
+        ? computedSelection
+        : selectControl.options.indexOf(selectControl.selected) >= 0
+          ? selectControl.selected
+          : selectControl.options[0] || '';
+    selectControl = {
+      options: selectControl.options,
+      optionItems: optionItems,
+      selected: selectedLabel,
+      selectedValue: selectedItem ? selectedItem.value : selectedLabel,
+    };
+    displayValue = selectedLabel;
   }
   var waitingDependencyMessage = getWaitingDependencyMessage(
     app,
@@ -749,14 +841,55 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     targetSheetId,
     raw,
   );
+  var suppressStaleComputedFallbackForStatus = shouldSuppressStaleComputedFallback(
+    app,
+    targetSheetId,
+    normalizedCellId,
+    cellState,
+  );
+  var runStatus = deriveCellRunStatus(app, targetSheetId, normalizedCellId, {
+    raw: raw,
+    cellMeta: cellMeta,
+    cellState: cellState,
+    errorHint: errorHint,
+    displayValue: displayValue,
+    computedValue: storedComputed,
+    waitingDependencyRefs: waitingDependencyRefs,
+    attachment: attachment,
+    isFormula: isFormula,
+    aiResultMode: aiResultMode,
+    aiFormula: isAIFormulaRaw(raw, cellMeta),
+    suppressPreviousResult: suppressStaleComputedFallbackForStatus,
+  });
+  if (
+    !showFormulas &&
+    !attachment &&
+    runStatus &&
+    runStatus.title &&
+    !runStatus.showPreviousResult &&
+    (runStatus.state === 'waiting' ||
+      runStatus.state === 'running' ||
+      runStatus.state === 'stale') &&
+    runStatus.reason !== 'calculating' &&
+    (isProgressDisplayText(displayValue) || String(displayValue || '').trim() === '')
+  ) {
+    displayValue = runStatus.title;
+  }
+  if (
+    !showFormulas &&
+    !attachment &&
+    runStatus &&
+    runStatus.state === 'error' &&
+    runStatus.title &&
+    (String(displayValue || '').trim() === '' ||
+      String(displayValue || '').trim() === '#ERROR' ||
+      String(displayValue || '').trim() === '#REF!')
+  ) {
+    displayValue = runStatus.title;
+  }
   var shouldUseResolvedAIFallback = false;
   if (!showFormulas && !attachment && !errorHint && isAIFormulaRaw(raw, cellMeta)) {
-    var suppressStaleComputedFallback = shouldSuppressStaleComputedFallback(
-      app,
-      targetSheetId,
-      normalizedCellId,
-      cellState,
-    );
+    var suppressStaleComputedFallback = suppressStaleComputedFallbackForStatus;
     var normalizedDisplayValue = String(displayValue == null ? '' : displayValue).trim();
     var normalizedRawValue = String(raw || '').trim();
     var normalizedComputedValue = String(storedComputed == null ? '' : storedComputed).trim();
@@ -839,9 +972,11 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     !shouldUseResolvedAIFallback
   ) {
     displayValue =
-      aiResultMode === 'list' || aiResultMode === 'table'
-        ? '...asking ai'
-        : '...asking';
+      runStatus && runStatus.title
+        ? runStatus.title
+        : aiResultMode === 'list' || aiResultMode === 'table'
+          ? '...asking ai'
+          : '...asking';
     showAISkeleton = false;
   }
   if (
@@ -905,6 +1040,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     displayValue: displayValue,
     cellState: cellState,
     errorHint: errorHint,
+    runStatus: runStatus,
     generatedBy: generatedBy,
     cellSchedule: cellSchedule,
     scheduleTitle: cellSchedule ? describeCellSchedule(cellSchedule) : '',
@@ -921,6 +1057,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     channelBinding: channelBinding,
     isLocked: isLocked,
     callRecordingUrl: callRecordingUrl,
+    selectControl: selectControl,
     highlightEmptyMentioned: shouldHighlightEmptyMentionedCell(
       app,
       targetSheetId,

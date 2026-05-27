@@ -1,5 +1,6 @@
 import { cleanupViewportRendering as cleanupViewportRenderingRuntime } from './viewport-render-runtime.js';
 import { cleanupCellPrefixMenus } from './cell-prefix-menu-runtime.js';
+import { cleanupCellRunStatusPopover } from './cell-run-status-popover-runtime.js';
 
 export function destroySpreadsheetAppRuntime(app) {
   if (
@@ -18,6 +19,7 @@ export function destroySpreadsheetAppRuntime(app) {
   }
   app.hideFloatingAttachmentPreview();
   cleanupCellPrefixMenus(app);
+  cleanupCellRunStatusPopover(app);
   cleanupViewportRenderingRuntime(app);
   if (app.attachmentPreviewTimer) {
     clearTimeout(app.attachmentPreviewTimer);
