@@ -5,6 +5,7 @@ import { withPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
 import { Jobs, JobLogs, JOB_STATUS } from '../imports/api/jobs/index.js';
 import {
   enqueueAIImageRequestAccepted,
+  enqueueAIVideoRequestAccepted,
   registerAIQueueSheetRuntimeHooks,
 } from '../imports/api/ai/index.js';
 
@@ -18,7 +19,7 @@ function stablePayloadHash(text) {
   return (hash >>> 0).toString(16);
 }
 
-function buildMediaDedupeKey(type, queueMeta) {
+function buildMediaDedupeKey(type, queueMeta, options = {}) {
   const queueIdentity = [
     queueMeta.sheetDocumentId,
     queueMeta.activeSheetId || '',
@@ -28,6 +29,15 @@ function buildMediaDedupeKey(type, queueMeta) {
   ].join(':');
   const payloadText = JSON.stringify({
     messages: [],
+    prompt: String(options.prompt || ''),
+    cacheKey: String(options.cacheKey || ''),
+    fileName: String(options.fileName || ''),
+    referenceImage: options.referenceImage || null,
+    durationSeconds:
+      Number.isFinite(Number(options.durationSeconds)) &&
+      Number(options.durationSeconds) > 0
+        ? Math.round(Number(options.durationSeconds))
+        : null,
     queueMeta: {
       queueIdentity,
       formulaKind: String(queueMeta.formulaKind || ''),
@@ -72,7 +82,11 @@ test('accepted media requests reuse completed dedupe jobs without logging comple
       formulaKind: 'image',
       triggeredBy: 'auto',
     };
-    const dedupeKey = buildMediaDedupeKey('image', queueMeta);
+    const dedupeKey = buildMediaDedupeKey('image', queueMeta, {
+      prompt: 'reuse me',
+      cacheKey: 'AI_IMAGE_CACHE:\n---\nreuse me',
+      fileName: 'reuse-me.png',
+    });
     const jobId = `${sheetDocumentId}:job`;
 
     registerAIQueueSheetRuntimeHooks({
@@ -136,6 +150,89 @@ test('accepted media requests reuse completed dedupe jobs without logging comple
           { 'details.dedupeKey': dedupeKey },
         ],
       });
+    }
+  });
+});
+
+test('accepted media requests reuse configuration failures without creating duplicate jobs', async () => {
+  await withPostgresTestDatabase(async () => {
+    const sheetDocumentId = `test-media-failed-dedupe-${Date.now()}`;
+    const queueMeta = {
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      sourceCellId: 'A1',
+      formulaKind: 'video',
+      triggeredBy: 'auto',
+    };
+    const cacheKey = 'AI_VIDEO_CACHE:\n---\nreuse failed';
+    const fileName = 'reuse-failed.mp4';
+    const dedupeKey = buildMediaDedupeKey('video', queueMeta, {
+      prompt: 'reuse failed',
+      cacheKey,
+      fileName,
+    });
+    const jobId = `${sheetDocumentId}:failed-job`;
+    const appliedFailures = [];
+
+    registerAIQueueSheetRuntimeHooks({
+      loadSheetDocumentStorage: async (requestedSheetDocumentId) =>
+        requestedSheetDocumentId === sheetDocumentId
+          ? buildWorkbook({
+              source: '=VIDEO("reuse failed")',
+              sourceType: 'formula',
+              value: '',
+              state: 'pending',
+            })
+          : null,
+      applyQueuedSheetFailure: async (meta, payload) => {
+        appliedFailures.push({ meta, payload });
+      },
+    });
+
+    await Jobs.removeAsync({ _id: jobId });
+    await Jobs.removeAsync({ dedupeKey });
+    await JobLogs.removeAsync({ 'details.dedupeKey': dedupeKey });
+
+    try {
+      await Jobs.insertAsync({
+        _id: jobId,
+        type: 'ai.generate_video',
+        status: JOB_STATUS.FAILED,
+        attempts: 1,
+        maxAttempts: 3,
+        dedupeKey,
+        payload: {
+          prompt: 'reuse failed',
+          cacheKey,
+          fileName,
+          queueMeta,
+        },
+        lastError: 'Configure an API key for Google Gemini before using video generation.',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        finishedAt: new Date(),
+      });
+
+      const accepted = await enqueueAIVideoRequestAccepted(
+        'reuse failed',
+        cacheKey,
+        fileName,
+        queueMeta,
+      );
+
+      assert.equal(accepted.accepted, true);
+      assert.equal(accepted.jobId, jobId);
+
+      const matchingJobs = await Jobs.find({ dedupeKey }).fetchAsync();
+      assert.equal(matchingJobs.length, 1);
+      assert.equal(appliedFailures.length, 1);
+      assert.match(
+        String(appliedFailures[0].payload.message || ''),
+        /Configure an API key/,
+      );
+    } finally {
+      await Jobs.removeAsync({ dedupeKey });
+      await JobLogs.removeAsync({ 'details.dedupeKey': dedupeKey });
     }
   });
 });

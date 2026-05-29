@@ -33,7 +33,7 @@ Return sections: risk, evidence, next action.
 10. In `D1`, add approval before external use:
 
 ```text
-=CONFIRM("Approve this renewal follow-up?", @reviewed_brief)
+=CONFIRM("Approve this renewal follow-up?", @reviewed_brief, "", "Approve follow-up")
 ```
 
 ## Technique

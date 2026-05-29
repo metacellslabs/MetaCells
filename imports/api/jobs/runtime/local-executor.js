@@ -26,6 +26,7 @@ import {
   getHandlerRetryPolicy,
   getHandlerTimeoutMs,
 } from '../registry.js';
+import { applySystemJobRetryPolicy } from '../system-policy.js';
 import { findNewerCellJob } from './stale-check.js';
 
 function unrefTimer(timer) {
@@ -449,20 +450,22 @@ export function createLocalJobsExecutor({ isWorkerEnabled }) {
 
   async function requeueFailedJob(job, error) {
     const retryPolicy = getHandlerRetryPolicy(job.type);
-    const maxAttempts = Math.max(
-      1,
-      parseInt(job.maxAttempts, 10) || retryPolicy.maxAttempts,
-    );
-    const retryDelayMs = Math.max(
-      250,
-      parseInt(job.retryDelayMs, 10) || retryPolicy.retryDelayMs,
-    );
+    const effectiveRetryPolicy = applySystemJobRetryPolicy(job.type, {
+      ...retryPolicy,
+      maxAttempts: parseInt(job.maxAttempts, 10) || retryPolicy.maxAttempts,
+      retryDelayMs: parseInt(job.retryDelayMs, 10) || retryPolicy.retryDelayMs,
+    });
+    const maxAttempts = effectiveRetryPolicy.maxAttempts;
+    const retryDelayMs = effectiveRetryPolicy.retryDelayMs;
     const attempts = Math.max(1, Number(job.attempts) || 1);
     const nextDelayMs = Math.min(
-      retryPolicy.maxRetryDelayMs,
+      effectiveRetryPolicy.maxRetryDelayMs,
       Math.round(
         retryDelayMs *
-          Math.pow(retryPolicy.backoffMultiplier, Math.max(0, attempts - 1)),
+          Math.pow(
+            effectiveRetryPolicy.backoffMultiplier,
+            Math.max(0, attempts - 1),
+          ),
       ),
     );
 

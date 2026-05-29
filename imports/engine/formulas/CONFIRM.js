@@ -64,7 +64,7 @@ function parseDeferredActionSource(rawValue) {
 
 export default defineFormula({
   name: 'CONFIRM',
-  signature: 'CONFIRM(message, [media], [channel_action])',
+  signature: 'CONFIRM(message, [media], [channel_action], [action_title])',
   summary:
     'Requests a human confirmation, optionally defers a supported channel formula until approval, and returns either TRUE/FALSE or the deferred action result.',
   effectPolicy: {
@@ -74,6 +74,7 @@ export default defineFormula({
   examples: [
     '`=CONFIRM("Publish this post?", @B1)`',
     '`=CONFIRM("Publish this post?", @B1, INSTAGRAM_POST(@B1, C1))`',
+    '`=CONFIRM("Publish this post?", @B1, INSTAGRAM_POST(@B1, C1), "Approve post")`',
     '`=CONFIRM("Place this call?", CALL(A2, "Ask if they are available"))`',
   ],
   execute: ({ args, helpers, engine, options, sheetId, cellId }) => {
@@ -99,27 +100,31 @@ export default defineFormula({
       typeof deferredActionArg === 'undefined'
         ? null
         : parseDeferredActionSource(argValue(normalizedArgs, helpers, 3));
+    const actionTitle = firstArgText(normalizedArgs, helpers, 4);
     if (!message && (media == null || String(media) === '')) {
       return false;
     }
 
+    const displayTitle = actionTitle || 'Waiting for confirmation';
     const runtimeMeta =
       engine && typeof engine.getRuntimeMeta === 'function'
         ? engine.getRuntimeMeta(options)
         : null;
     if (runtimeMeta && typeof runtimeMeta === 'object') {
-      runtimeMeta.displayValue = 'Waiting for confirmation';
+      runtimeMeta.displayValue = displayTitle;
       runtimeMeta.actionFormulaInvocation = {
         pending: true,
         kind: 'confirm',
         formulaName: 'CONFIRM',
         message,
         media,
+        title: actionTitle,
+        actionTitle,
         actorId:
           options && typeof options === 'object'
             ? String(options.actionActorId || '').trim()
             : '',
-        statusText: 'Waiting for confirmation',
+        statusText: displayTitle,
         originLabel: `${String(sheetId || '').trim()}!${String(cellId || '').trim().toUpperCase()}`,
         deferredAction,
       };

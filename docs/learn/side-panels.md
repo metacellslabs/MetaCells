@@ -50,7 +50,7 @@ It shows pending and archived approvals. It is the right place to review output 
 Typical source formulas:
 
 ```text
-=CONFIRM("Approve this reply?", @DraftReply)
+=CONFIRM("Approve this reply?", @DraftReply, "", "Approve reply")
 ```
 
 ```text

@@ -38,7 +38,7 @@ This file is the routing map for documentation under `apps/app`. Use it during s
 
 - Update the smallest relevant canonical doc first.
 - Create a new doc only when the information does not fit an existing canonical page or would make it hard to scan.
-- Keep Docusaurus-visible user docs in files matched by `docs-site/docusaurus.config.cjs`.
+- Keep Docusaurus-visible user docs in files matched by `../../docs-site/docusaurus.config.cjs`.
 - Put learning content in `docs/learn/` when the goal is teaching how to work with the app rather than documenting one page or subsystem.
 - Keep archival RFCs, implementation plans, memory, and postmortems searchable in `docs/` even when they are not in the curated Docusaurus sidebar.
 - If a change affects multiple audiences, update one user-facing doc and one maintainer/operations doc rather than mixing concerns in a single section.
@@ -65,6 +65,6 @@ Use placeholders such as `<provider-api-key>`, `<oauth-client-secret>`, `<webhoo
 - Decide whether changes affect users, operators, maintainers, or future Codex sessions.
 - Route the update using the table above.
 - Apply the matching template where new content is needed.
-- Run `npm run docs:build` for Docusaurus-visible docs.
+- Run `npm run docs:build` from `apps/app` for Docusaurus-visible docs.
 - Run a focused secret scan over changed docs.
 - Mention changed docs and verification in the final response.

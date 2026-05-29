@@ -25,7 +25,7 @@ The example creates a client-facing website preview from notes, then adds approv
 8. Add an approval gate:
 
 ```text
-=CONFIRM("Approve this website preview?", @website_page)
+=CONFIRM("Approve this website preview?", @website_page, "", "Approve website")
 ```
 
 9. After approval, copy a public website link from the preview toolbar.
@@ -40,7 +40,7 @@ The example creates a client-facing website preview from notes, then adds approv
 Use these formulas first:
 
 - `=WEBSITE(description, [context...])` - create a previewable HTML page.
-- `=CONFIRM(message, [media], [channel_action])` - require human approval. [Подробнее >>](./app-help-reference/ai-operator-formulas.md#confirm)
+- `=CONFIRM(message, [media], [channel_action], [action_title])` - require human approval and optionally set the cell button label. [Подробнее >>](./app-help-reference/ai-operator-formulas.md#confirm)
 - `=SHORT(url)` - create a compact public link.
 - `=SHORT_STATS(shortlink, [full])` - measure a short link.
 - `=NEWFORMULA(name, inputs, outputs)` - package stable workflow logic.

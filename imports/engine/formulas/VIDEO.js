@@ -115,6 +115,7 @@ function buildPendingAttachment(name, statusText) {
       generated: true,
       pending: true,
       statusText: String(statusText || 'Generating video...'),
+      startedAt: new Date().toISOString(),
     })
   );
 }

@@ -16,7 +16,7 @@ Use them when a workflow needs more than one cell result.
 | Ranges | Tables and repeated records | `@A2:F30` |
 | Ref arrays | Multiple separate inputs or outputs | `[@brief,@policy,@tone]` |
 | Error fallback | User-safe output when a lookup or run fails | `=IFERROR(@Draft, "Needs review")` |
-| Review gates | Human approval before external use | `=CONFIRM("Approve?", @Draft)` [Подробнее >>](../app-help-reference/ai-operator-formulas.md#confirm) |
+| Review gates | Human approval before external use | `=CONFIRM("Approve?", @Draft, "", "Approve")` [Подробнее >>](../app-help-reference/ai-operator-formulas.md#confirm) |
 | Interactive runs | Human-in-the-loop refinement | `=INTERACT("Review @Draft", "Ask for missing facts")` [Подробнее >>](../app-help-reference/ai-operator-formulas.md#interact) |
 | Schedules | Repeatable future work | `=RUN_ON("monday 09:00", @WeeklyBrief)` |
 | Runtime packages | Reusable workflow formulas | `=NEWFORMULA("support_pack", @Input, @Output)` |
@@ -116,7 +116,7 @@ Use file formulas when the output should be downloaded, previewed, or attached t
 Generated file cells should usually be followed by a preview or approval step.
 
 ```text
-=CONFIRM("Approve this PDF?", @weekly_summary_pdf)
+=CONFIRM("Approve this PDF?", @weekly_summary_pdf, "", "Approve PDF")
 ```
 
 ## Human Gates

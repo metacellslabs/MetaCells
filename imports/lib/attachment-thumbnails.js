@@ -1,7 +1,7 @@
 export const ATTACHMENT_IMAGE_THUMBNAIL_VARIANTS = Object.freeze({
   cell: Object.freeze({
-    maxWidth: 64,
-    maxHeight: 64,
+    maxWidth: 128,
+    maxHeight: 128,
   }),
   preview: Object.freeze({
     maxWidth: 200,

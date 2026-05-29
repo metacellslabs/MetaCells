@@ -59,7 +59,7 @@ Generate an internal brief:
 Add a human gate before external use:
 
 ```text
-=CONFIRM("Approve renewal email?", @draft_email)
+=CONFIRM("Approve renewal email?", @draft_email, "", "Approve email")
 ```
 
 Package the workflow only after the inputs and outputs are stable:
@@ -151,7 +151,7 @@ Formula examples should be copyable, short, and safe:
 ```
 
 ```text
-=CONFIRM("Approve this customer message?", @Draft)
+=CONFIRM("Approve this customer message?", @Draft, "", "Approve message")
 ```
 
 ```text

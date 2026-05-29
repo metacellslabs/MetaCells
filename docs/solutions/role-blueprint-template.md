@@ -47,7 +47,7 @@ State the concrete result the automation should produce.
 ```
 
 ```text
-=CONFIRM("Approve this output?", @Draft)
+=CONFIRM("Approve this output?", @Draft, "", "Approve output")
 ```
 
 ```text

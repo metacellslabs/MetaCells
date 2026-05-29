@@ -32,6 +32,7 @@ import {
   getVoiceCallFeatureDisabledMessage,
   isVoiceCallFeatureEnabled,
 } from '../channels/voice-config.js';
+import { applySystemJobSettings } from '../jobs/system-policy.js';
 
 export { DEFAULT_AI_PROVIDERS, DEFAULT_BILLING_SETTINGS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
 
@@ -1386,7 +1387,7 @@ function normalizeChannels(channels) {
 function normalizeJobSettings(jobSettings) {
   const source =
     jobSettings && typeof jobSettings === 'object' ? jobSettings : {};
-  return {
+  return applySystemJobSettings({
     workerEnabled: source.workerEnabled !== false,
     aiChatConcurrency: Math.max(
       1,
@@ -1448,7 +1449,7 @@ function normalizeJobSettings(jobSettings) {
       parseInt(source.fileExtractHeartbeatIntervalMs, 10) ||
         DEFAULT_JOB_SETTINGS.fileExtractHeartbeatIntervalMs,
     ),
-  };
+  });
 }
 
 function normalizeHubPublishSettings(hubPublish) {

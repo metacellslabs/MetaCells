@@ -21,6 +21,7 @@ import {
   buildCellRenderModel,
   getVisibleAIFormulaPrompt,
 } from '../imports/ui/metacell/runtime/cell-render-model.js';
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 import { installLocalComputeMethods } from '../imports/ui/metacell/runtime/app-methods-local-compute.js';
 import {
   GridManager,
@@ -230,6 +231,19 @@ test('sheets.repairStuckCells marks non-final AI cells stale and cancels active 
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+    const videoJobId = await Jobs.insertAsync({
+      type: 'ai.generate_video',
+      status: JOB_STATUS.RUNNING,
+      payload: {
+        queueMeta: {
+          sheetDocumentId,
+          activeSheetId: 'sheet-1',
+          sourceCellId: 'A1',
+        },
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const result = await invokeMethod(
       'sheets.repairStuckCells',
@@ -243,12 +257,14 @@ test('sheets.repairStuckCells marks non-final AI cells stale and cancels active 
 
     assert.deepStrictEqual(result.targetCellIds, ['A1']);
     assert.deepStrictEqual(result.markedStaleCellIds, ['A1']);
-    assert.equal(result.cancelledJobCount, 1);
+    assert.equal(result.cancelledJobCount, 2);
     const repaired = await invokeMethod('sheets.one', sheetDocumentId);
     assert.equal(repaired.workbook.sheets['sheet-1'].cells.A1.state, 'stale');
     assert.equal(repaired.workbook.sheets['sheet-1'].cells.A1.displayValue, '');
     const job = await Jobs.findOneAsync(jobId);
     assert.equal(job.status, JOB_STATUS.CANCELLED);
+    const videoJob = await Jobs.findOneAsync(videoJobId);
+    assert.equal(videoJob.status, JOB_STATUS.CANCELLED);
   } finally {
     await Jobs.removeAsync({
       'payload.queueMeta.sheetDocumentId': sheetDocumentId,
@@ -1356,6 +1372,81 @@ test('render model shows VIDEO formulas as pending when runtime value is empty',
   assert.equal(model.displayValue, 'AI running');
   assert.equal(model.runStatus.reason, 'ai_running');
   assert.equal(model.showAISkeleton, false);
+});
+
+test('render model keeps Run visible for manual video waits without treating file as real', () => {
+  const pendingVideo =
+    '__ATTACHMENT__:{"name":"clip.mp4","type":"video/mp4","generated":true,"pending":true,"statusText":"(manual: click Update)"}';
+  const app = {
+    displayMode: 'values',
+    activeSheetId: 'sheet-1',
+    parseAttachmentSource(value) {
+      return parseAttachmentSourceValue(value);
+    },
+    isFormulaLikeRawValue(raw) {
+      return String(raw || '').trim().charAt(0) === '=';
+    },
+    getCellMeta() {
+      return null;
+    },
+    formulaEngine: {
+      collectCellDependencies() {
+        return [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'A1' }];
+      },
+    },
+    storage: {
+      getCellValue(_sheetId, cellId) {
+        return cellId === 'P5' ? '=VIDEO(@A1)' : 'Prompt';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+      getCellComputedValue(_sheetId, cellId) {
+        return cellId === 'P5' ? pendingVideo : '';
+      },
+      getCellState(_sheetId, cellId) {
+        return cellId === 'P5' ? 'pending' : 'resolved';
+      },
+      getCellError() {
+        return '';
+      },
+      getGeneratedCellSource() {
+        return '';
+      },
+      getCellSchedule() {
+        return null;
+      },
+      getCellPresentation() {
+        return {};
+      },
+      getCellFormat() {
+        return 'text';
+      },
+      getCellMeta() {
+        return null;
+      },
+      getCellVersionInfo() {
+        return {
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+          dependencySignature: '',
+        };
+      },
+    },
+    aiService: {
+      getMode() {
+        return 'manual';
+      },
+    },
+  };
+
+  const model = buildCellRenderModel(app, 'sheet-1', 'P5', {});
+
+  assert.equal(model.attachment.name, 'clip.mp4');
+  assert.equal(model.attachment.statusText, '(manual: click Update)');
+  assert.equal(model.manualRunControl.visible, true);
+  assert.equal(model.manualRunControl.label, 'Run');
 });
 
 test('server async settle recomputes downstream closure outside explicit targets', async () => {

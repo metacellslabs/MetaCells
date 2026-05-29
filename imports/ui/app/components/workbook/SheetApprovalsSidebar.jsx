@@ -36,8 +36,8 @@ export function SheetApprovalsSidebar({
       ? buildInteractRequestSourceLabel(activeInteractionRequest)
       : mode === 'archive'
         ? visibleApprovalRequests.length
-          ? `${visibleApprovalRequests.length} confirmed`
-          : 'No confirmed approvals'
+          ? `${visibleApprovalRequests.length} archived`
+          : 'No archived approvals'
         : visibleApprovalRequests.length
           ? `${visibleApprovalRequests.length} to decide`
           : 'No requests';
@@ -197,7 +197,8 @@ export function SheetApprovalsSidebar({
                       busy={busyApprovalRequestId === String(request._id || '')}
                       onRespond={onRespondToApprovalRequest}
                       onOpenOrigin={onOpenApprovalOrigin}
-                      showRespondActions={mode !== 'archive'}
+                      showRespondActions={mode !== 'archive' || request.status === 'cancelled'}
+                      showCancelAction={mode !== 'archive'}
                     />
                   )}
                 </div>
@@ -216,7 +217,7 @@ export function SheetApprovalsSidebar({
           ) : (
             <div className="sheet-approvals-sidebar__empty">
               {mode === 'archive'
-                ? 'No confirmed approvals.'
+                ? 'No archived approvals.'
                 : 'No requests.'}
             </div>
           )}

@@ -140,7 +140,7 @@ the client should ask a unified persona autocomplete provider for:
   source: "user" | "catalog",
   id: "persona_...",
   label: "@@Procurement Lead",
-  token: "@@persona:persona_...",
+  mentionToken: "@@persona:<persona-id>",
   displayName: "Procurement Lead",
   subtitle: "Catalog persona - B2B buyer",
   description: "Risk-aware buyer at a mid-market company",

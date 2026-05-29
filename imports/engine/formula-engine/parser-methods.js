@@ -334,6 +334,32 @@ export const parserMethods = {
             continue;
           }
           if (args.length === 3) {
+            if (this.isConfirmDeferredActionArgument(args[1])) {
+              out +=
+                'CONFIRM(' +
+                args[0] +
+                ', "", "", ' +
+                this.buildConfirmDeferredActionRawArgument(args[1]) +
+                ', ' +
+                args[2] +
+                ')';
+              i = endIndex + 1;
+              continue;
+            }
+            if (!this.isConfirmDeferredActionArgument(args[2])) {
+              out +=
+                'CONFIRM(' +
+                args[0] +
+                ', ' +
+                args[1] +
+                ', ' +
+                this.buildConfirmMediaRawArgument(args[1]) +
+                ', "", ' +
+                args[2] +
+                ')';
+              i = endIndex + 1;
+              continue;
+            }
             out +=
               'CONFIRM(' +
               args[0] +
@@ -343,6 +369,22 @@ export const parserMethods = {
               this.buildConfirmMediaRawArgument(args[1]) +
               ', ' +
               this.buildConfirmDeferredActionRawArgument(args[2]) +
+              ')';
+            i = endIndex + 1;
+            continue;
+          }
+          if (args.length === 4) {
+            out +=
+              'CONFIRM(' +
+              args[0] +
+              ', ' +
+              args[1] +
+              ', ' +
+              this.buildConfirmMediaRawArgument(args[1]) +
+              ', ' +
+              this.buildConfirmDeferredActionRawArgument(args[2]) +
+              ', ' +
+              args[3] +
               ')';
             i = endIndex + 1;
             continue;

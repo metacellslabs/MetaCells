@@ -27,6 +27,7 @@ Common actions:
 
 - `Cmd/Ctrl+K`: run the active manual AI update.
 - `Cmd/Ctrl+8`: rerun selected AI cell with refresh.
+- Manual mode cells that are waiting for calculation show `Run`; if upstream formula cells are also waiting, the cell shows `Run All` to run the incoming chain.
 - Cell Inspector: use `Run` or `Retry` when available.
 - Schedule dialog: use `Run now` for an active `RUN_AT` or `RUN_ON` schedule.
 - Mobile app: run an installed automation with declared inputs.
@@ -80,7 +81,7 @@ The schedule registers future work. It should not hide the workflow logic. Keep 
 Use review gates before risky actions:
 
 ```text
-=CONFIRM("Approve this report?", @report_pdf)
+=CONFIRM("Approve this report?", @report_pdf, "", "Approve report")
 ```
 
 ```text

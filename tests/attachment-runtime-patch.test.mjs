@@ -518,3 +518,79 @@ test('sheets.one recovers pending generated video value from completed AI job', 
   await Sheets.removeAsync({ _id: sheetDocumentId });
   await Jobs.removeAsync({ _id: jobId });
 });
+
+test('sheets.one explains missing generated video job as manual update action', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Generated video missing job recovery message',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        F7: {
+          source: '=video(@A1,@D7)',
+          value: '',
+          displayValue: '',
+          state: 'stale',
+          sourceType: 'formula',
+          sourceVersion: 1,
+          version: 1,
+        },
+      },
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+
+  const pendingAttachment = buildAttachmentSourceValue({
+    name: 'creating-content-used-to-feel-simple-now.mp4',
+    type: 'video/mp4',
+    content: '',
+    generated: true,
+    pending: true,
+    statusText: 'Generating video...',
+    startedAt: new Date(Date.now() - 30_000).toISOString(),
+    sheetDocumentId,
+    sheetId: 'sheet-1',
+    cellId: 'F7',
+  });
+  const pendingWorkbook = structuredClone(workbook);
+  pendingWorkbook.sheets['sheet-1'].cells.F7.value = pendingAttachment;
+  pendingWorkbook.sheets['sheet-1'].cells.F7.displayValue =
+    'creating-content-used-to-feel-simple-now.mp4';
+  pendingWorkbook.sheets['sheet-1'].cells.F7.state = 'pending';
+  pendingWorkbook.sheets['sheet-1'].cells.F7.computedVersion = 1;
+
+  await applyRuntimeWorkbookMutation({
+    sheetDocumentId,
+    activeSheetId: 'sheet-1',
+    previousWorkbook: workbook,
+    nextWorkbook: pendingWorkbook,
+  });
+
+  const recoveredSheet = await invokeMethod('sheets.one', sheetDocumentId);
+  const recoveredCell =
+    recoveredSheet?.workbook?.sheets?.['sheet-1']?.cells?.F7 || null;
+  const recoveredAttachment = parseAttachmentSourceValue(recoveredCell?.value || '');
+
+  assert.equal(recoveredCell?.source, '=video(@A1,@D7)');
+  assert.equal(recoveredCell?.state, 'error');
+  assert.equal(
+    recoveredCell?.error,
+    'Video generation has not started yet. Click Update to generate it.',
+  );
+  assert.ok(recoveredAttachment);
+  assert.equal(recoveredAttachment.pending, false);
+  assert.equal(
+    recoveredAttachment.error,
+    'Video generation has not started yet. Click Update to generate it.',
+  );
+
+  await Sheets.removeAsync({ _id: sheetDocumentId });
+});

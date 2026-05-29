@@ -612,6 +612,27 @@ METACELLS_NATS_URL=nats://nats:4222
 
 This creates a Postgres document store and initializes the app tables at startup.
 
+Optional system-level job policy overrides can be set in `.env` when production
+needs different retry/timeout behavior without changing database settings or
+code. Precedence is:
+
+```text
+METACELLS_JOBS_<JOB_TYPE>_* > METACELLS_<GROUP>_JOBS_* > METACELLS_JOBS_* > app settings/code defaults
+```
+
+Job type dots become underscores. For example, `ai.generate_video` can use:
+
+```env
+METACELLS_JOBS_AI_GENERATE_VIDEO_TIMEOUT_MS=900000
+METACELLS_JOBS_AI_GENERATE_VIDEO_CONCURRENCY=1
+```
+
+Available suffixes are `MAX_ATTEMPTS`, `RETRY_DELAY_MS`,
+`MAX_RETRY_DELAY_MS`, `BACKOFF_MULTIPLIER`, `TIMEOUT_MS`,
+`LEASE_TIMEOUT_MS`, `HEARTBEAT_INTERVAL_MS`, and `CONCURRENCY`. Group examples
+include `METACELLS_AI_JOBS_RETRY_DELAY_MS` and global defaults such as
+`METACELLS_JOBS_MAX_ATTEMPTS`.
+
 Start or update production with the server compose file:
 
 ```bash

@@ -63,7 +63,9 @@ Serve the built docs:
 npm run docs:serve
 ```
 
-`docs:start`, `docs:build`, and `docs:serve` regenerate `docs-site/static/search-index.json` before starting Docusaurus. The navbar search button and `Cmd+K` / `Ctrl+K` palette are implemented by `docs-site/src/js/global-search.js` and styled in `docs-site/src/css/custom.css`.
+`docs:start`, `docs:build`, and `docs:serve` run from `apps/app`, regenerate `../../docs-site/static/search-index.json`, and start the Docusaurus site stored at the MetaCells workspace root. The navbar search button and `Cmd+K` / `Ctrl+K` palette are implemented by `../../docs-site/src/js/global-search.js` and styled in `../../docs-site/src/css/custom.css`.
+
+The root `../../docs-site` directory is the Docusaurus site shell. It reads Markdown from `apps/app/docs` and uses the app dependency install through `../../docs-site/node_modules -> ../apps/app/node_modules`, so do not run a second Docusaurus install inside the site directory unless the dependency ownership model changes.
 
 ## Checks And Tests
 

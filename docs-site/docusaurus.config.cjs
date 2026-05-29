@@ -1,4 +1,8 @@
-const { themes: prismThemes } = require('prism-react-renderer');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+
+const appRequire = createRequire(path.resolve(__dirname, '../apps/app/package.json'));
+const { themes: prismThemes } = appRequire('prism-react-renderer');
 
 const config = {
   title: 'MetaCells Docs',
@@ -9,9 +13,11 @@ const config = {
   organizationName: 'metacellslabs',
   projectName: 'metacells-docs',
   onBrokenLinks: 'warn',
-  onBrokenMarkdownLinks: 'warn',
   markdown: {
     mermaid: true,
+    hooks: {
+      onBrokenMarkdownLinks: 'warn',
+    },
   },
   i18n: {
     defaultLocale: 'en',
@@ -22,10 +28,10 @@ const config = {
   },
   presets: [
     [
-      'classic',
+      appRequire.resolve('@docusaurus/preset-classic'),
       {
         docs: {
-          path: '../docs',
+          path: '../apps/app/docs',
           include: [
             'intro.md',
             'welcome.md',

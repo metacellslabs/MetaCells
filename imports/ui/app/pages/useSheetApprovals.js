@@ -93,6 +93,26 @@ export function useSheetApprovals({
   const [interactionDraft, setInteractionDraft] = useState('');
   const [interactionErrorText, setInteractionErrorText] = useState('');
 
+  const scrollApprovalRequestIntoView = useCallback((requestId) => {
+    const normalizedRequestId = String(requestId || '').trim();
+    if (!normalizedRequestId || typeof window === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      const node = approvalCardRefs.current[normalizedRequestId];
+      if (node && typeof node.scrollIntoView === 'function') {
+        node.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'nearest',
+        });
+      } else if (
+        approvalListRef.current &&
+        typeof approvalListRef.current.scrollTo === 'function'
+      ) {
+        approvalListRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  }, []);
+
   const loadApprovalRequests = useCallback(() => {
     if (!sheetId) {
       setApprovalRequests([]);
@@ -140,7 +160,7 @@ export function useSheetApprovals({
       return rpc('actions.listHistory', {
         actorId: DEFAULT_ACTION_ACTOR_ID,
         sheetDocumentId: sheetId,
-        status: 'confirmed',
+        statuses: ['confirmed', 'cancelled'],
         offset,
         limit: APPROVAL_ARCHIVE_PAGE_SIZE,
       })
@@ -301,23 +321,16 @@ export function useSheetApprovals({
     const requestId = String(pendingApprovalScrollRequestIdRef.current || '').trim();
     if (!requestId) return;
     const frameId = window.requestAnimationFrame(() => {
-      const node = approvalCardRefs.current[requestId];
-      if (node && typeof node.scrollIntoView === 'function') {
-        node.scrollIntoView({
-          behavior: 'smooth',
-          block: 'nearest',
-          inline: 'nearest',
-        });
-      } else if (
-        approvalListRef.current &&
-        typeof approvalListRef.current.scrollTo === 'function'
-      ) {
-        approvalListRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      scrollApprovalRequestIntoView(requestId);
       pendingApprovalScrollRequestIdRef.current = '';
     });
     return () => window.cancelAnimationFrame(frameId);
-  }, [isApprovalSidebarOpen, approvalRequests]);
+  }, [
+    approvalArchiveRequests,
+    approvalRequests,
+    isApprovalSidebarOpen,
+    scrollApprovalRequestIntoView,
+  ]);
 
   useEffect(() => {
     const unsubscribe = subscribeServerEvents((message) => {
@@ -363,6 +376,9 @@ export function useSheetApprovals({
         channel: 'desktop',
       });
       setApprovalRequests((current) => mergePendingActionRequest(current, updatedRequest));
+      if (approvalSidebarMode === 'archive') {
+        loadApprovalArchivePage({ offset: 0, append: false });
+      }
     } catch (error) {
       console.error('Failed to respond to approval request', error);
       setApprovalPendingErrorText(
@@ -371,7 +387,7 @@ export function useSheetApprovals({
     } finally {
       setBusyApprovalRequestId('');
     }
-  }, []);
+  }, [approvalSidebarMode, loadApprovalArchivePage]);
 
   const handleSendInteractionMessage = useCallback(
     async (request) => {
@@ -462,7 +478,7 @@ export function useSheetApprovals({
   );
 
   const handleOpenApprovalRequestForCell = useCallback(
-    (targetSheetId, targetCellId) => {
+    async (targetSheetId, targetCellId) => {
       const normalizedSheetId = String(targetSheetId || '').trim();
       const normalizedCellId = String(targetCellId || '').trim().toUpperCase();
       if (!normalizedCellId) return;
@@ -477,11 +493,34 @@ export function useSheetApprovals({
         if (matchingRequest.payload && matchingRequest.payload.interaction) {
           setActiveInteractionRequestId(String(matchingRequest._id || ''));
         }
+        setApprovalSidebarMode('pending');
+        setIsApprovalSidebarOpen(true);
+        return;
       }
-      setApprovalSidebarMode('pending');
+      setApprovalSidebarMode('archive');
       setIsApprovalSidebarOpen(true);
+      setActiveInteractionRequestId('');
+      const archiveItems = approvalArchiveRequests.length
+        ? approvalArchiveRequests
+        : (await loadApprovalArchivePage({ offset: 0, append: false })).items;
+      const matchingArchivedRequest = normalizeActionRequests(archiveItems).find(
+        (item) =>
+          String(item && item.sheetId ? item.sheetId : '').trim() === normalizedSheetId &&
+          String(item && item.cellId ? item.cellId : '').trim().toUpperCase() ===
+            normalizedCellId,
+      );
+      if (matchingArchivedRequest && matchingArchivedRequest._id) {
+        const requestId = String(matchingArchivedRequest._id || '');
+        pendingApprovalScrollRequestIdRef.current = requestId;
+        scrollApprovalRequestIntoView(requestId);
+      }
     },
-    [approvalRequests],
+    [
+      approvalArchiveRequests,
+      approvalRequests,
+      loadApprovalArchivePage,
+      scrollApprovalRequestIntoView,
+    ],
   );
 
   const handleToggleApprovalArchive = useCallback(() => {

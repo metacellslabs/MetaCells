@@ -25,6 +25,11 @@ function normalizeActionDisplayText(value, fallback = '') {
   return text;
 }
 
+function getRequestPayloadTitle(request) {
+  const payload = asPlainObject(asPlainObject(request).payload);
+  return normalizeText(payload.title);
+}
+
 export function isConfirmFormulaRaw(rawValue) {
   return /^\s*=\s*CONFIRM\s*\(/i.test(String(rawValue || ''));
 }
@@ -50,6 +55,9 @@ function getResolvedActionRequestValue(request) {
 function getResolvedActionRequestDisplayValue(request) {
   const source = asPlainObject(request);
   const result = asPlainObject(source.result);
+  const status = normalizeText(source.status).toLowerCase();
+  if (status === 'confirmed') return 'Confirmed';
+  if (status === 'cancelled') return 'Rejected';
   return (
     normalizeText(result.finalDisplayValue) ||
     normalizeText(source.statusText) ||
@@ -84,7 +92,7 @@ export async function resolveActionFormulaInvocation(input) {
     return {
       pending: false,
       computedValue: kind === 'confirm' ? false : '',
-      displayValue: '',
+      displayValue: getResolvedActionRequestDisplayValue(normalizedRequest),
       request: normalizedRequest,
     };
   }
@@ -93,7 +101,11 @@ export async function resolveActionFormulaInvocation(input) {
     computedValue: kind === 'confirm' ? false : '',
     displayValue:
       normalizeActionDisplayText(
-        normalizedRequest.statusText || source.statusText,
+        getRequestPayloadTitle(normalizedRequest) ||
+          normalizedRequest.statusText ||
+          source.title ||
+          source.actionTitle ||
+          source.statusText,
         isInteractionRequestKind(kind) ? 'Check result' : 'Confirm or cancel',
       ),
     request: normalizedRequest,
@@ -127,6 +139,14 @@ export function applyActionFormulaRuntimeMeta(result, runtimeMeta) {
           output.displayValue || previous.statusText,
           'Check result',
         ),
+      title:
+        normalizeText(request.payload && request.payload.title) ||
+        normalizeText(previous.title) ||
+        normalizeText(previous.actionTitle),
+      actionTitle:
+        normalizeText(request.payload && request.payload.title) ||
+        normalizeText(previous.actionTitle) ||
+        normalizeText(previous.title),
       interactionSpec:
         request.payload && request.payload.interaction
           ? request.payload.interaction

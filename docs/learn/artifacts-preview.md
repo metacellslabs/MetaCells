@@ -121,7 +121,7 @@ Use preview before approval:
 5. Add `CONFIRM` before external use.
 
 ```text
-=CONFIRM("Approve this generated report?", @report_pdf)
+=CONFIRM("Approve this generated report?", @report_pdf, "", "Approve report")
 ```
 
 ## Safety Rules

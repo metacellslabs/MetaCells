@@ -58,7 +58,7 @@ Use review before anything leaves the workbook.
 Example:
 
 ```text
-=CONFIRM("Approve this customer reply?", @DraftReply)
+=CONFIRM("Approve this customer reply?", @DraftReply, "", "Approve reply")
 ```
 
 Use this before sending, publishing, updating records, deleting data, or spending money.

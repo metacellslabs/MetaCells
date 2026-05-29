@@ -66,6 +66,6 @@ Before ending a code-changing session:
 - Route the update through `docs/miscellaneous/documentation-structure.md`.
 - Update the smallest relevant doc file using a `docs/templates/` template when new content is needed.
 - Add Puppeteer screenshots for UI docs and copyable formula examples for formula docs where they materially improve the documentation.
-- Run `npm run docs:build` when documentation structure or Docusaurus config changed.
+- Run `npm run docs:build` from `apps/app` when documentation structure or root `../../docs-site` Docusaurus config changed.
 - Run the repo secret scanner or a focused grep when docs mention env, auth, credentials, providers, webhooks, tokens, or billing.
 - Mention any docs intentionally left unchanged in the final response.

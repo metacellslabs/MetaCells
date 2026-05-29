@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { isTauriDesktopApp } from '../../../metacell/runtime/browser-runtime.js';
 import { ServiceBadge } from '../icons/ServiceBadge.jsx';
 
@@ -114,47 +114,6 @@ export function WorkbookAssistantPanel({ workbookUiState, appRef }) {
   const isBusy = assistantUi ? assistantUi.busy === true : false;
   const draftValue = assistantUi ? String(assistantUi.draft || '') : '';
   const fileInputRef = useRef(null);
-  const panelRef = useRef(null);
-  const dragStateRef = useRef(null);
-  const [panelOffset, setPanelOffset] = useState({ x: 0, y: 0 });
-
-  useEffect(() => {
-    const handlePointerMove = (event) => {
-      const dragState = dragStateRef.current;
-      if (!dragState) return;
-      const viewportWidth =
-        window.innerWidth || document.documentElement.clientWidth || 0;
-      const viewportHeight =
-        window.innerHeight || document.documentElement.clientHeight || 0;
-      const nextLeft = dragState.left + (event.clientX - dragState.startX);
-      const nextTop = dragState.top + (event.clientY - dragState.startY);
-      const minLeft = 8;
-      const minTop = 8;
-      const maxLeft = Math.max(minLeft, viewportWidth - dragState.width - 8);
-      const maxTop = Math.max(minTop, viewportHeight - dragState.height - 8);
-      const clampedLeft = Math.min(Math.max(nextLeft, minLeft), maxLeft);
-      const clampedTop = Math.min(Math.max(nextTop, minTop), maxTop);
-      setPanelOffset({
-        x: dragState.originX + (clampedLeft - dragState.left),
-        y: dragState.originY + (clampedTop - dragState.top),
-      });
-    };
-
-    const handlePointerUp = () => {
-      dragStateRef.current = null;
-      document.body.classList.remove('assistant-chat-dragging');
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-      document.body.classList.remove('assistant-chat-dragging');
-    };
-  }, []);
 
   const handleClose = () => {
     if (appRef && appRef.current && typeof appRef.current.hideAssistantPanel === 'function') {
@@ -215,43 +174,12 @@ export function WorkbookAssistantPanel({ workbookUiState, appRef }) {
     }
   };
 
-  const handlePanelDragStart = (event) => {
-    if (event.button !== 0) return;
-    if (
-      event.target &&
-      event.target.closest &&
-      event.target.closest('button, select, input, textarea, label')
-    ) {
-      return;
-    }
-    const panel = panelRef.current;
-    if (!panel) return;
-    const rect = panel.getBoundingClientRect();
-    dragStateRef.current = {
-      startX: event.clientX,
-      startY: event.clientY,
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-      originX: panelOffset.x,
-      originY: panelOffset.y,
-    };
-    document.body.classList.add('assistant-chat-dragging');
-    event.preventDefault();
-  };
-
   return (
     <div
-      ref={panelRef}
-      className="assistant-chat-panel"
-      hidden={!isOpen}
-      style={{
-        display: isOpen ? 'flex' : 'none',
-        transform: `translate(${panelOffset.x}px, ${panelOffset.y}px)`,
-      }}
+      className={`assistant-chat-panel${isOpen ? ' is-open' : ''}`}
+      aria-hidden={isOpen ? 'false' : 'true'}
     >
-      <div className="assistant-chat-head" onPointerDown={handlePanelDragStart}>
+      <div className="assistant-chat-head">
         <div className="assistant-chat-title-wrap">
           <h2>AI Assistant</h2>
         </div>

@@ -52,6 +52,11 @@ const SheetWorkbookViewport = lazy(() =>
     default: module.SheetWorkbookViewport,
   })),
 );
+const WorkbookAssistantPanel = lazy(() =>
+  import('../components/workbook/WorkbookAssistantPanel.jsx').then((module) => ({
+    default: module.WorkbookAssistantPanel,
+  })),
+);
 const WorkbookTabBar = lazy(() =>
   import('../components/workbook/WorkbookShellBits.jsx').then((module) => ({
     default: module.WorkbookTabBar,
@@ -166,9 +171,15 @@ export function SheetPage({
   const channelRefreshTimerRef = useRef(null);
   const retryStuckTimerRef = useRef(null);
   const retryStuckRunIdRef = useRef(0);
+  const sidebarOpenStateRef = useRef({
+    assistant: false,
+    approvals: false,
+    inspector: false,
+  });
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
   const [isCellInspectorOpen, setIsCellInspectorOpen] = useState(false);
+  const [activeWorkbookSidebar, setActiveWorkbookSidebar] = useState('');
   const [isRenaming, setIsRenaming] = useState(false);
   const [bgColorCustomValue, setBgColorCustomValue] = useState('#fff7cc');
   const [retryStuckUiState, setRetryStuckUiState] = useState({
@@ -342,6 +353,11 @@ export function SheetPage({
     appRef,
     deferInitialLoad: true,
   });
+  const assistantUi =
+    workbookUiState && workbookUiState.assistantUi
+      ? workbookUiState.assistantUi
+      : null;
+  const isAssistantPanelOpen = assistantUi ? assistantUi.open === true : false;
   const publishFlow = useSheetPublishFlow({
     sheetId,
     workbookName,
@@ -360,6 +376,36 @@ export function SheetPage({
       }
     };
   }, []);
+
+  useEffect(() => {
+    const nextOpenState = {
+      assistant: isAssistantPanelOpen,
+      approvals: approvals.isApprovalSidebarOpen,
+      inspector: isCellInspectorOpen,
+    };
+    const previousOpenState = sidebarOpenStateRef.current;
+    const newlyOpened = ['assistant', 'approvals', 'inspector'].filter(
+      (sidebar) => nextOpenState[sidebar] && !previousOpenState[sidebar],
+    );
+    sidebarOpenStateRef.current = nextOpenState;
+
+    if (newlyOpened.length) {
+      setActiveWorkbookSidebar(newlyOpened[newlyOpened.length - 1]);
+      return;
+    }
+    if (!activeWorkbookSidebar || !nextOpenState[activeWorkbookSidebar]) {
+      setActiveWorkbookSidebar(
+        ['assistant', 'approvals', 'inspector'].find(
+          (sidebar) => nextOpenState[sidebar],
+        ) || '',
+      );
+    }
+  }, [
+    activeWorkbookSidebar,
+    approvals.isApprovalSidebarOpen,
+    isAssistantPanelOpen,
+    isCellInspectorOpen,
+  ]);
 
   useEffect(() => {
     const unsubscribe = subscribeServerEvents((message) => {
@@ -1410,6 +1456,17 @@ export function SheetPage({
     appRef.current.downloadRegionRecording();
   };
 
+  const isAssistantSidebarActive =
+    activeWorkbookSidebar === 'assistant' && isAssistantPanelOpen;
+  const isApprovalsSidebarActive =
+    activeWorkbookSidebar === 'approvals' && approvals.isApprovalSidebarOpen;
+  const isCellInspectorSidebarActive =
+    activeWorkbookSidebar === 'inspector' && isCellInspectorOpen;
+  const isWorkbookSidebarOpen =
+    isAssistantSidebarActive ||
+    isApprovalsSidebarActive ||
+    isCellInspectorSidebarActive;
+
   return (
     <Suspense
       fallback={
@@ -1418,7 +1475,7 @@ export function SheetPage({
     >
       <div
         className={`sheet-page-shell${publishedMode ? ' is-published-report' : ''}${
-          isCellInspectorOpen ? ' is-cell-inspector-open' : ''
+          isWorkbookSidebarOpen ? ' is-workbook-sidebar-open' : ''
         }`}
       >
         <header className="sheet-chrome">
@@ -1508,36 +1565,54 @@ export function SheetPage({
             onExportPdf={handleExportPdf}
           />
         </main>
-        <SheetApprovalsSidebar
-          isOpen={approvals.isApprovalSidebarOpen}
-          mode={approvals.approvalSidebarMode}
-          activeInteractionRequest={approvals.activeInteractionRequest}
-          visibleApprovalRequests={approvals.visibleApprovalRequests}
-          isLoadingVisibleApprovalRequests={approvals.isLoadingVisibleApprovalRequests}
-          visibleApprovalErrorText={approvals.visibleApprovalErrorText}
-          busyApprovalRequestId={approvals.busyApprovalRequestId}
-          interactionDraft={approvals.interactionDraft}
-          interactionErrorText={approvals.interactionErrorText}
-          approvalArchiveHasMore={approvals.approvalArchiveHasMore}
-          isLoadingMoreApprovalArchive={approvals.isLoadingMoreApprovalArchive}
-          approvalListRef={approvals.approvalListRef}
-          approvalCardRefs={approvals.approvalCardRefs}
-          setInteractionDraft={approvals.setInteractionDraft}
-          setActiveInteractionRequestId={approvals.setActiveInteractionRequestId}
-          onSendInteractionMessage={approvals.handleSendInteractionMessage}
-          onRespondToApprovalRequest={approvals.handleRespondToApprovalRequest}
-          onOpenApprovalOrigin={approvals.handleOpenApprovalOrigin}
-          onToggleApprovalArchive={approvals.handleToggleApprovalArchive}
-          onLoadMoreApprovalArchive={approvals.handleLoadMoreApprovalArchive}
-          onClose={approvals.handleCloseApprovalSidebar}
-          onBackFromInteraction={approvals.handleBackFromInteraction}
-        />
-        <WorkbookCellInspectorSidebar
-          isOpen={isCellInspectorOpen}
-          workbookUiState={workbookUiState}
-          appRef={appRef}
-          onClose={handleCloseCellInspector}
-        />
+        <aside
+          className={`workbook-sidebar-container${
+            isWorkbookSidebarOpen ? ' is-open' : ''
+          }`}
+          aria-hidden={isWorkbookSidebarOpen ? 'false' : 'true'}
+          aria-label="Workbook sidebar"
+        >
+          {isAssistantSidebarActive ? (
+            <WorkbookAssistantPanel
+              workbookUiState={workbookUiState}
+              appRef={appRef}
+            />
+          ) : null}
+          {isApprovalsSidebarActive ? (
+            <SheetApprovalsSidebar
+              isOpen={true}
+              mode={approvals.approvalSidebarMode}
+              activeInteractionRequest={approvals.activeInteractionRequest}
+              visibleApprovalRequests={approvals.visibleApprovalRequests}
+              isLoadingVisibleApprovalRequests={approvals.isLoadingVisibleApprovalRequests}
+              visibleApprovalErrorText={approvals.visibleApprovalErrorText}
+              busyApprovalRequestId={approvals.busyApprovalRequestId}
+              interactionDraft={approvals.interactionDraft}
+              interactionErrorText={approvals.interactionErrorText}
+              approvalArchiveHasMore={approvals.approvalArchiveHasMore}
+              isLoadingMoreApprovalArchive={approvals.isLoadingMoreApprovalArchive}
+              approvalListRef={approvals.approvalListRef}
+              approvalCardRefs={approvals.approvalCardRefs}
+              setInteractionDraft={approvals.setInteractionDraft}
+              setActiveInteractionRequestId={approvals.setActiveInteractionRequestId}
+              onSendInteractionMessage={approvals.handleSendInteractionMessage}
+              onRespondToApprovalRequest={approvals.handleRespondToApprovalRequest}
+              onOpenApprovalOrigin={approvals.handleOpenApprovalOrigin}
+              onToggleApprovalArchive={approvals.handleToggleApprovalArchive}
+              onLoadMoreApprovalArchive={approvals.handleLoadMoreApprovalArchive}
+              onClose={approvals.handleCloseApprovalSidebar}
+              onBackFromInteraction={approvals.handleBackFromInteraction}
+            />
+          ) : null}
+          {isCellInspectorSidebarActive ? (
+            <WorkbookCellInspectorSidebar
+              isOpen={true}
+              workbookUiState={workbookUiState}
+              appRef={appRef}
+              onClose={handleCloseCellInspector}
+            />
+          ) : null}
+        </aside>
         <footer className="sheet-footer">
           <WorkbookTabBar
             workbookUiState={workbookUiState}

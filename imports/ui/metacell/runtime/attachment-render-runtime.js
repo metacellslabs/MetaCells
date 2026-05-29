@@ -56,6 +56,32 @@ function getAttachmentPreviewKind(meta) {
   return '';
 }
 
+function isManualGeneratedPendingAttachment(meta) {
+  var source = meta && typeof meta === 'object' ? meta : {};
+  var status = String(source.statusText || '').trim().toLowerCase();
+  return !!(
+    source.generated === true &&
+    source.pending === true &&
+    status === '(manual: click update)'
+  );
+}
+
+function renderAttachmentIconSvg(kind) {
+  if (kind === 'video') {
+    return (
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
+      "<path d='M15 10l4.55-2.28A1 1 0 0 1 21 8.62v6.76a1 1 0 0 1-1.45.9L15 14' />" +
+      "<rect x='3' y='6' width='12' height='12' rx='2' />" +
+      '</svg>'
+    );
+  }
+  return (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
+    "<path d='m21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.82l8.49-8.48' />" +
+    '</svg>'
+  );
+}
+
 function base64EncodeUtf8(value) {
   var text = String(value == null ? '' : value);
   if (typeof window !== 'undefined' && typeof window.btoa === 'function') {
@@ -116,6 +142,7 @@ export function renderAttachmentValue(grid, attachment) {
   var status = getAttachmentStatusLabel(meta);
   var name = grid.escapeHtml(String(label || ''));
   var previewUrl = buildAttachmentPreviewHref(grid, meta, 'preview');
+  var cellThumbnailUrl = getAttachmentThumbnailHref(meta, 'cell');
   var cellPreviewUrl = buildAttachmentPreviewHref(grid, meta, 'cell');
   var downloadUrl = buildAttachmentHref(grid, meta);
   var hasDirectFileUrl = !!String(
@@ -123,7 +150,32 @@ export function renderAttachmentValue(grid, attachment) {
   ).trim();
   var isImage =
     String(meta.type || '').toLowerCase().indexOf('image/') === 0 && !!previewUrl;
+  var isVideo =
+    String(meta.type || '').toLowerCase().indexOf('video/') === 0 &&
+    (!!cellThumbnailUrl || !!downloadUrl);
   if (pending || failed || placeholder || info) {
+    var manualGeneratedPending = isManualGeneratedPendingAttachment(meta);
+    if (manualGeneratedPending) {
+      var manualKind =
+        String(meta.type || '').toLowerCase().indexOf('video/') === 0
+          ? 'video'
+          : '';
+      var manualLabel =
+        manualKind === 'video'
+          ? 'Video will be generated after Run'
+          : 'Attachment will be generated after Run';
+      return (
+        "<div class='attachment-chip pending generated-pending manual-generated-pending media-intent full'><button type='button' class='attachment-select' disabled aria-disabled='true' title='" +
+        grid.escapeHtml(manualLabel) +
+        "' aria-label='" +
+        grid.escapeHtml(manualLabel) +
+        "'>" +
+        "<span class='attachment-select-icon' aria-hidden='true'>" +
+        renderAttachmentIconSvg(manualKind) +
+        '</span>' +
+        '</button></div>'
+      );
+    }
     var escapedStatus = grid.escapeHtml(String(status || 'Choose file'));
     var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
     var isInformational = !pending && !failed && !placeholder && !!info;
@@ -147,7 +199,7 @@ export function renderAttachmentValue(grid, attachment) {
       "<span class='attachment-select-icon' aria-hidden='true'>" +
       (isInformational
         ? '(i)'
-        : "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='m21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.82l8.49-8.48' /></svg>") +
+        : renderAttachmentIconSvg('')) +
       '</span>' +
       "<span class='attachment-select-text'>" +
       "<span class='attachment-select-label'>" +
@@ -165,22 +217,26 @@ export function renderAttachmentValue(grid, attachment) {
       grid,
       meta,
       name,
+      cellThumbnailUrl,
       cellPreviewUrl,
       previewUrl,
       downloadUrl,
       hasDirectFileUrl,
       isImage,
+      isVideo,
     );
   }
   return renderStandardAttachmentChip(
     grid,
     meta,
     name,
+    cellThumbnailUrl,
     cellPreviewUrl,
     previewUrl,
     downloadUrl,
     hasDirectFileUrl,
     isImage,
+    isVideo,
   );
 }
 
@@ -188,16 +244,20 @@ function renderStandardAttachmentChip(
   grid,
   meta,
   name,
+  cellThumbnailUrl,
   cellPreviewUrl,
   previewUrl,
   downloadUrl,
   hasDirectFileUrl,
   isImage,
+  isVideo,
 ) {
   var previewKind = getAttachmentPreviewKind(meta);
   var previewDisplayUrl = previewKind === 'image' ? previewUrl : downloadUrl;
   var previewSourceUrl = downloadUrl || previewUrl;
-  var inlinePreviewUrl = cellPreviewUrl || previewUrl;
+  var inlinePreviewUrl = cellThumbnailUrl || cellPreviewUrl || previewUrl;
+  var inlineVideoUrl = isVideo && !cellThumbnailUrl ? downloadUrl : '';
+  var hasInlinePreview = isImage || isVideo;
   var previewAttrs =
     previewKind && (previewDisplayUrl || previewSourceUrl)
       ? " data-preview-kind='" +
@@ -214,18 +274,23 @@ function renderStandardAttachmentChip(
     isImage || !!String(meta.content || '').trim();
   return (
     "<div class='attachment-chip" +
-    (isImage ? ' has-image-preview has-inline-image' : '') +
+    (hasInlinePreview ? ' has-image-preview has-inline-image' : '') +
     "' data-full-name='" +
     (name || 'Attached file') +
     "'>" +
     "<button type='button' class='attachment-select'" +
     previewAttrs +
-    (isImage
-      ? " style=\"background-image:url('" +
-        grid.escapeHtml(inlinePreviewUrl) +
-        "')\""
-      : '') +
     '>' +
+    (hasInlinePreview && !inlineVideoUrl
+      ? "<span class='attachment-inline-thumbnail' aria-hidden='true'><img src='" +
+        grid.escapeHtml(inlinePreviewUrl) +
+        "' alt='' /></span>"
+      : '') +
+    (inlineVideoUrl
+      ? "<span class='attachment-video-inline-preview' aria-hidden='true'><video src='" +
+        grid.escapeHtml(inlineVideoUrl) +
+        "#t=0.1' muted playsinline preload='metadata'></video></span>"
+      : '') +
     "<span class='attachment-select-icon' aria-hidden='true'>" +
     "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
     "<path d='m21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.82l8.49-8.48' />" +

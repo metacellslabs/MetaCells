@@ -161,10 +161,16 @@ async function capturePageState(page, options = {}) {
       }
 
       function readInjectedAccessToken() {
-        if (!authSessionJson) return '';
+        if (authSessionJson) {
+          try {
+            window.localStorage.setItem(authStorageKey, authSessionJson);
+            const parsed = JSON.parse(authSessionJson);
+            return String((parsed && parsed.accessToken) || '').trim();
+          } catch (_error) {}
+        }
         try {
-          window.localStorage.setItem(authStorageKey, authSessionJson);
-          const parsed = JSON.parse(authSessionJson);
+          const stored = window.localStorage.getItem(authStorageKey);
+          const parsed = stored ? JSON.parse(stored) : null;
           return String((parsed && parsed.accessToken) || '').trim();
         } catch (_error) {
           return '';

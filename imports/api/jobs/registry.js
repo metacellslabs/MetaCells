@@ -6,6 +6,10 @@ import {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_TIMEOUT_MS,
 } from './constants.js';
+import {
+  applySystemJobRetryPolicy,
+  resolveSystemJobPolicyValue,
+} from './system-policy.js';
 
 const jobHandlers = new Map();
 
@@ -32,7 +36,7 @@ export function getHandlerRetryPolicy(type) {
     handler.retryPolicy && typeof handler.retryPolicy === 'object'
       ? handler.retryPolicy
       : {};
-  return {
+  const resolved = {
     maxAttempts: Math.max(
       1,
       resolveHandlerValue(
@@ -62,11 +66,19 @@ export function getHandlerRetryPolicy(type) {
       ),
     ),
   };
+  return applySystemJobRetryPolicy(type, resolved);
 }
 
 export function getHandlerConcurrency(type) {
   const handler = ensureHandler(type);
-  return Math.max(1, resolveHandlerValue(handler.concurrency, type, 1));
+  return Math.max(
+    1,
+    resolveSystemJobPolicyValue(
+      type,
+      'concurrency',
+      resolveHandlerValue(handler.concurrency, type, 1),
+    ),
+  );
 }
 
 export function getHandlerMaxAttempts(type) {
@@ -81,7 +93,11 @@ export function getHandlerLeaseTimeoutMs(type) {
   const handler = ensureHandler(type);
   return Math.max(
     1_000,
-    resolveHandlerValue(handler.leaseTimeoutMs, type, DEFAULT_LEASE_TIMEOUT_MS),
+    resolveSystemJobPolicyValue(
+      type,
+      'leaseTimeoutMs',
+      resolveHandlerValue(handler.leaseTimeoutMs, type, DEFAULT_LEASE_TIMEOUT_MS),
+    ),
   );
 }
 
@@ -89,10 +105,14 @@ export function getHandlerHeartbeatIntervalMs(type) {
   const handler = ensureHandler(type);
   const requested = Math.max(
     500,
-    resolveHandlerValue(
-      handler.heartbeatIntervalMs,
+    resolveSystemJobPolicyValue(
       type,
-      DEFAULT_HEARTBEAT_INTERVAL_MS,
+      'heartbeatIntervalMs',
+      resolveHandlerValue(
+        handler.heartbeatIntervalMs,
+        type,
+        DEFAULT_HEARTBEAT_INTERVAL_MS,
+      ),
     ),
   );
   return Math.min(
@@ -105,7 +125,11 @@ export function getHandlerTimeoutMs(type) {
   const handler = ensureHandler(type);
   return Math.max(
     1_000,
-    resolveHandlerValue(handler.timeoutMs, type, DEFAULT_TIMEOUT_MS),
+    resolveSystemJobPolicyValue(
+      type,
+      'timeoutMs',
+      resolveHandlerValue(handler.timeoutMs, type, DEFAULT_TIMEOUT_MS),
+    ),
   );
 }
 

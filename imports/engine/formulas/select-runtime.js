@@ -1,19 +1,8 @@
 export const SELECT_DISPLAY_PREFIX = '__SELECT__:';
-
-function parseAttachmentSource(value) {
-  const text = String(value == null ? '' : value);
-  if (text.indexOf('__ATTACHMENT__:') !== 0) return null;
-  try {
-    const parsed = JSON.parse(text.slice('__ATTACHMENT__:'.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
-function serializeAttachmentSource(attachment) {
-  return '__ATTACHMENT__:' + JSON.stringify(attachment || {});
-}
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../attachment-source.js';
 
 function inferAttachmentKind(attachment) {
   const source = attachment && typeof attachment === 'object' ? attachment : {};
@@ -58,9 +47,9 @@ function normalizeSelectOptionItem(value) {
     const attachment =
       source.attachment && typeof source.attachment === 'object'
         ? source.attachment
-        : parseAttachmentSource(source.value);
+        : parseAttachmentSourceValue(source.value);
     const itemValue = attachment
-      ? String(source.value || serializeAttachmentSource(attachment))
+      ? String(source.value || buildAttachmentSourceValue(attachment))
       : String(source.value == null ? source.label || '' : source.value);
     const label = attachment
       ? inferAttachmentLabel(attachment, source.label || itemValue)
@@ -80,7 +69,7 @@ function normalizeSelectOptionItem(value) {
 
   const text = String(value == null ? '' : value).trim();
   if (!text) return null;
-  const attachment = parseAttachmentSource(text);
+  const attachment = parseAttachmentSourceValue(text);
   if (attachment) {
     return {
       label: inferAttachmentLabel(attachment, text),

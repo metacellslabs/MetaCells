@@ -168,6 +168,7 @@ export function buildActionFormulaInvocationCacheKey({
     formulaName: String(payload.formulaName || '').trim(),
     actorId: String(payload.actorId || '').trim(),
     statusText: String(payload.statusText || '').trim(),
+    title: String(payload.title || payload.actionTitle || '').trim(),
     originLabel: String(payload.originLabel || '').trim(),
     actionRequestId: String(payload.actionRequestId || '').trim(),
     requestKey: String(payload.requestKey || '').trim(),

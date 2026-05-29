@@ -2,6 +2,7 @@ import { debugLog } from '../../../lib/debug-log.js';
 import { recordAIProfileEvent } from '../../ai/profile-events.js';
 import { getJobsBackendKind } from '../backend.js';
 import { JOB_STATUS, DEFAULT_RETRY_DELAY_MS, DEFAULT_TIMEOUT_MS } from '../constants.js';
+import { applySystemJobRetryPolicy } from '../system-policy.js';
 import {
   appendDeadLetter,
   appendJobLog,
@@ -445,25 +446,23 @@ export async function executeJetStreamDeliveredJob(type, delivery, handler, opti
       options.retryPolicy && typeof options.retryPolicy === 'object'
         ? options.retryPolicy
         : {};
-    const maxAttempts = Math.max(
-      1,
-      parseInt(runningJob.maxAttempts, 10) || retryPolicy.maxAttempts || 1,
-    );
-    const retryDelayMs = Math.max(
-      250,
-      parseInt(runningJob.retryDelayMs, 10) ||
+    const effectiveRetryPolicy = applySystemJobRetryPolicy(runningJob.type, {
+      ...retryPolicy,
+      maxAttempts:
+        parseInt(runningJob.maxAttempts, 10) || retryPolicy.maxAttempts || 1,
+      retryDelayMs:
+        parseInt(runningJob.retryDelayMs, 10) ||
         retryPolicy.retryDelayMs ||
         DEFAULT_RETRY_DELAY_MS,
-    );
+    });
+    const maxAttempts = effectiveRetryPolicy.maxAttempts;
+    const retryDelayMs = effectiveRetryPolicy.retryDelayMs;
     const attempts = Math.max(1, Number(runningJob.attempts) || 1);
     const nextDelayMs = Math.min(
-      Math.max(250, retryPolicy.maxRetryDelayMs || 60_000),
+      effectiveRetryPolicy.maxRetryDelayMs,
       Math.round(
         retryDelayMs *
-          Math.pow(
-            Math.max(1, Number(retryPolicy.backoffMultiplier) || 1.75),
-            Math.max(0, attempts - 1),
-          ),
+          Math.pow(effectiveRetryPolicy.backoffMultiplier, Math.max(0, attempts - 1)),
       ),
     );
     if ((runningJob.attempts || 0) < maxAttempts) {

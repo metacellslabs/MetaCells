@@ -73,7 +73,7 @@ Create generated files from workbook content:
 Ask a person before using an output:
 
 ```text
-=CONFIRM("Approve this reply?", @DraftReply)
+=CONFIRM("Approve this reply?", @DraftReply, "", "Approve reply")
 ```
 
 Use review formulas before external sends, public publishing, destructive actions, or record updates.

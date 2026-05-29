@@ -42,7 +42,7 @@ Write a concise support reply using @customer_issue and @B1. Do not promise a re
 7. Add a review gate in `B3`.
 
 ```text
-=CONFIRM("Approve this support reply?", @B2)
+=CONFIRM("Approve this support reply?", @B2, "", "Approve reply")
 ```
 
 8. Add an operator fallback in `B4`.

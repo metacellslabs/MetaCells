@@ -21,7 +21,7 @@ Summarize @brief and @source_file into: facts, risks, next actions.
 6. In `C1`, add an approval gate:
 
 ```text
-=CONFIRM("Approve this report summary?", @summary_text)
+=CONFIRM("Approve this report summary?", @summary_text, "", "Approve summary")
 ```
 
 7. Create a report tab.

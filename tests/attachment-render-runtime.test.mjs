@@ -35,6 +35,32 @@ test('renderAttachmentValue disables generated pending attachments', () => {
   assert.match(html, /Generating video\.\.\./);
 });
 
+test('renderAttachmentValue shows only media intent for manual generated video waits', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'clip.mp4',
+      type: 'video/mp4',
+      generated: true,
+      pending: true,
+      statusText: '(manual: click Update)',
+    },
+  );
+
+  assert.match(html, /manual-generated-pending media-intent/);
+  assert.match(html, /Video will be generated after Run/);
+  assert.match(html, /<rect x='3' y='6' width='12' height='12' rx='2'/);
+  assert.doesNotMatch(html, /clip\.mp4/);
+  assert.doesNotMatch(html, /manual: click Update/);
+  assert.doesNotMatch(html, /data-full-name/);
+  assert.doesNotMatch(html, /attachment-select-label/);
+  assert.doesNotMatch(html, /attachment-select-status/);
+});
+
 test('renderAttachmentValue keeps upload pending attachments selectable', () => {
   const html = renderAttachmentValue(
     {
@@ -297,10 +323,114 @@ test('renderAttachmentValue uses cell thumbnails inline and preview thumbnails f
       },
     );
 
-    assert.match(html, /background-image:url\('\/artifacts\/cell-art\?access_token=user-access-token'\)/);
+    assert.match(html, /class='attachment-inline-thumbnail'/);
+    assert.match(html, /<img src='\/artifacts\/cell-art\?access_token=user-access-token'/);
     assert.match(html, /data-preview-url='\/artifacts\/preview-art\?access_token=user-access-token'/);
     assert.match(html, /data-preview-source-url='\/artifacts\/original-art\?access_token=user-access-token'/);
-    assert.match(html, /<img src='\/artifacts\/cell-art\?access_token=user-access-token'/);
+    assert.doesNotMatch(html, /background-image:url/);
+  } finally {
+    delete global.window;
+  }
+});
+
+test('renderAttachmentValue uses video cell thumbnails inline while keeping video preview target', () => {
+  const storage = new Map();
+  global.window = {
+    location: {
+      origin: 'https://app.metacells.test',
+    },
+    localStorage: {
+      getItem(key) {
+        return storage.has(key) ? storage.get(key) : null;
+      },
+      setItem(key, value) {
+        storage.set(key, String(value));
+      },
+      removeItem(key) {
+        storage.delete(key);
+      },
+    },
+  };
+  try {
+    writeStoredAuthSession({
+      accessToken: 'user-access-token',
+      refreshToken: 'refresh-token',
+    });
+    const html = renderAttachmentValue(
+      {
+        escapeHtml(value) {
+          return String(value);
+        },
+      },
+      {
+        name: 'clip.mp4',
+        type: 'video/mp4',
+        downloadUrl: '/artifacts/video-art',
+        previewUrl: '/artifacts/video-art',
+        thumbnails: {
+          cell: {
+            url: '/artifacts/video-cell-thumb',
+          },
+          preview: {
+            url: '/artifacts/video-preview-thumb',
+          },
+        },
+      },
+    );
+
+    assert.match(html, /has-image-preview has-inline-image/);
+    assert.match(html, /class='attachment-inline-thumbnail'/);
+    assert.match(html, /<img src='\/artifacts\/video-cell-thumb\?access_token=user-access-token'/);
+    assert.match(html, /data-preview-kind='video'/);
+    assert.match(html, /data-preview-url='\/artifacts\/video-art\?access_token=user-access-token'/);
+    assert.doesNotMatch(html, /background-image:url/);
+  } finally {
+    delete global.window;
+  }
+});
+
+test('renderAttachmentValue falls back to inline video preview when video has no thumbnail', () => {
+  const storage = new Map();
+  global.window = {
+    location: {
+      origin: 'https://app.metacells.test',
+    },
+    localStorage: {
+      getItem(key) {
+        return storage.has(key) ? storage.get(key) : null;
+      },
+      setItem(key, value) {
+        storage.set(key, String(value));
+      },
+      removeItem(key) {
+        storage.delete(key);
+      },
+    },
+  };
+  try {
+    writeStoredAuthSession({
+      accessToken: 'user-access-token',
+      refreshToken: 'refresh-token',
+    });
+    const html = renderAttachmentValue(
+      {
+        escapeHtml(value) {
+          return String(value);
+        },
+      },
+      {
+        name: 'clip.mp4',
+        type: 'video/mp4',
+        downloadUrl: '/artifacts/video-art',
+        previewUrl: '/artifacts/video-art',
+      },
+    );
+
+    assert.match(html, /has-image-preview has-inline-image/);
+    assert.match(html, /class='attachment-video-inline-preview'/);
+    assert.match(html, /<video src='\/artifacts\/video-art\?access_token=user-access-token#t=0\.1'/);
+    assert.match(html, /data-preview-kind='video'/);
+    assert.doesNotMatch(html, /background-image:url/);
   } finally {
     delete global.window;
   }

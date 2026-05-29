@@ -2,6 +2,7 @@ import { setupViewportRendering as setupViewportRenderingRuntime } from './viewp
 import { attachSheetEventSubscription } from './sheet-events-runtime.js';
 import { setupCellPrefixMenus } from './cell-prefix-menu-runtime.js';
 import { setupCellRunStatusPopover } from './cell-run-status-popover-runtime.js';
+import { setupManualRunControls } from './manual-run-controls-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 
 function shouldRunStartupRecompute(app) {
@@ -105,6 +106,7 @@ export function setupSpreadsheetAppInteractive(app) {
   app.setupAttachmentLinkPreview();
   setupCellPrefixMenus(app);
   setupCellRunStatusPopover(app);
+  setupManualRunControls(app);
   if (typeof app.detachSheetEventSubscription === 'function') {
     app.detachSheetEventSubscription();
   }

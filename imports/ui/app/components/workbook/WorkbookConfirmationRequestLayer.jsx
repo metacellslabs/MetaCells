@@ -51,8 +51,19 @@ export function WorkbookConfirmationRequestLayer({
         'aria-label',
         `Open confirmation request for ${cellId}`,
       );
-      button.innerHTML =
-        "<span class='cell-confirmation-overlay__badge'>Request</span>";
+      const payload =
+        request && request.payload && typeof request.payload === 'object'
+          ? request.payload
+          : {};
+      const label =
+        String(payload.title || '').trim() ||
+        String(request && request.statusText ? request.statusText : '').trim() ||
+        'Request';
+      button.textContent = '';
+      const badge = document.createElement('span');
+      badge.className = 'cell-confirmation-overlay__badge';
+      badge.textContent = label;
+      button.appendChild(badge);
       button.onclick = (event) => {
         if (event) {
           event.preventDefault();

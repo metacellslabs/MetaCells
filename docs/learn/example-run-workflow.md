@@ -25,7 +25,7 @@ Summarize @source_notes into facts, risks, and next actions.
 10. Add approval in `C1`:
 
 ```text
-=CONFIRM("Approve this summary?", @summary_text)
+=CONFIRM("Approve this summary?", @summary_text, "", "Approve summary")
 ```
 
 ## Technique

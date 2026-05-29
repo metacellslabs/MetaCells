@@ -24,7 +24,7 @@ Use these formulas when you need to:
 | --- | --- | --- |
 | `=BRAINSTORM(goal, [materials], participants, [config])` | structured multi-perspective ideation | options, angles, risks, decision drafts |
 | `=PERSON(description, [materials])` | reusable AI role/profile | reviewers, specialists, tone profiles |
-| `=CONFIRM(message, [media], [channel_action])` | human approval gate | sending, publishing, sharing, approving files |
+| `=CONFIRM(message, [media], [channel_action], [action_title])` | human approval gate | sending, publishing, sharing, approving files |
 | `=INTERACT(formula, [system_prompt])` | interactive review loop | revising generated text, images, websites, files |
 
 ## BRAINSTORM
@@ -104,7 +104,7 @@ Best practices:
 
 ## CONFIRM
 
-`=CONFIRM(message, [media], [channel_action])` - requests human confirmation before using an output or deferred channel action.
+`=CONFIRM(message, [media], [channel_action], [action_title])` - requests human confirmation before using an output or deferred channel action.
 
 Use it whenever a workflow reaches a point where a human should approve, reject, or inspect the result.
 
@@ -113,31 +113,38 @@ Arguments:
 - `message`: what the reviewer is approving.
 - `media`: optional cell, attachment, report, image, PDF, website, or draft output to review.
 - `channel_action`: optional supported channel formula to defer until approval.
+- `action_title`: optional button label to show in the cell while the request is waiting.
 
 Examples:
 
 ```text
-=CONFIRM("Approve this customer reply?", @draft_reply)
+=CONFIRM("Approve this customer reply?", @draft_reply, "", "Approve reply")
 ```
 
 ```text
 =CONFIRM("Approve this PDF before sending?", @renewal_brief_pdf, GMAIL_SEND(@recipient, @subject, @draft_reply))
 ```
 
+```text
+=CONFIRM("Approve this PDF before sending?", @renewal_brief_pdf, GMAIL_SEND(@recipient, @subject, @draft_reply), "Send follow-up")
+```
+
 Case: Approve Before Send
 
 1. Draft the message in `@draft_reply`.
 2. Generate supporting media, such as `@renewal_brief_pdf`.
-3. Add `=CONFIRM("Approve this customer follow-up?", @renewal_brief_pdf, GMAIL_SEND(@recipient, @subject, @draft_reply))`.
-4. The workflow waits for approval.
+3. Add `=CONFIRM("Approve this customer follow-up?", @renewal_brief_pdf, GMAIL_SEND(@recipient, @subject, @draft_reply), "Send follow-up")`.
+4. The cell shows a `Send follow-up` request button until the reviewer responds.
 5. The channel action runs only after the reviewer approves it.
-6. If rejected, revise the draft and rerun the approval step.
+6. After a response, the cell shows `Confirmed` or `Rejected`; clicking it opens the archived request.
+7. If rejected, revise the draft and rerun the approval step, or open the archived request and confirm it.
 
 Best practices:
 
 - Use `CONFIRM` before email, social posts, public links, file exports, calls, or scheduled external actions.
 - Include the exact media or draft the reviewer must inspect.
 - Make the message specific: say what approval means.
+- Use `action_title` for the visible action button, such as `Send follow-up` or `Publish post`.
 - Do not use approval as a substitute for permissions or compliance review.
 
 ## INTERACT
@@ -173,7 +180,7 @@ Case: Review A Generated Website
 4. Use `=INTERACT(WEBSITE(@website_brief, @proof_points, @hero_image), "Review copy, links, and proof. Ask before major changes.")`.
 5. Use the interaction panel to request revisions.
 6. Approve the final preview.
-7. Add `=CONFIRM("Approve this public page?", @reviewed_website)` before sharing externally.
+7. Add `=CONFIRM("Approve this public page?", @reviewed_website, "", "Approve page")` before sharing externally.
 
 Best practices:
 
@@ -207,7 +214,7 @@ Use all four formulas when a client-facing output needs ideation, role-based rev
 4. Approve before sharing:
 
 ```text
-=CONFIRM("Approve this public landing page?", @reviewed_page)
+=CONFIRM("Approve this public landing page?", @reviewed_page, "", "Approve page")
 ```
 
 5. Copy a public link only after approval.

@@ -85,3 +85,10 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
     reason: 'versions-current',
   };
 }
+
+export function isOutdatedComputedRuntimeVersion(versionInfo = {}) {
+  const sourceVersion =
+    Number(versionInfo.sourceVersion || versionInfo.version) || 0;
+  const computedVersion = Number(versionInfo.computedVersion) || 0;
+  return sourceVersion > 0 && computedVersion > 0 && computedVersion < sourceVersion;
+}

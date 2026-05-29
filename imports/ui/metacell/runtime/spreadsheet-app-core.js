@@ -865,6 +865,24 @@ export class SpreadsheetApp {
     )
       .trim()
       .toUpperCase();
+    var targetCellIds = explicitTargetCellIds.length
+      ? explicitTargetCellIds
+      : targetCellId
+        ? [targetCellId]
+        : [];
+    if (
+      opts.runIncomingChain === true &&
+      targetCellId &&
+      typeof this.collectIncomingManualRunCellIds === 'function'
+    ) {
+      var incomingTargetCellIds = this.collectIncomingManualRunCellIds(
+        explicitTargetSheetId || this.activeSheetId,
+        targetCellId,
+      );
+      if (Array.isArray(incomingTargetCellIds) && incomingTargetCellIds.length) {
+        targetCellIds = incomingTargetCellIds;
+      }
+    }
     this.aiService.withManualTrigger(() =>
       requestRecompute(this, {
         reason: 'manual-ai',
@@ -874,11 +892,7 @@ export class SpreadsheetApp {
           manualTriggerAI: true,
           forceRefreshAI: !!opts.forceRefreshAI,
           targetSheetId: explicitTargetSheetId,
-          targetCellIds: explicitTargetCellIds.length
-            ? explicitTargetCellIds
-            : targetCellId
-              ? [targetCellId]
-              : [],
+          targetCellIds: targetCellIds,
         },
       }),
     );

@@ -16,8 +16,8 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=AVERAGE(@NPS_Scores)`, `=AVERAGE(@Week1Usage, @Week2Usage, @Week3Usage)`.
 - `=BRAINSTORM(goal, [materials], participants, [config])` - runs a bounded AI brainstorm over a goal, optional materials, participants, and config. [Подробнее >>](./ai-operator-formulas.md#brainstorm)
   Examples: `=BRAINSTORM("Find renewal risks", @account_notes, [@cs_lead,@finance_reviewer], "rounds=2")`, `=BRAINSTORM("Generate launch angles", [@campaign_brief,@market_notes], @reviewers, "rounds=3")`.
-- `=CONFIRM(message, [media], [channel_action])` - requests human confirmation before using an output or deferred channel action. [Подробнее >>](./ai-operator-formulas.md#confirm)
-  Examples: `=CONFIRM("Approve this customer reply?", @draft_reply)`, `=CONFIRM("Approve this PDF?", @renewal_brief_pdf, GMAIL_SEND(@recipient, @subject, @draft_reply))`.
+- `=CONFIRM(message, [media], [channel_action], [action_title])` - requests human confirmation before using an output or deferred channel action. [Подробнее >>](./ai-operator-formulas.md#confirm)
+  Examples: `=CONFIRM("Approve this customer reply?", @draft_reply, "", "Approve reply")`, `=CONFIRM("Approve this PDF?", @renewal_brief_pdf, GMAIL_SEND(@recipient, @subject, @draft_reply), "Send follow-up")`.
 - `=COUNT(value1, value2, ...)` - counts numeric values only.
   Examples: `=COUNT(@DealValues)`, `=COUNT(@Q1Revenue, @Q2Revenue, @Q3Revenue)`.
 - `=COUNTA(value1, value2, ...)` - counts non-empty values.

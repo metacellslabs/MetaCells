@@ -17,6 +17,30 @@ function isSpeakFormulaRaw(rawValue) {
   return /^\s*=\s*SPEAK\s*\(/i.test(String(rawValue || ''));
 }
 
+function isConfirmFormulaRaw(rawValue) {
+  return /^\s*=\s*CONFIRM\s*\(/i.test(String(rawValue || ''));
+}
+
+function getConfirmationCellLink(model, normalizedSheetId, normalizedCellId) {
+  if (!model || !isConfirmFormulaRaw(model.raw)) return null;
+  var displayValue = String(model.displayValue || '').trim();
+  var status = displayValue.toLowerCase();
+  if (!displayValue) {
+    return null;
+  }
+  return {
+    sheetId: normalizedSheetId,
+    cellId: normalizedCellId,
+    label: displayValue,
+    status:
+      status === 'confirmed'
+        ? 'confirmed'
+        : status === 'rejected'
+          ? 'rejected'
+          : 'pending',
+  };
+}
+
 function syncSpeakFormulaPlayback(app, model) {
   if (!app || !model) return;
   var storage =
@@ -409,20 +433,18 @@ export function applyComputedCellRender(app, input, options) {
       hideHiddenContextMentions: !model.showFormulas,
       hasSchedule: !!model.cellSchedule,
       scheduleTitle: model.scheduleTitle,
-      confirmationRequestLink:
-        String(model.displayValue || '').trim() === 'Waiting for confirmation'
-          ? {
-              sheetId: normalizedSheetId,
-              cellId: normalizedCellId,
-              label: 'Request',
-            }
-          : null,
+      confirmationRequestLink: getConfirmationCellLink(
+        model,
+        normalizedSheetId,
+        normalizedCellId,
+      ),
       onConfirmationRequestOpen:
         typeof app.openConfirmationRequestForCell === 'function'
           ? app.openConfirmationRequestForCell
           : null,
       callRecordingUrl: model.callRecordingUrl,
       selectControl: model.selectControl,
+      manualRunControl: model.manualRunControl,
       sheetId: model.sheetId,
       cellId: model.cellId,
     },

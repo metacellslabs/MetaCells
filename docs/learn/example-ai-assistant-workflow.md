@@ -27,7 +27,7 @@ Keep the workflow easy to inspect.
 8. Add a review gate:
 
 ```text
-=CONFIRM("Approve this decision brief?", @decision_brief)
+=CONFIRM("Approve this decision brief?", @decision_brief, "", "Approve brief")
 ```
 
 9. Test the workflow with fake meeting notes.

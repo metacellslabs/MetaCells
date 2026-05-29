@@ -47,7 +47,7 @@ Document the workflow as a small pipeline:
 Include copyable formula examples when they help the builder understand the workflow. Keep them small and sanitized:
 
 ```text
-=CONFIRM("Approve this renewal email?", @Draft)
+=CONFIRM("Approve this renewal email?", @Draft, "", "Approve email")
 ```
 
 ```text

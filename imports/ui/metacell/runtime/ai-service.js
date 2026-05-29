@@ -944,6 +944,7 @@ export class AIService {
         generated: true,
         pending: true,
         statusText: String(statusText || 'Generating video...'),
+        startedAt: new Date().toISOString(),
       })
     );
   }

@@ -30,7 +30,7 @@ Summarize @source_notes into sections: facts, risks, next actions.
 10. In `D1`, add approval before sharing:
 
 ```text
-=CONFIRM("Approve this generated report?", @report_pdf)
+=CONFIRM("Approve this generated report?", @report_pdf, "", "Approve report")
 ```
 
 ## Technique

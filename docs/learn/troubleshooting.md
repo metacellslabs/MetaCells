@@ -100,6 +100,7 @@ Check:
 - The artifact type supports inline preview.
 - Cell Inspector shows the expected file label and attachment metadata.
 - The artifact was not generated from a failed or still-pending formula.
+- Generated media that says `Click Update to generate it` needs a manual AI update.
 
 Do:
 
@@ -224,7 +225,7 @@ Check:
 
 - The docs server was started with `npm run docs:start`.
 - Generated Docusaurus files are not stale.
-- The requested doc is included by `docs-site/docusaurus.config.cjs`.
+- The requested doc is included by `../../docs-site/docusaurus.config.cjs`.
 
 Do:
 

@@ -56,7 +56,7 @@ Paste a real OAuth token here.
 Put a review step before channel actions:
 
 ```text
-=CONFIRM("Approve this outbound message?", @DraftMessage)
+=CONFIRM("Approve this outbound message?", @DraftMessage, "", "Approve message")
 ```
 
 Use this for:

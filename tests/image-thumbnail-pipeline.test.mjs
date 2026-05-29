@@ -36,8 +36,8 @@ test('buildImageThumbnailVariants creates bounded cell and preview variants for 
   });
 
   assert.ok(variants);
-  assert.equal(variants.cell.width, 64);
-  assert.equal(variants.cell.height, 48);
+  assert.equal(variants.cell.width, 128);
+  assert.equal(variants.cell.height, 96);
   assert.equal(variants.cell.mimeType, 'image/png');
   assert.match(variants.cell.fileName, /poster\.cell\.png$/);
   assert.ok(Buffer.isBuffer(variants.cell.buffer));

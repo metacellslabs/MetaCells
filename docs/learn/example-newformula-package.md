@@ -43,7 +43,7 @@ Extract one internal escalation note from @customer_notes.
 9. Add a review gate if the reply may be sent externally.
 
 ```text
-=CONFIRM("Approve this support reply?", @draft_reply)
+=CONFIRM("Approve this support reply?", @draft_reply, "", "Approve reply")
 ```
 
 10. Test the package with new fake notes before publishing or installing it on mobile.

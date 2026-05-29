@@ -266,6 +266,8 @@ test('ready attachment in CONFIRM keeps deferred channel action during formula e
     formulaName: 'CONFIRM',
     message: 'want to post it?',
     media: attachmentSource,
+    title: '',
+    actionTitle: '',
     actorId: '',
     statusText: 'Waiting for confirmation',
     originLabel: 'sheet-1!D11',
@@ -275,5 +277,30 @@ test('ready attachment in CONFIRM keeps deferred channel action during formula e
       formulaName: 'INSTAGRAM_POST',
       preview: 'instagram post',
     },
+  });
+});
+
+test('CONFIRM uses optional action title as pending cell button label', () => {
+  const runtimeMeta = {};
+  const attachmentSource =
+    '__ATTACHMENT__:{"name":"d7.png","type":"image/png","binaryArtifactId":"bin-1"}';
+  const engine = buildFormulaEngine({
+    D7: attachmentSource,
+    D11: '=CONFIRM("want to post it?", @D7, INSTAGRAM_POST(@D7, "Launch day"), "Approve launch")',
+  });
+  engine.getRuntimeMeta = () => runtimeMeta;
+
+  const result = engine.evaluateCell('sheet-1', 'D11', {}, {});
+
+  assert.equal(result, false);
+  assert.equal(runtimeMeta.displayValue, 'Approve launch');
+  assert.equal(runtimeMeta.actionFormulaInvocation.title, 'Approve launch');
+  assert.equal(runtimeMeta.actionFormulaInvocation.actionTitle, 'Approve launch');
+  assert.equal(runtimeMeta.actionFormulaInvocation.statusText, 'Approve launch');
+  assert.deepEqual(runtimeMeta.actionFormulaInvocation.deferredAction, {
+    source: 'INSTAGRAM_POST(@D7, "Launch day")',
+    kind: 'channel',
+    formulaName: 'INSTAGRAM_POST',
+    preview: 'instagram post',
   });
 });

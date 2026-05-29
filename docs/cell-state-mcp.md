@@ -46,6 +46,14 @@ available for MCP JSON-RPC frames. For MCP client configs, prefer calling the
 script directly or using `npm --silent run local` to avoid npm's own stdout
 preamble.
 
+The server exits on `SIGINT`/`SIGTERM` and also exits if its original parent
+process disappears. This prevents stale Codex MCP transports from leaving
+orphan `mcp-cell-state-server.mjs` processes behind. If a Codex session reports
+`Transport closed`, kill any old `mcp-cell-state-server.mjs` processes and start
+a fresh Codex session; the in-process MCP client cannot reconnect a closed stdio
+transport. A direct JSON-RPC invocation of `scripts/mcp-cell-state-server.mjs
+--json-lines` is the supported fallback for the current session.
+
 ## Auth
 
 The browser opened by Puppeteer must be able to reach the same authenticated app session as the workbook page.
@@ -60,6 +68,8 @@ Supported local options:
   - raw JSON value for the same localStorage session. This value can be refreshed in memory for one tool call, but the environment variable itself is not rewritten.
 - `METACELLS_CELL_STATE_DEBUG_AUTH_TOKEN`
   - secret shared with the app server's `METACELLS_DEBUG_AUTH_TOKEN`. The MCP server also accepts `METACELLS_DEBUG_AUTH_TOKEN` directly as a fallback. When no browser profile or auth session is configured, it can request a short-lived one-time token from `/api/auth/debug/one-time-token` and append it to the workbook URL. This is intended for production cell-state inspection without bypassing normal app auth.
+- `METACELLS_CELL_STATE_DEBUG_AUTH_TOKEN_FILE`
+  - path to a local file containing the same secret. Prefer this for persistent MCP client configs so the config file stores only a path, not the secret value.
 - `METACELLS_CELL_STATE_DEBUG_AUTH_EMAIL`
   - account email to impersonate through the one-time token. Defaults to `zentelechia@gmail.com`.
 
@@ -67,6 +77,9 @@ The production debug-auth endpoint is disabled unless `METACELLS_DEBUG_AUTH_TOKE
 is configured on the app server. It only issues one-time, access-only sessions
 for emails in `METACELLS_DEBUG_AUTH_EMAILS`; when that allowlist is omitted,
 only `zentelechia@gmail.com` is allowed. Do not reuse a general app secret here.
+When a debug token or debug token file is configured, the MCP server prefers that
+path over any inherited browser profile or auth session file so stale local
+sessions do not block production inspection.
 
 Do not commit auth session files or token values. Status output only reports whether these env vars are configured; it does not print token values.
 

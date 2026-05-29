@@ -317,7 +317,43 @@ td.formula-bar-editing input.editing {
 
 .cell-output.has-confirmation-request-link {
   z-index: var(--z-mid);
-  padding-right: 56px;
+  padding: 0;
+  pointer-events: auto;
+}
+
+.cell-confirmation-request-link {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--info-accent-strong);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-confirmation-request-link:hover {
+  background: var(--info-surface);
+}
+
+.cell-confirmation-request-link.is-resolved {
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  cursor: pointer;
+  opacity: 0.72;
 }
 
 .cell-output.has-select-control {
@@ -1026,6 +1062,12 @@ td.display-border-left {
   color: var(--overlay-fg);
 }
 
+.cell-confirmation-status-link.is-resolved {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
 .cell-confirmation-overlay {
   position: absolute;
   inset: 0;
@@ -1121,6 +1163,55 @@ td.has-formula .cell-status {
 .cell-output.waiting-value {
   color: var(--border-strong);
   padding-right: 24px;
+}
+
+td.has-manual-run-control .cell-output {
+  padding-right: 58px;
+}
+
+td.has-manual-run-control .cell-output.waiting-value {
+  padding-right: 74px;
+}
+
+.cell-manual-run-controls {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: var(--z-high);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.cell-manual-run-button {
+  appearance: none;
+  height: 20px;
+  min-width: 38px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--panel);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.cell-manual-run-button:hover,
+.cell-manual-run-button:focus-visible {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+
+.cell-manual-run-button:focus-visible {
+  outline: 2px solid var(--accent-alpha-2);
+  outline-offset: 1px;
 }
 
 .cell-output.waiting-value .cell-waiting-text {
@@ -1624,10 +1715,28 @@ td.prefix-menu-open .cell-prefix-menu {
 }
 
 .attachment-chip.has-inline-image .attachment-select {
-  background-repeat: no-repeat;
-  background-position: left center;
-  background-size: auto calc(100% - 4px);
   padding-left: 34px;
+}
+
+.attachment-inline-thumbnail,
+.attachment-video-inline-preview {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  bottom: 2px;
+  width: 28px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.attachment-inline-thumbnail img,
+.attachment-video-inline-preview video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .attachment-select-label {
@@ -1761,6 +1870,27 @@ td.prefix-menu-open .cell-prefix-menu {
 
 .attachment-chip.pending .attachment-select {
   justify-content: flex-start;
+}
+
+.attachment-chip.media-intent {
+  width: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  background: transparent;
+  border-color: transparent;
+  border-style: solid;
+}
+
+.attachment-chip.media-intent .attachment-select {
+  justify-content: center;
+  padding: 0;
+  color: var(--accent-strong);
+}
+
+.attachment-chip.media-intent .attachment-select-icon,
+.attachment-chip.media-intent .attachment-select-icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .attachment-chip.info {

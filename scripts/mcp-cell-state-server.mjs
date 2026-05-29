@@ -22,6 +22,7 @@ const AUTH_SESSION_JSON_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_JSON';
 const AUTH_SESSION_FILE_ENV_NAME = 'METACELLS_CELL_STATE_AUTH_SESSION_FILE';
 const BROWSER_PROFILE_DIR_ENV_NAME = 'METACELLS_CELL_STATE_BROWSER_PROFILE_DIR';
 const DEBUG_AUTH_TOKEN_ENV_NAME = 'METACELLS_CELL_STATE_DEBUG_AUTH_TOKEN';
+const DEBUG_AUTH_TOKEN_FILE_ENV_NAME = 'METACELLS_CELL_STATE_DEBUG_AUTH_TOKEN_FILE';
 const DEBUG_AUTH_EMAIL_ENV_NAME = 'METACELLS_CELL_STATE_DEBUG_AUTH_EMAIL';
 const SERVER_DEBUG_AUTH_TOKEN_ENV_NAME = 'METACELLS_DEBUG_AUTH_TOKEN';
 const DEFAULT_DEBUG_AUTH_EMAIL = 'zentelechia@gmail.com';
@@ -376,6 +377,13 @@ async function refreshAuthSessionJsonForTarget(authSessionJson, targetUrl) {
 }
 
 function readDebugAuthTokenFromEnv() {
+  const filePath = normalizeOptionalString(process.env[DEBUG_AUTH_TOKEN_FILE_ENV_NAME]);
+  if (filePath) {
+    try {
+      const token = normalizeOptionalString(fs.readFileSync(filePath, 'utf8'));
+      if (token) return token;
+    } catch (_error) {}
+  }
   return (
     normalizeOptionalString(process.env[DEBUG_AUTH_TOKEN_ENV_NAME]) ||
     normalizeOptionalString(process.env[SERVER_DEBUG_AUTH_TOKEN_ENV_NAME])
@@ -589,12 +597,14 @@ async function runGetCellState(argumentsObject) {
   const args = argumentsObject && typeof argumentsObject === 'object' ? argumentsObject : {};
   const cellAddress = normalizeCellAddress(args.cell_address);
   const target = await resolveWorkbookTarget(args);
+  const hasDebugAuthToken = !!readDebugAuthTokenFromEnv();
   const authSessionJson = await refreshAuthSessionJsonForTarget(
-    readAuthSessionJsonFromEnv(),
+    hasDebugAuthToken ? '' : readAuthSessionJsonFromEnv(),
     target.url,
   );
   const debugAuth =
-    authSessionJson || normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME])
+    authSessionJson ||
+    (!hasDebugAuthToken && normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME]))
       ? null
       : await issueDebugOneTimeTokenForTarget(target.url);
   const captureUrl = debugAuth ? appendOneTimeTokenToUrl(target.url, debugAuth.token) : target.url;
@@ -606,7 +616,9 @@ async function runGetCellState(argumentsObject) {
     timeoutMs: normalizePositiveInteger(args.timeout_ms, 30000),
     includeWorkbookSnapshot: false,
     headless: args.headless !== false,
-    userDataDir: normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME]),
+    userDataDir: hasDebugAuthToken
+      ? ''
+      : normalizeOptionalString(process.env[BROWSER_PROFILE_DIR_ENV_NAME]),
     authSessionJson,
   });
   const clientCell = pickClientCell(snapshot, cellAddress);
@@ -666,6 +678,9 @@ async function runStatus(argumentsObject) {
       [AUTH_SESSION_JSON_ENV_NAME]: process.env[AUTH_SESSION_JSON_ENV_NAME] ? '<configured>' : '',
       [AUTH_SESSION_FILE_ENV_NAME]: process.env[AUTH_SESSION_FILE_ENV_NAME] ? '<configured>' : '',
       [BROWSER_PROFILE_DIR_ENV_NAME]: process.env[BROWSER_PROFILE_DIR_ENV_NAME]
+        ? '<configured>'
+        : '',
+      [DEBUG_AUTH_TOKEN_FILE_ENV_NAME]: process.env[DEBUG_AUTH_TOKEN_FILE_ENV_NAME]
         ? '<configured>'
         : '',
       [DEBUG_AUTH_TOKEN_ENV_NAME]: process.env[DEBUG_AUTH_TOKEN_ENV_NAME] ? '<configured>' : '',
@@ -754,6 +769,11 @@ async function handleRequest(message) {
 let inputBuffer = Buffer.alloc(0);
 let pendingRequests = 0;
 let stdinEnded = false;
+const launchParentPid = process.ppid;
+
+function exitCleanly() {
+  process.exit(0);
+}
 
 function exitWhenIdle() {
   if (stdinEnded && pendingRequests === 0) {
@@ -843,5 +863,16 @@ process.stdin.on('end', () => {
   stdinEnded = true;
   exitWhenIdle();
 });
+
+process.on('SIGINT', exitCleanly);
+process.on('SIGTERM', exitCleanly);
+
+// Codex owns this MCP over stdio. If the parent process goes away without
+// closing stdin, do not leave orphan MCP servers that keep a dead transport.
+setInterval(() => {
+  if (launchParentPid > 1 && process.ppid === 1) {
+    process.exit(0);
+  }
+}, 5000).unref();
 
 process.stdin.resume();

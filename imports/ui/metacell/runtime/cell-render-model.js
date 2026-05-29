@@ -13,6 +13,7 @@ import { parseChannelSendCommand } from '../../../api/channels/commands.js';
 import { getAttachmentDisplayLabel } from './attachment-render-runtime.js';
 import { inferAttachmentFromFormulaRaw } from './attachment-formula-runtime.js';
 import { deriveCellRunStatus } from './cell-run-status.js';
+import { getManualRunControlState } from './manual-run-controls-runtime.js';
 import {
   isSelectFormulaRaw,
   parseSelectDisplayValue,
@@ -1028,6 +1029,16 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   if (showAISkeleton || isProgressDisplayText(displayValue)) {
     callRecordingUrl = '';
   }
+  var manualRunControl =
+    !showFormulas && !isEditing
+      ? getManualRunControlState(app, targetSheetId, normalizedCellId, {
+          raw,
+          cellState,
+          displayValue,
+          computedValue: storedComputed,
+          errorHint,
+        })
+      : null;
 
   return {
     sheetId: targetSheetId,
@@ -1058,6 +1069,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     isLocked: isLocked,
     callRecordingUrl: callRecordingUrl,
     selectControl: selectControl,
+    manualRunControl: manualRunControl,
     highlightEmptyMentioned: shouldHighlightEmptyMentionedCell(
       app,
       targetSheetId,

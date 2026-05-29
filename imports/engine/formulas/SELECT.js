@@ -3,6 +3,10 @@ import {
   buildSelectDisplayValue,
   normalizeSelectOptionItems,
 } from './select-runtime.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../attachment-source.js';
 
 function readExistingSelection(engine, sheetId, cellId) {
   if (
@@ -16,9 +20,7 @@ function readExistingSelection(engine, sheetId, cellId) {
 }
 
 function parseAttachment(engine, value) {
-  return engine && typeof engine.parseAttachmentSource === 'function'
-    ? engine.parseAttachmentSource(value)
-    : null;
+  return parseAttachmentSourceValue(value, engine);
 }
 
 function attachmentLabel(attachment, fallback) {
@@ -44,10 +46,6 @@ function attachmentKind(attachment) {
   if (generatedAs === 'pdf' || type === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
   if (generatedAs || type || attachment.artifactId || attachment.binaryArtifactId) return 'artifact';
   return 'file';
-}
-
-function serializeAttachment(attachment) {
-  return '__ATTACHMENT__:' + JSON.stringify(attachment || {});
 }
 
 function readCellText(engine, sheetId, cellId, methodName) {
@@ -96,7 +94,7 @@ function buildOptionFromItem(item, engine, helpers) {
             ? display
             : parseAttachment(engine, valueText)
               ? valueText
-              : serializeAttachment(attachment);
+              : buildAttachmentSourceValue(attachment);
     return {
       label: attachmentLabel(attachment, display || computed || raw || valueText),
       value: attachmentValue,

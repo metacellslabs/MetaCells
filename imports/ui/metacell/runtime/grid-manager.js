@@ -574,8 +574,6 @@ export class GridManager {
         )
       : '';
     var isProgressDisplayValue = isProgressDisplayText(normalizedValue);
-    var isConfirmationDisplayValue =
-      normalizedValue === 'Waiting for confirmation';
     var confirmationLinkSheetId = String(
       (opts.confirmationRequestLink &&
         opts.confirmationRequestLink.sheetId) ||
@@ -586,11 +584,25 @@ export class GridManager {
         opts.confirmationRequestLink.cellId) ||
         '',
     ).toUpperCase();
+    var confirmationLinkStatus = String(
+      (opts.confirmationRequestLink &&
+        opts.confirmationRequestLink.status) ||
+        '',
+    ).toLowerCase();
+    var confirmationLinkStatusClass =
+      confirmationLinkStatus === 'confirmed' ||
+      confirmationLinkStatus === 'rejected'
+        ? ' is-resolved is-' + confirmationLinkStatus
+        : '';
     var confirmationRequestLinkHtml = opts.confirmationRequestLink
-      ? "<button type='button' class='cell-confirmation-request-link' data-sheet-id='" +
+      ? "<button type='button' class='cell-confirmation-request-link" +
+        confirmationLinkStatusClass +
+        "' data-sheet-id='" +
         this.escapeHtml(confirmationLinkSheetId) +
         "' data-cell-id='" +
         this.escapeHtml(confirmationLinkCellId) +
+        "' data-status='" +
+        this.escapeHtml(confirmationLinkStatus) +
         "' onclick='window.__metacellsOpenConfirmationRequest && window.__metacellsOpenConfirmationRequest(\"" +
         this.escapeForDoubleQuotedString(confirmationLinkSheetId) +
         "\", \"" +
@@ -611,10 +623,14 @@ export class GridManager {
         '</button>'
       : '';
     var confirmationStatusLinkHtml = opts.confirmationRequestLink
-      ? "<button type='button' class='cell-confirmation-status-link' data-sheet-id='" +
+      ? "<button type='button' class='cell-confirmation-status-link" +
+        confirmationLinkStatusClass +
+        "' data-sheet-id='" +
         this.escapeHtml(confirmationLinkSheetId) +
         "' data-cell-id='" +
         this.escapeHtml(confirmationLinkCellId) +
+        "' data-status='" +
+        this.escapeHtml(confirmationLinkStatus) +
         "' onclick='window.__metacellsOpenConfirmationRequest && window.__metacellsOpenConfirmationRequest(\"" +
         this.escapeForDoubleQuotedString(confirmationLinkSheetId) +
         "\", \"" +
@@ -650,6 +666,52 @@ export class GridManager {
       input.parentElement,
       'cell-schedule-indicator',
     );
+    var manualRunControl =
+      opts.manualRunControl && typeof opts.manualRunControl === 'object'
+        ? opts.manualRunControl
+        : null;
+    var manualRunNode = getDirectGridCellChild(
+      input.parentElement,
+      'cell-manual-run-controls',
+    );
+    input.parentElement.classList.toggle(
+      'has-manual-run-control',
+      !!(manualRunControl && manualRunControl.visible),
+    );
+    if (manualRunControl && manualRunControl.visible) {
+      if (!manualRunNode) {
+        manualRunNode = document.createElement('div');
+        manualRunNode.className = 'cell-manual-run-controls';
+        input.parentElement.appendChild(manualRunNode);
+      }
+      var manualRunAction = String(manualRunControl.action || 'single') === 'all'
+        ? 'all'
+        : 'single';
+      var manualRunLabel =
+        String(manualRunControl.label || '').trim() ||
+        (manualRunAction === 'all' ? 'Run All' : 'Run');
+      var manualRunTitle =
+        String(manualRunControl.title || '').trim() ||
+        (manualRunAction === 'all'
+          ? 'Run this cell and its incoming dependencies'
+          : 'Run this cell');
+      manualRunNode.innerHTML =
+        "<button type='button' class='cell-manual-run-button' data-action='" +
+        this.escapeHtml(manualRunAction) +
+        "' data-sheet-id='" +
+        this.escapeHtml(String(opts.sheetId || '')) +
+        "' data-cell-id='" +
+        this.escapeHtml(String(opts.cellId || input.id || '')) +
+        "' title='" +
+        this.escapeHtml(manualRunTitle) +
+        "' aria-label='" +
+        this.escapeHtml(manualRunTitle) +
+        "'>" +
+        this.escapeHtml(manualRunLabel) +
+        '</button>';
+    } else if (manualRunNode && manualRunNode.parentNode === input.parentElement) {
+      manualRunNode.parentNode.removeChild(manualRunNode);
+    }
     input.parentElement.classList.toggle('has-ai-skeleton', !!opts.aiSkeleton);
     input.parentElement.classList.toggle('has-locked-cell', opts.locked === true);
     if (output) {
@@ -747,11 +809,8 @@ export class GridManager {
             "<span class='cell-formula-badge'>FX:" +
             this.escapeHtml(String(formulaBadgeMatch[1] || '').trim()) +
             '</span>';
-        } else if (isConfirmationDisplayValue && confirmationRequestLinkHtml) {
-          output.innerHTML =
-            "<span class='cell-confirmation-request-text'>" +
-            renderCellText() +
-            '</span>';
+        } else if (opts.confirmationRequestLink && confirmationRequestLinkHtml) {
+          output.innerHTML = confirmationRequestLinkHtml;
         } else if (isProgressDisplayValue) {
           output.innerHTML =
             "<span class='cell-waiting-text'>" +

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DOCS_ROOT = path.resolve('docs');
-const OUT_FILE = path.resolve('docs-site/static/search-index.json');
+const OUT_FILE = path.resolve('../../docs-site/static/search-index.json');
 
 const includePatterns = [
   /^intro\.md$/,

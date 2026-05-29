@@ -22,7 +22,7 @@ Draft a short reply to @customer_request. Return only the reply text.
 7. In `C1`, add an approval gate:
 
 ```text
-=CONFIRM("Approve this customer reply?", @draft_reply)
+=CONFIRM("Approve this customer reply?", @draft_reply, "", "Approve reply")
 ```
 
 8. Open the Requests side panel.

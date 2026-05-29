@@ -170,7 +170,7 @@ Use a review step before publishing:
 4. Open the HTML preview from the cell or Cell Inspector.
 5. Check copy, layout, links, and media.
 6. Revise the brief or use an interactive refinement.
-7. Add `=CONFIRM("Approve this website?", @website_page)` before using it externally.
+7. Add `=CONFIRM("Approve this website?", @website_page, "", "Approve website")` before using it externally.
 
 ## Public Links
 

@@ -24,7 +24,7 @@ Draft a short reply to @customer_request.
 8. In `C1`, add an approval gate:
 
 ```text
-=CONFIRM("Approve this outbound reply?", @draft_reply)
+=CONFIRM("Approve this outbound reply?", @draft_reply, "", "Approve reply")
 ```
 
 9. After approval, run the relevant channel action from the reviewed output cell or package workflow.

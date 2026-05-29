@@ -20,9 +20,9 @@ Use nested formulas when a single cell needs a small, inspectable transformation
   Examples: `=COUNTA(FILTER(@PipelineTable, @PipelineStage, "Blocked"))`.
 - `=INDEX(VECLOOKUPS(region, value, columnToReturn, numberOfResults), rowNumber)` - take the first semantic lookup result.
   Examples: `=INDEX(VECLOOKUPS(@PolicyTable, @customer_question, 2, 3), 1)`.
-- `=CONFIRM(message, PDF(name, content))` - generate a file and ask for human approval before use.
-  Examples: `=CONFIRM("Approve this brief?", PDF("renewal-brief.pdf", @renewal_brief))`.
+- `=CONFIRM(message, PDF(name, content), [channel_action], [action_title])` - generate a file and ask for human approval before use.
+  Examples: `=CONFIRM("Approve this brief?", PDF("renewal-brief.pdf", @renewal_brief), "", "Approve brief")`.
 - `=RUN_ON(description, target, [with_confirmation])` - schedule a target cell that contains the approval or action logic.
-  Examples: `=RUN_ON("friday 15:00", @weekly_pipeline_review)`, put `=CONFIRM("Approve weekly pipeline review?", @weekly_pipeline_review)` in the target workflow when approval is required.
+  Examples: `=RUN_ON("friday 15:00", @weekly_pipeline_review)`, put `=CONFIRM("Approve weekly pipeline review?", @weekly_pipeline_review, "", "Approve review")` in the target workflow when approval is required.
 - `=NEWFORMULA(name, inputs, outputs)` - package a workflow with named input and output cells instead of nesting the whole workflow in the definition.
-  Examples: `=NEWFORMULA("support_review_pack", [@customer_notes,@support_policy], [@draft_reply,@escalation_note,@reply_approval])`, put `=CONFIRM("Approve reply?", @draft_reply)` in `reply_approval`.
+  Examples: `=NEWFORMULA("support_review_pack", [@customer_notes,@support_policy], [@draft_reply,@escalation_note,@reply_approval])`, put `=CONFIRM("Approve reply?", @draft_reply, "", "Approve reply")` in `reply_approval`.

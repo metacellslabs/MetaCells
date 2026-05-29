@@ -10,6 +10,7 @@ import {
 const scanRoots = ['imports'];
 const allowedFiles = new Set([
   path.join(rootDir, 'imports/engine/formulas/FILE.js'),
+  path.join(rootDir, 'imports/engine/attachment-source.js'),
   path.join(rootDir, 'imports/engine/formulas/PDF.js'),
   path.join(rootDir, 'imports/engine/formulas/DOCX.js'),
   path.join(rootDir, 'imports/api/artifacts/index.js'),

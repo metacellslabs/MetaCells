@@ -84,7 +84,7 @@ function buildRequestStatusLabel(request) {
   const status = String(request && request.status ? request.status : '').trim().toLowerCase();
   if (status === 'partially-approved') return 'Partially Approved';
   if (status === 'confirmed') return 'Confirmed';
-  if (status === 'cancelled') return 'Cancelled';
+  if (status === 'cancelled') return 'Rejected';
   return 'Pending';
 }
 
@@ -95,6 +95,7 @@ export function ActionRequestCard({
   onOpenOrigin = null,
   className = '',
   showRespondActions = true,
+  showCancelAction = true,
 }) {
   const payload =
     request && request.payload && typeof request.payload === 'object'
@@ -221,14 +222,16 @@ export function ActionRequestCard({
               >
                 Confirm
               </button>
-              <button
-                type="button"
-                className="action-request-button action-request-button--cancel"
-                disabled={busy}
-                onClick={() => onRespond(request, 'cancel')}
-              >
-                Cancel
-              </button>
+              {showCancelAction ? (
+                <button
+                  type="button"
+                  className="action-request-button action-request-button--cancel"
+                  disabled={busy}
+                  onClick={() => onRespond(request, 'cancel')}
+                >
+                  Cancel
+                </button>
+              ) : null}
             </>
           ) : null}
         </div>

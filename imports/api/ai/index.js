@@ -4,6 +4,7 @@ import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { defineModel } from '../../../lib/orm.js';
 import { FormulaEngine } from '../../engine/formula-engine.js';
+import { resolveImageAttachmentSourceToken } from '../../engine/attachment-source.js';
 import { AIService } from '../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { GRID_COLS, GRID_ROWS } from '../../engine/constants.js';
@@ -104,6 +105,9 @@ const mediaReferenceImageMatch = Match.Maybe(
 );
 const editLockOwnerMatch = Match.Maybe(String);
 const editLockSeqMatch = Match.Maybe(Number);
+const VIDEO_REFERENCE_IMAGE_CACHE_MARKER = '\nreference-image:';
+const VIDEO_REFERENCE_IMAGE_MENTION_PATTERN =
+  /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$|^@([A-Za-z_][A-Za-z0-9_]*)$/i;
 
 let cachedModel = null;
 let aiQueueActiveCount = 0;
@@ -119,6 +123,27 @@ const aiLockStateByKey = new Map();
 const AIProviderWebhookDeliveries = defineModel('ai_provider_webhook_deliveries', {
   store: 'runtime',
 });
+
+function getAIQueueConcurrency() {
+  return Math.max(
+    1,
+    Number(getJobSettingsSync().aiChatConcurrency) || AI_QUEUE_CONCURRENCY,
+  );
+}
+
+function getAIQueueMaxRetries() {
+  return Math.max(
+    1,
+    Number(getJobSettingsSync().aiChatMaxAttempts) || AI_QUEUE_MAX_RETRIES,
+  );
+}
+
+function getAIQueueRetryDelayMs() {
+  return Math.max(
+    250,
+    Number(getJobSettingsSync().aiChatRetryDelayMs) || AI_QUEUE_RETRY_DELAY_MS,
+  );
+}
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -188,6 +213,7 @@ function logAICallPerformed(task, providerType) {
 }
 
 function logAIResultText(task, resultText) {
+  const text = String(resultText || '');
   console.log(
     JSON.stringify({
       scope: 'ai',
@@ -196,7 +222,9 @@ function logAIResultText(task, resultText) {
       activeSheetId: String(task?.queueMeta?.activeSheetId || ''),
       sourceCellId: String(task?.queueMeta?.sourceCellId || '').toUpperCase(),
       formulaKind: String(task?.queueMeta?.formulaKind || ''),
-      text: String(resultText || ''),
+      textLength: text.length,
+      textHash: createStablePayloadHash(text),
+      attachmentResult: text.includes('__ATTACHMENT__'),
     }),
   );
 }
@@ -2570,6 +2598,21 @@ function buildTaskKeyPayload(payload, queueMeta) {
               : '',
         }))
       : [],
+    prompt: Object.prototype.hasOwnProperty.call(sourcePayload, 'prompt')
+      ? String(sourcePayload.prompt || '')
+      : '',
+    cacheKey: Object.prototype.hasOwnProperty.call(sourcePayload, 'cacheKey')
+      ? String(sourcePayload.cacheKey || '')
+      : '',
+    fileName: Object.prototype.hasOwnProperty.call(sourcePayload, 'fileName')
+      ? String(sourcePayload.fileName || '')
+      : '',
+    referenceImage: normalizeVideoReferenceImage(sourcePayload.referenceImage),
+    durationSeconds:
+      Number.isFinite(Number(sourcePayload.durationSeconds)) &&
+      Number(sourcePayload.durationSeconds) > 0
+        ? Math.round(Number(sourcePayload.durationSeconds))
+        : null,
     queueMeta: {
       queueIdentity: String(queueMeta.queueIdentity || ''),
       formulaKind: String(sourceQueueMeta.formulaKind || ''),
@@ -3542,6 +3585,86 @@ function normalizeQueueMeta(queueMeta) {
   };
 }
 
+function normalizeVideoReferenceImage(referenceImage) {
+  const source =
+    referenceImage && typeof referenceImage === 'object' ? referenceImage : null;
+  if (!source) return null;
+  const binaryArtifactId = String(source.binaryArtifactId || '').trim();
+  if (!binaryArtifactId) return null;
+  return {
+    binaryArtifactId,
+    name: String(source.name || '').trim(),
+    type: String(source.type || '').trim(),
+  };
+}
+
+function appendVideoReferenceImageCacheSuffix(cacheKey, referenceImage) {
+  const normalized = normalizeVideoReferenceImage(referenceImage);
+  const rawCacheKey = String(cacheKey || '').trim();
+  if (!rawCacheKey || !normalized) return rawCacheKey;
+  if (rawCacheKey.indexOf(VIDEO_REFERENCE_IMAGE_CACHE_MARKER) !== -1) {
+    return rawCacheKey;
+  }
+  return rawCacheKey + VIDEO_REFERENCE_IMAGE_CACHE_MARKER + normalized.binaryArtifactId;
+}
+
+function extractVideoReferenceImageTokenFromSource(sourceText) {
+  const formulaSource = String(sourceText || '').trim();
+  const match = /^=\s*VIDEO\s*\(([\s\S]*)\)\s*$/i.exec(formulaSource);
+  if (!match) return '';
+  const helperEngine = new FormulaEngine(
+    { getCellValue: () => '' },
+    null,
+    () => [],
+    [],
+  );
+  const args = helperEngine.splitFormulaArgumentList(String(match[1] || ''));
+  const secondArg = String(args[1] || '').trim();
+  if (!secondArg || !VIDEO_REFERENCE_IMAGE_MENTION_PATTERN.test(secondArg)) {
+    return '';
+  }
+  return secondArg.slice(1);
+}
+
+async function recoverVideoReferenceImageFromQueueMeta(queueMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (!meta || !meta.activeSheetId || !meta.sourceCellId) return null;
+  const workbook = await loadWorkbookForQueueMeta(meta, { preferLive: true });
+  if (!workbook) return null;
+
+  const rawStorage = new WorkbookStorageAdapter(workbook, {
+    sheetDocumentId: String(meta.sheetDocumentId || ''),
+  });
+  const storageService = new StorageService(rawStorage);
+  const formulaSource =
+    String(meta.sourceText || '').trim() ||
+    String(
+      storageService.getCellValue(
+        String(meta.activeSheetId || ''),
+        String(meta.sourceCellId || '').toUpperCase(),
+      ) || '',
+    ).trim();
+  const token = extractVideoReferenceImageTokenFromSource(formulaSource);
+  if (!token) return null;
+
+  const attachment = resolveImageAttachmentSourceToken(
+    storageService,
+    String(meta.activeSheetId || ''),
+    token,
+  );
+  const normalized = normalizeVideoReferenceImage(attachment);
+  if (!normalized) {
+    throw new Error('VIDEO: second argument must reference an image attachment');
+  }
+  return normalized;
+}
+
+async function resolveVideoReferenceImageForEnqueue(referenceImage, queueMeta) {
+  const normalized = normalizeVideoReferenceImage(referenceImage);
+  if (normalized) return normalized;
+  return recoverVideoReferenceImageFromQueueMeta(queueMeta);
+}
+
 function buildPreparedPayloadMetaFromTask(task) {
   const payload = task && task.payload && typeof task.payload === 'object'
     ? task.payload
@@ -3814,7 +3937,7 @@ async function cancelSupersededActiveJobs(queueMeta, keepDedupeKey = '') {
 }
 
 async function drainQueue() {
-  while (aiQueueActiveCount < AI_QUEUE_CONCURRENCY && aiQueuedTasks.length) {
+  while (aiQueueActiveCount < getAIQueueConcurrency() && aiQueuedTasks.length) {
     const task = aiQueuedTasks.shift();
     task.state = 'active';
     task.attempts += 1;
@@ -3863,7 +3986,7 @@ async function drainQueue() {
       .catch((error) => {
         aiQueueActiveCount -= 1;
 
-        if (task.attempts < AI_QUEUE_MAX_RETRIES) {
+        if (task.attempts < getAIQueueMaxRetries()) {
           task.state = 'queued';
           aiQueuedTasks.push(task);
           log('queue.retry', {
@@ -3883,7 +4006,7 @@ async function drainQueue() {
                     : String(retryError),
               });
             });
-          }, AI_QUEUE_RETRY_DELAY_MS);
+          }, getAIQueueRetryDelayMs());
           unrefTimer(timer);
           return;
         }
@@ -5337,6 +5460,25 @@ async function runAIVideoJob(job) {
     if (referenceFrameImage) {
       requestInstance.image = referenceFrameImage;
     }
+    log('method.ai.generateVideo.provider_request', {
+      apiStyle: 'gemini-veo',
+      model,
+      sheetDocumentId: String(task.queueMeta && task.queueMeta.sheetDocumentId ? task.queueMeta.sheetDocumentId : ''),
+      activeSheetId: String(task.queueMeta && task.queueMeta.activeSheetId ? task.queueMeta.activeSheetId : ''),
+      sourceCellId: String(task.queueMeta && task.queueMeta.sourceCellId ? task.queueMeta.sourceCellId : ''),
+      hasReferenceImagePayload: !!normalizeVideoReferenceImage(referenceImage),
+      referenceImageBinaryArtifactId: String(
+        referenceImage && referenceImage.binaryArtifactId
+          ? referenceImage.binaryArtifactId
+          : '',
+      ),
+      referenceFramePresent: !!referenceFrameImage,
+      referenceFrameMimeType: String(
+        referenceFrameImage && referenceFrameImage.mimeType
+          ? referenceFrameImage.mimeType
+          : '',
+      ),
+    });
     const effectiveDurationSeconds =
       Number.isFinite(durationSeconds) && durationSeconds > 0
         ? Math.round(durationSeconds)
@@ -6095,8 +6237,8 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
     payload,
     dedupeKey,
     stalePolicy,
-    maxAttempts: AI_QUEUE_MAX_RETRIES,
-    retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+    maxAttempts: getAIQueueMaxRetries(),
+    retryDelayMs: getAIQueueRetryDelayMs(),
   });
   if (normalizedMeta && isInvalidCompletedSheetAIJob(job)) {
     const retryDedupeKey = [
@@ -6112,8 +6254,8 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
       payload,
       dedupeKey: retryDedupeKey,
       stalePolicy,
-      maxAttempts: AI_QUEUE_MAX_RETRIES,
-      retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+      maxAttempts: getAIQueueMaxRetries(),
+      retryDelayMs: getAIQueueRetryDelayMs(),
     });
   }
   const providerTraceId = buildAITraceId(
@@ -6200,6 +6342,84 @@ function shouldReapplyCompletedSheetAIJob(job, queueMeta) {
     return true;
   }
   return false;
+}
+
+function isReusableMediaConfigurationFailure(job) {
+  if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.FAILED) {
+    return false;
+  }
+  const message = String(job.lastError || job.error || '').trim().toLowerCase();
+  if (!message) return false;
+  return (
+    message.startsWith('configure an api key for ') ||
+    message.includes(' before using video generation.') ||
+    message.includes(' before using image generation.') ||
+    message.includes(' before using audio generation.')
+  );
+}
+
+function buildFailedGeneratedAudioAttachmentSource(fileName, message) {
+  return buildAttachmentSourceValue({
+    name: sanitizeGeneratedImageFileName(fileName || 'audio', 'mp3'),
+    type: 'audio/mpeg',
+    content: '',
+    generated: true,
+    pending: false,
+    error: String(message || 'Audio generation failed').trim() || 'Audio generation failed',
+  });
+}
+
+function buildFailedGeneratedMediaAttachmentSource(taskType, fileName, message) {
+  const normalizedTaskType = String(taskType || '').trim().toLowerCase();
+  if (normalizedTaskType === 'video') {
+    return buildFailedGeneratedVideoAttachmentSource(fileName || 'video', message);
+  }
+  if (normalizedTaskType === 'audio') {
+    return buildFailedGeneratedAudioAttachmentSource(fileName || 'audio', message);
+  }
+  return buildFailedGeneratedImageAttachmentSource(fileName || 'image', message);
+}
+
+async function reapplyFailedSheetAIMediaJobResult(job, queueMeta, taskType, fileName) {
+  if (
+    !job ||
+    !queueMeta ||
+    !queueMeta.sheetDocumentId ||
+    !queueMeta.activeSheetId ||
+    !queueMeta.sourceCellId ||
+    typeof applyQueuedSheetFailureHook !== 'function'
+  ) {
+    return false;
+  }
+  const message = String(job.lastError || job.error || 'AI generation failed').trim();
+  try {
+    await applyQueuedSheetFailureHook(
+      {
+        ...queueMeta,
+        dedupeKey: String(job.dedupeKey || '').trim(),
+      },
+      {
+        message,
+        cacheKey:
+          job.payload && typeof job.payload === 'object'
+            ? String(job.payload.cacheKey || '')
+            : '',
+        cacheKind: 'ask',
+        content: buildFailedGeneratedMediaAttachmentSource(
+          taskType,
+          fileName,
+          message,
+        ),
+      },
+    );
+    return true;
+  } catch (error) {
+    log('method.ai.media.reapply_failed.error', {
+      jobId: String(job._id || ''),
+      message: error && error.message ? error.message : String(error),
+    });
+    return false;
+  }
 }
 
 async function shouldSkipResolvedAutoMediaEnqueue(queueMeta) {
@@ -6417,13 +6637,37 @@ async function enqueueAIMediaRequestJob(
     return completedExact;
   }
 
+  const failedConfigurationExact = await Jobs.findOneAsync(
+    {
+      type: jobType,
+      dedupeKey,
+      status: JOB_STATUS.FAILED,
+    },
+    {
+      sort: { updatedAt: -1, createdAt: -1 },
+    },
+  );
+  if (
+    failedConfigurationExact &&
+    failedConfigurationExact._id &&
+    isReusableMediaConfigurationFailure(failedConfigurationExact)
+  ) {
+    await reapplyFailedSheetAIMediaJobResult(
+      failedConfigurationExact,
+      normalizedMeta,
+      taskType,
+      fileName,
+    );
+    return failedConfigurationExact;
+  }
+
   const job = await enqueueDurableJob({
     type: jobType,
     payload,
     dedupeKey,
     stalePolicy,
-    maxAttempts: AI_QUEUE_MAX_RETRIES,
-    retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+    maxAttempts: getAIQueueMaxRetries(),
+    retryDelayMs: getAIQueueRetryDelayMs(),
   });
   if (
     normalizedMeta &&
@@ -6520,14 +6764,19 @@ export async function enqueueAIVideoRequestAccepted(
   referenceImage = null,
   durationSeconds = null,
 ) {
+  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  const resolvedReferenceImage = await resolveVideoReferenceImageForEnqueue(
+    referenceImage,
+    normalizedMeta,
+  );
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_video',
     'video',
     prompt,
-    cacheKey,
+    appendVideoReferenceImageCacheSuffix(cacheKey, resolvedReferenceImage),
     fileName,
-    queueMeta,
-    referenceImage,
+    normalizedMeta,
+    resolvedReferenceImage,
     durationSeconds,
     { stalePolicy: 'cell-latest', skipResolvedAuto: true },
   );
@@ -6547,14 +6796,18 @@ export async function enqueueAIVideoRequest(
   if (await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)) {
     return getResolvedSourceCellValue(normalizedMeta);
   }
+  const resolvedReferenceImage = await resolveVideoReferenceImageForEnqueue(
+    referenceImage,
+    normalizedMeta,
+  );
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_video',
     'video',
     prompt,
-    cacheKey,
+    appendVideoReferenceImageCacheSuffix(cacheKey, resolvedReferenceImage),
     fileName,
     normalizedMeta,
-    referenceImage,
+    resolvedReferenceImage,
     durationSeconds,
   );
   const waitOptions = {
@@ -6898,8 +7151,8 @@ registerMethods({
           url: String(url || '').trim(),
         },
         dedupeKey: `ai.fetch_url_markdown:${String(url || '').trim()}`,
-        maxAttempts: Math.max(1, AI_QUEUE_MAX_RETRIES),
-        retryDelayMs: AI_QUEUE_RETRY_DELAY_MS,
+        maxAttempts: getAIQueueMaxRetries(),
+        retryDelayMs: getAIQueueRetryDelayMs(),
       },
       {
         timeoutMs: Math.max(URL_FETCH_TIMEOUT_MS, 180_000),

@@ -69,7 +69,7 @@ Add review:
 Add approval:
 
 ```text
-=CONFIRM("Approve this customer follow-up?", @reviewed_reply)
+=CONFIRM("Approve this customer follow-up?", @reviewed_reply, "", "Approve follow-up")
 ```
 
 For detailed `BRAINSTORM`, `PERSON`, `CONFIRM`, and `INTERACT` cases, read [AI Operator Formulas](../app-help-reference/ai-operator-formulas.md).

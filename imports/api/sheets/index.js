@@ -88,6 +88,7 @@ import {
   buildCellRunToken,
   checkCellRunTokenForWorkbook,
 } from './cell-run-token.js';
+import { getMissingAttachmentJobMessage } from './attachment-recovery-messages.js';
 import { mergeRuntimeWorkbookIntoDocumentWorkbook } from './runtime-workbook-merge.js';
 import {
   updateSheetDocumentFields,
@@ -2653,7 +2654,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
         missingStartedAtNoJobCount += 1;
         nextAttachment = cloneAttachmentFailurePayload(
           attachment,
-          'File conversion state is stale. Try attaching the file again.',
+          getMissingAttachmentJobMessage(attachment, true),
           normalizedSheetDocumentId,
           currentSheetId,
           currentCellId,
@@ -2670,7 +2671,7 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
       ) {
         nextAttachment = cloneAttachmentFailurePayload(
           attachment,
-          'File conversion job was not found. Try attaching the file again.',
+          getMissingAttachmentJobMessage(attachment, false),
           normalizedSheetDocumentId,
           currentSheetId,
           currentCellId,
@@ -8877,7 +8878,14 @@ async function cancelActiveSheetAIJobsForTargets({
     return 0;
   }
   const selector = {
-    type: 'ai.request_chat',
+    type: {
+      $in: [
+        'ai.request_chat',
+        'ai.generate_image',
+        'ai.generate_video',
+        'ai.generate_audio',
+      ],
+    },
     status: {
       $in: [
         JOB_STATUS.QUEUED,

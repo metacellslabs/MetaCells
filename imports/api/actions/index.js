@@ -638,10 +638,17 @@ function buildMediaFingerprintPayload(value) {
   return media;
 }
 
-export function buildActionRequestInputFingerprint({ message, media, interaction, deferredAction }) {
+export function buildActionRequestInputFingerprint({
+  message,
+  media,
+  interaction,
+  deferredAction,
+  title,
+}) {
   return sha1(
     JSON.stringify({
       message: normalizeText(message),
+      title: normalizeText(title),
       media: buildMediaFingerprintPayload(media),
       interaction:
         interaction && typeof interaction === 'object'
@@ -673,6 +680,7 @@ function buildStoredPayloadFingerprint(payload) {
   const source = normalizeStoredPayload(payload);
   return buildInputFingerprint({
     message: source.text,
+    title: source.title,
     media: source.media,
     interaction: source.interaction,
     deferredAction: source.deferredAction,
@@ -3336,6 +3344,7 @@ export async function ensureActionRequest(input) {
   });
   const inputFingerprint = buildInputFingerprint({
     message: payload.text,
+    title: payload.title,
     media: source.media,
     interaction: payload.interaction,
     deferredAction: payload.deferredAction,
@@ -3602,8 +3611,25 @@ export async function resolveActionRequest(
   if (!current) {
     throw new AppError('not-found', 'Action request not found');
   }
+  const currentStatus = normalizeText(current.status).toLowerCase();
+  if (currentStatus === 'cancelled' && normalizedDecision === 'confirm') {
+    await ActionResponses.removeAsync({
+      requestId: normalizedRequestId,
+      actorId: normalizedActorId,
+    });
+    await ActionRequests.updateAsync(normalizedRequestId, {
+      $set: {
+        status: 'pending',
+        statusText: 'Waiting for confirmation',
+        resolvedAt: null,
+        updatedAt: new Date(),
+      },
+    });
+  } else if (currentStatus === 'confirmed' && normalizedDecision === 'confirm') {
+    return normalizeRequestForClient(current);
+  }
   if (
-    !['pending', 'partially-approved'].includes(normalizeText(current.status))
+    !['pending', 'partially-approved', 'cancelled'].includes(currentStatus)
   ) {
     return normalizeRequestForClient(current);
   }

@@ -48,7 +48,7 @@ Good workflow:
 1. Generate a page with `=WEBSITE(@brief, @context)`.
 2. Open the preview.
 3. Check copy, media, and links.
-4. Add a review gate with `=CONFIRM("Approve this website?", @website_page)` when the page is for external use.
+4. Add a review gate with `=CONFIRM("Approve this website?", @website_page, "", "Approve website")` when the page is for external use.
 5. Copy the public link only after approval.
 6. Share the link in the target channel.
 

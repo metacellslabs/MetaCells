@@ -1,5 +1,6 @@
 const SEARCH_INDEX_URL = '/search-index.json';
 const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || '');
+const WINKING_ROBOT_ICON = '<rect x="5" y="8" width="14" height="10" rx="3"></rect><path d="M12 8V4"></path><path d="M9 13h.01"></path><path d="M14.5 13h2"></path><path d="M9 16h6"></path><path d="M8 8l-2-3"></path><path d="M16 8l2-3"></path>';
 
 const ICONS = {
   app: '<rect x="4" y="5" width="16" height="14" rx="2"></rect><path d="M8 9h8"></path><path d="M8 13h5"></path>',
@@ -11,7 +12,7 @@ const ICONS = {
   code: '<path d="m16 18 6-6-6-6"></path><path d="m8 6-6 6 6 6"></path>',
   compass: '<circle cx="12" cy="12" r="9"></circle><path d="m15 9-2 6-6 2 2-6 6-2z"></path>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"></ellipse><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"></path><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"></path>',
-  desktop: '<rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8"></path><path d="M12 17v4"></path>',
+  desktop: WINKING_ROBOT_ICON,
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path>',
   formula: '<path d="M4 19h16"></path><path d="M7 19 12 5"></path><path d="M12 5h7"></path><path d="M9 12h6"></path>',
   globe: '<circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 0 20"></path><path d="M12 2a15.3 15.3 0 0 0 0 20"></path>',
@@ -21,7 +22,7 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"></path><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"></path>',
   list: '<path d="M8 6h13"></path><path d="M8 12h13"></path><path d="M8 18h13"></path><path d="M3 6h.01"></path><path d="M3 12h.01"></path><path d="M3 18h.01"></path>',
   media: '<path d="m10 8 6 4-6 4V8z"></path><rect x="3" y="5" width="18" height="14" rx="2"></rect>',
-  mobile: '<rect x="7" y="2" width="10" height="20" rx="2"></rect><path d="M11 18h2"></path>',
+  mobile: WINKING_ROBOT_ICON,
   package: '<path d="M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7Z"></path><path d="M3.3 7 12 12l8.7-5"></path><path d="M12 22V12"></path>',
   play: '<circle cx="12" cy="12" r="10"></circle><path d="m10 8 6 4-6 4V8z"></path>',
   search: '<circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path>',

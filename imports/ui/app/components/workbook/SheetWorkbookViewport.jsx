@@ -1,4 +1,3 @@
-import { lazy, Suspense } from 'react';
 import {
   WorkbookAttachmentOverlays,
   WorkbookCellContentLayer,
@@ -21,12 +20,6 @@ import {
 } from './WorkbookPanels.jsx';
 import { WorkbookReportShell } from './WorkbookReportShell.jsx';
 import { providerLooksConfigured } from '../../../../api/settings/provider-status.js';
-
-const WorkbookAssistantPanel = lazy(() =>
-  import('./WorkbookAssistantPanel.jsx').then((module) => ({
-    default: module.WorkbookAssistantPanel,
-  })),
-);
 
 function providerSupportsTextCapability(provider) {
   const source = provider && typeof provider === 'object' ? provider : null;
@@ -74,11 +67,6 @@ export function SheetWorkbookViewport({
   onExportPdf,
   children,
 }) {
-  const assistantUi =
-    workbookUiState && workbookUiState.assistantUi
-      ? workbookUiState.assistantUi
-      : null;
-  const isAssistantPanelOpen = assistantUi ? assistantUi.open === true : false;
   const workbookUi =
     settings && settings.workbookUi && typeof settings.workbookUi === 'object'
       ? settings.workbookUi
@@ -123,11 +111,6 @@ export function SheetWorkbookViewport({
         workbookUiState={workbookUiState}
         appRef={appRef}
       />
-      {isAssistantPanelOpen ? (
-        <Suspense fallback={null}>
-          <WorkbookAssistantPanel workbookUiState={workbookUiState} appRef={appRef} />
-        </Suspense>
-      ) : null}
       <WorkbookFormulaTrackerPanel workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookAddTabMenu workbookUiState={workbookUiState} appRef={appRef} />
       <WorkbookContextMenu workbookUiState={workbookUiState} appRef={appRef} />

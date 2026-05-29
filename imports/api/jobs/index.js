@@ -439,9 +439,6 @@ export async function enqueueDurableJob({
       },
     );
     if (completed) {
-      await appendJobLog(completed, 'dedupe_hit_completed', {
-        dedupeKey: normalizedDedupeKey,
-      });
       return completed;
     }
   }

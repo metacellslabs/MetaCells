@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
+import { resolveImageAttachmentSourceToken } from '../imports/engine/attachment-source.js';
 
 test('VIDEO preserves commas inside literal prompt strings', () => {
   const prompt =
@@ -48,6 +49,11 @@ test('VIDEO preserves commas inside literal prompt strings', () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].prompt, prompt);
   assert.equal(calls[0].options.queueMeta.sourceText, source);
+  const pendingAttachment = JSON.parse(
+    calls[0].options.pendingAttachmentSource.slice('__ATTACHMENT__:'.length),
+  );
+  assert.equal(pendingAttachment.pending, true);
+  assert.match(pendingAttachment.startedAt, /^\d{4}-\d{2}-\d{2}T/);
 });
 
 test('VIDEO accepts a reference image as the second argument', () => {
@@ -101,6 +107,41 @@ test('VIDEO accepts a reference image as the second argument', () => {
     type: 'image/png',
   });
   assert.equal(calls[0].options.durationSeconds, 4);
+});
+
+test('attachment source helper resolves image reference tokens from computed cells', () => {
+  const imageAttachment =
+    '__ATTACHMENT__:{"name":"frame.jpg","type":"image/jpeg","binaryArtifactId":"artifact-frame","previewUrl":"/artifacts/artifact-frame"}';
+  const storageService = {
+    getCellValue(_sheetId, cellId) {
+      if (cellId === 'D3') return '';
+      return '';
+    },
+    getCellComputedValue(_sheetId, cellId) {
+      if (cellId === 'D3') return imageAttachment;
+      return '';
+    },
+    readTabs() {
+      return [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+    },
+    resolveNamedCell() {
+      return null;
+    },
+  };
+
+  assert.deepEqual(
+    resolveImageAttachmentSourceToken(storageService, 'sheet-1', 'D3'),
+    {
+      sheetId: 'sheet-1',
+      cellId: 'D3',
+      name: 'frame.jpg',
+      type: 'image/jpeg',
+      binaryArtifactId: 'artifact-frame',
+      url: '/artifacts/artifact-frame',
+      downloadUrl: '/artifacts/artifact-frame',
+      previewUrl: '/artifacts/artifact-frame',
+    },
+  );
 });
 
 test('VIDEO treats a numeric second argument as duration when reference image is omitted', () => {

@@ -76,3 +76,30 @@ test('buildActionFormulaInvocationCacheKey changes when action cell changes', ()
 
   assert.notEqual(keyA, keyB);
 });
+
+test('buildActionFormulaInvocationCacheKey changes when action title changes', () => {
+  const keyA = buildActionFormulaInvocationCacheKey({
+    sheetDocumentId: 'doc-1',
+    sheetId: 'sheet-1',
+    cellId: 'B2',
+    invocation: {
+      kind: 'confirm',
+      formulaName: 'CONFIRM',
+      message: 'Publish this post?',
+      title: 'Approve post',
+    },
+  });
+  const keyB = buildActionFormulaInvocationCacheKey({
+    sheetDocumentId: 'doc-1',
+    sheetId: 'sheet-1',
+    cellId: 'B2',
+    invocation: {
+      kind: 'confirm',
+      formulaName: 'CONFIRM',
+      message: 'Publish this post?',
+      title: 'Publish now',
+    },
+  });
+
+  assert.notEqual(keyA, keyB);
+});
