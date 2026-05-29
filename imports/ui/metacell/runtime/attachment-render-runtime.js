@@ -67,6 +67,15 @@ function isManualGeneratedPendingAttachment(meta) {
 }
 
 function renderAttachmentIconSvg(kind) {
+  if (kind === 'image') {
+    return (
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
+      "<rect x='3' y='5' width='18' height='14' rx='2' />" +
+      "<circle cx='8.5' cy='10' r='1.5' />" +
+      "<path d='m21 15-5-5L5 19' />" +
+      '</svg>'
+    );
+  }
   if (kind === 'video') {
     return (
       "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
@@ -156,12 +165,16 @@ export function renderAttachmentValue(grid, attachment) {
   if (pending || failed || placeholder || info) {
     var manualGeneratedPending = isManualGeneratedPendingAttachment(meta);
     if (manualGeneratedPending) {
-      var manualKind =
-        String(meta.type || '').toLowerCase().indexOf('video/') === 0
+      var manualType = String(meta.type || '').toLowerCase();
+      var manualKind = manualType.indexOf('image/') === 0
+        ? 'image'
+        : manualType.indexOf('video/') === 0
           ? 'video'
           : '';
       var manualLabel =
-        manualKind === 'video'
+        manualKind === 'image'
+          ? 'Image will be generated after Run'
+          : manualKind === 'video'
           ? 'Video will be generated after Run'
           : 'Attachment will be generated after Run';
       return (

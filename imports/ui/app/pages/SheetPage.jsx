@@ -1564,55 +1564,55 @@ export function SheetPage({
             onPublishReport={handlePublishReport}
             onExportPdf={handleExportPdf}
           />
+          <aside
+            className={`workbook-sidebar-container${
+              isWorkbookSidebarOpen ? ' is-open' : ''
+            }`}
+            aria-hidden={isWorkbookSidebarOpen ? 'false' : 'true'}
+            aria-label="Workbook sidebar"
+          >
+            {isAssistantSidebarActive ? (
+              <WorkbookAssistantPanel
+                workbookUiState={workbookUiState}
+                appRef={appRef}
+              />
+            ) : null}
+            {isApprovalsSidebarActive ? (
+              <SheetApprovalsSidebar
+                isOpen={true}
+                mode={approvals.approvalSidebarMode}
+                activeInteractionRequest={approvals.activeInteractionRequest}
+                visibleApprovalRequests={approvals.visibleApprovalRequests}
+                isLoadingVisibleApprovalRequests={approvals.isLoadingVisibleApprovalRequests}
+                visibleApprovalErrorText={approvals.visibleApprovalErrorText}
+                busyApprovalRequestId={approvals.busyApprovalRequestId}
+                interactionDraft={approvals.interactionDraft}
+                interactionErrorText={approvals.interactionErrorText}
+                approvalArchiveHasMore={approvals.approvalArchiveHasMore}
+                isLoadingMoreApprovalArchive={approvals.isLoadingMoreApprovalArchive}
+                approvalListRef={approvals.approvalListRef}
+                approvalCardRefs={approvals.approvalCardRefs}
+                setInteractionDraft={approvals.setInteractionDraft}
+                setActiveInteractionRequestId={approvals.setActiveInteractionRequestId}
+                onSendInteractionMessage={approvals.handleSendInteractionMessage}
+                onRespondToApprovalRequest={approvals.handleRespondToApprovalRequest}
+                onOpenApprovalOrigin={approvals.handleOpenApprovalOrigin}
+                onToggleApprovalArchive={approvals.handleToggleApprovalArchive}
+                onLoadMoreApprovalArchive={approvals.handleLoadMoreApprovalArchive}
+                onClose={approvals.handleCloseApprovalSidebar}
+                onBackFromInteraction={approvals.handleBackFromInteraction}
+              />
+            ) : null}
+            {isCellInspectorSidebarActive ? (
+              <WorkbookCellInspectorSidebar
+                isOpen={true}
+                workbookUiState={workbookUiState}
+                appRef={appRef}
+                onClose={handleCloseCellInspector}
+              />
+            ) : null}
+          </aside>
         </main>
-        <aside
-          className={`workbook-sidebar-container${
-            isWorkbookSidebarOpen ? ' is-open' : ''
-          }`}
-          aria-hidden={isWorkbookSidebarOpen ? 'false' : 'true'}
-          aria-label="Workbook sidebar"
-        >
-          {isAssistantSidebarActive ? (
-            <WorkbookAssistantPanel
-              workbookUiState={workbookUiState}
-              appRef={appRef}
-            />
-          ) : null}
-          {isApprovalsSidebarActive ? (
-            <SheetApprovalsSidebar
-              isOpen={true}
-              mode={approvals.approvalSidebarMode}
-              activeInteractionRequest={approvals.activeInteractionRequest}
-              visibleApprovalRequests={approvals.visibleApprovalRequests}
-              isLoadingVisibleApprovalRequests={approvals.isLoadingVisibleApprovalRequests}
-              visibleApprovalErrorText={approvals.visibleApprovalErrorText}
-              busyApprovalRequestId={approvals.busyApprovalRequestId}
-              interactionDraft={approvals.interactionDraft}
-              interactionErrorText={approvals.interactionErrorText}
-              approvalArchiveHasMore={approvals.approvalArchiveHasMore}
-              isLoadingMoreApprovalArchive={approvals.isLoadingMoreApprovalArchive}
-              approvalListRef={approvals.approvalListRef}
-              approvalCardRefs={approvals.approvalCardRefs}
-              setInteractionDraft={approvals.setInteractionDraft}
-              setActiveInteractionRequestId={approvals.setActiveInteractionRequestId}
-              onSendInteractionMessage={approvals.handleSendInteractionMessage}
-              onRespondToApprovalRequest={approvals.handleRespondToApprovalRequest}
-              onOpenApprovalOrigin={approvals.handleOpenApprovalOrigin}
-              onToggleApprovalArchive={approvals.handleToggleApprovalArchive}
-              onLoadMoreApprovalArchive={approvals.handleLoadMoreApprovalArchive}
-              onClose={approvals.handleCloseApprovalSidebar}
-              onBackFromInteraction={approvals.handleBackFromInteraction}
-            />
-          ) : null}
-          {isCellInspectorSidebarActive ? (
-            <WorkbookCellInspectorSidebar
-              isOpen={true}
-              workbookUiState={workbookUiState}
-              appRef={appRef}
-              onClose={handleCloseCellInspector}
-            />
-          ) : null}
-        </aside>
         <footer className="sheet-footer">
           <WorkbookTabBar
             workbookUiState={workbookUiState}

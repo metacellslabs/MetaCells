@@ -6,7 +6,7 @@ Workbook detail surfaces had separate ownership of their right-side layout. The 
 
 ## Decision
 
-Workbook right-side panels share a single sheet-level sidebar container owned by `SheetPage`. AI Assistant, Requests/Generated Result, and Cell Inspector render as mutually exclusive contents inside that container. The workbook viewport should keep grid overlays and in-cell affordances, but it should not own the primary right sidebar.
+Workbook right-side panels share a single workspace sidebar container owned by `SheetPage`. AI Assistant, Requests/Generated Result, and Cell Inspector render as mutually exclusive contents inside that container. The container lives inside the workbook workspace below the formula toolbar, so it does not cover toolbar menus or icons. The workbook viewport should keep grid overlays and in-cell affordances, but it should not own the primary right sidebar.
 
 ## Consequences
 

@@ -61,6 +61,32 @@ test('renderAttachmentValue shows only media intent for manual generated video w
   assert.doesNotMatch(html, /attachment-select-status/);
 });
 
+test('renderAttachmentValue shows only media intent for manual generated image waits', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'poster.png',
+      type: 'image/png',
+      generated: true,
+      pending: true,
+      statusText: '(manual: click Update)',
+    },
+  );
+
+  assert.match(html, /manual-generated-pending media-intent/);
+  assert.match(html, /Image will be generated after Run/);
+  assert.match(html, /<circle cx='8\.5' cy='10' r='1\.5'/);
+  assert.doesNotMatch(html, /poster\.png/);
+  assert.doesNotMatch(html, /manual: click Update/);
+  assert.doesNotMatch(html, /data-full-name/);
+  assert.doesNotMatch(html, /attachment-select-label/);
+  assert.doesNotMatch(html, /attachment-select-status/);
+});
+
 test('renderAttachmentValue keeps upload pending attachments selectable', () => {
   const html = renderAttachmentValue(
     {

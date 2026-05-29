@@ -9,6 +9,11 @@ Use this index as the starting point for durable project knowledge. Keep entries
 - Runtime conversation contract: `docs/runtime-conversation-contract.md`
 - Workbook runtime patch contract: `docs/workbook-runtime-patch-contract.md`
 - Jobs backends and desktop runtime: `docs/jobs-backends-desktop-runtime.md`
+- Artifact generation UI lifecycle: `docs/architecture/2026-05-29-artifact-generation-ui-lifecycle.md`
+  - Future artifact-generating formulas and runtime flows must separate pre-run intent from materialized files.
+  - Manual not-started state shows artifact intent icon + `Run`, without paperclip, predicted file name, preview, or open/download behavior.
+  - Dependency chains with upstream manual not-started artifact generation show `Run All` and include upstream targets.
+  - Running state shows progress and no `Run`; materialized state is the first state that can show file-like attachment affordances.
 
 ## Debugging And Incidents
 
