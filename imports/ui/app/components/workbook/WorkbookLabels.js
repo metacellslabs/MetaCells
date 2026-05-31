@@ -12,6 +12,10 @@ export function getFormatLabel(format) {
       return 'Percent 0.00%';
     case 'date':
       return 'Date';
+    case 'time':
+      return 'Time';
+    case 'datetime':
+      return 'Date time';
     case 'currency_usd':
       return 'USD';
     case 'currency_eur':

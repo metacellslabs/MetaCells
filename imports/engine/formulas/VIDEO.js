@@ -1,5 +1,39 @@
 import { defineFormula } from './definition.js';
 import { buildPromptFileName } from './prompt-file-name.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  getAttachmentLifecycle,
+} from '../../lib/cell-state.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../attachment-source.js';
+
+function parseAttachmentSource(rawValue, engine) {
+  return parseAttachmentSourceValue(rawValue, engine);
+}
+
+function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
+  const applied =
+    options &&
+    options.appliedAIResultsByCell &&
+    typeof options.appliedAIResultsByCell === 'object'
+      ? options.appliedAIResultsByCell
+      : null;
+  if (!applied) return '';
+  const key = `${String(sheetId || '')}:${String(cellId || '').trim().toUpperCase()}`;
+  if (!Object.prototype.hasOwnProperty.call(applied, key)) return '';
+  const value = String(applied[key] == null ? '' : applied[key]);
+  const attachment = parseAttachmentSource(value, engine);
+  if (
+    attachment &&
+    getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.MATERIALIZED
+  ) {
+    return value;
+  }
+  return '';
+}
 
 function normalizeReferenceAttachment(attachment) {
   if (!attachment || typeof attachment !== 'object') return null;
@@ -105,19 +139,17 @@ function resolvePromptArg(value, helpers) {
   return String(value == null ? '' : value);
 }
 
-function buildPendingAttachment(name, statusText) {
-  return (
-    '__ATTACHMENT__:' +
-    JSON.stringify({
-      name,
-      type: 'video/mp4',
-      content: '',
-      generated: true,
-      pending: true,
-      statusText: String(statusText || 'Generating video...'),
-      startedAt: new Date().toISOString(),
-    })
-  );
+function buildPendingAttachment(name, artifactStatus = ARTIFACT_STATUSES.GENERATING) {
+  return buildAttachmentSourceValue({
+    name,
+    type: 'video/mp4',
+    content: '',
+    generated: true,
+    generatedAs: 'VIDEO',
+    pending: true,
+    artifactStatus,
+    startedAt: new Date().toISOString(),
+  });
 }
 
 export default defineFormula({
@@ -155,15 +187,15 @@ export default defineFormula({
     );
     if (!prompt) return '';
     const fileName = buildPromptFileName(prompt, 'mp4', cellId || 'video');
+    const appliedResult = getAppliedAttachmentResult(options, sheetId, cellId, engine);
+    if (appliedResult) return appliedResult;
     if (options && options.collectDependenciesOnly) {
-      return buildPendingAttachment(
-        fileName,
-        'Generating video...',
-      );
+      return buildPendingAttachment(fileName);
     }
     if (!engine || !engine.aiService || typeof engine.aiService.generateVideoAttachment !== 'function') {
       throw new Error('VIDEO: AI video generation is unavailable');
     }
+    const pendingAttachmentSource = buildPendingAttachment(fileName);
     return engine.aiService.generateVideoAttachment(prompt, {
       forceRefresh: !!(options && options.forceRefreshAI),
       queueMeta: engine.buildAsyncCellQueueMeta(sheetId, cellId, {
@@ -182,10 +214,7 @@ export default defineFormula({
       referenceImage,
       durationSeconds,
       fileName,
-      pendingAttachmentSource: buildPendingAttachment(
-        fileName,
-        'Generating video...',
-      ),
+      pendingAttachmentSource,
     });
   },
 });

@@ -2,6 +2,14 @@ import { rpc } from '../../../../lib/rpc-client.js';
 import { getVisibleAIFormulaPrompt } from './cell-render-model.js';
 import { getAIResultMode } from '../../../lib/ai-formula.js';
 import { writeClipboardText } from './browser-runtime.js';
+import {
+  getAttachmentLifecycle,
+} from './cell-ui-projection-runtime.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -535,8 +543,7 @@ function getAttachmentMetaForDebug(app, raw) {
     return {
       name: String(attachment.name || ''),
       type: String(attachment.type || ''),
-      pending: attachment.pending === true,
-      converting: attachment.converting === true,
+      lifecycle: getAttachmentLifecycle(attachment),
       binaryArtifactId: String(attachment.binaryArtifactId || ''),
       contentArtifactId: String(attachment.contentArtifactId || ''),
       downloadUrl: String(attachment.downloadUrl || ''),
@@ -676,7 +683,12 @@ function buildClientDebugEntryData(app, currentSheetId, sheetId, cellId) {
   );
   var display = normalizeVisibleDebugDisplay(app, raw, storedDisplay, cellMeta);
   var computed = String(app.storage.getCellComputedValue(sheetId, normalizedCellId) || '');
-  var state = String(app.storage.getCellState(sheetId, normalizedCellId) || '');
+  var state = getCellStatusName(
+    normalizeCellStatusCode(
+      app.storage.getCellState(sheetId, normalizedCellId),
+      CELL_STATUSES.EMPTY,
+    ),
+  );
   var errorHint = String(app.storage.getCellError(sheetId, normalizedCellId) || '');
   var generatedBy = String(app.storage.getGeneratedCellSource(sheetId, normalizedCellId) || '');
   var mountedInput =

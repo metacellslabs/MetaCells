@@ -32,6 +32,15 @@ import {
   markOauthChannelError,
   markOauthChannelInProgress,
 } from '../oauth-channel-state.js';
+import {
+  CHANNEL_AUTH_STATES,
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -298,7 +307,7 @@ async function ensureLegacyDriveOauthGrant(channel, settings) {
       resourceId: 'google-drive',
       'metadata.channelId': normalizeText(currentChannel.id),
       revokedAt: null,
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
     }).fetchAsync();
     const inferredGrant = inferredGrantCandidates
       .slice()
@@ -559,7 +568,7 @@ async function buildDriveRuntimeSettings(settings, channel = null) {
       lastRefreshAt: new Date(),
       lastUsedAt: new Date(),
       lastError: '',
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
     });
   }
   return runtimeSettings;
@@ -1137,7 +1146,7 @@ async function resolveDriveChannelContext(preferredLabel = '', contextOrOptions 
     includeDisabled: false,
     preferChannel: (candidate) =>
       hasDriveUsableOauthState(candidate) &&
-      ['connected', 'oauth-in-progress'].includes(
+      [CHANNEL_AUTH_STATES.CONNECTED, CHANNEL_AUTH_STATES.OAUTH_IN_PROGRESS].includes(
         normalizeText(candidate && (candidate.authState || candidate.status)).toLowerCase(),
       ),
   });
@@ -1156,13 +1165,9 @@ async function resolveGoogleDriveFormulaInvocation(source) {
   const channelLabel = normalizeText(input.channelLabel || 'drive');
 
   if (!kind) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: 'Google Drive formula invocation is missing kind',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -1188,16 +1193,13 @@ async function resolveGoogleDriveFormulaInvocation(source) {
         normalizeText(item.raw && item.raw.data && item.raw.data.mimeType),
         normalizeText(item.url),
       ]);
-      return {
-        pending: false,
-        state: 'resolved',
-        error: '',
+      return buildResolvedFormulaResult({
         computedValue: rows.length ? normalizeText(rows[0][0]) : '',
         displayValue: rows.length
           ? `Found ${rows.length} Google Drive file${rows.length === 1 ? '' : 's'}`
           : 'No Google Drive files found',
         spillMatrix: header.concat(rows),
-      };
+      });
     }
 
     if (kind === 'file' || kind === 'file-text') {
@@ -1206,32 +1208,22 @@ async function resolveGoogleDriveFormulaInvocation(source) {
       const materialized = await materializeDriveFileAttachment(validated, channel, fileId);
       const metadata = asPlainObject(materialized.metadata);
       if (kind === 'file-text') {
-        return {
-          pending: false,
-          state: 'resolved',
-          error: '',
+        return buildResolvedFormulaResult({
           computedValue: normalizeText(materialized.content),
           displayValue: normalizeText(metadata.name || fileId),
-        };
+        });
       }
-      return {
-        pending: false,
-        state: 'resolved',
-        error: '',
+      return buildResolvedFormulaResult({
         computedValue: materialized.attachment,
         displayValue: normalizeText(metadata.name || fileId),
-      };
+      });
     }
 
     throw new Error(`Unsupported Google Drive formula invocation: ${kind}`);
   } catch (error) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: formatNestedError(error) || 'Google Drive formula invocation failed',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 }
 
@@ -1271,9 +1263,9 @@ async function beginGoogleDriveOAuthConnect({
     type: normalizeText(existingChannel.type) || 'google-drive',
     label: nextLabel,
     enabled: enabled !== false,
-    status: 'oauth-in-progress',
+    status: CHANNEL_STATUSES.OAUTH_IN_PROGRESS,
     authType: 'oauth',
-    authState: 'oauth-in-progress',
+    authState: CHANNEL_AUTH_STATES.OAUTH_IN_PROGRESS,
     authUpdatedAt: new Date(),
     authError: '',
   });
@@ -1360,7 +1352,7 @@ async function completeGoogleDriveOAuthConnect(req) {
   const session = await consumeChannelOauthSession(state);
   if (!session || session.connectorId !== 'google-drive') {
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message: 'Google Drive OAuth session is invalid or expired',
       redirectPath: '/settings?tab=channels',
     };
@@ -1371,9 +1363,9 @@ async function completeGoogleDriveOAuthConnect(req) {
     const message = normalizeText(req && req.query && req.query.error_description) || errorText;
     await markOauthChannelError(session.channelId, message);
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveChannelOauthResultRedirect(session, 'error', message),
+      redirectPath: resolveChannelOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
@@ -1435,7 +1427,7 @@ async function completeGoogleDriveOAuthConnect(req) {
       lastRefreshAt: new Date(),
       lastUsedAt: new Date(),
       lastError: '',
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
     });
     await updateDriveChannelSettings(
       session.channelId,
@@ -1475,9 +1467,9 @@ async function completeGoogleDriveOAuthConnect(req) {
     });
     const message = `Connected Google Drive account ${normalizeText(user.displayName || user.emailAddress || user.permissionId)}`;
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
-      redirectPath: resolveChannelOauthResultRedirect(session, 'success', message),
+      redirectPath: resolveChannelOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS, message),
     };
   } catch (error) {
     const message = formatNestedError(error) || 'Google Drive OAuth connect failed';
@@ -1488,9 +1480,9 @@ async function completeGoogleDriveOAuthConnect(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveChannelOauthResultRedirect(session, 'error', message),
+      redirectPath: resolveChannelOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 }
@@ -1548,13 +1540,13 @@ const GOOGLE_DRIVE_HANDLER = defineChannelHandler({
         return next();
       }
       const result = await completeGoogleDriveOAuthConnect(req);
-      res.writeHead(result.status === 'success' ? 200 : 400, {
+      res.writeHead(result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
       });
       res.end(
         renderGoogleDriveOauthResultPage(
-          result.status === 'success' ? 'Connected' : 'Error',
+          result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 'Connected' : 'Error',
           result.message,
           result.redirectPath,
         ),

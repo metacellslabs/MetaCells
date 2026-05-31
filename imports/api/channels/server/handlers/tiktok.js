@@ -35,6 +35,14 @@ import {
   normalizeChannelAttachment,
   resolveAttachmentFromWorkbookStorage,
 } from '../../attachment-cell.js';
+import {
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 const TIKTOK_CONNECTOR_ID = 'tiktok';
 const TIKTOK_API_BASE_URL = 'https://open.tiktokapis.com';
@@ -551,13 +559,9 @@ async function resolveTikTokFormulaInvocation(source) {
   const stateId = buildTikTokFormulaStateId(input);
 
   if (!kind) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: 'TikTok formula invocation is missing kind',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -595,9 +599,7 @@ async function resolveTikTokFormulaInvocation(source) {
         channelId: normalizeText(channel && channel.id),
         publishId: previousPublishId,
       });
-      return {
-        pending: false,
-        state: 'resolved',
+      return buildResolvedFormulaResult({
         computedValue: previousPublishId,
         displayValue: previousPublishId,
         record: {
@@ -607,7 +609,7 @@ async function resolveTikTokFormulaInvocation(source) {
           channelLabel,
           publishId: previousPublishId,
         },
-      };
+      });
     }
 
     const result = await sendTikTokMessage({
@@ -652,13 +654,11 @@ async function resolveTikTokFormulaInvocation(source) {
       channelId: normalizeText(channel && channel.id),
       publishId,
     });
-    return {
-      pending: false,
-      state: 'resolved',
+    return buildResolvedFormulaResult({
       computedValue: publishId,
       displayValue: publishId,
       record,
-    };
+    });
   } catch (error) {
     const message = formatNestedError(error) || 'TikTok formula invocation failed';
     logTikTok('formula.failed', { stateId, kind, channelLabel, message });
@@ -679,14 +679,10 @@ async function resolveTikTokFormulaInvocation(source) {
         },
       },
     });
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: message,
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
       record: { stateId, channelLabel, error: message },
-    };
+    });
   }
 }
 
@@ -714,7 +710,7 @@ async function updateTikTokChannelAfterOauth({
       channelId: session.channelId,
       openId,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
   const grant = await upsertOauthGrant({
     provider: TIKTOK_CONNECTOR_ID,
@@ -733,7 +729,7 @@ async function updateTikTokChannelAfterOauth({
       openId,
       refreshToken,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
   const message = `Connected TikTok account ${accountLabel}`;
@@ -819,25 +815,25 @@ async function consumeTikTokOAuthCallback(req) {
   if (!session) {
     const message = 'TikTok authorization session is missing or expired.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: buildProviderOauthStatusRedirect(TIKTOK_CONNECTOR_ID, 'error', '', message),
+      redirectPath: buildProviderOauthStatusRedirect(TIKTOK_CONNECTOR_ID, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, '', message),
     };
   }
   if (oauthError) {
     const message = firstNonEmpty(oauthErrorDescription, oauthError, 'TikTok authorization failed');
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
   if (!code) {
     const message = 'TikTok authorization code is missing.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
@@ -859,9 +855,9 @@ async function consumeTikTokOAuthCallback(req) {
       grantedScopes,
     });
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
-      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, 'success', message),
+      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS, message),
     };
   } catch (error) {
     const message = formatNestedError(error) || 'TikTok OAuth connect failed';
@@ -873,9 +869,9 @@ async function consumeTikTokOAuthCallback(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect(TIKTOK_CONNECTOR_ID, session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 }
@@ -933,7 +929,7 @@ const TIKTOK_HANDLER = defineChannelHandler({
         method === 'GET'
       ) {
         const result = await consumeTikTokOAuthCallback(req);
-        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.statusCode = result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(
           renderOauthResultPage('TikTok', result.status, result.message, result.redirectPath),

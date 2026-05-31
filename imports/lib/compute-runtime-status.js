@@ -1,5 +1,9 @@
 import { getAIResultMode } from './ai-formula.js';
-import { normalizeCellState } from './cell-state.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+  normalizeCellStatusCode,
+} from './cell-state.js';
 
 export function isFormulaLikeSource(rawValue, metaValue = null) {
   const raw = String(rawValue == null ? '' : rawValue).trim();
@@ -9,7 +13,10 @@ export function isFormulaLikeSource(rawValue, metaValue = null) {
 export function deriveCellComputeRuntimeStatus(input = {}) {
   const source = input && typeof input === 'object' ? input : {};
   const rawValue = String(source.rawValue == null ? '' : source.rawValue);
-  const persistedState = normalizeCellState(source.persistedState, '');
+  const persistedStatus = normalizeCellStatusCode(
+    source.persistedState,
+    CELL_STATUSES.EMPTY,
+  );
   const error = String(source.error || '').trim();
   const sourceVersion = Number(source.sourceVersion || 0);
   const computedVersion = Number(source.computedVersion || 0);
@@ -21,18 +28,20 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
       : String(source.expectedDependencySignature || '');
   const formulaLike = isFormulaLikeSource(rawValue, source.metaValue || null);
 
-  if (error || persistedState === 'error') {
+  if (error || persistedStatus === CELL_STATUSES.FAILED) {
     return {
-      status: 'error',
+      status: getCellStatusName(CELL_STATUSES.FAILED),
+      statusCode: CELL_STATUSES.FAILED,
       stale: false,
       pending: false,
       reason: error ? 'error-text' : 'persisted-error',
     };
   }
 
-  if (source.activeRun === true || persistedState === 'pending') {
+  if (source.activeRun === true || persistedStatus === CELL_STATUSES.PENDING) {
     return {
-      status: 'pending',
+      status: getCellStatusName(CELL_STATUSES.PENDING),
+      statusCode: CELL_STATUSES.PENDING,
       stale: false,
       pending: true,
       reason: source.activeRun === true ? 'active-run' : 'persisted-pending',
@@ -40,8 +49,10 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
   }
 
   if (!formulaLike) {
+    const statusCode = rawValue ? CELL_STATUSES.RESOLVED : CELL_STATUSES.EMPTY;
     return {
-      status: rawValue ? 'resolved' : '',
+      status: getCellStatusName(statusCode),
+      statusCode,
       stale: false,
       pending: false,
       reason: rawValue ? 'raw-source' : 'empty-source',
@@ -50,7 +61,8 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
 
   if (sourceVersion && computedVersion && computedVersion < sourceVersion) {
     return {
-      status: 'stale',
+      status: getCellStatusName(CELL_STATUSES.STALE),
+      statusCode: CELL_STATUSES.STALE,
       stale: true,
       pending: false,
       reason: 'source-version-newer-than-computed',
@@ -59,7 +71,8 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
 
   if (sourceVersion && dependencyVersion && dependencyVersion < sourceVersion) {
     return {
-      status: 'stale',
+      status: getCellStatusName(CELL_STATUSES.STALE),
+      statusCode: CELL_STATUSES.STALE,
       stale: true,
       pending: false,
       reason: 'source-version-newer-than-dependencies',
@@ -71,7 +84,8 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
     dependencySignature !== expectedDependencySignature
   ) {
     return {
-      status: 'stale',
+      status: getCellStatusName(CELL_STATUSES.STALE),
+      statusCode: CELL_STATUSES.STALE,
       stale: true,
       pending: false,
       reason: 'dependency-signature-mismatch',
@@ -79,7 +93,8 @@ export function deriveCellComputeRuntimeStatus(input = {}) {
   }
 
   return {
-    status: 'resolved',
+    status: getCellStatusName(CELL_STATUSES.RESOLVED),
+    statusCode: CELL_STATUSES.RESOLVED,
     stale: false,
     pending: false,
     reason: 'versions-current',

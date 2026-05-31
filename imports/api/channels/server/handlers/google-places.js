@@ -4,6 +4,10 @@ import {
   findConfiguredChannelByConnectorId,
   getChannelSettingsContextFromSource,
 } from '../../configured-channels.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 const CONNECTOR_ID = 'google-places';
 const DEFAULT_PLACES_API_BASE_URL = 'https://places.googleapis.com/v1';
@@ -604,13 +608,9 @@ async function resolveGooglePlacesFormulaInvocation(source) {
   const kind = normalizeText(input.kind || 'places').toLowerCase();
   const channelLabel = normalizeText(input.channelLabel || 'places');
   if (kind !== 'places' && kind !== 'search') {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: `Unsupported Google Places formula invocation: ${kind}`,
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -634,24 +634,17 @@ async function resolveGooglePlacesFormulaInvocation(source) {
       item.rating === '' ? '' : String(item.rating),
     ]);
     const noteSuffix = search.notes && search.notes.length ? ` ${search.notes.join(' ')}` : '';
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
+    return buildResolvedFormulaResult({
       computedValue: rows.length ? normalizeText(rows[0][0]) : '',
       displayValue: rows.length
         ? `Found ${rows.length} Google Places result${rows.length === 1 ? '' : 's'}${noteSuffix}`
         : `No Google Places results found${noteSuffix}`,
       spillMatrix: header.concat(rows),
-    };
+    });
   } catch (error) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: normalizeText(error && error.message) || 'Google Places formula invocation failed',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 }
 

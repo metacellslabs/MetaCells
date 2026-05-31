@@ -18,6 +18,7 @@ import {
 import { ensureEditingSession } from './editing-session-runtime.js';
 import { ensureRuntimeCache } from './runtime-cache-facade.js';
 import { ensureSelectionModel } from './selection-model.js';
+import { CELL_STATUSES, getCellStatusName } from '../../../lib/cell-state.js';
 import { installAttachmentArtifactTextResolver } from './attachment-artifact-hydration-runtime.js';
 
 function installSelectFormulaChangeHandler(app) {
@@ -92,7 +93,7 @@ function installSelectFormulaChangeHandler(app) {
     app.storage.setCellRuntimeState(targetSheetId, normalizedCellId, {
       value: selected,
       displayValue: buildSelectDisplayValue(optionItems, selected),
-      state: 'resolved',
+      state: getCellStatusName(CELL_STATUSES.RESOLVED),
       error: '',
     });
     if (typeof app.renderCurrentSheetFromStorage === 'function') {

@@ -6,6 +6,10 @@ import {
   getAIResultModeFromMeta,
   getAISpillPromptControlsFromMeta,
 } from '../../lib/ai-formula.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+} from '../../lib/cell-state.js';
 
 const FORMULA_PREFIXES = {
   '=': true,
@@ -514,7 +518,10 @@ function normalizeWorkbookSheetsShape(workbookValue) {
         value: persistedValue,
         displayValue: persistedDisplayValue,
         state: String(
-          cell.state || (sourceType === 'formula' ? 'stale' : 'resolved'),
+          cell.state ||
+            (sourceType === 'formula'
+              ? getCellStatusName(CELL_STATUSES.STALE)
+              : getCellStatusName(CELL_STATUSES.RESOLVED)),
         ),
         generatedBy,
         lastProcessedChannelEventIds: isPlainObject(
@@ -713,9 +720,9 @@ function buildCellRecord(source, previousCell) {
     state:
       nextSourceType === 'formula'
         ? sourceChanged
-          ? 'stale'
-          : String(previous.state || 'stale')
-        : 'resolved',
+          ? getCellStatusName(CELL_STATUSES.STALE)
+          : String(previous.state || getCellStatusName(CELL_STATUSES.STALE))
+        : getCellStatusName(CELL_STATUSES.RESOLVED),
     generatedBy: String(previous.generatedBy || ''),
     lastProcessedChannelEventIds: isPlainObject(
       previous.lastProcessedChannelEventIds,
@@ -944,7 +951,10 @@ export function buildWorkbookFromFlatStorage(
         value: persistedValue,
         displayValue: persistedDisplayValue,
         state: String(
-          cell.state || (sourceType === 'formula' ? 'stale' : 'resolved'),
+          cell.state ||
+            (sourceType === 'formula'
+              ? getCellStatusName(CELL_STATUSES.STALE)
+              : getCellStatusName(CELL_STATUSES.RESOLVED)),
         ),
         generatedBy,
         lastProcessedChannelEventIds: isPlainObject(

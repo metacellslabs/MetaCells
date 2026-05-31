@@ -27,6 +27,29 @@ import {
   listWorkbookCellEntries,
 } from '../sheets/cell-record-helpers.js';
 import {
+  ACTION_DECISIONS,
+  ACTION_DELIVERY_STATUSES,
+  ACTION_REQUEST_STATUSES,
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  ATTACHMENT_CONTENT_STATUSES,
+  CELL_STATUSES,
+  CONTENT_KINDS,
+  FORMULA_RESULT_KINDS,
+  RUNTIME_PREVIEW_STATES,
+  RUNTIME_STATUS_CODES,
+  VIRTUAL_FORMULA_RUN_STATUSES,
+  getAttachmentLifecycle,
+  isRuntimeInvocationPending,
+  isRuntimePreviewPending,
+  isVirtualFormulaRunStatus,
+  normalizeArtifactStatus,
+  normalizeCellStatusCode,
+  normalizeVirtualFormulaRunStatus,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
+import { RUNTIME_VALUE_MARKERS } from '../../lib/runtime-results.js';
+import {
   buildCellRunToken,
   checkCellRunTokenForWorkbook,
 } from '../sheets/cell-run-token.js';
@@ -234,22 +257,6 @@ function sha1(value) {
   return crypto.createHash('sha1').update(String(value || '')).digest('hex');
 }
 
-function parseAttachmentSource(rawValue) {
-  const raw = String(rawValue == null ? '' : rawValue);
-  const prefix = raw.startsWith('__ATTACHMENT__:')
-    ? '__ATTACHMENT__:'
-    : raw.startsWith('ATTACHMENT:')
-      ? 'ATTACHMENT:'
-      : '';
-  if (!prefix) return null;
-  try {
-    const parsed = JSON.parse(raw.slice(prefix.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
 function cloneJsonValue(value) {
   try {
     return JSON.parse(JSON.stringify(value == null ? null : value));
@@ -265,7 +272,7 @@ function normalizeChatMessage(source, fallbackId) {
   return {
     id: normalizeText(item.id) || normalizeText(fallbackId),
     role: normalizeText(item.role) || 'assistant',
-    kind: normalizeText(item.kind) || 'message',
+    kind: normalizeText(item.kind) || FORMULA_RESULT_KINDS.MESSAGE,
     text,
     createdAt: item.createdAt || new Date().toISOString(),
   };
@@ -286,8 +293,8 @@ function normalizeInteractionPreview(source) {
   const preview = asPlainObject(source);
   return {
     iteration: Math.max(1, Number(preview.iteration) || 1),
-    status: normalizeText(preview.status) || 'ready',
-    kind: normalizeText(preview.kind) || 'text',
+    status: normalizeText(preview.status) || ATTACHMENT_CONTENT_STATUSES.READY,
+    kind: normalizeText(preview.kind) || CONTENT_KINDS.TEXT,
     value: String(preview.value == null ? '' : preview.value),
     rawValue: String(
       Object.prototype.hasOwnProperty.call(preview, 'rawValue')
@@ -301,7 +308,7 @@ function normalizeInteractionPreview(source) {
       preview.attachment && typeof preview.attachment === 'object'
         ? cloneJsonValue(preview.attachment)
         : null,
-    pending: preview.pending === true,
+    pending: isRuntimePreviewPending(preview),
   };
 }
 
@@ -337,7 +344,7 @@ function normalizeDeferredActionPayload(source) {
   const normalizedSource = String(deferred.source || '').trim().replace(/^=\s*/, '');
   if (!normalizedSource) return null;
   return {
-    kind: kind || 'channel',
+    kind: kind || FORMULA_RESULT_KINDS.CHANNEL,
     source: normalizedSource,
     formulaName,
     preview: normalizeText(deferred.preview),
@@ -367,7 +374,7 @@ function shouldMaterializeRuntimeInteractionRequest(pendingInvocation, interacti
   if (current.deferredAction && typeof current.deferredAction === 'object') return true;
   const kind = normalizeText(current.kind).toLowerCase();
   return (
-    kind === 'confirm' ||
+    kind === FORMULA_RESULT_KINDS.CONFIRM ||
     kind === 'action' ||
     kind === 'human.action' ||
     kind === 'runtime-interaction' ||
@@ -406,17 +413,18 @@ function buildAttachmentInteractionPreview(value, iteration = 1) {
   if (!attachment) return null;
   const type = normalizeText(attachment.type).toLowerCase();
   const generatedAs = normalizeText(attachment.generatedAs).toUpperCase();
+  const lifecycle = getAttachmentLifecycle(attachment);
   return {
     iteration: Math.max(1, Number(iteration) || 1),
-    status: 'ready',
+    status: ATTACHMENT_CONTENT_STATUSES.READY,
     kind:
       generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0
-        ? 'html'
+        ? CONTENT_KINDS.HTML
         : type.indexOf('video/') === 0
-        ? 'video'
+        ? CONTENT_KINDS.VIDEO
         : type.indexOf('image/') === 0
-          ? 'image'
-          : 'attachment',
+          ? CONTENT_KINDS.IMAGE
+          : CONTENT_KINDS.ATTACHMENT,
     value: rawValue,
     rawValue,
     displayValue:
@@ -425,19 +433,22 @@ function buildAttachmentInteractionPreview(value, iteration = 1) {
       normalizeText(attachment.type) ||
       'Generated preview',
     attachment: {
-      kind: 'attachment',
+      kind: CONTENT_KINDS.ATTACHMENT,
       name: normalizeText(attachment.name),
       type: normalizeText(attachment.type),
       url: normalizeText(attachment.url || attachment.downloadUrl),
       previewUrl: normalizeText(attachment.previewUrl),
       binaryArtifactId: normalizeText(attachment.binaryArtifactId),
       contentArtifactId: normalizeText(attachment.contentArtifactId),
-      pending: attachment.pending === true,
-      converting: attachment.converting === true,
+      pending: lifecycle === ARTIFACT_LIFECYCLES.PENDING,
+      converting:
+        lifecycle === ARTIFACT_LIFECYCLES.PENDING &&
+        normalizeArtifactStatus(attachment.artifactStatus) ===
+          ARTIFACT_STATUSES.CONVERTING,
       statusText: normalizeText(attachment.statusText),
       generatedAs: normalizeText(attachment.generatedAs),
     },
-    pending: attachment.pending === true || attachment.converting === true,
+    pending: lifecycle === ARTIFACT_LIFECYCLES.PENDING,
   };
 }
 
@@ -455,7 +466,7 @@ function hydrateInteractionPreviewFromRunOutput(interaction, run, pendingInvocat
     !directMention &&
     current.preview &&
     current.preview.attachment &&
-    current.preview.pending !== true
+    !isRuntimePreviewPending(current.preview)
   ) {
     return current;
   }
@@ -476,10 +487,10 @@ function hydrateInteractionPreviewFromRunOutput(interaction, run, pendingInvocat
         ...current,
         preview: {
           ...preview,
-          kind: 'text',
+          kind: CONTENT_KINDS.TEXT,
           value: '',
           rawValue: '',
-          displayValue: 'Check result',
+          displayValue: runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
           attachment: null,
           pending: true,
         },
@@ -519,7 +530,7 @@ function hydrateInteractionPreviewFromRunOutput(interaction, run, pendingInvocat
       ...current,
       preview,
       sourceKind:
-        preview.kind === 'image' || preview.kind === 'video'
+        preview.kind === CONTENT_KINDS.IMAGE || preview.kind === CONTENT_KINDS.VIDEO
           ? preview.kind
           : current.sourceKind || 'ai-value',
     };
@@ -576,11 +587,11 @@ function normalizeMediaPayload(value) {
   const rawObject = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
   const attachment =
     rawObject &&
-    (normalizeText(rawObject.kind).toLowerCase() === 'attachment' ||
+    (normalizeText(rawObject.kind).toLowerCase() === CONTENT_KINDS.ATTACHMENT ||
       normalizeText(rawObject.contentArtifactId) ||
       normalizeText(rawObject.binaryArtifactId))
       ? rawObject
-      : parseAttachmentSource(raw);
+      : parseAttachmentSourceValue(raw);
   if (attachment) {
     const thumbnails = normalizeAttachmentThumbnails(attachment.thumbnails);
     const stableContentArtifactId = normalizeText(attachment.contentArtifactId);
@@ -593,7 +604,7 @@ function normalizeMediaPayload(value) {
         ? ''
         : normalizeText(attachment.url || attachment.downloadUrl);
     return {
-      kind: 'attachment',
+      kind: CONTENT_KINDS.ATTACHMENT,
       name: normalizeText(attachment.name),
       type: normalizeText(attachment.type),
       contentArtifactId: stableContentArtifactId,
@@ -617,17 +628,17 @@ function normalizeMediaPayload(value) {
     };
   }
   return {
-    kind: raw == null ? 'empty' : typeof raw,
+    kind: raw == null ? CONTENT_KINDS.EMPTY : typeof raw,
     text: String(raw == null ? '' : raw),
   };
 }
 
 function buildMediaFingerprintPayload(value) {
   const media = normalizeMediaPayload(value);
-  if (normalizeText(media.kind).toLowerCase() === 'attachment') {
+  if (normalizeText(media.kind).toLowerCase() === CONTENT_KINDS.ATTACHMENT) {
     const contentArtifactId = normalizeText(media.contentArtifactId);
     return {
-      kind: 'attachment',
+      kind: CONTENT_KINDS.ATTACHMENT,
       name: normalizeText(media.name),
       type: normalizeText(media.type),
       contentArtifactId,
@@ -811,7 +822,7 @@ function shouldBackfillActionRequestMediaThumbnails(request) {
   const media = asPlainObject(payload.media);
   const kind = normalizeText(media.kind).toLowerCase();
   const type = normalizeText(media.type).toLowerCase();
-  if (kind !== 'attachment') return false;
+  if (kind !== CONTENT_KINDS.ATTACHMENT) return false;
   if (!type.startsWith('image/')) return false;
   if (normalizeAttachmentThumbnails(media.thumbnails)) return false;
   return !!normalizeId(media.binaryArtifactId);
@@ -924,8 +935,12 @@ function buildInteractReviewContext(request, interaction) {
     `Origin: ${normalizeText(payload.originLabel) || `${normalizeId(source.sheetId)}!${normalizeText(source.cellId).toUpperCase()}`}`,
     `Wrapped formula: ${String(current.wrappedFormulaSource || '').trim() || '(empty)'}`,
     `Effective formula: ${String(current.effectiveFormulaSource || current.wrappedFormulaSource || '').trim() || '(empty)'}`,
-    `Preview kind: ${normalizeText(preview.kind) || 'text'}`,
-    `Preview status: ${preview.pending === true ? 'pending' : normalizeText(preview.status) || 'ready'}`,
+    `Preview kind: ${normalizeText(preview.kind) || CONTENT_KINDS.TEXT}`,
+    `Preview status: ${
+      isRuntimePreviewPending(preview)
+        ? RUNTIME_PREVIEW_STATES.PENDING
+        : normalizeText(preview.status) || RUNTIME_PREVIEW_STATES.READY
+    }`,
     `Preview summary: ${String(preview.displayValue || preview.value || 'Preview is being prepared').trim() || 'Preview is being prepared'}`,
     'Current inputs:',
     slotLines,
@@ -966,7 +981,7 @@ function ensureInteractAssistantOpener(interaction) {
   if (hasMeaningfulMessages) return current;
   return appendInteractionChatMessage(current, {
     role: 'assistant',
-    kind: 'message',
+    kind: FORMULA_RESULT_KINDS.MESSAGE,
     text: buildInteractAssistantOpener(current),
   });
 }
@@ -1434,7 +1449,7 @@ async function resolveDeferredActionFromWorkbookFormula(input) {
     return null;
   }
   return {
-    kind: 'channel',
+    kind: FORMULA_RESULT_KINDS.CHANNEL,
     source: formulaSpec.source,
     formulaName: formulaSpec.formulaName,
     preview: formulaSpec.formulaName.replace(/_/g, ' ').toLowerCase(),
@@ -1519,7 +1534,7 @@ async function executeDeferredAction(request) {
   const payload = normalizeStoredPayload(current.payload);
   const mediaAttachment =
     payload.media &&
-    payload.media.kind === 'attachment' &&
+    payload.media.kind === CONTENT_KINDS.ATTACHMENT &&
     (payload.media.downloadUrl ||
       payload.media.previewUrl ||
       payload.media.url ||
@@ -1552,7 +1567,7 @@ async function executeDeferredAction(request) {
     },
   );
   const invocation = asPlainObject(runtimeMeta.channelFormulaInvocation);
-  if (invocation.pending !== true || !normalizeText(invocation.connectorId)) {
+  if (!isRuntimeInvocationPending(invocation) || !normalizeText(invocation.connectorId)) {
     throw new Error('Deferred CONFIRM action did not produce a channel invocation');
   }
 
@@ -1565,7 +1580,7 @@ async function executeDeferredAction(request) {
   });
   const output = asPlainObject(channelResult);
   if (
-    normalizeText(output.state).toLowerCase() === 'error' ||
+    normalizeCellStatusCode(output.state, CELL_STATUSES.EMPTY) === CELL_STATUSES.FAILED ||
     normalizeText(output.error)
   ) {
     throw new Error(normalizeText(output.error) || 'Deferred action failed');
@@ -1589,8 +1604,8 @@ async function ensureConfirmedDeferredActionResolved(request) {
     current && current.payload && current.payload.deferredAction,
   );
   if (
-    normalizeText(current.status).toLowerCase() !== 'confirmed' ||
-    normalizeText(current.kind).toLowerCase() !== 'confirm' ||
+    normalizeText(current.status).toLowerCase() !== ACTION_REQUEST_STATUSES.CONFIRMED ||
+    normalizeText(current.kind).toLowerCase() !== ACTION_DECISIONS.CONFIRM ||
     !deferredAction ||
     !deferredAction.source ||
     hasDeferredActionResult(current)
@@ -1627,7 +1642,9 @@ async function ensureConfirmedDeferredActionResolved(request) {
         },
       });
     } catch (error) {
-      const message = normalizeText(error && error.message ? error.message : error) || '#ERROR';
+      const message =
+        normalizeText(error && error.message ? error.message : error) ||
+        RUNTIME_VALUE_MARKERS.ERROR;
       await ActionRequests.updateAsync(requestId, {
         $set: {
           statusText: '',
@@ -1635,8 +1652,8 @@ async function ensureConfirmedDeferredActionResolved(request) {
           result: {
             ...asPlainObject(current.result),
             booleanValue: true,
-            finalValue: '#ERROR',
-            finalRawValue: '#ERROR',
+            finalValue: RUNTIME_VALUE_MARKERS.ERROR,
+            finalRawValue: RUNTIME_VALUE_MARKERS.ERROR,
             finalDisplayValue: message,
             finalAttachment: null,
             finalFormulaSource: deferredAction.source,
@@ -1676,7 +1693,7 @@ function normalizeRequestForClient(request) {
       : {};
   return {
     _id: normalizeId(source._id),
-    kind: normalizeText(source.kind) || 'confirm',
+    kind: normalizeText(source.kind) || ACTION_DECISIONS.CONFIRM,
     scope: normalizeText(source.scope) || 'cell-evaluation',
     sheetDocumentId: normalizeId(source.sheetDocumentId),
     sheetId: normalizeId(source.sheetId),
@@ -1690,7 +1707,7 @@ function normalizeRequestForClient(request) {
       source.cellRunToken && typeof source.cellRunToken === 'object'
         ? cloneJsonValue(source.cellRunToken)
         : null,
-    status: normalizeText(source.status) || 'pending',
+    status: normalizeText(source.status) || ACTION_REQUEST_STATUSES.PENDING,
     statusText: normalizeText(source.statusText),
     payload: normalizeStoredPayload(source.payload),
     resolutionPolicy,
@@ -1767,7 +1784,7 @@ function normalizeDeliveryForClient(delivery) {
     targetType: normalizeText(source.targetType) || 'user',
     targetId: normalizeId(source.targetId),
     transport: normalizeText(source.transport) || 'inapp',
-    status: normalizeText(source.status) || 'pending',
+    status: normalizeText(source.status) || ACTION_DELIVERY_STATUSES.PENDING,
     channel: normalizeText(source.channel),
     actedBy: normalizeId(source.actedBy),
     actedAt: source.actedAt || null,
@@ -1797,7 +1814,7 @@ function normalizeActionRequestMessageForClient(message) {
     runId: normalizeId(source.runId),
     stepId: normalizeText(source.stepId),
     role: normalizeText(source.role) || 'assistant',
-    kind: normalizeText(source.kind) || 'message',
+    kind: normalizeText(source.kind) || FORMULA_RESULT_KINDS.MESSAGE,
     text: normalizeText(source.text),
     source: normalizeText(source.source),
     externalId: normalizeText(source.externalId),
@@ -1827,7 +1844,7 @@ async function upsertActionRequestMessage(input) {
     runId: normalizeId(source.runId),
     stepId: normalizeText(source.stepId),
     role: normalizeText(source.role) || 'assistant',
-    kind: normalizeText(source.kind) || 'message',
+    kind: normalizeText(source.kind) || FORMULA_RESULT_KINDS.MESSAGE,
     text: normalizeText(source.text),
     source: normalizeText(source.source),
     externalId,
@@ -1877,7 +1894,7 @@ async function syncActionRequestMessagesFromRequest(request, reason = '') {
       runId: current.runId,
       stepId: current.stepId,
       role: normalizeText(item.role) || 'assistant',
-      kind: normalizeText(item.kind) || 'message',
+      kind: normalizeText(item.kind) || FORMULA_RESULT_KINDS.MESSAGE,
       text: normalizeText(item.text),
       source: 'payload.interaction.chat',
       externalId: normalizeText(item.id) || `chat:${index + 1}`,
@@ -1990,7 +2007,14 @@ async function findLatestRequestByKey(requestKey) {
   return ActionRequests.findOneAsync(
     {
       requestKey,
-      status: { $in: ['pending', 'partially-approved', 'confirmed', 'cancelled'] },
+      status: {
+        $in: [
+          ACTION_REQUEST_STATUSES.PENDING,
+          ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED,
+          ACTION_REQUEST_STATUSES.CONFIRMED,
+          ACTION_REQUEST_STATUSES.CANCELLED,
+        ],
+      },
     },
     { sort: { updatedAt: -1, createdAt: -1 } },
   );
@@ -2000,9 +2024,14 @@ function getResolvedStatusFromRequest(request) {
   const source = asPlainObject(request);
   const result = asPlainObject(source.result);
   const status = normalizeText(source.status).toLowerCase();
-  if (status === 'confirmed' || status === 'cancelled') return status;
-  if (result.booleanValue === true) return 'confirmed';
-  if (result.booleanValue === false) return 'cancelled';
+  if (
+    status === ACTION_REQUEST_STATUSES.CONFIRMED ||
+    status === ACTION_REQUEST_STATUSES.CANCELLED
+  ) {
+    return status;
+  }
+  if (result.booleanValue === true) return ACTION_REQUEST_STATUSES.CONFIRMED;
+  if (result.booleanValue === false) return ACTION_REQUEST_STATUSES.CANCELLED;
   return '';
 }
 
@@ -2011,7 +2040,13 @@ async function findReusableResolvedRequestByKey(requestKey, inputFingerprint) {
   const rows = await ActionRequests.find(
     {
       requestKey,
-      status: { $in: ['confirmed', 'cancelled', 'superseded'] },
+      status: {
+        $in: [
+          ACTION_REQUEST_STATUSES.CONFIRMED,
+          ACTION_REQUEST_STATUSES.CANCELLED,
+          ACTION_REQUEST_STATUSES.SUPERSEDED,
+        ],
+      },
     },
     { sort: { resolvedAt: -1, updatedAt: -1, createdAt: -1 }, limit: 20 },
   ).fetchAsync();
@@ -2021,7 +2056,7 @@ async function findReusableResolvedRequestByKey(requestKey, inputFingerprint) {
     if (!resolvedStatus) continue;
     const storedFingerprint = buildStoredPayloadFingerprint(row.payload);
     if (storedFingerprint !== inputFingerprint) continue;
-    if (normalizeText(row.status).toLowerCase() === 'superseded') {
+    if (normalizeText(row.status).toLowerCase() === ACTION_REQUEST_STATUSES.SUPERSEDED) {
       await ActionRequests.updateAsync(row._id, {
         $set: {
           status: resolvedStatus,
@@ -2054,7 +2089,7 @@ async function findRuntimeInteractionWaitStep(runId) {
   if (!normalizedRunId) return null;
   return (
     (await VirtualFormulaRunSteps.findOneAsync(
-      { runId: normalizedRunId, status: 'waiting' },
+      { runId: normalizedRunId, status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING },
       { sort: { updatedAt: -1, createdAt: -1 } },
     )) ||
     (await VirtualFormulaRunSteps.findOneAsync(
@@ -2112,28 +2147,28 @@ async function finalizeRuntimeInteractionControl(request, decision) {
   const runId = normalizeId(control.runId);
   if (!runId) return null;
   const normalizedDecision = normalizeText(decision).toLowerCase();
-  if (normalizedDecision === 'confirm') {
+  if (normalizedDecision === ACTION_DECISIONS.CONFIRM) {
     return resumeVirtualFormulaRunById(runId, {
       statusText: 'Interaction confirmed',
       output: {
         waiting: false,
         ready: true,
         interactionResolution: {
-          decision: 'confirm',
+          decision: ACTION_DECISIONS.CONFIRM,
           interaction,
           requestId: normalizeId(normalizedRequest._id),
         },
       },
     });
   }
-  if (normalizedDecision === 'cancel') {
+  if (normalizedDecision === ACTION_DECISIONS.CANCEL) {
     return failVirtualFormulaRunById(runId, {
       statusText: 'Interaction cancelled',
       error: 'Cancelled by user',
       output: {
         cancelled: true,
         interactionResolution: {
-          decision: 'cancel',
+          decision: ACTION_DECISIONS.CANCEL,
           interaction,
           requestId: normalizeId(normalizedRequest._id),
         },
@@ -2153,7 +2188,7 @@ async function finalizeLinkedVirtualFormulaRunRequest(request, decision) {
   if (!runId) return null;
 
   const normalizedDecision = normalizeText(decision).toLowerCase();
-  if (normalizedDecision === 'confirm') {
+  if (normalizedDecision === ACTION_DECISIONS.CONFIRM) {
     return resumeVirtualFormulaRunById(runId, {
       statusText: 'Confirmation received',
       reopenWaitStep: true,
@@ -2161,20 +2196,20 @@ async function finalizeLinkedVirtualFormulaRunRequest(request, decision) {
         waiting: false,
         ready: true,
         interactionResolution: {
-          decision: 'confirm',
+          decision: ACTION_DECISIONS.CONFIRM,
           requestId: normalizeId(normalizedRequest._id),
         },
       },
     });
   }
-  if (normalizedDecision === 'cancel') {
+  if (normalizedDecision === ACTION_DECISIONS.CANCEL) {
     return failVirtualFormulaRunById(runId, {
       statusText: 'Confirmation cancelled',
       error: 'Cancelled by user',
       output: {
         cancelled: true,
         interactionResolution: {
-          decision: 'cancel',
+          decision: ACTION_DECISIONS.CANCEL,
           requestId: normalizeId(normalizedRequest._id),
         },
       },
@@ -2189,7 +2224,7 @@ export async function loadConfirmedActionOverridesForRun(runId) {
   const requests = await ActionRequests.find(
     {
       runId: normalizedRunId,
-      status: 'confirmed',
+      status: ACTION_REQUEST_STATUSES.CONFIRMED,
     },
     { sort: { updatedAt: -1, createdAt: -1 } },
   ).fetchAsync();
@@ -2207,7 +2242,7 @@ export async function loadConfirmedActionOverridesForRun(runId) {
           ? result.finalValue
           : '',
     );
-    if (!value || value === '#ERROR') return;
+    if (!value || value === RUNTIME_VALUE_MARKERS.ERROR) return;
     if (!overrides[sheetId]) overrides[sheetId] = {};
     if (!Object.prototype.hasOwnProperty.call(overrides[sheetId], cellId)) {
       overrides[sheetId][cellId] = value;
@@ -2291,18 +2326,18 @@ async function rerunRuntimeInteractionControl(request, interaction, actorId) {
 
   if (
     resumedRun &&
-    String(resumedRun.status || '').trim().toLowerCase() !== 'waiting' &&
+    !isVirtualFormulaRunStatus(resumedRun, VIRTUAL_FORMULA_RUN_STATUSES.WAITING) &&
     latest &&
-    ['pending', 'partially-approved'].includes(normalizeText(latest.status).toLowerCase())
+    [ACTION_REQUEST_STATUSES.PENDING, ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED].includes(normalizeText(latest.status).toLowerCase())
   ) {
-    const rerunStatus = String(resumedRun.status || '').trim().toLowerCase();
+    const rerunStatus = normalizeVirtualFormulaRunStatus(resumedRun);
     await ActionRequests.updateAsync(latest._id, {
       $set: {
-        status: 'pending',
+        status: ACTION_REQUEST_STATUSES.PENDING,
         statusText:
-          rerunStatus === 'failed'
+          rerunStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED
             ? normalizeText(resumedRun.error) || 'Update preview'
-            : 'Check result',
+            : runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
         updatedAt: new Date(),
         aggregate: {
           ...asPlainObject(latest.aggregate),
@@ -2318,7 +2353,9 @@ async function rerunRuntimeInteractionControl(request, interaction, actorId) {
           resolvedVia: '',
           resolutionReason: '',
           executionError:
-            rerunStatus === 'failed' ? normalizeText(resumedRun.error) : '',
+            rerunStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED
+              ? normalizeText(resumedRun.error)
+              : '',
         },
       },
       $unset: {
@@ -2344,11 +2381,16 @@ async function supersedeRequestsForKey(requestKey) {
   const updatedCount = await ActionRequests.updateAsync(
     {
       requestKey,
-      status: { $in: ['pending', 'partially-approved'] },
+      status: {
+        $in: [
+          ACTION_REQUEST_STATUSES.PENDING,
+          ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED,
+        ],
+      },
     },
     {
       $set: {
-        status: 'superseded',
+        status: ACTION_REQUEST_STATUSES.SUPERSEDED,
         supersededAt: new Date(),
       },
     },
@@ -2357,11 +2399,16 @@ async function supersedeRequestsForKey(requestKey) {
   await ActionDeliveries.updateAsync(
     {
       requestKey,
-      status: { $in: ['pending', 'delivered'] },
+      status: {
+        $in: [
+          ACTION_DELIVERY_STATUSES.PENDING,
+          ACTION_DELIVERY_STATUSES.DELIVERED,
+        ],
+      },
     },
     {
       $set: {
-        status: 'superseded',
+        status: ACTION_DELIVERY_STATUSES.SUPERSEDED,
         supersededAt: new Date(),
       },
     },
@@ -2397,7 +2444,7 @@ async function reconcilePendingRuntimeActionRequests(rows) {
       if (staleDirectInteraction || !currentRunCheck.current) {
         await ActionRequests.updateAsync(row._id, {
           $set: {
-            status: 'superseded',
+            status: ACTION_REQUEST_STATUSES.SUPERSEDED,
             statusText: staleDirectInteraction
               ? 'Source cell no longer has a direct confirmation'
               : 'Source cell changed before confirmation',
@@ -2408,11 +2455,16 @@ async function reconcilePendingRuntimeActionRequests(rows) {
         await ActionDeliveries.updateAsync(
           {
             requestId: normalizeId(row._id),
-            status: { $in: ['pending', 'delivered'] },
+            status: {
+              $in: [
+                ACTION_DELIVERY_STATUSES.PENDING,
+                ACTION_DELIVERY_STATUSES.DELIVERED,
+              ],
+            },
           },
           {
             $set: {
-              status: 'superseded',
+              status: ACTION_DELIVERY_STATUSES.SUPERSEDED,
               supersededAt: new Date(),
               updatedAt: new Date(),
             },
@@ -2430,11 +2482,10 @@ async function reconcilePendingRuntimeActionRequests(rows) {
       continue;
     }
     const run = await VirtualFormulaRuns.findByIdAsync(runId);
-    const runStatus = normalizeText(run && run.status).toLowerCase();
-    if (!run || runStatus !== 'waiting') {
+    if (!run || !isVirtualFormulaRunStatus(run, VIRTUAL_FORMULA_RUN_STATUSES.WAITING)) {
       await ActionRequests.updateAsync(row._id, {
         $set: {
-          status: 'superseded',
+          status: ACTION_REQUEST_STATUSES.SUPERSEDED,
           statusText: 'Runtime run is no longer waiting for confirmation',
           supersededAt: new Date(),
           updatedAt: new Date(),
@@ -2443,11 +2494,16 @@ async function reconcilePendingRuntimeActionRequests(rows) {
       await ActionDeliveries.updateAsync(
         {
           requestId: normalizeId(row._id),
-          status: { $in: ['pending', 'delivered'] },
+          status: {
+            $in: [
+              ACTION_DELIVERY_STATUSES.PENDING,
+              ACTION_DELIVERY_STATUSES.DELIVERED,
+            ],
+          },
         },
         {
           $set: {
-            status: 'superseded',
+            status: ACTION_DELIVERY_STATUSES.SUPERSEDED,
             supersededAt: new Date(),
             updatedAt: new Date(),
           },
@@ -2571,11 +2627,16 @@ async function markActionDeliveriesActed(requestId, actorId, channel) {
       requestId: normalizedRequestId,
       targetType: 'user',
       targetId: normalizedActorId,
-      status: { $in: ['pending', 'delivered'] },
+      status: {
+        $in: [
+          ACTION_DELIVERY_STATUSES.PENDING,
+          ACTION_DELIVERY_STATUSES.DELIVERED,
+        ],
+      },
     },
     {
       $set: {
-        status: 'acted',
+        status: ACTION_DELIVERY_STATUSES.ACTED,
         channel: normalizeText(channel),
         actedBy: normalizedActorId,
         actedAt: new Date(),
@@ -2852,8 +2913,8 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
           ...(interaction.preview && typeof interaction.preview === 'object'
             ? interaction.preview
             : {}),
-          status: 'error',
-          kind: 'text',
+          status: ATTACHMENT_CONTENT_STATUSES.ERROR,
+          kind: CONTENT_KINDS.TEXT,
           displayValue: message,
           value: '',
           rawValue: '',
@@ -2867,15 +2928,15 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
   if (!Object.keys(invocation).length) {
     const progressText =
       normalizeText(runtimeMeta.displayValue) ||
-      (normalizeText(evaluatedValue) === '...' ? 'Build preview' : '');
+      (normalizeText(evaluatedValue) === '...' ? runtimeStatusText(RUNTIME_STATUS_CODES.BUILD_PREVIEW) : '');
     if (progressText) {
       const nextInteraction = normalizeInteractPayload(interaction);
       nextInteraction.preview = normalizeInteractionPreview({
         ...(nextInteraction.preview && typeof nextInteraction.preview === 'object'
           ? nextInteraction.preview
           : {}),
-        status: 'ready',
-        kind: 'text',
+        status: ATTACHMENT_CONTENT_STATUSES.READY,
+        kind: CONTENT_KINDS.TEXT,
         displayValue: progressText,
         value: '',
         rawValue: '',
@@ -2903,9 +2964,9 @@ async function evaluateInteractRequestPreview(requestId, request, options = {}) 
     aiService: live.aiService,
     interaction: nextInteraction,
     statusText:
-      nextInteraction.preview.pending === true
+      isRuntimePreviewPending(nextInteraction.preview)
         ? normalizeText(nextInteraction.preview.displayValue) || 'Generating preview'
-        : 'Check result',
+        : runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
   };
 }
 
@@ -2926,7 +2987,7 @@ function scheduleInteractRequestRefresh(requestId, reason = '') {
       if (!currentRunCheck.current) {
         await ActionRequests.updateAsync(normalizedRequestId, {
           $set: {
-            status: 'superseded',
+            status: ACTION_REQUEST_STATUSES.SUPERSEDED,
             statusText: 'Source cell changed before preview refresh',
             supersededAt: new Date(),
             updatedAt: new Date(),
@@ -2964,9 +3025,9 @@ function scheduleInteractRequestRefresh(requestId, reason = '') {
                   interaction: nextInteraction,
                 },
                 statusText:
-                  nextInteraction.preview.pending === true
+                  isRuntimePreviewPending(nextInteraction.preview)
                     ? normalizeText(nextInteraction.preview.displayValue) || 'Generating preview'
-                    : 'Check result',
+                    : runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
               },
             });
             const updated = await ActionRequests.findOneAsync(normalizedRequestId);
@@ -3039,9 +3100,12 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
     const pendingActionCells = listWorkbookCellEntries(workbook).filter(
       ({ cell }) => {
         const raw = getCellSourceText(cell);
-        const state = normalizeText(getCellStateText(cell)).toLowerCase();
+        const state = normalizeCellStatusCode(
+          getCellStateText(cell),
+          CELL_STATUSES.EMPTY,
+        );
         return (
-          state === 'pending' &&
+          state === CELL_STATUSES.PENDING &&
           /^=/.test(String(raw || '').trim()) &&
           /(^|[^A-Za-z0-9_])(CONFIRM|INTERACT)\s*\(/i.test(String(raw || ''))
         );
@@ -3083,8 +3147,7 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
         const runtimeMeta = {};
         formulaEngine.evaluateCell(sheetId, cellId, {}, { runtimeMeta });
         if (
-          !runtimeMeta.actionFormulaInvocation ||
-          runtimeMeta.actionFormulaInvocation.pending !== true
+          !isRuntimeInvocationPending(runtimeMeta.actionFormulaInvocation)
         ) {
           continue;
         }
@@ -3111,7 +3174,7 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
   }
 
   const runQuery = {
-    status: 'waiting',
+    status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
   };
   if (normalizeId(opts.sheetDocumentId)) {
     runQuery.sheetDocumentId = normalizeId(opts.sheetDocumentId);
@@ -3173,7 +3236,7 @@ async function materializePendingActionRequestsForActor(actorId, options = {}) {
         statusText:
           normalizeText(run.statusText) ||
           normalizeText(pendingInvocation.statusText) ||
-          'Check result',
+          runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
         title:
           normalizeText(pendingInvocation.title) ||
           normalizeText(pendingInvocation.definitionName) ||
@@ -3214,15 +3277,17 @@ async function buildRequestResolutionAggregate(requestId, resolutionPolicy) {
     const actorId = normalizeId(response && response.actorId);
     const decision = normalizeText(response && response.decision).toLowerCase();
     if (!actorId || !eligibleActors.includes(actorId)) continue;
-    if (decision !== 'confirm' && decision !== 'cancel') continue;
+    if (decision !== ACTION_DECISIONS.CONFIRM && decision !== ACTION_DECISIONS.CANCEL) {
+      continue;
+    }
     latestDecisionByActor.set(actorId, decision);
   }
 
   let approvalsCount = 0;
   let rejectionsCount = 0;
   for (const decision of latestDecisionByActor.values()) {
-    if (decision === 'confirm') approvalsCount += 1;
-    if (decision === 'cancel') rejectionsCount += 1;
+    if (decision === ACTION_DECISIONS.CONFIRM) approvalsCount += 1;
+    if (decision === ACTION_DECISIONS.CANCEL) rejectionsCount += 1;
   }
   const respondedActorsCount = latestDecisionByActor.size;
   const pendingActorsCount = Math.max(0, eligibleActors.length - respondedActorsCount);
@@ -3231,10 +3296,10 @@ async function buildRequestResolutionAggregate(requestId, resolutionPolicy) {
 
   if (approvalsCount >= requiredApprovals) {
     return {
-      status: 'confirmed',
+      status: ACTION_REQUEST_STATUSES.CONFIRMED,
       statusText: '',
       booleanValue: true,
-      resolutionReason: 'confirm',
+      resolutionReason: ACTION_DECISIONS.CONFIRM,
       approvalsCount,
       rejectionsCount,
       pendingActorsCount,
@@ -3249,11 +3314,13 @@ async function buildRequestResolutionAggregate(requestId, resolutionPolicy) {
       confirmationsPossible < requiredApprovals)
   ) {
     return {
-      status: 'cancelled',
+      status: ACTION_REQUEST_STATUSES.CANCELLED,
       statusText: '',
       booleanValue: false,
       resolutionReason:
-        confirmationsPossible < requiredApprovals ? 'impossible' : 'cancel',
+        confirmationsPossible < requiredApprovals
+          ? 'impossible'
+          : ACTION_DECISIONS.CANCEL,
       approvalsCount,
       rejectionsCount,
       pendingActorsCount,
@@ -3262,11 +3329,13 @@ async function buildRequestResolutionAggregate(requestId, resolutionPolicy) {
   }
 
   return {
-    status: approvalsCount > 0 ? 'partially-approved' : 'pending',
-    statusText:
-      approvalsCount > 0
-        ? `Waiting for confirmation (${approvalsCount}/${requiredApprovals})`
-        : 'Waiting for confirmation',
+    status: approvalsCount > 0
+      ? ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED
+      : ACTION_REQUEST_STATUSES.PENDING,
+    statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_CONFIRMATION, {
+      approvalsCount,
+      requiredApprovals,
+    }),
     booleanValue: null,
     resolutionReason: '',
     approvalsCount,
@@ -3285,7 +3354,7 @@ function buildInteractResolvedResult(request) {
     booleanValue: true,
     resolvedBy: '',
     resolvedVia: '',
-    resolutionReason: 'confirm',
+    resolutionReason: ACTION_DECISIONS.CONFIRM,
     finalValue: String(preview.value == null ? '' : preview.value),
     finalRawValue: String(preview.rawValue == null ? '' : preview.rawValue),
     finalDisplayValue: String(preview.displayValue == null ? '' : preview.displayValue),
@@ -3304,7 +3373,7 @@ export async function ensureActionRequest(input) {
   const targetUserIds = await resolveRequestTargetUserIds(source);
   const ownerUserId = normalizeId(targetUserIds[0]);
   const formulaName = normalizeText(source.formulaName).toUpperCase() || 'CONFIRM';
-  const kind = normalizeText(source.kind).toLowerCase() || 'confirm';
+  const kind = normalizeText(source.kind).toLowerCase() || ACTION_DECISIONS.CONFIRM;
   const sourceInteraction = source.interactionSpec || source.interaction;
   const normalizedSourceInteraction =
     sourceInteraction && typeof sourceInteraction === 'object'
@@ -3319,7 +3388,7 @@ export async function ensureActionRequest(input) {
     normalizeText(source.stepId) || normalizeText(interactionControl.stepId);
   const effectiveDeferredAction =
     normalizeDeferredActionPayload(source.deferredAction) ||
-    (kind === 'confirm'
+    (kind === ACTION_DECISIONS.CONFIRM
       ? await resolveDeferredActionFromWorkbookFormula(source)
       : null);
   const payload = buildRequestPayload({
@@ -3364,7 +3433,7 @@ export async function ensureActionRequest(input) {
   );
   if (
     existing &&
-    kind === 'confirm' &&
+    kind === ACTION_DECISIONS.CONFIRM &&
     incomingDeferredAction &&
     !existingDeferredAction
   ) {
@@ -3389,7 +3458,7 @@ export async function ensureActionRequest(input) {
   if (
     existing &&
     normalizeText(existing.inputFingerprint) === inputFingerprint &&
-    ['pending', 'partially-approved', 'confirmed', 'cancelled'].includes(
+    [ACTION_REQUEST_STATUSES.PENDING, ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED, ACTION_REQUEST_STATUSES.CONFIRMED, ACTION_REQUEST_STATUSES.CANCELLED].includes(
       normalizeText(existing.status),
     )
   ) {
@@ -3410,7 +3479,7 @@ export async function ensureActionRequest(input) {
     if (
       existing &&
       isRuntimeControlledInteraction(payload.interaction) &&
-      ['pending', 'partially-approved'].includes(normalizeText(existing.status).toLowerCase())
+      [ACTION_REQUEST_STATUSES.PENDING, ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED].includes(normalizeText(existing.status).toLowerCase())
     ) {
       const mergedInteraction = mergeRuntimeInteractionPayload(
         existing.payload && existing.payload.interaction,
@@ -3426,7 +3495,7 @@ export async function ensureActionRequest(input) {
           statusText:
             normalizeText(source.statusText) ||
             normalizeText(existing.statusText) ||
-          'Check result',
+            runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
           updatedAt: new Date(),
         },
       });
@@ -3468,10 +3537,12 @@ export async function ensureActionRequest(input) {
     requestKey,
     inputFingerprint,
     cellRunToken,
-    status: 'pending',
+    status: ACTION_REQUEST_STATUSES.PENDING,
     statusText:
       normalizeText(source.statusText) ||
-      (isInteractionRequestKind(kind) ? 'Check result' : 'Waiting for confirmation'),
+      (isInteractionRequestKind(kind)
+        ? runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT)
+        : runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_CONFIRMATION)),
     payload,
     resolutionPolicy,
     deliveryPolicy,
@@ -3517,7 +3588,12 @@ export async function listPendingActionRequestsForActor(actorId, options = {}) {
   const normalizedActorId = normalizeId(actorId) || 'local-user';
   const opts = asPlainObject(options);
   const query = {
-    status: { $in: ['pending', 'partially-approved'] },
+    status: {
+      $in: [
+        ACTION_REQUEST_STATUSES.PENDING,
+        ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED,
+      ],
+    },
   };
   if (normalizeId(opts.sheetDocumentId)) {
     query.sheetDocumentId = normalizeId(opts.sheetDocumentId);
@@ -3553,11 +3629,17 @@ export async function listHistoricalActionRequestsForActor(actorId, options = {}
   const requestedStatuses = normalizeStringArray(
     Array.isArray(opts.statuses) && opts.statuses.length
       ? opts.statuses
-      : [opts.status || 'confirmed'],
+      : [opts.status || ACTION_REQUEST_STATUSES.CONFIRMED],
   )
     .map((value) => normalizeText(value).toLowerCase())
-    .filter((value) => value === 'confirmed' || value === 'cancelled');
-  const statuses = requestedStatuses.length ? requestedStatuses : ['confirmed'];
+    .filter(
+      (value) =>
+        value === ACTION_REQUEST_STATUSES.CONFIRMED ||
+        value === ACTION_REQUEST_STATUSES.CANCELLED,
+    );
+  const statuses = requestedStatuses.length
+    ? requestedStatuses
+    : [ACTION_REQUEST_STATUSES.CONFIRMED];
   const limit = Math.max(1, Math.min(100, Number(opts.limit) || 20));
   const offset = Math.max(0, Math.floor(Number(opts.offset) || 0));
   const query = {
@@ -3597,9 +3679,9 @@ export async function resolveActionRequest(
     throw new AppError('invalid-request', 'Action request id is required');
   }
   if (
-    normalizedDecision !== 'confirm' &&
-    normalizedDecision !== 'cancel' &&
-    normalizedDecision !== 'message'
+    normalizedDecision !== ACTION_DECISIONS.CONFIRM &&
+    normalizedDecision !== ACTION_DECISIONS.CANCEL &&
+    normalizedDecision !== ACTION_DECISIONS.MESSAGE
   ) {
     throw new AppError(
       'invalid-request',
@@ -3612,24 +3694,30 @@ export async function resolveActionRequest(
     throw new AppError('not-found', 'Action request not found');
   }
   const currentStatus = normalizeText(current.status).toLowerCase();
-  if (currentStatus === 'cancelled' && normalizedDecision === 'confirm') {
+  if (
+    currentStatus === ACTION_REQUEST_STATUSES.CANCELLED &&
+    normalizedDecision === ACTION_DECISIONS.CONFIRM
+  ) {
     await ActionResponses.removeAsync({
       requestId: normalizedRequestId,
       actorId: normalizedActorId,
     });
     await ActionRequests.updateAsync(normalizedRequestId, {
       $set: {
-        status: 'pending',
-        statusText: 'Waiting for confirmation',
+        status: ACTION_REQUEST_STATUSES.PENDING,
+        statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_CONFIRMATION),
         resolvedAt: null,
         updatedAt: new Date(),
       },
     });
-  } else if (currentStatus === 'confirmed' && normalizedDecision === 'confirm') {
+  } else if (
+    currentStatus === ACTION_REQUEST_STATUSES.CONFIRMED &&
+    normalizedDecision === ACTION_DECISIONS.CONFIRM
+  ) {
     return normalizeRequestForClient(current);
   }
   if (
-    !['pending', 'partially-approved', 'cancelled'].includes(currentStatus)
+    ![ACTION_REQUEST_STATUSES.PENDING, ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED, ACTION_REQUEST_STATUSES.CANCELLED].includes(currentStatus)
   ) {
     return normalizeRequestForClient(current);
   }
@@ -3642,14 +3730,14 @@ export async function resolveActionRequest(
   if (eligibleActors.length && !eligibleActors.includes(normalizedActorId)) {
     throw new AppError('forbidden', 'Actor is not allowed to resolve this request');
   }
-  if (normalizedDecision === 'message') {
+  if (normalizedDecision === ACTION_DECISIONS.MESSAGE) {
     if (!isInteractionRequestKind(current.kind) && !hasInteractionPayload(current)) {
       throw new AppError('invalid-request', 'Only interact requests accept chat messages');
     }
     const payload = normalizeStoredPayload(current.payload);
     const interactionWithUserMessage = appendInteractionChatMessage(payload.interaction, {
       role: 'user',
-      kind: 'message',
+      kind: FORMULA_RESULT_KINDS.MESSAGE,
       text: message,
     });
     const interactionIsFormulaDriven = isFormulaDrivenInteraction(interactionWithUserMessage);
@@ -3677,7 +3765,7 @@ export async function resolveActionRequest(
     );
     nextInteraction = appendInteractionChatMessage(nextInteraction, {
       role: 'assistant',
-      kind: 'message',
+      kind: FORMULA_RESULT_KINDS.MESSAGE,
       text: buildInteractMessageAssistantReply(interpretedIntent),
     });
     const nextPayload = {
@@ -3689,12 +3777,12 @@ export async function resolveActionRequest(
         payload: nextPayload,
         statusText:
           interpretedIntent.applyChanges === true
-            ? 'Updating preview'
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.UPDATING_PREVIEW)
             : interpretedIntent.proceed === true
-              ? 'Proceeding'
+              ? runtimeStatusText(RUNTIME_STATUS_CODES.PROCEEDING)
               : interpretedIntent.cancel === true
-                ? 'Cancelling'
-                : 'Check result',
+                ? runtimeStatusText(RUNTIME_STATUS_CODES.CANCELLING)
+                : runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
         updatedAt: new Date(),
       },
     });
@@ -3710,12 +3798,12 @@ export async function resolveActionRequest(
           updatedRequest || current,
           nextInteraction,
           interpretedIntent.applyChanges === true
-            ? 'Updating preview'
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.UPDATING_PREVIEW)
             : interpretedIntent.proceed === true
-              ? 'Proceeding'
+              ? runtimeStatusText(RUNTIME_STATUS_CODES.PROCEEDING)
               : interpretedIntent.cancel === true
-                ? 'Cancelling'
-                : 'Check result',
+                ? runtimeStatusText(RUNTIME_STATUS_CODES.CANCELLING)
+                : runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
         );
       } catch (error) {
         console.error('[actions] runtime interaction sync failed', {
@@ -3755,7 +3843,7 @@ export async function resolveActionRequest(
       return resolveActionRequest(
         normalizedRequestId,
         normalizedActorId,
-        'confirm',
+        ACTION_DECISIONS.CONFIRM,
         normalizedChannel,
       );
     }
@@ -3787,9 +3875,17 @@ export async function resolveActionRequest(
     normalizedRequestId,
     current.resolutionPolicy,
   );
-  const kind = normalizeText(current.kind).toLowerCase() || 'confirm';
+  const kind = normalizeText(current.kind).toLowerCase() || ACTION_DECISIONS.CONFIRM;
+  const aggregateConfirmed =
+    aggregate.status === ACTION_REQUEST_STATUSES.CONFIRMED;
+  const aggregateCancelled =
+    aggregate.status === ACTION_REQUEST_STATUSES.CANCELLED;
+  const aggregateTerminal = aggregateConfirmed || aggregateCancelled;
+  const aggregateDecision = aggregateConfirmed
+    ? ACTION_DECISIONS.CONFIRM
+    : ACTION_DECISIONS.CANCEL;
   const interactResolvedResult =
-    isInteractionRequestKind(kind) && aggregate.status === 'confirmed'
+    isInteractionRequestKind(kind) && aggregateConfirmed
       ? buildInteractResolvedResult(current)
       : null;
   await ActionRequests.updateAsync(
@@ -3798,10 +3894,7 @@ export async function resolveActionRequest(
       $set: {
         status: aggregate.status,
         statusText: aggregate.statusText,
-        resolvedAt:
-          aggregate.status === 'confirmed' || aggregate.status === 'cancelled'
-            ? new Date()
-            : null,
+        resolvedAt: aggregateTerminal ? new Date() : null,
         aggregate: {
           approvalsCount: aggregate.approvalsCount,
           rejectionsCount: aggregate.rejectionsCount,
@@ -3815,13 +3908,8 @@ export async function resolveActionRequest(
               ? interactResolvedResult.booleanValue
               : aggregate.booleanValue,
           resolvedBy:
-            aggregate.status === 'confirmed' || aggregate.status === 'cancelled'
-              ? normalizedActorId
-              : '',
-          resolvedVia:
-            aggregate.status === 'confirmed' || aggregate.status === 'cancelled'
-              ? normalizedChannel
-              : '',
+            aggregateTerminal ? normalizedActorId : '',
+          resolvedVia: aggregateTerminal ? normalizedChannel : '',
           resolutionReason: aggregate.resolutionReason,
           finalValue:
             interactResolvedResult && interactResolvedResult.finalValue
@@ -3854,28 +3942,25 @@ export async function resolveActionRequest(
   );
   let updated = await ActionRequests.findOneAsync(normalizedRequestId);
   let normalizedUpdated = normalizeRequestForClient(updated || current);
-  if (aggregate.status === 'confirmed') {
+  if (aggregateConfirmed) {
     normalizedUpdated = await ensureConfirmedDeferredActionResolved(updated || current);
     updated = await ActionRequests.findOneAsync(normalizedRequestId);
   }
-  if (
-    updated &&
-    (aggregate.status === 'confirmed' || aggregate.status === 'cancelled')
-  ) {
+  if (updated && aggregateTerminal) {
     await syncActionRequestMessagesFromRequest(updated, aggregate.status);
     await appendActionRequestSystemMessage(updated, {
       role: 'system',
       kind: 'resolution',
       text:
-        aggregate.status === 'confirmed'
+        aggregateConfirmed
           ? 'Confirmed. Execution can continue.'
           : 'Cancelled. Execution stopped.',
       externalId:
-        aggregate.status === 'confirmed'
+        aggregateConfirmed
           ? 'resolution:confirmed'
           : 'resolution:cancelled',
       payload: {
-        decision: aggregate.status === 'confirmed' ? 'confirm' : 'cancel',
+        decision: aggregateDecision,
         actorId: normalizedActorId,
         channel: normalizedChannel,
       },
@@ -3883,7 +3968,7 @@ export async function resolveActionRequest(
     try {
       await finalizeRuntimeInteractionControl(
         updated,
-        aggregate.status === 'confirmed' ? 'confirm' : 'cancel',
+        aggregateDecision,
       );
     } catch (error) {
       console.error('[actions] failed to finalize runtime interaction control', {
@@ -3894,7 +3979,7 @@ export async function resolveActionRequest(
     try {
       await finalizeLinkedVirtualFormulaRunRequest(
         updated,
-        aggregate.status === 'confirmed' ? 'confirm' : 'cancel',
+        aggregateDecision,
       );
     } catch (error) {
       console.error('[actions] failed to finalize linked virtual-formula run', {
@@ -3904,17 +3989,14 @@ export async function resolveActionRequest(
     }
   }
   publishActionsEvent(
-    aggregate.status === 'confirmed' || aggregate.status === 'cancelled'
+    aggregateTerminal
       ? 'actions.request.resolved'
       : 'actions.request.updated',
     {
       request: normalizedUpdated,
     },
   );
-  if (
-    updated &&
-    (aggregate.status === 'confirmed' || aggregate.status === 'cancelled')
-  ) {
+  if (updated && aggregateTerminal) {
     try {
       await sendMobilePushForActionResolution(updated);
     } catch (error) {

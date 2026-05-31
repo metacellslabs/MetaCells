@@ -9,6 +9,10 @@ import {
 } from '../settings/index.js';
 import { getAppUserById, issueAccessToken } from '../auth/index.js';
 import { getRegisteredChannelConnectorById } from '../channels/connectors/index.js';
+import {
+  CHANNEL_AUTH_STATES,
+  REQUIRED_CHANNEL_STATUSES,
+} from '../../lib/cell-state.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import { scanPublishAsset } from '../publish-security/index.js';
 import '../channel-packages/index.js';
@@ -801,10 +805,10 @@ function buildRequiredChannelStatusMessage(status, { connector, channel, oauth }
   const connectorName = String(
     (connector && connector.name) || (connector && connector.id) || 'channel',
   ).trim();
-  if (status === 'ready') {
+  if (status === REQUIRED_CHANNEL_STATUSES.READY) {
     return `${connectorName} is connected.`;
   }
-  if (status === 'unsupported') {
+  if (status === REQUIRED_CHANNEL_STATUSES.UNSUPPORTED) {
     return `${connectorName} is not available in this app build.`;
   }
   if (!channel) {
@@ -815,7 +819,7 @@ function buildRequiredChannelStatusMessage(status, { connector, channel, oauth }
   if (channel.enabled === false) {
     return `Enable ${connectorName} before the first run.`;
   }
-  if (status === 'needs-oauth') {
+  if (status === REQUIRED_CHANNEL_STATUSES.NEEDS_OAUTH) {
     return `Connect ${connectorName} to finish setup.`;
   }
   return `Finish ${connectorName} setup on web before the first run.`;
@@ -863,23 +867,28 @@ function buildResolvedRequiredChannelState(required, channel, connector) {
   const normalizedStatus = String(channel && channel.status || '').trim().toLowerCase();
   const hasOauthGrant = String(channel && channel.oauthGrantId || '').trim().length > 0;
   const isEnabled = !!(channel && channel.enabled !== false);
-  let status = 'missing';
+  let status = REQUIRED_CHANNEL_STATUSES.MISSING;
   if (!connector) {
-    status = 'unsupported';
+    status = REQUIRED_CHANNEL_STATUSES.UNSUPPORTED;
   } else if (!channel) {
-    status = supportsOauth ? 'needs-oauth' : 'needs-manual-config';
+    status = supportsOauth
+      ? REQUIRED_CHANNEL_STATUSES.NEEDS_OAUTH
+      : REQUIRED_CHANNEL_STATUSES.NEEDS_MANUAL_CONFIG;
   } else if (!isEnabled) {
-    status = 'needs-manual-config';
+    status = REQUIRED_CHANNEL_STATUSES.NEEDS_MANUAL_CONFIG;
   } else if (supportsOauth) {
     status =
-      normalizedAuthState === 'connected' || normalizedStatus === 'connected' || hasOauthGrant
-        ? 'ready'
-        : 'needs-oauth';
+      normalizedAuthState === CHANNEL_AUTH_STATES.CONNECTED ||
+        normalizedStatus === CHANNEL_AUTH_STATES.CONNECTED ||
+        hasOauthGrant
+        ? REQUIRED_CHANNEL_STATUSES.READY
+        : REQUIRED_CHANNEL_STATUSES.NEEDS_OAUTH;
   } else {
     status =
-      normalizedAuthState === 'connected' || normalizedStatus === 'connected'
-        ? 'ready'
-        : 'needs-manual-config';
+      normalizedAuthState === CHANNEL_AUTH_STATES.CONNECTED ||
+        normalizedStatus === CHANNEL_AUTH_STATES.CONNECTED
+        ? REQUIRED_CHANNEL_STATUSES.READY
+        : REQUIRED_CHANNEL_STATUSES.NEEDS_MANUAL_CONFIG;
   }
   return {
     status,
@@ -893,7 +902,12 @@ function buildResolvedRequiredChannelState(required, channel, connector) {
 }
 
 async function buildRequiredChannelConnectUrl(required, channel, resolved, context) {
-  if (!channel || !resolved || resolved.status !== 'needs-oauth' || !resolved.oauth) {
+  if (
+    !channel ||
+    !resolved ||
+    resolved.status !== REQUIRED_CHANNEL_STATUSES.NEEDS_OAUTH ||
+    !resolved.oauth
+  ) {
     return '';
   }
   const connectorId = String(required && required.connectorId ? required.connectorId : '').trim();
@@ -1517,7 +1531,7 @@ registerMethods({
       ok: true,
       requiredChannels,
       dependenciesReady: requiredChannels.every(
-        (entry) => String(entry && entry.status || '') === 'ready',
+        (entry) => String(entry && entry.status || '') === REQUIRED_CHANNEL_STATUSES.READY,
       ),
       channelSetup,
     };

@@ -24,14 +24,32 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=COUNTA(@CandidateNames)`, `=COUNTA(@A2:A50)`.
 - `=COUNTIF(range, criteria)` - counts values in a range that match a criteria string.
   Examples: `=COUNTIF(@RiskLevel, "High")`, `=COUNTIF(@DealValues, ">50000")`.
+- `=DATE(year, month, day)` - returns a spreadsheet date from numeric parts.
+  Examples: `=DATE(2026, 5, 12)`, `=DATE(2026, 5, 12) + 12`.
+- `=DATEVALUE(dateText)` - converts a date value or date text to its spreadsheet serial number.
+  Examples: `=DATEVALUE("2026-05-12")`, `=DATEVALUE(@contract_start)`.
 - `=DATEDIF(startDate, endDate, unit)` - returns the difference between two dates using `D`, `M`, or `Y`.
   Examples: `=DATEDIF(@contract_start, TODAY(), "M")`, `=DATEDIF(@trial_start, @trial_end, "D")`.
+- `=DAY(date)` - returns the day of month from a date.
+  Examples: `=DAY(@contract_start)`, `=DAY(DATE(2026, 5, 12))`.
+- Date-formatted cells behave like spreadsheet dates in simple arithmetic. A date cell plus a number adds that many days, and one date cell minus another returns the day difference.
+  Examples: if `@contract_start` is a date-formatted cell containing `12/05/26`, `=@contract_start+12` returns `2026-05-24`; `=@contract_end-@contract_start` returns the number of days between them. ISO dates such as `2026-05-12` are safest; slash dates in date-formatted cells are interpreted day-first.
+- Date, time, and date time cell formats display spreadsheet serial numbers as calendar values.
+  Examples: a date-formatted cell containing `46154` displays as May 12, 2026; a time-formatted cell containing `46154.5` displays noon.
+- Date-formatted ranges compare as spreadsheet dates in criteria formulas.
+  Examples: `=COUNTIF(@ContractDates, ">=2026-05-12")`, `=SUMIF(@ContractDates, "<2026-06-01", @Amounts)`, `=FILTER(@Deals, @ContractDates, ">=2026-05-12")`.
 - `=DOCX(name, content)` - creates a DOCX attachment from Markdown or text content.
   Examples: `=DOCX("meeting-brief.docx", @meeting_brief)`, `=DOCX("candidate-pack.docx", @interview_summary)`.
+- `=EDATE(startDate, months)` - returns the date a number of months before or after a start date.
+  Examples: `=EDATE(@contract_start, 1)`, `=EDATE(DATE(2026, 5, 31), 1)`.
+- `=EOMONTH(startDate, months)` - returns the last day of the month before or after a start date.
+  Examples: `=EOMONTH(@contract_start, 0)`, `=EOMONTH(TODAY(), 1)`.
 - `=FILE(name, content, [type])` - creates a downloadable file attachment from content.
   Examples: `=FILE("support-notes.txt", @support_summary)`, `=FILE("source-metadata.txt", _@source_file, "TEXT")`.
 - `=FILTER(range, criteriaRange, criteria)` - returns rows from `range` whose aligned criteria values match.
   Examples: `=FILTER(@PipelineTable, @PipelineStage, "Blocked")`, `=FILTER(@TicketTable, @Priority, "High")`.
+- `=HOUR(time)` - returns the hour from a time value.
+  Examples: `=HOUR(TIME(13, 30, 0))`, `=HOUR(TIMEVALUE("1:30 PM"))`.
 - `=IF(condition, valueIfTrue, valueIfFalse)` - returns one value when the condition is truthy and another when it is not.
   Examples: `=IF(@risk_score > 80, "Escalate", "Monitor")`, `=IF(@approved, @draft_reply, "Waiting for approval")`.
 - `=IFERROR(value, fallback)` - returns fallback when the value resolves to an error-like result.
@@ -54,8 +72,14 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=MAX(@WeeklyUsage)`, `=MAX(@Q1Revenue, @Q2Revenue, @Q3Revenue)`.
 - `=MIN(value1, value2, ...)` - returns the lowest numeric value from the inputs.
   Examples: `=MIN(@WeeklyUsage)`, `=MIN(@Q1Revenue, @Q2Revenue, @Q3Revenue)`.
+- `=MINUTE(time)` - returns the minute from a time value.
+  Examples: `=MINUTE(TIME(13, 30, 45))`, `=MINUTE(TIMEVALUE("13:30"))`.
+- `=MONTH(date)` - returns the month number from a date.
+  Examples: `=MONTH(@contract_start)`, `=MONTH(DATE(2026, 5, 12))`.
 - `=NEWFORMULA(name, inputs, outputs)` - registers a reusable runtime formula package. See [NEWFORMULA](../learn/newformula.md).
   Examples: `=NEWFORMULA("renewal_risk_review", [@account_notes,@usage_export], [@risk_summary,@draft_email])`, `=NEWFORMULA("customer_report", @customer_brief, @customer_report)`.
+- `=NOW()` - returns the current date and time as a spreadsheet serial number.
+  Examples: `=NOW()`, `=HOUR(NOW())`.
 - `=OR(value1, value2, ...)` - returns `TRUE` when any argument is truthy.
   Examples: `=OR(@is_enterprise, @has_security_review, @manual_override)`, `=OR(@risk_score > 80, @customer_requested_escalation)`.
 - `=PDF(name, content)` - creates a PDF attachment from content.
@@ -72,6 +96,8 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=RUN_ON("monday 09:00", @pipeline_review)`, `=RUN_ON("weekday 17:00", @daily_digest, false)`.
 - `=SELECT(options)` - renders a dropdown in the cell and returns the selected value.
   Examples: `=SELECT(["New","In review","Approved","Blocked"])`, `=SELECT(@StatusOptions)`.
+- `=SECOND(time)` - returns the second from a time value.
+  Examples: `=SECOND(TIME(13, 30, 45))`, `=SECOND(TIMEVALUE("13:30:45"))`.
 - `=SET_NAME(cell_ref, name)` - assigns or clears a workbook name for a target cell or range.
   Examples: `=SET_NAME(A1, "account_notes")`, `=SET_NAME(A1:D20, "pipeline_table")`.
 - `=SHORT(url)` - creates a short link through the configured shortener service.
@@ -84,6 +110,10 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=SUM(@ClosedWonValues)`, `=SUM(@Q1Revenue, @Q2Revenue, @Q3Revenue)`.
 - `=SUMIF(range, criteria, [sumRange])` - adds values whose matching range entries satisfy a criteria string.
   Examples: `=SUMIF(@DealValues, ">50000")`, `=SUMIF(@Region, "EMEA", @Revenue)`.
+- `=TIME(hour, minute, second)` - returns a time as a fraction of a day.
+  Examples: `=TIME(12, 0, 0)`, `=TIME(13, 30, 45)`.
+- `=TIMEVALUE(timeText)` - converts a time string to a fraction of a day.
+  Examples: `=TIMEVALUE("13:30")`, `=TIMEVALUE("1:30 PM")`.
 - `=TODAY()` - returns the current date as `YYYY-MM-DD`.
   Examples: `=TODAY()`, `=DATEDIF(@contract_start, TODAY(), "M")`.
 - `=TRIM(value)` - removes leading/trailing spaces and collapses repeated internal whitespace.
@@ -98,9 +128,15 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=VIDEO("Short product walkthrough for the dashboard")`, `=VIDEO("Short product walkthrough for the dashboard", @hero_image, 5)`.
 - `=VLOOKUP(lookupValue, table, columnIndex, [exactMatch])` - looks for a value in the first table column and returns another column from the same row.
   Examples: `=VLOOKUP(@selected_sku, @PriceTable, 3)`, `=VLOOKUP(@selected_sku, @PriceTable, 3, TRUE)`.
+- `=WEEKDAY(date, [type])` - returns the weekday number for a date. Type `1` starts Sunday at `1`; type `2` starts Monday at `1`.
+  Examples: `=WEEKDAY(@contract_start)`, `=WEEKDAY(TODAY(), 2)`.
+- `=WEEKNUM(date, [type])` - returns the week number for a date.
+  Examples: `=WEEKNUM(@contract_start)`, `=WEEKNUM(TODAY(), 2)`.
 - `=WEBSITE(description, [context...])` - creates a rendered static HTML website attachment from a description and optional text, range, image, video, audio, or file context. [Подробнее >>](./website.md)
   Examples: `=WEBSITE("Landing page for the renewal risk package")`, `=WEBSITE("Landing page for the renewal risk package", @value_props, @screenshots)`.
 - `=XLOOKUP(lookupValue, lookupRange, returnRange, [ifNotFound])` - looks for a value in one range and returns the aligned value from another range.
   Examples: `=XLOOKUP(@AccountId, @AccountIds, @AccountOwners)`, `=XLOOKUP(@AccountId, @AccountIds, @AccountOwners, "Owner not found")`.
 - `=XLS(name, content...)` - creates an XLSX attachment from one or more cells, regions, AI list/table cells, or ref arrays.
   Examples: `=XLS("pipeline-review.xlsx", @PipelineTable)`, `=XLS("pipeline-review.xlsx", @PipelineTable, @RiskSummary)`.
+- `=YEAR(date)` - returns the year from a date.
+  Examples: `=YEAR(@contract_start)`, `=YEAR(TODAY())`.

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
+import { installDefaultSettingsMutationLock } from './helpers/default-settings-lock.mjs';
 import {
   AppSettings,
   DEFAULT_SETTINGS_ID,
@@ -10,6 +11,7 @@ import {
 } from '../imports/api/settings/index.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+installDefaultSettingsMutationLock(test);
 
 async function connectTestDb() {
   await connectToPostgresTestDatabase();

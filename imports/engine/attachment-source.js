@@ -1,5 +1,8 @@
+export const ATTACHMENT_SOURCE_PREFIX = '__ATTACHMENT__:';
+export const LEGACY_ATTACHMENT_SOURCE_PREFIX = 'ATTACHMENT:';
+
 export function buildAttachmentSourceValue(attachment) {
-  return '__ATTACHMENT__:' + JSON.stringify(attachment || {});
+  return ATTACHMENT_SOURCE_PREFIX + JSON.stringify(attachment || {});
 }
 
 export function parseAttachmentSourceValue(value, engine) {
@@ -7,13 +10,26 @@ export function parseAttachmentSourceValue(value, engine) {
     return engine.parseAttachmentSource(value);
   }
   const text = String(value == null ? '' : value);
-  if (text.indexOf('__ATTACHMENT__:') !== 0) return null;
+  const prefix = text.indexOf(ATTACHMENT_SOURCE_PREFIX) === 0
+    ? ATTACHMENT_SOURCE_PREFIX
+    : text.indexOf(LEGACY_ATTACHMENT_SOURCE_PREFIX) === 0
+      ? LEGACY_ATTACHMENT_SOURCE_PREFIX
+      : '';
+  if (!prefix) return null;
   try {
-    const parsed = JSON.parse(text.slice('__ATTACHMENT__:'.length));
+    const parsed = JSON.parse(text.slice(prefix.length));
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch (_error) {
     return null;
   }
+}
+
+export function isAttachmentSourceValue(value) {
+  const text = String(value == null ? '' : value);
+  return (
+    text.indexOf(ATTACHMENT_SOURCE_PREFIX) === 0 ||
+    text.indexOf(LEGACY_ATTACHMENT_SOURCE_PREFIX) === 0
+  );
 }
 
 function normalizeCellReference(cellId) {

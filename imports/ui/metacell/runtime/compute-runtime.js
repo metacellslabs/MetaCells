@@ -23,6 +23,11 @@ import { requestRecompute } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
+import {
+  CELL_STATUSES,
+  isRuntimePendingPlaceholder,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
 
 function getInputRowIndex(app, input) {
   if (!input) return 0;
@@ -1042,18 +1047,25 @@ function needsFormulaRecompute(app, sheetId, input, options) {
     app &&
     typeof app.isExplicitAsyncFormulaRaw === 'function' &&
     app.isExplicitAsyncFormulaRaw(raw);
-  var state = String(app.storage.getCellState(sheetId, input.id) || '');
+  var state = normalizeCellStatusCode(
+    app.storage.getCellState(sheetId, input.id),
+    CELL_STATUSES.EMPTY,
+  );
   if (
     opts.ignoreAsyncPending &&
     (isExplicitAsync || aiResultMode) &&
-    (state === 'pending' || state === 'stale')
+    (state === CELL_STATUSES.PENDING || state === CELL_STATUSES.STALE)
   ) {
     return false;
   }
-  if (state === 'pending' || state === 'stale') return true;
-  if (state === 'resolved') return false;
+  if (state === CELL_STATUSES.PENDING || state === CELL_STATUSES.STALE) return true;
+  if (state === CELL_STATUSES.RESOLVED) return false;
   var display = String(app.storage.getCellDisplayValue(sheetId, input.id) || '');
-  if (opts.ignoreAsyncPending && isExplicitAsync && display === '...') {
+  if (
+    opts.ignoreAsyncPending &&
+    isExplicitAsync &&
+    isRuntimePendingPlaceholder(display)
+  ) {
     return false;
   }
   if (!display.trim()) return true;

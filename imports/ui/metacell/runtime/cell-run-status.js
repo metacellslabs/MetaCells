@@ -1,8 +1,19 @@
 import { getAIResultMode } from '../../../lib/ai-formula.js';
-
-function normalizeState(value) {
-  return String(value || '').trim().toLowerCase();
-}
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  ATTACHMENT_PENDING_STATES,
+  CELL_STATUSES,
+  CELL_RUN_STATUS_STATES,
+  RUNTIME_STATUS_CODES,
+  getAttachmentLifecycle,
+  isRuntimePendingPlaceholder,
+  isRuntimeWaitingText,
+  normalizeArtifactStatus,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
+import { RUNTIME_VALUE_MARKERS } from '../../../lib/runtime-results.js';
 
 function normalizeCellId(value) {
   return String(value || '').trim().toUpperCase();
@@ -16,13 +27,12 @@ function isFormulaLike(rawValue, metaValue) {
 function isProgressText(value) {
   var text = String(value == null ? '' : value).trim().toLowerCase();
   return (
-    text === '...' ||
+    isRuntimePendingPlaceholder(text) ||
     text === '...asking' ||
     text === '...asking ai' ||
-    text === '...waiting' ||
-    text === 'ai running' ||
-    text === 'calculating' ||
-    text === 'waiting'
+    isRuntimeWaitingText(text) ||
+    text === runtimeStatusText(RUNTIME_STATUS_CODES.AI_RUNNING).toLowerCase() ||
+    text === runtimeStatusText(RUNTIME_STATUS_CODES.CALCULATING).toLowerCase()
   );
 }
 
@@ -30,14 +40,18 @@ function hasPreviousResult(value, rawValue) {
   var text = String(value == null ? '' : value).trim();
   var raw = String(rawValue == null ? '' : rawValue).trim();
   if (!text || text === raw || isProgressText(text)) return false;
-  if (text === '#ERROR' || text === '#REF!' || text === '#SELECT_FILE') return false;
+  if (
+    text === RUNTIME_VALUE_MARKERS.ERROR ||
+    text === RUNTIME_VALUE_MARKERS.REF ||
+    text === RUNTIME_VALUE_MARKERS.SELECT_FILE
+  ) return false;
   return true;
 }
 
 function makeStatus(overrides) {
   var source = overrides && typeof overrides === 'object' ? overrides : {};
   return {
-    state: String(source.state || 'idle'),
+    state: String(source.state || CELL_RUN_STATUS_STATES.IDLE),
     reason: String(source.reason || ''),
     ownership: String(source.ownership || 'unknown'),
     severity: String(source.severity || 'info'),
@@ -54,13 +68,30 @@ function makeStatus(overrides) {
   };
 }
 
+function getAttachmentPendingState(attachment) {
+  var meta = attachment && typeof attachment === 'object' ? attachment : null;
+  if (!meta) return '';
+  var artifactStatus = normalizeArtifactStatus(meta.artifactStatus);
+  var lifecycle = getAttachmentLifecycle(meta);
+  if (
+    lifecycle === ARTIFACT_LIFECYCLES.PENDING &&
+    artifactStatus === ARTIFACT_STATUSES.CONVERTING
+  ) {
+    return ATTACHMENT_PENDING_STATES.CONVERTING;
+  }
+  if (lifecycle === ARTIFACT_LIFECYCLES.PENDING) {
+    return ATTACHMENT_PENDING_STATES.PENDING;
+  }
+  return ATTACHMENT_PENDING_STATES.NONE;
+}
+
 function classifyError(message, rawValue) {
   var text = String(message || '').trim();
   var lower = text.toLowerCase();
   var raw = String(rawValue || '').trim();
   if (/^#?ref!?$/i.test(text) || /^unknown (sheet|cell name):/i.test(text)) {
     return makeStatus({
-      state: 'error',
+      state: CELL_RUN_STATUS_STATES.ERROR,
       reason: 'missing_reference',
       ownership: 'user',
       severity: 'error',
@@ -77,7 +108,7 @@ function classifyError(message, rawValue) {
     lower.indexOf('not configured') !== -1
   ) {
     return makeStatus({
-      state: 'error',
+      state: CELL_RUN_STATUS_STATES.ERROR,
       reason: 'provider_setup',
       ownership: 'provider',
       severity: 'error',
@@ -89,7 +120,7 @@ function classifyError(message, rawValue) {
   }
   if (lower.indexOf('balance low') !== -1 || lower.indexOf('top up') !== -1) {
     return makeStatus({
-      state: 'error',
+      state: CELL_RUN_STATUS_STATES.ERROR,
       reason: 'provider_balance',
       ownership: 'provider',
       severity: 'error',
@@ -101,7 +132,7 @@ function classifyError(message, rawValue) {
   }
   if (lower.indexOf('empty response') !== -1 || lower === '(empty response)') {
     return makeStatus({
-      state: 'error',
+      state: CELL_RUN_STATUS_STATES.ERROR,
       reason: 'empty_response',
       ownership: 'provider',
       severity: 'warning',
@@ -119,7 +150,7 @@ function classifyError(message, rawValue) {
     lower.indexOf('unavailable') !== -1
   ) {
     return makeStatus({
-      state: 'error',
+      state: CELL_RUN_STATUS_STATES.ERROR,
       reason: 'provider_unavailable',
       ownership: 'provider',
       severity: 'warning',
@@ -131,7 +162,7 @@ function classifyError(message, rawValue) {
   }
   if (lower.indexOf('syntax') !== -1 || lower.indexOf('unexpected token') !== -1) {
     return makeStatus({
-      state: 'error',
+      state: CELL_RUN_STATUS_STATES.ERROR,
       reason: 'formula_syntax',
       ownership: 'user',
       severity: 'error',
@@ -142,7 +173,7 @@ function classifyError(message, rawValue) {
     });
   }
   return makeStatus({
-    state: 'error',
+    state: CELL_RUN_STATUS_STATES.ERROR,
     reason: raw.charAt(0) === '=' ? 'formula_error' : 'calculation_error',
     ownership: raw.charAt(0) === '=' ? 'unknown' : 'system',
     severity: 'error',
@@ -160,7 +191,7 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
   var normalizedCellId = normalizeCellId(cellId);
   var raw = String(opts.raw == null ? '' : opts.raw);
   var cellMeta = opts.cellMeta || null;
-  var state = normalizeState(opts.cellState);
+  var state = normalizeCellStatusCode(opts.cellState, CELL_STATUSES.EMPTY);
   var error = String(opts.errorHint || '').trim();
   var displayValue = String(opts.displayValue == null ? '' : opts.displayValue);
   var computedValue = String(opts.computedValue == null ? '' : opts.computedValue);
@@ -183,7 +214,7 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
 
   if (!formulaLike && !attachment && !state && !error) {
     return makeStatus({
-      state: raw ? 'resolved' : 'idle',
+      state: raw ? CELL_RUN_STATUS_STATES.RESOLVED : CELL_RUN_STATUS_STATES.IDLE,
       reason: raw ? 'raw_value' : 'empty',
       ownership: 'user',
       severity: 'info',
@@ -193,33 +224,42 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
     });
   }
 
-  if (attachment && (attachment.pending === true || attachment.converting === true)) {
+  var attachmentPendingState = getAttachmentPendingState(attachment);
+  if (attachmentPendingState) {
     return makeStatus({
-      state: 'waiting',
-      reason: attachment.converting === true ? 'attachment_converting' : 'attachment_pending',
+      state: CELL_RUN_STATUS_STATES.WAITING,
+      reason:
+        attachmentPendingState === ATTACHMENT_PENDING_STATES.CONVERTING
+          ? 'attachment_converting'
+          : 'attachment_pending',
       ownership: 'user',
       severity: 'info',
-      title: attachment.converting === true ? 'File processing' : 'Waiting for file',
+      title:
+        attachmentPendingState === ATTACHMENT_PENDING_STATES.CONVERTING
+          ? 'File processing'
+          : runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FILE),
       detail: 'This cell will continue after the file is ready.',
       recoverable: false,
       debug: { sheetId: String(sheetId || ''), cellId: normalizedCellId },
     });
   }
 
-  if (error || state === 'error') {
-    var status = classifyError(error || displayValue || computedValue || '#ERROR', raw);
+  if (error || state === CELL_STATUSES.FAILED) {
+    var status = classifyError(
+      error || displayValue || computedValue || RUNTIME_VALUE_MARKERS.ERROR,
+      raw,
+    );
     status.debug = { ...status.debug, sheetId: String(sheetId || ''), cellId: normalizedCellId };
     return status;
   }
 
   if (waitingRefs.length) {
-    var label = waitingRefs.length === 1 ? waitingRefs[0] : waitingRefs.length + ' cells';
     return makeStatus({
-      state: 'waiting',
+      state: CELL_RUN_STATUS_STATES.WAITING,
       reason: 'waiting_dependency',
       ownership: 'unknown',
       severity: 'info',
-      title: 'Waiting for ' + label,
+      title: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FOR, { waitingRefs }),
       detail: 'This cell will continue after its dependency finishes.',
       affectedCells: waitingRefs,
       recoverable: false,
@@ -228,7 +268,7 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
     });
   }
 
-  if (state === 'pending' || state === 'stale') {
+  if (state === CELL_STATUSES.PENDING || state === CELL_STATUSES.STALE) {
     var previousValue = opts.suppressPreviousResult === true
       ? ''
       : hasPreviousResult(computedValue, raw)
@@ -238,7 +278,9 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
           : '';
     if (previousValue) {
       return makeStatus({
-        state: state === 'stale' ? 'stale' : 'running',
+        state: state === CELL_STATUSES.STALE
+          ? CELL_RUN_STATUS_STATES.STALE
+          : CELL_RUN_STATUS_STATES.RUNNING,
         reason: 'showing_previous_result',
         ownership: 'system',
         severity: 'info',
@@ -251,11 +293,15 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
       });
     }
     return makeStatus({
-      state: state === 'stale' ? 'stale' : 'running',
+      state: state === CELL_STATUSES.STALE
+        ? CELL_RUN_STATUS_STATES.STALE
+        : CELL_RUN_STATUS_STATES.RUNNING,
       reason: aiFormula ? 'ai_running' : 'calculating',
-      ownership: state === 'stale' ? 'system' : 'unknown',
+      ownership: state === CELL_STATUSES.STALE ? 'system' : 'unknown',
       severity: 'info',
-      title: aiFormula ? 'AI running' : 'Calculating',
+      title: aiFormula
+        ? runtimeStatusText(RUNTIME_STATUS_CODES.AI_RUNNING)
+        : runtimeStatusText(RUNTIME_STATUS_CODES.CALCULATING),
       detail: 'The cell is still working. Your input is saved.',
       recoverable: true,
       primaryAction: { label: 'Retry', action: 'retry' },
@@ -264,7 +310,7 @@ export function deriveCellRunStatus(app, sheetId, cellId, options) {
   }
 
   return makeStatus({
-    state: 'resolved',
+    state: CELL_RUN_STATUS_STATES.RESOLVED,
     reason: 'resolved',
     ownership: 'user',
     severity: 'info',

@@ -1,4 +1,9 @@
 import { runCommandRecompute } from './command-recompute-facade.js';
+import {
+  flushSheetScrollPositionSave,
+  restoreSheetActiveCell,
+  restoreSheetScrollPositionSoon,
+} from './sheet-scroll-position-runtime.js';
 
 function clearAttachmentOverlayState(app) {
   if (!app) return;
@@ -327,6 +332,7 @@ export async function deleteActiveTab(app) {
 
 export function switchToSheet(app, sheetId) {
   if (!app.findTabById(sheetId)) return;
+  flushSheetScrollPositionSave(app);
   if (
     app &&
     typeof app.isReportActive === 'function' &&
@@ -384,7 +390,10 @@ export function switchToSheet(app, sheetId) {
   app.updateSortIcons();
   app.syncCellNameInput();
   app.renderCurrentSheetFromStorage();
-  app.ensureActiveCell();
+  if (!restoreSheetActiveCell(app, sheetId)) {
+    app.ensureActiveCell();
+  }
+  restoreSheetScrollPositionSoon(app, sheetId);
   var scheduleSheetRecompute = function (remainingAttempts) {
     setTimeout(function () {
       if (app.activeSheetId !== sheetId || app.isReportActive()) return;

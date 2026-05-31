@@ -34,6 +34,11 @@ import {
   readCalcGraphRuntimeSnapshot,
 } from '../imports/api/sheets/calc-graph/in-memory-calc-graph.js';
 import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
+import {
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  runtimeStatusText,
+} from '../imports/lib/cell-state.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
@@ -1187,6 +1192,34 @@ test('AI render signature changes when prompt source changes with same answer', 
   );
 });
 
+test('render signature tracks attachment lifecycle instead of legacy pending flags', () => {
+  const app = { displayMode: 'values' };
+  const baseModel = {
+    raw: '=VIDEO("clip")',
+    displayValue: 'VIDEO',
+    attachmentLifecycle: 'intent',
+    attachment: {
+      name: 'clip.mp4',
+      type: 'video/mp4',
+      generated: true,
+      pending: true,
+      artifactStatus: 'manual_wait',
+    },
+  };
+  const nextModel = {
+    ...baseModel,
+    attachment: {
+      ...baseModel.attachment,
+      pending: false,
+    },
+  };
+
+  assert.equal(
+    buildRenderSignature(app, baseModel),
+    buildRenderSignature(app, nextModel),
+  );
+});
+
 test('visible AI prompt hides hidden context mentions', () => {
   assert.equal(
     getVisibleAIFormulaPrompt(
@@ -1262,6 +1295,55 @@ test('client recompute pending marker uses transient overlay instead of storage 
     app.getTransientComputeOverlayForCell('sheet-1', 'A1')?.state,
     'pending',
   );
+});
+
+test('local sync recompute waits when dependency state is numeric pending code', () => {
+  function TestApp() {}
+  installLocalComputeMethods(TestApp);
+  const runtimeWrites = [];
+  const app = new TestApp();
+  app.activeSheetId = 'sheet-1';
+  app.parseDependencySourceKey = (key) => {
+    const parts = String(key || '').split(':');
+    return parts.length === 2
+      ? { sheetId: parts[0], cellId: parts[1].toUpperCase() }
+      : null;
+  };
+  app.isFormulaLikeRawValue = (raw) => String(raw || '').charAt(0) === '=';
+  app.runWithAISuppressed = () => {
+    throw new Error('dependency should block local evaluation');
+  };
+  app.formulaEngine = {
+    evaluateCell() {
+      throw new Error('dependency should block local evaluation');
+    },
+  };
+  app.storage = {
+    getCellValue(_sheetId, cellId) {
+      if (cellId === 'B1') return '=@A1';
+      if (cellId === 'A1') return '=ASK("x")';
+      return '';
+    },
+    getCellState(_sheetId, cellId) {
+      return cellId === 'A1' ? CELL_STATUSES.PENDING : CELL_STATUSES.EMPTY;
+    },
+    setCellRuntimeState(sheetId, cellId, patch) {
+      runtimeWrites.push({ sheetId, cellId, patch });
+    },
+  };
+
+  assert.equal(app.recomputeLocalSyncTargets(['sheet-1:B1']), true);
+  assert.equal(runtimeWrites.length, 1);
+  assert.deepEqual(runtimeWrites[0], {
+    sheetId: 'sheet-1',
+    cellId: 'B1',
+    patch: {
+      value: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING),
+      displayValue: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING),
+      state: 'pending',
+      error: '',
+    },
+  });
 });
 
 test('render model prefers transient compute overlay for presentation only', () => {
@@ -1376,7 +1458,7 @@ test('render model shows VIDEO formulas as pending when runtime value is empty',
 
 test('render model keeps Run visible for manual video waits without treating file as real', () => {
   const pendingVideo =
-    '__ATTACHMENT__:{"name":"clip.mp4","type":"video/mp4","generated":true,"pending":true,"statusText":"(manual: click Update)"}';
+    '__ATTACHMENT__:{"name":"clip.mp4","type":"video/mp4","generated":true,"generatedAs":"VIDEO","pending":true,"artifactStatus":"manual_wait"}';
   const app = {
     displayMode: 'values',
     activeSheetId: 'sheet-1',
@@ -1444,7 +1526,7 @@ test('render model keeps Run visible for manual video waits without treating fil
   const model = buildCellRenderModel(app, 'sheet-1', 'P5', {});
 
   assert.equal(model.attachment.name, 'clip.mp4');
-  assert.equal(model.attachment.statusText, '(manual: click Update)');
+  assert.equal(model.attachment.artifactStatus, 'manual_wait');
   assert.equal(model.manualRunControl.visible, true);
   assert.equal(model.manualRunControl.label, 'Run');
 });
@@ -1748,6 +1830,216 @@ test('computeSheetSnapshot changed-closure policy ignores narrow explicit target
   );
 });
 
+test('computeSheetSnapshot force refresh stays scoped to explicit media targets', async () => {
+  await connectTestDb();
+
+  const originalRequestImageAttachment = AIService.prototype.requestImageAttachment;
+  const originalRequestVideoAttachment = AIService.prototype.requestVideoAttachment;
+  const requests = [];
+  AIService.prototype.requestImageAttachment = function requestImageAttachmentStub(
+    _prompt,
+    _cacheKey,
+    fileName,
+    _forceRefresh,
+    queueMeta,
+  ) {
+    requests.push({
+      kind: 'image',
+      fileName,
+      cellId: queueMeta && queueMeta.sourceCellId,
+    });
+    return Promise.resolve('');
+  };
+  AIService.prototype.requestVideoAttachment = function requestVideoAttachmentStub(
+    _prompt,
+    _cacheKey,
+    fileName,
+    _forceRefresh,
+    queueMeta,
+  ) {
+    requests.push({
+      kind: 'video',
+      fileName,
+      cellId: queueMeta && queueMeta.sourceCellId,
+    });
+    return Promise.resolve('');
+  };
+
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        P5: {
+          source: '=video("jumping cat")',
+          sourceType: 'formula',
+          value: '__ATTACHMENT__:{"name":"old-video.mp4","type":"video/mp4","content":"","generated":true}',
+          displayValue: 'old-video.mp4',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+        P9: {
+          source: '=image("for hello man")',
+          sourceType: 'formula',
+          value: '__ATTACHMENT__:{"name":"for-hello-man.png","type":"image/png","content":"","generated":true}',
+          displayValue: 'for-hello-man.png',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+      },
+    },
+  };
+
+  try {
+    const result = await computeSheetSnapshot({
+      sheetDocumentId: 'sheet-doc-force-refresh-explicit-media',
+      workbookData: workbook,
+      activeSheetId: 'sheet-1',
+      explicitTargetCellMap: { 'sheet-1': { P5: true } },
+      forceRefreshAI: true,
+      manualTriggerAI: true,
+      computeReasonAI: 'manual-ai',
+      waitForPendingAI: false,
+    });
+
+    assert.deepEqual(requests, [
+      { kind: 'video', fileName: 'jumping-cat.mp4', cellId: 'P5' },
+    ]);
+    assert.equal(
+      result.workbook.sheets['sheet-1'].cells.P9.displayValue,
+      'for-hello-man.png',
+    );
+    assert.equal(result.valuesBySheet['sheet-1'].P9, undefined);
+  } finally {
+    AIService.prototype.requestImageAttachment = originalRequestImageAttachment;
+    AIService.prototype.requestVideoAttachment = originalRequestVideoAttachment;
+  }
+});
+
+test('computeSheetSnapshot applies video attachment results without restarting generation', async () => {
+  await connectTestDb();
+
+  const originalRequestVideoAttachment = AIService.prototype.requestVideoAttachment;
+  AIService.prototype.requestVideoAttachment = function requestVideoAttachmentStub() {
+    throw new Error('video result apply should not restart generation');
+  };
+
+  const finalAttachment =
+    '__ATTACHMENT__:{"name":"jumping-cat.mp4","type":"video/mp4","content":"","contentArtifactId":"artifact-1","binaryArtifactId":"binary-1","generated":true}';
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        P5: {
+          source: '=video("jumping cat")',
+          sourceType: 'formula',
+          value: '__ATTACHMENT__:{"name":"jumping-cat.mp4","type":"video/mp4","content":"","generated":true,"pending":true,"artifactStatus":"generating"}',
+          displayValue: 'VIDEO',
+          state: 'pending',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+      },
+    },
+  };
+
+  try {
+    const result = await computeSheetSnapshot({
+      sheetDocumentId: 'sheet-doc-video-result-apply',
+      workbookData: workbook,
+      activeSheetId: 'sheet-1',
+      explicitTargetCellMap: { 'sheet-1': { P5: true } },
+      computeReasonAI: 'ai-result-apply',
+      appliedAIResultsByCell: {
+        'sheet-1:P5': finalAttachment,
+      },
+      waitForPendingAI: false,
+    });
+
+    const cell = result.workbook.sheets['sheet-1'].cells.P5;
+    assert.equal(cell.value, finalAttachment);
+    assert.equal(cell.state, 'resolved');
+    assert.equal(result.valuesBySheet['sheet-1'].P5, finalAttachment);
+  } finally {
+    AIService.prototype.requestVideoAttachment = originalRequestVideoAttachment;
+  }
+});
+
+test('computeSheetSnapshot AI invalidation reuses completed media cache without force refresh', async () => {
+  await connectTestDb();
+
+  const originalRequestImageAttachment = AIService.prototype.requestImageAttachment;
+  const requests = [];
+  const resolvedAttachment =
+    '__ATTACHMENT__:{"name":"for-weather-is-good.png","type":"image/png","content":"","generated":true,"generatedAs":"IMAGE","pending":false,"binaryArtifactId":"bin-image","downloadUrl":"/artifacts/bin-image","previewUrl":"/artifacts/bin-image"}';
+
+  AIService.prototype.requestImageAttachment = function requestImageAttachmentStub(
+    _prompt,
+    cacheKey,
+    fileName,
+    _forceRefresh,
+    queueMeta,
+  ) {
+    requests.push({
+      fileName,
+      cellId: queueMeta && queueMeta.sourceCellId,
+    });
+    this.storageService.setCacheValue(cacheKey, resolvedAttachment);
+    return this.onInvalidate(queueMeta || null);
+  };
+
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        P9: {
+          source: '=image("for weather is good")',
+          sourceType: 'formula',
+          value: '__ATTACHMENT__:{"name":"for-weather-is-good.png","type":"image/png","content":"","generated":true,"generatedAs":"IMAGE","pending":true,"artifactStatus":"generating"}',
+          displayValue: 'IMAGE',
+          state: 'pending',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+      },
+    },
+  };
+
+  try {
+    await computeSheetSnapshot({
+      sheetDocumentId: 'sheet-doc-ai-invalidate-cache-reuse',
+      workbookData: workbook,
+      activeSheetId: 'sheet-1',
+      explicitTargetCellMap: { 'sheet-1': { P9: true } },
+      forceRefreshAI: true,
+      manualTriggerAI: true,
+      computeReasonAI: 'manual-ai',
+      waitForPendingAI: false,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(requests, [
+      { fileName: 'for-weather-is-good.png', cellId: 'P9' },
+    ]);
+  } finally {
+    AIService.prototype.requestImageAttachment = originalRequestImageAttachment;
+  }
+});
+
 test('empty named cell render model shows its name as muted placeholder', () => {
   const app = {
     displayMode: 'values',
@@ -1802,9 +2094,7 @@ test('IMAGE formula render model shows raw formula in formula view after attachm
   const app = {
     displayMode: 'formulas',
     parseAttachmentSource(value) {
-      const text = String(value || '');
-      if (!text.startsWith('__ATTACHMENT__:')) return null;
-      return JSON.parse(text.slice('__ATTACHMENT__:'.length));
+      return parseAttachmentSourceValue(value);
     },
     getCellMeta() {
       return null;

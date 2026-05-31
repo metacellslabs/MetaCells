@@ -1,8 +1,26 @@
 import { defineFormula } from './definition.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  INTERACT_PREVIEW_STATUSES,
+  getAttachmentLifecycle,
+  isRuntimePendingPlaceholder,
+  isRuntimePreviewPending,
+  normalizeArtifactStatus,
+  RUNTIME_STATUS_CODES,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
+import { RUNTIME_VALUE_MARKERS } from '../../lib/runtime-results.js';
 
-const INTERACT_REVIEW_STATUS_TEXT = 'Check result';
-const INTERACT_ATTACHMENT_STATUS_TEXT = 'Add file';
-const INTERACT_BUILD_PREVIEW_STATUS_TEXT = 'Build preview';
+const INTERACT_REVIEW_STATUS_TEXT = runtimeStatusText(
+  RUNTIME_STATUS_CODES.CHECK_RESULT,
+);
+const INTERACT_ATTACHMENT_STATUS_TEXT = runtimeStatusText(
+  RUNTIME_STATUS_CODES.ADD_FILE,
+);
+const INTERACT_BUILD_PREVIEW_STATUS_TEXT = runtimeStatusText(
+  RUNTIME_STATUS_CODES.BUILD_PREVIEW,
+);
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -301,7 +319,10 @@ function isSelectFileError(error) {
   const message = String(
     error && (error.reason || error.message) ? (error.reason || error.message) : error || '',
   ).trim();
-  return message === '#SELECT_FILE' || /^#SELECT_FILE\b/i.test(message);
+  return (
+    message === RUNTIME_VALUE_MARKERS.SELECT_FILE ||
+    new RegExp(`^${RUNTIME_VALUE_MARKERS.SELECT_FILE}\\b`, 'i').test(message)
+  );
 }
 
 function buildPendingAttachmentPreview(engine, options, fallbackDisplayValue = '') {
@@ -399,6 +420,7 @@ function buildPendingAttachmentPreview(engine, options, fallbackDisplayValue = '
 function normalizePreviewAttachment(attachment) {
   const source = asPlainObject(attachment);
   if (!Object.keys(source).length) return null;
+  const lifecycle = getAttachmentLifecycle(source);
   return {
     kind: 'attachment',
     name: normalizeText(source.name),
@@ -407,8 +429,11 @@ function normalizePreviewAttachment(attachment) {
     previewUrl: normalizeText(source.previewUrl),
     binaryArtifactId: normalizeText(source.binaryArtifactId),
     contentArtifactId: normalizeText(source.contentArtifactId),
-    pending: source.pending === true,
-    converting: source.converting === true,
+    pending: lifecycle === ARTIFACT_LIFECYCLES.PENDING,
+    converting:
+      lifecycle === ARTIFACT_LIFECYCLES.PENDING &&
+      normalizeArtifactStatus(source.artifactStatus) ===
+        ARTIFACT_STATUSES.CONVERTING,
     statusText: normalizeText(source.statusText),
     generatedAs: normalizeText(source.generatedAs),
   };
@@ -423,6 +448,7 @@ export function buildInteractPreviewFromValue(engine, value) {
   if (attachment) {
     const type = String(attachment.type || '').toLowerCase();
     const generatedAs = normalizeText(attachment.generatedAs).toUpperCase();
+    const attachmentLifecycle = getAttachmentLifecycle(attachment);
     return {
       kind:
         generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0
@@ -440,7 +466,7 @@ export function buildInteractPreviewFromValue(engine, value) {
         normalizeText(attachment.generatedAs) ||
         'Generated attachment',
       attachment: normalizePreviewAttachment(attachment),
-      pending: attachment.pending === true || attachment.converting === true,
+      pending: attachmentLifecycle === ARTIFACT_LIFECYCLES.PENDING,
     };
   }
   return {
@@ -449,13 +475,12 @@ export function buildInteractPreviewFromValue(engine, value) {
     rawValue,
     displayValue: rawValue,
     attachment: null,
-    pending: rawValue === '...',
+    pending: isRuntimePendingPlaceholder(rawValue),
   };
 }
 
 function isPendingPreviewValue(value) {
-  const text = String(value == null ? '' : value).trim();
-  return text === '...' || text === '(manual: click Update)';
+  return isRuntimePendingPlaceholder(value);
 }
 
 export function buildInteractSpec(engine, sheetId, cellId, options) {
@@ -616,13 +641,13 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
   }
   const preview = {
     iteration: Math.max(1, Number(interactionState.iteration) || revisions.length + 1),
-    status: 'ready',
+    status: INTERACT_PREVIEW_STATUSES.READY,
     ...(pendingAttachmentPreview || buildInteractPreviewFromValue(engine, previewValue)),
   };
   if (
     primaryAttachmentPreview &&
     preview.kind === 'text' &&
-    (preview.pending === true || preview.rawValue === '...' || !preview.rawValue)
+    (isRuntimePreviewPending(preview) || preview.rawValue === '...' || !preview.rawValue)
   ) {
     preview.kind = primaryAttachmentPreview.kind;
     preview.value = primaryAttachmentPreview.value;
@@ -630,7 +655,7 @@ export function buildInteractSpec(engine, sheetId, cellId, options) {
     preview.displayValue =
       primaryAttachmentPreview.displayValue || preview.displayValue;
     preview.attachment = primaryAttachmentPreview.attachment;
-    preview.pending = preview.pending === true;
+    preview.pending = isRuntimePreviewPending(preview);
   }
 
   return {
@@ -685,7 +710,7 @@ export default defineFormula({
       const previewDisplayValue =
         normalizeText(preview.displayValue) || INTERACT_REVIEW_STATUS_TEXT;
       runtimeMeta.displayValue =
-        preview.pending === true && !preview.attachment
+        isRuntimePreviewPending(preview) && !preview.attachment
           ? INTERACT_REVIEW_STATUS_TEXT
           : previewDisplayValue;
       runtimeMeta.actionFormulaInvocation = {

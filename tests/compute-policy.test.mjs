@@ -39,6 +39,19 @@ test('normalizeComputePolicy accepts explicit CalcGraph authority mode', () => {
   assert.equal(policy.manualTriggerAI, true);
 });
 
+test('normalizeComputePolicy scopes manual AI runs to explicit targets', () => {
+  const policy = normalizeComputePolicy({
+    reason: 'manual-ai',
+    localMutation: true,
+    hasExplicitTargets: true,
+    manualTriggerAI: true,
+  });
+
+  assert.equal(policy.targetPolicy, 'explicit-targets');
+  assert.equal(policy.forceRefreshAI, true);
+  assert.equal(policy.manualTriggerAI, true);
+});
+
 test('normalizeComputePolicy falls back for invalid policy fields', () => {
   const policy = normalizeComputePolicy({
     reason: 'startup',

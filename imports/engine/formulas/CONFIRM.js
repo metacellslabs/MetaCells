@@ -1,5 +1,9 @@
 import { defineFormula } from './definition.js';
 import { getRegisteredChannelFormulaDefinitions } from '../../api/channels/extensions/formulas.js';
+import {
+  RUNTIME_STATUS_CODES,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
@@ -105,7 +109,7 @@ export default defineFormula({
       return false;
     }
 
-    const displayTitle = actionTitle || 'Waiting for confirmation';
+    const displayTitle = actionTitle || runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_CONFIRMATION);
     const runtimeMeta =
       engine && typeof engine.getRuntimeMeta === 'function'
         ? engine.getRuntimeMeta(options)

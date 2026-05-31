@@ -854,7 +854,9 @@ export const parserMethods = {
       },
     );
     return this.decodeDeferredTargetReferences(
-      this.preprocessConcatenationOperators(withPlainMentions),
+      this.preprocessComparisonOperators(
+        this.preprocessConcatenationOperators(withPlainMentions),
+      ),
     );
   },
 
@@ -1011,6 +1013,116 @@ export const parserMethods = {
     }
 
     return out;
+  },
+
+  findTopLevelAdditiveOperator(expression) {
+    var text = String(expression == null ? '' : expression);
+    var depth = 0;
+    var quote = '';
+    for (var i = text.length - 1; i >= 0; i -= 1) {
+      var ch = text.charAt(i);
+      var prev = i > 0 ? text.charAt(i - 1) : '';
+      if (quote) {
+        if (ch === quote && prev !== '\\') quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === ')') {
+        depth += 1;
+        continue;
+      }
+      if (ch === '(') {
+        depth -= 1;
+        continue;
+      }
+      if (depth !== 0 || (ch !== '+' && ch !== '-')) continue;
+
+      var prevIndex = i - 1;
+      while (prevIndex >= 0 && /\s/.test(text.charAt(prevIndex))) prevIndex -= 1;
+      var nextIndex = i + 1;
+      while (nextIndex < text.length && /\s/.test(text.charAt(nextIndex))) nextIndex += 1;
+      if (prevIndex < 0 || nextIndex >= text.length) continue;
+      var prevNonSpace = text.charAt(prevIndex);
+      if (/[(,+\-*/?:<>=!]/.test(prevNonSpace)) continue;
+      return i;
+    }
+    return -1;
+  },
+
+  preprocessDateArithmeticOperators(formula) {
+    var text = String(formula == null ? '' : formula).trim();
+    if (!text) return text;
+    var operatorIndex = this.findTopLevelAdditiveOperator(text);
+    if (operatorIndex < 0) return text;
+    var op = text.charAt(operatorIndex);
+    var left = this.preprocessDateArithmeticOperators(text.slice(0, operatorIndex));
+    var right = this.preprocessDateArithmeticOperators(text.slice(operatorIndex + 1));
+    return '__formulaBinaryOp("' + op + '", ' + left + ', ' + right + ')';
+  },
+
+  findTopLevelComparisonOperator(expression) {
+    var text = String(expression == null ? '' : expression);
+    var depth = 0;
+    var quote = '';
+    var operators = ['<>', '>=', '<=', '==', '!=', '=', '>', '<'];
+    for (var i = 0; i < text.length; i += 1) {
+      var ch = text.charAt(i);
+      var prev = i > 0 ? text.charAt(i - 1) : '';
+      if (quote) {
+        if (ch === quote && prev !== '\\') quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') {
+        depth += 1;
+        continue;
+      }
+      if (ch === ')') {
+        depth -= 1;
+        continue;
+      }
+      if (depth !== 0) continue;
+      for (var opIndex = 0; opIndex < operators.length; opIndex += 1) {
+        var op = operators[opIndex];
+        if (text.slice(i, i + op.length) !== op) continue;
+        if (
+          op === '=' &&
+          (text.charAt(i - 1) === '<' ||
+            text.charAt(i - 1) === '>' ||
+            text.charAt(i - 1) === '!' ||
+            text.charAt(i + 1) === '=')
+        ) {
+          continue;
+        }
+        return { index: i, op: op };
+      }
+    }
+    return null;
+  },
+
+  preprocessComparisonOperators(formula) {
+    var text = String(formula == null ? '' : formula).trim();
+    if (!text) return text;
+    var match = this.findTopLevelComparisonOperator(text);
+    if (!match) return this.preprocessDateArithmeticOperators(text);
+    var left = text.slice(0, match.index).trim();
+    var right = text.slice(match.index + match.op.length).trim();
+    if (!left || !right) return text;
+    return (
+      '__formulaCompareOp("' +
+      match.op +
+      '", ' +
+      this.preprocessComparisonOperators(left) +
+      ', ' +
+      this.preprocessComparisonOperators(right) +
+      ')'
+    );
   },
 
   stripAbsoluteReferenceMarkers(formula) {

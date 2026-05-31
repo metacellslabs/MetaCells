@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
 
 function makeStorage(overrides = {}) {
@@ -176,4 +177,115 @@ test('AIService auto force refresh reuses resolved cache without enqueueing', ()
   });
 
   assert.equal(value, 'Gemini');
+});
+
+test('AIService manual generated media placeholder switches to generating once run starts', () => {
+  const service = new AIService(
+    makeStorage({
+      getAIMode() {
+        return 'manual';
+      },
+    }),
+    () => {},
+    {
+      sheetDocumentId: 'doc-1',
+      getActiveSheetId: () => 'sheet-1',
+    },
+  );
+  service.requestVideoAttachment = () => Promise.resolve('');
+
+  const waitingAttachment = parseAttachmentSourceValue(
+    service.generateVideoAttachment('jumping cat', {
+      queueMeta: {
+        formulaKind: 'video',
+        sourceCellId: 'P5',
+      },
+    }),
+  );
+  assert.equal(waitingAttachment.artifactStatus, 'manual_wait');
+
+  const runningAttachment = parseAttachmentSourceValue(
+    service.generateVideoAttachment('jumping cat', {
+      forceRefresh: true,
+      queueMeta: {
+        formulaKind: 'video',
+        sourceCellId: 'P5',
+        manualTriggerAI: true,
+        triggeredBy: 'user',
+      },
+    }),
+  );
+  assert.equal(runningAttachment.artifactStatus, 'generating');
+});
+
+test('AIService manual generated media reuses resolved cache after run', () => {
+  const resolvedAttachmentSource =
+    '__ATTACHMENT__:{"name":"for-hello-man.png","type":"image/png","content":"","contentArtifactId":"artifact-1","binaryArtifactId":"binary-1","generated":true}';
+  const cache = new Map([
+    ['IMAGE_CACHE:for hello man', resolvedAttachmentSource],
+  ]);
+  const service = new AIService(
+    makeStorage({
+      getAIMode() {
+        return 'manual';
+      },
+      getCacheValue(key) {
+        return cache.has(key) ? cache.get(key) : undefined;
+      },
+    }),
+    () => {},
+    {
+      sheetDocumentId: 'doc-1',
+      getActiveSheetId: () => 'sheet-1',
+    },
+  );
+  service.requestImageAttachment = () => {
+    throw new Error('manual recompute should reuse resolved cache');
+  };
+
+  const value = service.generateImageAttachment('for hello man', {
+    cacheKey: 'IMAGE_CACHE:for hello man',
+    queueMeta: {
+      formulaKind: 'image',
+      sourceCellId: 'P9',
+    },
+  });
+
+  assert.equal(value, resolvedAttachmentSource);
+});
+
+test('AIService manual generated video reuses resolved cache after run', () => {
+  const resolvedAttachmentSource =
+    '__ATTACHMENT__:{"name":"jumping-cat.mp4","type":"video/mp4","content":"","contentArtifactId":"artifact-1","binaryArtifactId":"binary-1","generated":true}';
+  const cache = new Map([
+    ['VIDEO_CACHE:jumping cat', resolvedAttachmentSource],
+  ]);
+  const service = new AIService(
+    makeStorage({
+      getAIMode() {
+        return 'manual';
+      },
+      getCacheValue(key) {
+        return cache.has(key) ? cache.get(key) : undefined;
+      },
+    }),
+    () => {},
+    {
+      sheetDocumentId: 'doc-1',
+      getActiveSheetId: () => 'sheet-1',
+    },
+  );
+  service.requestVideoAttachment = () => {
+    throw new Error('manual video recompute should reuse resolved cache');
+  };
+
+  const value = service.generateVideoAttachment('jumping cat', {
+    cacheKey: 'VIDEO_CACHE:jumping cat',
+    queueMeta: {
+      formulaKind: 'video',
+      sourceCellId: 'P5',
+    },
+  });
+
+  assert.equal(value, resolvedAttachmentSource);
 });

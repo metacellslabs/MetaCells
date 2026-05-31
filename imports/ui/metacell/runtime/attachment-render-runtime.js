@@ -1,10 +1,22 @@
 import { buildSimplePdfBase64 } from '../../../engine/pdf-utils.js';
 import { buildAppAuthAssetUrl } from '../../../../lib/auth-client.js';
 import { getAttachmentThumbnailUrl } from '../../../lib/attachment-thumbnails.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  RUNTIME_STATUS_CODES,
+  getArtifactStatusText,
+  normalizeArtifactStatus,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
+import {
+  CELL_ARTIFACT_LIFECYCLES,
+  getAttachmentLifecycle,
+} from './cell-ui-projection-runtime.js';
 
 function isAttachmentPlaceholder(attachment) {
   var meta = attachment && typeof attachment === 'object' ? attachment : {};
-  if (meta.pending || meta.converting) return false;
+  if (getAttachmentLifecycle(meta) === CELL_ARTIFACT_LIFECYCLES.PENDING) return false;
   if (String(meta.error || '').trim()) return false;
   if (String(meta.name || '').trim()) return false;
   if (String(meta.content || '').trim()) return false;
@@ -22,8 +34,15 @@ export function getAttachmentDisplayLabel(attachment) {
   if (name) return name;
   if (String(meta.error || '').trim()) return 'Attachment failed';
   if (isAttachmentPlaceholder(meta)) return 'Select file';
-  if (meta.converting) return 'Converting file...';
-  if (meta.pending) return 'Choose file';
+  if (
+    getAttachmentLifecycle(meta) === ARTIFACT_LIFECYCLES.PENDING &&
+    normalizeArtifactStatus(meta.artifactStatus) === ARTIFACT_STATUSES.CONVERTING
+  ) {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CONVERTING_FILE);
+  }
+  if (getAttachmentLifecycle(meta) === ARTIFACT_LIFECYCLES.PENDING) {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CHOOSE_FILE);
+  }
   return 'Attached file';
 }
 
@@ -33,10 +52,22 @@ export function getAttachmentStatusLabel(attachment) {
   var error = String(meta.error || '').trim();
   if (error) return error;
   if (info) return info;
+  var artifactStatusText = getArtifactStatusText(
+    meta.artifactStatus,
+    meta.generatedAs,
+  );
+  if (artifactStatusText) return artifactStatusText;
   if (String(meta.statusText || '').trim()) return String(meta.statusText || '').trim();
   if (isAttachmentPlaceholder(meta)) return '';
-  if (meta.converting) return 'Converting file...';
-  if (meta.pending) return 'Choose file';
+  if (
+    getAttachmentLifecycle(meta) === ARTIFACT_LIFECYCLES.PENDING &&
+    normalizeArtifactStatus(meta.artifactStatus) === ARTIFACT_STATUSES.CONVERTING
+  ) {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CONVERTING_FILE);
+  }
+  if (getAttachmentLifecycle(meta) === ARTIFACT_LIFECYCLES.PENDING) {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CHOOSE_FILE);
+  }
   return '';
 }
 
@@ -58,15 +89,28 @@ function getAttachmentPreviewKind(meta) {
 
 function isManualGeneratedPendingAttachment(meta) {
   var source = meta && typeof meta === 'object' ? meta : {};
-  var status = String(source.statusText || '').trim().toLowerCase();
   return !!(
     source.generated === true &&
-    source.pending === true &&
-    status === '(manual: click update)'
+    getAttachmentLifecycle(source) === CELL_ARTIFACT_LIFECYCLES.INTENT
   );
 }
 
-function renderAttachmentIconSvg(kind) {
+export function renderAttachmentIconSvg(kind) {
+  if (kind === 'wand') {
+    return (
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
+      "<path d='M15 4V2' />" +
+      "<path d='M15 16v-2' />" +
+      "<path d='M8 9H6' />" +
+      "<path d='M20 9h-2' />" +
+      "<path d='m17.8 6.2 1.4-1.4' />" +
+      "<path d='m10.8 13.2-1.4 1.4' />" +
+      "<path d='m17.8 11.8 1.4 1.4' />" +
+      "<path d='m10.8 4.8-1.4-1.4' />" +
+      "<path d='m5 19 14-14' />" +
+      '</svg>'
+    );
+  }
   if (kind === 'image') {
     return (
       "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
@@ -81,6 +125,15 @@ function renderAttachmentIconSvg(kind) {
       "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
       "<path d='M15 10l4.55-2.28A1 1 0 0 1 21 8.62v6.76a1 1 0 0 1-1.45.9L15 14' />" +
       "<rect x='3' y='6' width='12' height='12' rx='2' />" +
+      '</svg>'
+    );
+  }
+  if (kind === 'text') {
+    return (
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>" +
+      "<path d='M4 7h16' />" +
+      "<path d='M4 12h10' />" +
+      "<path d='M4 17h13' />" +
       '</svg>'
     );
   }
@@ -142,8 +195,11 @@ export function buildAttachmentPreviewHref(grid, attachment, variantName) {
 
 export function renderAttachmentValue(grid, attachment) {
   var meta = attachment || {};
-  var pending = !!meta.pending;
   var generated = meta.generated === true;
+  var attachmentLifecycle = getAttachmentLifecycle(meta);
+  var pending =
+    attachmentLifecycle === CELL_ARTIFACT_LIFECYCLES.PENDING ||
+    attachmentLifecycle === CELL_ARTIFACT_LIFECYCLES.INTENT;
   var failed = !!String(meta.error || '').trim();
   var info = String(meta.info || '').trim();
   var placeholder = isAttachmentPlaceholder(meta);
@@ -166,6 +222,7 @@ export function renderAttachmentValue(grid, attachment) {
     var manualGeneratedPending = isManualGeneratedPendingAttachment(meta);
     if (manualGeneratedPending) {
       var manualType = String(meta.type || '').toLowerCase();
+      var manualIntentText = String(meta.manualIntentText || '').trim();
       var manualKind = manualType.indexOf('image/') === 0
         ? 'image'
         : manualType.indexOf('video/') === 0
@@ -178,21 +235,55 @@ export function renderAttachmentValue(grid, attachment) {
           ? 'Video will be generated after Run'
           : 'Attachment will be generated after Run';
       return (
-        "<div class='attachment-chip pending generated-pending manual-generated-pending media-intent full'><button type='button' class='attachment-select' disabled aria-disabled='true' title='" +
+        "<div class='attachment-chip pending generated-pending manual-generated-pending media-intent" +
+        (manualIntentText ? " has-intent-text" : '') +
+        " full'><button type='button' class='attachment-select' disabled aria-disabled='true' title='" +
         grid.escapeHtml(manualLabel) +
         "' aria-label='" +
         grid.escapeHtml(manualLabel) +
         "'>" +
         "<span class='attachment-select-icon' aria-hidden='true'>" +
+        renderAttachmentIconSvg('wand') +
         renderAttachmentIconSvg(manualKind) +
+        '</span>' +
+        (manualIntentText
+          ? "<span class='attachment-select-label manual-generated-prompt'>" +
+            grid.escapeHtml(manualIntentText) +
+            '</span>'
+          : '') +
+        '</button></div>'
+      );
+    }
+    var escapedStatus = grid.escapeHtml(
+      String(status || runtimeStatusText(RUNTIME_STATUS_CODES.CHOOSE_FILE)),
+    );
+    var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
+    var isInformational = !pending && !failed && !placeholder && !!info;
+    var isGeneratedPending = pending && generated;
+    var generatedPendingType = String(meta.type || '').toLowerCase();
+    var isGeneratedPendingMedia =
+      isGeneratedPending &&
+      (generatedPendingType.indexOf('image/') === 0 ||
+        generatedPendingType.indexOf('video/') === 0);
+    if (isGeneratedPendingMedia) {
+      var generatedPendingKind =
+        generatedPendingType.indexOf('image/') === 0 ? 'image' : 'video';
+      return (
+        "<div class='attachment-chip pending generated-pending generated-pending-status-only full'><button type='button' class='attachment-select' disabled aria-disabled='true' title='" +
+        escapedStatus +
+        "' aria-label='" +
+        escapedStatus +
+        "'>" +
+        "<span class='attachment-select-icon generated-pending-status-icon' aria-hidden='true'>" +
+        renderAttachmentIconSvg('wand') +
+        renderAttachmentIconSvg(generatedPendingKind) +
+        '</span>' +
+        "<span class='attachment-select-label generated-pending-status'>" +
+        escapedStatus +
         '</span>' +
         '</button></div>'
       );
     }
-    var escapedStatus = grid.escapeHtml(String(status || 'Choose file'));
-    var showSeparateStatus = !!String(meta.name || '').trim() && !!escapedStatus;
-    var isInformational = !pending && !failed && !placeholder && !!info;
-    var isGeneratedPending = pending && generated;
     return (
       "<div class='attachment-chip " +
       (failed

@@ -1,5 +1,6 @@
 import { defineModel } from '../../../lib/orm.js';
 import { withDatabaseBusyRetry } from '../../../lib/db.js';
+import { buildCellRuntimePatch } from '../../lib/runtime-results.js';
 
 const SheetsWithoutTimestamps = defineModel('sheets', { timestamps: false });
 
@@ -63,15 +64,19 @@ export async function updateSheetRuntimeCellDisplayValue(sheetId, activeSheetId,
   if (!Object.keys(existingCell).length) return null;
   const displayValue = String(patch.displayValue || patch.value || '').trim();
   if (!displayValue) return null;
-  const error = String(patch.error || '').trim();
+  const normalizedPatch = buildCellRuntimePatch({
+    state: existingCell.state,
+    ...patch,
+  });
+  const error = String(normalizedPatch.error || '').trim();
   const metaPatch = isPlainObject(patch.meta) ? patch.meta : null;
   const existingMeta = isPlainObject(existingCell.meta) ? existingCell.meta : {};
   cells[normalizedCellId] = {
     ...existingCell,
-    state: error ? 'error' : String(patch.state || existingCell.state || 'resolved').trim(),
-    value: error ? '#ERROR' : displayValue,
-    displayValue: error ? '#ERROR' : displayValue,
-    displayShort: error ? '#ERROR' : displayValue,
+    state: normalizedPatch.state,
+    value: normalizedPatch.value || displayValue,
+    displayValue: normalizedPatch.displayValue || displayValue,
+    displayShort: normalizedPatch.displayShort || normalizedPatch.displayValue || displayValue,
     ...(metaPatch
       ? {
           meta: {

@@ -47,6 +47,17 @@ Good screenshot targets:
 
 Skip screenshots for backend-only, test-only, internal refactor, or config-only changes unless the user-facing result is hard to explain without an image.
 
+## Frontend UI Text Rule
+
+All new React UI text under `imports/ui/app` and `imports/ui/help` must go through `imports/ui/i18n/index.js`.
+
+- Add English copy to `imports/ui/i18n/en.js`; do not hardcode visible text in JSX, component props, placeholders, titles, `aria-label`, dialog copy, notification copy, or page subtitles.
+- Use short semantic keys grouped by product area or purpose, for example `action.close`, `nav.settings`, `label.status`, `billing.overviewSubtitle`, `workflow.noMatches`, or `publish.privateNamed`.
+- Reuse an existing key when the exact same user-facing text already exists. Do not create duplicate values under component-specific keys.
+- Avoid generated keys such as `app.components.WorkbookDialog.001`, numeric suffixes, and long component-path prefixes.
+- If text includes injected values, store the catalog value as a function and call it with `t(key, params)`.
+- Runtime status copy is separate: use the runtime status helpers documented in `docs/architecture/2026-05-29-cell-status-registry.md` instead of local UI i18n keys for persisted cell/job lifecycle status.
+
 ## Secret Hygiene Rule
 
 Never copy real secrets or private runtime data into docs. This includes:

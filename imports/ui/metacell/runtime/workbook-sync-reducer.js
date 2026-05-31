@@ -2,6 +2,7 @@ import {
   createInitialWorkbookSyncState,
   getWorkbookSyncKey,
 } from './workbook-sync-state.js';
+import { WORKBOOK_SYNC_LIFECYCLES } from '../../../lib/cell-state.js';
 
 function withEffects(state, effects) {
   return {
@@ -45,7 +46,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
       return withEffects(
         {
           ...state,
-          lifecycle: 'ready',
+          lifecycle: WORKBOOK_SYNC_LIFECYCLES.READY,
           documentRevision: String(event.documentRevision || state.documentRevision || ''),
           runtimeRevision: String(event.runtimeRevision || state.runtimeRevision || ''),
           appliedSyncKey: String(syncKey || state.appliedSyncKey || ''),
@@ -70,7 +71,9 @@ export function reduceWorkbookSyncEvent(prevState, event) {
         {
           ...state,
           localEditActive: true,
-          lifecycle: state.lifecycle === 'booting' ? 'booting' : 'editing',
+          lifecycle: state.lifecycle === WORKBOOK_SYNC_LIFECYCLES.BOOTING
+            ? WORKBOOK_SYNC_LIFECYCLES.BOOTING
+            : WORKBOOK_SYNC_LIFECYCLES.EDITING,
         },
         [],
       );
@@ -80,7 +83,9 @@ export function reduceWorkbookSyncEvent(prevState, event) {
         {
           ...state,
           localEditActive: false,
-          lifecycle: state.saveInFlight ? 'saving' : 'ready',
+          lifecycle: state.saveInFlight
+            ? WORKBOOK_SYNC_LIFECYCLES.SAVING
+            : WORKBOOK_SYNC_LIFECYCLES.READY,
         },
         [],
       );
@@ -98,7 +103,9 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           localRevision,
           flushScheduled: true,
           flushTimerActive: true,
-          lifecycle: state.localEditActive ? 'editing' : 'ready',
+          lifecycle: state.localEditActive
+            ? WORKBOOK_SYNC_LIFECYCLES.EDITING
+            : WORKBOOK_SYNC_LIFECYCLES.READY,
         },
         effects,
       );
@@ -127,7 +134,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           flushTimerActive: false,
           nextMutationId: clientMutationId + 1,
           lastSaveTargetRevision: localRevision,
-          lifecycle: 'saving',
+          lifecycle: WORKBOOK_SYNC_LIFECYCLES.SAVING,
         },
         [
           {
@@ -161,7 +168,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           persistedRevision,
           flushScheduled: dirty,
           flushTimerActive: dirty,
-          lifecycle: 'ready',
+          lifecycle: WORKBOOK_SYNC_LIFECYCLES.READY,
           documentRevision: pickNewerRevision(
             state.documentRevision,
             event.documentRevision,
@@ -204,7 +211,9 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           saveInFlight: false,
           flushScheduled: canRetry,
           flushTimerActive: canRetry,
-          lifecycle: canRetry ? 'ready' : 'conflicted',
+          lifecycle: canRetry
+            ? WORKBOOK_SYNC_LIFECYCLES.READY
+            : WORKBOOK_SYNC_LIFECYCLES.CONFLICTED,
           documentRevision,
           dirty,
           conflictRetryCount: retryCount,
@@ -222,7 +231,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
           saveInFlight: false,
           flushScheduled: dirty,
           flushTimerActive: dirty,
-          lifecycle: 'ready',
+          lifecycle: WORKBOOK_SYNC_LIFECYCLES.READY,
           dirty,
           conflictRetryCount: 0,
           lastError: String(event.message || 'save_failed'),
@@ -236,7 +245,9 @@ export function reduceWorkbookSyncEvent(prevState, event) {
         {
           ...state,
           socketConnected: true,
-          lifecycle: state.lifecycle === 'offline' ? 'ready' : state.lifecycle,
+          lifecycle: state.lifecycle === WORKBOOK_SYNC_LIFECYCLES.OFFLINE
+            ? WORKBOOK_SYNC_LIFECYCLES.READY
+            : state.lifecycle,
         },
         [],
       );
@@ -246,7 +257,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
         {
           ...state,
           socketConnected: false,
-          lifecycle: 'offline',
+          lifecycle: WORKBOOK_SYNC_LIFECYCLES.OFFLINE,
         },
         [],
       );
@@ -316,7 +327,7 @@ export function reduceWorkbookSyncEvent(prevState, event) {
       return withEffects(
         {
           ...state,
-          lifecycle: 'ready',
+          lifecycle: WORKBOOK_SYNC_LIFECYCLES.READY,
           documentRevision: pickNewerRevision(
             state.documentRevision,
             event.documentRevision,

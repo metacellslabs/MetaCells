@@ -6,6 +6,11 @@ import {
   isFormulaValueItem,
   unwrapFormulaValue,
 } from '../formula-value.js';
+import {
+  isFormulaDateValue,
+  parseSpreadsheetDateValue,
+  spreadsheetSerialToDate,
+} from '../date-values.js';
 
 function isNumberLike(value) {
   value = unwrapFormulaValue(value);
@@ -85,6 +90,7 @@ function normalizeScalar(value) {
   value = unwrapFormulaValue(value);
   if (value == null) return '';
   if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (isFormulaDateValue(value)) return value;
   return String(value);
 }
 
@@ -183,13 +189,18 @@ function matchesCriteria(candidate, criteria) {
 
   const candidateNumeric = isNumberLike(candidateValue);
   const operandNumeric = isNumberLike(operandText);
+  const candidateDate = parseSpreadsheetDateValue(candidateValue);
+  const operandDate = parseSpreadsheetDateValue(operandText);
 
-  const left =
-    candidateNumeric && operandNumeric
+  const compareAsDate = !!(candidateDate && operandDate);
+  const left = compareAsDate
+    ? candidateDate.serial
+    : candidateNumeric && operandNumeric
       ? Number(candidateValue)
       : String(candidateValue);
-  const right =
-    candidateNumeric && operandNumeric
+  const right = compareAsDate
+    ? operandDate.serial
+    : candidateNumeric && operandNumeric
       ? Number(operandText)
       : String(operandText);
 
@@ -302,12 +313,19 @@ function normalizeMultiValueArg(value, options) {
 }
 
 function parseDate(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
-  const text = String(value == null ? '' : value).trim();
-  if (!text) return null;
-  const parsed = new Date(text);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed;
+  const parsed = parseSpreadsheetDateValue(value);
+  if (parsed) return parsed.date;
+  const scalar = firstScalar(value);
+  const numeric = Number(scalar);
+  return Number.isFinite(numeric) ? spreadsheetSerialToDate(numeric) : null;
+}
+
+function parseDateSerial(value) {
+  const parsed = parseSpreadsheetDateValue(value);
+  if (parsed) return parsed.serial;
+  const scalar = firstScalar(value);
+  const numeric = Number(scalar);
+  return Number.isFinite(numeric) ? numeric : NaN;
 }
 
 function diffDays(start, end) {
@@ -317,21 +335,21 @@ function diffDays(start, end) {
 
 function diffMonths(start, end) {
   let months =
-    (end.getFullYear() - start.getFullYear()) * 12 +
-    (end.getMonth() - start.getMonth());
-  if (end.getDate() < start.getDate()) {
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+    (end.getUTCMonth() - start.getUTCMonth());
+  if (end.getUTCDate() < start.getUTCDate()) {
     months -= 1;
   }
   return months;
 }
 
 function diffYears(start, end) {
-  let years = end.getFullYear() - start.getFullYear();
-  const endMonth = end.getMonth();
-  const startMonth = start.getMonth();
+  let years = end.getUTCFullYear() - start.getUTCFullYear();
+  const endMonth = end.getUTCMonth();
+  const startMonth = start.getUTCMonth();
   if (
     endMonth < startMonth ||
-    (endMonth === startMonth && end.getDate() < start.getDate())
+    (endMonth === startMonth && end.getUTCDate() < start.getUTCDate())
   ) {
     years -= 1;
   }
@@ -356,6 +374,7 @@ export const formulaHelpers = {
   isFormulaValueItem,
   unwrapFormulaValue,
   parseDate,
+  parseDateSerial,
   diffDays,
   diffMonths,
   diffYears,

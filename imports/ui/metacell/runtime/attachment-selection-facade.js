@@ -7,6 +7,10 @@ import {
   buildSelectiveTargetCellIds,
   requestRecompute,
 } from './command-recompute-facade.js';
+import {
+  RUNTIME_STATUS_CODES,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
 
 function normalizeRenderMode(renderMode) {
   var mode = String(renderMode || '').toLowerCase();
@@ -111,7 +115,7 @@ export function startAttachmentSelectionFromSource(app, options) {
       sheetId: sheetId,
       cellId: cellId,
       payload: {
-        statusText: 'Choose file',
+        statusText: runtimeStatusText(RUNTIME_STATUS_CODES.CHOOSE_FILE),
         startedAt: startedAt,
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
         sheetId: sheetId,

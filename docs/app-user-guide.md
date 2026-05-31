@@ -65,6 +65,8 @@ The formula engine in `imports/engine` is the source of truth for parsing, depen
 
 Channels connect workbook formulas and automations to external systems. Current connector definitions include Gmail, Google Drive, Instagram, LinkedIn, TikTok, X/Twitter, Reddit, Facebook, Telegram, GitHub, IMAP, OneDrive, SharePoint, Google Places, voice, cards, Shell, Claude Code, and provider-specific card integrations.
 
+When a channel-backed formula runs before its channel is configured, the cell stays pending and shows a connect-account action linking to Channels settings instead of resolving to a generic error.
+
 Credentials must be configured through environment variables, channel settings, or server-side secret references. Do not paste tokens, API keys, client secrets, private keys, or OAuth refresh tokens into cells, docs, screenshots, or package exports.
 
 ## Files, Media, And Artifacts

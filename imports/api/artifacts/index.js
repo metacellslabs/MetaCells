@@ -12,6 +12,10 @@ import {
 import {
   cloneCellRecordWithSource,
 } from '../sheets/cell-record-helpers.js';
+import {
+  buildAttachmentSourceValue as buildSharedAttachmentSourceValue,
+  parseAttachmentSourceValue as parseSharedAttachmentSourceValue,
+} from '../../engine/attachment-source.js';
 
 export const Artifacts = defineModel('artifacts');
 
@@ -269,21 +273,11 @@ export async function getArtifactBinary(artifactId) {
 }
 
 export function parseAttachmentSourceValue(rawValue) {
-  const raw = String(rawValue == null ? '' : rawValue);
-  const prefix = raw.indexOf('__ATTACHMENT__:') === 0
-    ? '__ATTACHMENT__:'
-    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
-  if (!prefix) return null;
-  try {
-    const parsed = JSON.parse(raw.substring(prefix.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (error) {
-    return null;
-  }
+  return parseSharedAttachmentSourceValue(rawValue);
 }
 
 export function buildAttachmentSourceValue(payload) {
-  return `__ATTACHMENT__:${JSON.stringify(payload || {})}`;
+  return buildSharedAttachmentSourceValue(payload);
 }
 
 function normalizeAttachmentArtifactOwner(owner) {

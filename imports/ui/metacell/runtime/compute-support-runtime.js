@@ -1,22 +1,12 @@
 import { isChannelSendCommandRaw } from './cell-render-model.js';
 import { getAttachmentDisplayLabel } from './attachment-render-runtime.js';
 import { restoreRuntimeStateSnapshot } from './runtime-cell-state-facade.js';
-
-function attachmentCompletenessScore(attachment) {
-  var meta = attachment && typeof attachment === 'object' ? attachment : null;
-  if (!meta) return -1;
-  var score = 0;
-  if (meta.pending === true) score -= 2;
-  if (meta.converting === true) score -= 2;
-  if (String(meta.binaryArtifactId || '').trim()) score += 4;
-  if (String(meta.contentArtifactId || '').trim()) score += 3;
-  if (String(meta.downloadUrl || meta.url || '').trim()) score += 3;
-  if (String(meta.previewUrl || '').trim()) score += 2;
-  if (String(meta.content || '').trim()) score += 2;
-  if (String(meta.name || '').trim()) score += 1;
-  if (String(meta.type || '').trim()) score += 1;
-  return score;
-}
+import { getAttachmentCompletenessScore } from './cell-ui-projection-runtime.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
 
 export function collectLocalChannelCommandRuntimeState(app) {
   if (!app || !app.storage || typeof app.storage.listAllCellIds !== 'function') {
@@ -37,7 +27,12 @@ export function collectLocalChannelCommandRuntimeState(app) {
       raw: raw,
       displayValue: String(app.storage.getCellDisplayValue(sheetId, cellId) || ''),
       value: String(app.storage.getCellComputedValue(sheetId, cellId) || ''),
-      state: String(app.storage.getCellState(sheetId, cellId) || ''),
+      state: getCellStatusName(
+        normalizeCellStatusCode(
+          app.storage.getCellState(sheetId, cellId),
+          CELL_STATUSES.EMPTY,
+        ),
+      ),
       error: String(app.storage.getCellError(sheetId, cellId) || ''),
     });
   }
@@ -80,7 +75,7 @@ export function collectLocalAttachmentRuntimeState(app) {
       sheetId: sheetId,
       cellId: cellId,
       raw: raw,
-      score: attachmentCompletenessScore(attachment),
+      score: getAttachmentCompletenessScore(attachment),
     });
   }
   return results;
@@ -106,8 +101,8 @@ export function restoreLocalAttachmentRuntimeState(app, entries) {
       continue;
     }
     if (
-      attachmentCompletenessScore(localAttachment) >
-      attachmentCompletenessScore(currentAttachment)
+      getAttachmentCompletenessScore(localAttachment) >
+      getAttachmentCompletenessScore(currentAttachment)
     ) {
       app.storage.setCellValue(entry.sheetId, entry.cellId, localRaw);
     }

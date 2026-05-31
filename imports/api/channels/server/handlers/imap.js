@@ -16,6 +16,7 @@ import {
   upsertOauthAccount,
   upsertOauthGrant,
 } from '../../../oauth/index.js';
+import { CHANNEL_STATUSES } from '../../../../lib/cell-state.js';
 
 function formatNestedError(error) {
   if (!error) return '';
@@ -500,7 +501,7 @@ async function fetchGoogleOAuthAccessToken(settings, username, channel = null) {
       lastRefreshAt: new Date(),
       lastUsedAt: new Date(),
       lastError: '',
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
     });
   }
   return {

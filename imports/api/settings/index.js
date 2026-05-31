@@ -33,6 +33,13 @@ import {
   isVoiceCallFeatureEnabled,
 } from '../channels/voice-config.js';
 import { applySystemJobSettings } from '../jobs/system-policy.js';
+import {
+  AI_PROVIDER_IDS,
+  AI_PROVIDER_TYPES,
+  CHANNEL_AUTH_STATES,
+  CHANNEL_STATUSES,
+  VOICE_PROVIDER_IDS,
+} from '../../lib/cell-state.js';
 
 export { DEFAULT_AI_PROVIDERS, DEFAULT_BILLING_SETTINGS, DEFAULT_CHANNEL_CONNECTORS, DEFAULT_JOB_SETTINGS };
 
@@ -44,10 +51,13 @@ const HandoffPhoneVerificationEvents = defineModel('handoff_phone_verification_e
 export const DEFAULT_SETTINGS_ID = 'default';
 const USER_SETTINGS_ID_PREFIX = 'user:';
 export const DEFAULT_ACTIVE_AI_PROVIDER =
-  getRegisteredAIProviderById('openai');
+  getRegisteredAIProviderById(AI_PROVIDER_IDS.OPENAI);
 export const DEFAULT_LM_STUDIO_PROVIDER =
-  getRegisteredAIProviderById('lm-studio');
-const DESKTOP_LOCAL_AI_PROVIDER_IDS = new Set(['lm-studio', 'ollama']);
+  getRegisteredAIProviderById(AI_PROVIDER_IDS.LM_STUDIO);
+const DESKTOP_LOCAL_AI_PROVIDER_IDS = new Set([
+  AI_PROVIDER_IDS.LM_STUDIO,
+  AI_PROVIDER_IDS.OLLAMA,
+]);
 const DEFAULT_MARKETPLACE_URL = 'https://hub.metacells.dev';
 export const DEFAULT_HUB_PUBLISH_SETTINGS = {
   apiBaseUrl: DEFAULT_MARKETPLACE_URL,
@@ -161,12 +171,22 @@ function getProviderEnvAliases(provider) {
   const providerType = String(source.type || '').trim();
   const keys = [normalizeProviderEnvKey(providerId), normalizeProviderEnvKey(providerType)]
     .filter(Boolean);
-  if (providerId === 'openai' || providerType === 'openai') keys.push('OPENAI');
-  if (providerId === 'gemini' || providerType === 'gemini') keys.push('GEMINI', 'GOOGLE_AI');
-  if (providerId === 'grok' || providerType === 'grok') keys.push('GROK', 'XAI');
-  if (providerId === 'deepseek' || providerType === 'deepseek') keys.push('DEEPSEEK');
-  if (providerId === 'nvidia' || providerType === 'nvidia') keys.push('NVIDIA');
-  if (providerId === 'aws-bedrock' || providerType === 'bedrock') {
+  if (providerId === AI_PROVIDER_IDS.OPENAI || providerType === AI_PROVIDER_TYPES.OPENAI) {
+    keys.push('OPENAI');
+  }
+  if (providerId === AI_PROVIDER_IDS.GEMINI || providerType === AI_PROVIDER_TYPES.GEMINI) {
+    keys.push('GEMINI', 'GOOGLE_AI');
+  }
+  if (providerId === AI_PROVIDER_IDS.GROK || providerType === AI_PROVIDER_TYPES.GROK) {
+    keys.push('GROK', 'XAI');
+  }
+  if (providerId === AI_PROVIDER_IDS.DEEPSEEK || providerType === AI_PROVIDER_TYPES.DEEPSEEK) {
+    keys.push('DEEPSEEK');
+  }
+  if (providerId === AI_PROVIDER_IDS.NVIDIA || providerType === AI_PROVIDER_TYPES.NVIDIA) {
+    keys.push('NVIDIA');
+  }
+  if (providerId === AI_PROVIDER_IDS.AWS_BEDROCK || providerType === AI_PROVIDER_TYPES.BEDROCK) {
     keys.push('AWS_BEDROCK', 'BEDROCK');
   }
   return Array.from(new Set(keys));
@@ -197,11 +217,11 @@ function applyOperatorManagedProviderEnv(provider) {
   const envEnabled = readProviderOperatorEnv(source, 'ENABLED', aliases);
   const providerType = String(source.type || '').trim().toLowerCase();
   const bedrockModel =
-    providerType === 'bedrock'
+    providerType === AI_PROVIDER_TYPES.BEDROCK
       ? readFirstEnv('BEDROCK_MODEL_ID', 'AWS_BEDROCK_MODEL_ID')
       : '';
   const hasBedrockAwsCredentials =
-    providerType === 'bedrock' &&
+    providerType === AI_PROVIDER_TYPES.BEDROCK &&
     !!(
       (readFirstEnv('AWS_ACCESS_KEY_ID') && readFirstEnv('AWS_SECRET_ACCESS_KEY')) ||
       readFirstEnv('AWS_PROFILE') ||
@@ -406,13 +426,17 @@ function modelSupportsImageInput(provider, modelId) {
   const providerType = String((provider && provider.type) || '').trim().toLowerCase();
   const modelName = String(modelId || '').trim().toLowerCase();
   if (!providerType || !modelName) return false;
-  if (providerType === 'deepseek') {
+  if (providerType === AI_PROVIDER_TYPES.DEEPSEEK) {
     return modelName.includes('vl') || modelName.includes('vision');
   }
-  if (providerType === 'openai') {
+  if (providerType === AI_PROVIDER_TYPES.OPENAI) {
     return modelName.includes('gpt-4o') || modelName.includes('gpt-4.1');
   }
-  if (providerType === 'vertex' || providerType === 'bedrock' || providerType === 'corporate') {
+  if (
+    providerType === AI_PROVIDER_TYPES.VERTEX ||
+    providerType === AI_PROVIDER_TYPES.BEDROCK ||
+    providerType === AI_PROVIDER_TYPES.CORPORATE
+  ) {
     return (
       modelName.includes('vision') ||
       modelName.includes('image') ||
@@ -420,10 +444,10 @@ function modelSupportsImageInput(provider, modelId) {
       modelName.includes('claude')
     );
   }
-  if (providerType === 'gemini') {
+  if (providerType === AI_PROVIDER_TYPES.GEMINI) {
     return modelName.includes('gemini');
   }
-  if (providerType === 'lm_studio') {
+  if (providerType === AI_PROVIDER_TYPES.LM_STUDIO) {
     return (
       modelName.includes('vision') ||
       modelName.includes('vl') ||
@@ -1234,43 +1258,45 @@ function normalizeChannelAuthState(channel) {
   const source = channel && typeof channel === 'object' ? channel : {};
   const rawAuthState = String(source.authState || source.status || '').trim().toLowerCase();
   if (
-    rawAuthState === 'connected' ||
-    rawAuthState === 'reauth-required' ||
-    rawAuthState === 'oauth-in-progress' ||
-    rawAuthState === 'degraded' ||
-    rawAuthState === 'error' ||
-    rawAuthState === 'pending-config' ||
-    rawAuthState === 'draft'
+    rawAuthState === CHANNEL_AUTH_STATES.CONNECTED ||
+    rawAuthState === CHANNEL_AUTH_STATES.REAUTH_REQUIRED ||
+    rawAuthState === CHANNEL_AUTH_STATES.OAUTH_IN_PROGRESS ||
+    rawAuthState === CHANNEL_AUTH_STATES.DEGRADED ||
+    rawAuthState === CHANNEL_AUTH_STATES.ERROR ||
+    rawAuthState === CHANNEL_AUTH_STATES.PENDING_CONFIG ||
+    rawAuthState === CHANNEL_AUTH_STATES.DRAFT
   ) {
     return rawAuthState;
   }
-  if (String(source.status || '').trim().toLowerCase() === 'connected') {
-    return 'connected';
+  if (String(source.status || '').trim().toLowerCase() === CHANNEL_STATUSES.CONNECTED) {
+    return CHANNEL_AUTH_STATES.CONNECTED;
   }
-  if (String(source.status || '').trim().toLowerCase() === 'error') {
-    return 'error';
+  if (String(source.status || '').trim().toLowerCase() === CHANNEL_STATUSES.ERROR) {
+    return CHANNEL_AUTH_STATES.ERROR;
   }
-  return 'pending-config';
+  return CHANNEL_AUTH_STATES.PENDING_CONFIG;
 }
 
 function normalizeChannelStatusValue(channel) {
   const source = channel && typeof channel === 'object' ? channel : {};
   const rawStatus = String(source.status || '').trim().toLowerCase();
   if (
-    rawStatus === 'draft' ||
-    rawStatus === 'pending-config' ||
-    rawStatus === 'oauth-in-progress' ||
-    rawStatus === 'connected' ||
-    rawStatus === 'degraded' ||
-    rawStatus === 'reauth-required' ||
-    rawStatus === 'disabled' ||
-    rawStatus === 'error' ||
-    rawStatus === 'saved' ||
-    rawStatus === 'pending'
+    rawStatus === CHANNEL_STATUSES.DRAFT ||
+    rawStatus === CHANNEL_STATUSES.PENDING_CONFIG ||
+    rawStatus === CHANNEL_STATUSES.OAUTH_IN_PROGRESS ||
+    rawStatus === CHANNEL_STATUSES.CONNECTED ||
+    rawStatus === CHANNEL_STATUSES.DEGRADED ||
+    rawStatus === CHANNEL_STATUSES.REAUTH_REQUIRED ||
+    rawStatus === CHANNEL_STATUSES.DISABLED ||
+    rawStatus === CHANNEL_STATUSES.ERROR ||
+    rawStatus === CHANNEL_STATUSES.SAVED ||
+    rawStatus === CHANNEL_STATUSES.PENDING
   ) {
     return rawStatus;
   }
-  return source.enabled === false ? 'disabled' : 'pending-config';
+  return source.enabled === false
+    ? CHANNEL_STATUSES.DISABLED
+    : CHANNEL_STATUSES.PENDING_CONFIG;
 }
 
 function buildChannelInstanceRecord(input, connector, existingChannels = []) {
@@ -1772,9 +1798,9 @@ export async function findSettingsDocByChannelId(channelId) {
 export async function resetLMStudioBaseUrlInDb(contextOrOptions = null) {
   const current = await getSettingsDoc(contextOrOptions);
   const providers = normalizeProviders(current && current.aiProviders);
-  const lmStudioDefault = getDefaultProviderByType('lm_studio');
+  const lmStudioDefault = getDefaultProviderByType(AI_PROVIDER_TYPES.LM_STUDIO);
   const nextProviders = providers.map((provider) => {
-    if (provider.type !== 'lm_studio' || !lmStudioDefault) return provider;
+    if (provider.type !== AI_PROVIDER_TYPES.LM_STUDIO || !lmStudioDefault) return provider;
     return {
       ...provider,
       id: lmStudioDefault.id,
@@ -1836,7 +1862,7 @@ export async function getLMStudioBaseUrl(contextOrOptions = null) {
   const settings = await getSettingsDoc(contextOrOptions);
   const providers = normalizeProviders(settings.aiProviders);
   const provider = providers.find(
-    (item) => item && item.type === 'lm_studio' && item.enabled !== false,
+    (item) => item && item.type === AI_PROVIDER_TYPES.LM_STUDIO && item.enabled !== false,
   );
   return rewriteLoopbackBaseUrl(
     (provider && provider.baseUrl) ||
@@ -2025,7 +2051,10 @@ export function getEffectiveAIChatConcurrencySync() {
   const providerType = String(cachedActiveAIProviderType || '')
     .trim()
     .toLowerCase();
-  if (providerType === 'openai' || providerType === 'gemini') {
+  if (
+    providerType === AI_PROVIDER_TYPES.OPENAI ||
+    providerType === AI_PROVIDER_TYPES.GEMINI
+  ) {
     return 10;
   }
   return normalizeJobSettings(cachedJobSettings).aiChatConcurrency;
@@ -2441,7 +2470,7 @@ registerMethods({
       phoneNumber: normalizedPhone,
       verified: false,
       verifiedAt: '',
-      verificationProvider: 'telnyx',
+      verificationProvider: VOICE_PROVIDER_IDS.TELNYX,
       handoffEnabled: true,
       verification: {
         codeHash,
@@ -2463,7 +2492,7 @@ registerMethods({
     await HandoffPhoneVerificationEvents.insertAsync({
       userId,
       phoneLast4: normalizedPhone.slice(-4),
-      provider: 'telnyx',
+      provider: VOICE_PROVIDER_IDS.TELNYX,
       event: 'handoff_phone.verification_sent',
       createdAt: now,
     });
@@ -2520,7 +2549,7 @@ registerMethods({
       phoneNumber,
       verified: true,
       verifiedAt: now.toISOString(),
-      verificationProvider: 'telnyx',
+      verificationProvider: VOICE_PROVIDER_IDS.TELNYX,
       handoffEnabled: true,
       verification: null,
       updatedAt: now,
@@ -2537,7 +2566,7 @@ registerMethods({
     await HandoffPhoneVerificationEvents.insertAsync({
       userId,
       phoneLast4: phoneNumber.slice(-4),
-      provider: 'telnyx',
+      provider: VOICE_PROVIDER_IDS.TELNYX,
       event: 'handoff_phone.verified',
       createdAt: now,
     });

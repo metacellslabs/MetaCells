@@ -205,6 +205,43 @@ test('fullscreen value mode initializes formula cells from the visible display v
   assert.equal(app.fullscreenFormulaDraft, '=AI("prompt")');
 });
 
+test('fullscreen never initializes formula artifact cells from serialized computed payloads', () => {
+  const attachmentPayload =
+    '__ATTACHMENT__:{"name":"jumping-cat.mp4","type":"video/mp4","generated":true,"generatedAs":"VIDEO","binaryArtifactId":"bin-1"}';
+  const app = createFullscreenApp({
+    getRawCellValue() {
+      return '=video("jumping cat")';
+    },
+    storage: {
+      getCellDisplayValue() {
+        return 'VIDEO';
+      },
+      getCellComputedValue() {
+        return attachmentPayload;
+      },
+      storage: {
+        getCellRecord() {
+          return null;
+        },
+      },
+    },
+  });
+  const input = {
+    id: 'P5',
+    parentElement: {
+      dataset: {
+        computedValue: attachmentPayload,
+      },
+    },
+  };
+
+  openFullscreenCell(app, input);
+
+  assert.equal(app.fullscreenValueDraft, 'VIDEO');
+  assert.equal(app.fullscreenEditor.value, 'VIDEO');
+  assert.equal(app.fullscreenFormulaDraft, '=video("jumping cat")');
+});
+
 test('fullscreen hydration prefers displayValue from cell content fallback', async () => {
   const originalCellPayload = getMethodHandler('sheets.cellPayload');
   const originalCellContent = getMethodHandler('sheets.cellContent');

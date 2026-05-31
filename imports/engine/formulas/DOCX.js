@@ -1,4 +1,5 @@
 import { defineFormula } from './definition.js';
+import { buildAttachmentSourceValue } from '../attachment-source.js';
 
 export default defineFormula({
   name: 'DOCX',
@@ -18,16 +19,13 @@ export default defineFormula({
 
     if (!name) return '';
 
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name,
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        content: String(content == null ? '' : content),
-        encoding: 'utf8',
-        generated: true,
-        generatedAs: 'DOCX_MD',
-      })
-    );
+    return buildAttachmentSourceValue({
+      name,
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      content: String(content == null ? '' : content),
+      encoding: 'utf8',
+      generated: true,
+      generatedAs: 'DOCX_MD',
+    });
   },
 });

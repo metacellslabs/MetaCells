@@ -14,22 +14,31 @@ import {
   isFormulaValueItem,
   unwrapFormulaValue,
 } from './formula-value.js';
+import {
+  createFormulaDateValue,
+  formulaDateCompareOp,
+  isFormulaDateValue,
+  formulaDateBinaryOp,
+} from './date-values.js';
+import { parseAttachmentSourceValue } from './attachment-source.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  RUNTIME_STATUS_CODES,
+  getAttachmentLifecycle,
+  isRuntimePendingPlaceholder,
+  isRuntimeWaitingText,
+  runtimeStatusText,
+} from '../lib/cell-state.js';
+import { RUNTIME_VALUE_MARKERS } from '../lib/runtime-results.js';
 
 function isPendingDependencyMessage(message) {
-  return String(message == null ? '' : message)
-    .trim()
-    .indexOf('Waiting for ') === 0;
+  return !!String(message == null ? '' : message).trim();
 }
 
 function isPendingAIPlaceholder(value) {
   var normalized = String(value == null ? '' : value).trim();
   if (!normalized) return false;
-  if (normalized === '...' || normalized === '(manual: click Update)') {
-    return true;
-  }
-  if (/^Waiting for\b/i.test(normalized)) return true;
-  var compact = normalized.replace(/\s+/g, '');
-  return !!compact && /^\.+$/.test(compact);
+  return isRuntimePendingPlaceholder(normalized) || isRuntimeWaitingText(normalized);
 }
 
 function shouldFallbackToAttachmentDisplayValue(attachment) {
@@ -72,11 +81,15 @@ function buildCellContextGetter(cellId) {
     if (cachedEffectfulResult && cachedEffectfulResult.exists) {
       return cachedEffectfulResult.value;
     }
-    return engine.evaluateCell(
+    return engine.wrapFormulaReferenceValue(
       runtime.sheetId,
       cellId,
-      runtime.stack,
-      runtime.options,
+      engine.evaluateCell(
+        runtime.sheetId,
+        cellId,
+        runtime.stack,
+        runtime.options,
+      ),
     );
   };
 }
@@ -293,6 +306,19 @@ export class FormulaEngine {
     return { exists: false, value: '' };
   }
 
+  wrapFormulaReferenceValue(sheetId, cellId, value) {
+    if (
+      !this.storageService ||
+      typeof this.storageService.getCellFormat !== 'function'
+    ) {
+      return value;
+    }
+    if (String(this.storageService.getCellFormat(sheetId, cellId) || '') !== 'date') {
+      return value;
+    }
+    return createFormulaDateValue(value) || value;
+  }
+
   evaluateCell(sheetId, cellId, trace, options) {
     var stack = trace || {};
     var token = sheetId + ':' + cellId;
@@ -353,12 +379,15 @@ export class FormulaEngine {
             options,
             askFormulaSpec.placeholder || askEmptyMessage,
           );
-          return isPendingDependencyMessage(askEmptyMessage) ? '...' : '';
+          return isPendingDependencyMessage(askEmptyMessage)
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC)
+            : '';
         }
         this.recordAIPromptDependencies(options, promptDependencies);
-        if (this.shouldCollectDependenciesOnly(options)) return '...';
+        if (this.shouldCollectDependenciesOnly(options))
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         if (!this.arePromptDependenciesResolved(sheetId, promptRaw, options))
-          return '...';
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         var opts = options || {};
         var preparedPrompt = this.prepareAIPrompt(
           sheetId,
@@ -426,14 +455,16 @@ export class FormulaEngine {
             options,
             (listSpec && listSpec.placeholder) || listEmptyMessage,
           );
-          return isPendingDependencyMessage(listEmptyMessage) ? '...' : '';
+          return isPendingDependencyMessage(listEmptyMessage)
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC)
+            : '';
         }
         if (this.shouldCollectDependenciesOnly(options)) {
           this.recordAIPromptDependencies(
             options,
             this.collectAIPromptDependencies(sheetId, listPrompt),
           );
-          return '...';
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         }
         if (
           options &&
@@ -491,7 +522,7 @@ export class FormulaEngine {
           }),
           0,
         );
-        if (listResult === '...' || listResult === '(manual: click Update)') {
+        if (isRuntimePendingPlaceholder(listResult)) {
           return listResult;
         }
         var resolvedListValue = this.readListShortcutResult(
@@ -529,14 +560,16 @@ export class FormulaEngine {
             options,
             tableSpec.placeholder || tableEmptyMessage,
           );
-          return isPendingDependencyMessage(tableEmptyMessage) ? '...' : '';
+          return isPendingDependencyMessage(tableEmptyMessage)
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC)
+            : '';
         }
         if (this.shouldCollectDependenciesOnly(options)) {
           this.recordAIPromptDependencies(
             options,
             this.collectAIPromptDependencies(sheetId, tableSpec.prompt),
           );
-          return '...';
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         }
         var tableOpts = options || {};
         var tableResult = this.tableAI(
@@ -551,7 +584,7 @@ export class FormulaEngine {
             includeChannelAttachments: false,
           }),
         );
-        if (tableResult === '...' || tableResult === '(manual: click Update)') {
+        if (isRuntimePendingPlaceholder(tableResult)) {
           return tableResult;
         }
         var resolvedTableValue = this.readTableShortcutResult(
@@ -621,6 +654,9 @@ export class FormulaEngine {
         if (isFormulaValueItem(result)) {
           return unwrapFormulaValue(result);
         }
+        if (isFormulaDateValue(result)) {
+          return String(result);
+        }
         var attachmentMeta = this.parseAttachmentSource(result);
         if (attachmentMeta) {
           var displayValue = '';
@@ -664,15 +700,7 @@ export class FormulaEngine {
   }
 
   parseAttachmentSource(rawValue) {
-    var raw = String(rawValue == null ? '' : rawValue);
-    if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
-    try {
-      var parsed = JSON.parse(raw.substring('__ATTACHMENT__:'.length));
-      if (!parsed || typeof parsed !== 'object') return null;
-      return parsed;
-    } catch (e) {
-      return null;
-    }
+    return parseAttachmentSourceValue(rawValue);
   }
 
   resolveAttachmentContentOrThrow(attachment, sheetId, cellId) {
@@ -685,13 +713,13 @@ export class FormulaEngine {
     var shouldPreferArtifactContent =
       !!contentArtifactId && shouldPreferAttachmentArtifactContent(content);
     if (
-      source.pending ||
+      getAttachmentLifecycle(source) === ARTIFACT_LIFECYCLES.PENDING ||
       (!trimmedContent &&
         !contentArtifactId &&
         !source.previewUrl &&
         !source.name)
     ) {
-      throw new Error('#SELECT_FILE');
+      throw new Error(RUNTIME_VALUE_MARKERS.SELECT_FILE);
     }
     if (
       contentArtifactId &&
@@ -867,9 +895,10 @@ export class FormulaEngine {
       askAI: (text) => {
         var dependencies = this.collectAIPromptDependencies(sheetId, text);
         this.recordAIPromptDependencies(options, dependencies);
-        if (this.shouldCollectDependenciesOnly(options)) return '...';
+        if (this.shouldCollectDependenciesOnly(options))
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         if (!this.arePromptDependenciesResolved(sheetId, text, options))
-          return '...';
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         var prepared = this.prepareAIPrompt(
           sheetId,
           text,
@@ -930,6 +959,10 @@ export class FormulaEngine {
         this.updateCellFormula(sheetId, cellId, targetCellRef, newFormulaValue),
       append: (targetCellRef, appendedText) =>
         this.appendCellText(sheetId, cellId, targetCellRef, appendedText),
+      __formulaBinaryOp: (op, left, right) =>
+        formulaDateBinaryOp(op, left, right),
+      __formulaCompareOp: (op, left, right) =>
+        formulaDateCompareOp(op, left, right),
       setNameTargetRef: (refCellId) => ({
         kind: 'set-name-target',
         sheetId: sheetId,

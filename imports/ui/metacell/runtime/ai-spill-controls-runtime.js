@@ -4,6 +4,11 @@ import { getAIResultMode } from '../../../lib/ai-formula.js';
 import { applyDocumentCellSource } from './document-cell-facade.js';
 import { applyComputedCellRender } from './compute-render-runtime.js';
 import { getVisibleAIFormulaPrompt } from './cell-render-model.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
 
 function getSheetId(app) {
   return String((app && app.activeSheetId) || '');
@@ -17,6 +22,48 @@ function getSourceMeta(app, sourceCellId) {
 function getSourceRaw(app, sourceCellId) {
   if (!app || typeof app.getRawCellValue !== 'function') return '';
   return String(app.getRawCellValue(String(sourceCellId || '').toUpperCase()) || '');
+}
+
+function getStoredSourceCellRenderValue(app, sourceCellId) {
+  if (!app || !app.storage) return { display: '', computed: '' };
+  var sheetId = getSheetId(app);
+  var normalizedCellId = String(sourceCellId || '').toUpperCase();
+  var display =
+    typeof app.storage.getCellDisplayValue === 'function'
+      ? app.storage.getCellDisplayValue(sheetId, normalizedCellId)
+      : '';
+  var computed =
+    typeof app.storage.getCellComputedValue === 'function'
+      ? app.storage.getCellComputedValue(sheetId, normalizedCellId)
+      : '';
+  return {
+    display: String(display == null ? '' : display),
+    computed: String(computed == null ? '' : computed),
+  };
+}
+
+export function resolveAISpillSourceCellDisplay(options) {
+  var raw = String((options && options.raw) || '');
+  var visiblePrompt = String((options && options.visiblePrompt) || '');
+  var storedDisplay = String((options && options.storedDisplay) || '');
+  var storedComputed = String((options && options.storedComputed) || '');
+  var storedValue = storedDisplay || storedComputed;
+  var normalizedStoredValue = String(storedValue || '').trim();
+  var normalizedRaw = raw.trim();
+  var normalizedVisiblePrompt = visiblePrompt.trim();
+  var isResolved =
+    normalizeCellStatusCode(options && options.cellState) === CELL_STATUSES.RESOLVED;
+
+  if (
+    isResolved &&
+    normalizedStoredValue &&
+    normalizedStoredValue !== normalizedRaw &&
+    normalizedStoredValue !== normalizedVisiblePrompt
+  ) {
+    return storedValue;
+  }
+
+  return visiblePrompt;
 }
 
 function getPromptControls(app, sourceCellId) {
@@ -373,7 +420,7 @@ function moveSpillMatrix(app, sourceCellId, targetCellId, snapshots) {
         app.storage.setCellRuntimeState(getSheetId(app), clearItem.sourceCellId, {
           value: '',
           displayValue: '',
-          state: 'resolved',
+          state: getCellStatusName(CELL_STATUSES.RESOLVED),
           error: '',
         });
       }
@@ -396,10 +443,14 @@ function moveSpillMatrix(app, sourceCellId, targetCellId, snapshots) {
         app.setCellSchedule(nextCellId, item.schedule);
       }
       if (app.storage && typeof app.storage.setCellRuntimeState === 'function') {
+        var itemCellState = getCellStatusName(
+          normalizeCellStatusCode(item.cellState, CELL_STATUSES.RESOLVED),
+          getCellStatusName(CELL_STATUSES.RESOLVED),
+        );
         app.storage.setCellRuntimeState(getSheetId(app), nextCellId, {
           value: String(item.computedValue || item.displayValue || item.raw || ''),
           displayValue: String(item.displayValue || item.computedValue || item.raw || ''),
-          state: String(item.cellState || 'resolved'),
+          state: itemCellState,
           error: String(item.errorHint || ''),
         });
       }
@@ -424,7 +475,10 @@ function moveSpillMatrix(app, sourceCellId, targetCellId, snapshots) {
         storedComputed: String(
           renderItem.computedValue || renderItem.displayValue || renderItem.raw || '',
         ),
-        cellState: String(renderItem.cellState || 'resolved'),
+        cellState: getCellStatusName(
+          normalizeCellStatusCode(renderItem.cellState, CELL_STATUSES.RESOLVED),
+          getCellStatusName(CELL_STATUSES.RESOLVED),
+        ),
         errorHint: String(renderItem.errorHint || ''),
         generatedBy: renderItem.isSource
           ? ''
@@ -622,15 +676,24 @@ function renderSourcePromptCell(app, sourceCellId) {
   var meta = getSourceMeta(app, sourceCellId);
   if (app.displayMode !== 'formulas') {
     var visiblePrompt = getVisibleAIFormulaPrompt(app, raw, meta);
+    var storedValue = getStoredSourceCellRenderValue(app, sourceCellId);
+    var cellState =
+      app.storage && typeof app.storage.getCellState === 'function'
+        ? app.storage.getCellState(getSheetId(app), sourceCellId)
+        : '';
+    var displayValue = resolveAISpillSourceCellDisplay({
+      raw: raw,
+      visiblePrompt: visiblePrompt,
+      storedDisplay: storedValue.display,
+      storedComputed: storedValue.computed,
+      cellState: cellState,
+    });
     applyComputedCellRender(app, input, {
       showFormulas: false,
       raw: raw,
-      storedDisplay: visiblePrompt,
-      storedComputed: visiblePrompt,
-      cellState:
-        app.storage && typeof app.storage.getCellState === 'function'
-          ? app.storage.getCellState(getSheetId(app), sourceCellId)
-          : '',
+      storedDisplay: displayValue,
+      storedComputed: displayValue,
+      cellState: cellState,
       errorHint: '',
       generatedBy: '',
     });

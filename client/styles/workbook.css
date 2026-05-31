@@ -678,6 +678,13 @@ td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-output {
   color: var(--sheet-ai-result-value-fg);
 }
 
+td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-output.system-message-value,
+td.has-generated-spill-value:not(.has-attachment):not(.has-error) .cell-output.system-message-value,
+.cell-output.system-message-value {
+  color: var(--info-strong);
+  font-weight: 600;
+}
+
 td.has-ai-answer:not(.has-attachment):not(.has-error) .cell-formula-badge {
   color: var(--sheet-ai-result-value-fg);
 }
@@ -1161,7 +1168,7 @@ td.has-formula .cell-status {
 }
 
 .cell-output.waiting-value {
-  color: var(--border-strong);
+  color: var(--info-strong);
   padding-right: 24px;
 }
 
@@ -1182,6 +1189,25 @@ td.has-manual-run-control .cell-output.waiting-value {
   align-items: center;
   gap: 4px;
   pointer-events: auto;
+}
+
+.cell-manual-run-inline-intent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 38px;
+  height: 18px;
+  margin-right: 4px;
+  color: var(--accent-strong);
+  pointer-events: none;
+  vertical-align: -4px;
+}
+
+.cell-manual-run-inline-intent svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
 }
 
 .cell-manual-run-button {
@@ -1889,6 +1915,54 @@ td.prefix-menu-open .cell-prefix-menu {
 
 .attachment-chip.media-intent .attachment-select-icon,
 .attachment-chip.media-intent .attachment-select-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.attachment-chip.manual-generated-pending.media-intent {
+  width: 38px;
+  min-width: 38px;
+  max-width: 38px;
+}
+
+.attachment-chip.manual-generated-pending.media-intent.has-intent-text {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.attachment-chip.manual-generated-pending.media-intent.has-intent-text .attachment-select {
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.attachment-chip.manual-generated-pending.media-intent .attachment-select-icon {
+  gap: 2px;
+  width: auto;
+}
+
+.attachment-chip.manual-generated-pending.media-intent .attachment-select-icon svg {
+  flex: 0 0 16px;
+}
+
+.attachment-chip.manual-generated-pending.media-intent .manual-generated-prompt {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-chip.generated-pending-status-only .attachment-select-icon {
+  gap: 2px;
+  width: auto;
+}
+
+.attachment-chip.generated-pending-status-only .attachment-select-icon svg {
+  flex: 0 0 16px;
   width: 16px;
   height: 16px;
 }

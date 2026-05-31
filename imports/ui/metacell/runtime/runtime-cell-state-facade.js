@@ -1,6 +1,11 @@
 // @ts-check
 
-import { normalizeCellState } from '../../../lib/cell-state.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+  normalizeCellState,
+} from '../../../lib/cell-state.js';
+import { buildCellRuntimePatch } from '../../../lib/runtime-results.js';
 
 /** @typedef {import('../../../types/cell-state').PendingRuntimeStateOptions} PendingRuntimeStateOptions */
 /** @typedef {import('../../../types/cell-state').ResolvedRuntimeStateOptions} ResolvedRuntimeStateOptions */
@@ -18,11 +23,17 @@ export function applyPendingRuntimeState(app, options) {
   var cellId = String(opts.cellId || '').toUpperCase();
   if (!sheetId || !cellId) return false;
   var placeholder = String(opts.placeholder == null ? '...' : opts.placeholder);
+  var requestedState = Object.prototype.hasOwnProperty.call(opts, 'state')
+    ? opts.state
+    : getCellStatusName(CELL_STATUSES.PENDING);
   app.storage.setCellRuntimeState(sheetId, cellId, {
     value: placeholder,
     displayValue: placeholder,
-    state: normalizeCellState(opts.state, 'pending'),
+    state: normalizeCellState(requestedState, getCellStatusName(CELL_STATUSES.PENDING)),
     error: String(opts.error || ''),
+    ...(Object.prototype.hasOwnProperty.call(opts, 'spillBlocked')
+      ? { spillBlocked: opts.spillBlocked || null }
+      : {}),
   });
   return true;
 }
@@ -41,11 +52,17 @@ export function applyResolvedRuntimeState(app, options) {
   var displayValue = Object.prototype.hasOwnProperty.call(opts, 'displayValue')
     ? String(opts.displayValue == null ? '' : opts.displayValue)
     : value;
+  var requestedState = Object.prototype.hasOwnProperty.call(opts, 'state')
+    ? opts.state
+    : getCellStatusName(CELL_STATUSES.RESOLVED);
   app.storage.setCellRuntimeState(sheetId, cellId, {
     value: value,
     displayValue: displayValue,
-    state: normalizeCellState(opts.state, 'resolved'),
+    state: normalizeCellState(requestedState, getCellStatusName(CELL_STATUSES.RESOLVED)),
     error: String(opts.error || ''),
+    ...(Object.prototype.hasOwnProperty.call(opts, 'spillBlocked')
+      ? { spillBlocked: opts.spillBlocked || null }
+      : {}),
   });
   return true;
 }
@@ -60,14 +77,20 @@ export function applyErrorRuntimeState(app, options) {
   var sheetId = String(opts.sheetId || app.activeSheetId || '');
   var cellId = String(opts.cellId || '').toUpperCase();
   if (!sheetId || !cellId) return false;
-  var value = String(opts.value == null ? '#ERROR' : opts.value);
+  if (!Object.prototype.hasOwnProperty.call(opts, 'value')) {
+    app.storage.setCellRuntimeState(sheetId, cellId, buildCellRuntimePatch({
+      error: String(opts.error || 'Runtime error'),
+    }));
+    return true;
+  }
+  var value = String(opts.value == null ? '' : opts.value);
   var displayValue = Object.prototype.hasOwnProperty.call(opts, 'displayValue')
     ? String(opts.displayValue == null ? '' : opts.displayValue)
     : value;
   app.storage.setCellRuntimeState(sheetId, cellId, {
     value: value,
     displayValue: displayValue,
-    state: 'error',
+    state: getCellStatusName(CELL_STATUSES.FAILED),
     error: String(opts.error || value),
   });
   return true;

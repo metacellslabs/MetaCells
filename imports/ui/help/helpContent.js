@@ -1,129 +1,27 @@
+import { t } from "../i18n/index.js";
 import { buildFormulaHelpSection } from '../../engine/formulas/index.js';
-
 export function buildHelpSections() {
-  return [
-    {
-      title: 'Shortcuts',
-      items: [
-        '`Enter` commits edit and moves down; `Shift+Enter` commits edit and moves up',
-        '`Tab` commits edit and moves right; `Shift+Tab` commits edit and moves left',
-        '`F2` starts editing the active cell; `Ctrl+E` is the Mac-friendly fallback when function keys control brightness or media',
-        '`Esc` cancels edit or closes transient overlays',
-        '`Alt/Option+Enter` inserts a line break while editing',
-        '`Cmd/Ctrl+C` copies the active cell or selected range and marks the source with a blue dashed border until paste or `Esc`',
-        '`Cmd/Ctrl+X` cut selection',
-        '`Cmd/Ctrl+V` pastes clipboard text into the active cell or selected range',
-        '`Delete` or `Backspace` clears selected cells',
-        '`Cmd/Ctrl+Z` undo committed workbook changes',
-        '`Cmd/Ctrl+Shift+Z` or `Ctrl+Y` redo committed workbook changes',
-        '`Cmd/Ctrl+?` or `Ctrl+Backquote` toggles between `Values` and `Formulas` display mode',
-        '`Cmd/Ctrl+K` runs the active manual AI update',
-        '`Cmd/Ctrl+1` sets the active cell to regular text/no AI prompt mode',
-        '`Cmd/Ctrl+2` sets the active cell to AI value mode',
-        '`Cmd/Ctrl+3` sets the active cell to AI list mode',
-        '`Cmd/Ctrl+4` sets the active cell to AI table mode',
-        '`Cmd/Ctrl+5` opens file selection for the active cell',
-        '`Cmd/Ctrl+B` toggles bold on the selected cells; `Cmd/Ctrl+I` toggles italic',
-        '`Cmd/Ctrl+7` toggles trimmed display for the selected cells',
-        '`Cmd/Ctrl+8` reruns the selected AI cell with refresh',
-        '`Cmd/Ctrl+A` selects region, then full sheet on second press',
-        '`Shift+Space` selects the active row; `Cmd/Ctrl+Space` selects the active column',
-        '`Home` and `End` move to the start or end of the current row; `Cmd/Ctrl+Home` and `Cmd/Ctrl+End` move to the first or last grid cell',
-        '`Arrow keys` move active cell, `Shift+Arrow` extends selection',
-        '`Cmd/Ctrl+Arrow` jumps to the next filled cell or grid edge; `Cmd/Ctrl+Shift+Arrow` extends selection to that jump target',
-        '`Cmd/Ctrl+D` fills selected cells down from the top row; `Ctrl+R` fills selected cells right from the left column',
-        '`Report View` supports `Input:@cell` and `File:@cell` controls directly inside the report',
-      ],
-    },
-    {
-      title: 'Cell Types',
-      items: [
-        '`=formula` for calculations',
-        '`Prompt mode: None` keeps the cell as regular text with no AI shortcut',
-        '`Prompt mode: Value` returns one generated value in the current cell',
-        '`Prompt mode: List` returns generated items and spills them downward',
-        '`Prompt mode: Table` returns generated rows and spills them into a grid',
-        '`...Waiting for...` means the cell is queued or waiting on AI/channel work before a result is ready',
-        '`...Asking...` means the cell is actively sending or processing a request right now',
-        '`File cell` stores an uploaded file, shows its filename in the sheet, and uses extracted content in formulas and AI prompts',
-      ],
-    },
-    {
-      title: 'AI Workflows',
-      items: [
-        '`PERSON(description, [materials])` creates a reusable assistant profile/system prompt from a role description and optional notes, ranges, or named cells',
-        '`BRAINSTORM(goal, [materials], participants, [config])` runs a bounded AI session with participant profiles, optional source material, and config such as `rounds=2` or `guidanceScale=3`',
-        '`BRAINSTORM(goal, participants, config)` is accepted when you do not need materials',
-        '`BRAINSTORM` materials and participants can come from ranges, named cells, direct text, or arrays such as `[@marketNotes, "skeptical CFO"]`',
-        '`View session` on a `BRAINSTORM` cell opens the latest recorded session transcript when a job has run for that cell',
-        '`Live BRAINSTORM progress` appears in the AI assistant chat while the queued session is running',
-        '`Completed BRAINSTORM sessions` can create a markdown transcript artifact linked to the source cell job metadata',
-        '`Prompt mode` AI cells are still best for one-off ask/list/table generation; use workflow formulas when you need reusable participants, materials, approvals, schedules, or channel actions',
-      ],
-    },
-    {
-      title: 'Media',
-      items: [
-        '`File:@cell:[Hint]` in Report View creates a file picker bound to the referenced cell',
-        '`File cell` media is stored as an attachment; images, video, audio, PDFs, documents, and text files keep their filename plus extracted or generated content when available',
-        '`Image attachment` cells are recognized by media type such as `image/png`, `image/jpeg`, or `image/webp` and by an attachment preview/download artifact URL',
-        '`Video attachment` cells are recognized by media type such as `video/mp4` and can be previewed or passed to channel actions that accept video',
-        '`VIDEO(prompt, durationSeconds)` is accepted when you do not need a reference image',
-        '`Document attachment` cells use extracted text in normal formulas and AI prompts when extraction is available; otherwise the filename is only display metadata',
-        '`=XLS("report.xlsx", @A1:D12)` creates a downloadable XLSX workbook from cells, ranges, AI list/table spill cells, or arrays of refs',
-        '`XLS` writes each content argument from A1 downward in the generated workbook; multiple regions are separated by one blank row and copied source cell formatting is preserved when available',
-        '`@mediaCell` in a formula resolves according to the formula: regular formulas usually receive the attachment text/display value, while media-aware actions such as `CONFIRM(..., @mediaCell, ...)` and channel publish formulas can use the attachment metadata',
-        '`@imageCell` inside an AI prompt is passed as an image part to the AI provider when the selected provider/model supports vision input',
-        '`@fileCell` inside an AI prompt is passed as attached text content when extracted text is available',
-        '`@@mediaCell` is hidden AI context and is treated as text context; use single `@mediaCell` when the AI should see the image itself',
-        '`_@mediaCell` sends the raw attachment source metadata instead of the computed value or image content',
-        '`@A1:B5` region mentions serialize values as table-like text; they do not attach every media cell in the region as separate image inputs',
-        '`Vision model required` means image mentions are only sent as images when the selected AI provider/model supports image input; otherwise the request keeps the text parts and omits image parts',
-        '`Local and hosted artifacts` are read server-side before AI calls, so MetaCells image attachments work from local development and hosted deployments without exposing private artifact URLs to the provider',
-      ],
-    },
-    {
-      title: 'Commands',
-      items: [
-        '`recalc(condition, cellRef)` forces a target cell to run again when a condition becomes true',
-        '`update(cellRef, newValue)` changes another cell from a formula, useful for workflows and chained actions',
-        '`append(cellRef, text)` appends text to the end of a regular text cell or AI prompt cell',
-        '`VECSEARCH(region, value)` returns the closest semantic match from a region using the search service embeddings',
-        '`VECLOOKUPS(region, value, columnToReturn, [numberOfResults])` ranks rows by semantic similarity and spills the selected return column',
-      ],
-    },
-    {
-      title: 'Billing',
-      items: [
-        '`Billing` shows prepaid balance, top-up status, and server-side AI usage accounting for managed AI providers',
-        '`Top up` opens Stripe Checkout to add AI credits when managed-provider billing is enabled',
-        '`Balance low` in a workbook cell or assistant message means the managed AI call was blocked until the account is topped up',
-        '`Auto top-up` can be enabled from Billing settings to charge a saved payment method when balance drops below the configured threshold',
-        '`Usage` lists per-call AI provider accounting so managed-provider costs can be audited after AI jobs run',
-        '`BYO or local providers` may be outside managed billing depending on operator configuration; managed providers are controlled by the deployment billing settings',
-      ],
-    },
-    buildFormulaHelpSection(),
-    {
-      title: 'Mentioning',
-      items: [
-        '`A1`, `Sheet 1!A1`, `A1:B5`, `Sheet 1!A1:B5` are direct cell and region references in formulas',
-        "`'Sheet 1'!A1` and `@'Sheet 1'!A1` are accepted when a sheet name needs explicit quoting",
-        '`@A1`, `@Sheet 1!A1`, `@A1:B5`, `@Sheet 1!A1:B5` insert cell or region values into formulas, AI prompts, and report content',
-        '`@A1:10` expands to `@A1:A10` for row-only mention ranges',
-        '`@idea` inserts the value of the named cell `idea`',
-        '`@@idea` inserts the named cell as hidden AI context, useful for tone, instructions, or persona',
-        '`_@A1`, `_@Sheet 1!A1`, `_@idea` insert the raw source instead of the computed value',
-        '`@@A1` and `@@Sheet 1!A1` add hidden AI context from a cell; double-at mentions are not visible prompt text',
-        '`!@idea` creates an internal report link to the named cell',
-        '`Sheet 1:A1` and `Sheet 1!A1` both resolve in Report View; formulas use the `!` sheet separator',
-        '`@fileCell` inserts extracted file content when the referenced cell is a file cell',
-        '`@imageCell` in AI prompts attaches the image itself when the chosen AI model supports vision input',
-        '`Input:@cell:[Placeholder]` renders a report text input bound to a cell',
-        '`File:@cell:[Hint]` renders a report file picker bound to a cell',
-      ],
-    },
-  ];
+  return [{
+    title: t("help.shortcuts"),
+    items: [t("help.enterCommitsEditMovesDownShift"), t("help.tabCommitsEditMovesRightShift"), t("help.f2StartsEditingActiveCellCtrl"), t("help.escCancelsEditClosesTransientOverlays"), t("help.altOptionEnterInsertsLineBreak"), t("help.cmdCtrlCCopiesActiveCell"), t("help.cmdCtrlXCutSelection"), t("help.cmdCtrlVPastesClipboardText"), t("help.deleteBackspaceClearsSelectedCells"), t("help.cmdCtrlZUndoCommittedWorkbook"), t("help.cmdCtrlShiftZCtrlY"), t("help.cmdCtrlCtrlBackquoteTogglesBetween"), t("help.cmdCtrlKRunsActiveManual"), t("help.cmdCtrl1SetsActiveCell"), t("help.cmdCtrl2SetsActiveCell"), t("help.cmdCtrl3SetsActiveCell"), t("help.cmdCtrl4SetsActiveCell"), t("help.cmdCtrl5OpensFileSelection"), t("help.cmdCtrlBTogglesBoldSelected"), t("help.cmdCtrl7TogglesTrimmedDisplay"), t("help.cmdCtrl8RerunsSelectedAI"), t("help.cmdCtrlSelectsRegionThenFull"), t("help.shiftSpaceSelectsActiveRowCmd"), t("help.homeEndMoveStartEndCurrent"), t("help.arrowKeysMoveActiveCellShift"), t("help.cmdCtrlArrowJumpsNextFilled"), t("help.cmdCtrlDFillsSelectedCells"), t("help.reportViewSupportsInputCellFile")]
+  }, {
+    title: t("help.cellTypes"),
+    items: [t("help.formulaCalculations"), t("help.promptModeNoneKeepsCellRegular"), t("help.promptModeValueReturnsOneGenerated"), t("help.promptModeListReturnsGeneratedItems"), t("help.promptModeTableReturnsGeneratedRows"), t("help.waitingMeansCellQueuedWaitingAI"), t("help.askingMeansCellActivelySendingProcessing"), t("help.fileCellStoresUploadedFileShows")]
+  }, {
+    title: t("help.aIWorkflows"),
+    items: [t("help.pERSONDescriptionMaterialsCreatesReusableAssistant"), t("help.bRAINSTORMGoalMaterialsParticipantsConfigRuns"), t("help.bRAINSTORMGoalParticipantsConfigAcceptedYou"), t("help.bRAINSTORMMaterialsParticipantsComeRangesNamed"), t("help.viewSessionBRAINSTORMCellOpensLatest"), t("help.liveBRAINSTORMProgressAppearsAIAssistant"), t("help.brainstormTranscriptArtifact"), t("help.promptModeAICellsStillBest")]
+  }, {
+    title: t("nav.media"),
+    items: [t("help.fileCellHintReportViewCreates"), t("help.fileCellMediaStoredAttachmentImages"), t("help.imageAttachmentCellsRecognizedMediaType"), t("help.videoAttachmentCellsRecognizedMediaType"), t("help.vIDEOPromptDurationSecondsAcceptedYouDo"), t("help.documentAttachmentCellsUseExtractedText"), t("help.xLSReportXlsxA1D12Creates"), t("help.xLSWritesEachContentArgumentA1"), t("help.mediaCellFormulaResolvesAccordingFormulaRegular"), t("help.imageCellInsideAIPromptPassedImage"), t("help.fileCellInsideAIPromptPassedAttached"), t("help.mediaCellHiddenAIContextTreatedText"), t("help.mediaCellSendsRawAttachmentSourceMetadata"), t("help.a1B5RegionMentionsSerializeValues"), t("help.visionModelRequiredMeansImageMentions"), t("help.localHostedArtifactsReadServerSide")]
+  }, {
+    title: t("help.commands"),
+    items: [t("help.recalcConditionCellRefForcesTargetCell"), t("help.updateCellRefNewValueChangesAnotherCell"), t("help.appendCellRefTextAppendsTextEnd"), t("help.vECSEARCHRegionValueReturnsClosestSemantic"), t("help.veclookupsRanksRows")]
+  }, {
+    title: t("nav.billing"),
+    items: [t("help.billingShowsPrepaidBalanceTopUp"), t("help.topUpOpensStripeCheckoutAdd"), t("help.balanceLowWorkbookCellAssistantMessage"), t("help.autoTopUpEnabledBillingSettings"), t("help.usageListsPerCallAIProvider"), t("help.bYOLocalProvidersMayOutsideManaged")]
+  }, buildFormulaHelpSection(), {
+    title: t("help.mentioning"),
+    items: [t("help.a1Sheet1A1A1B5"), t("help.sheet1A1Sheet1A1"), t("help.a1Sheet1A1A1B5SheetAlt"), t("help.a110ExpandsA1A10Row"), t("help.ideaInsertsValueNamedCellIdea"), t("help.ideaInsertsNamedCellHiddenAI"), t("help.a1Sheet1A1IdeaInsert"), t("help.a1Sheet1A1AddHidden"), t("help.ideaCreatesInternalReportLinkNamed"), t("help.sheet1A1AndSheet1A1Alt"), t("help.fileCellInsertsExtractedFileContentReferenced"), t("help.imageCellAIPromptsAttachesImageItself"), t("help.inputCellPlaceholderRendersReportText"), t("help.fileCellHintRendersReportFile")]
+  }];
 }
-
 export const HELP_SECTIONS = buildHelpSections();

@@ -2,6 +2,7 @@
 import {
   buildAttachmentHref,
   buildAttachmentPreviewHref,
+  renderAttachmentIconSvg,
   renderAttachmentValue,
   renderDownloadAttachmentLink,
   renderInternalAttachmentLink,
@@ -14,6 +15,7 @@ import {
   focusGridCellByArrow,
   setGridCellEditing,
 } from './grid-navigation-runtime.js';
+import { AUDIO_PLAYBACK_STATES } from './keyboard-cell-shell-runtime.js';
 import {
   autoFitGridColumnWidth,
   hideGridColumnResizeGuide,
@@ -40,16 +42,21 @@ import {
 } from './grid-size-runtime.js';
 import { isTauriDesktopApp } from './browser-runtime.js';
 import { renderMentionTokensHtml } from './mention-token-highlight-runtime.js';
+import {
+  CELL_STATUSES,
+  CONFIRMATION_LINK_STATUSES,
+  RUNTIME_STATUS_CODES,
+  getCellStatusName,
+  isRuntimeProgressText,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
 
 function isProgressDisplayText(value) {
   var normalizedValue = value == null ? '' : String(value);
   return (
-    normalizedValue === 'AI running' ||
-    normalizedValue === 'Calculating' ||
-    /^Waiting for\b/.test(normalizedValue) ||
+    isRuntimeProgressText(normalizedValue) ||
     normalizedValue === '...asking' ||
-    normalizedValue === '...asking ai' ||
-    normalizedValue === '...waiting'
+    normalizedValue === '...asking ai'
   );
 }
 
@@ -590,8 +597,8 @@ export class GridManager {
         '',
     ).toLowerCase();
     var confirmationLinkStatusClass =
-      confirmationLinkStatus === 'confirmed' ||
-      confirmationLinkStatus === 'rejected'
+      confirmationLinkStatus === CONFIRMATION_LINK_STATUSES.CONFIRMED ||
+      confirmationLinkStatus === CONFIRMATION_LINK_STATUSES.REJECTED
         ? ' is-resolved is-' + confirmationLinkStatus
         : '';
     var confirmationRequestLinkHtml = opts.confirmationRequestLink
@@ -678,6 +685,14 @@ export class GridManager {
       'has-manual-run-control',
       !!(manualRunControl && manualRunControl.visible),
     );
+    input.parentElement.classList.toggle(
+      'has-manual-run-intent',
+      !!(
+        manualRunControl &&
+        manualRunControl.visible &&
+        String(manualRunControl.intentKind || '').trim()
+      ),
+    );
     if (manualRunControl && manualRunControl.visible) {
       if (!manualRunNode) {
         manualRunNode = document.createElement('div');
@@ -724,6 +739,15 @@ export class GridManager {
       output.classList.toggle('error-value', !!opts.error);
       output.classList.toggle('numeric-value', !!opts.alignRight);
       output.classList.toggle('waiting-value', isProgressDisplayValue);
+      output.classList.toggle('system-message-value', !!opts.systemMessage);
+      output.classList.toggle(
+        'has-manual-run-intent',
+        !!(
+          manualRunControl &&
+          manualRunControl.visible &&
+          String(manualRunControl.intentKind || '').trim()
+        ),
+      );
       output.classList.toggle(
         'has-call-recording-control',
         !!callRecordingUrl,
@@ -804,6 +828,24 @@ export class GridManager {
                 callRecordingUrl: callRecordingUrl,
               });
         };
+        var renderManualRunIntentPrefix = () => {
+          var manualRunIntentKind =
+            manualRunControl && manualRunControl.visible
+              ? String(manualRunControl.intentKind || '').trim()
+              : '';
+          if (manualRunIntentKind !== 'text') return '';
+          var manualRunIntentTitle = 'AI text will be generated after Run';
+          return (
+            "<span class='cell-manual-run-inline-intent' title='" +
+            this.escapeHtml(manualRunIntentTitle) +
+            "' aria-label='" +
+            this.escapeHtml(manualRunIntentTitle) +
+            "'>" +
+            renderAttachmentIconSvg('wand') +
+            renderAttachmentIconSvg('text') +
+            '</span>'
+          );
+        };
         if (formulaBadgeMatch) {
           output.innerHTML =
             "<span class='cell-formula-badge'>FX:" +
@@ -835,6 +877,7 @@ export class GridManager {
             "'>Top up</a>";
         } else {
           output.innerHTML =
+            renderManualRunIntentPrefix() +
             renderCellText() +
             confirmationRequestLinkHtml;
         }
@@ -897,7 +940,9 @@ export class GridManager {
         opts.runStatus && typeof opts.runStatus === 'object' ? opts.runStatus : null;
       var showStatusBadge = !(
         isProgressDisplayValue ||
-        (opts.aiSkeleton && (nextState === 'pending' || nextState === 'stale'))
+        (opts.aiSkeleton &&
+          (nextState === getCellStatusName(CELL_STATUSES.PENDING) ||
+            nextState === getCellStatusName(CELL_STATUSES.STALE)))
       );
       var title = '';
       if (runStatus && statusNode.dataset) {
@@ -944,14 +989,20 @@ export class GridManager {
         statusNode.innerHTML = confirmationStatusLinkHtml;
         statusNode.className = 'cell-status has-request-link';
         statusNode.removeAttribute('title');
-      } else if (showStatusBadge && (nextState === 'pending' || nextState === 'stale')) {
+      } else if (
+        showStatusBadge &&
+        (nextState === getCellStatusName(CELL_STATUSES.PENDING) ||
+          nextState === getCellStatusName(CELL_STATUSES.STALE))
+      ) {
         title =
           (runStatus && (runStatus.detail || runStatus.title)) ||
-          (nextState === 'stale' ? 'Waiting for recompute' : 'Computing');
+          (nextState === getCellStatusName(CELL_STATUSES.STALE)
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_RECOMPUTE)
+            : runtimeStatusText(RUNTIME_STATUS_CODES.COMPUTING));
         statusNode.innerHTML = '';
         statusNode.className =
           'cell-status' + (showStatusBadge && nextState ? ' is-' + nextState : '');
-      } else if (nextState === 'error') {
+      } else if (nextState === getCellStatusName(CELL_STATUSES.FAILED)) {
         title = String(
           (runStatus && (runStatus.detail || runStatus.title)) ||
             opts.errorTitle ||
@@ -1121,7 +1172,9 @@ export class GridManager {
       "<span class='cell-call-recording-overlay' aria-hidden='false'>" +
       "<button type='button' class='cell-call-recording-toggle' data-recording-url='" +
       safeHref +
-      "' aria-label='Play audio recording' title='Play audio recording' data-play-state='idle'>" +
+      "' aria-label='Play audio recording' title='Play audio recording' data-play-state='" +
+      AUDIO_PLAYBACK_STATES.IDLE +
+      "'>" +
       "<svg viewBox='0 0 24 24' aria-hidden='true'><polygon points='8 5 19 12 8 19 8 5'></polygon></svg>" +
       '</button>' +
       '</span>' +

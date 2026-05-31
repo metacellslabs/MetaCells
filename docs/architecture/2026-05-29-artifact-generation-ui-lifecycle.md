@@ -42,10 +42,16 @@ For dependency chains, the same rule applies transitively. If a target formula d
 ## Consequences
 Future formula implementations must keep pre-run intent separate from materialized artifacts. If a formula uses `__ATTACHMENT__:` as a temporary placeholder, UI/runtime code must inspect lifecycle markers such as manual-waiting `statusText` and avoid rendering that placeholder as a real file.
 
+Editors, inspectors, fullscreen dialogs, formula bars, report file controls, and floating cell actions must use the same UI projection boundary. They may display a human label for a runtime artifact payload, but they must not feed serialized runtime artifacts back into editable formula/source fields. File/open/download affordances require a materialized attachment projection; formula intent and pending/generated placeholders are not enough.
+
+Generated list/table spills must never overwrite user-authored cells. When a spill stops at a protected target, the formula runtime should expose structured block metadata such as the blocked cell id instead of relying on status text or silently pretending the full result spilled.
+
 Renderers should prefer structured lifecycle state over raw attachment-like strings when deciding what affordances to show. Tests for new artifact generators should cover at least:
 
 - manual not-started state shows intent + `Run`, without file name or paperclip;
 - dependency chains with upstream manual not-started artifact generation show `Run All` and include the upstream target ids;
+- generated list/table spills stop before protected cells and report the blocked cell id through runtime metadata;
+- editor/inspector/fullscreen paths display artifact labels without exposing serialized `__ATTACHMENT__:` payloads as editable source;
 - active pending state shows progress and no `Run`;
 - materialized state shows the normal artifact/attachment affordances;
 - failed state does not masquerade as a usable artifact.
@@ -58,6 +64,7 @@ Current coverage includes focused tests for manual image and video waits:
 ```bash
 node --test tests/manual-run-controls-runtime.test.mjs tests/attachment-render-runtime.test.mjs
 node --test --test-name-pattern "manual video waits" tests/compute-runtime-target-patch.test.mjs
+node --test tests/ai-list-spill-runtime.test.mjs tests/editor-overlay-draft-runtime.test.mjs tests/fullscreen-runtime.test.mjs
 ```
 
 Related incident note: `docs/postmortems/2026-05-29-manual-run-pending-video.md`.

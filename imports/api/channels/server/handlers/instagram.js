@@ -56,6 +56,15 @@ import {
   resolveAttachmentFromWorkbookStorage,
 } from '../../attachment-cell.js';
 import {
+  CHANNEL_AUTH_STATES,
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
+import {
   getWorkbookCellRecord,
   listWorkbookCellEntries,
 } from '../../../sheets/cell-record-helpers.js';
@@ -514,7 +523,7 @@ async function ensureLegacyInstagramOauthGrant(channel, settings) {
       instagramUserId: normalizedSettings.instagramUserId,
       connectedUsername: normalizedSettings.connectedUsername,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
   await updateInstagramChannelSettings(
@@ -563,7 +572,7 @@ async function buildInstagramRuntimeSettings(settings, channel = null) {
       expiresAt: validated.accessTokenExpiresAt,
       lastUsedAt: new Date(),
       lastError: '',
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
       metadata: {
         instagramUserId: validated.instagramUserId,
         connectedUsername: validated.connectedUsername,
@@ -782,7 +791,7 @@ async function updateInstagramChannelRuntimeState(channel, eventDoc) {
     },
     {
       $set: {
-        'communicationChannels.$.status': 'connected',
+        'communicationChannels.$.status': CHANNEL_STATUSES.CONNECTED,
         'communicationChannels.$.watchError': '',
         'communicationChannels.$.lastEventId': normalizeText(eventDoc && eventDoc._id),
         'communicationChannels.$.lastEventPreview': buildChannelEventPreview(eventDoc),
@@ -1442,7 +1451,7 @@ async function updateInstagramChannelAfterOauth({
       connectedUsername: username,
       avatarUrl,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
   const nextSettings = normalizeChannelSettings(connector, {
@@ -1464,9 +1473,9 @@ async function updateInstagramChannelAfterOauth({
     label: nextLabel,
     enabled: enabled !== false,
     settings: storedSettings,
-    status: 'connected',
+    status: CHANNEL_STATUSES.CONNECTED,
     authType: 'oauth',
-    authState: 'connected',
+    authState: CHANNEL_AUTH_STATES.CONNECTED,
     authUpdatedAt: new Date(),
     authError: '',
     accountLabel: username,
@@ -2203,13 +2212,9 @@ async function resolveInstagramFormulaInvocation(source) {
     : null;
 
   if (!kind) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: 'Instagram formula invocation is missing kind',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -2302,13 +2307,10 @@ async function resolveInstagramFormulaInvocation(source) {
           requestSignature,
           cachedOutput,
         });
-        return {
-          pending: false,
-          state: 'resolved',
-          error: '',
+        return buildResolvedFormulaResult({
           computedValue: cachedOutput,
           displayValue: cachedOutput,
-        };
+        });
       }
       logInstagram('formula.post.begin', {
         sheetDocumentId,
@@ -2361,13 +2363,10 @@ async function resolveInstagramFormulaInvocation(source) {
         activeSheetId,
         rootCellId,
       });
-      return {
-        pending: false,
-        state: 'resolved',
-        error: '',
+      return buildResolvedFormulaResult({
         computedValue: output,
         displayValue: output,
-      };
+      });
     }
 
     if (kind === 'comments') {
@@ -2443,13 +2442,10 @@ async function resolveInstagramFormulaInvocation(source) {
         seenCommentIds: Array.from(nextSeenIds),
       });
 
-      return {
-        pending: false,
-        state: 'resolved',
-        error: '',
+      return buildResolvedFormulaResult({
         computedValue,
         displayValue: computedValue,
-      };
+      });
     }
 
     if (kind === 'comment') {
@@ -2482,13 +2478,10 @@ async function resolveInstagramFormulaInvocation(source) {
         text: normalizeText(input.text),
       });
       const output = normalizeText(commentResult && commentResult.commentId) || postUrl;
-      return {
-        pending: false,
-        state: 'resolved',
-        error: '',
+      return buildResolvedFormulaResult({
         computedValue: output,
         displayValue: output,
-      };
+      });
     }
 
     throw new Error(`Unsupported Instagram formula kind: ${kind}`);
@@ -2502,13 +2495,9 @@ async function resolveInstagramFormulaInvocation(source) {
       rootCellId,
       message,
     });
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: message,
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 }
 
@@ -2557,9 +2546,9 @@ async function beginInstagramOAuthConnect({
     label: nextLabel,
     enabled: enabled !== false,
     settings: nextSettings,
-    status: 'oauth-in-progress',
+    status: CHANNEL_STATUSES.OAUTH_IN_PROGRESS,
     authType: 'oauth',
-    authState: 'oauth-in-progress',
+    authState: CHANNEL_AUTH_STATES.OAUTH_IN_PROGRESS,
     authUpdatedAt: new Date(),
     authError: '',
     updatedAt: new Date(),
@@ -2641,14 +2630,14 @@ async function consumeInstagramOauthCallback(req) {
   });
   const existingSession = state ? await ChannelOAuthSessions.findOneAsync(state) : null;
   const fallbackRedirect = buildInstagramOAuthStatusRedirect(
-    'error',
+    PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
     existingSession && existingSession.channelId,
     'Instagram authorization session is missing or expired.',
   );
 
   if (!existingSession) {
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message: 'Instagram authorization session is missing or expired.',
       redirectPath: fallbackRedirect,
     };
@@ -2657,7 +2646,7 @@ async function consumeInstagramOauthCallback(req) {
   const session = await consumeChannelOauthSession(state);
   if (!session) {
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message: 'Instagram authorization session is missing or expired.',
       redirectPath: fallbackRedirect,
     };
@@ -2670,18 +2659,18 @@ async function consumeInstagramOauthCallback(req) {
       'Instagram authorization failed',
     );
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveInstagramOauthResultRedirect(session, 'error', message),
+      redirectPath: resolveInstagramOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
   if (!code) {
     const message = 'Instagram authorization code is missing.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveInstagramOauthResultRedirect(session, 'error', message),
+      redirectPath: resolveInstagramOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
@@ -2709,9 +2698,9 @@ async function consumeInstagramOauthCallback(req) {
     const message = `Connected Instagram account ${normalizeText(profile && profile.username) || normalizeText(profile && profile.id)}`;
 
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
-      redirectPath: resolveInstagramOauthResultRedirect(session, 'success', message),
+      redirectPath: resolveInstagramOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS, message),
     };
   } catch (error) {
     const message = formatNestedError(error) || 'Instagram OAuth connect failed';
@@ -2723,9 +2712,9 @@ async function consumeInstagramOauthCallback(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveInstagramOauthResultRedirect(session, 'error', message),
+      redirectPath: resolveInstagramOauthResultRedirect(session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 }
@@ -2871,7 +2860,7 @@ const INSTAGRAM_HANDLER = defineChannelHandler({
 
       try {
         const result = await consumeInstagramOauthCallback(req);
-        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.statusCode = result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(
           renderInstagramOauthResultPage(result.status, result.message, result.redirectPath),
@@ -2881,10 +2870,10 @@ const INSTAGRAM_HANDLER = defineChannelHandler({
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(
           renderInstagramOauthResultPage(
-            'error',
+            PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
             formatNestedError(error) || 'Instagram OAuth callback failed',
             buildInstagramOAuthStatusRedirect(
-              'error',
+              PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
               '',
               formatNestedError(error) || 'Instagram OAuth callback failed',
             ),

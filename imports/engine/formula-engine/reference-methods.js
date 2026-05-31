@@ -80,6 +80,9 @@ export const referenceMethods = {
         var value = rawMode
           ? this.getCellSourceValue(sheetId, cellId, options)
           : this.evaluateCell(sheetId, cellId, stack, options);
+        if (!rawMode && typeof this.wrapFormulaReferenceValue === 'function') {
+          value = this.wrapFormulaReferenceValue(sheetId, cellId, value);
+        }
         var sourceAttachment =
           !rawMode && typeof this.parseAttachmentSource === 'function'
             ? this.parseAttachmentSource(

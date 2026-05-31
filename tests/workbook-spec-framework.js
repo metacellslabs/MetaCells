@@ -2,6 +2,7 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { invokeRpc, isServer } from './runtime-test-helpers.js';
+import { buildAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 import { WorkbookStorageAdapter } from '../imports/engine/workbook-storage-adapter.js';
 import { setCachedTextEmbedding } from '../imports/engine/vector-search.js';
 
@@ -94,12 +95,12 @@ function createAttachmentSource(specFilePath, cellSpec) {
       ? fs.readFileSync(resolvedPath).toString('base64')
       : fs.readFileSync(resolvedPath, 'utf8');
 
-  return `__ATTACHMENT__:${JSON.stringify({
+  return buildAttachmentSourceValue({
     name: attachmentName,
     type: mimeType,
     content,
     encoding: encoding === 'base64' ? 'base64' : 'utf8',
-  })}`;
+  });
 }
 
 function emptyWorkbook() {

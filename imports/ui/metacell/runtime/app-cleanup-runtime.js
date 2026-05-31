@@ -13,6 +13,9 @@ export function destroySpreadsheetAppRuntime(app) {
     app.detachSheetEventSubscription();
     app.detachSheetEventSubscription = null;
   }
+  if (typeof app.detachSheetScrollPositionPersistence === 'function') {
+    app.detachSheetScrollPositionPersistence();
+  }
   app.syncServerEditLock(false);
   if (typeof app.hideEditorOverlay === 'function') {
     app.hideEditorOverlay();

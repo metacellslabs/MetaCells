@@ -25,6 +25,10 @@ import {
   markOauthChannelError,
 } from '../oauth-channel-state.js';
 import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
+import {
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
 
 const TWITTER_AUTHORIZE_URL = 'https://x.com/i/oauth2/authorize';
 const TWITTER_TOKEN_URL = 'https://api.x.com/2/oauth2/token';
@@ -228,7 +232,7 @@ async function maybeRefreshTwitterAccessToken(oauthContext, currentSettings) {
     grantedScopes: refreshedScopes,
     lastRefreshAt: new Date(),
     lastError: '',
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
   return {
     ...oauthContext.settings,
@@ -573,7 +577,7 @@ async function updateTwitterChannelAfterOauth({
       channelId: session.channelId,
       username: handle,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
 
   const grant = await upsertOauthGrant({
@@ -594,7 +598,7 @@ async function updateTwitterChannelAfterOauth({
       username: handle,
       userId,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
 
@@ -686,9 +690,9 @@ async function consumeTwitterOAuthCallback(req) {
   if (!session) {
     const message = 'X authorization session is missing or expired.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: buildProviderOauthStatusRedirect('twitter', 'error', '', message),
+      redirectPath: buildProviderOauthStatusRedirect('twitter', PROVIDER_OAUTH_RESULT_STATUSES.ERROR, '', message),
     };
   }
 
@@ -699,18 +703,18 @@ async function consumeTwitterOAuthCallback(req) {
       'X authorization failed',
     );
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('twitter', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('twitter', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
   if (!code) {
     const message = 'X authorization code is missing.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('twitter', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('twitter', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
@@ -741,12 +745,12 @@ async function consumeTwitterOAuthCallback(req) {
       profile,
     });
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
       redirectPath: resolveProviderOauthResultRedirect(
         'twitter',
         session,
-        'success',
+        PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
         message,
       ),
     };
@@ -760,9 +764,9 @@ async function consumeTwitterOAuthCallback(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('twitter', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('twitter', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 }
@@ -882,7 +886,7 @@ const TWITTER_HANDLER = defineChannelHandler({
         method === 'GET'
       ) {
         const result = await consumeTwitterOAuthCallback(req);
-        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.statusCode = result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(renderOauthResultPage('X', result.status, result.message, result.redirectPath));
         return;

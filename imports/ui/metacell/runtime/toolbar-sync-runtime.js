@@ -13,6 +13,12 @@ import {
 } from './selection-range-facade.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 import { collectAttachmentProviderUi } from './attachment-provider-runtime.js';
+import { RECORDING_PHASE } from './region-recording-runtime.js';
+import {
+  CELL_STATUSES,
+  isManualRunRequiredText,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
 export { getToolbarPickerOpenState } from './toolbar-popover-runtime.js';
 
 var BG_COLOR_RECENT_CACHE_KEY = 'UI_RECENT_BG_COLORS';
@@ -100,25 +106,30 @@ function hasPendingManualAIWork(app) {
         ? app.getCellMeta(String(input.id || '').toUpperCase())
         : null;
     if (!isManualAIFormulaRaw(raw, meta)) continue;
-    var state = String(app.storage.getCellState(visibleSheetId, input.id) || '');
-    if (state !== 'resolved' && state !== 'error') return true;
+    var state = normalizeCellStatusCode(
+      app.storage.getCellState(visibleSheetId, input.id),
+      CELL_STATUSES.EMPTY,
+    );
+    if (state !== CELL_STATUSES.RESOLVED && state !== CELL_STATUSES.FAILED) {
+      return true;
+    }
     var displayValue = String(
       app.storage.getCellDisplayValue(visibleSheetId, input.id) || '',
     );
-    if (displayValue === '(manual: click Update)') return true;
+    if (isManualRunRequiredText(displayValue)) return true;
   }
   return false;
 }
 
 function getRegionRecordingUiState(app) {
   var recording = app && app.regionRecordingState ? app.regionRecordingState : null;
-  var phase = recording && recording.phase ? String(recording.phase) : 'idle';
+  var phase = recording && recording.phase ? String(recording.phase) : RECORDING_PHASE.IDLE;
   var label = 'Record';
-  if (phase === 'recording') {
+  if (phase === RECORDING_PHASE.RECORDING) {
     label = 'Pause';
-  } else if (phase === 'paused') {
+  } else if (phase === RECORDING_PHASE.PAUSED) {
     label = 'Stop';
-  } else if (phase === 'rendering') {
+  } else if (phase === RECORDING_PHASE.RENDERING) {
     label = 'Rendering';
   }
   var hasRegionSelection = !!(
@@ -133,13 +144,13 @@ function getRegionRecordingUiState(app) {
   var shouldShow = !!(
     app &&
     !app.isReportActive() &&
-    (hasRegionSelection || phase !== 'idle' || hasDownload)
+    (hasRegionSelection || phase !== RECORDING_PHASE.IDLE || hasDownload)
   );
   return {
     visible: shouldShow,
     phase: phase,
-    canRecord: shouldShow && phase !== 'rendering',
-    showDownload: hasDownload && phase === 'idle',
+    canRecord: shouldShow && phase !== RECORDING_PHASE.RENDERING,
+    showDownload: hasDownload && phase === RECORDING_PHASE.IDLE,
     label: label,
   };
 }

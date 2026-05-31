@@ -4,7 +4,7 @@ import {
   publishMentionAutocompleteUiState,
   syncMentionAutocompleteUiToAnchor,
 } from './mention-autocomplete-facade.js';
-import { resolveCellAttachment } from './attachment-cell-facade.js';
+import { resolveCellUiProjection } from './cell-ui-projection-runtime.js';
 
 function restoreMentionEditorValue(input, value, start, end) {
   if (!input) return;
@@ -360,7 +360,8 @@ export function getMentionAutocompleteItems(app, query, marker) {
       }
     }
     if (!tab) continue;
-    var attachment = resolveCellAttachment(app, entry.sheetId, entry.cellId);
+    var projection = resolveCellUiProjection(app, entry.sheetId, entry.cellId);
+    var attachment = projection.materializedAttachment;
     if (!attachment) continue;
     var fileLabel = getAttachmentDisplayLabel(attachment);
     var location = String(tab.name || '') + '!' + String(entry.cellId || '').toUpperCase();

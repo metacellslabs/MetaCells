@@ -1,6 +1,7 @@
 import { cardsProviderMetadata } from '../cards/metadata.js';
 import { revolutCardsProviderMetadata } from '../revolut-cards/metadata.js';
 import { wiseCardsProviderMetadata } from '../wise-cards/metadata.js';
+import { BLUEPRINT_STATUSES } from '../../../../lib/cell-state.js';
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -44,8 +45,8 @@ export function defineCardProviderBlueprint(definition) {
     name: normalizeText(source.name || source.provider || source.connectorId),
     provider: normalizeText(source.provider || source.name || source.connectorId),
     providerTemplate: 'card-provider',
-    status: normalizeText(source.status || 'planned'),
-    maturity: normalizeText(source.maturity || source.status || 'planned'),
+    status: normalizeText(source.status || BLUEPRINT_STATUSES.PLANNED),
+    maturity: normalizeText(source.maturity || source.status || BLUEPRINT_STATUSES.PLANNED),
     docs: normalizeList(source.docs),
     summary: normalizeText(source.summary),
     popularMethods: normalizeList(source.popularMethods),
@@ -62,7 +63,7 @@ export const leadtoneCardsBlueprint = defineCardProviderBlueprint({
   ...cardsProviderMetadata,
   id: 'leadtone-cards',
   providerKey: 'leadtone',
-  status: 'implemented',
+  status: BLUEPRINT_STATUSES.IMPLEMENTED,
   maturity: 'production',
   notes: [
     'Implements KYC-driven issuance, PAN reveal preview, top-up details, operator page, and review queue.',
@@ -74,7 +75,7 @@ export const wisePlatformCardsBlueprint = defineCardProviderBlueprint({
   ...wiseCardsProviderMetadata,
   id: 'wise-platform-cards',
   providerKey: 'wise',
-  status: 'implemented',
+  status: BLUEPRINT_STATUSES.IMPLEMENTED,
   maturity: 'alpha',
   notes: [
     'Implements cards, card order listing, card programs, permissions, transactions, and basic card status actions.',
@@ -87,7 +88,7 @@ export const revolutBusinessCardsBlueprint = defineCardProviderBlueprint({
   ...revolutCardsProviderMetadata,
   id: 'revolut-business-cards',
   providerKey: 'revolut',
-  status: 'implemented',
+  status: BLUEPRINT_STATUSES.IMPLEMENTED,
   maturity: 'alpha',
   notes: [
     'Implements card listing, details, sensitive details, create/update settings, contacts, references, and core card-state actions.',

@@ -4,6 +4,10 @@ import {
   isFormulaValueItem,
   unwrapFormulaValue,
 } from '../formula-value.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../attachment-source.js';
 
 function sanitizePdfFileStem(name) {
   return String(name == null ? '' : name)
@@ -29,17 +33,7 @@ function resolveContentValue(value, helpers) {
 }
 
 function parseAttachmentSource(rawValue, engine) {
-  if (engine && typeof engine.parseAttachmentSource === 'function') {
-    return engine.parseAttachmentSource(rawValue);
-  }
-  const raw = String(rawValue == null ? '' : rawValue);
-  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
-  try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return parseAttachmentSourceValue(rawValue, engine);
 }
 
 function isImageAttachment(attachment) {
@@ -135,6 +129,6 @@ export default defineFormula({
       attachment.contentFormat = 'metacells-pdf-document-v1';
     }
 
-    return '__ATTACHMENT__:' + JSON.stringify(attachment);
+    return buildAttachmentSourceValue(attachment);
   },
 });

@@ -1,7 +1,17 @@
 // Description: Application controller that wires UI, storage, grid rendering, tabs, formulas, and AI updates.
 import { rpc } from '../../../../lib/rpc-client.js';
 import { normalizeAttachmentThumbnails } from '../../../lib/attachment-thumbnails.js';
+import {
+  CELL_STATUSES,
+  getCellStatusName,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
+import { buildCellRuntimePatch } from '../../../lib/runtime-results.js';
 import { parseCellReferenceParts } from '../../../lib/cell-reference.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../../../engine/attachment-source.js';
 import { collectAppUiStateSnapshot as collectAppUiStateSnapshotRuntime } from './ui-snapshot-runtime.js';
 import {
   initializeSpreadsheetAppState as initializeSpreadsheetAppRuntimeRuntime,
@@ -66,31 +76,26 @@ export function serializeAttachmentSource(payload) {
   var normalizedThumbnails = normalizeAttachmentThumbnails(
     payload && payload.thumbnails,
   );
-  return (
-    '__ATTACHMENT__:' +
-    JSON.stringify({
-      name: String((payload && payload.name) || ''),
-      type: String((payload && payload.type) || ''),
-      content: String((payload && payload.content) || ''),
-      contentArtifactId: String((payload && payload.contentArtifactId) || ''),
-      binaryArtifactId: String((payload && payload.binaryArtifactId) || ''),
-      downloadUrl: String((payload && payload.downloadUrl) || ''),
-      previewUrl: String((payload && payload.previewUrl) || ''),
-      info: String((payload && payload.info) || ''),
-      ...(normalizedThumbnails ? { thumbnails: normalizedThumbnails } : {}),
-      statusText: String((payload && payload.statusText) || ''),
-      error: String((payload && payload.error) || ''),
-      startedAt: String((payload && payload.startedAt) || ''),
-      sheetDocumentId: String((payload && payload.sheetDocumentId) || ''),
-      sheetId: String((payload && payload.sheetId) || ''),
-      cellId: String((payload && payload.cellId) || '').toUpperCase(),
-      attachmentRequestId: String(
-        (payload && payload.attachmentRequestId) || '',
-      ),
-      pending: !!(payload && payload.pending),
-      converting: !!(payload && payload.converting),
-    })
-  );
+  return buildAttachmentSourceValue({
+    name: String((payload && payload.name) || ''),
+    type: String((payload && payload.type) || ''),
+    content: String((payload && payload.content) || ''),
+    contentArtifactId: String((payload && payload.contentArtifactId) || ''),
+    binaryArtifactId: String((payload && payload.binaryArtifactId) || ''),
+    downloadUrl: String((payload && payload.downloadUrl) || ''),
+    previewUrl: String((payload && payload.previewUrl) || ''),
+    info: String((payload && payload.info) || ''),
+    ...(normalizedThumbnails ? { thumbnails: normalizedThumbnails } : {}),
+    statusText: String((payload && payload.statusText) || ''),
+    error: String((payload && payload.error) || ''),
+    startedAt: String((payload && payload.startedAt) || ''),
+    sheetDocumentId: String((payload && payload.sheetDocumentId) || ''),
+    sheetId: String((payload && payload.sheetId) || ''),
+    cellId: String((payload && payload.cellId) || '').toUpperCase(),
+    attachmentRequestId: String((payload && payload.attachmentRequestId) || ''),
+    pending: !!(payload && payload.pending),
+    converting: !!(payload && payload.converting),
+  });
 }
 
 function normalizeChannelSendRecipients(value) {
@@ -310,18 +315,7 @@ export class SpreadsheetApp {
   }
 
   parseAttachmentSource(rawValue) {
-    var raw = String(rawValue == null ? '' : rawValue);
-    var prefix = raw.indexOf('__ATTACHMENT__:') === 0
-      ? '__ATTACHMENT__:'
-      : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
-    if (!prefix) return null;
-    try {
-      var parsed = JSON.parse(raw.substring(prefix.length));
-      if (!parsed || typeof parsed !== 'object') return null;
-      return parsed;
-    } catch (e) {
-      return null;
-    }
+    return parseAttachmentSourceValue(rawValue);
   }
 
   buildAttachmentSource(payload) {
@@ -484,7 +478,7 @@ export class SpreadsheetApp {
     this.storage.setCellRuntimeState(this.activeSheetId, normalizedCellId, {
       value: pendingMessage,
       displayValue: pendingMessage,
-      state: 'pending',
+      state: getCellStatusName(CELL_STATUSES.PENDING),
       error: '',
     });
     this.renderCurrentSheetFromStorage();
@@ -498,7 +492,7 @@ export class SpreadsheetApp {
         this.storage.setCellRuntimeState(this.activeSheetId, normalizedCellId, {
           value: resolvedMessage,
           displayValue: resolvedMessage,
-          state: 'resolved',
+          state: getCellStatusName(CELL_STATUSES.RESOLVED),
           error: '',
         });
         this.renderCurrentSheetFromStorage();
@@ -508,12 +502,13 @@ export class SpreadsheetApp {
           (error && (error.reason || error.message)) ||
             'Failed to send channel message',
         ).trim();
-        this.storage.setCellRuntimeState(this.activeSheetId, normalizedCellId, {
-          value: '#ERROR',
-          displayValue: '#ERROR',
-          state: 'error',
-          error: message,
-        });
+        this.storage.setCellRuntimeState(
+          this.activeSheetId,
+          normalizedCellId,
+          buildCellRuntimePatch({
+            error: message || 'Failed to send channel message',
+          }),
+        );
         this.renderCurrentSheetFromStorage();
       });
     return true;
@@ -538,7 +533,11 @@ export class SpreadsheetApp {
       var binding = self.getCellChannelBinding(cellId);
       if (!binding || binding.mode !== 'send' || !binding.id) return;
       var record = getCellRecordForBinding(self, self.activeSheetId, cellId);
-      if (!record || String(record.state || '') === 'pending' || String(record.error || '')) {
+      var recordState = normalizeCellStatusCode(
+        record && record.state,
+        CELL_STATUSES.EMPTY,
+      );
+      if (!record || recordState === CELL_STATUSES.PENDING || String(record.error || '')) {
         return;
       }
       var attachment = resolveAttachmentFromCellRecord(self, record);

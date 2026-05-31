@@ -1,3 +1,5 @@
+import { WORKBOOK_SYNC_LIFECYCLES } from '../../../lib/cell-state.js';
+
 export function getWorkbookSyncKey(sheetData) {
   const sheet =
     sheetData && typeof sheetData === 'object' ? sheetData : null;
@@ -13,7 +15,7 @@ export function getWorkbookSyncKey(sheetData) {
 export function createInitialWorkbookSyncState(input) {
   const bootstrap = input && typeof input === 'object' ? input : {};
   return {
-    lifecycle: 'booting',
+    lifecycle: WORKBOOK_SYNC_LIFECYCLES.BOOTING,
     documentRevision: String(bootstrap.documentRevision || ''),
     runtimeRevision: String(bootstrap.runtimeRevision || ''),
     appliedSyncKey: String(bootstrap.appliedSyncKey || ''),

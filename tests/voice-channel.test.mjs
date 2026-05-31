@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
 import { connectToPostgresTestDatabase } from './helpers/postgres-test-db.mjs';
+import { installDefaultSettingsMutationLock } from './helpers/default-settings-lock.mjs';
 import { defineModel } from '../lib/orm.js';
 import {
   AppSettings,
@@ -26,6 +27,7 @@ import {
 } from '../imports/api/channels/server/handlers/voice.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+installDefaultSettingsMutationLock(test);
 const TestSheets = defineModel('sheets');
 process.env.METACELLS_VOICE_CALLS_ENABLED ||= '1';
 

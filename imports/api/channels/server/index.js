@@ -25,6 +25,7 @@ import {
 import { getRegisteredChannelHandlerById } from './handlers/index.js';
 import { publishServerEvent } from '../../../../server/ws-events.js';
 import { logChannelServerMessage } from './logging.js';
+import { CHANNEL_AUTH_STATES, CHANNEL_STATUSES } from '../../../lib/cell-state.js';
 
 const activeChannelPolls = new Set();
 const activeChannelSubscriptions = new Map();
@@ -362,7 +363,7 @@ async function applyChannelEvent(channel, payload, nextUid) {
 
   const savedEvent = await insertChannelEvent(normalizedMessage);
   await saveChannelRuntimeState(channel.id, {
-    status: 'connected',
+    status: CHANNEL_STATUSES.CONNECTED,
     watchError: '',
     lastEventId: String((savedEvent && savedEvent._id) || ''),
     lastEventPreview: buildChannelEventPreview(savedEvent),
@@ -501,7 +502,7 @@ async function pollSingleChannel(channel) {
         lastSeenUid,
       });
       await saveChannelRuntimeState(channelId, {
-        status: 'connected',
+        status: CHANNEL_STATUSES.CONNECTED,
         watchError: '',
         lastSeenUid,
         lastPolledAt: new Date(),
@@ -555,7 +556,7 @@ async function pollSingleChannel(channel) {
       message,
     });
     await saveChannelRuntimeState(channelId, {
-      status: 'error',
+      status: CHANNEL_STATUSES.ERROR,
       watchError: message,
       lastPolledAt: new Date(),
     });
@@ -750,7 +751,7 @@ async function ensureChannelSubscription(channel) {
           message,
         });
         await saveChannelRuntimeState(channelId, {
-          status: 'error',
+          status: CHANNEL_STATUSES.ERROR,
           watchError: message,
           lastPolledAt: new Date(),
         });
@@ -759,7 +760,7 @@ async function ensureChannelSubscription(channel) {
       onState: async (state) => {
         const source = state && typeof state === 'object' ? state : {};
         await saveChannelRuntimeState(channelId, {
-          status: 'connected',
+          status: CHANNEL_STATUSES.CONNECTED,
           watchError: '',
           ...(Object.prototype.hasOwnProperty.call(source, 'lastSeenUid')
             ? { lastSeenUid: Number(source.lastSeenUid) || 0 }
@@ -1132,9 +1133,9 @@ registerAIQueueSheetRuntimeHooks({
           {
             $set: {
               'communicationChannels.$.status':
-                result && result.ok ? 'connected' : 'error',
+                result && result.ok ? CHANNEL_STATUSES.CONNECTED : CHANNEL_STATUSES.ERROR,
               'communicationChannels.$.authState':
-                result && result.ok ? 'connected' : 'error',
+                result && result.ok ? CHANNEL_AUTH_STATES.CONNECTED : CHANNEL_AUTH_STATES.ERROR,
               'communicationChannels.$.authUpdatedAt': new Date(),
               'communicationChannels.$.authError':
                 result && result.ok
@@ -1171,8 +1172,8 @@ registerAIQueueSheetRuntimeHooks({
           },
           {
             $set: {
-              'communicationChannels.$.status': 'error',
-              'communicationChannels.$.authState': 'error',
+              'communicationChannels.$.status': CHANNEL_STATUSES.ERROR,
+              'communicationChannels.$.authState': CHANNEL_AUTH_STATES.ERROR,
               'communicationChannels.$.authUpdatedAt': new Date(),
               'communicationChannels.$.authError': message,
               'communicationChannels.$.lastTestAt': new Date(),

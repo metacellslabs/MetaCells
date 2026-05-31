@@ -3,10 +3,18 @@ import {
   getAIResultMode,
   getAISpillPromptControlsFromMeta,
 } from '../lib/ai-formula.js';
-import { normalizeCellState } from '../lib/cell-state.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  CELL_STATUSES,
+  getAttachmentLifecycle,
+  getCellStatusName,
+  normalizeCellState,
+  normalizeCellStatusCode,
+} from '../lib/cell-state.js';
 import {
   parseWorkbookCacheRef,
 } from '../api/workbook-cache/ref.js';
+import { parseAttachmentSourceValue } from './attachment-source.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -30,8 +38,16 @@ function shouldPreferTopLevelResolvedCell(cell, runtime) {
   if (!isPlainObject(cell) || !isPlainObject(runtime)) return false;
   var runtimeState = normalizeCellState(runtime.state, '');
   var cellState = normalizeCellState(cell.state, '');
-  if (cellState !== 'resolved') return false;
-  if (runtimeState && runtimeState !== 'stale' && runtimeState !== 'pending') return false;
+  var runtimeStatus = normalizeCellStatusCode(runtimeState, CELL_STATUSES.EMPTY);
+  var cellStatus = normalizeCellStatusCode(cellState, CELL_STATUSES.EMPTY);
+  if (cellStatus !== CELL_STATUSES.RESOLVED) return false;
+  if (
+    runtimeStatus !== CELL_STATUSES.EMPTY &&
+    runtimeStatus !== CELL_STATUSES.STALE &&
+    runtimeStatus !== CELL_STATUSES.PENDING
+  ) {
+    return false;
+  }
   return (
     hasMeaningfulText(cell.value) ||
     hasMeaningfulText(cell.displayValue) ||
@@ -44,7 +60,12 @@ function shouldHealLegacyStaleFormulaState(cell, runtime) {
   var raw = String(cell.source || '');
   var meta = isPlainObject(cell.meta) ? cell.meta : null;
   if (!raw || !(getAIResultMode(raw, meta) || raw.charAt(0) === '=')) return false;
-  if (normalizeCellState(cell.state, '') !== 'stale') return false;
+  if (
+    normalizeCellStatusCode(cell.state, CELL_STATUSES.EMPTY) !==
+    CELL_STATUSES.STALE
+  ) {
+    return false;
+  }
   if (String((runtime && runtime.error) || cell.error || '').trim()) return false;
   var dependencySignature = String(
     runtime && runtime.dependencySignature != null
@@ -135,14 +156,8 @@ function deepClone(value) {
 }
 
 function parseAttachmentSource(source) {
-  var raw = String(source == null ? '' : source);
-  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
-  try {
-    var parsed = JSON.parse(raw.substring('__ATTACHMENT__:'.length));
-    return isPlainObject(parsed) ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  var parsed = parseAttachmentSourceValue(source);
+  return isPlainObject(parsed) ? parsed : null;
 }
 
 function syncTopLevelRuntimeFields(cellValue) {
@@ -166,7 +181,7 @@ function syncTopLevelRuntimeFields(cellValue) {
 function isPendingAttachmentSource(source) {
   var attachment = parseAttachmentSource(source);
   if (!attachment) return false;
-  return attachment.pending === true || attachment.converting === true;
+  return getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING;
 }
 
 function getAttachmentErrorText(source) {
@@ -216,6 +231,18 @@ function normalizeChannelBinding(binding) {
     label: label,
     mode: mode,
     eventMode: mode,
+  };
+}
+
+function normalizeSpillBlocked(value) {
+  var source = isPlainObject(value) ? value : null;
+  if (!source) return null;
+  var cellId = String(source.cellId || '').trim().toUpperCase();
+  if (!cellId) return null;
+  return {
+    cellId: cellId,
+    rowIndex: Number(source.rowIndex) || 0,
+    colIndex: Number(source.colIndex) || 0,
   };
 }
 
@@ -447,10 +474,10 @@ function normalizeCellRuntimeValue(cellValue, sourceType, sourceValue) {
         : raw,
     state:
       sourceType === 'formula'
-        ? String(runtime.state || cell.state || 'stale')
+        ? String(runtime.state || cell.state || getCellStatusName(CELL_STATUSES.STALE))
         : isPendingAttachmentSource(raw)
-          ? 'pending'
-          : 'resolved',
+          ? getCellStatusName(CELL_STATUSES.PENDING)
+          : getCellStatusName(CELL_STATUSES.RESOLVED),
     error: sourceType === 'formula' ? String(runtime.error || cell.error || '') : '',
     generatedBy: String(runtime.generatedBy || cell.generatedBy || ''),
     lastProcessedChannelEventIds: isPlainObject(
@@ -459,6 +486,7 @@ function normalizeCellRuntimeValue(cellValue, sourceType, sourceValue) {
       ? deepClone(runtime.lastProcessedChannelEventIds || cell.lastProcessedChannelEventIds)
       : {},
     channelFeedMeta: normalizeChannelFeedMeta(runtime.channelFeedMeta || cell.channelFeedMeta),
+    spillBlocked: normalizeSpillBlocked(runtime.spillBlocked || cell.spillBlocked),
     computedVersion: Number(runtime.computedVersion || cell.computedVersion) || 0,
     dependencyVersion: Number(runtime.dependencyVersion || cell.dependencyVersion) || 0,
     dependencySignature: String(
@@ -545,7 +573,7 @@ function normalizeCellRecord(source, previousCell, metaValue) {
   var channelBinding = normalizeChannelBinding(prev.channelBinding);
   var runtime = normalizeCellRuntimeValue(prev, sourceType, nextSource);
   if (sourceType === 'formula' && sourceChanged) {
-    runtime.state = 'stale';
+    runtime.state = getCellStatusName(CELL_STATUSES.STALE);
     runtime.error = '';
     runtime.value = String(prev.value || '');
     runtime.displayValue = String(
@@ -558,10 +586,10 @@ function normalizeCellRecord(source, previousCell, metaValue) {
   } else if (sourceType === 'raw') {
     var attachmentError = getAttachmentErrorText(nextSource);
     runtime.state = isPendingAttachment
-      ? 'pending'
+      ? getCellStatusName(CELL_STATUSES.PENDING)
       : attachmentError
-        ? 'error'
-        : 'resolved';
+        ? getCellStatusName(CELL_STATUSES.FAILED)
+        : getCellStatusName(CELL_STATUSES.RESOLVED);
     runtime.error = attachmentError;
     runtime.value = nextSource;
     runtime.displayValue = nextSource;
@@ -815,7 +843,10 @@ export class WorkbookStorageAdapter {
       : '';
     if (
       aiResultMode === 'value' &&
-      String(this.getCellState(sheetId, cellId) || '') === 'resolved' &&
+      normalizeCellStatusCode(
+        this.getCellState(sheetId, cellId),
+        CELL_STATUSES.EMPTY,
+      ) === CELL_STATUSES.RESOLVED &&
       hasMeaningfulText(computedValue)
     ) {
       var visiblePrompt = getVisibleAIPrompt(raw, meta);
@@ -872,7 +903,7 @@ export class WorkbookStorageAdapter {
       return getTextValue(cell.state);
     }
     if (shouldHealLegacyStaleFormulaState(cell, runtime)) {
-      return 'resolved';
+      return getCellStatusName(CELL_STATUSES.RESOLVED);
     }
     if (runtime && Object.prototype.hasOwnProperty.call(runtime, 'state')) {
       return String(runtime.state || '');
@@ -1337,7 +1368,7 @@ export class WorkbookStorageAdapter {
       cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
     }
     var nextValue = String(value == null ? '' : value);
-    var nextState = String(state || 'resolved');
+    var nextState = String(state || getCellStatusName(CELL_STATUSES.RESOLVED));
     var nextError = String(errorMessage || '');
     var nextDisplayValue = Object.prototype.hasOwnProperty.call(details, 'displayValue')
       ? String(details.displayValue == null ? '' : details.displayValue)
@@ -1345,12 +1376,17 @@ export class WorkbookStorageAdapter {
     var nextSignature = Object.prototype.hasOwnProperty.call(details, 'dependencySignature')
       ? String(details.dependencySignature || '')
       : String(cell.dependencySignature || '');
+    var nextSpillBlocked = Object.prototype.hasOwnProperty.call(details, 'spillBlocked')
+      ? normalizeSpillBlocked(details.spillBlocked)
+      : normalizeSpillBlocked(cell.runtime && cell.runtime.spillBlocked);
     var noComputedChange =
       String(cell.value || '') === nextValue &&
       String((cell.runtime && cell.runtime.displayValue) || '') === nextDisplayValue &&
       String(cell.state || '') === nextState &&
       String((cell.runtime && cell.runtime.error) || '') === nextError &&
-      String(cell.dependencySignature || '') === nextSignature;
+      String(cell.dependencySignature || '') === nextSignature &&
+      stableSerialize(normalizeSpillBlocked(cell.runtime && cell.runtime.spillBlocked)) ===
+        stableSerialize(nextSpillBlocked);
     if (noComputedChange) {
       return;
     }
@@ -1373,6 +1409,10 @@ export class WorkbookStorageAdapter {
     }
     cell.runtime.dependencyVersion = cell.dependencyVersion;
     cell.runtime.dependencySignature = cell.dependencySignature;
+    if (Object.prototype.hasOwnProperty.call(details, 'spillBlocked')) {
+      cell.spillBlocked = nextSpillBlocked;
+      cell.runtime.spillBlocked = nextSpillBlocked;
+    }
     syncTopLevelRuntimeFields(cell);
     sheet.cells[id] = cell;
   }
@@ -1439,6 +1479,14 @@ export class WorkbookStorageAdapter {
       if (
         stableSerialize(cell.channelBinding || null) !==
         stableSerialize(normalizeChannelBinding(next.channelBinding))
+      ) {
+        hasRuntimeChange = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'spillBlocked')) {
+      if (
+        stableSerialize(normalizeSpillBlocked(cell.runtime && cell.runtime.spillBlocked)) !==
+        stableSerialize(normalizeSpillBlocked(next.spillBlocked))
       ) {
         hasRuntimeChange = true;
       }
@@ -1516,6 +1564,10 @@ export class WorkbookStorageAdapter {
     }
     if (Object.prototype.hasOwnProperty.call(next, 'channelBinding')) {
       cell.channelBinding = normalizeChannelBinding(next.channelBinding);
+    }
+    if (Object.prototype.hasOwnProperty.call(next, 'spillBlocked')) {
+      cell.spillBlocked = normalizeSpillBlocked(next.spillBlocked);
+      cell.runtime.spillBlocked = cell.spillBlocked;
     }
     if (Object.prototype.hasOwnProperty.call(next, 'computedVersion')) {
       cell.computedVersion = Number(next.computedVersion) || 0;

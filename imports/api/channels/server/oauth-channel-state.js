@@ -3,6 +3,10 @@ import {
   DEFAULT_SETTINGS_ID,
   findSettingsDocByChannelId,
 } from '../../settings/index.js';
+import {
+  CHANNEL_AUTH_STATES,
+  CHANNEL_STATUSES,
+} from '../../../lib/cell-state.js';
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
@@ -50,9 +54,9 @@ export async function updateOauthChannelState(channelId, patch = {}) {
 export async function markOauthChannelInProgress(channelId, patch = {}) {
   const source = patch && typeof patch === 'object' ? patch : {};
   return updateOauthChannelState(channelId, {
-    status: 'oauth-in-progress',
+    status: CHANNEL_STATUSES.OAUTH_IN_PROGRESS,
     authType: normalizeText(source.authType) || 'oauth',
-    authState: 'oauth-in-progress',
+    authState: CHANNEL_AUTH_STATES.OAUTH_IN_PROGRESS,
     authUpdatedAt: source.authUpdatedAt || new Date(),
     authError: normalizeText(source.authError),
     ...source,
@@ -62,9 +66,9 @@ export async function markOauthChannelInProgress(channelId, patch = {}) {
 export async function markOauthChannelConnected(channelId, patch = {}) {
   const source = patch && typeof patch === 'object' ? patch : {};
   return updateOauthChannelState(channelId, {
-    status: 'connected',
+    status: CHANNEL_STATUSES.CONNECTED,
     authType: normalizeText(source.authType) || 'oauth',
-    authState: 'connected',
+    authState: CHANNEL_AUTH_STATES.CONNECTED,
     authUpdatedAt: source.authUpdatedAt || new Date(),
     authError: '',
     accountKey: normalizeText(source.accountKey),
@@ -79,9 +83,9 @@ export async function markOauthChannelConnected(channelId, patch = {}) {
 export async function markOauthChannelError(channelId, message, patch = {}) {
   const source = patch && typeof patch === 'object' ? patch : {};
   return updateOauthChannelState(channelId, {
-    status: 'error',
+    status: CHANNEL_STATUSES.ERROR,
     authType: normalizeText(source.authType) || 'oauth',
-    authState: 'error',
+    authState: CHANNEL_AUTH_STATES.ERROR,
     authUpdatedAt: source.authUpdatedAt || new Date(),
     authError: normalizeText(message),
     ...source,

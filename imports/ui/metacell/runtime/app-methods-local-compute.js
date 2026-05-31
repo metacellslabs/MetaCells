@@ -22,6 +22,16 @@ import {
 } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
+import { RUNTIME_VALUE_MARKERS } from '../../../lib/runtime-results.js';
+import {
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  getCellStatusName,
+  isRuntimeInvocationPending,
+  isRuntimePendingPlaceholder,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
 
 var SHEET_MENTION_REFERENCE_PATTERN = new RegExp(
   `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
@@ -53,7 +63,9 @@ export function installLocalComputeMethods(SpreadsheetApp) {
       typeof app.aiService.getMode === 'function'
         ? String(app.aiService.getMode() || '')
         : '';
-    return mode === 'manual' ? '(manual: click Update)' : '...';
+    return mode === 'manual'
+      ? runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED)
+      : runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
   }
 
   function primeAsyncFormulaPendingUi(app, cellId, rawValue) {
@@ -77,7 +89,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
         raw: rawValue,
         storedDisplay: placeholder,
         storedComputed: placeholder,
-        cellState: 'pending',
+        cellState: getCellStatusName(CELL_STATUSES.PENDING),
         errorHint: '',
         generatedBy: app.storage.getGeneratedCellSource(
           app.activeSheetId,
@@ -146,10 +158,14 @@ export function installLocalComputeMethods(SpreadsheetApp) {
           ? app.isFormulaLikeRawValue(dependencyRaw)
           : !!dependencyRaw && dependencyRaw.charAt(0) === '=';
       if (!dependencyIsFormula) continue;
-      var dependencyState = String(
-        app.storage.getCellState(ref.sheetId, ref.cellId) || '',
-      ).toLowerCase();
-      if (dependencyState !== 'pending' && dependencyState !== 'stale') continue;
+      var dependencyState = normalizeCellStatusCode(
+        app.storage.getCellState(ref.sheetId, ref.cellId),
+        CELL_STATUSES.EMPTY,
+      );
+      if (
+        dependencyState !== CELL_STATUSES.PENDING &&
+        dependencyState !== CELL_STATUSES.STALE
+      ) continue;
       waitingRefs.push('@' + normalizeCellReference(ref.cellId));
     }
     return waitingRefs;
@@ -165,7 +181,7 @@ export function installLocalComputeMethods(SpreadsheetApp) {
     if (!isFormulaLike) return '';
     var waitingRefs = collectWaitingDependencyRefs(app, sheetId, raw);
     if (!waitingRefs.length) return '';
-    return '...waiting';
+    return runtimeStatusText(RUNTIME_STATUS_CODES.WAITING);
   }
 
   function applyLocalSyncTarget(app, sourceKey) {
@@ -198,31 +214,39 @@ export function installLocalComputeMethods(SpreadsheetApp) {
         );
       });
       var nextValue = String(value == null ? '' : value);
+      var spillBlocked = null;
       if (Object.prototype.hasOwnProperty.call(runtimeMeta, 'spillMatrix')) {
         app.storage.clearGeneratedCellsBySource(parsed.sheetId, parsed.cellId);
         if (
           Array.isArray(runtimeMeta.spillMatrix) &&
           runtimeMeta.spillMatrix.length
         ) {
-          app.formulaEngine.spillMatrixToSheet(
+          var spillResult = app.formulaEngine.spillMatrixToSheet(
             parsed.sheetId,
             parsed.cellId,
             runtimeMeta.spillMatrix,
             { preserveSourceCell: true },
           );
+          if (spillResult && spillResult.blockedAtCellId) {
+            spillBlocked = {
+              cellId: String(spillResult.blockedAtCellId || '').toUpperCase(),
+              rowIndex: Number(spillResult.blockedRowIndex),
+              colIndex: Number(spillResult.blockedColIndex),
+            };
+          }
         }
       }
       var nextState =
-        nextValue === '...' ||
-        (runtimeMeta.actionFormulaInvocation &&
-          runtimeMeta.actionFormulaInvocation.pending === true)
-          ? 'pending'
-          : 'resolved';
-      if (nextState === 'pending') {
+        isRuntimePendingPlaceholder(nextValue) ||
+        isRuntimeInvocationPending(runtimeMeta.actionFormulaInvocation)
+          ? CELL_STATUSES.PENDING
+          : CELL_STATUSES.RESOLVED;
+      if (nextState === CELL_STATUSES.PENDING) {
         applyPendingRuntimeState(app, {
           sheetId: parsed.sheetId,
           cellId: parsed.cellId,
           placeholder: String(runtimeMeta.displayValue || nextValue),
+          spillBlocked: spillBlocked,
         });
       } else {
         applyResolvedRuntimeState(app, {
@@ -230,11 +254,12 @@ export function installLocalComputeMethods(SpreadsheetApp) {
           cellId: parsed.cellId,
           value: nextValue,
           displayValue: String(runtimeMeta.displayValue || nextValue),
+          spillBlocked: spillBlocked,
         });
       }
     } catch (error) {
       var message = String(error && error.message ? error.message : error || '');
-      if (message === '#SELECT_FILE') {
+      if (message === RUNTIME_VALUE_MARKERS.SELECT_FILE) {
         applyResolvedRuntimeState(app, {
           sheetId: parsed.sheetId,
           cellId: parsed.cellId,
@@ -244,16 +269,14 @@ export function installLocalComputeMethods(SpreadsheetApp) {
         return;
       }
       var displayValue =
-        message === '#SELECT_FILE'
-          ? '#SELECT_FILE'
-          : message.indexOf('#REF!') === 0
-            ? '#REF!'
-            : '#ERROR';
+        message.indexOf(RUNTIME_VALUE_MARKERS.REF) === 0
+          ? RUNTIME_VALUE_MARKERS.REF
+          : '';
       applyErrorRuntimeState(app, {
         sheetId: parsed.sheetId,
         cellId: parsed.cellId,
-        value: displayValue,
-        error: message || displayValue,
+        ...(displayValue ? { value: displayValue } : {}),
+        error: message || displayValue || 'Formula evaluation failed',
       });
     }
   }
@@ -333,13 +356,13 @@ export function installLocalComputeMethods(SpreadsheetApp) {
             this.storage.clearGeneratedCellsBySource(parsed.sheetId, parsed.cellId);
           }
         }
-        var nextState = { state: 'stale', error: '' };
+        var nextState = { state: getCellStatusName(CELL_STATUSES.STALE), error: '' };
         if (this.isExplicitAsyncFormulaRaw(raw)) {
           var placeholder = getAsyncFormulaPlaceholder(this);
           nextState = {
             value: placeholder,
             displayValue: placeholder,
-            state: 'pending',
+            state: getCellStatusName(CELL_STATUSES.PENDING),
             error: '',
           };
         }
@@ -374,7 +397,11 @@ export function installLocalComputeMethods(SpreadsheetApp) {
           cellId: parsed.cellId,
           value: placeholder,
           displayValue: placeholder,
-          state: this.isExplicitAsyncFormulaRaw(raw) ? 'pending' : 'stale',
+          state: getCellStatusName(
+            this.isExplicitAsyncFormulaRaw(raw)
+              ? CELL_STATUSES.PENDING
+              : CELL_STATUSES.STALE,
+          ),
           error: '',
           createdAt: Date.now(),
           expiresAt: expiresAt,

@@ -1,5 +1,12 @@
 import { rpc } from '../../../../lib/rpc-client.js';
 
+export const HYDRATED_CELL_TEXT_PURPOSES = Object.freeze({
+  DISPLAY_TEXT: 'displayText',
+  COMPUTED_PAYLOAD: 'computedPayload',
+  SOURCE_DRAFT: 'sourceDraft',
+  MATERIALIZED_ARTIFACT_CONTENT: 'materializedArtifactContent',
+});
+
 export function getLocalCellRecord(app, sheetId, cellId) {
   if (
     !app ||
@@ -114,6 +121,23 @@ function resolveHydratedPayloadValue(payload, fallbackValue) {
   return String(fallbackValue == null ? '' : fallbackValue);
 }
 
+function normalizeHydratedCellTextPurpose(options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var purpose = String(opts.purpose || '').trim();
+  var allowed = HYDRATED_CELL_TEXT_PURPOSES;
+  if (
+    purpose === allowed.DISPLAY_TEXT ||
+    purpose === allowed.COMPUTED_PAYLOAD ||
+    purpose === allowed.SOURCE_DRAFT ||
+    purpose === allowed.MATERIALIZED_ARTIFACT_CONTENT
+  ) {
+    return purpose;
+  }
+  return opts.preferDisplayValue === true
+    ? allowed.DISPLAY_TEXT
+    : allowed.COMPUTED_PAYLOAD;
+}
+
 export function loadHydratedCellText(
   app,
   sheetId,
@@ -124,8 +148,12 @@ export function loadHydratedCellText(
 ) {
   var fallback = String(fallbackValue == null ? '' : fallbackValue);
   var opts = options && typeof options === 'object' ? options : {};
+  var purpose = normalizeHydratedCellTextPurpose(opts);
   var normalizedSheetId = String(sheetId || '');
   var normalizedCellId = String(cellId || '').toUpperCase();
+  if (purpose === HYDRATED_CELL_TEXT_PURPOSES.SOURCE_DRAFT) {
+    return Promise.resolve(fallback);
+  }
   if (!app || !app.sheetDocumentId || !normalizedSheetId || !normalizedCellId) {
     return Promise.resolve(fallback);
   }
@@ -205,7 +233,7 @@ export function loadHydratedCellText(
       if (!cellContent) return fallback;
       if (
         String(preferredFieldKey || '') === 'displayValue' ||
-        opts.preferDisplayValue === true
+        purpose === HYDRATED_CELL_TEXT_PURPOSES.DISPLAY_TEXT
       ) {
         return String(
           cellContent.displayValue || cellContent.value || fallback || '',

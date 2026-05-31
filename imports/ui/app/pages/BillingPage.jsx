@@ -1,42 +1,38 @@
+import { t } from "../../i18n/index.js";
 import { useEffect, useMemo, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
+import { BILLING_SESSION_STATUSES } from '../../../lib/cell-state.js';
 import { Link, useLocation, useNavigate, useSearchParam } from '../router.jsx';
 import { AppPageTemplate } from '../components/AppPageTemplate.jsx';
 import { MainAppHeader } from '../components/MainAppHeader.jsx';
 import './billing-page.css';
-
 function formatMoney(cents, currency = 'eur') {
   const amount = (Number(cents) || 0) / 100;
   try {
     return new Intl.NumberFormat(undefined, {
       style: 'currency',
-      currency: String(currency || 'eur').toUpperCase(),
+      currency: String(currency || 'eur').toUpperCase()
     }).format(amount);
   } catch (_error) {
     return `${amount.toFixed(2)} ${String(currency || 'eur').toUpperCase()}`;
   }
 }
-
 function centsToEurosInput(cents) {
   const numeric = Number(cents) || 0;
   return String(Math.max(0, numeric / 100));
 }
-
 function eurosInputToCents(value) {
   return Math.round((Number(value) || 0) * 100);
 }
-
 function formatDate(value) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
   return date.toLocaleString();
 }
-
 function normalizeList(value) {
   return Array.isArray(value) ? value : [];
 }
-
 function normalizeMobileBillingReturnTo(value) {
   const raw = String(value || '').trim();
   if (!raw) return '';
@@ -54,55 +50,54 @@ function normalizeMobileBillingReturnTo(value) {
     return '';
   }
 }
-
 function normalizeRelativePath(value, fallback = '/') {
   const normalized = String(value == null ? '' : value).trim();
   if (!normalized || !normalized.startsWith('/') || normalized.startsWith('//')) return fallback;
   return normalized;
 }
-
 function useBillingData() {
   const [state, setState] = useState({
     summary: null,
     usage: [],
     ledger: [],
     loading: true,
-    error: '',
+    error: ''
   });
-
   const refresh = () => {
-    setState((current) => ({ ...current, loading: true, error: '' }));
-    Promise.all([
-      rpc('billing.getAccountSummary'),
-      rpc('billing.listUsage', 100),
-      rpc('billing.listLedger', 100),
-    ])
-      .then(([summary, usage, ledger]) => {
-        setState({
-          summary,
-          usage: normalizeList(usage),
-          ledger: normalizeList(ledger),
-          loading: false,
-          error: '',
-        });
-      })
-      .catch((error) => {
-        setState((current) => ({
-          ...current,
-          loading: false,
-          error: String((error && (error.reason || error.message)) || 'Failed to load billing.'),
-        }));
+    setState(current => ({
+      ...current,
+      loading: true,
+      error: ''
+    }));
+    Promise.all([rpc('billing.getAccountSummary'), rpc('billing.listUsage', 100), rpc('billing.listLedger', 100)]).then(([summary, usage, ledger]) => {
+      setState({
+        summary,
+        usage: normalizeList(usage),
+        ledger: normalizeList(ledger),
+        loading: false,
+        error: ''
       });
+    }).catch(error => {
+      setState(current => ({
+        ...current,
+        loading: false,
+        error: String(error && (error.reason || error.message) || 'Failed to load billing.')
+      }));
+    });
   };
-
   useEffect(() => {
     refresh();
   }, []);
-
-  return { ...state, refresh };
+  return {
+    ...state,
+    refresh
+  };
 }
-
-function BillingShell({ title, subtitle, children }) {
+function BillingShell({
+  title,
+  subtitle,
+  children
+}) {
   useEffect(() => {
     document.body.classList.add('route-home');
     document.body.classList.remove('route-sheet');
@@ -110,233 +105,158 @@ function BillingShell({ title, subtitle, children }) {
       document.body.classList.remove('route-home');
     };
   }, []);
-
-  return (
-    <AppPageTemplate
-      className="home-page billing-page"
-      headerClassName="home-card billing-shell-header app-page-shell-header"
-      bodyClassName="home-card app-page-shell-body billing-layout billing-layout--single-column"
-      sidebarClassName="billing-sidebar billing-sidebar--hidden"
-      contentClassName="app-page-shell-content billing-content"
-      header={
-        <MainAppHeader
-          headerActions={
-            <>
-              <Link className="home-secondary-link app-page-back-link" to="/run">
-                ← Back
-              </Link>
-              <Link className="home-secondary-link billing-header-link" to="/billing">
-                Balance
-              </Link>
-              <Link className="home-secondary-link billing-header-link" to="/settings?tab=billing">
-                Payments
-              </Link>
-              <Link className="home-secondary-link billing-header-link" to="/billing/usage">
-                Usage
-              </Link>
-              <Link className="home-primary-link billing-header-primary" to="/billing/top-up">
-                Top up
-              </Link>
-            </>
-          }
-          title={title}
-          subtitle={subtitle}
-        />
-      }
-      sidebar={null}
-      content={children}
-    />
-  );
+  return <AppPageTemplate className="home-page billing-page" headerClassName="home-card billing-shell-header app-page-shell-header" bodyClassName="home-card app-page-shell-body billing-layout billing-layout--single-column" sidebarClassName="billing-sidebar billing-sidebar--hidden" contentClassName="app-page-shell-content billing-content" header={<MainAppHeader headerActions={<>
+              <Link className="home-secondary-link app-page-back-link" to="/run">{t("action.backArrow")}</Link>
+              <Link className="home-secondary-link billing-header-link" to="/billing">{t("billing.balance")}</Link>
+              <Link className="home-secondary-link billing-header-link" to="/settings?tab=billing">{t("billing.payments")}</Link>
+              <Link className="home-secondary-link billing-header-link" to="/billing/usage">{t("nav.usage")}</Link>
+              <Link className="home-primary-link billing-header-primary" to="/billing/top-up">{t("action.topUp")}</Link>
+            </>} title={title} subtitle={subtitle} />} sidebar={null} content={children} />;
 }
-
 function getLedgerAmountSign(entry) {
-  const kind = String((entry && entry.kind) || '').trim().toLowerCase();
+  const kind = String(entry && entry.kind || '').trim().toLowerCase();
   if (kind === 'debit' || kind === 'reserve') return -1;
   return 1;
 }
-
 function getLedgerSignedAmount(entry) {
   return getLedgerAmountSign(entry) * (Number(entry && entry.amountCents) || 0);
 }
-
-function BillingOverview({ data }) {
+function BillingOverview({
+  data
+}) {
   const summary = data.summary || {};
   const account = summary.account || {};
   const currency = summary.currency || account.currency || 'eur';
-  const lowBalance =
-    Number(summary.availableCents || 0) <= Number(account.lowBalanceThresholdCents || 0);
-  const managedUsage = data.usage.filter((item) => item && item.managed === true);
-  const totalUsageCost = managedUsage.reduce(
-    (sum, item) => sum + (Number(item.costCents) || 0),
-    0,
-  );
-
-  return (
-    <BillingShell
-      title="Billing"
-      subtitle="Prepaid AI balance, managed-provider debits, and usage history."
-    >
+  const lowBalance = Number(summary.availableCents || 0) <= Number(account.lowBalanceThresholdCents || 0);
+  const managedUsage = data.usage.filter(item => item && item.managed === true);
+  const totalUsageCost = managedUsage.reduce((sum, item) => sum + (Number(item.costCents) || 0), 0);
+  return <BillingShell title={t("nav.billing")} subtitle={t("billing.overviewSubtitle")}>
       {data.error ? <section className="billing-notice">{data.error}</section> : null}
       <section className="billing-grid">
         <article className={`billing-panel ${lowBalance ? 'billing-panel-warning' : ''}`}>
-          <div className="billing-label">Available balance</div>
+          <div className="billing-label">{t("billing.availableBalance")}</div>
           <div className="billing-balance">{formatMoney(summary.availableCents, currency)}</div>
-          <p className="billing-muted">
-            Includes a {formatMoney(account.allowedOverdraftCents, currency)} overdraft allowance.
-          </p>
+          <p className="billing-muted">{t("billing.includes")}{formatMoney(account.allowedOverdraftCents, currency)}{t("billing.overdraftAllowance")}</p>
         </article>
         <article className="billing-panel">
-          <div className="billing-label">Reserved</div>
+          <div className="billing-label">{t("billing.reserved")}</div>
           <div className="billing-metric">{formatMoney(summary.reservedCents, currency)}</div>
-          <p className="billing-muted">Used later for video and call reserves.</p>
+          <p className="billing-muted">{t("billing.usedLaterVideoCallReserves")}</p>
         </article>
         <article className="billing-panel">
-          <div className="billing-label">Managed usage cost</div>
+          <div className="billing-label">{t("billing.managedUsageCost")}</div>
           <div className="billing-metric">{formatMoney(totalUsageCost, currency)}</div>
-          <p className="billing-muted">BYO/local provider usage is visible but not debited.</p>
+          <p className="billing-muted">{t("billing.bYOLocalProviderUsageVisibleBut")}</p>
         </article>
       </section>
 
       <section className="billing-panel">
         <div className="billing-section-head">
-          <h2>Recent ledger</h2>
-          <Link className="billing-link" to="/billing/usage">
-            View usage
-          </Link>
+          <h2>{t("billing.recentLedger")}</h2>
+          <Link className="billing-link" to="/billing/usage">{t("billing.viewUsage")}</Link>
         </div>
         <LedgerTable entries={data.ledger.slice(0, 12)} currency={currency} />
       </section>
-    </BillingShell>
-  );
+    </BillingShell>;
 }
-
-function TopUpForm({ compact = false }) {
+function TopUpForm({
+  compact = false
+}) {
   const [returnToParam] = useSearchParam('return_to');
   const [amount, setAmount] = useState('5');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const amountCents = useMemo(() => Math.round((Number(amount) || 0) * 100), [amount]);
   const mobileReturnTo = useMemo(() => normalizeMobileBillingReturnTo(returnToParam), [returnToParam]);
-
-  const submit = async (event) => {
+  const submit = async event => {
     event.preventDefault();
     setSubmitting(true);
     setError('');
     try {
-      const session = await rpc(
-        'billing.createTopUpCheckoutSession',
-        amountCents,
-        mobileReturnTo ? { returnTo: mobileReturnTo } : {},
-      );
+      const session = await rpc('billing.createTopUpCheckoutSession', amountCents, mobileReturnTo ? {
+        returnTo: mobileReturnTo
+      } : {});
       if (session && session.checkoutUrl) {
         window.location.assign(session.checkoutUrl);
         return;
       }
       setError('Stripe did not return a checkout URL.');
     } catch (requestError) {
-      setError(
-        String(
-          (requestError && (requestError.reason || requestError.message)) ||
-            'Failed to create checkout session.',
-        ),
-      );
+      setError(String(requestError && (requestError.reason || requestError.message) || 'Failed to create checkout session.'));
     } finally {
       setSubmitting(false);
     }
   };
-
-  return (
-    <>
+  return <>
       <form className={`billing-form ${compact ? 'billing-form-compact' : ''}`} onSubmit={submit}>
         <label>
-          <span>Amount, EUR</span>
-          <input
-            type="number"
-            min="5"
-            step="1"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-          />
+          <span>{t("billing.amountEUR")}</span>
+          <input type="number" min="5" step="1" value={amount} onChange={event => setAmount(event.target.value)} />
         </label>
         <button className="billing-primary-button" type="submit" disabled={submitting || amountCents < 500}>
           {submitting ? 'Opening Stripe...' : 'Continue to Stripe Checkout'}
         </button>
       </form>
-      <p className="billing-muted">
-        Minimum top-up is 5 EUR. Apple Pay and Google Pay appear in Stripe Checkout when enabled for the account and device.
-      </p>
-      {mobileReturnTo ? (
-        <p className="billing-muted">After the payment is credited, this page returns to the mobile app.</p>
-      ) : null}
+      <p className="billing-muted">{t("billing.minimumTopUp5EURApple")}</p>
+      {mobileReturnTo ? <p className="billing-muted">{t("billing.afterPaymentCreditedPageReturnsMobile")}</p> : null}
       {error ? <p className="billing-error">{error}</p> : null}
-    </>
-  );
+    </>;
 }
-
-function PaymentsPage({ data }) {
-  return (
-    <BillingShell
-      title="Billing and payments"
-      subtitle="Track AI expenses, review payment history, and add prepaid balance."
-    >
+function PaymentsPage({
+  data
+}) {
+  return <BillingShell title={t("billing.billingPayments")} subtitle={t("billing.paymentsSubtitle")}>
       <BillingPaymentsContent data={data} />
-    </BillingShell>
-  );
+    </BillingShell>;
 }
-
-function BillingPaymentsContent({ data }) {
+function BillingPaymentsContent({
+  data
+}) {
   const summary = data.summary || {};
   const account = summary.account || {};
   const currency = summary.currency || account.currency || 'eur';
-  const debits = data.ledger.filter((entry) => String(entry && entry.kind).toLowerCase() === 'debit');
-  const credits = data.ledger.filter((entry) => String(entry && entry.kind).toLowerCase() === 'credit');
+  const debits = data.ledger.filter(entry => String(entry && entry.kind).toLowerCase() === 'debit');
+  const credits = data.ledger.filter(entry => String(entry && entry.kind).toLowerCase() === 'credit');
   const totalSpent = debits.reduce((sum, entry) => sum + (Number(entry.amountCents) || 0), 0);
   const totalPaid = credits.reduce((sum, entry) => sum + (Number(entry.amountCents) || 0), 0);
-  const managedUsage = data.usage.filter((item) => item && item.managed === true);
-  const recentUsageCost = managedUsage.reduce(
-    (sum, item) => sum + (Number(item.costCents) || 0),
-    0,
-  );
-
-  return (
-    <>
+  const managedUsage = data.usage.filter(item => item && item.managed === true);
+  const recentUsageCost = managedUsage.reduce((sum, item) => sum + (Number(item.costCents) || 0), 0);
+  return <>
       {data.error ? <section className="billing-notice">{data.error}</section> : null}
       <section className="billing-grid billing-grid-four">
         <article className="billing-panel">
-          <div className="billing-label">Available balance</div>
+          <div className="billing-label">{t("billing.availableBalance")}</div>
           <div className="billing-balance">{formatMoney(summary.availableCents, currency)}</div>
-          <p className="billing-muted">Current prepaid balance for managed providers.</p>
+          <p className="billing-muted">{t("billing.currentPrepaidBalanceManagedProviders")}</p>
         </article>
         <article className="billing-panel">
-          <div className="billing-label">Total paid</div>
+          <div className="billing-label">{t("billing.totalPaid")}</div>
           <div className="billing-metric">{formatMoney(totalPaid, currency)}</div>
-          <p className="billing-muted">Credits from Stripe checkout and manual top-ups.</p>
+          <p className="billing-muted">{t("billing.creditsStripeCheckoutManualTopUps")}</p>
         </article>
         <article className="billing-panel">
-          <div className="billing-label">Total spent</div>
+          <div className="billing-label">{t("billing.totalSpent")}</div>
           <div className="billing-metric">{formatMoney(totalSpent, currency)}</div>
-          <p className="billing-muted">Debits from managed AI provider usage.</p>
+          <p className="billing-muted">{t("billing.debitsManagedAIProviderUsage")}</p>
         </article>
         <article className="billing-panel">
-          <div className="billing-label">Recent usage</div>
+          <div className="billing-label">{t("billing.recentUsage")}</div>
           <div className="billing-metric">{formatMoney(recentUsageCost, currency)}</div>
-          <p className="billing-muted">Last {managedUsage.length} managed usage events.</p>
+          <p className="billing-muted">{t("billing.last")}{managedUsage.length}{t("billing.managedUsageEvents")}</p>
         </article>
       </section>
 
       <section className="billing-payments-layout">
         <article className="billing-panel billing-top-up-panel">
           <div className="billing-section-head">
-            <h2>Add funds</h2>
+            <h2>{t("action.addFunds")}</h2>
           </div>
           <TopUpForm compact />
         </article>
         <article className="billing-panel">
           <div className="billing-section-head">
-            <h2>Payments and charges</h2>
-            <Link className="billing-link" to="/billing/usage">
-              Usage detail
-            </Link>
+            <h2>{t("billing.paymentsCharges")}</h2>
+            <Link className="billing-link" to="/billing/usage">{t("billing.usageDetail")}</Link>
           </div>
           <LedgerTable entries={data.ledger} currency={currency} signedAmounts />
         </article>
@@ -344,24 +264,20 @@ function BillingPaymentsContent({ data }) {
 
       <section className="billing-panel">
         <div className="billing-section-head">
-          <h2>Recent expenses</h2>
-          <Link className="billing-link" to="/billing/top-up">
-            Top up only
-          </Link>
+          <h2>{t("billing.recentExpenses")}</h2>
+          <Link className="billing-link" to="/billing/top-up">{t("billing.topUpOnly")}</Link>
         </div>
         <UsageTable usage={data.usage.slice(0, 20)} currency={currency} />
       </section>
-    </>
-  );
+    </>;
 }
-
 function AutoTopUpSettingsCard({
   data,
   billingDraft,
   onBillingDraftChange,
   onSaveBillingSettings,
   savingBillingSettings,
-  billingDirty,
+  billingDirty
 }) {
   const summary = data.summary || {};
   const account = summary.account || {};
@@ -371,275 +287,185 @@ function AutoTopUpSettingsCard({
   const [setupError, setSetupError] = useState('');
   const [triggerSubmitting, setTriggerSubmitting] = useState(false);
   const [triggerMessage, setTriggerMessage] = useState('');
-  const paymentMethodConfigured =
-    autoTopUp.paymentMethodConfigured === true ||
-    account.autoTopUpPaymentMethodConfigured === true;
-
+  const paymentMethodConfigured = autoTopUp.paymentMethodConfigured === true || account.autoTopUpPaymentMethodConfigured === true;
   const startSetup = () => {
     setSetupSubmitting(true);
     setSetupError('');
-    rpc('billing.createAutoTopUpSetupCheckoutSession')
-      .then((session) => {
-        if (session && session.checkoutUrl) {
-          window.location.assign(session.checkoutUrl);
-          return;
-        }
-        setSetupSubmitting(false);
-        setSetupError('Stripe did not return a setup URL.');
-      })
-      .catch((error) => {
-        setSetupSubmitting(false);
-        setSetupError(
-          String(
-            (error && (error.reason || error.message)) ||
-              'Failed to open payment method setup.',
-          ),
-        );
-      });
+    rpc('billing.createAutoTopUpSetupCheckoutSession').then(session => {
+      if (session && session.checkoutUrl) {
+        window.location.assign(session.checkoutUrl);
+        return;
+      }
+      setSetupSubmitting(false);
+      setSetupError('Stripe did not return a setup URL.');
+    }).catch(error => {
+      setSetupSubmitting(false);
+      setSetupError(String(error && (error.reason || error.message) || 'Failed to open payment method setup.'));
+    });
   };
-
   const triggerNow = () => {
     setTriggerSubmitting(true);
     setTriggerMessage('');
-    rpc('billing.triggerAutoTopUpNow')
-      .then((result) => {
-        setTriggerSubmitting(false);
-        setTriggerMessage(
-          result && result.triggered
-            ? 'Auto top-up started.'
-            : `Auto top-up skipped: ${String((result && result.reason) || 'not needed')}.`,
-        );
-        data.refresh();
-      })
-      .catch((error) => {
-        setTriggerSubmitting(false);
-        setTriggerMessage(
-          String((error && (error.reason || error.message)) || 'Auto top-up failed.'),
-        );
-      });
+    rpc('billing.triggerAutoTopUpNow').then(result => {
+      setTriggerSubmitting(false);
+      setTriggerMessage(result && result.triggered ? t("billing.autoTopUpStarted") : t("billing.autoTopUpSkipped", {
+        reason: result && result.reason || 'not needed'
+      }));
+      data.refresh();
+    }).catch(error => {
+      setTriggerSubmitting(false);
+      setTriggerMessage(String(error && (error.reason || error.message) || 'Auto top-up failed.'));
+    });
   };
-
-  return (
-    <section className="billing-panel billing-auto-top-up-panel">
+  return <section className="billing-panel billing-auto-top-up-panel">
       <div className="billing-section-head">
-        <h2>Auto top-up</h2>
+        <h2>{t("billing.autoTopUp")}</h2>
         <span className={`billing-status-pill ${paymentMethodConfigured ? 'billing-status-pill-ok' : ''}`}>
           {paymentMethodConfigured ? 'payment method saved' : 'setup required'}
         </span>
       </div>
       <div className="billing-checkbox-row">
         <label className="billing-checkbox-label">
-          <input
-            type="checkbox"
-            checked={billingDraft.autoTopUpEnabled === true}
-            onChange={(event) =>
-              onBillingDraftChange('autoTopUpEnabled', event.target.checked)
-            }
-          />
-          <span>Enable auto top-up</span>
+          <input type="checkbox" checked={billingDraft.autoTopUpEnabled === true} onChange={event => onBillingDraftChange('autoTopUpEnabled', event.target.checked)} />
+          <span>{t("billing.enableAutoTopUp")}</span>
         </label>
       </div>
       <div className="billing-form billing-form-compact billing-auto-top-up-form">
         <label>
-          <span>When balance is below, EUR</span>
-          <input
-            type="number"
-            min="5"
-            step="1"
-            value={centsToEurosInput(billingDraft.autoTopUpThresholdCents)}
-            onChange={(event) =>
-              onBillingDraftChange(
-                'autoTopUpThresholdCents',
-                eurosInputToCents(event.target.value),
-              )
-            }
-          />
+          <span>{t("billing.whenBalanceBelowEUR")}</span>
+          <input type="number" min="5" step="1" value={centsToEurosInput(billingDraft.autoTopUpThresholdCents)} onChange={event => onBillingDraftChange('autoTopUpThresholdCents', eurosInputToCents(event.target.value))} />
         </label>
         <label>
-          <span>Top up amount, EUR</span>
-          <input
-            type="number"
-            min="5"
-            step="1"
-            value={centsToEurosInput(billingDraft.autoTopUpAmountCents)}
-            onChange={(event) =>
-              onBillingDraftChange(
-                'autoTopUpAmountCents',
-                eurosInputToCents(event.target.value),
-              )
-            }
-          />
+          <span>{t("billing.topUpAmountEUR")}</span>
+          <input type="number" min="5" step="1" value={centsToEurosInput(billingDraft.autoTopUpAmountCents)} onChange={event => onBillingDraftChange('autoTopUpAmountCents', eurosInputToCents(event.target.value))} />
         </label>
       </div>
-      <p className="billing-muted">
-        Current threshold is {formatMoney(autoTopUp.autoTopUpThresholdCents, currency)}.
-        Auto top-up uses the saved payment method when balance drops below the threshold.
-      </p>
+      <p className="billing-muted">{t("billing.currentThreshold")}{formatMoney(autoTopUp.autoTopUpThresholdCents, currency)}{t("billing.autoTopUpUsesSavedPayment")}</p>
       <div className="billing-actions-row">
-        <button
-          className="billing-primary-button"
-          type="button"
-          onClick={onSaveBillingSettings}
-          disabled={savingBillingSettings || !billingDirty}
-        >
+        <button className="billing-primary-button" type="button" onClick={onSaveBillingSettings} disabled={savingBillingSettings || !billingDirty}>
           {savingBillingSettings ? 'Saving...' : 'Save changes'}
         </button>
-        <button
-          className="billing-secondary-button"
-          type="button"
-          onClick={startSetup}
-          disabled={setupSubmitting}
-        >
+        <button className="billing-secondary-button" type="button" onClick={startSetup} disabled={setupSubmitting}>
           {setupSubmitting ? 'Opening Stripe...' : paymentMethodConfigured ? 'Update payment method' : 'Add payment method'}
         </button>
-        <button
-          className="billing-secondary-button"
-          type="button"
-          onClick={triggerNow}
-          disabled={triggerSubmitting || !paymentMethodConfigured || billingDraft.autoTopUpEnabled !== true}
-        >
+        <button className="billing-secondary-button" type="button" onClick={triggerNow} disabled={triggerSubmitting || !paymentMethodConfigured || billingDraft.autoTopUpEnabled !== true}>
           {triggerSubmitting ? 'Checking...' : 'Run now'}
         </button>
       </div>
-      {autoTopUp.lastAttemptStatus ? (
-        <p className="billing-muted">
-          Last attempt: {autoTopUp.lastAttemptStatus}
+      {autoTopUp.lastAttemptStatus ? <p className="billing-muted">{t("billing.lastAttempt")}{autoTopUp.lastAttemptStatus}
           {autoTopUp.lastAttemptError ? ` (${autoTopUp.lastAttemptError})` : ''}
-        </p>
-      ) : null}
+        </p> : null}
       {setupError ? <p className="billing-error">{setupError}</p> : null}
       {triggerMessage ? <p className="billing-muted">{triggerMessage}</p> : null}
-    </section>
-  );
+    </section>;
 }
-
-function BillingSettingsSummary({ data }) {
+function BillingSettingsSummary({
+  data
+}) {
   const summary = data.summary || {};
   const account = summary.account || {};
   const currency = summary.currency || account.currency || 'eur';
   const autoTopUp = summary.autoTopUp || {};
-  const paymentMethodConfigured =
-    autoTopUp.paymentMethodConfigured === true ||
-    account.autoTopUpPaymentMethodConfigured === true;
-
-  return (
-    <section className="billing-panel billing-settings-summary">
+  const paymentMethodConfigured = autoTopUp.paymentMethodConfigured === true || account.autoTopUpPaymentMethodConfigured === true;
+  return <section className="billing-panel billing-settings-summary">
       <div>
-        <div className="billing-label">Available balance</div>
+        <div className="billing-label">{t("billing.availableBalance")}</div>
         <div className="billing-balance">{formatMoney(summary.availableCents, currency)}</div>
-        <p className="billing-muted">
-          Managed provider usage is debited from this prepaid balance.
-        </p>
+        <p className="billing-muted">{t("billing.managedProviderUsageDebitedPrepaidBalance")}</p>
       </div>
       <div className="billing-settings-summary-side">
         <div className="billing-settings-kv">
-          <span className="billing-label">Auto top-up</span>
+          <span className="billing-label">{t("billing.autoTopUp")}</span>
           <span>{autoTopUp.autoTopUpEnabled ? 'Enabled' : 'Off'}</span>
         </div>
         <div className="billing-settings-kv">
-          <span className="billing-label">Payment method</span>
+          <span className="billing-label">{t("billing.paymentMethod")}</span>
           <span>{paymentMethodConfigured ? 'Saved' : 'Not set'}</span>
         </div>
         <div className="billing-settings-actions">
-          <Link className="billing-secondary-button" to="/billing/top-up">
-            Add funds
-          </Link>
-          <Link className="billing-secondary-button" to="/billing">
-            Full billing
-          </Link>
-          <Link className="billing-link" to="/billing/usage">
-            Usage
-          </Link>
+          <Link className="billing-secondary-button" to="/billing/top-up">{t("action.addFunds")}</Link>
+          <Link className="billing-secondary-button" to="/billing">{t("billing.fullBilling")}</Link>
+          <Link className="billing-link" to="/billing/usage">{t("nav.usage")}</Link>
         </div>
       </div>
-    </section>
-  );
+    </section>;
 }
-
-function UsagePage({ data }) {
+function UsagePage({
+  data
+}) {
   const currency = data.summary?.currency || 'eur';
-  return (
-    <BillingShell title="Usage" subtitle="Per-call AI provider accounting from server-side jobs.">
+  return <BillingShell title={t("nav.usage")} subtitle={t("billing.usageSubtitle")}>
       {data.error ? <section className="billing-notice">{data.error}</section> : null}
       <section className="billing-panel">
         <UsageTable usage={data.usage} currency={currency} />
       </section>
-    </BillingShell>
-  );
+    </BillingShell>;
 }
-
 function TopUpPage() {
   const location = useLocation();
   const searchParams = new URLSearchParams(String(location.search || '').replace(/^\?/, ''));
   const firstSignIn = searchParams.get('first_signin') === '1';
   const returnTo = normalizeRelativePath(searchParams.get('return_to'), '/');
-  return (
-    <BillingShell
-      title={firstSignIn ? 'Add AI credits' : 'Top up'}
-      subtitle={
-        firstSignIn
-          ? 'Add prepaid balance before running managed AI calculations in MetaCells.'
-          : 'Add prepaid EUR balance through Stripe Checkout.'
-      }
-    >
-      {firstSignIn ? (
-        <section className="billing-panel billing-onboarding-callout">
+  return <BillingShell title={firstSignIn ? t("billing.firstTopUpTitle") : t("action.topUp")} subtitle={firstSignIn ? t("billing.firstTopUpSubtitle") : t("billing.topUpSubtitle")}>
+      {firstSignIn ? <section className="billing-panel billing-onboarding-callout">
           <div>
-            <div className="billing-label">First sign-in setup</div>
-            <p className="billing-muted">
-              Managed AI providers debit this prepaid balance when formulas and assistant
-              workflows run server-side calculations.
-            </p>
+            <div className="billing-label">{t("billing.firstSignSetup")}</div>
+            <p className="billing-muted">{t("billing.managedAIProvidersDebitPrepaidBalance")}</p>
           </div>
-          <Link className="billing-link" to={returnTo}>
-            Continue without top-up
-          </Link>
-        </section>
-      ) : null}
+          <Link className="billing-link" to={returnTo}>{t("billing.continueWithoutTopUp")}</Link>
+        </section> : null}
       <section className="billing-panel billing-top-up-panel">
         <TopUpForm />
       </section>
-    </BillingShell>
-  );
+    </BillingShell>;
 }
-
 function ReturnPage() {
   const [sessionId] = useSearchParam('session_id');
   const [setupSessionId] = useSearchParam('setup_session_id');
   const [returnToParam] = useSearchParam('return_to');
   const navigate = useNavigate();
-  const [state, setState] = useState({ loading: true, status: null, error: '' });
+  const [state, setState] = useState({
+    loading: true,
+    status: null,
+    error: ''
+  });
   const mobileReturnTo = useMemo(() => normalizeMobileBillingReturnTo(returnToParam), [returnToParam]);
-
   useEffect(() => {
     if (String(setupSessionId || '').trim()) {
       setState({
         loading: false,
-        status: { status: 'setup_returned' },
-        error: '',
+        status: {
+          status: BILLING_SESSION_STATUSES.SETUP_RETURNED
+        },
+        error: ''
       });
       return;
     }
     const normalizedSessionId = String(sessionId || '').trim();
     if (!normalizedSessionId) {
-      setState({ loading: false, status: null, error: 'Missing checkout session id.' });
+      setState({
+        loading: false,
+        status: null,
+        error: 'Missing checkout session id.'
+      });
       return;
     }
-    rpc('billing.getCheckoutSessionStatus', normalizedSessionId)
-      .then((status) => {
-        setState({ loading: false, status, error: '' });
-      })
-      .catch((error) => {
-        setState({
-          loading: false,
-          status: null,
-          error: String((error && (error.reason || error.message)) || 'Failed to load checkout status.'),
-        });
+    rpc('billing.getCheckoutSessionStatus', normalizedSessionId).then(status => {
+      setState({
+        loading: false,
+        status,
+        error: ''
       });
+    }).catch(error => {
+      setState({
+        loading: false,
+        status: null,
+        error: String(error && (error.reason || error.message) || 'Failed to load checkout status.')
+      });
+    });
   }, [sessionId, setupSessionId]);
-
-  const status = String((state.status && state.status.status) || '').trim();
-  const didCredit = status === 'credited';
+  const status = String(state.status && state.status.status || '').trim();
+  const didCredit = status === BILLING_SESSION_STATUSES.CREDITED;
   const mobileReturnUrl = useMemo(() => {
     if (!mobileReturnTo || !didCredit) return '';
     try {
@@ -651,7 +477,6 @@ function ReturnPage() {
       return '';
     }
   }, [didCredit, mobileReturnTo, sessionId, status]);
-
   useEffect(() => {
     if (!mobileReturnUrl) return;
     const timer = window.setTimeout(() => {
@@ -659,105 +484,90 @@ function ReturnPage() {
     }, 600);
     return () => window.clearTimeout(timer);
   }, [mobileReturnUrl]);
-
   useEffect(() => {
     if (!didCredit || mobileReturnUrl) return;
     const timer = window.setTimeout(() => {
-      navigate('/billing', { replace: true });
+      navigate('/billing', {
+        replace: true
+      });
     }, 600);
     return () => window.clearTimeout(timer);
   }, [didCredit, mobileReturnUrl, navigate]);
-
   useEffect(() => {
-    if (status !== 'setup_returned') return;
+    if (status !== BILLING_SESSION_STATUSES.SETUP_RETURNED) return;
     const timer = window.setTimeout(() => {
-      navigate('/settings?tab=billing', { replace: true });
+      navigate('/settings?tab=billing', {
+        replace: true
+      });
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [navigate, status]);
-
-  return (
-    <BillingShell title="Payment status" subtitle="Stripe returns here before or after webhook reconciliation.">
+  return <BillingShell title={t("billing.paymentStatus")} subtitle={t("billing.returnSubtitle")}>
       <section className="billing-panel">
-        {state.loading ? (
-          <p className="billing-muted">Checking payment status...</p>
-        ) : state.error ? (
-          <p className="billing-error">{state.error}</p>
-        ) : (
-          <>
-            <div className="billing-label">Status</div>
-            <div className="billing-metric">{status || 'pending'}</div>
+        {state.loading ? <p className="billing-muted">{t("billing.checkingPaymentStatus")}</p> : state.error ? <p className="billing-error">{state.error}</p> : <>
+            <div className="billing-label">{t("label.status")}</div>
+            <div className="billing-metric">{status || BILLING_SESSION_STATUSES.PENDING}</div>
             <p className="billing-muted">
-              {status === 'setup_returned'
-                ? 'Payment method setup returned. Redirecting to billing settings...'
-                : didCredit
-                  ? 'Payment credited. Redirecting to billing...'
-                  : 'If this is still pending, refresh in a moment. The app credits balance only from the verified webhook.'}
+              {status === BILLING_SESSION_STATUSES.SETUP_RETURNED ? 'Payment method setup returned. Redirecting to billing settings...' : didCredit ? 'Payment credited. Redirecting to billing...' : 'If this is still pending, refresh in a moment. The app credits balance only from the verified webhook.'}
             </p>
-            {mobileReturnUrl ? (
-              <p className="billing-muted">
-                Returning to the mobile app. <a className="billing-link" href={mobileReturnUrl}>Open app</a>
-              </p>
-            ) : null}
-          </>
-        )}
+            {mobileReturnUrl ? <p className="billing-muted">{t("billing.returningMobileApp")}<a className="billing-link" href={mobileReturnUrl}>{t("billing.openApp")}</a>
+              </p> : null}
+          </>}
       </section>
-    </BillingShell>
-  );
+    </BillingShell>;
 }
-
-function LedgerTable({ entries, currency, signedAmounts = false }) {
-  if (!entries.length) return <p className="billing-muted">No ledger entries yet.</p>;
-  return (
-    <div className="billing-table-wrap">
+function LedgerTable({
+  entries,
+  currency,
+  signedAmounts = false
+}) {
+  if (!entries.length) return <p className="billing-muted">{t("billing.noLedgerEntriesYet")}</p>;
+  return <div className="billing-table-wrap">
       <table className="billing-table">
         <thead>
           <tr>
-            <th>Time</th>
-            <th>Kind</th>
-            <th>Source</th>
-            <th>Amount</th>
-            <th>Model</th>
+            <th>{t("label.time")}</th>
+            <th>{t("label.kind")}</th>
+            <th>{t("label.source")}</th>
+            <th>{t("billing.amount")}</th>
+            <th>{t("label.model")}</th>
           </tr>
         </thead>
         <tbody>
-          {entries.map((entry) => (
-            <tr key={entry._id}>
+          {entries.map(entry => <tr key={entry._id}>
               <td>{formatDate(entry.createdAt)}</td>
               <td>{entry.kind}</td>
               <td>{entry.source}</td>
-              <td className={signedAmounts ? (getLedgerSignedAmount(entry) < 0 ? 'billing-negative' : 'billing-positive') : ''}>
+              <td className={signedAmounts ? getLedgerSignedAmount(entry) < 0 ? 'billing-negative' : 'billing-positive' : ''}>
                 {signedAmounts && getLedgerSignedAmount(entry) < 0 ? '-' : ''}
                 {formatMoney(entry.amountCents, entry.currency || currency)}
               </td>
               <td>{entry.modelId || '-'}</td>
-            </tr>
-          ))}
+            </tr>)}
         </tbody>
       </table>
-    </div>
-  );
+    </div>;
 }
-
-function UsageTable({ usage, currency }) {
-  if (!usage.length) return <p className="billing-muted">No usage events yet.</p>;
-  return (
-    <div className="billing-table-wrap">
+function UsageTable({
+  usage,
+  currency
+}) {
+  if (!usage.length) return <p className="billing-muted">{t("billing.noUsageEventsYet")}</p>;
+  return <div className="billing-table-wrap">
       <table className="billing-table">
         <thead>
           <tr>
-            <th>Time</th>
-            <th>Provider</th>
-            <th>Model</th>
-            <th>Input</th>
-            <th>Output</th>
-            <th>Cost</th>
-            <th>Cell</th>
+            <th>{t("label.time")}</th>
+            <th>{t("billing.provider")}</th>
+            <th>{t("label.model")}</th>
+            <th>{t("billing.input")}</th>
+            <th>{t("billing.output")}</th>
+            <th>{t("billing.cost")}</th>
+            <th>{t("billing.cell")}</th>
           </tr>
         </thead>
         <tbody>
-          {usage.map((item) => (
-            <tr key={item._id}>
+          {usage.map(item => <tr key={item._id}>
               <td>{formatDate(item.createdAt)}</td>
               <td>{item.providerId || item.providerType || '-'}</td>
               <td>{item.modelId || '-'}</td>
@@ -765,67 +575,53 @@ function UsageTable({ usage, currency }) {
               <td>{Number(item.outputTokens || 0).toLocaleString()}</td>
               <td>{formatMoney(item.costCents, item.currency || currency)}</td>
               <td>{item.cellId || '-'}</td>
-            </tr>
-          ))}
+            </tr>)}
         </tbody>
       </table>
-    </div>
-  );
+    </div>;
 }
-
-function BillingDataPage({ mode }) {
+function BillingDataPage({
+  mode
+}) {
   const data = useBillingData();
   if (data.loading) {
-    return (
-      <BillingShell title="Billing" subtitle="Loading prepaid balance and usage.">
+    return <BillingShell title={t("nav.billing")} subtitle={t("billing.loadingSubtitle")}>
         <section className="billing-panel">
-          <p className="billing-muted">Loading billing...</p>
+          <p className="billing-muted">{t("state.loadingBilling")}</p>
         </section>
-      </BillingShell>
-    );
+      </BillingShell>;
   }
   if (mode === 'usage') return <UsagePage data={data} />;
   if (mode === 'payments') return <PaymentsPage data={data} />;
   return <BillingOverview data={data} />;
 }
-
-export function BillingPage({ mode = 'overview' }) {
+export function BillingPage({
+  mode = 'overview'
+}) {
   if (mode === 'top-up') return <TopUpPage />;
   if (mode === 'return') return <ReturnPage />;
   return <BillingDataPage mode={mode} />;
 }
-
 export function BillingSettingsSection({
   billingDraft = {
     autoTopUpEnabled: false,
     autoTopUpThresholdCents: 500,
-    autoTopUpAmountCents: 1000,
+    autoTopUpAmountCents: 1000
   },
   onBillingDraftChange = () => {},
   onSaveBillingSettings = () => {},
   savingBillingSettings = false,
-  billingDirty = false,
+  billingDirty = false
 }) {
   const data = useBillingData();
   if (data.loading) {
-    return (
-      <section className="billing-panel">
-        <p className="billing-muted">Loading billing...</p>
-      </section>
-    );
+    return <section className="billing-panel">
+        <p className="billing-muted">{t("state.loadingBilling")}</p>
+      </section>;
   }
-  return (
-    <div className="billing-settings-layout">
+  return <div className="billing-settings-layout">
       {data.error ? <section className="billing-notice">{data.error}</section> : null}
       <BillingSettingsSummary data={data} />
-      <AutoTopUpSettingsCard
-        data={data}
-        billingDraft={billingDraft}
-        onBillingDraftChange={onBillingDraftChange}
-        onSaveBillingSettings={onSaveBillingSettings}
-        savingBillingSettings={savingBillingSettings}
-        billingDirty={billingDirty}
-      />
-    </div>
-  );
+      <AutoTopUpSettingsCard data={data} billingDraft={billingDraft} onBillingDraftChange={onBillingDraftChange} onSaveBillingSettings={onSaveBillingSettings} savingBillingSettings={savingBillingSettings} billingDirty={billingDirty} />
+    </div>;
 }

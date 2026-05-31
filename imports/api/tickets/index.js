@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
+import { TICKET_STATUSES } from '../../lib/cell-state.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -127,7 +128,7 @@ registerMethods({
     var ticket = {
       kind: 'metacells.cell-debug-ticket',
       ticketId: ticketId,
-      status: 'new',
+      status: TICKET_STATUSES.NEW,
       createdAt: createdAt,
       createdBy: user,
       problemText: problemText,
@@ -140,7 +141,7 @@ registerMethods({
     var file = await writeTicketFile(ticket);
     return {
       ticketId: ticketId,
-      status: 'new',
+      status: TICKET_STATUSES.NEW,
       relativePath: file.relativePath,
     };
   },

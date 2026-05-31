@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
 
 function parseAttachment(value) {
-  assert.ok(String(value).startsWith('__ATTACHMENT__:'));
-  return JSON.parse(String(value).slice('__ATTACHMENT__:'.length));
+  const attachment = parseAttachmentSourceValue(value);
+  assert.ok(attachment);
+  return attachment;
 }
 
 test('XLS creates an XLSX attachment from regions with cell presentation metadata', () => {

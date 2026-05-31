@@ -5,6 +5,8 @@ import { WorkbookStorageAdapter } from '../imports/engine/workbook-storage-adapt
 import { StorageService } from '../imports/engine/storage-service.js';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
 import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
+import { resolveAISpillSourceCellDisplay } from '../imports/ui/metacell/runtime/ai-spill-controls-runtime.js';
+import { CELL_STATUSES, getCellStatusName } from '../imports/lib/cell-state.js';
 
 function createListWorkbook() {
   return {
@@ -73,4 +75,126 @@ test('AI table parser preserves commas inside plain text cells', () => {
     ['Name', 'Value'],
     ['Alpha', '1'],
   ]);
+});
+
+test('AI list source cell display keeps resolved result over prompt', () => {
+  assert.equal(
+    resolveAISpillSourceCellDisplay({
+      raw: 'top 5 countries in @S4',
+      visiblePrompt: 'top 5 countries in asia',
+      storedDisplay: 'China\nIndia\nIndonesia\nPakistan\nBangladesh',
+      storedComputed: 'China\nIndia\nIndonesia\nPakistan\nBangladesh',
+      cellState: getCellStatusName(CELL_STATUSES.RESOLVED),
+    }),
+    'China\nIndia\nIndonesia\nPakistan\nBangladesh',
+  );
+});
+
+test('AI list source cell display accepts numeric resolved state code', () => {
+  assert.equal(
+    resolveAISpillSourceCellDisplay({
+      raw: 'top 5 countries in @S4',
+      visiblePrompt: 'top 5 countries in asia',
+      storedDisplay: 'China\nIndia',
+      storedComputed: 'China\nIndia',
+      cellState: CELL_STATUSES.RESOLVED,
+    }),
+    'China\nIndia',
+  );
+});
+
+test('AI list source cell display keeps prompt for numeric pending state code', () => {
+  assert.equal(
+    resolveAISpillSourceCellDisplay({
+      raw: 'top 5 countries in @S4',
+      visiblePrompt: 'top 5 countries in asia',
+      storedDisplay: 'China\nIndia',
+      storedComputed: 'China\nIndia',
+      cellState: CELL_STATUSES.PENDING,
+    }),
+    'top 5 countries in asia',
+  );
+});
+
+test('AI list source cell display uses prompt until result exists', () => {
+  assert.equal(
+    resolveAISpillSourceCellDisplay({
+      raw: 'top 5 countries in @S4',
+      visiblePrompt: 'top 5 countries in asia',
+      storedDisplay: '',
+      storedComputed: '',
+      cellState: getCellStatusName(CELL_STATUSES.PENDING),
+    }),
+    'top 5 countries in asia',
+  );
+});
+
+test('AI list spill reports the first protected target without overwriting it', () => {
+  const workbook = {
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {
+      'sheet-1': {
+        cells: {
+          B3: {
+            source: 'List target users',
+          },
+          B5: {
+            source: 'existing user value',
+          },
+        },
+      },
+    },
+  };
+  const storage = new StorageService(new WorkbookStorageAdapter(workbook));
+  const engine = new FormulaEngine(
+    storage,
+    { getMode: () => 'auto' },
+    () => storage.readTabs(),
+    ['B3', 'B4', 'B5', 'B6'],
+  );
+
+  const result = engine.spillMatrixToSheet(
+    'sheet-1',
+    'B3',
+    [['persona 1'], ['persona 2'], ['persona 3']],
+    { preserveSourceCell: true },
+  );
+
+  assert.deepEqual(result.writtenCellIds, ['B4']);
+  assert.equal(result.blockedAtCellId, 'B5');
+  assert.equal(storage.getCellValue('sheet-1', 'B4'), 'persona 1');
+  assert.equal(storage.getGeneratedCellSource('sheet-1', 'B4'), 'B3');
+  assert.equal(storage.getCellValue('sheet-1', 'B5'), 'existing user value');
+  assert.equal(storage.getCellValue('sheet-1', 'B6'), '');
+});
+
+test('computed runtime stores structured spill block metadata', () => {
+  const adapter = new WorkbookStorageAdapter(createListWorkbook());
+  const storage = new StorageService(adapter);
+
+  storage.setComputedCellValue('sheet-1', 'A3', 'one', 'resolved', '', {
+    dependencySignature: 'sig',
+    displayValue: 'one',
+    spillBlocked: {
+      cellId: 'A5',
+      rowIndex: 1,
+      colIndex: 0,
+    },
+  });
+
+  const cell = adapter.snapshot().sheets['sheet-1'].cells.A3;
+  assert.deepEqual(cell.runtime.spillBlocked, {
+    cellId: 'A5',
+    rowIndex: 1,
+    colIndex: 0,
+  });
+
+  storage.setComputedCellValue('sheet-1', 'A3', 'one', 'resolved', '', {
+    dependencySignature: 'sig',
+    displayValue: 'one',
+    spillBlocked: null,
+  });
+
+  const clearedCell = adapter.snapshot().sheets['sheet-1'].cells.A3;
+  assert.equal(clearedCell.runtime.spillBlocked, null);
 });

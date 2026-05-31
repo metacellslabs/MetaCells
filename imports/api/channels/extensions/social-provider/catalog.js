@@ -1,4 +1,5 @@
 import { defineSocialProviderBlueprint } from './template.js';
+import { BLUEPRINT_STATUSES } from '../../../../lib/cell-state.js';
 
 export const instagramBusinessBlueprint = defineSocialProviderBlueprint({
   id: 'instagram-business',
@@ -6,7 +7,7 @@ export const instagramBusinessBlueprint = defineSocialProviderBlueprint({
   providerKey: 'instagram',
   name: 'Instagram Business',
   provider: 'Instagram',
-  status: 'implemented',
+  status: BLUEPRINT_STATUSES.IMPLEMENTED,
   maturity: 'alpha',
   docs: [
     'https://developers.facebook.com/docs/instagram-platform/content-publishing',
@@ -49,7 +50,7 @@ export const facebookPagesBlueprint = defineSocialProviderBlueprint({
   providerKey: 'facebook',
   name: 'Facebook Pages',
   provider: 'Facebook',
-  status: 'implemented',
+  status: BLUEPRINT_STATUSES.IMPLEMENTED,
   maturity: 'alpha',
   docs: ['https://developers.facebook.com/docs/pages-api/posts'],
   summary: 'Page publishing channel for Facebook Page posts.',
@@ -69,7 +70,7 @@ export const linkedinMemberBlueprint = defineSocialProviderBlueprint({
   providerKey: 'linkedin',
   name: 'LinkedIn Member Posts',
   provider: 'LinkedIn',
-  status: 'implemented',
+  status: BLUEPRINT_STATUSES.IMPLEMENTED,
   maturity: 'alpha',
   docs: [
     'https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin',
@@ -91,8 +92,8 @@ export const youtubeStudioBlueprint = defineSocialProviderBlueprint({
   providerKey: 'youtube',
   name: 'YouTube Studio',
   provider: 'YouTube',
-  status: 'planned',
-  maturity: 'planned',
+  status: BLUEPRINT_STATUSES.PLANNED,
+  maturity: BLUEPRINT_STATUSES.PLANNED,
   docs: ['https://developers.google.com/youtube/v3'],
   summary:
     'Blueprint for authenticated YouTube upload, comment moderation, and video analytics channels.',
@@ -116,8 +117,8 @@ export const tiktokBusinessBlueprint = defineSocialProviderBlueprint({
   providerKey: 'tiktok',
   name: 'TikTok Business',
   provider: 'TikTok',
-  status: 'planned',
-  maturity: 'planned',
+  status: BLUEPRINT_STATUSES.PLANNED,
+  maturity: BLUEPRINT_STATUSES.PLANNED,
   docs: ['https://developers.tiktok.com/'],
   summary:
     'Blueprint for TikTok account authorization, video publishing, comment moderation, and analytics sync.',

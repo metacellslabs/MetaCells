@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
+import {
+  ACTION_REQUEST_STATUSES,
+  APPROVAL_SIDEBAR_MODES,
+} from '../../../lib/cell-state.js';
 
 const DEFAULT_ACTION_ACTOR_ID = 'local-user';
 const APPROVAL_ARCHIVE_PAGE_SIZE = 20;
@@ -17,7 +21,10 @@ function isPendingActionRequest(request) {
   const status = String(request && request.status ? request.status : '')
     .trim()
     .toLowerCase();
-  return status === 'pending' || status === 'partially-approved';
+  return (
+    status === ACTION_REQUEST_STATUSES.PENDING ||
+    status === ACTION_REQUEST_STATUSES.PARTIALLY_APPROVED
+  );
 }
 
 function mergePendingActionRequest(currentRequests, request) {
@@ -80,7 +87,7 @@ export function useSheetApprovals({
   const [approvalRequests, setApprovalRequests] = useState([]);
   const [approvalArchiveRequests, setApprovalArchiveRequests] = useState([]);
   const [isApprovalSidebarOpen, setIsApprovalSidebarOpen] = useState(false);
-  const [approvalSidebarMode, setApprovalSidebarMode] = useState('pending');
+  const [approvalSidebarMode, setApprovalSidebarMode] = useState(APPROVAL_SIDEBAR_MODES.PENDING);
   const [approvalBadgePulseKey, setApprovalBadgePulseKey] = useState(0);
   const [isLoadingApprovalRequests, setIsLoadingApprovalRequests] = useState(false);
   const [isLoadingApprovalArchive, setIsLoadingApprovalArchive] = useState(false);
@@ -160,7 +167,10 @@ export function useSheetApprovals({
       return rpc('actions.listHistory', {
         actorId: DEFAULT_ACTION_ACTOR_ID,
         sheetDocumentId: sheetId,
-        statuses: ['confirmed', 'cancelled'],
+        statuses: [
+          ACTION_REQUEST_STATUSES.CONFIRMED,
+          ACTION_REQUEST_STATUSES.CANCELLED,
+        ],
         offset,
         limit: APPROVAL_ARCHIVE_PAGE_SIZE,
       })
@@ -249,7 +259,7 @@ export function useSheetApprovals({
   }, [sheetId]);
 
   useEffect(() => {
-    if (approvalSidebarMode !== 'archive' || !isApprovalSidebarOpen) return;
+    if (approvalSidebarMode !== APPROVAL_SIDEBAR_MODES.ARCHIVE || !isApprovalSidebarOpen) return;
     if (approvalArchiveRequests.length) return;
     loadApprovalArchivePage({ offset: 0, append: false });
   }, [
@@ -260,7 +270,7 @@ export function useSheetApprovals({
   ]);
 
   useEffect(() => {
-    if (!isApprovalSidebarOpen || approvalSidebarMode === 'archive') {
+    if (!isApprovalSidebarOpen || approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE) {
       setActiveInteractionRequestId('');
       setInteractionDraft('');
       setInteractionErrorText('');
@@ -298,7 +308,7 @@ export function useSheetApprovals({
     setApprovalBadgePulseKey((current) => current + 1);
     pendingApprovalScrollRequestIdRef.current = requestId;
 
-    if (!isApprovalSidebarOpen || approvalSidebarMode === 'archive') return;
+    if (!isApprovalSidebarOpen || approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE) return;
 
     if (preferredRequest && preferredRequest.payload && preferredRequest.payload.interaction) {
       setActiveInteractionRequestId(requestId);
@@ -355,7 +365,7 @@ export function useSheetApprovals({
         String(request.sheetDocumentId || '') === String(sheetId || '')
       ) {
         setApprovalRequests((current) => mergePendingActionRequest(current, request));
-        if (approvalSidebarMode === 'archive') {
+        if (approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE) {
           loadApprovalArchivePage({ offset: 0, append: false });
         }
       }
@@ -376,7 +386,7 @@ export function useSheetApprovals({
         channel: 'desktop',
       });
       setApprovalRequests((current) => mergePendingActionRequest(current, updatedRequest));
-      if (approvalSidebarMode === 'archive') {
+      if (approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE) {
         loadApprovalArchivePage({ offset: 0, append: false });
       }
     } catch (error) {
@@ -493,11 +503,11 @@ export function useSheetApprovals({
         if (matchingRequest.payload && matchingRequest.payload.interaction) {
           setActiveInteractionRequestId(String(matchingRequest._id || ''));
         }
-        setApprovalSidebarMode('pending');
+        setApprovalSidebarMode(APPROVAL_SIDEBAR_MODES.PENDING);
         setIsApprovalSidebarOpen(true);
         return;
       }
-      setApprovalSidebarMode('archive');
+      setApprovalSidebarMode(APPROVAL_SIDEBAR_MODES.ARCHIVE);
       setIsApprovalSidebarOpen(true);
       setActiveInteractionRequestId('');
       const archiveItems = approvalArchiveRequests.length
@@ -524,7 +534,10 @@ export function useSheetApprovals({
   );
 
   const handleToggleApprovalArchive = useCallback(() => {
-    const nextMode = approvalSidebarMode === 'archive' ? 'pending' : 'archive';
+    const nextMode =
+      approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE
+        ? APPROVAL_SIDEBAR_MODES.PENDING
+        : APPROVAL_SIDEBAR_MODES.ARCHIVE;
     setApprovalSidebarMode(nextMode);
     setIsApprovalSidebarOpen(true);
     setActiveInteractionRequestId('');
@@ -624,20 +637,20 @@ export function useSheetApprovals({
   }, [handleOpenApprovalRequestForCell]);
 
   const visibleApprovalRequests =
-    approvalSidebarMode === 'archive' ? approvalArchiveRequests : approvalRequests;
+    approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE ? approvalArchiveRequests : approvalRequests;
   const activeInteractionRequest =
-    approvalSidebarMode === 'pending' && activeInteractionRequestId
+    approvalSidebarMode === APPROVAL_SIDEBAR_MODES.PENDING && activeInteractionRequestId
       ? approvalRequests.find(
           (item) =>
             String(item && item._id ? item._id : '') === activeInteractionRequestId,
         ) || null
       : null;
   const isLoadingVisibleApprovalRequests =
-    approvalSidebarMode === 'archive'
+    approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE
       ? isLoadingApprovalArchive
       : isLoadingApprovalRequests;
   const visibleApprovalErrorText =
-    approvalSidebarMode === 'archive'
+    approvalSidebarMode === APPROVAL_SIDEBAR_MODES.ARCHIVE
       ? approvalArchiveErrorText
       : approvalPendingErrorText;
 

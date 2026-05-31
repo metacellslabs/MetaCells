@@ -29,6 +29,7 @@ const allowedFiles = new Set([
   path.join(rootDir, 'imports/api/sheets/cell-record-helpers.js'),
   path.join(rootDir, 'imports/api/sheets/server/compute.js'),
   path.join(rootDir, 'imports/lib/compute-runtime-status.js'),
+  path.join(rootDir, 'imports/lib/runtime-results.js'),
   path.join(rootDir, 'imports/ui/app/pages/sheetPageWorkbookHelpers.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/app-methods-dependency-graph.js'),
   path.join(rootDir, 'imports/ui/metacell/runtime/ai-service.js'),

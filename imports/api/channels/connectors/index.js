@@ -1,5 +1,6 @@
 import { validateChannelConnectorDefinition } from './definition.js';
 import { isChannelConnectorAvailable } from '../../extensions/availability.js';
+import { CHANNEL_STATUSES } from '../../../lib/cell-state.js';
 
 import _CLAUDE_CODE from './CLAUDE_CODE.js';
 import _CARDS from './CARDS.js';
@@ -316,7 +317,7 @@ function buildConnectedChannelFormulaItems(configuredChannels) {
     if (!connector) return;
     const label = String(channel && channel.label ? channel.label : '').trim();
     if (!label) return;
-    const status = String(channel && channel.status ? channel.status : '').trim() || 'pending';
+    const status = String(channel && channel.status ? channel.status : '').trim() || CHANNEL_STATUSES.PENDING;
     const formulas = buildCapabilityDrivenFormulas(connector, channel);
 
     items.push(

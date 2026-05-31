@@ -1,4 +1,7 @@
 import { getRegisteredChannelHandlerById } from './server/handlers/index.js';
+import { getRegisteredChannelConnectorById } from './connectors/index.js';
+import { CELL_STATUSES, isRuntimeInvocationPending } from '../../lib/cell-state.js';
+import { buildFormulaRuntimeResult } from '../../lib/runtime-results.js';
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -6,6 +9,57 @@ function asPlainObject(value) {
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
+}
+
+function isChannelNotConfiguredMessage(value) {
+  const message = normalizeText(value).toLowerCase();
+  if (!message) return false;
+  return (
+    message.includes('channel is not configured') ||
+    message.includes('communication channel is not configured') ||
+    /^no enabled .+ channel is configured$/.test(message)
+  );
+}
+
+function getConnectorDisplayName(connectorId) {
+  const connector = getRegisteredChannelConnectorById(connectorId);
+  return normalizeText(connector && connector.name) || connectorId;
+}
+
+function buildChannelConnectPromptResult(source, error) {
+  const connectorId = normalizeText(source.connectorId);
+  const connectorName = getConnectorDisplayName(connectorId);
+  const connector = getRegisteredChannelConnectorById(connectorId);
+  const isOauth = !!(connector && connector.capabilities && connector.capabilities.oauth);
+  const actionLabel = isOauth
+    ? `Connect ${connectorName} account`
+    : `Configure ${connectorName} channel`;
+  const actionHref = '/settings?tab=channels';
+  return buildFormulaRuntimeResult({
+    pending: true,
+    statusCode: CELL_STATUSES.PENDING,
+    computedValue: '',
+    displayValue: `${actionLabel}\n\n[Open channel settings](${actionHref})`,
+    connectorId,
+    kind: normalizeText(source.kind),
+    channelLabel: normalizeText(source.channelLabel),
+    record: {
+      connectorId,
+      channelLabel: normalizeText(source.channelLabel),
+      actionLabel,
+      actionHref,
+      reason: 'channel_not_configured',
+      error: normalizeText(error),
+    },
+  });
+}
+
+function normalizeChannelFormulaResult(result, source) {
+  const output = asPlainObject(result);
+  if (isChannelNotConfiguredMessage(output.error)) {
+    return buildChannelConnectPromptResult(source, output.error);
+  }
+  return result;
 }
 
 export async function resolveChannelFormulaInvocation(input) {
@@ -18,7 +72,18 @@ export async function resolveChannelFormulaInvocation(input) {
   if (!handler || typeof handler.resolveFormulaInvocation !== 'function') {
     throw new Error(`Channel ${connectorId} does not support formula invocations`);
   }
-  return handler.resolveFormulaInvocation(source);
+  try {
+    return normalizeChannelFormulaResult(
+      await handler.resolveFormulaInvocation(source),
+      source,
+    );
+  } catch (error) {
+    const message = error && error.message ? error.message : error;
+    if (isChannelNotConfiguredMessage(message)) {
+      return buildChannelConnectPromptResult(source, message);
+    }
+    throw error;
+  }
 }
 
 export function applyChannelFormulaRuntimeMeta(
@@ -36,7 +101,7 @@ export function applyChannelFormulaRuntimeMeta(
   if (Object.prototype.hasOwnProperty.call(output, 'spillMatrix')) {
     target.spillMatrix = Array.isArray(output.spillMatrix) ? output.spillMatrix : [];
   }
-  if (output.pending) {
+  if (isRuntimeInvocationPending(output)) {
     const previous = asPlainObject(target.channelFormulaInvocation);
     const record = asPlainObject(output.record);
     target.channelFormulaInvocation = {
@@ -70,4 +135,3 @@ export function applyChannelFormulaRuntimeMeta(
   }
   return output;
 }
-

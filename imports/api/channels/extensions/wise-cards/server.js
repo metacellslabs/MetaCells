@@ -12,6 +12,10 @@ import {
   getChannelSettingsContextFromSource,
 } from '../../configured-channels.js';
 import { normalizeChannelLabel } from '../../mentioning.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 const WISE_CONNECTOR_ID = 'wise-cards';
 const DEFAULT_PUBLIC_BASE_URL = getPublicAppBaseUrl();
@@ -392,26 +396,19 @@ async function updateCardStatus(settings, profileId, cardToken, status) {
 }
 
 function makeResult(displayValue, spillMatrix) {
-  return {
-    pending: false,
-    state: 'resolved',
-    error: '',
+  return buildResolvedFormulaResult({
     computedValue: '',
     displayValue,
     spillMatrix,
     record: null,
-  };
+  });
 }
 
 function makeError(message) {
-  return {
-    pending: false,
-    state: 'error',
+  return buildFailedFormulaResult({
     error: normalizeText(message),
-    computedValue: '#ERROR',
-    displayValue: '#ERROR',
     record: null,
-  };
+  });
 }
 
 function buildCardRows(cards) {
@@ -755,27 +752,13 @@ export async function resolveWiseCardsFormulaInvocation(input) {
     if (!cardToken) return makeError('WISE_CARD_OPS requires a card token');
     const profileId = resolveProfileId(source, settings);
     const opsUrl = buildGenericCardOpsPageUrl(settings, `${profileId}:${cardToken}`, '/wise-cards');
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Open Wise card ops](${opsUrl})`,
-      record: null,
-    };
+    return makeResult(`[Open Wise card ops](${opsUrl})`);
   }
 
   if (kind === 'order-editor') {
     const profileId = resolveProfileId(source, settings);
     const url = `${settings.publicBaseUrl}/wise-cards/orders/new?profileId=${encodeURIComponent(profileId)}`;
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Open Wise order editor](${url})`,
-      record: null,
-    };
+    return makeResult(`[Open Wise order editor](${url})`);
   }
 
   if (kind === 'permissions-editor') {
@@ -783,14 +766,7 @@ export async function resolveWiseCardsFormulaInvocation(input) {
     if (!cardToken) return makeError('WISE_PERMISSIONS_EDITOR requires a card token');
     const profileId = resolveProfileId(source, settings);
     const url = `${settings.publicBaseUrl}/wise-cards/permissions/${encodeURIComponent(`${profileId}:${cardToken}`)}`;
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Open Wise permissions editor](${url})`,
-      record: null,
-    };
+    return makeResult(`[Open Wise permissions editor](${url})`);
   }
 
   if (kind === 'reveal') {
@@ -798,14 +774,7 @@ export async function resolveWiseCardsFormulaInvocation(input) {
     if (!cardToken) return makeError('WISE_CARD_REVEAL requires a card token');
     const profileId = resolveProfileId(source, settings);
     const revealUrl = `${settings.publicBaseUrl}/wise-cards/pan/${encodeURIComponent(`${profileId}:${cardToken}`)}`;
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Reveal Wise details](${revealUrl})`,
-      record: null,
-    };
+    return makeResult(`[Reveal Wise details](${revealUrl})`);
   }
 
   if (kind === 'rsa-key') {

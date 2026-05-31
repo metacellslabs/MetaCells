@@ -5,8 +5,10 @@ import {
   formatGeneratedXlsxContentPreview,
   getAttachmentContentOverlayBody,
   openAttachmentContentPreview,
+  openAttachmentFilePreview,
   setupAttachmentLinkPreview,
 } from '../imports/ui/metacell/runtime/attachment-preview-runtime.js';
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 import { collectAppUiStateSnapshot } from '../imports/ui/metacell/runtime/ui-snapshot-runtime.js';
 import { getRegisteredMethods, registerMethods } from '../lib/rpc.js';
 
@@ -240,9 +242,7 @@ test('attachment content preview formats generated XLSX payloads', async () => {
     },
   };
   app.parseAttachmentSource = function (value) {
-    var raw = String(value || '');
-    if (!raw.startsWith('__ATTACHMENT__:')) return null;
-    return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    return parseAttachmentSourceValue(value);
   };
 
   await openAttachmentContentPreview(app, 'sheet-1', 'H11');
@@ -288,9 +288,7 @@ test('HTML attachment content preview is marked for rendered iframe preview', as
     },
   };
   app.parseAttachmentSource = function (value) {
-    var raw = String(value || '');
-    if (!raw.startsWith('__ATTACHMENT__:')) return null;
-    return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+    return parseAttachmentSourceValue(value);
   };
 
   await openAttachmentContentPreview(app, 'sheet-1', 'H12');
@@ -337,9 +335,7 @@ test('attachment content preview prefers artifact text over inline attachment pl
       },
     };
     app.parseAttachmentSource = function (value) {
-      var raw = String(value || '');
-      if (!raw.startsWith('__ATTACHMENT__:')) return null;
-      return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+      return parseAttachmentSourceValue(value);
     };
 
     await openAttachmentContentPreview(app, 'sheet-1', 'B4');
@@ -389,9 +385,7 @@ test('attachment content preview prefers artifact text over binary-like inline c
       },
     };
     app.parseAttachmentSource = function (value) {
-      var raw = String(value || '');
-      if (!raw.startsWith('__ATTACHMENT__:')) return null;
-      return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+      return parseAttachmentSourceValue(value);
     };
 
     await openAttachmentContentPreview(app, 'sheet-1', 'C7');
@@ -410,6 +404,31 @@ test('attachment content preview prefers artifact text over binary-like inline c
   } finally {
     registerMethods(previousMethods);
   }
+});
+
+test('attachment file preview ignores generated artifacts that are still generating', () => {
+  const app = buildStubApp();
+  app.publishUiState = function () {};
+  app.storage = {
+    getCellValue(sheetId, cellId) {
+      assert.equal(sheetId, 'sheet-1');
+      assert.equal(cellId, 'P5');
+      return '__ATTACHMENT__:{"name":"jumping-cat.mp4","type":"video/mp4","generated":true,"generatedAs":"VIDEO","pending":false,"artifactStatus":"generating","downloadUrl":"/artifacts/video","previewUrl":"/artifacts/video"}';
+    },
+    getCellComputedValue() {
+      return '';
+    },
+    getCellDisplayValue() {
+      return 'Generating video...';
+    },
+  };
+  app.parseAttachmentSource = function (value) {
+    return parseAttachmentSourceValue(value);
+  };
+
+  openAttachmentFilePreview(app, 'sheet-1', 'P5', null);
+
+  assert.equal(app.floatingAttachmentPreviewUiState, null);
 });
 
 test('attachment hover preview stays open when pointer moves from anchor into preview surface', () => {

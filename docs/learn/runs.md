@@ -27,7 +27,7 @@ Common actions:
 
 - `Cmd/Ctrl+K`: run the active manual AI update.
 - `Cmd/Ctrl+8`: rerun selected AI cell with refresh.
-- Manual mode cells that are waiting for calculation show `Run`; if upstream formula cells are also waiting, the cell shows `Run All` to run the incoming chain.
+- Manual mode cells that are waiting for calculation show `Run`; generated AI text, image, and video waits show intent icons before the assembled prompt text, and upstream formula chains show `Run All`.
 - Cell Inspector: use `Run` or `Retry` when available.
 - Schedule dialog: use `Run now` for an active `RUN_AT` or `RUN_ON` schedule.
 - Mobile app: run an installed automation with declared inputs.

@@ -1,30 +1,27 @@
 import { getAIResultMode } from '../../lib/ai-formula.js';
-import { normalizeCellState } from '../../lib/cell-state.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  CELL_STATUSES,
+  getAttachmentLifecycle,
+  getCellStatusName,
+  normalizeCellState,
+  normalizeCellStatusCode,
+} from '../../lib/cell-state.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../../engine/attachment-source.js';
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseAttachmentValue(rawValue) {
-  const raw = String(rawValue == null ? '' : rawValue);
-  const prefix = raw.indexOf('__ATTACHMENT__:') === 0
-    ? '__ATTACHMENT__:'
-    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
-  if (!prefix) return null;
-  try {
-    const parsed = JSON.parse(raw.slice(prefix.length));
-    return isPlainObject(parsed) ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
 function buildAttachmentValue(payload) {
-  return `__ATTACHMENT__:${JSON.stringify(payload || {})}`;
+  return buildAttachmentSourceValue(payload);
 }
 
 function stripAttachmentInlineContent(rawValue) {
-  const attachment = parseAttachmentValue(rawValue);
+  const attachment = parseAttachmentSourceValue(rawValue);
   if (!attachment) return String(rawValue == null ? '' : rawValue);
   return buildAttachmentValue({
     ...attachment,
@@ -36,7 +33,7 @@ function normalizeAttachmentRuntimeFields(cellValue) {
   const rawSource = getCellSourceText(cellValue);
   const rawValue = getCellRuntimeValueText(cellValue);
   const rawDisplayValue = getCellDisplayValueText(cellValue);
-  const sourceAttachment = parseAttachmentValue(rawSource);
+  const sourceAttachment = parseAttachmentSourceValue(rawSource);
   if (!sourceAttachment) {
     return {
       source: rawSource,
@@ -75,7 +72,12 @@ function isFormulaCell(cellValue) {
 function shouldTreatLegacyStaleFormulaAsResolved(cellValue, runtimeFieldsValue) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   if (!cell || !isFormulaCell(cell)) return false;
-  if (normalizeCellState(cell.state, '') !== 'stale') return false;
+  if (
+    normalizeCellStatusCode(cell.state, CELL_STATUSES.EMPTY) !==
+    CELL_STATUSES.STALE
+  ) {
+    return false;
+  }
   if (String(getCellErrorText(cell) || '').trim()) return false;
 
   const runtimeFields =
@@ -113,12 +115,12 @@ function shouldTreatLegacyStaleFormulaAsResolved(cellValue, runtimeFieldsValue) 
 }
 
 function hasPendingAttachmentRuntime(cellValue) {
-  const attachment = parseAttachmentValue(getCellSourceText(cellValue));
+  const attachment = parseAttachmentSourceValue(getCellSourceText(cellValue));
   if (!attachment) return false;
+  const lifecycle = getAttachmentLifecycle(attachment);
   return (
-    attachment.pending === true ||
-    attachment.converting === true ||
-    String(attachment.error || '').trim() !== ''
+    lifecycle === ARTIFACT_LIFECYCLES.PENDING ||
+    lifecycle === ARTIFACT_LIFECYCLES.FAILED
   );
 }
 
@@ -172,7 +174,8 @@ function shouldDropDerivableRawRuntimeSnapshot(cellValue, snapshot, runtimeField
   return (
     String(snapshot.value || '') === String(runtimeFields.value || '') &&
     String(snapshot.displayValue || '') === String(runtimeFields.displayValue || '') &&
-    String(snapshot.state || '') === 'resolved' &&
+    normalizeCellStatusCode(snapshot.state, CELL_STATUSES.EMPTY) ===
+      CELL_STATUSES.RESOLVED &&
     Number(snapshot.sourceVersion || 0) === sourceVersion &&
     Number(snapshot.computedVersion || 0) === sourceVersion &&
     Number(snapshot.dependencyVersion || 0) === sourceVersion
@@ -267,7 +270,7 @@ export function cloneCellRecordWithComputedValue(cellValue, value) {
   return {
     ...cell,
     value: String(value == null ? '' : value),
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
   };
 }
 
@@ -285,7 +288,7 @@ export function cloneCellRecordWithRuntimeDisplayPatch(cellValue, patchValue) {
           : patch.displayValue
         : nextValue,
     ),
-    state: String(patch.state || 'resolved'),
+    state: String(patch.state || getCellStatusName(CELL_STATUSES.RESOLVED)),
     error: String(patch.error || ''),
   };
 }
@@ -343,11 +346,12 @@ export function getCellStateText(cellValue, runtimeFieldsValue) {
       : cell.state,
     '',
   );
+  const stateCode = normalizeCellStatusCode(state, CELL_STATUSES.EMPTY);
   if (
-    state === 'stale' &&
+    stateCode === CELL_STATUSES.STALE &&
     shouldTreatLegacyStaleFormulaAsResolved(cell, runtimeFields)
   ) {
-    return 'resolved';
+    return getCellStatusName(CELL_STATUSES.RESOLVED);
   }
   return state;
 }
@@ -363,7 +367,7 @@ export function getCellErrorText(cellValue) {
 function hasConsistentTextPayloadRef(cellValue, fieldKey) {
   const cell = isPlainObject(cellValue) ? cellValue : null;
   if (!cell) return false;
-  if (parseAttachmentValue(getCellSourceText(cell))) return false;
+  if (parseAttachmentSourceValue(getCellSourceText(cell))) return false;
   const refKey = `${fieldKey}PayloadRef`;
   if (!isPlainObject(cell[refKey])) return false;
   if (!Object.prototype.hasOwnProperty.call(cell, 'displayShort')) return true;
@@ -601,10 +605,10 @@ export function normalizeDocumentPersistCellRecord(cellValue) {
   delete cell.dependencySignature;
 
   let source = String(cell.source || '');
-  const attachment = parseAttachmentValue(source);
+  const attachment = parseAttachmentSourceValue(source);
   if (
     attachment &&
-    (attachment.pending === true || attachment.converting === true) &&
+    getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING &&
     !String(attachment.startedAt || '').trim() &&
     !String(attachment.attachmentRequestId || '').trim()
   ) {

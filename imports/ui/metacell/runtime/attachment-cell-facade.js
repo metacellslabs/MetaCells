@@ -6,6 +6,7 @@ import {
   inferAttachmentFromFormulaRaw,
   isAttachmentFormulaRaw,
 } from './attachment-formula-runtime.js';
+import { isMaterializedAttachment } from './cell-ui-projection-runtime.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -87,6 +88,11 @@ export function resolveCellAttachment(app, sheetId, cellId) {
   if (evaluated) return evaluated;
   if (String(rawValue == null ? '' : rawValue).trim() === '') return null;
   return inferAttachmentFromFormulaRaw(rawValue);
+}
+
+export function resolveMaterializedCellAttachment(app, sheetId, cellId) {
+  var attachment = resolveCellAttachment(app, sheetId, cellId);
+  return isMaterializedAttachment(attachment) ? attachment : null;
 }
 
 export function setPendingAttachmentCell(app, options) {

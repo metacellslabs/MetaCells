@@ -1,5 +1,5 @@
 import { readLinkedReportInputValue } from './report-input-facade.js';
-import { resolveCellAttachment } from './attachment-cell-facade.js';
+import { resolveCellUiProjection } from './cell-ui-projection-runtime.js';
 import { getAIResultMode } from '../../../lib/ai-formula.js';
 
 export function parseReportControlToken(app, token, prefix) {
@@ -122,8 +122,8 @@ export function resolveReportMention(app, token) {
 
 function resolveAttachmentMention(app, sheetId, cellId, value) {
   if (!app || !app.storage) return null;
-  var attachment = resolveCellAttachment(app, sheetId, cellId);
-  if (!attachment) return null;
+  var projection = resolveCellUiProjection(app, sheetId, cellId);
+  if (!projection.materializedAttachment) return null;
   return {
     type: 'attachment',
     sheetId: sheetId,

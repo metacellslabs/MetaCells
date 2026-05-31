@@ -8,6 +8,7 @@ import {
   buildFormulaBarRawValue,
   getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
+import { EDITOR_OPERATION_STATUSES } from '../../../lib/cell-state.js';
 
 function syncDraftCellPrefixStrip(app, input, rawValue) {
   void rawValue;
@@ -116,7 +117,7 @@ function getMentionNavigationRaw(app, input, editorInput) {
 }
 
 export function enterCellEditing(app, input, options) {
-  if (!app || !input) return { status: 'noop', draftRaw: '' };
+  if (!app || !input) return { status: EDITOR_OPERATION_STATUSES.NOOP, draftRaw: '' };
   var opts = options || {};
   var origin = String(opts.origin || 'cell');
   app.editorOverlayDismissedCellId = '';
@@ -159,11 +160,11 @@ export function enterCellEditing(app, input, options) {
     focusEnteredEditor(app, input);
   }
   if (typeof app.publishUiState === 'function') app.publishUiState();
-  return { status: 'started', draftRaw: draftRaw };
+  return { status: EDITOR_OPERATION_STATUSES.STARTED, draftRaw: draftRaw };
 }
 
 export function enterFormulaBarEditing(app, input, options) {
-  if (!app || !input) return { status: 'noop', draftRaw: '' };
+  if (!app || !input) return { status: EDITOR_OPERATION_STATUSES.NOOP, draftRaw: '' };
   var opts = options || {};
   var result = enterCellEditing(app, input, {
     draftRaw: opts.draftRaw,
@@ -194,7 +195,7 @@ export function syncCellDraft(app, input, rawValue, options) {
 }
 
 export function syncFormulaBarDraft(app, input, rawValue, options) {
-  if (!app || !input) return { status: 'noop' };
+  if (!app || !input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var raw = String(rawValue == null ? '' : rawValue);
   var wasEditing = app.isEditingCell(input);
@@ -220,7 +221,12 @@ export function syncFormulaBarDraft(app, input, rawValue, options) {
   input.value = getFormulaBarDisplayValue(app, raw, input.id);
   syncDraftCellPrefixStrip(app, input, raw);
   if (typeof app.publishUiState === 'function') app.publishUiState();
-  return { status: wasEditing ? 'synced' : 'started', raw: raw };
+  return {
+    status: wasEditing
+      ? EDITOR_OPERATION_STATUSES.SYNCED
+      : EDITOR_OPERATION_STATUSES.STARTED,
+    raw: raw,
+  };
 }
 
 export function cancelCellEditing(app, input, options) {
@@ -253,7 +259,7 @@ export function cancelCellEditing(app, input, options) {
 }
 
 export function commitCellEditing(app, input, options) {
-  if (!input) return { status: 'noop' };
+  if (!input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   app.editorOverlayDismissedCellId = '';
   var raw =
@@ -278,7 +284,7 @@ export function commitCellEditing(app, input, options) {
     app.clearEditingSession({ cellId: input.id });
     delete app.editStartRawByCell[input.id];
     notifyLocalEditFinished(app, input);
-    return { status: 'attachment-name' };
+    return { status: EDITOR_OPERATION_STATUSES.ATTACHMENT_NAME };
   }
 
   if (app.aiService && typeof app.aiService.setEditDraftLock === 'function') {
@@ -294,7 +300,7 @@ export function commitCellEditing(app, input, options) {
     app.clearEditingSession({ cellId: input.id });
     delete app.editStartRawByCell[input.id];
     notifyLocalEditFinished(app, input);
-    return { status: 'table-prompt' };
+    return { status: EDITOR_OPERATION_STATUSES.TABLE_PROMPT };
   }
 
   input.value = getFormulaBarDisplayValue(app, raw, input.id);
@@ -311,11 +317,11 @@ export function commitCellEditing(app, input, options) {
   app.clearEditingSession({ cellId: input.id });
   delete app.editStartRawByCell[input.id];
   notifyLocalEditFinished(app, input);
-  return { status: 'committed', raw: raw };
+  return { status: EDITOR_OPERATION_STATUSES.COMMITTED, raw: raw };
 }
 
 export function commitFormulaBarEditing(app, input, options) {
-  if (!app || !input) return { status: 'noop' };
+  if (!app || !input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var result = commitCellEditing(app, input, {
     rawValue:
@@ -334,7 +340,7 @@ export function commitFormulaBarEditing(app, input, options) {
 }
 
 export function handleCellEditingBlur(app, input, options) {
-  if (!input) return { status: 'noop' };
+  if (!input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var raw =
     opts.rawValue != null
@@ -347,7 +353,7 @@ export function handleCellEditingBlur(app, input, options) {
   var wasEditing =
     opts.wasEditing != null ? !!opts.wasEditing : app.isEditingCell(input);
 
-  if (!wasEditing) return { status: 'not-editing' };
+  if (!wasEditing) return { status: EDITOR_OPERATION_STATUSES.NOT_EDITING };
   return commitCellEditing(app, input, {
     rawValue: raw,
     origin: String(opts.origin || 'cell'),
@@ -355,7 +361,7 @@ export function handleCellEditingBlur(app, input, options) {
 }
 
 export function handleCellDirectType(app, input, key, options) {
-  if (!input) return { status: 'noop' };
+  if (!input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var nextRaw = String(key == null ? '' : key);
   if (opts.clearSelection !== false) {
@@ -371,25 +377,25 @@ export function handleCellDirectType(app, input, key, options) {
       app.setEditorSelectionRange(nextRaw.length, nextRaw.length, input);
     }
   }
-  return { status: 'started', raw: nextRaw };
+  return { status: EDITOR_OPERATION_STATUSES.STARTED, raw: nextRaw };
 }
 
 export function handleCellEditingEscape(app, input) {
-  if (!input) return { status: 'noop' };
+  if (!input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   cancelCellEditing(app, input, { syncFormula: true });
   restoreFocusAfterEditingExit(app, { defer: false });
-  return { status: 'cancelled' };
+  return { status: EDITOR_OPERATION_STATUSES.CANCELLED };
 }
 
 export function handleCellEditingEnter(app, input, options) {
-  if (!input) return { status: 'noop' };
+  if (!input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var raw = String(input.value == null ? '' : input.value);
   if (!app.isEditingCell(input)) {
     enterCellEditing(app, input, {
       origin: String(opts.origin || 'cell'),
     });
-    return { status: 'started' };
+    return { status: EDITOR_OPERATION_STATUSES.STARTED };
   }
   return commitCellEditing(app, input, {
     rawValue: buildFormulaBarRawValue(
@@ -403,7 +409,7 @@ export function handleCellEditingEnter(app, input, options) {
 }
 
 export function handleCellMentionNavigation(app, input, key, options) {
-  if (!input) return { status: 'noop' };
+  if (!input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var editorInput =
     app && typeof app.getActiveEditorInput === 'function'
@@ -428,7 +434,7 @@ export function handleCellMentionNavigation(app, input, key, options) {
       key === 'ArrowRight'
     )
   ) {
-    return { status: 'ignored' };
+    return { status: EDITOR_OPERATION_STATUSES.IGNORED };
   }
 
   var baseCellId = app.getFormulaMentionBaseCellId(input.id, key);
@@ -436,7 +442,7 @@ export function handleCellMentionNavigation(app, input, key, options) {
     opts.jump
       ? app.findJumpTargetCellId(baseCellId, key)
       : app.findAdjacentCellId(baseCellId, key);
-  if (!targetCellId) return { status: 'no-target' };
+  if (!targetCellId) return { status: EDITOR_OPERATION_STATUSES.NO_TARGET };
 
   if (opts.extendRange) {
     if (!hasSelectionRange(app)) {
@@ -471,11 +477,13 @@ export function handleCellMentionNavigation(app, input, key, options) {
       origin: String(opts.origin || 'cell'),
     });
   }
-  return { status: 'applied', targetCellId: targetCellId };
+  return { status: EDITOR_OPERATION_STATUSES.APPLIED, targetCellId: targetCellId };
 }
 
 export function handleCellInputDraft(app, input, options) {
-  if (!input || !app.isEditingCell(input)) return { status: 'ignored' };
+  if (!input || !app.isEditingCell(input)) {
+    return { status: EDITOR_OPERATION_STATUSES.IGNORED };
+  }
   var opts = options || {};
   var nextRaw =
     opts.rawValue != null ? String(opts.rawValue) : String(input.value || '');
@@ -487,7 +495,7 @@ export function handleCellInputDraft(app, input, options) {
   if (typeof app.updateFormulaAutocomplete === 'function') {
     app.updateFormulaAutocomplete(opts.mentionInput || input);
   }
-  return { status: 'synced', raw: nextRaw };
+  return { status: EDITOR_OPERATION_STATUSES.SYNCED, raw: nextRaw };
 }
 
 export function moveAfterCellEditingEnter(app, input, options) {
@@ -527,7 +535,7 @@ export function moveAfterCellEditingArrow(app, input, key) {
 }
 
 export function handleCellEditingArrowNavigate(app, input, key, options) {
-  if (!app || !input) return { status: 'noop' };
+  if (!app || !input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var raw = String(input.value == null ? '' : input.value);
   var result = resolveCellEditingExit(app, input, {
@@ -541,7 +549,7 @@ export function handleCellEditingArrowNavigate(app, input, key, options) {
 }
 
 export function resolveCellEditingExit(app, input, options) {
-  if (!app || !input) return { status: 'noop' };
+  if (!app || !input) return { status: EDITOR_OPERATION_STATUSES.NOOP };
   var opts = options || {};
   var reason = String(opts.reason || 'blur');
   var raw =
@@ -553,24 +561,24 @@ export function resolveCellEditingExit(app, input, options) {
   var origin = String(opts.origin || 'cell');
 
   if (reason === 'cancel') {
-    if (!wasEditing) return { status: 'not-editing' };
+    if (!wasEditing) return { status: EDITOR_OPERATION_STATUSES.NOT_EDITING };
     cancelCellEditing(app, input, { syncFormula: true });
     restoreFocusAfterEditingExit(app);
-    return { status: 'cancelled' };
+    return { status: EDITOR_OPERATION_STATUSES.CANCELLED };
   }
 
   app.grid.setEditing(input, false);
   app.clearEditingSession({ cellId: input.id });
   app.syncAIDraftLock();
 
-  if (!wasEditing) return { status: 'not-editing' };
+  if (!wasEditing) return { status: EDITOR_OPERATION_STATUSES.NOT_EDITING };
 
   if (app.suppressBlurCommitOnce) {
     app.suppressBlurCommitOnce = false;
     delete app.editStartRawByCell[input.id];
     notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
-    return { status: 'suppressed' };
+    return { status: EDITOR_OPERATION_STATUSES.SUPPRESSED };
   }
   var crossSheetPickContext = app.getCrossSheetPickContext();
   if (
@@ -583,7 +591,7 @@ export function resolveCellEditingExit(app, input, options) {
     delete app.editStartRawByCell[input.id];
     notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
-    return { status: 'cross-tab' };
+    return { status: EDITOR_OPERATION_STATUSES.CROSS_TAB };
   }
 
   app.formulaRefCursorId = null;
@@ -598,7 +606,7 @@ export function resolveCellEditingExit(app, input, options) {
     }
     notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
-    return { status: 'attachment-name' };
+    return { status: EDITOR_OPERATION_STATUSES.ATTACHMENT_NAME };
   }
 
   var hasChanged = app.hasRawCellChanged(input.id, raw);
@@ -609,7 +617,7 @@ export function resolveCellEditingExit(app, input, options) {
     delete app.editStartRawByCell[input.id];
     notifyLocalEditFinished(app, input);
     restoreFocusAfterEditingExit(app);
-    return { status: 'unchanged' };
+    return { status: EDITOR_OPERATION_STATUSES.UNCHANGED };
   }
   var result = commitCellEditing(app, input, {
     rawValue: raw,

@@ -8,6 +8,7 @@ import {
   isSelectFormulaRaw,
   parseSelectDisplayValue,
 } from '../../../engine/formulas/select-runtime.js';
+import { CELL_STATUSES, getCellStatusName } from '../../../lib/cell-state.js';
 
 function evaluateLinkedReportSelectControl(app, sheetId, cellId) {
   if (
@@ -115,7 +116,7 @@ export function applyLinkedReportInputValue(app, options) {
     app.storage.setCellRuntimeState(sheetId, cellId, {
       value: selected,
       displayValue: buildSelectDisplayValue(selectControl.optionItems || selectControl.options, selected),
-      state: 'resolved',
+      state: getCellStatusName(CELL_STATUSES.RESOLVED),
       error: '',
     });
     recomputeFromRawEdit(app, {

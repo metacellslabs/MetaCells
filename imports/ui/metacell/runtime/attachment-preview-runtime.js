@@ -4,7 +4,11 @@ import {
   buildAttachmentHref,
   buildAttachmentPreviewHref,
 } from './attachment-render-runtime.js';
-import { resolveCellAttachment } from './attachment-cell-facade.js';
+import { resolveMaterializedCellAttachment } from './attachment-cell-facade.js';
+import {
+  ATTACHMENT_CONTENT_STATUSES,
+  CONTENT_KINDS,
+} from '../../../lib/cell-state.js';
 
 const FLOATING_ATTACHMENT_PREVIEW_HIDE_DELAY_MS = 160;
 
@@ -92,7 +96,7 @@ function setAttachmentContentOverlayUiState(app, payload) {
   app.attachmentContentUiState = {
     open: source.open === true,
     title: String(source.title || ''),
-    status: String(source.status || 'ready'),
+    status: String(source.status || ATTACHMENT_CONTENT_STATUSES.READY),
     previewKind: String(source.previewKind || ''),
     sheetId: String(source.sheetId || ''),
     cellId: String(source.cellId || '').toUpperCase(),
@@ -121,23 +125,27 @@ function getAttachmentPreviewKind(attachment) {
   var type = String(source.type || '').toLowerCase();
   var name = String(source.name || '').toLowerCase();
   if (type.indexOf('image/') === 0 || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) {
-    return 'image';
+    return CONTENT_KINDS.IMAGE;
   }
   if (
     type.indexOf('video/') === 0 ||
     /\.(mp4|mov|m4v|webm|ogg|ogv)$/i.test(name)
   ) {
-    return 'video';
+    return CONTENT_KINDS.VIDEO;
   }
   if (type === 'application/pdf' || /\.pdf$/i.test(name)) {
-    return 'pdf';
+    return CONTENT_KINDS.PDF;
   }
   return '';
 }
 
 export function canPreviewAttachmentFile(attachment) {
   var kind = getAttachmentPreviewKind(attachment);
-  return kind === 'image' || kind === 'video' || kind === 'pdf';
+  return (
+    kind === CONTENT_KINDS.IMAGE ||
+    kind === CONTENT_KINDS.VIDEO ||
+    kind === CONTENT_KINDS.PDF
+  );
 }
 
 export function hideAttachmentContentOverlay(app) {
@@ -223,22 +231,22 @@ export async function loadAttachmentContentText(attachment) {
   }
   if (!artifactId) return inlineContent;
   var artifact = await rpc('artifacts.get', artifactId);
-  if (artifact && String(artifact.kind || '') === 'text') {
+  if (artifact && String(artifact.kind || '') === CONTENT_KINDS.TEXT) {
     return String(artifact.text || '');
   }
   return inlineContent;
 }
 
 export async function openAttachmentContentPreview(app, sheetId, cellId) {
-  var attachment = resolveCellAttachment(app, sheetId, cellId);
+  var attachment = resolveMaterializedCellAttachment(app, sheetId, cellId);
   if (!attachment) return;
   var name = String(attachment.name || 'Attached file');
   var isHtmlPreview = isHtmlAttachmentContent(attachment);
     setAttachmentContentOverlayUiState(app, {
       open: true,
       title: name,
-      status: 'loading',
-      previewKind: isHtmlPreview ? 'html' : 'text',
+      status: ATTACHMENT_CONTENT_STATUSES.LOADING,
+      previewKind: isHtmlPreview ? CONTENT_KINDS.HTML : CONTENT_KINDS.TEXT,
       sheetId: sheetId,
       cellId: cellId,
       canShare: true,
@@ -253,8 +261,8 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
     setAttachmentContentOverlayUiState(app, {
       open: true,
       title: name,
-      status: 'ready',
-      previewKind: isHtmlPreview ? 'html' : 'text',
+      status: ATTACHMENT_CONTENT_STATUSES.READY,
+      previewKind: isHtmlPreview ? CONTENT_KINDS.HTML : CONTENT_KINDS.TEXT,
       sheetId: sheetId,
       cellId: cellId,
       canShare: true,
@@ -268,8 +276,8 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
     setAttachmentContentOverlayUiState(app, {
       open: true,
       title: name,
-      status: 'error',
-      previewKind: 'text',
+      status: ATTACHMENT_CONTENT_STATUSES.ERROR,
+      previewKind: CONTENT_KINDS.TEXT,
       sheetId: sheetId,
       cellId: cellId,
       canShare: false,
@@ -286,12 +294,12 @@ export async function openAttachmentContentPreview(app, sheetId, cellId) {
 }
 
 export function openAttachmentFilePreview(app, sheetId, cellId, anchor) {
-  var attachment = resolveCellAttachment(app, sheetId, cellId);
+  var attachment = resolveMaterializedCellAttachment(app, sheetId, cellId);
   if (!attachment) return;
   var previewKind = getAttachmentPreviewKind(attachment);
   if (!previewKind) return;
   var previewUrl =
-    previewKind === 'image'
+    previewKind === CONTENT_KINDS.IMAGE
       ? buildAttachmentPreviewHref(app && app.grid, attachment, 'preview')
       : buildAttachmentHref(app && app.grid, attachment);
   var sourceUrl = buildAttachmentHref(app && app.grid, attachment);

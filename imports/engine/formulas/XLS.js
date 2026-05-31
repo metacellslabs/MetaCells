@@ -1,4 +1,5 @@
 import { defineFormula } from './definition.js';
+import { buildAttachmentSourceValue } from '../attachment-source.js';
 
 const XLSX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -194,16 +195,13 @@ export default defineFormula({
       blocks.push(blockFromValue(args[index], helpers, engine, stack, options));
     }
 
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name,
-        type: XLSX_MIME_TYPE,
-        content: JSON.stringify({ version: 1, blocks }),
-        encoding: 'utf8',
-        generated: true,
-        generatedAs: 'XLSX',
-      })
-    );
+    return buildAttachmentSourceValue({
+      name,
+      type: XLSX_MIME_TYPE,
+      content: JSON.stringify({ version: 1, blocks }),
+      encoding: 'utf8',
+      generated: true,
+      generatedAs: 'XLSX',
+    });
   },
 });

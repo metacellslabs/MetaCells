@@ -1,4 +1,5 @@
 import { getShortenerSettings } from '../settings/index.js';
+import { isRuntimeInvocationPending } from '../../lib/cell-state.js';
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -173,7 +174,7 @@ export function applyShortlinkFormulaRuntimeMeta(result, runtimeMeta) {
     target.displayValue = normalizeText(output.displayValue);
   }
 
-  if (output.pending) {
+  if (isRuntimeInvocationPending(output)) {
     const previous = asPlainObject(target.shortlinkFormulaInvocation);
     target.shortlinkFormulaInvocation = {
       ...previous,

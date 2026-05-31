@@ -1,3 +1,5 @@
+import { VIRTUAL_FORMULA_RUN_STATUSES } from '../../lib/cell-state.js';
+
 export const VIRTUAL_FORMULA_ADVANCE_TIMEOUT_GRACE_MS = 5_000;
 
 export function getAdvanceJobTimeoutDecision(job, options = {}) {
@@ -5,7 +7,7 @@ export function getAdvanceJobTimeoutDecision(job, options = {}) {
   if (!activeJob) return { timedOut: false };
 
   const status = String(activeJob.status || '').trim().toLowerCase();
-  if (status !== 'running') {
+  if (status !== VIRTUAL_FORMULA_RUN_STATUSES.RUNNING) {
     return { timedOut: false, status };
   }
 

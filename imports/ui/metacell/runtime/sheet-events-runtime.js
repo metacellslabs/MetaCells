@@ -7,6 +7,7 @@ import { rpc } from '../../../../lib/rpc-client.js';
 import { renderChangedCellIds } from './compute-runtime.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
 import { debugLog } from '../../../lib/debug-log.js';
+import { parseAttachmentSourceValue } from '../../../engine/attachment-source.js';
 
 export function shouldLogWorkbookEventDiagnostics() {
   return !!(
@@ -112,17 +113,7 @@ function getStoredCellSourceVersion(app, sheetId, cellId) {
 }
 
 function parseAttachmentSource(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue);
-  var prefix = raw.indexOf('__ATTACHMENT__:') === 0
-    ? '__ATTACHMENT__:'
-    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
-  if (!prefix) return null;
-  try {
-    var parsed = JSON.parse(raw.substring(prefix.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return parseAttachmentSourceValue(rawValue);
 }
 
 function buildAttachmentIdentity(rawValue) {

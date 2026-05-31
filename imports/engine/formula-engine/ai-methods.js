@@ -10,6 +10,20 @@ import {
   CELL_REFERENCE_SOURCE,
   normalizeCellReference,
 } from '../../lib/cell-reference.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  AI_MESSAGE_PART_TYPES,
+  CELL_STATUSES,
+  CONTENT_KINDS,
+  FORMULA_RESULT_KINDS,
+  PROMPT_DEPENDENCY_KINDS,
+  RUNTIME_STATUS_CODES,
+  getAttachmentLifecycle,
+  isRuntimePendingPlaceholder,
+  isRuntimeWaitingText,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
 
 var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
   `^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
@@ -27,12 +41,7 @@ var AI_TEXT_MENTION_PATTERN = new RegExp(
 function isPendingDependencyDisplayValue(value) {
   var normalized = String(value == null ? '' : value).trim();
   if (!normalized) return false;
-  if (normalized === '...' || normalized === '(manual: click Update)') {
-    return true;
-  }
-  if (/^Waiting for\b/i.test(normalized)) return true;
-  var compact = normalized.replace(/\s+/g, '');
-  return !!compact && /^\.+$/.test(compact);
+  return isRuntimePendingPlaceholder(normalized) || isRuntimeWaitingText(normalized);
 }
 
 // Description: ai methods extracted from FormulaEngine for smaller logical modules.
@@ -40,8 +49,8 @@ export const aiMethods = {
   buildAISpillPresentationMatrix(mode, matrix) {
     var normalizedMode = String(mode || '').trim().toLowerCase();
     var rows = Array.isArray(matrix) ? matrix : [];
-    if (normalizedMode === 'table') return rows;
-    if (normalizedMode === 'list') {
+    if (normalizedMode === FORMULA_RESULT_KINDS.TABLE) return rows;
+    if (normalizedMode === FORMULA_RESULT_KINDS.LIST) {
       return rows.map(function (row) {
         return Array.isArray(row) ? row : [row];
       });
@@ -52,8 +61,8 @@ export const aiMethods = {
   stripAISpillPresentationMatrix(mode, matrix) {
     var normalizedMode = String(mode || '').trim().toLowerCase();
     var rows = Array.isArray(matrix) ? matrix : [];
-    if (normalizedMode === 'table') return rows;
-    if (normalizedMode === 'list') return rows;
+    if (normalizedMode === FORMULA_RESULT_KINDS.TABLE) return rows;
+    if (normalizedMode === FORMULA_RESULT_KINDS.LIST) return rows;
     return rows;
   },
 
@@ -82,7 +91,11 @@ export const aiMethods = {
     var meta = this.storageService.getCellMeta(targetSheetId, targetCellId);
     var raw = this.storageService.getCellValue(targetSheetId, targetCellId);
     var mode = getAIResultMode(raw, meta);
-    if (mode !== 'list' && mode !== 'table') return basePrompt;
+    if (
+      mode !== FORMULA_RESULT_KINDS.LIST &&
+      mode !== FORMULA_RESULT_KINDS.TABLE
+    )
+      return basePrompt;
     var aiMeta =
       meta && meta.ai && typeof meta.ai === 'object' ? meta.ai : null;
     if (!aiMeta) return basePrompt;
@@ -378,7 +391,7 @@ export const aiMethods = {
     var content = String(attachment.content || '').trim();
     if (!content) return null;
     return {
-      type: 'text',
+      type: AI_MESSAGE_PART_TYPES.TEXT,
       text: ['Attached file: ' + name, content].join('\n\n'),
     };
   },
@@ -396,14 +409,14 @@ export const aiMethods = {
     }
     if (!files.length && !images.length) return text;
     var parts = [];
-    if (text) parts.push({ type: 'text', text: text });
+    if (text) parts.push({ type: AI_MESSAGE_PART_TYPES.TEXT, text: text });
     for (var j = 0; j < files.length; j++) {
       var textPart = this.buildTextAttachmentUserContentPart(files[j]);
       if (textPart) parts.push(textPart);
     }
     for (var i = 0; i < images.length; i++) {
       parts.push({
-        type: 'image_url',
+        type: AI_MESSAGE_PART_TYPES.IMAGE_URL,
         image_url: {
           url: String(images[i].url || ''),
         },
@@ -540,7 +553,10 @@ export const aiMethods = {
         ? this.storageService.getCellMeta(sheetId, cellId)
         : null;
     var isFormula = !!(getAIResultMode(raw, meta) || /^=/.test(raw));
-    var state = String(this.storageService.getCellState(sheetId, cellId) || '');
+    var state = normalizeCellStatusCode(
+      this.storageService.getCellState(sheetId, cellId),
+      CELL_STATUSES.EMPTY,
+    );
     var computedValue =
       this.storageService &&
       typeof this.storageService.getCellComputedValue === 'function'
@@ -563,7 +579,7 @@ export const aiMethods = {
       // Empty stubs with pending:true but no file data are dead placeholders
       // that will never complete — treat them as resolved.
       var isActivelyProcessing =
-        (attachment.pending === true || attachment.converting === true) &&
+        getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING &&
         !!(attachment.name || attachment.content || attachment.contentArtifactId || attachment.binaryArtifactId);
       if (isActivelyProcessing) {
         return false;
@@ -580,8 +596,8 @@ export const aiMethods = {
       }
       return !!(computedValue || displayValue);
     }
-    if (state === 'error') return true;
-    if (state === 'resolved') {
+    if (state === CELL_STATUSES.FAILED) return true;
+    if (state === CELL_STATUSES.RESOLVED) {
       if (
         isPendingDependencyDisplayValue(computedValue) ||
         isPendingDependencyDisplayValue(displayValue)
@@ -618,14 +634,14 @@ export const aiMethods = {
     for (var i = 0; i < dependencies.length; i++) {
       var dependency = dependencies[i];
       if (!dependency || !dependency.kind) continue;
-      if (dependency.kind === 'cell') {
+      if (dependency.kind === PROMPT_DEPENDENCY_KINDS.CELL) {
         if (
           !this.isCellDependencyResolved(dependency.sheetId, dependency.cellId)
         )
           return false;
         continue;
       }
-      if (dependency.kind === 'region') {
+      if (dependency.kind === PROMPT_DEPENDENCY_KINDS.REGION) {
         if (
           !this.isRegionDependencyResolved(
             dependency.sheetId,
@@ -636,7 +652,7 @@ export const aiMethods = {
           return false;
         continue;
       }
-      if (dependency.kind === 'channel') {
+      if (dependency.kind === PROMPT_DEPENDENCY_KINDS.CHANNEL) {
         if (!this.isChannelDependencyResolved(dependency.label, options))
           return false;
       }
@@ -660,7 +676,7 @@ export const aiMethods = {
         var rangeSheetId = this.findSheetIdByName(rangeSheetName);
         if (rangeSheetId) {
           dependency = {
-            kind: 'region',
+            kind: PROMPT_DEPENDENCY_KINDS.REGION,
             sheetId: rangeSheetId,
             startCellId: normalizeCellReference(m[3]),
             endCellId: normalizeCellReference(m[4]),
@@ -668,7 +684,7 @@ export const aiMethods = {
         }
       } else if (m[5] && m[6]) {
         dependency = {
-          kind: 'region',
+          kind: PROMPT_DEPENDENCY_KINDS.REGION,
           sheetId: sheetId,
           startCellId: normalizeCellReference(m[5]),
           endCellId: normalizeCellReference(m[6]),
@@ -678,14 +694,14 @@ export const aiMethods = {
         var refSheetId = this.findSheetIdByName(refSheetName);
         if (refSheetId) {
           dependency = {
-            kind: 'cell',
+            kind: PROMPT_DEPENDENCY_KINDS.CELL,
             sheetId: refSheetId,
             cellId: normalizeCellReference(m[9]),
           };
         }
       } else if (m[10]) {
         dependency = {
-          kind: 'cell',
+          kind: PROMPT_DEPENDENCY_KINDS.CELL,
           sheetId: sheetId,
           cellId: normalizeCellReference(m[10]),
         };
@@ -693,7 +709,7 @@ export const aiMethods = {
         var token = String(m[11] || '').trim();
         if (this.isExistingCellId(token)) {
           dependency = {
-            kind: 'cell',
+            kind: PROMPT_DEPENDENCY_KINDS.CELL,
             sheetId: sheetId,
             cellId: normalizeCellReference(token),
           };
@@ -701,14 +717,14 @@ export const aiMethods = {
           var named = this.storageService.resolveNamedCell(token);
           if (named && named.sheetId && named.startCellId && named.endCellId) {
             dependency = {
-              kind: 'region',
+              kind: PROMPT_DEPENDENCY_KINDS.REGION,
               sheetId: named.sheetId,
               startCellId: String(named.startCellId).toUpperCase(),
               endCellId: String(named.endCellId).toUpperCase(),
             };
           } else if (named && named.sheetId && named.cellId) {
             dependency = {
-              kind: 'cell',
+              kind: PROMPT_DEPENDENCY_KINDS.CELL,
               sheetId: named.sheetId,
               cellId: String(named.cellId).toUpperCase(),
             };
@@ -718,14 +734,19 @@ export const aiMethods = {
 
       if (!dependency) continue;
       var key =
-        dependency.kind === 'region'
-          ? 'region:' +
+        dependency.kind === PROMPT_DEPENDENCY_KINDS.REGION
+          ? PROMPT_DEPENDENCY_KINDS.REGION +
+            ':' +
             dependency.sheetId +
             ':' +
             dependency.startCellId +
             ':' +
             dependency.endCellId
-          : 'cell:' + dependency.sheetId + ':' + dependency.cellId;
+          : PROMPT_DEPENDENCY_KINDS.CELL +
+            ':' +
+            dependency.sheetId +
+            ':' +
+            dependency.cellId;
       if (seen[key]) continue;
       seen[key] = true;
       results.push(dependency);
@@ -734,11 +755,11 @@ export const aiMethods = {
     var channelLabels = extractChannelMentionLabels(source);
     for (var i = 0; i < channelLabels.length; i++) {
       var label = normalizeChannelLabel(channelLabels[i]);
-      var key = 'channel:' + label;
+      var key = PROMPT_DEPENDENCY_KINDS.CHANNEL + ':' + label;
       if (!label || seen[key]) continue;
       seen[key] = true;
       results.push({
-        kind: 'channel',
+        kind: PROMPT_DEPENDENCY_KINDS.CHANNEL,
         label: label,
       });
     }
@@ -1100,7 +1121,8 @@ export const aiMethods = {
       typeof this.storageService.getCellMeta === 'function'
         ? this.storageService.getCellMeta(target.sheetId, target.cellId)
         : null;
-    if (getAIResultMode(targetRaw, targetMeta) !== 'table') return null;
+    if (getAIResultMode(targetRaw, targetMeta) !== FORMULA_RESULT_KINDS.TABLE)
+      return null;
 
     var matrix = this.readTableShortcutMatrix(
       target.sheetId,
@@ -1185,10 +1207,10 @@ export const aiMethods = {
       if (runtimeMeta) {
         runtimeMeta.spillMatrix = [];
       }
-      return '...';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     if (!this.arePromptDependenciesResolved(sheetId, text, options)) {
-      return '...';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     var prepared = this.prepareAIPrompt(sheetId, text, stack, promptOptions);
     var prompt = prepared.userPrompt;
@@ -1243,7 +1265,7 @@ export const aiMethods = {
         this.spillMatrixToSheet(
           sheetId,
           sourceCellId,
-          this.buildAISpillPresentationMatrix('list', rows),
+          this.buildAISpillPresentationMatrix(FORMULA_RESULT_KINDS.LIST, rows),
           {
           preserveSourceCell: true,
           },
@@ -1257,7 +1279,7 @@ export const aiMethods = {
           ...(options && options.virtualFormulaQueueMeta
             ? { virtualFormula: options.virtualFormulaQueueMeta }
             : {}),
-          formulaKind: 'list',
+          formulaKind: FORMULA_RESULT_KINDS.LIST,
           triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
           triggeredBy:
             options && options.manualTriggerAI
@@ -1278,7 +1300,7 @@ export const aiMethods = {
           : [];
       runtimeMeta.spillMatrix = cachedItems.length
         ? this.buildAISpillPresentationMatrix(
-            'list',
+            FORMULA_RESULT_KINDS.LIST,
             cachedItems
               .slice(startIndex)
               .map(function (item) {
@@ -1321,10 +1343,10 @@ export const aiMethods = {
       if (runtimeMeta) {
         runtimeMeta.spillMatrix = [];
       }
-      return '...';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     if (!this.arePromptDependenciesResolved(sheetId, text, options)) {
-      return '...';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     var prepared = this.prepareAIPrompt(sheetId, text, stack, promptOptions);
     var prompt = prepared.userPrompt;
@@ -1378,7 +1400,7 @@ export const aiMethods = {
             sourceCellId,
             appendBelowExisting
               ? matrix
-              : this.buildAISpillPresentationMatrix('table', matrix),
+              : this.buildAISpillPresentationMatrix(FORMULA_RESULT_KINDS.TABLE, matrix),
             {
             preserveSourceCell: true,
             appendBelowExisting: appendBelowExisting,
@@ -1391,7 +1413,7 @@ export const aiMethods = {
           ...(options && options.virtualFormulaQueueMeta
             ? { virtualFormula: options.virtualFormulaQueueMeta }
             : {}),
-          formulaKind: 'table',
+          formulaKind: FORMULA_RESULT_KINDS.TABLE,
           triggerReason: String(options && options.computeReasonAI ? options.computeReasonAI : ''),
           triggeredBy:
             options && options.manualTriggerAI
@@ -1410,7 +1432,10 @@ export const aiMethods = {
     if (runtimeMeta && Array.isArray(tablePromiseOrValue) && tablePromiseOrValue.length) {
       runtimeMeta.spillMatrix = appendBelowExisting
         ? tablePromiseOrValue
-        : this.buildAISpillPresentationMatrix('table', tablePromiseOrValue);
+        : this.buildAISpillPresentationMatrix(
+            FORMULA_RESULT_KINDS.TABLE,
+            tablePromiseOrValue,
+          );
     }
 
     var resolvedTableValue = this.readTableShortcutResult(
@@ -1431,9 +1456,9 @@ export const aiMethods = {
       !forceRefresh &&
       !(options && options.manualTriggerAI)
     ) {
-      return '(manual: click Update)';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED);
     }
-    return '...';
+    return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
   },
 
   isTableShortcutRaw(rawValue) {
@@ -1592,7 +1617,10 @@ export const aiMethods = {
           if (hasAny) generatedMatrix.push(rowValues);
         }
         if (generatedMatrix.length) {
-          return this.stripAISpillPresentationMatrix('table', generatedMatrix);
+          return this.stripAISpillPresentationMatrix(
+            FORMULA_RESULT_KINDS.TABLE,
+            generatedMatrix,
+          );
         }
       }
     }
@@ -1630,12 +1658,19 @@ export const aiMethods = {
       matrix.push(rowValues);
     }
 
-    return this.stripAISpillPresentationMatrix('table', matrix);
+    return this.stripAISpillPresentationMatrix(FORMULA_RESULT_KINDS.TABLE, matrix);
   },
 
   spillMatrixToSheet(sheetId, sourceCellId, matrix, spillOptions) {
     var source = this.parseCellId(sourceCellId);
-    if (!source) return;
+    var result = {
+      writtenCellIds: [],
+      blockedAtCellId: '',
+      blockedRowIndex: -1,
+      blockedColIndex: -1,
+      blockedBySource: '',
+    };
+    if (!source) return result;
     var sourceKey = String(sourceCellId || '').toUpperCase();
     var opts =
       spillOptions && typeof spillOptions === 'object' ? spillOptions : {};
@@ -1683,6 +1718,10 @@ export const aiMethods = {
           existingSource.trim() &&
           existingGeneratedBy !== sourceKey
         ) {
+          result.blockedAtCellId = targetCellId;
+          result.blockedRowIndex = r;
+          result.blockedColIndex = c;
+          result.blockedBySource = existingSource;
           protectedTargetFound = true;
           break;
         }
@@ -1692,9 +1731,11 @@ export const aiMethods = {
           String(rowValues[c] == null ? '' : rowValues[c]),
           { generatedBy: sourceKey },
         );
+        result.writtenCellIds.push(targetCellId);
       }
       if (protectedTargetFound) break;
     }
+    return result;
   },
 
   getGridBounds() {
@@ -1866,7 +1907,7 @@ export const aiMethods = {
   },
 
   buildAIOutputFormatInstruction(sheetId, sourceCellId, options) {
-    if (!options || options.aiOutputFormatMode !== 'value') return '';
+    if (!options || options.aiOutputFormatMode !== CONTENT_KINDS.VALUE) return '';
     if (
       !this.storageService ||
       typeof this.storageService.getCellFormat !== 'function'

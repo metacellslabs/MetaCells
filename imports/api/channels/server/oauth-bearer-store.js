@@ -9,6 +9,7 @@ import {
   upsertOauthAccount,
   upsertOauthGrant,
 } from '../../oauth/index.js';
+import { CHANNEL_STATUSES } from '../../../lib/cell-state.js';
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
@@ -112,7 +113,7 @@ export async function resolveStoredBearerTokenSettings(options = {}) {
         normalizeText(currentChannel.label) ||
         provider,
       metadata,
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
     });
     grant = await upsertOauthGrant({
       id: existingGrantId,
@@ -126,7 +127,7 @@ export async function resolveStoredBearerTokenSettings(options = {}) {
       accessToken: explicitAccessToken,
       expiresAt: explicitExpiresAt,
       metadata,
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
       lastUsedAt: new Date(),
     });
     oauthGrantId = String(grant && grant._id ? grant._id : '');
@@ -159,7 +160,7 @@ export async function resolveStoredBearerTokenSettings(options = {}) {
       ...(expiresAtKey ? { expiresAt: normalizeText(mergedSettings[expiresAtKey]) } : {}),
       lastUsedAt: new Date(),
       lastError: '',
-      status: 'active',
+      status: CHANNEL_STATUSES.ACTIVE,
       metadata: asPlainObject(
         buildMetadata
           ? buildMetadata({

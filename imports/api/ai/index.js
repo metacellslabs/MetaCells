@@ -4,7 +4,10 @@ import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
 import { defineModel } from '../../../lib/orm.js';
 import { FormulaEngine } from '../../engine/formula-engine.js';
-import { resolveImageAttachmentSourceToken } from '../../engine/attachment-source.js';
+import {
+  isAttachmentSourceValue,
+  resolveImageAttachmentSourceToken,
+} from '../../engine/attachment-source.js';
 import { AIService } from '../../ui/metacell/runtime/ai-service.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { GRID_COLS, GRID_ROWS } from '../../engine/constants.js';
@@ -43,6 +46,21 @@ import {
 import { recordAIProfileEvent } from './profile-events.js';
 import { recordRecomputeTrace } from '../recompute-traces/index.js';
 import { publishWorkbookEvent } from '../sheets/events/events-bus.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  AI_PROVIDER_JOB_STATUSES,
+  AI_PROVIDER_TYPES,
+  AI_PROVIDER_WEBHOOK_STATUSES,
+  AI_QUEUE_TASK_STATES,
+  AI_MESSAGE_PART_TYPES,
+  CELL_STATUSES,
+  CONTENT_KINDS,
+  FORMULA_RESULT_KINDS,
+  WORKBOOK_OBJECT_KINDS,
+  getAttachmentLifecycle,
+  isRuntimePendingPlaceholder,
+  normalizeCellStatusCode,
+} from '../../lib/cell-state.js';
 import { decodeWorkbookDocument } from '../sheets/workbook-codec.js';
 import { collectAffectedCellKeysFromSignals } from '../sheets/server/compute.js';
 import {
@@ -156,13 +174,13 @@ function log(event, payload) {
 
 function isOpenAICompatibleProviderType(providerType) {
   return [
-    'deepseek',
-    'openai',
-    'grok',
-    'nvidia',
-    'bedrock',
-    'vertex',
-    'corporate',
+    AI_PROVIDER_TYPES.DEEPSEEK,
+    AI_PROVIDER_TYPES.OPENAI,
+    AI_PROVIDER_TYPES.GROK,
+    AI_PROVIDER_TYPES.NVIDIA,
+    AI_PROVIDER_TYPES.BEDROCK,
+    AI_PROVIDER_TYPES.VERTEX,
+    AI_PROVIDER_TYPES.CORPORATE,
   ].includes(String(providerType || '').trim().toLowerCase());
 }
 
@@ -224,7 +242,7 @@ function logAIResultText(task, resultText) {
       formulaKind: String(task?.queueMeta?.formulaKind || ''),
       textLength: text.length,
       textHash: createStablePayloadHash(text),
-      attachmentResult: text.includes('__ATTACHMENT__'),
+      attachmentResult: isAttachmentSourceValue(text),
     }),
   );
 }
@@ -274,7 +292,7 @@ async function collectChangedCellIdsForQueueMeta(queueMeta, workbookOverride = n
     if (!workbook) return [];
     const affected = collectAffectedCellKeysFromSignals(workbook, [
       {
-        kind: 'cell',
+        kind: WORKBOOK_OBJECT_KINDS.CELL,
         sheetId: String(meta.activeSheetId || ''),
         cellId: String(meta.sourceCellId || '').toUpperCase(),
       },
@@ -353,13 +371,17 @@ function providerSupportsImageInput(provider, model) {
     .trim()
     .toLowerCase();
   if (!providerType || !modelName) return false;
-  if (providerType === 'deepseek') {
+  if (providerType === AI_PROVIDER_TYPES.DEEPSEEK) {
     return modelName.includes('vl') || modelName.includes('vision');
   }
-  if (providerType === 'openai') {
+  if (providerType === AI_PROVIDER_TYPES.OPENAI) {
     return modelName.includes('gpt-4o') || modelName.includes('gpt-4.1');
   }
-  if (providerType === 'vertex' || providerType === 'bedrock' || providerType === 'corporate') {
+  if (
+    providerType === AI_PROVIDER_TYPES.VERTEX ||
+    providerType === AI_PROVIDER_TYPES.BEDROCK ||
+    providerType === AI_PROVIDER_TYPES.CORPORATE
+  ) {
     return (
       modelName.includes('vision') ||
       modelName.includes('image') ||
@@ -367,10 +389,10 @@ function providerSupportsImageInput(provider, model) {
       modelName.includes('claude')
     );
   }
-  if (providerType === 'gemini') {
+  if (providerType === AI_PROVIDER_TYPES.GEMINI) {
     return modelName.includes('gemini');
   }
-  if (providerType === 'lm_studio') {
+  if (providerType === AI_PROVIDER_TYPES.LM_STUDIO) {
     return (
       modelName.includes('vision') ||
       modelName.includes('vl') ||
@@ -410,14 +432,14 @@ export async function describeImageWithAI(input, providerOverride, settingsConte
   }
 
   const requestBaseUrl =
-    provider.type === 'lm_studio'
+    provider.type === AI_PROVIDER_TYPES.LM_STUDIO
       ? provider.baseUrl
       : String(provider.baseUrl || '');
   let requestUrl =
-    provider.type === 'gemini'
+    provider.type === AI_PROVIDER_TYPES.GEMINI
       ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
       : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
-  if (provider.type === 'gemini' && provider.apiKey) {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI && provider.apiKey) {
     requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
   }
 
@@ -425,7 +447,7 @@ export async function describeImageWithAI(input, providerOverride, settingsConte
   if (isOpenAICompatibleProviderType(provider.type) && provider.apiKey) {
     requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
   }
-  if (provider.type === 'gemini' && provider.apiKey) {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI && provider.apiKey) {
     requestHeaders['X-goog-api-key'] = provider.apiKey;
   }
 
@@ -433,13 +455,13 @@ export async function describeImageWithAI(input, providerOverride, settingsConte
     'Describe this image in concise plain text for spreadsheet context. Mention the main scene, objects, and any clearly readable text.';
   const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
   const requestBody = JSON.stringify(
-    provider.type === 'gemini'
+    provider.type === AI_PROVIDER_TYPES.GEMINI
       ? buildGeminiRequestPayload([
           {
             role: 'user',
             content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: dataUrl } },
+              { type: AI_MESSAGE_PART_TYPES.TEXT, text: prompt },
+              { type: AI_MESSAGE_PART_TYPES.IMAGE_URL, image_url: { url: dataUrl } },
             ],
           },
         ])
@@ -449,8 +471,8 @@ export async function describeImageWithAI(input, providerOverride, settingsConte
             {
               role: 'user',
               content: [
-                { type: 'text', text: prompt },
-                { type: 'image_url', image_url: { url: dataUrl } },
+                { type: AI_MESSAGE_PART_TYPES.TEXT, text: prompt },
+                { type: AI_MESSAGE_PART_TYPES.IMAGE_URL, image_url: { url: dataUrl } },
               ],
             },
           ],
@@ -483,7 +505,7 @@ export async function describeImageWithAI(input, providerOverride, settingsConte
 
   const data = await response.json();
   const content =
-    provider.type === 'gemini'
+    provider.type === AI_PROVIDER_TYPES.GEMINI
       ? String(extractGeminiResponseText(data) || '').trim()
       : String(
           (() => {
@@ -650,12 +672,12 @@ function sanitizeGeneratedImageFileName(fileName, extension) {
     .trim()
     .replace(/^\.+/, '')
     .toLowerCase() || 'png';
-  const normalizedBase = (raw || 'image')
+  const normalizedBase = (raw || CONTENT_KINDS.IMAGE)
     .replace(/[\\/:*?"<>|]+/g, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '');
-  const withBase = normalizedBase || 'image';
+  const withBase = normalizedBase || CONTENT_KINDS.IMAGE;
   if (new RegExp(`\\.${safeExtension}$`, 'i').test(withBase)) return withBase;
   return withBase.replace(/\.[^./\\]+$/, '') + '.' + safeExtension;
 }
@@ -713,7 +735,7 @@ function shouldUseLocalImageProviderWebhook(requestBaseUrl, webhookUrl) {
 
 function buildFailedGeneratedImageAttachmentSource(fileName, message) {
   return buildAttachmentSourceValue({
-    name: sanitizeGeneratedImageFileName(fileName || 'image', 'png'),
+    name: sanitizeGeneratedImageFileName(fileName || CONTENT_KINDS.IMAGE, 'png'),
     type: 'image/png',
     content: '',
     generated: true,
@@ -724,7 +746,7 @@ function buildFailedGeneratedImageAttachmentSource(fileName, message) {
 
 function buildFailedGeneratedVideoAttachmentSource(fileName, message) {
   return buildAttachmentSourceValue({
-    name: sanitizeGeneratedImageFileName(fileName || 'video', 'mp4'),
+    name: sanitizeGeneratedImageFileName(fileName || CONTENT_KINDS.VIDEO, 'mp4'),
     type: 'video/mp4',
     content: '',
     generated: true,
@@ -918,7 +940,7 @@ export async function fetchTextProviderCompletion(messages, settingsContext, tim
   const text =
     isNativeBedrockProvider(provider)
       ? extractNovaResponseText(data)
-      : provider.type === 'gemini'
+      : provider.type === AI_PROVIDER_TYPES.GEMINI
       ? String(extractGeminiResponseText(data) || '').trim()
       : String(extractChatCompletionText(data) || '').trim();
   return {
@@ -1246,7 +1268,7 @@ async function createLocalImageProviderWebhookRegistration(timeoutMs) {
   const record = await AIProviderWebhookDeliveries.createAsync({
     token,
     providerId: 'image-generator',
-    status: 'pending',
+    status: AI_PROVIDER_WEBHOOK_STATUSES.PENDING,
     expectedProviderJobId: '',
     providerJobId: '',
     binaryArtifactId: '',
@@ -1280,10 +1302,16 @@ async function waitForLocalImageProviderWebhookDelivery(token, timeoutMs) {
   const deadlineAt = Date.now() + timeoutMs;
   while (Date.now() <= deadlineAt) {
     const current = await AIProviderWebhookDeliveries.findOneAsync({ token: normalizedToken });
-    if (current && String(current.status || '').trim() === 'delivered') {
+    if (
+      current &&
+      String(current.status || '').trim() === AI_PROVIDER_WEBHOOK_STATUSES.DELIVERED
+    ) {
       return current;
     }
-    if (current && String(current.status || '').trim() === 'failed') {
+    if (
+      current &&
+      String(current.status || '').trim() === AI_PROVIDER_WEBHOOK_STATUSES.FAILED
+    ) {
       throw new Error(String(current.error || 'Image webhook delivery failed').trim());
     }
     await new Promise((resolve) => {
@@ -1320,7 +1348,7 @@ async function createLocalLtxVideoProviderWebhookRegistration(timeoutMs) {
   const record = await AIProviderWebhookDeliveries.createAsync({
     token,
     providerId: 'ltx-video-generator',
-    status: 'pending',
+    status: AI_PROVIDER_WEBHOOK_STATUSES.PENDING,
     expectedProviderJobId: '',
     providerJobId: '',
     providerStatus: '',
@@ -1357,10 +1385,16 @@ async function waitForLocalLtxVideoProviderWebhookDelivery(token, timeoutMs) {
     const current = await AIProviderWebhookDeliveries.findOneAsync({
       token: normalizedToken,
     });
-    if (current && String(current.status || '').trim() === 'delivered') {
+    if (
+      current &&
+      String(current.status || '').trim() === AI_PROVIDER_WEBHOOK_STATUSES.DELIVERED
+    ) {
       return current;
     }
-    if (current && String(current.status || '').trim() === 'failed') {
+    if (
+      current &&
+      String(current.status || '').trim() === AI_PROVIDER_WEBHOOK_STATUSES.FAILED
+    ) {
       throw new Error(
         String(current.error || 'Video webhook delivery failed').trim(),
       );
@@ -1473,7 +1507,7 @@ export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
   } catch (error) {
     await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
       $set: {
-        status: 'failed',
+        status: AI_PROVIDER_WEBHOOK_STATUSES.FAILED,
         error: String(error?.message || error || 'Invalid multipart payload').trim(),
       },
     });
@@ -1498,7 +1532,7 @@ export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
   if (!file?.buffer?.length) {
     await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
       $set: {
-        status: 'failed',
+        status: AI_PROVIDER_WEBHOOK_STATUSES.FAILED,
         error: 'Webhook payload is missing file',
       },
     });
@@ -1510,7 +1544,7 @@ export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
 
   await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
     $set: {
-      status: 'delivered',
+      status: AI_PROVIDER_WEBHOOK_STATUSES.DELIVERED,
       providerJobId: providerJobId || expectedProviderJobId,
       binaryArtifactId: String(
         (
@@ -1608,7 +1642,7 @@ export async function acceptLocalLtxVideoGeneratorWebhook(token, request = {}) {
 
   await AIProviderWebhookDeliveries.updateAsync(delivery._id, {
     $set: {
-      status: 'delivered',
+      status: AI_PROVIDER_WEBHOOK_STATUSES.DELIVERED,
       providerJobId,
       providerStatus,
       downloadUrl,
@@ -1701,7 +1735,7 @@ async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfi
 
       const statusPayload = await pollResponse.json();
       const status = String(statusPayload?.status || '').trim().toLowerCase();
-      if (status === 'done') {
+      if (status === AI_PROVIDER_JOB_STATUSES.DONE) {
         const fileResponse = await fetchAIProviderJson(
           `${requestBaseUrl}/file/${encodeURIComponent(jobId)}`,
           {
@@ -1715,10 +1749,13 @@ async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfi
         const arrayBuffer = await fileResponse.arrayBuffer();
         return Buffer.from(arrayBuffer).toString('base64');
       }
-      if (status === 'failed') {
+      if (status === AI_PROVIDER_JOB_STATUSES.FAILED) {
         throw new Error(String(statusPayload?.error || 'Image generation failed').trim());
       }
-      if (status !== 'queued' && status !== 'processing') {
+      if (
+        status !== AI_PROVIDER_JOB_STATUSES.QUEUED &&
+        status !== AI_PROVIDER_JOB_STATUSES.PROCESSING
+      ) {
         throw new Error(
           `Local image generator returned unsupported job status: ${String(status || 'unknown')}`,
         );
@@ -1793,12 +1830,15 @@ function buildGeminiParts(content) {
       continue;
     }
     if (!part || typeof part !== 'object') continue;
-    if (part.type === 'text' || part.type === 'input_text') {
+    if (
+      part.type === AI_MESSAGE_PART_TYPES.TEXT ||
+      part.type === AI_MESSAGE_PART_TYPES.INPUT_TEXT
+    ) {
       const textPart = normalizeGeminiTextPart(part.text);
       if (textPart) parts.push(textPart);
       continue;
     }
-    if (part.type === 'image_url') {
+    if (part.type === AI_MESSAGE_PART_TYPES.IMAGE_URL) {
       const imageUrl =
         part.image_url && typeof part.image_url === 'object'
           ? String(part.image_url.url || '').trim()
@@ -1911,7 +1951,7 @@ function stripUnsupportedImageParts(messages) {
           .map((part) => {
             if (typeof part === 'string') return part;
             if (!part || typeof part !== 'object') return '';
-            if (part.type === 'text')
+            if (part.type === AI_MESSAGE_PART_TYPES.TEXT)
               return String(part.text == null ? '' : part.text);
             return '';
           })
@@ -1990,7 +2030,7 @@ export async function materializeMetaCellsArtifactImagesForProvider(
       if (
         part &&
         typeof part === 'object' &&
-        part.type === 'image_url' &&
+        part.type === AI_MESSAGE_PART_TYPES.IMAGE_URL &&
         part.image_url &&
         typeof part.image_url === 'object'
       ) {
@@ -2498,42 +2538,42 @@ async function fetchModelFromServer(providerOverride, settingsContext = null) {
     return cachedModel.model;
   }
 
-  if (provider.type === 'deepseek') {
+  if (provider.type === AI_PROVIDER_TYPES.DEEPSEEK) {
     const model = String(provider.model || 'deepseek-chat');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
   }
 
-  if (provider.type === 'openai') {
+  if (provider.type === AI_PROVIDER_TYPES.OPENAI) {
     const model = String(provider.model || 'gpt-4.1-mini');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
   }
 
-  if (provider.type === 'grok') {
+  if (provider.type === AI_PROVIDER_TYPES.GROK) {
     const model = String(provider.model || 'grok-3-mini');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
   }
 
-  if (provider.type === 'nvidia') {
+  if (provider.type === AI_PROVIDER_TYPES.NVIDIA) {
     const model = String(provider.model || 'meta/llama-3.1-70b-instruct');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
   }
 
-  if (provider.type === 'gemini') {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI) {
     const model = String(provider.model || 'gemini-flash-latest');
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
     return model;
   }
 
-  if (provider.type === 'bedrock' && isNativeBedrockProvider(provider)) {
+  if (provider.type === AI_PROVIDER_TYPES.BEDROCK && isNativeBedrockProvider(provider)) {
     const model = getBedrockModelId(provider);
     cachedModel = { providerKey, model };
     log('model.provider_default', { model, provider: provider.type });
@@ -2548,7 +2588,7 @@ async function fetchModelFromServer(providerOverride, settingsContext = null) {
   }
 
   const lmStudioBaseUrl =
-    provider.type === 'lm_studio'
+    provider.type === AI_PROVIDER_TYPES.LM_STUDIO
       ? provider.baseUrl
       : await getLMStudioBaseUrl();
   log('model.fetch.start', {
@@ -2813,16 +2853,19 @@ function shouldRefreshTaskForChanges(task, changes) {
 
     return dependencies.some((dependency) => {
       if (!dependency || typeof dependency !== 'object') return false;
-      if (dependency.kind === 'cell') {
+      if (dependency.kind === WORKBOOK_OBJECT_KINDS.CELL) {
         return (
-          change.kind === 'cell' &&
+          change.kind === WORKBOOK_OBJECT_KINDS.CELL &&
           String(change.sheetId || '') === String(dependency.sheetId || '') &&
           String(change.cellId || '').toUpperCase() ===
             String(dependency.cellId || '').toUpperCase()
         );
       }
 
-      if (dependency.kind === 'region' && change.kind === 'cell') {
+      if (
+        dependency.kind === WORKBOOK_OBJECT_KINDS.REGION &&
+        change.kind === WORKBOOK_OBJECT_KINDS.CELL
+      ) {
         if (String(change.sheetId || '') !== String(dependency.sheetId || ''))
           return false;
         const start = parseCellId(dependency.startCellId);
@@ -2888,8 +2931,8 @@ async function buildQueuedPayload(queueMeta) {
   const promptTemplate = String(queueMeta.promptTemplate || '');
   const outputFormat =
     sourceSheetId && sourceCellId
-      ? String(storageService.getCellFormat(sourceSheetId, sourceCellId) || 'text')
-      : 'text';
+      ? String(storageService.getCellFormat(sourceSheetId, sourceCellId) || CONTENT_KINDS.TEXT)
+      : CONTENT_KINDS.TEXT;
   const sourceRawValue =
     sourceSheetId && sourceCellId
       ? String(storageService.getCellValue(sourceSheetId, sourceCellId) || '')
@@ -2897,7 +2940,8 @@ async function buildQueuedPayload(queueMeta) {
   const runtimeOptions = {
     channelPayloads,
     aiPromptSourceCellId: sourceCellId,
-    aiOutputFormatMode: queueMeta.formulaKind === 'ask' ? 'value' : '',
+    aiOutputFormatMode:
+      queueMeta.formulaKind === FORMULA_RESULT_KINDS.ASK ? CONTENT_KINDS.VALUE : '',
   };
   const runtimeInvocation = sourceRawValue
     ? formulaEngine.parseRuntimeFormulaInvocationSource(sourceRawValue)
@@ -2961,7 +3005,7 @@ async function buildQueuedPayload(queueMeta) {
           return { messages: nextMessages, dependencies };
         });
 
-    if (queueMeta.formulaKind === 'list') {
+    if (queueMeta.formulaKind === FORMULA_RESULT_KINDS.LIST) {
       const count = Math.max(
         1,
         Math.min(50, parseInt(queueMeta.count, 10) || 5),
@@ -2983,11 +3027,11 @@ async function buildQueuedPayload(queueMeta) {
           String(prepared.systemPrompt || '') +
           '\n---\n' +
           String(prepared.userPrompt || ''),
-        cacheKind: 'list',
+        cacheKind: FORMULA_RESULT_KINDS.LIST,
       }));
     }
 
-    if (queueMeta.formulaKind === 'table') {
+    if (queueMeta.formulaKind === FORMULA_RESULT_KINDS.TABLE) {
       const colsLimit = parseInt(queueMeta.colsLimit, 10) || null;
       const rowsLimit = parseInt(queueMeta.rowsLimit, 10) || null;
       const messages = [];
@@ -3012,7 +3056,7 @@ async function buildQueuedPayload(queueMeta) {
           String(prepared.systemPrompt || '') +
           '\n---\n' +
           String(prepared.userPrompt || ''),
-        cacheKind: 'table',
+        cacheKind: FORMULA_RESULT_KINDS.TABLE,
       }));
     }
 
@@ -3039,7 +3083,7 @@ async function buildQueuedPayload(queueMeta) {
         return {
           ...result,
           cacheKey,
-          cacheKind: 'ask',
+          cacheKind: FORMULA_RESULT_KINDS.ASK,
           outputFormat,
           cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
         };
@@ -3062,7 +3106,7 @@ async function buildQueuedPayload(queueMeta) {
       return {
         ...result,
         cacheKey: cacheKey,
-        cacheKind: 'ask',
+        cacheKind: FORMULA_RESULT_KINDS.ASK,
         outputFormat,
         cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
       };
@@ -3244,7 +3288,7 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
       changedCellIds: changedCellIds,
       sourceCellId: task.queueMeta.sourceCellId,
       formulaKind: task.queueMeta.formulaKind,
-      status: 'completed',
+      status: JOB_STATUS.COMPLETED,
       resultReason,
       cellPatchBySheet: completedEventPatchBySheet,
     });
@@ -3298,13 +3342,14 @@ async function getResolvedSourceCellValue(queueMeta, options = {}) {
     sheetDocumentId: String(queueMeta.sheetDocumentId || ''),
   });
   const storageService = new StorageService(rawStorage);
-  const state = String(
+  const state = normalizeCellStatusCode(
     storageService.getCellState(
       queueMeta.activeSheetId,
       queueMeta.sourceCellId,
-    ) || '',
+    ),
+    CELL_STATUSES.EMPTY,
   );
-  if (state !== 'resolved') return '';
+  if (state !== CELL_STATUSES.RESOLVED) return '';
   const rawValue = String(
     storageService.getCellValue(
       queueMeta.activeSheetId,
@@ -3377,23 +3422,14 @@ async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null, optio
   if (isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta)) return false;
   const attachment = parseAttachmentSourceValue(currentValue);
   if (attachment) {
-    if (attachment.pending === true || attachment.converting === true) {
+    if (getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING) {
       return false;
     }
-    const hasResolvedAttachmentPayload = !!(
-      String(attachment.binaryArtifactId || '').trim() ||
-      String(attachment.downloadUrl || '').trim() ||
-      String(attachment.previewUrl || '').trim() ||
-      String(attachment.contentArtifactId || '').trim()
-    );
-    if (!hasResolvedAttachmentPayload) {
+    if (getAttachmentLifecycle(attachment) !== ARTIFACT_LIFECYCLES.MATERIALIZED) {
       return false;
     }
   }
-  if (
-    currentValue === '...' ||
-    currentValue === '(manual: click Update)'
-  ) {
+  if (isRuntimePendingPlaceholder(currentValue)) {
     return false;
   }
   return true;
@@ -3431,7 +3467,8 @@ async function getQueuedTaskDependencyBlock(queueMeta) {
   const sourceCellId = String(queueMeta.sourceCellId || '').toUpperCase();
   const runtimeOptions = {
     aiPromptSourceCellId: sourceCellId,
-    aiOutputFormatMode: queueMeta.formulaKind === 'ask' ? 'value' : '',
+    aiOutputFormatMode:
+      queueMeta.formulaKind === FORMULA_RESULT_KINDS.ASK ? CONTENT_KINDS.VALUE : '',
   };
   const promptTemplate = String(queueMeta.promptTemplate || '');
   if (
@@ -3463,7 +3500,7 @@ async function getQueuedTaskDependencyBlock(queueMeta) {
 async function refreshTaskFromSheetState(task, reason) {
   if (
     !task ||
-    task.state !== 'queued' ||
+    task.state !== AI_QUEUE_TASK_STATES.QUEUED ||
     !task.queueMeta ||
     typeof loadSheetDocumentStorageHook !== 'function'
   ) {
@@ -3521,7 +3558,7 @@ function enqueueTask(type, payload, queueMeta, runner) {
   const taskKey = createTaskKey(type, payload, normalizedMeta);
   const existing = aiPendingTaskByKey.get(taskKey);
   if (existing) {
-    if (existing.state === 'queued') {
+    if (existing.state === AI_QUEUE_TASK_STATES.QUEUED) {
       existing.payload = payload;
       existing.queueMeta = normalizedMeta;
     }
@@ -3546,7 +3583,7 @@ function enqueueTask(type, payload, queueMeta, runner) {
     queueMeta: normalizedMeta,
     runner,
     attempts: 0,
-    state: 'queued',
+    state: AI_QUEUE_TASK_STATES.QUEUED,
     waitingForEditLock: false,
     resolve: resolveTask,
     reject: rejectTask,
@@ -3687,12 +3724,12 @@ function buildPreparedPayloadMetaFromTask(task) {
   const formulaKind = String(queueMeta.formulaKind || '').trim().toLowerCase();
   const cacheKind = String(
     queueMeta.preparedCacheKind ||
-      (formulaKind === 'list'
-        ? 'list'
-        : formulaKind === 'table'
-          ? 'table'
-          : formulaKind === 'ask'
-            ? 'ask'
+      (formulaKind === FORMULA_RESULT_KINDS.LIST
+        ? FORMULA_RESULT_KINDS.LIST
+        : formulaKind === FORMULA_RESULT_KINDS.TABLE
+          ? FORMULA_RESULT_KINDS.TABLE
+          : formulaKind === FORMULA_RESULT_KINDS.ASK
+            ? FORMULA_RESULT_KINDS.ASK
             : ''),
   ).trim();
   return {
@@ -3700,7 +3737,8 @@ function buildPreparedPayloadMetaFromTask(task) {
     dependencies: normalizeTaskDependencies(queueMeta.dependencies),
     cacheKey: String(queueMeta.preparedCacheKey || '').trim(),
     cacheKind,
-    outputFormat: String(queueMeta.outputFormat || 'text').trim() || 'text',
+    outputFormat:
+      String(queueMeta.outputFormat || CONTENT_KINDS.TEXT).trim() || CONTENT_KINDS.TEXT,
     websiteContextArtifacts: normalizeWebsiteContextArtifacts(
       queueMeta.websiteContextArtifacts,
     ),
@@ -3714,7 +3752,15 @@ function isFastPreparedSheetAITask(task, preparedPayloadMeta) {
     ? task.queueMeta
     : {};
   const formulaKind = String(queueMeta.formulaKind || '').trim().toLowerCase();
-  if (!['ask', 'list', 'table'].includes(formulaKind)) return false;
+  if (
+    ![
+      FORMULA_RESULT_KINDS.ASK,
+      FORMULA_RESULT_KINDS.LIST,
+      FORMULA_RESULT_KINDS.TABLE,
+    ].includes(formulaKind)
+  ) {
+    return false;
+  }
   if (!queueMeta.sheetDocumentId || !queueMeta.activeSheetId || !queueMeta.sourceCellId) {
     return false;
   }
@@ -3939,7 +3985,7 @@ async function cancelSupersededActiveJobs(queueMeta, keepDedupeKey = '') {
 async function drainQueue() {
   while (aiQueueActiveCount < getAIQueueConcurrency() && aiQueuedTasks.length) {
     const task = aiQueuedTasks.shift();
-    task.state = 'active';
+    task.state = AI_QUEUE_TASK_STATES.ACTIVE;
     task.attempts += 1;
     aiQueueActiveCount += 1;
 
@@ -3953,7 +3999,7 @@ async function drainQueue() {
     Promise.resolve()
       .then(() => {
         if (isTaskSourceLocked(task)) {
-          task.state = 'queued';
+          task.state = AI_QUEUE_TASK_STATES.QUEUED;
           task.waitingForEditLock = true;
           if (aiQueuedTasks.indexOf(task) === -1) {
             aiQueuedTasks.push(task);
@@ -3987,7 +4033,7 @@ async function drainQueue() {
         aiQueueActiveCount -= 1;
 
         if (task.attempts < getAIQueueMaxRetries()) {
-          task.state = 'queued';
+          task.state = AI_QUEUE_TASK_STATES.QUEUED;
           aiQueuedTasks.push(task);
           log('queue.retry', {
             taskKey: task.key,
@@ -4033,14 +4079,14 @@ function buildTextProviderRequest(provider, model, messages) {
     });
   }
   const requestBaseUrl =
-    provider.type === 'lm_studio'
+    provider.type === AI_PROVIDER_TYPES.LM_STUDIO
       ? provider.baseUrl
       : String(provider.baseUrl || '');
   let requestUrl =
-    provider.type === 'gemini'
+    provider.type === AI_PROVIDER_TYPES.GEMINI
       ? `${requestBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`
       : `${requestBaseUrl.replace(/\/+$/, '')}/chat/completions`;
-  if (provider.type === 'gemini' && provider.apiKey) {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI && provider.apiKey) {
     requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
   }
   const requestHeaders = { 'Content-Type': 'application/json' };
@@ -4049,11 +4095,11 @@ function buildTextProviderRequest(provider, model, messages) {
   ) {
     requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
   }
-  if (provider.type === 'gemini' && provider.apiKey) {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI && provider.apiKey) {
     requestHeaders['X-goog-api-key'] = provider.apiKey;
   }
   const requestBody = JSON.stringify(
-    provider.type === 'gemini'
+    provider.type === AI_PROVIDER_TYPES.GEMINI
       ? buildGeminiRequestPayload(messages)
       : {
           model,
@@ -4151,7 +4197,7 @@ async function fetchTextProviderCompletionForTask({
   const finalContent =
     isNativeBedrockProvider(provider)
       ? extractNovaResponseText(data)
-      : provider.type === 'gemini'
+      : provider.type === AI_PROVIDER_TYPES.GEMINI
       ? String(extractGeminiResponseText(data) || '')
       : extractChatCompletionText(data);
   log('method.ai.requestChat.success', {
@@ -4252,7 +4298,7 @@ async function runBrainstormAIJob({
       activeSheetId: task.queueMeta.activeSheetId,
       sourceCellId: task.queueMeta.sourceCellId,
       formulaKind: 'brainstorm',
-      status: 'running',
+      status: JOB_STATUS.RUNNING,
       progress: {
         id: String(source.id || ''),
         kind: 'brainstorm',
@@ -4637,7 +4683,7 @@ async function runAIChatJob(job) {
 
   if (
     rebuiltPayloadMeta &&
-    rebuiltPayloadMeta.cacheKind === 'ask' &&
+    rebuiltPayloadMeta.cacheKind === FORMULA_RESULT_KINDS.ASK &&
     String(rebuiltPayloadMeta.cachedContent || '').trim() &&
     !(task.queueMeta && task.queueMeta.forceRefresh === true) &&
     String(task.queueMeta && task.queueMeta.formulaKind || '') !== 'brainstorm'
@@ -4882,7 +4928,7 @@ async function runAIChatJob(job) {
     const finalContent =
       isNativeBedrockProvider(provider)
         ? extractNovaResponseText(data)
-        : provider.type === 'gemini'
+        : provider.type === AI_PROVIDER_TYPES.GEMINI
         ? String(extractGeminiResponseText(data) || '')
         : extractChatCompletionText(data);
     log('method.ai.requestChat.success', {
@@ -5028,7 +5074,7 @@ async function runAIChatJob(job) {
         changedCellIds: changedCellIds,
         sourceCellId: task.queueMeta.sourceCellId,
         formulaKind: task.queueMeta.formulaKind,
-        status: 'failed',
+        status: JOB_STATUS.FAILED,
       });
     }
     throw error;
@@ -5238,7 +5284,7 @@ async function runAIImageJob(job) {
 
     const mimeType = String(imageConfig.mimeType || 'image/png').trim();
     const fileName = sanitizeGeneratedImageFileName(
-      requestedFileName || 'image',
+      requestedFileName || CONTENT_KINDS.IMAGE,
       imageConfig.fileExtension || 'png',
     );
     const owner =
@@ -5289,7 +5335,7 @@ async function runAIImageJob(job) {
       task,
       {
         cacheKey,
-        cacheKind: 'ask',
+        cacheKind: FORMULA_RESULT_KINDS.ASK,
       },
       attachmentSource,
     );
@@ -5312,9 +5358,9 @@ async function runAIImageJob(job) {
           {
             message: String(message || 'Image generation failed').trim(),
             cacheKey: cacheKey,
-            cacheKind: 'ask',
+            cacheKind: FORMULA_RESULT_KINDS.ASK,
             content: buildFailedGeneratedImageAttachmentSource(
-              requestedFileName || 'image',
+              requestedFileName || CONTENT_KINDS.IMAGE,
               message,
             ),
           },
@@ -5338,7 +5384,7 @@ async function runAIImageJob(job) {
         changedCellIds: changedCellIds,
         sourceCellId: task.queueMeta.sourceCellId,
         formulaKind: task.queueMeta.formulaKind,
-        status: 'failed',
+        status: JOB_STATUS.FAILED,
       });
     }
     throw effectiveError;
@@ -5437,7 +5483,7 @@ async function runAIVideoJob(job) {
   }
 
   if (videoConfig.apiStyle === 'gemini-veo') {
-    if (String(provider.type || '').trim().toLowerCase() !== 'gemini') {
+    if (String(provider.type || '').trim().toLowerCase() !== AI_PROVIDER_TYPES.GEMINI) {
       throw new Error('Gemini Veo video generation requires a Gemini provider');
     }
     if (!model) {
@@ -5724,11 +5770,14 @@ async function runAIVideoJob(job) {
         const providerStatus = String(delivered?.providerStatus || '')
           .trim()
           .toLowerCase();
-        if (providerStatus === 'failed' || providerStatus === 'cancelled') {
+        if (
+          providerStatus === AI_PROVIDER_JOB_STATUSES.FAILED ||
+          providerStatus === AI_PROVIDER_JOB_STATUSES.CANCELLED
+        ) {
           throw new Error(
             String(
               delivered?.error ||
-                (providerStatus === 'cancelled'
+                (providerStatus === AI_PROVIDER_JOB_STATUSES.CANCELLED
                   ? 'Generation was cancelled'
                   : 'Video generation failed'),
             ).trim(),
@@ -5803,7 +5852,7 @@ async function runAIVideoJob(job) {
 
   const mimeType = String(videoConfig.mimeType || 'video/mp4').trim();
   const fileName = sanitizeGeneratedImageFileName(
-    requestedFileName || 'video',
+    requestedFileName || CONTENT_KINDS.VIDEO,
     videoConfig.fileExtension || 'mp4',
   );
   const owner =
@@ -5854,7 +5903,7 @@ async function runAIVideoJob(job) {
     task,
     {
       cacheKey,
-      cacheKind: 'ask',
+      cacheKind: FORMULA_RESULT_KINDS.ASK,
     },
     attachmentSource,
   );
@@ -5874,9 +5923,9 @@ async function runAIVideoJob(job) {
           {
             message: String(message || 'Video generation failed').trim(),
             cacheKey: cacheKey,
-            cacheKind: 'ask',
+            cacheKind: FORMULA_RESULT_KINDS.ASK,
             content: buildFailedGeneratedVideoAttachmentSource(
-              requestedFileName || 'video',
+              requestedFileName || CONTENT_KINDS.VIDEO,
               message,
             ),
           },
@@ -5900,7 +5949,7 @@ async function runAIVideoJob(job) {
         changedCellIds: changedCellIds,
         sourceCellId: task.queueMeta.sourceCellId,
         formulaKind: task.queueMeta.formulaKind,
-        status: 'failed',
+        status: JOB_STATUS.FAILED,
       });
     }
     throw error;
@@ -5979,7 +6028,7 @@ async function runAIAudioJob(job) {
   }
 
   const fileName = sanitizeGeneratedImageFileName(
-    requestedFileName || 'audio',
+    requestedFileName || CONTENT_KINDS.AUDIO,
     (audioConfig && audioConfig.fileExtension) || 'mp3',
   );
   const owner =
@@ -6360,7 +6409,7 @@ function isReusableMediaConfigurationFailure(job) {
 
 function buildFailedGeneratedAudioAttachmentSource(fileName, message) {
   return buildAttachmentSourceValue({
-    name: sanitizeGeneratedImageFileName(fileName || 'audio', 'mp3'),
+    name: sanitizeGeneratedImageFileName(fileName || CONTENT_KINDS.AUDIO, 'mp3'),
     type: 'audio/mpeg',
     content: '',
     generated: true,
@@ -6371,13 +6420,13 @@ function buildFailedGeneratedAudioAttachmentSource(fileName, message) {
 
 function buildFailedGeneratedMediaAttachmentSource(taskType, fileName, message) {
   const normalizedTaskType = String(taskType || '').trim().toLowerCase();
-  if (normalizedTaskType === 'video') {
-    return buildFailedGeneratedVideoAttachmentSource(fileName || 'video', message);
+  if (normalizedTaskType === CONTENT_KINDS.VIDEO) {
+    return buildFailedGeneratedVideoAttachmentSource(fileName || CONTENT_KINDS.VIDEO, message);
   }
-  if (normalizedTaskType === 'audio') {
-    return buildFailedGeneratedAudioAttachmentSource(fileName || 'audio', message);
+  if (normalizedTaskType === CONTENT_KINDS.AUDIO) {
+    return buildFailedGeneratedAudioAttachmentSource(fileName || CONTENT_KINDS.AUDIO, message);
   }
-  return buildFailedGeneratedImageAttachmentSource(fileName || 'image', message);
+  return buildFailedGeneratedImageAttachmentSource(fileName || CONTENT_KINDS.IMAGE, message);
 }
 
 async function reapplyFailedSheetAIMediaJobResult(job, queueMeta, taskType, fileName) {
@@ -6404,7 +6453,7 @@ async function reapplyFailedSheetAIMediaJobResult(job, queueMeta, taskType, file
           job.payload && typeof job.payload === 'object'
             ? String(job.payload.cacheKey || '')
             : '',
-        cacheKind: 'ask',
+        cacheKind: FORMULA_RESULT_KINDS.ASK,
         content: buildFailedGeneratedMediaAttachmentSource(
           taskType,
           fileName,
@@ -6471,7 +6520,8 @@ async function reapplyCompletedSheetAIJobResult(job, queueMeta) {
         String(queueMeta.preparedCacheKind || '').trim() ||
         String(queueMeta.formulaKind || '').trim(),
       cacheKey: String(queueMeta.preparedCacheKey || '').trim(),
-      outputFormat: String(queueMeta.outputFormat || 'text').trim() || 'text',
+      outputFormat:
+        String(queueMeta.outputFormat || CONTENT_KINDS.TEXT).trim() || CONTENT_KINDS.TEXT,
       websiteContextArtifacts: normalizeWebsiteContextArtifacts(
         queueMeta.websiteContextArtifacts,
       ),
@@ -6716,7 +6766,7 @@ export async function enqueueAIImageRequestAccepted(
 ) {
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
-    'image',
+    CONTENT_KINDS.IMAGE,
     prompt,
     cacheKey,
     fileName,
@@ -6741,7 +6791,7 @@ export async function enqueueAIImageRequest(
   }
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
-    'image',
+    CONTENT_KINDS.IMAGE,
     prompt,
     cacheKey,
     fileName,
@@ -6771,7 +6821,7 @@ export async function enqueueAIVideoRequestAccepted(
   );
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_video',
-    'video',
+    CONTENT_KINDS.VIDEO,
     prompt,
     appendVideoReferenceImageCacheSuffix(cacheKey, resolvedReferenceImage),
     fileName,
@@ -6802,7 +6852,7 @@ export async function enqueueAIVideoRequest(
   );
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_video',
-    'video',
+    CONTENT_KINDS.VIDEO,
     prompt,
     appendVideoReferenceImageCacheSuffix(cacheKey, resolvedReferenceImage),
     fileName,
@@ -6825,7 +6875,7 @@ export async function enqueueAIAudioRequestAccepted(
 ) {
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_audio',
-    'audio',
+    CONTENT_KINDS.AUDIO,
     prompt,
     cacheKey,
     fileName,
@@ -6844,7 +6894,7 @@ export async function enqueueAIAudioRequest(
 ) {
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_audio',
-    'audio',
+    CONTENT_KINDS.AUDIO,
     prompt,
     cacheKey,
     fileName,
@@ -6867,7 +6917,7 @@ export async function notifyQueuedSheetDependenciesChanged(
 
   for (let i = 0; i < aiQueuedTasks.length; i += 1) {
     const task = aiQueuedTasks[i];
-    if (!task || task.state !== 'queued' || !task.queueMeta) continue;
+    if (!task || task.state !== AI_QUEUE_TASK_STATES.QUEUED || !task.queueMeta) continue;
     if (String(task.queueMeta.sheetDocumentId || '') !== normalizedSheetId)
       continue;
     if (!shouldRefreshTaskForChanges(task, normalizedChanges)) continue;
@@ -7222,23 +7272,23 @@ registerMethods({
     if (isOpenAICompatibleProviderType(normalizedType) && apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }
-    if (normalizedType === 'gemini' && apiKey) {
+    if (normalizedType === AI_PROVIDER_TYPES.GEMINI && apiKey) {
       headers['X-goog-api-key'] = apiKey;
     }
-    if (normalizedType === 'ltx_video_generator' && apiKey) {
+    if (normalizedType === AI_PROVIDER_TYPES.LTX_VIDEO_GENERATOR && apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
     if (
       (isOpenAICompatibleProviderType(normalizedType) ||
-        normalizedType === 'gemini' ||
-        normalizedType === 'lm_studio') &&
+        normalizedType === AI_PROVIDER_TYPES.GEMINI ||
+        normalizedType === AI_PROVIDER_TYPES.LM_STUDIO) &&
       !normalizedModel
     ) {
       throw new AppError('invalid-model', 'Model is required');
     }
 
-    if (normalizedType === 'image_generator') {
+    if (normalizedType === AI_PROVIDER_TYPES.IMAGE_GENERATOR) {
       const testUrl = `${effectiveUrl}/health`;
       log('method.ai.testProviderConnection.start', {
         provider: normalizedType,
@@ -7268,7 +7318,7 @@ registerMethods({
       return { ok: true };
     }
 
-    if (normalizedType === 'ltx_video_generator') {
+    if (normalizedType === AI_PROVIDER_TYPES.LTX_VIDEO_GENERATOR) {
       const testUrl = `${effectiveUrl}/status`;
       log('method.ai.testProviderConnection.start', {
         provider: normalizedType,
@@ -7300,14 +7350,14 @@ registerMethods({
     }
 
     let testUrl =
-      normalizedType === 'gemini'
+      normalizedType === AI_PROVIDER_TYPES.GEMINI
         ? `${effectiveUrl}/models/${encodeURIComponent(normalizedModel)}:generateContent`
         : `${effectiveUrl}/chat/completions`;
-    if (normalizedType === 'gemini' && apiKey) {
+    if (normalizedType === AI_PROVIDER_TYPES.GEMINI && apiKey) {
       testUrl = appendApiKeyQuery(testUrl, apiKey);
     }
     const body = JSON.stringify(
-      normalizedType === 'gemini'
+      normalizedType === AI_PROVIDER_TYPES.GEMINI
         ? {
             contents: [
               {

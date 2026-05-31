@@ -50,6 +50,20 @@ import {
   acceptStripeBillingWebhook,
   creditBillingAccountForUser,
 } from './imports/api/billing/index.js';
+import {
+  buildAttachmentSourceValue,
+} from './imports/engine/attachment-source.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  CELL_STATUSES,
+  REQUIRED_CHANNEL_STATUSES,
+  VIRTUAL_FORMULA_RUN_STATUSES,
+  getAttachmentLifecycle,
+  getCellStatusName,
+  isActiveVirtualFormulaRunStatus,
+  isVirtualFormulaRunStatus,
+  normalizeVirtualFormulaRunStatus,
+} from './imports/lib/cell-state.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,6 +127,7 @@ import {
   startSheetsStartupSelfHealBackground,
 } from './imports/api/sheets/index.js';
 import {
+  JOB_STATUS,
   getJobsBackendKind,
   registerJobsRuntimeHooks,
   startJobsWorker,
@@ -1101,6 +1116,13 @@ const MOBILE_RESOURCE_BINDING_CELL_IDS = [
   'Z7',
   'Z8',
 ];
+const MOBILE_SUMMARY_GENERIC_STATUSES = Object.freeze([
+  VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+  'complete',
+  'done',
+  'finalize',
+  'finalized',
+]);
 const MOBILE_BACKEND_BASE_URL = normalizeMobileText(getPublicAppBaseUrl());
 
 function asPlainObject(value) {
@@ -1242,7 +1264,7 @@ function resolveMobileSummaryResultText(summary, fallbackStatusText = '') {
   const cellsText = buildMobileTextFromOutputCells(source.output);
   if (cellsText) return cellsText;
   const statusText = normalizeMobileText(fallbackStatusText);
-  const generic = ['completed', 'complete', 'done', 'finalize', 'finalized'].includes(
+  const generic = MOBILE_SUMMARY_GENERIC_STATUSES.includes(
     statusText.toLowerCase(),
   );
   return generic ? '' : statusText;
@@ -1265,8 +1287,7 @@ function isMobileAttachmentObject(value) {
     hasFileIdentity &&
     (
       source.generated === true ||
-      source.pending === true ||
-      source.converting === true ||
+      getAttachmentLifecycle(source) === ARTIFACT_LIFECYCLES.PENDING ||
       normalizeMobileText(source.generatedAs) ||
       normalizeMobileText(source.binaryArtifactId) ||
       normalizeMobileText(source.contentArtifactId) ||
@@ -1434,7 +1455,7 @@ async function enrichMobileOutputCellsWithCompletedMediaJobs(
   const jobs = await Jobs.find(
     {
       type: 'ai.generate_image',
-      status: 'completed',
+      status: JOB_STATUS.COMPLETED,
     },
     { sort: { updatedAt: -1, createdAt: -1 }, limit: 100 },
   ).fetchAsync();
@@ -2081,7 +2102,7 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
 
   const pendingFile = files.find(
     (item) =>
-      (item.attachment.pending === true || item.attachment.converting === true) &&
+      getAttachmentLifecycle(item.attachment) === ARTIFACT_LIFECYCLES.PENDING &&
       !item.url,
   );
   if (pendingFile) {
@@ -2196,7 +2217,7 @@ async function loadLatestCompletedEvalArtifacts(runId) {
     {
       runId: normalizedRunId,
       stepId: 'eval-output-source',
-      status: 'completed',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
     },
     { sort: { sequence: -1, createdAt: -1 } },
   ).fetchAsync();
@@ -2358,7 +2379,15 @@ async function cleanupMobileRunSheetById(sheetDocumentId) {
 
 async function cleanupStaleMobileRunSheetsOnStartup() {
   const activeRuns = await VirtualFormulaRuns.find(
-    { status: { $in: ['queued', 'running', 'waiting'] } },
+    {
+      status: {
+        $in: [
+          VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
+          VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
+          VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
+        ],
+      },
+    },
     { fields: { sheetDocumentId: 1 } },
   ).fetchAsync();
   const activeSheetIds = new Set(
@@ -2837,7 +2866,7 @@ async function derivePortableExecutionFromSourceWorkbook(
 
 function buildAttachmentSourceValueForMobileFile(file) {
   const source = asPlainObject(file);
-  return `__ATTACHMENT__:${JSON.stringify({
+  return buildAttachmentSourceValue({
     name: normalizeMobileText(source.name) || 'attachment',
     type: normalizeMobileText(source.mimeType) || 'application/octet-stream',
     content: String(source.content || ''),
@@ -2850,7 +2879,7 @@ function buildAttachmentSourceValueForMobileFile(file) {
       : {}),
     pending: false,
     converting: false,
-  })}`;
+  });
 }
 
 function buildInvocationAttachmentCellRecord(file) {
@@ -2876,7 +2905,7 @@ function buildInvocationAttachmentCellRecord(file) {
     computedValue: '',
     shownOutput: attachmentMeta.name,
     shownHtml: attachmentMeta.name,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: '',
     attachmentMeta,
     sourceVersion: 1,
@@ -3222,18 +3251,13 @@ function getWorkbookCellAttachment(cell) {
 function isMaterializedAttachmentReady(attachment) {
   const source = asPlainObject(attachment);
   if (!Object.keys(source).length) return false;
-  if (source.pending === true || source.converting === true) return false;
-  return !!(
-    normalizeMobileText(source.binaryArtifactId) ||
-    normalizeMobileText(source.contentArtifactId) ||
-    String(source.content || '').trim()
-  );
+  return getAttachmentLifecycle(source) === ARTIFACT_LIFECYCLES.MATERIALIZED;
 }
 
 async function maybeResumeMobileAttachmentWaitingRun(run) {
   const sourceRun = run && typeof run === 'object' ? run : null;
   if (!sourceRun) return run;
-  if (normalizeMobileText(sourceRun.status).toLowerCase() !== 'waiting') {
+  if (!isVirtualFormulaRunStatus(sourceRun, VIRTUAL_FORMULA_RUN_STATUSES.WAITING)) {
     return run;
   }
 
@@ -3300,7 +3324,7 @@ async function maybeResumeMobileAttachmentWaitingRun(run) {
     if (!step || !step._id) continue;
     await VirtualFormulaRunSteps.updateAsync(step._id, {
       $set: {
-        status: 'pending',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING,
         output: {},
         error: '',
         completedAt: null,
@@ -3312,7 +3336,7 @@ async function maybeResumeMobileAttachmentWaitingRun(run) {
 
   await VirtualFormulaRuns.updateAsync(sourceRun._id, {
     $set: {
-      status: 'running',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
       statusText: 'Retrying after attachment became available',
       currentStepId: 'eval-output-source',
       currentPhase: 'eval-cell',
@@ -3466,7 +3490,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
     if (!latestRun) {
       throw new Error('Virtual formula run did not start correctly');
     }
-    if (latestRun.status === 'failed') {
+    if (isVirtualFormulaRunStatus(latestRun, VIRTUAL_FORMULA_RUN_STATUSES.FAILED)) {
       shouldCleanupSheet = true;
       throw new Error(
         normalizeMobileText(latestRun.error) ||
@@ -3474,11 +3498,15 @@ async function runVirtualFormulaForMobile(payload, installResult) {
           'Virtual formula run failed',
       );
     }
-    if (['queued', 'running', 'waiting'].includes(normalizeMobileText(latestRun.status).toLowerCase())) {
+    if (isActiveVirtualFormulaRunStatus(latestRun)) {
+      const runStatus = normalizeVirtualFormulaRunStatus(
+        latestRun,
+        VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
+      );
       return {
         ok: true,
         runId: String(latestRun._id || ''),
-        status: normalizeMobileText(latestRun.status).toLowerCase() || 'running',
+        status: runStatus,
         statusText: normalizeMobileText(latestRun.statusText) || 'Running automation',
         usedRunner: 'virtual-formulas',
         resultText: '',
@@ -3498,7 +3526,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       return {
         ok: true,
         runId: String(latestRun._id || ''),
-        status: 'waiting',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
         statusText: normalizeMobileText(attachmentResult.statusText) || 'Generating attachment',
         usedRunner: 'virtual-formulas',
         resultText: '',
@@ -3510,7 +3538,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       return {
         ok: false,
         runId: String(latestRun._id || ''),
-        status: 'failed',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
         statusText: normalizeMobileText(attachmentResult.statusText) || 'Attachment generation failed',
         usedRunner: 'virtual-formulas',
         resultText: '',
@@ -3535,9 +3563,12 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       ok:
         Object.prototype.hasOwnProperty.call(summary, 'ok')
           ? summary.ok !== false
-          : latestRun && latestRun.status === 'completed',
+          : isVirtualFormulaRunStatus(latestRun, VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED),
       runId: String(latestRun._id || ''),
-      status: normalizeMobileText(latestRun.status).toLowerCase() || 'completed',
+      status: normalizeVirtualFormulaRunStatus(
+        latestRun,
+        VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+      ),
       statusText: normalizeMobileText(summary.statusText) || statusText,
       resultPatch: asPlainObject(latestRun && latestRun.resultPatch),
       run: latestRun,
@@ -3592,8 +3623,8 @@ async function buildMobileRunStatusResult(runId) {
     throw new Error('Mobile automation run was not found');
   }
 
-  const status = normalizeMobileText(run.status).toLowerCase();
-  if (status === 'failed') {
+  const status = normalizeVirtualFormulaRunStatus(run);
+  if (isVirtualFormulaRunStatus(run, VIRTUAL_FORMULA_RUN_STATUSES.FAILED)) {
     await cleanupMobileRunSheetById(run.sheetDocumentId);
     return {
       ok: false,
@@ -3606,11 +3637,11 @@ async function buildMobileRunStatusResult(runId) {
     };
   }
 
-  if (status !== 'completed') {
+  if (!isVirtualFormulaRunStatus(run, VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED)) {
     return {
       ok: true,
       runId: String(run._id || ''),
-      status: status || 'running',
+      status: status || VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
       statusText: normalizeMobileText(run.statusText) || 'Running automation',
       resultText: '',
       output: {},
@@ -3637,7 +3668,7 @@ async function buildMobileRunStatusResult(runId) {
     return {
       ok: true,
       runId: String(run._id || ''),
-      status: 'waiting',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
       statusText: normalizeMobileText(attachmentResult.statusText) || 'Generating attachment',
       resultText: '',
       output: attachmentResult.output,
@@ -3648,7 +3679,7 @@ async function buildMobileRunStatusResult(runId) {
     return {
       ok: false,
       runId: String(run._id || ''),
-      status: 'failed',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
       statusText: normalizeMobileText(attachmentResult.statusText) || 'Attachment generation failed',
       error:
         normalizeMobileText(attachmentResult.error) ||
@@ -3662,7 +3693,7 @@ async function buildMobileRunStatusResult(runId) {
   return {
     ok: Object.prototype.hasOwnProperty.call(summary, 'ok') ? summary.ok !== false : true,
     runId: String(run._id || ''),
-    status: 'completed',
+    status: VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
     statusText: normalizeMobileText(summary.statusText) || normalizeMobileText(run.statusText) || 'Completed',
     resultText: attachmentResult
       ? normalizeMobileText(attachmentResult.resultText) || summaryText
@@ -3870,7 +3901,9 @@ async function runMobileAutomationViaPrompt(payload, installResult, reason) {
 
 function buildRequiredChannelSetupError(requiredChannels) {
   const blockingChannels = (Array.isArray(requiredChannels) ? requiredChannels : []).filter(
-    (entry) => normalizeMobileText(entry && entry.status).toLowerCase() !== 'ready',
+    (entry) =>
+      normalizeMobileText(entry && entry.status).toLowerCase() !==
+      REQUIRED_CHANNEL_STATUSES.READY,
   );
   const primaryLabel = normalizeMobileText(
     blockingChannels[0] &&
@@ -3919,7 +3952,9 @@ async function ensureAutomationChannelDependenciesReady(
     resolved && typeof resolved.dependenciesReady === 'boolean'
       ? resolved.dependenciesReady
       : requiredChannels.every(
-          (entry) => normalizeMobileText(entry && entry.status).toLowerCase() === 'ready',
+          (entry) =>
+            normalizeMobileText(entry && entry.status).toLowerCase() ===
+            REQUIRED_CHANNEL_STATUSES.READY,
         );
   if (!dependenciesReady) {
     throw buildRequiredChannelSetupError(requiredChannels);

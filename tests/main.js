@@ -2,6 +2,10 @@ import { invokeRpc, isClient, isServer, tick } from './runtime-test-helpers.js';
 import { invokeMethodWithContext } from '../lib/rpc.js';
 import assert from 'assert';
 import { registerWorkbookSpecTests } from './workbook-spec-framework.js';
+import {
+  isAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../imports/engine/attachment-source.js';
 
 process.env.METACELLS_EXTENSION_PROFILE =
   process.env.METACELLS_EXTENSION_PROFILE || 'app-internal-full';
@@ -22,6 +26,16 @@ const HUB_TEST_AUTH_CONTEXT = {
     },
   },
 };
+
+function isTestAttachmentSource(value) {
+  return isAttachmentSourceValue(value);
+}
+
+function parseTestAttachmentSource(value) {
+  const attachment = parseAttachmentSourceValue(value);
+  assert.ok(attachment, 'expected attachment value');
+  return attachment;
+}
 
 describe('metacells', function () {
   it('package.json has correct name', async function () {
@@ -1628,7 +1642,7 @@ describe('metacells', function () {
           return attachmentRaw;
         },
         parseAttachmentSource(value) {
-          return String(value || '').startsWith('__ATTACHMENT__:') ? {} : null;
+          return parseAttachmentSourceValue(value);
         },
         getCellInput(cellId) {
           return this.inputById[cellId] || null;
@@ -2136,7 +2150,7 @@ describe('metacells', function () {
       );
     });
 
-    it('keeps formula bar drafts out of the cell source until Enter', async function () {
+    it('keeps formula bar drafts out of the cell source until commit', async function () {
       const { bindFormulaBarEvents, commitFormulaBarValue } = await import(
         '../imports/ui/metacell/runtime/formula-bar-runtime.js'
       );
@@ -2294,12 +2308,12 @@ describe('metacells', function () {
       rawByCell.A1 = 'old';
       activeInput.value = 'old';
       formulaInput.focus();
-      formulaInput.value = 'discard me';
+      formulaInput.value = '=SUM(A1:A2)';
       formulaInput.dispatchEvent(new Event('input', { bubbles: true }));
       formulaInput.blur();
 
-      assert.strictEqual(rawByCell.A1, 'old');
-      assert.strictEqual(activeInput.value, 'old');
+      assert.strictEqual(rawByCell.A1, '=SUM(A1:A2)');
+      assert.strictEqual(activeInput.value, '=SUM(A1:A2)');
       assert.strictEqual(app.getEditingSessionDraft('A1'), null);
     });
 
@@ -2672,9 +2686,7 @@ describe('metacells', function () {
           },
         },
         parseAttachmentSource(value) {
-          return String(value || '').startsWith('__ATTACHMENT__:')
-            ? { name: 'policy.pdf', type: 'application/pdf', content: 'policy body' }
-            : null;
+          return parseAttachmentSourceValue(value);
         },
         readCellMentionValue() {
           return attachmentRaw;
@@ -7095,21 +7107,14 @@ describe('metacells', function () {
       );
 
       const fileResult = formulaEngine.evaluateCell('sheet-1', 'B1', {});
-      assert.ok(
-        String(fileResult).startsWith('__ATTACHMENT__:'),
-        'FILE result should be an attachment',
-      );
-      const fileData = JSON.parse(
-        String(fileResult).slice('__ATTACHMENT__:'.length),
-      );
+      assert.ok(isTestAttachmentSource(fileResult), 'FILE result should be an attachment');
+      const fileData = parseTestAttachmentSource(fileResult);
       assert.strictEqual(fileData.name, 'report.txt');
       assert.strictEqual(fileData.content, 'Hello World');
       assert.strictEqual(fileData.generated, true);
 
       const filePdfResult = formulaEngine.evaluateCell('sheet-1', 'B2', {});
-      const filePdfData = JSON.parse(
-        String(filePdfResult).slice('__ATTACHMENT__:'.length),
-      );
+      const filePdfData = parseTestAttachmentSource(filePdfResult);
       assert.strictEqual(filePdfData.name, 'report.pdf');
       assert.strictEqual(filePdfData.type, 'application/pdf');
       assert.strictEqual(filePdfData.encoding, 'base64');
@@ -7120,9 +7125,7 @@ describe('metacells', function () {
       assert.strictEqual(filePdfData.generatedAs, 'PDF');
 
       const fileDocxResult = formulaEngine.evaluateCell('sheet-1', 'B3', {});
-      const fileDocxData = JSON.parse(
-        String(fileDocxResult).slice('__ATTACHMENT__:'.length),
-      );
+      const fileDocxData = parseTestAttachmentSource(fileDocxResult);
       assert.strictEqual(fileDocxData.name, 'doc.docx');
       assert.strictEqual(
         fileDocxData.type,
@@ -7131,9 +7134,7 @@ describe('metacells', function () {
       assert.strictEqual(fileDocxData.generatedAs, 'DOCX_MD');
 
       const pdfResult = formulaEngine.evaluateCell('sheet-1', 'C1', {});
-      const pdfData = JSON.parse(
-        String(pdfResult).slice('__ATTACHMENT__:'.length),
-      );
+      const pdfData = parseTestAttachmentSource(pdfResult);
       assert.strictEqual(pdfData.name, 'invoice.pdf');
       assert.strictEqual(pdfData.type, 'application/pdf');
       assert.strictEqual(pdfData.encoding, 'base64');
@@ -7148,9 +7149,7 @@ describe('metacells', function () {
       assert.strictEqual(pdfData.generatedAs, 'PDF');
 
       const multilinePdfResult = formulaEngine.evaluateCell('sheet-1', 'C3', {});
-      const multilinePdfData = JSON.parse(
-        String(multilinePdfResult).slice('__ATTACHMENT__:'.length),
-      );
+      const multilinePdfData = parseTestAttachmentSource(multilinePdfResult);
       assert.match(
         Buffer.from(String(multilinePdfData.content || ''), 'base64').toString(
           'utf8',
@@ -7160,9 +7159,7 @@ describe('metacells', function () {
 
       cells.C4 = '=PDF("markdown.pdf", "# Title\\n\\n- one\\n- **two**\\n[doc](https://example.com)")';
       const markdownPdfResult = formulaEngine.evaluateCell('sheet-1', 'C4', {});
-      const markdownPdfData = JSON.parse(
-        String(markdownPdfResult).slice('__ATTACHMENT__:'.length),
-      );
+      const markdownPdfData = parseTestAttachmentSource(markdownPdfResult);
       const markdownPdfText = Buffer.from(
         String(markdownPdfData.content || ''),
         'base64',
@@ -7175,18 +7172,14 @@ describe('metacells', function () {
       assert.strictEqual(pdfData.content, 'Hello World');
 
       const shorthandPdfResult = formulaEngine.evaluateCell('sheet-1', 'C5', {});
-      const shorthandPdfData = JSON.parse(
-        String(shorthandPdfResult).slice('__ATTACHMENT__:'.length),
-      );
+      const shorthandPdfData = parseTestAttachmentSource(shorthandPdfResult);
       assert.strictEqual(shorthandPdfData.type, 'application/pdf');
       assert.strictEqual(shorthandPdfData.generatedAs, 'PDF');
       assert.strictEqual(shorthandPdfData.content, 'Hello World');
       assert.strictEqual(shorthandPdfData.name, 'Hello World.pdf');
 
       const docxResult = formulaEngine.evaluateCell('sheet-1', 'C2', {});
-      const docxData = JSON.parse(
-        String(docxResult).slice('__ATTACHMENT__:'.length),
-      );
+      const docxData = parseTestAttachmentSource(docxResult);
       assert.strictEqual(docxData.name, 'summary.docx');
       assert.strictEqual(
         docxData.type,
@@ -7642,9 +7635,7 @@ describe('metacells', function () {
           },
         },
         parseAttachmentSource(value) {
-          const raw = String(value || '');
-          if (!raw.startsWith('__ATTACHMENT__:')) return null;
-          return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+          return parseAttachmentSourceValue(value);
         },
         runWithAISuppressed(fn) {
           return fn();
@@ -8438,7 +8429,7 @@ describe('metacells', function () {
           queueMeta: null,
         });
 
-        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        assert.ok(isTestAttachmentSource(result));
         const createCall = calls.find((entry) => entry.url === 'http://127.0.0.1:5500/create');
         assert.ok(createCall);
         assert.strictEqual(createCall.body.text, 'storm over the harbor');
@@ -8600,7 +8591,7 @@ describe('metacells', function () {
           durationSeconds: 2,
         });
 
-        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        assert.ok(isTestAttachmentSource(result));
         const createCall = calls.find((entry) => entry.url === 'http://127.0.0.1:8420/generate');
         assert.ok(createCall);
         assert.strictEqual(
@@ -8733,7 +8724,7 @@ describe('metacells', function () {
           durationSeconds: 2,
         });
 
-        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        assert.ok(isTestAttachmentSource(result));
         const createCall = calls.find(
           (entry) => entry.url === 'https://api.ltx.video/v1/image-to-video',
         );
@@ -8944,7 +8935,7 @@ describe('metacells', function () {
           },
         );
 
-        assert.ok(String(result || '').startsWith('__ATTACHMENT__:'));
+        assert.ok(isTestAttachmentSource(result));
         const templateCall = calls.find((entry) => entry.url === 'http://127.0.0.1:8420/templates');
         const chatCall = calls.find((entry) => entry.url === 'http://127.0.0.1:9100/chat/completions');
         const createCall = calls.find((entry) => entry.url === 'http://127.0.0.1:8420/generate');

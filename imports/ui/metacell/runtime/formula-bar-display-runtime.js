@@ -1,3 +1,5 @@
+import { resolveCellUiProjection } from './cell-ui-projection-runtime.js';
+
 function getActiveCellId(app, explicitCellId) {
   if (explicitCellId) return String(explicitCellId || '').toUpperCase();
   return String((app && app.activeCellId) || '').toUpperCase();
@@ -21,9 +23,10 @@ export function getFormulaBarRawValue(app, cellId) {
 }
 
 export function getFormulaBarDisplayValue(app, rawValue, cellId) {
-  void app;
-  void cellId;
-  return rawValue == null ? getBaseRawValue(app, cellId) : String(rawValue);
+  var normalizedCellId = getActiveCellId(app, cellId);
+  return resolveCellUiProjection(app, '', normalizedCellId, {
+    rawValue: rawValue == null ? getBaseRawValue(app, normalizedCellId) : rawValue,
+  }).sourceDraft;
 }
 
 export function buildFormulaBarRawValue(app, displayValue, options) {

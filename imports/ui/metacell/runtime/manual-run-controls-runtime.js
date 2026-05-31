@@ -1,6 +1,34 @@
 import { AI_MODE } from './constants.js';
-import { parseAttachmentSourceValue } from '../../../engine/attachment-source.js';
+import {
+  isAIFormula,
+  isExplicitAsyncAIFormula,
+} from '../../../lib/ai-formula.js';
 import { isOutdatedComputedRuntimeVersion } from '../../../lib/compute-runtime-status.js';
+import {
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
+import {
+  CELL_ARTIFACT_LIFECYCLES,
+  CELL_EXECUTION_STATES,
+  resolveCellRuntimeState,
+} from './cell-ui-projection-runtime.js';
+
+export const MANUAL_RUN_ELIGIBILITY_STATES = Object.freeze({
+  HIDDEN: 'hidden',
+  READY: 'ready',
+});
+
+export const MANUAL_RUN_ELIGIBILITY_REASONS = Object.freeze({
+  MANUAL_MESSAGE: 'manual_message',
+  GENERATED_ARTIFACT_INTENT: 'generated_artifact_intent',
+  MANUAL_RUNNABLE_STALE_FORMULA: 'manual_runnable_stale_formula',
+  OUTDATED_MANUAL_RUNNABLE_FORMULA: 'outdated_manual_runnable_formula',
+  ACTIVE_ARTIFACT_GENERATION: 'active_artifact_generation',
+  NOT_ELIGIBLE: 'not_eligible',
+});
 
 function normalizeCellId(cellId) {
   return String(cellId || '').trim().toUpperCase();
@@ -46,9 +74,12 @@ function getCellMeta(app, sheetId, cellId) {
 
 function getCellState(app, sheetId, cellId) {
   const storage = getStorage(app);
-  return storage && typeof storage.getCellState === 'function'
-    ? String(storage.getCellState(sheetId, cellId) || '').trim().toLowerCase()
-    : '';
+  return normalizeCellStatusCode(
+    storage && typeof storage.getCellState === 'function'
+      ? storage.getCellState(sheetId, cellId)
+      : '',
+    CELL_STATUSES.EMPTY,
+  );
 }
 
 function getCellDisplayValue(app, sheetId, cellId) {
@@ -91,12 +122,39 @@ function isManualMode(app) {
 function isFormulaLike(app, raw, meta) {
   const text = String(raw || '').trim();
   if (!text) return false;
+  if (isAIFormula(text, meta) || isExplicitAsyncAIFormula(text, meta)) {
+    return true;
+  }
   if (app && typeof app.isFormulaLikeRawValue === 'function') {
     try {
       return !!app.isFormulaLikeRawValue(text, meta);
     } catch (_error) {}
   }
   return text.charAt(0) === '=';
+}
+
+function isManualRunnableFormula(app, raw, meta) {
+  const text = String(raw || '').trim();
+  if (!text) return false;
+  if (app && typeof app.isExplicitAsyncFormulaRaw === 'function') {
+    try {
+      if (app.isExplicitAsyncFormulaRaw(text)) return true;
+    } catch (_error) {}
+  }
+  if (isAIFormula(text, meta) || isExplicitAsyncAIFormula(text, meta)) {
+    return true;
+  }
+  return /(^|[^A-Za-z0-9_])(BRAINSTORM|PERSON|CONFIRM|INTERACT|RUN_AT|RUN_ON|IMAGE|VIDEO|AUDIO|WEBSITE|DOCX|PDF|XLS|FILE|SHORT)\s*\(/i.test(
+    text.charAt(0) === '=' ? text.substring(1) : text,
+  );
+}
+
+function getManualRunIntentKind(raw, meta) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^\s*=\s*IMAGE\s*\(/i.test(text)) return 'image';
+  if (/^\s*=\s*VIDEO\s*\(/i.test(text)) return 'video';
+  return isAIFormula(text, meta) ? 'text' : '';
 }
 
 function hasOutdatedRuntime(app, sheetId, cellId) {
@@ -106,32 +164,104 @@ function hasOutdatedRuntime(app, sheetId, cellId) {
 
 function hasManualRunMessage(value) {
   const text = String(value == null ? '' : value).trim().toLowerCase();
-  return (
-    text === '(manual: click update)' ||
-    text.includes('click update to generate') ||
-    text.includes('waiting for manual update')
-  );
+  return text === runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED).toLowerCase();
 }
 
-function hasGeneratedPendingAttachment(value) {
-  const attachment = parseAttachmentSourceValue(value);
-  return !!(
-    attachment &&
-    attachment.generated === true &&
-    (attachment.pending === true || attachment.converting === true)
-  );
+function getCellRuntimeState(app, sheetId, cellId, raw, state, displayValue, computedValue, errorHint) {
+  return resolveCellRuntimeState(app, sheetId, cellId, {
+    rawValue: raw,
+    cellState: state,
+    displayValue,
+    computedValue,
+    errorHint,
+  });
 }
 
-function hasManualRunAttachment(value) {
-  const attachment = parseAttachmentSourceValue(value);
-  if (
-    !attachment ||
-    attachment.generated !== true ||
-    (attachment.pending !== true && attachment.converting !== true)
-  ) {
-    return false;
+export function resolveManualRunEligibility(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  const state = normalizeCellStatusCode(source.cellState, CELL_STATUSES.EMPTY);
+  const runtimeState =
+    source.runtimeState && typeof source.runtimeState === 'object'
+      ? source.runtimeState
+      : {};
+  const waitingForManualRun = source.waitingForManualRun === true;
+  const waitingForGeneratedArtifactRun =
+    source.waitingForGeneratedArtifactRun === true;
+  const manualRunnableFormula = source.manualRunnableFormula === true;
+  const outdatedRuntime = source.outdatedRuntime === true;
+
+  if (state === CELL_STATUSES.PENDING) {
+    if (waitingForManualRun) {
+      return {
+        state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+        reason: MANUAL_RUN_ELIGIBILITY_REASONS.MANUAL_MESSAGE,
+      };
+    }
+    if (waitingForGeneratedArtifactRun) {
+      return {
+        state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+        reason: MANUAL_RUN_ELIGIBILITY_REASONS.GENERATED_ARTIFACT_INTENT,
+      };
+    }
+    if (runtimeState.artifactState === CELL_ARTIFACT_LIFECYCLES.PENDING) {
+      return {
+        state: MANUAL_RUN_ELIGIBILITY_STATES.HIDDEN,
+        reason: MANUAL_RUN_ELIGIBILITY_REASONS.ACTIVE_ARTIFACT_GENERATION,
+      };
+    }
+    return {
+      state: MANUAL_RUN_ELIGIBILITY_STATES.HIDDEN,
+      reason: MANUAL_RUN_ELIGIBILITY_REASONS.NOT_ELIGIBLE,
+    };
   }
-  return hasManualRunMessage(attachment.statusText);
+
+  if (state === CELL_STATUSES.STALE) {
+    if (waitingForManualRun) {
+      return {
+        state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+        reason: MANUAL_RUN_ELIGIBILITY_REASONS.MANUAL_MESSAGE,
+      };
+    }
+    if (waitingForGeneratedArtifactRun) {
+      return {
+        state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+        reason: MANUAL_RUN_ELIGIBILITY_REASONS.GENERATED_ARTIFACT_INTENT,
+      };
+    }
+    if (manualRunnableFormula) {
+      return {
+        state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+        reason: MANUAL_RUN_ELIGIBILITY_REASONS.MANUAL_RUNNABLE_STALE_FORMULA,
+      };
+    }
+    return {
+      state: MANUAL_RUN_ELIGIBILITY_STATES.HIDDEN,
+      reason: MANUAL_RUN_ELIGIBILITY_REASONS.NOT_ELIGIBLE,
+    };
+  }
+
+  if (waitingForManualRun) {
+    return {
+      state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+      reason: MANUAL_RUN_ELIGIBILITY_REASONS.MANUAL_MESSAGE,
+    };
+  }
+  if (waitingForGeneratedArtifactRun) {
+    return {
+      state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+      reason: MANUAL_RUN_ELIGIBILITY_REASONS.GENERATED_ARTIFACT_INTENT,
+    };
+  }
+  if (manualRunnableFormula && outdatedRuntime) {
+    return {
+      state: MANUAL_RUN_ELIGIBILITY_STATES.READY,
+      reason: MANUAL_RUN_ELIGIBILITY_REASONS.OUTDATED_MANUAL_RUNNABLE_FORMULA,
+    };
+  }
+  return {
+    state: MANUAL_RUN_ELIGIBILITY_STATES.HIDDEN,
+    reason: MANUAL_RUN_ELIGIBILITY_REASONS.NOT_ELIGIBLE,
+  };
 }
 
 export function isManualRunNeededCell(app, sheetId, cellId, options = {}) {
@@ -145,7 +275,7 @@ export function isManualRunNeededCell(app, sheetId, cellId, options = {}) {
   const meta = getCellMeta(app, normalizedSheetId, normalizedCellId);
   if (!isFormulaLike(app, raw, meta)) return false;
   const state = Object.prototype.hasOwnProperty.call(options, 'cellState')
-    ? String(options.cellState || '').trim().toLowerCase()
+    ? normalizeCellStatusCode(options.cellState, CELL_STATUSES.EMPTY)
     : getCellState(app, normalizedSheetId, normalizedCellId);
   const displayValue = Object.prototype.hasOwnProperty.call(options, 'displayValue')
     ? String(options.displayValue || '')
@@ -158,24 +288,31 @@ export function isManualRunNeededCell(app, sheetId, cellId, options = {}) {
     : getCellError(app, normalizedSheetId, normalizedCellId);
   const waitingForManualRun =
     hasManualRunMessage(displayValue) ||
-    hasManualRunMessage(errorHint) ||
-    hasManualRunAttachment(displayValue) ||
-    hasManualRunAttachment(computedValue);
-  if (state === 'pending') {
-    if (waitingForManualRun) return true;
-    if (
-      hasGeneratedPendingAttachment(displayValue) ||
-      hasGeneratedPendingAttachment(computedValue)
-    ) {
-      return false;
-    }
-    return false;
-  }
-  if (state === 'stale') return true;
-  return (
-    waitingForManualRun ||
-    hasOutdatedRuntime(app, normalizedSheetId, normalizedCellId)
+    hasManualRunMessage(computedValue) ||
+    hasManualRunMessage(errorHint);
+  const runtimeState = getCellRuntimeState(
+    app,
+    normalizedSheetId,
+    normalizedCellId,
+    raw,
+    state,
+    displayValue,
+    computedValue,
+    errorHint,
   );
+  const waitingForGeneratedArtifactRun =
+    runtimeState.artifactState === CELL_ARTIFACT_LIFECYCLES.INTENT &&
+    runtimeState.executionState === CELL_EXECUTION_STATES.READY_TO_RUN;
+  const manualRunnableFormula = isManualRunnableFormula(app, raw, meta);
+  const eligibility = resolveManualRunEligibility({
+    cellState: state,
+    runtimeState,
+    waitingForManualRun,
+    waitingForGeneratedArtifactRun,
+    manualRunnableFormula,
+    outdatedRuntime: hasOutdatedRuntime(app, normalizedSheetId, normalizedCellId),
+  });
+  return eligibility.state === MANUAL_RUN_ELIGIBILITY_STATES.READY;
 }
 
 function collectFormulaDependencyRefs(app, sheetId, cellId, raw) {
@@ -237,13 +374,21 @@ export function collectIncomingManualRunCellIds(app, sheetId, cellId) {
 
 export function getManualRunControlState(app, sheetId, cellId, options = {}) {
   if (!isManualRunNeededCell(app, sheetId, cellId, options)) return null;
+  const normalizedSheetId = normalizeSheetId(sheetId);
+  const normalizedCellId = normalizeCellId(cellId);
+  const raw = Object.prototype.hasOwnProperty.call(options, 'raw')
+    ? String(options.raw || '')
+    : getRawCellValue(app, normalizedSheetId, normalizedCellId);
+  const meta = getCellMeta(app, normalizedSheetId, normalizedCellId);
+  const intentKind = getManualRunIntentKind(raw, meta);
   const targets = collectIncomingManualRunCellIds(app, sheetId, cellId);
   if (targets.length > 1) {
     return {
       visible: true,
       action: 'all',
       label: 'Run All',
-      title: 'Run this cell and its incoming dependencies',
+      title: 'Run this cell now, including upstream cells that are waiting for Run',
+      intentKind,
       targetCellIds: targets,
     };
   }
@@ -251,8 +396,9 @@ export function getManualRunControlState(app, sheetId, cellId, options = {}) {
     visible: true,
     action: 'single',
     label: 'Run',
-    title: 'Run this cell',
-    targetCellIds: [normalizeCellId(cellId)],
+    title: 'Run this cell now and start its pending AI or media generation',
+    intentKind,
+    targetCellIds: [normalizedCellId],
   };
 }
 

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["imports/*"],
+      "@api/*": ["imports/api/*"],
+      "@engine/*": ["imports/engine/*"],
+      "@lib/*": ["imports/lib/*"],
+      "@root/*": ["*"],
+      "@ui/*": ["imports/ui/*"]
+    }
+  },
+  "exclude": [
+    "dist",
+    "node_modules"
+  ]
+}

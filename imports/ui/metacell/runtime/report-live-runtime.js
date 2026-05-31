@@ -1,3 +1,5 @@
+import { REPORT_RUN_STATES } from '../../../lib/cell-state.js';
+
 function setReportRunState(button, state, message) {
   if (!button) return;
   var control = button.closest('.report-run-control');
@@ -6,7 +8,7 @@ function setReportRunState(button, state, message) {
     var status = control.querySelector('.report-run-control-status');
     if (status) status.textContent = message || '';
   }
-  if (state === 'updating') {
+  if (state === REPORT_RUN_STATES.UPDATING) {
     button.disabled = true;
     button.textContent = 'Running...';
   } else {
@@ -57,12 +59,12 @@ function groupReportRunTargetsBySheet(targets) {
 function handleReportRun(app, button) {
   var targets = parseReportRunTargets(button);
   if (!targets.length || typeof app.runManualAIUpdate !== 'function') {
-    setReportRunState(button, 'error', 'Open the sheet to run');
+    setReportRunState(button, REPORT_RUN_STATES.ERROR, 'Open the sheet to run');
     return;
   }
   setReportRunState(
     button,
-    'updating',
+    REPORT_RUN_STATES.UPDATING,
     targets.length === 1
       ? 'Running 1 section'
       : 'Running ' + String(targets.length) + ' sections',
@@ -76,9 +78,9 @@ function handleReportRun(app, button) {
         forceRefreshAI: true,
       });
     });
-    setReportRunState(button, 'done', 'Running. Results will update below.');
+    setReportRunState(button, REPORT_RUN_STATES.DONE, 'Running. Results will update below.');
   } catch (err) {
-    setReportRunState(button, 'error', 'Run failed');
+    setReportRunState(button, REPORT_RUN_STATES.ERROR, 'Run failed');
   }
 }
 

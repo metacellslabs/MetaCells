@@ -14,7 +14,7 @@ function decodeGeneratedPayload(href) {
   return JSON.parse(Buffer.from(payload, 'base64').toString('utf8'));
 }
 
-test('renderAttachmentValue disables generated pending attachments', () => {
+test('renderAttachmentValue shows generation icons without filename or paperclip for pending videos', () => {
   const html = renderAttachmentValue(
     {
       escapeHtml(value) {
@@ -25,14 +25,77 @@ test('renderAttachmentValue disables generated pending attachments', () => {
       name: 'g10.mp4',
       type: 'video/mp4',
       generated: true,
+      generatedAs: 'VIDEO',
       pending: true,
-      statusText: 'Generating video...',
+      artifactStatus: 'generating',
     },
   );
 
-  assert.match(html, /attachment-chip pending generated-pending full/);
+  assert.match(html, /attachment-chip pending generated-pending generated-pending-status-only full/);
   assert.match(html, /class='attachment-select' disabled aria-disabled='true'/);
   assert.match(html, /Generating video\.\.\./);
+  assert.match(
+    html,
+    /<path d='M15 4V2'.*<rect x='3' y='6' width='12' height='12' rx='2'/,
+  );
+  assert.doesNotMatch(html, /g10\.mp4/);
+  assert.doesNotMatch(html, /m21\.44 11\.05/);
+  assert.doesNotMatch(html, /data-full-name/);
+});
+
+test('renderAttachmentValue treats generating artifact status as pending even with artifact urls', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'g10.mp4',
+      type: 'video/mp4',
+      generated: true,
+      generatedAs: 'VIDEO',
+      pending: false,
+      artifactStatus: 'generating',
+      downloadUrl: '/artifacts/video',
+      previewUrl: '/artifacts/video',
+    },
+  );
+
+  assert.match(html, /attachment-chip pending generated-pending generated-pending-status-only full/);
+  assert.match(html, /Generating video\.\.\./);
+  assert.doesNotMatch(html, /g10\.mp4/);
+  assert.doesNotMatch(html, /data-preview-url/);
+  assert.doesNotMatch(html, /m21\.44 11\.05/);
+});
+
+test('renderAttachmentValue shows generation icons without filename or paperclip for pending images', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'poster.png',
+      type: 'image/png',
+      generated: true,
+      generatedAs: 'IMAGE',
+      pending: true,
+      artifactStatus: 'generating',
+    },
+  );
+
+  assert.match(html, /attachment-chip pending generated-pending generated-pending-status-only full/);
+  assert.match(html, /class='attachment-select' disabled aria-disabled='true'/);
+  assert.match(html, /Generating image\.\.\./);
+  assert.match(
+    html,
+    /<path d='M15 4V2'.*<circle cx='8\.5' cy='10' r='1\.5'/,
+  );
+  assert.doesNotMatch(html, /poster\.png/);
+  assert.doesNotMatch(html, /m21\.44 11\.05/);
+  assert.doesNotMatch(html, /data-full-name/);
 });
 
 test('renderAttachmentValue shows only media intent for manual generated video waits', () => {
@@ -46,13 +109,18 @@ test('renderAttachmentValue shows only media intent for manual generated video w
       name: 'clip.mp4',
       type: 'video/mp4',
       generated: true,
+      generatedAs: 'VIDEO',
       pending: true,
-      statusText: '(manual: click Update)',
+      artifactStatus: 'manual_wait',
     },
   );
 
   assert.match(html, /manual-generated-pending media-intent/);
   assert.match(html, /Video will be generated after Run/);
+  assert.match(
+    html,
+    /<path d='M15 4V2'.*<rect x='3' y='6' width='12' height='12' rx='2'/,
+  );
   assert.match(html, /<rect x='3' y='6' width='12' height='12' rx='2'/);
   assert.doesNotMatch(html, /clip\.mp4/);
   assert.doesNotMatch(html, /manual: click Update/);
@@ -72,19 +140,51 @@ test('renderAttachmentValue shows only media intent for manual generated image w
       name: 'poster.png',
       type: 'image/png',
       generated: true,
+      generatedAs: 'IMAGE',
       pending: true,
-      statusText: '(manual: click Update)',
+      artifactStatus: 'manual_wait',
     },
   );
 
   assert.match(html, /manual-generated-pending media-intent/);
   assert.match(html, /Image will be generated after Run/);
+  assert.match(
+    html,
+    /<path d='M15 4V2'.*<circle cx='8\.5' cy='10' r='1\.5'/,
+  );
   assert.match(html, /<circle cx='8\.5' cy='10' r='1\.5'/);
   assert.doesNotMatch(html, /poster\.png/);
   assert.doesNotMatch(html, /manual: click Update/);
   assert.doesNotMatch(html, /data-full-name/);
   assert.doesNotMatch(html, /attachment-select-label/);
   assert.doesNotMatch(html, /attachment-select-status/);
+});
+
+test('renderAttachmentValue shows media intent before manual generated prompt text', () => {
+  const html = renderAttachmentValue(
+    {
+      escapeHtml(value) {
+        return String(value);
+      },
+    },
+    {
+      name: 'clip.mp4',
+      type: 'video/mp4',
+      generated: true,
+      generatedAs: 'VIDEO',
+      pending: true,
+      artifactStatus: 'manual_wait',
+      manualIntentText: 'Camera pan prompt',
+    },
+  );
+
+  assert.match(html, /manual-generated-pending media-intent has-intent-text/);
+  assert.match(
+    html,
+    /<path d='M15 4V2'.*<rect x='3' y='6' width='12' height='12' rx='2'/,
+  );
+  assert.match(html, /manual-generated-prompt'>Camera pan prompt<\/span>/);
+  assert.doesNotMatch(html, /clip\.mp4/);
 });
 
 test('renderAttachmentValue keeps upload pending attachments selectable', () => {

@@ -2,6 +2,7 @@ import {
   externalizeCellRecordAttachmentArtifacts,
   resolveCellRecordAttachmentArtifacts,
 } from '../artifacts/index.js';
+import { isAttachmentSourceValue } from '../../engine/attachment-source.js';
 import crypto from 'node:crypto';
 import { defineModel } from '../../../lib/orm.js';
 import {
@@ -81,8 +82,7 @@ function parseCellTextRef(value) {
 }
 
 function isAttachmentSourceText(value) {
-  const text = String(value == null ? '' : value);
-  return text.indexOf('__ATTACHMENT__:') === 0 || text.indexOf('ATTACHMENT:') === 0;
+  return isAttachmentSourceValue(value);
 }
 
 function withoutTextRef(cell, fieldKey, value) {

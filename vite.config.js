@@ -105,6 +105,12 @@ export default defineConfig(({ mode }) => {
     },
     resolve: {
       alias: {
+        '@': path.resolve(__dirname, 'imports'),
+        '@api': path.resolve(__dirname, 'imports/api'),
+        '@engine': path.resolve(__dirname, 'imports/engine'),
+        '@lib': path.resolve(__dirname, 'imports/lib'),
+        '@root': path.resolve(__dirname),
+        '@ui': path.resolve(__dirname, 'imports/ui'),
         'simple-yenc': path.resolve(__dirname, 'node_modules/simple-yenc/dist/esm.js'),
       },
     },

@@ -1,3 +1,5 @@
+import { CHANNEL_STATUSES } from '../../../lib/cell-state.js';
+
 export function buildProviderDrafts(providers, savedProviders) {
   const registered = Array.isArray(providers) ? providers : [];
   const saved = Array.isArray(savedProviders) ? savedProviders : [];
@@ -82,7 +84,7 @@ export function buildChannelDrafts(connectors, savedChannels) {
       enabled: channel.enabled !== false,
       packageId: String(channel.packageId || ''),
       packageTitle: String(channel.packageTitle || ''),
-      status: String(channel.status || 'pending'),
+      status: String(channel.status || CHANNEL_STATUSES.PENDING),
       accountKey: String(channel.accountKey || ''),
       accountLabel: String(channel.accountLabel || ''),
       externalAccountId: String(channel.externalAccountId || ''),

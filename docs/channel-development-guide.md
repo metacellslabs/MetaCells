@@ -5,6 +5,7 @@ This guide describes how to add a new MetaCells channel end to end.
 Use it together with:
 
 - [channel-handler-standard.md](/Users/zentelechia/projects/MetaCells/app/docs/channel-handler-standard.md)
+- [channel-provider-status-contract-rfc.md](/Users/zentelechia/projects/MetaCells/app/docs/channel-provider-status-contract-rfc.md)
 - [universal-channel-architecture.md](/Users/zentelechia/projects/MetaCells/app/docs/universal-channel-architecture.md)
 - [channel-event-standard.md](/Users/zentelechia/projects/MetaCells/app/docs/channel-event-standard.md)
 - [workbook-test-framework.md](/Users/zentelechia/projects/MetaCells/app/docs/workbook-test-framework.md)
@@ -18,8 +19,9 @@ In the current app runtime, a complete channel usually means:
 2. A server handler for test, send, poll, search, normalize, and OAuth hooks.
 3. Optional formulas for workbook usage.
 4. Optional OAuth callback middleware.
-5. Tests or workbook scenarios for the risky behavior.
-6. Registration in the static connector and handler indexes.
+5. Status boundary normalizers for provider/channel/formula lifecycle values.
+6. Tests or workbook scenarios for the risky behavior.
+7. Registration in the static connector and handler indexes.
 
 ## File Map
 
@@ -126,6 +128,21 @@ Recommended conventions:
 For multi-account support, the connector id stays shared and each account becomes its own channel instance with its own `channel.id`, label, settings, OAuth tokens, and state.
 
 ## Minimal Delivery Checklist
+
+### 0. Status Model
+
+Before writing handler logic, define the status domains the channel will touch.
+
+Required rules:
+
+- provider-native status strings stay in boundary normalizers or raw metadata only;
+- app-owned branching uses enums from `imports/lib/cell-state.js` or an approved domain registry;
+- channel auth state, delivery status, operation status, workbook cell state, artifact lifecycle, and runtime display text are separate domains;
+- formulas return structured lifecycle state, not status text as a computed value;
+- workbook cell-state writes use `getCellStatusName(CELL_STATUSES.*)`;
+- generated artifacts use `artifactStatus`, not `statusText`, for lifecycle predicates.
+
+Add focused normalizer tests and expand `scripts/check-no-hardcoded-domain-statuses.mjs` after the domain is migrated.
 
 ### 1. Connector Definition
 

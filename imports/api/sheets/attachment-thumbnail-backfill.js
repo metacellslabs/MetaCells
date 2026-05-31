@@ -2,6 +2,7 @@ import {
   buildAttachmentSourceValue,
   parseAttachmentSourceValue,
 } from '../artifacts/index.js';
+import { JOB_STATUS } from '../jobs/index.js';
 import { enqueueImageAttachmentThumbnailRepair } from '../files/image-thumbnail-repair-queue.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 
@@ -35,7 +36,7 @@ function buildThumbnailRepairQueueMeta(context) {
 function getCompletedJobThumbnails(job, binaryArtifactId) {
   const sourceJob = job && typeof job === 'object' ? job : null;
   const status = normalizeText(sourceJob && sourceJob.status).toLowerCase();
-  if (status !== 'completed') return null;
+  if (status !== JOB_STATUS.COMPLETED) return null;
   const result =
     sourceJob && sourceJob.result && typeof sourceJob.result === 'object'
       ? sourceJob.result

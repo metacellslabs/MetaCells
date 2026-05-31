@@ -21,7 +21,7 @@ function inferTargetPolicy(reason, localMutation, hasExplicitTargets) {
   const normalizedReason = String(reason || '').trim().toLowerCase();
   if (normalizedReason === 'startup') return 'active-sheet';
   if (normalizedReason === 'monitor') return 'active-sheet';
-  if (normalizedReason === 'manual-update') {
+  if (normalizedReason === 'manual-update' || normalizedReason === 'manual-ai') {
     return hasExplicitTargets ? 'explicit-targets' : 'active-sheet';
   }
   if (normalizedReason === 'repair') return 'repair';

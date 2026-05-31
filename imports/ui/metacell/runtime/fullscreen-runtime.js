@@ -2,6 +2,7 @@ import { AI_MODE } from './constants.js';
 import { isAIFormula } from '../../../lib/ai-formula.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import {
+  HYDRATED_CELL_TEXT_PURPOSES,
   loadHydratedCellText,
 } from './cell-text-payload-runtime.js';
 import {
@@ -12,8 +13,11 @@ import {
 } from './browser-runtime.js';
 import {
   buildFormulaBarRawValue,
-  getFormulaBarDisplayValue,
 } from './formula-bar-display-runtime.js';
+import {
+  resolveOverlayFormulaDraft,
+  resolveOverlayValueDraft,
+} from './editor-overlay-draft-runtime.js';
 import {
   bindMentionTokenHighlight,
   syncMentionTokenHighlight,
@@ -164,24 +168,18 @@ function isFormulaRawValue(app, cellId, raw) {
   return !!(isAIFormula(value, meta) || value.charAt(0) === '=');
 }
 
+function resolveFullscreenFormulaDraft(app, cellId, raw) {
+  return resolveOverlayFormulaDraft(app, cellId, raw);
+}
+
 function resolveFullscreenInitialValue(app, sheetId, cellId, input, raw) {
-  var renderedValue = String(
-    input && input.parentElement
-      ? input.parentElement.dataset.computedValue || ''
-      : '',
-  );
-  var storedDisplay =
-    app && app.storage && typeof app.storage.getCellDisplayValue === 'function'
-      ? String(app.storage.getCellDisplayValue(sheetId, cellId) || '')
-      : '';
-  var storedComputed =
-    app && app.storage && typeof app.storage.getCellComputedValue === 'function'
-      ? String(app.storage.getCellComputedValue(sheetId, cellId) || '')
-      : '';
+  void sheetId;
+  void input;
+  var formulaDraft = resolveFullscreenFormulaDraft(app, cellId, raw);
   if (isFormulaRawValue(app, cellId, raw)) {
-    return String(storedComputed || storedDisplay || renderedValue || raw || '');
+    return resolveOverlayValueDraft(app, cellId, formulaDraft);
   }
-  return String(storedComputed || raw || storedDisplay || renderedValue || '');
+  return resolveOverlayValueDraft(app, cellId, raw);
 }
 
 function applyFullscreenHydratedValue(app, requestCellId, fullValue) {
@@ -207,7 +205,7 @@ function loadHydratedCellValue(app, sheetId, cellId, initialValue, raw) {
     String(initialValue || raw || ''),
     '',
     {
-      preferDisplayValue: true,
+      purpose: HYDRATED_CELL_TEXT_PURPOSES.DISPLAY_TEXT,
     },
   );
 }
@@ -496,11 +494,7 @@ export function openFullscreenCell(app, input) {
   app.fullscreenCellId = cellId;
   app.fullscreenEditMode = 'value';
   app.fullscreenIsEditing = false;
-  app.fullscreenFormulaDraft = getFormulaBarDisplayValue(
-    app,
-    String(raw == null ? '' : raw),
-    cellId,
-  );
+  app.fullscreenFormulaDraft = resolveFullscreenFormulaDraft(app, cellId, raw);
   app.fullscreenValueDraft = initialValue;
   syncFullscreenEditorFromMode(app);
   syncFullscreenEditingUi(app);

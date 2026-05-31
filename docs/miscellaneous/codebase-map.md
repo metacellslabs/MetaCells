@@ -14,12 +14,15 @@ This map covers the main contents of `apps/app` as of May 26, 2026.
 - `index.html` and `vite.config.js` define the Vite frontend shell.
 - `package.json` owns app, worker, docs, test, build, desktop, and migration scripts.
 
+Vite browser code can use aliases from `vite.config.js` and `jsconfig.json`: `@/*` points to `imports/*`, with folder shortcuts `@api/*`, `@engine/*`, `@lib/*`, `@ui/*`, and `@root/*` for the app root. Keep direct Node entrypoints, tests, scripts, and server modules on relative imports unless the Node runtime is given an equivalent resolver.
+
 ## Top-Level Directories
 
 - `client/`: Vite browser entry files, global CSS, page CSS, workbook CSS, theme tokens, and app shell styling.
 - `imports/api/`: server/client API modules registered through the local RPC layer.
 - `imports/engine/`: workbook formula engine, formula definitions, storage adapters, parser/recalc/reference logic, and vector/search helpers.
 - `imports/ui/app/`: React app shell, route map, pages, reusable app components, settings views, workbook page container, and marketplace/media/action pages.
+- `imports/ui/i18n/`: frontend UI text catalogs. `index.js` exposes `t(key, params, language)` and `en.js` currently owns the English strings plus function-valued strings for text that needs parameter injection.
 - `imports/ui/metacell/runtime/`: workbook runtime modules for grid rendering, selection, editing, formula bar, attachments, compute, reports, keyboard behavior, sync, panels, and runtime state facades.
 - `imports/lib/`: shared runtime helpers such as debug logging, attachment helpers, service defaults, and cross-layer utilities.
 - `imports/startup/`: runtime-role handling and server startup validation for formulas, AI providers, and channel connectors.
@@ -67,6 +70,8 @@ This map covers the main contents of `apps/app` as of May 26, 2026.
 ## Frontend Pages And Components
 
 The route table lives in `imports/ui/app/routes.jsx`. Page components live in `imports/ui/app/pages`, shared shell components in `imports/ui/app/components`, and workbook-specific React components in `imports/ui/app/components/workbook`.
+
+Static React UI copy must be read through `imports/ui/i18n/index.js` instead of hardcoded in JSX, props, page shells, toolbar labels, dialogs, notifications, or accessibility attributes. Add new English strings to `imports/ui/i18n/en.js` with short semantic keys such as `action.close`, `nav.settings`, `billing.overviewSubtitle`, or `workflow.noMatches`; avoid generated component-path keys, numeric suffixes, and duplicate values. When copy needs injected values, define that catalog entry as a function and call `t(key, params)` from the component.
 
 The low-level workbook behavior is intentionally split into smaller runtime modules under `imports/ui/metacell/runtime`. Prefer adding new workbook behavior through the relevant runtime facade/module instead of directly mutating DOM, cell records, selection state, or server patches.
 

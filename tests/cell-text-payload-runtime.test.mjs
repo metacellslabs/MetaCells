@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { registerMethods, getMethodHandler } from '../lib/rpc.js';
 import {
+  HYDRATED_CELL_TEXT_PURPOSES,
   loadHydratedCellText,
 } from '../imports/ui/metacell/runtime/cell-text-payload-runtime.js';
 
@@ -172,6 +173,84 @@ test('loadHydratedCellText can prefer displayValue from cell content fallback', 
     registerMethods({
       'sheets.cellPayload': originalCellPayload || undefined,
       'sheets.cellContent': originalCellContent || undefined,
+    });
+  }
+});
+
+test('loadHydratedCellText uses explicit display text purpose for cell content fallback', async () => {
+  const originalCellPayload = getMethodHandler('sheets.cellPayload');
+  const originalCellContent = getMethodHandler('sheets.cellContent');
+
+  registerMethods({
+    'sheets.cellPayload': originalCellPayload || undefined,
+    'sheets.cellContent': async function () {
+      return {
+        value: '__ATTACHMENT__:{"name":"result.mp4"}',
+        displayValue: 'Generated video',
+      };
+    },
+  });
+
+  try {
+    const app = createPayloadApp({
+      storage: {
+        storage: {
+          getCellRecord() {
+            return null;
+          },
+        },
+      },
+    });
+
+    const value = await loadHydratedCellText(
+      app,
+      'sheet-1',
+      'P5',
+      'fallback',
+      '',
+      {
+        purpose: HYDRATED_CELL_TEXT_PURPOSES.DISPLAY_TEXT,
+      },
+    );
+
+    assert.equal(value, 'Generated video');
+  } finally {
+    registerMethods({
+      'sheets.cellPayload': originalCellPayload || undefined,
+      'sheets.cellContent': originalCellContent || undefined,
+    });
+  }
+});
+
+test('loadHydratedCellText never hydrates source draft purpose from result payloads', async () => {
+  const originalCellPayload = getMethodHandler('sheets.cellPayload');
+  let payloadCalls = 0;
+
+  registerMethods({
+    'sheets.cellPayload': async function () {
+      payloadCalls += 1;
+      return { value: 'result payload' };
+    },
+  });
+
+  try {
+    const app = createPayloadApp();
+    const value = await loadHydratedCellText(
+      app,
+      'sheet-1',
+      'A1',
+      '=VIDEO("cat")',
+      '',
+      {
+        purpose: HYDRATED_CELL_TEXT_PURPOSES.SOURCE_DRAFT,
+      },
+    );
+
+    assert.equal(value, '=VIDEO("cat")');
+    assert.equal(payloadCalls, 0);
+  } finally {
+    registerMethods({
+      'sheets.cellPayload': originalCellPayload || undefined,
     });
   }
 });

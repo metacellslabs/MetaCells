@@ -3,6 +3,10 @@ import {
   CELL_REFERENCE_SOURCE,
   normalizeCellReference,
 } from '../../lib/cell-reference.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  getAttachmentLifecycle,
+} from '../../lib/cell-state.js';
 
 var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
   `^(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})$`,
@@ -268,7 +272,7 @@ export const recalcMethods = {
     if (!this.parseAttachmentSource) return false;
     var attachment = this.parseAttachmentSource(cachedResult);
     if (!attachment) return false;
-    if (attachment.pending !== true && attachment.converting !== true) {
+    if (getAttachmentLifecycle(attachment) !== ARTIFACT_LIFECYCLES.PENDING) {
       return false;
     }
     if (String(attachment.error || '').trim()) return false;

@@ -4,6 +4,10 @@ import { connect as connectHttp2, constants as http2Constants } from 'node:http2
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineModel } from '../../../lib/orm.js';
+import {
+  ACTION_DECISIONS,
+  ACTION_REQUEST_STATUSES,
+} from '../../lib/cell-state.js';
 
 export const MobilePushDevices = defineModel('mobile_push_devices');
 
@@ -526,7 +530,9 @@ function buildPushNotificationTitle(request) {
   const eventType = normalizeText(request && request.pushEventType);
   if (eventType === 'approval_request_resolved') {
     const status = normalizeText(request && request.status).toLowerCase();
-    return status === 'cancelled' ? 'Approval cancelled' : 'Approval confirmed';
+    return status === ACTION_REQUEST_STATUSES.CANCELLED
+      ? 'Approval cancelled'
+      : 'Approval confirmed';
   }
   return (
     normalizeText(payload.title) ||
@@ -540,7 +546,7 @@ function buildPushNotificationBody(request) {
   const eventType = normalizeText(request && request.pushEventType);
   if (eventType === 'approval_request_resolved') {
     const status = normalizeText(request && request.status).toLowerCase();
-    return status === 'cancelled'
+    return status === ACTION_REQUEST_STATUSES.CANCELLED
       ? 'This request was cancelled. No further action is needed.'
       : 'This request was confirmed. No further action is needed.';
   }
@@ -1168,7 +1174,10 @@ export async function sendMobilePushForActionRequest(request) {
 
 export async function sendMobilePushForActionResolution(request) {
   const status = normalizeText(request && request.status).toLowerCase();
-  if (status !== 'confirmed' && status !== 'cancelled') {
+  if (
+    status !== ACTION_REQUEST_STATUSES.CONFIRMED &&
+    status !== ACTION_REQUEST_STATUSES.CANCELLED
+  ) {
     return {
       sent: 0,
       skipped: 'not-resolved',
@@ -1178,7 +1187,10 @@ export async function sendMobilePushForActionResolution(request) {
     ...(request && typeof request === 'object' ? request : {}),
     pushEventType: 'approval_request_resolved',
     pushScreen: 'approvals',
-    pushDecision: status === 'confirmed' ? 'confirm' : 'cancel',
+    pushDecision:
+      status === ACTION_REQUEST_STATUSES.CONFIRMED
+        ? ACTION_DECISIONS.CONFIRM
+        : ACTION_DECISIONS.CANCEL,
   });
 }
 

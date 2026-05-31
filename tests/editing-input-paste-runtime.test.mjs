@@ -169,6 +169,68 @@ test('cell blur does not commit while focus moves to the formula bar', () => {
   assert.deepEqual(blurCalls, []);
 });
 
+test('formula bar blur commits the current draft instead of cancelling it', () => {
+  const formulaInput = createMockInput('formula-input', '=SUM(A1:A2)');
+  const activeInput = createMockInput('C3', '');
+  const commits = [];
+  const cancels = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      activeElement: null,
+    },
+  });
+  const app = {
+    formulaBar: null,
+    formulaInput,
+    editorOverlayInput: null,
+    editorOverlay: null,
+    mentionAutocomplete: null,
+    getActiveCellInput() {
+      return activeInput;
+    },
+    getCrossSheetPickContext() {
+      return null;
+    },
+    isEditingCell(target) {
+      return target === activeInput;
+    },
+    syncAIDraftLock() {},
+    syncAIModeUI() {},
+    hideMentionAutocompleteSoon() {},
+    hideFormulaAutocompleteSoon() {},
+    commitFormulaBarValue(options) {
+      commits.push({
+        value: formulaInput.value,
+        restoreFocus: !!(options && options.restoreFocus),
+      });
+    },
+    cancelCellEditing(input) {
+      cancels.push(input && input.id);
+    },
+    handleMentionAutocompleteKeydown() {
+      return false;
+    },
+    handleFormulaAutocompleteKeydown() {
+      return false;
+    },
+    finishCrossTabMentionAndReturnToSource() {
+      return false;
+    },
+  };
+
+  bindFormulaBarEvents(app);
+  formulaInput.dispatchEvent({
+    type: 'blur',
+    relatedTarget: null,
+    defaultPrevented: false,
+  });
+
+  assert.deepEqual(commits, [{ value: '=SUM(A1:A2)', restoreFocus: false }]);
+  assert.deepEqual(cancels, []);
+});
+
 test('desktop paste shortcut inserts plain text into an editing cell', async () => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,

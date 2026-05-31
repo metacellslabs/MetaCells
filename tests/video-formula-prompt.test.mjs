@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
-import { resolveImageAttachmentSourceToken } from '../imports/engine/attachment-source.js';
+import {
+  parseAttachmentSourceValue,
+  resolveImageAttachmentSourceToken,
+} from '../imports/engine/attachment-source.js';
 
 test('VIDEO preserves commas inside literal prompt strings', () => {
   const prompt =
@@ -49,9 +52,8 @@ test('VIDEO preserves commas inside literal prompt strings', () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].prompt, prompt);
   assert.equal(calls[0].options.queueMeta.sourceText, source);
-  const pendingAttachment = JSON.parse(
-    calls[0].options.pendingAttachmentSource.slice('__ATTACHMENT__:'.length),
-  );
+  const pendingAttachment = parseAttachmentSourceValue(calls[0].options.pendingAttachmentSource);
+  assert.ok(pendingAttachment);
   assert.equal(pendingAttachment.pending, true);
   assert.match(pendingAttachment.startedAt, /^\d{4}-\d{2}-\d{2}T/);
 });

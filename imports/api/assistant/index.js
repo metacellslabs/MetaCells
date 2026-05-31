@@ -20,6 +20,7 @@ import {
 import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import { StorageService } from '../../engine/storage-service.js';
 import { getRegisteredFormulas } from '../../engine/formulas/index.js';
+import { ATTACHMENT_SOURCE_PREFIX } from '../../engine/attachment-source.js';
 import { shouldPreferAttachmentArtifactContent } from '../../lib/attachment-text-placeholder.js';
 import { normalizeAttachmentThumbnails } from '../../lib/attachment-thumbnails.js';
 import {
@@ -45,6 +46,12 @@ import {
   setWorkbookCellPresentation,
   setWorkbookCellSource,
 } from './workbook-mutation-facade.js';
+import {
+  AI_PROVIDER_TYPES,
+  CONTENT_KINDS,
+  FORMULA_RESULT_KINDS,
+  WORKBOOK_OBJECT_KINDS,
+} from '../../lib/cell-state.js';
 
 const assistantToolRegistry = [];
 export const AssistantConversations = defineModel('assistant_conversations');
@@ -93,7 +100,11 @@ function createConversationMessage(role, content, extraFields) {
 }
 
 function isReportTab(tab) {
-  return !!tab && (tab.type === 'report' || String(tab.id || '') === 'report');
+  return !!(
+    tab &&
+    (tab.type === WORKBOOK_OBJECT_KINDS.REPORT ||
+      String(tab.id || '') === WORKBOOK_OBJECT_KINDS.REPORT)
+  );
 }
 
 function detectAssistantOutputMode(userMessage) {
@@ -432,13 +443,16 @@ function getWorkbookTabs(context) {
     .map((tab) => ({
       id: String(tab.id || '').trim(),
       name: normalizeWorkbookTabName(tab.name || tab.id || ''),
-      type: tab.type === 'report' ? 'report' : 'sheet',
+      type:
+        tab.type === WORKBOOK_OBJECT_KINDS.REPORT
+          ? WORKBOOK_OBJECT_KINDS.REPORT
+          : WORKBOOK_OBJECT_KINDS.SHEET,
     }))
     .filter((tab) => tab.id);
 }
 
 function getWorkbookSheetTabs(context) {
-  return getWorkbookTabs(context).filter((tab) => tab.type !== 'report');
+  return getWorkbookTabs(context).filter((tab) => tab.type !== WORKBOOK_OBJECT_KINDS.REPORT);
 }
 
 function findWorkbookTabById(context, tabId) {
@@ -449,7 +463,7 @@ function findWorkbookTabById(context, tabId) {
 
 function findWorkbookSheetTabById(context, tabId) {
   const tab = findWorkbookTabById(context, tabId);
-  return tab && tab.type !== 'report' ? tab : null;
+  return tab && tab.type !== WORKBOOK_OBJECT_KINDS.REPORT ? tab : null;
 }
 
 function collectSheetReferenceNames(source) {
@@ -499,7 +513,11 @@ function getFormulaLanguageGuide() {
       source:
         'AI prompt cells store the prompt as plain cell source text, without a leading = and without a literal leading shortcut marker.',
       resultModePath: 'cell.meta.ai.resultMode',
-      resultModes: ['value', 'list', 'table'],
+      resultModes: [
+        CONTENT_KINDS.VALUE,
+        FORMULA_RESULT_KINDS.LIST,
+        FORMULA_RESULT_KINDS.TABLE,
+      ],
       toolUsage:
         'When using assistant tools, set the source prompt separately from cell metadata. Do not encode Prompt mode in the prompt text.',
       important:
@@ -559,7 +577,7 @@ function getFormulaLanguageGuide() {
       {
         name: 'askAI',
         signature: 'askAI(prompt)',
-        resultMode: 'value',
+        resultMode: CONTENT_KINDS.VALUE,
         summary:
           'Legacy formula method for a one-shot AI text answer. Prefer prompt source plus meta.ai.resultMode=value for assistant-created prompt cells.',
         examples: ['`=askAI(@B1)`'],
@@ -567,7 +585,7 @@ function getFormulaLanguageGuide() {
       {
         name: 'listAI',
         signature: 'listAI(prompt, [count])',
-        resultMode: 'list',
+        resultMode: FORMULA_RESULT_KINDS.LIST,
         summary:
           'Legacy formula method for AI list spill output. Prefer prompt source plus meta.ai.resultMode=list for assistant-created prompt cells.',
         examples: ['`=listAI(@B1, 10)`'],
@@ -575,7 +593,7 @@ function getFormulaLanguageGuide() {
       {
         name: 'tableAI',
         signature: 'tableAI(prompt, [columns], [rows])',
-        resultMode: 'table',
+        resultMode: FORMULA_RESULT_KINDS.TABLE,
         summary:
           'Legacy formula method for AI table spill output. Prefer prompt source plus meta.ai.resultMode=table for assistant-created prompt cells.',
         examples: ['`=tableAI(@B1, "Name,Score", 10)`'],
@@ -592,41 +610,41 @@ function getFormulaLanguageGuide() {
       {
         title: 'Single-cell AI shortcut',
         formula: 'Generate key partners for the business idea: @B1',
-        meta: { ai: { resultMode: 'value' } },
+        meta: { ai: { resultMode: CONTENT_KINDS.VALUE } },
         meaning:
           'Single-cell AI prompt using a mention instead of string concatenation.',
       },
       {
         title: 'AI list spill',
         formula: 'top 10 customer pains for @B1',
-        meta: { ai: { resultMode: 'list' } },
+        meta: { ai: { resultMode: FORMULA_RESULT_KINDS.LIST } },
         meaning:
           'With resultMode list, generates a list and spills one item per row below the cell.',
       },
       {
         title: 'AI table spill',
         formula: 'compare @B1 with competitors',
-        meta: { ai: { resultMode: 'table' } },
+        meta: { ai: { resultMode: FORMULA_RESULT_KINDS.TABLE } },
         meaning:
           'With resultMode table, generates a table and spills it below/right.',
       },
       {
         title: 'Region mention',
         formula: 'Summarise @B2:D12 for @B1',
-        meta: { ai: { resultMode: 'value' } },
+        meta: { ai: { resultMode: CONTENT_KINDS.VALUE } },
         meaning: 'Uses a whole cell range as prompt context.',
       },
       {
         title: 'Hidden context mention',
         formula: 'Write partner ideas for @B1 with @@brief',
-        meta: { ai: { resultMode: 'value' } },
+        meta: { ai: { resultMode: CONTENT_KINDS.VALUE } },
         meaning:
           'Uses @B1 visibly and @@brief as hidden instruction/persona context.',
       },
       {
         title: 'Channel table feed',
         formula: '/sf extract action items for @B1',
-        meta: { ai: { resultMode: 'table' } },
+        meta: { ai: { resultMode: FORMULA_RESULT_KINDS.TABLE } },
         meaning:
           'With resultMode list or table, processes matching channel events and spills one result per event.',
       },
@@ -760,7 +778,11 @@ function buildAIGenerationManifest(formulas, providers) {
     promptCells: {
       source:
         'Plain prompt source with @ mentions; result shape is controlled by cell.meta.ai.resultMode.',
-      resultModes: ['value', 'list', 'table'],
+      resultModes: [
+        CONTENT_KINDS.VALUE,
+        FORMULA_RESULT_KINDS.LIST,
+        FORMULA_RESULT_KINDS.TABLE,
+      ],
       metadataPath: 'cell.meta.ai.resultMode',
     },
     legacyFormulaMethods: getFormulaLanguageGuide().aiFormulaMethods,
@@ -806,7 +828,7 @@ function buildMediaCapabilitiesManifest(formulas) {
   ];
   return {
     supported: true,
-    attachmentSourcePrefix: '__ATTACHMENT__:',
+    attachmentSourcePrefix: ATTACHMENT_SOURCE_PREFIX,
     formulas: attachmentFormulaNames
       .map((name) => formulaByName.get(name))
       .filter(Boolean),
@@ -969,7 +991,10 @@ function summarizeWorkbook(workbook) {
     return {
       id: String(tab.id || ''),
       name: String(tab.name || ''),
-      type: tab.type === 'report' ? 'report' : 'sheet',
+      type:
+        tab.type === WORKBOOK_OBJECT_KINDS.REPORT
+          ? WORKBOOK_OBJECT_KINDS.REPORT
+          : WORKBOOK_OBJECT_KINDS.SHEET,
       cellCount: Object.keys(cells).length,
       reportLength: reportContent.length,
     };
@@ -1252,7 +1277,10 @@ function buildWorkbookPromptContext(workbook) {
     .map((tab) => ({
       tabId: String(tab.id || ''),
       tabName: String(tab.name || tab.id || ''),
-      type: tab.type === 'report' ? 'report' : 'sheet',
+      type:
+        tab.type === WORKBOOK_OBJECT_KINDS.REPORT
+          ? WORKBOOK_OBJECT_KINDS.REPORT
+          : WORKBOOK_OBJECT_KINDS.SHEET,
     }));
   const fileCells = [];
   const populatedCells = [];
@@ -1357,23 +1385,23 @@ async function callProviderChat(messages, settingsContext = null) {
   const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
   const requestHeaders = { 'Content-Type': 'application/json' };
   let requestUrl =
-    provider.type === 'gemini'
+    provider.type === AI_PROVIDER_TYPES.GEMINI
       ? `${requestBaseUrl}/models/${encodeURIComponent(model)}:generateContent`
       : `${requestBaseUrl}/chat/completions`;
   if (
     (
-      provider.type === 'deepseek' ||
-      provider.type === 'openai' ||
-      provider.type === 'nvidia' ||
-      provider.type === 'bedrock' ||
-      provider.type === 'vertex' ||
-      provider.type === 'corporate'
+      provider.type === AI_PROVIDER_TYPES.DEEPSEEK ||
+      provider.type === AI_PROVIDER_TYPES.OPENAI ||
+      provider.type === AI_PROVIDER_TYPES.NVIDIA ||
+      provider.type === AI_PROVIDER_TYPES.BEDROCK ||
+      provider.type === AI_PROVIDER_TYPES.VERTEX ||
+      provider.type === AI_PROVIDER_TYPES.CORPORATE
     ) &&
     provider.apiKey
   ) {
     requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
   }
-  if (provider.type === 'gemini' && provider.apiKey) {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI && provider.apiKey) {
     requestHeaders['X-goog-api-key'] = provider.apiKey;
     requestUrl = appendApiKeyQuery(requestUrl, provider.apiKey);
   }
@@ -1381,7 +1409,7 @@ async function callProviderChat(messages, settingsContext = null) {
     method: 'POST',
     headers: requestHeaders,
     body: JSON.stringify(
-      provider.type === 'gemini'
+      provider.type === AI_PROVIDER_TYPES.GEMINI
         ? {
             contents: Array.isArray(messages)
               ? messages.map((message) => ({
@@ -1427,7 +1455,7 @@ async function callProviderChat(messages, settingsContext = null) {
         Math.random().toString(36).slice(2, 10),
     });
   } catch (_billingError) {}
-  if (provider.type === 'gemini') {
+  if (provider.type === AI_PROVIDER_TYPES.GEMINI) {
     return String(extractGeminiResponseText(data) || '');
   }
   const message =
@@ -1454,9 +1482,11 @@ function parseAssistantEnvelope(text) {
 }
 
 function makeTabId(kind) {
-  return `${kind === 'report' ? 'report' : 'sheet'}-${Date.now()}-${Math.floor(
-    Math.random() * 10000,
-  )}`;
+  return `${
+    kind === WORKBOOK_OBJECT_KINDS.REPORT
+      ? WORKBOOK_OBJECT_KINDS.REPORT
+      : WORKBOOK_OBJECT_KINDS.SHEET
+  }-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 }
 
 async function persistAssistantWorkbook(sheetDocumentId, workbook, rpcContext = null) {
@@ -1642,9 +1672,10 @@ function registerBuiltInAssistantTools() {
         if (action === 'create') {
           check(update.name, String);
           const type =
-            String(update.type || 'sheet').trim().toLowerCase() === 'report'
-              ? 'report'
-              : 'sheet';
+            String(update.type || WORKBOOK_OBJECT_KINDS.SHEET).trim().toLowerCase() ===
+            WORKBOOK_OBJECT_KINDS.REPORT
+              ? WORKBOOK_OBJECT_KINDS.REPORT
+              : WORKBOOK_OBJECT_KINDS.SHEET;
           const id = String(update.tabId || '') || makeTabId(type);
           tabs.push({
             id,
@@ -1782,7 +1813,7 @@ function registerBuiltInAssistantTools() {
         }
         assertKnownSheetReferences(context, update.content, {
           sheetId: update.reportTabId,
-          cellId: 'report',
+          cellId: WORKBOOK_OBJECT_KINDS.REPORT,
         });
         context.storage.setReportContent(update.reportTabId, update.content);
         changed.push({
@@ -1933,9 +1964,9 @@ function registerBuiltInAssistantTools() {
       const resultMode = String(args.resultMode || '').trim().toLowerCase();
       if (
         resultMode &&
-        resultMode !== 'value' &&
-        resultMode !== 'list' &&
-        resultMode !== 'table'
+        resultMode !== CONTENT_KINDS.VALUE &&
+        resultMode !== FORMULA_RESULT_KINDS.LIST &&
+        resultMode !== FORMULA_RESULT_KINDS.TABLE
       ) {
         throw new Error('resultMode must be value, list, table, or empty.');
       }
@@ -2060,7 +2091,7 @@ function registerBuiltInAssistantTools() {
       }
       assertKnownSheetReferences(context, args.content, {
         sheetId: args.reportTabId,
-        cellId: 'report',
+        cellId: WORKBOOK_OBJECT_KINDS.REPORT,
       });
       context.storage.setReportContent(args.reportTabId, args.content);
       context.markMutated('set_report_content', {
@@ -2080,9 +2111,11 @@ function registerBuiltInAssistantTools() {
     capabilityTags: ['tabs', 'write', 'reports'],
     run: async (args, context) => {
       check(args.name, String);
-      const type = String(args.type || 'sheet').trim().toLowerCase() === 'report'
-        ? 'report'
-        : 'sheet';
+      const type =
+        String(args.type || WORKBOOK_OBJECT_KINDS.SHEET).trim().toLowerCase() ===
+        WORKBOOK_OBJECT_KINDS.REPORT
+          ? WORKBOOK_OBJECT_KINDS.REPORT
+          : WORKBOOK_OBJECT_KINDS.SHEET;
       const tabs = context.storage.readTabs();
       const id = makeTabId(type);
       const name = String(args.name || '').trim() || id;

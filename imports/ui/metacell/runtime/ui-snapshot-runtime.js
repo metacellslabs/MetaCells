@@ -3,6 +3,14 @@ import {
   getSelectionRangeState,
 } from './selection-range-facade.js';
 import { getFormulaBarDisplayValue } from './formula-bar-display-runtime.js';
+import {
+  ATTACHMENT_CONTENT_STATUSES,
+  CELL_RUN_STATUS_STATES,
+  RUNTIME_STATUS_CODES,
+  SERVER_PUSH_CONNECTION_STATES,
+  SURFACE_STATUS_STATES,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
 
 export function collectAppUiStateSnapshot(app) {
   var isReportActive =
@@ -89,7 +97,10 @@ export function collectAppUiStateSnapshot(app) {
         : null,
     toolbarUi: toolbarUi,
     serverPushUi: {
-      state: String(app.serverPushConnectionState || 'disconnected'),
+      state: String(
+        app.serverPushConnectionState ||
+          SERVER_PUSH_CONNECTION_STATES.DISCONNECTED,
+      ),
       enabled: app.serverPushEventsEnabled === true,
     },
     surfaceStatusUi: surfaceStatusUi,
@@ -122,7 +133,10 @@ export function collectAppUiStateSnapshot(app) {
         ? {
             open: app.attachmentContentUiState.open === true,
             title: String(app.attachmentContentUiState.title || ''),
-            status: String(app.attachmentContentUiState.status || 'ready'),
+            status: String(
+              app.attachmentContentUiState.status ||
+                ATTACHMENT_CONTENT_STATUSES.READY,
+            ),
             previewKind: String(app.attachmentContentUiState.previewKind || ''),
             sheetId: String(app.attachmentContentUiState.sheetId || ''),
             cellId: String(app.attachmentContentUiState.cellId || '').toUpperCase(),
@@ -208,7 +222,10 @@ function collectCalculationIssuesUiState(app) {
     var title = String(dataset.runTitle || '').trim();
     var state = String(dataset.runState || '').trim();
     if (!cellId || !title || seen[cellId]) continue;
-    if (state === 'resolved' || state === 'idle') continue;
+    if (
+      state === CELL_RUN_STATUS_STATES.RESOLVED ||
+      state === CELL_RUN_STATUS_STATES.IDLE
+    ) continue;
     seen[cellId] = true;
     issues.push({
       cellId: cellId,
@@ -257,10 +274,17 @@ function collectSurfaceStatusUiState(app) {
   var scope = isReportActive ? 'report' : 'sheet';
   return {
     scope: scope,
-    status: processing ? 'processing' : 'ready',
+    status: processing
+      ? SURFACE_STATUS_STATES.PROCESSING
+      : SURFACE_STATUS_STATES.READY,
     label: processing ? 'Busy' : 'Idle',
     detail: processing
-      ? calcProgressText || (aiUpdating ? 'Updating AI' : aiInFlight ? 'Waiting for AI' : '')
+      ? calcProgressText ||
+        (aiUpdating
+          ? 'Updating AI'
+          : aiInFlight
+            ? runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI)
+            : '')
       : '',
     processing: processing,
   };

@@ -1,5 +1,9 @@
 import { buildAppAuthAssetUrl } from '../../../../../lib/auth-client.js';
 import { getAttachmentThumbnailUrl } from '../../../../lib/attachment-thumbnails.js';
+import {
+  CELL_ARTIFACT_LIFECYCLES,
+  getAttachmentLifecycle,
+} from '../../../metacell/runtime/cell-ui-projection-runtime.js';
 
 function normalizeText(value) {
   return String(value || '').trim();
@@ -17,6 +21,9 @@ export function buildActionRequestMediaPreview(source, fallbackLabel = '') {
     type ||
     normalizeText(media.url) ||
     normalizeText(media.kind);
+  if (getAttachmentLifecycle(media) !== CELL_ARTIFACT_LIFECYCLES.MATERIALIZED) {
+    return label ? { kind: 'label', label } : null;
+  }
   const sourceUrl = buildAppAuthAssetUrl(
     normalizeText(media.previewUrl || media.url || media.downloadUrl),
   );

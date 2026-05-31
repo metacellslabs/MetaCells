@@ -312,7 +312,7 @@ export function bindFormulaBarEvents(app) {
       activeInput &&
       app.isEditingCell(activeInput)
     ) {
-      app.cancelCellEditing(activeInput, { syncFormula: true });
+      app.commitFormulaBarValue({ restoreFocus: false });
     }
     app.syncAIDraftLock();
     app.syncAIModeUI({ publish: false });

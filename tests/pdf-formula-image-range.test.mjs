@@ -1,24 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../imports/engine/attachment-source.js';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
 
 function parseAttachmentValue(value) {
-  const raw = String(value || '');
-  assert.ok(raw.startsWith('__ATTACHMENT__:'), 'expected attachment value');
-  return JSON.parse(raw.slice('__ATTACHMENT__:'.length));
+  const attachment = parseAttachmentSourceValue(value);
+  assert.ok(attachment, 'expected attachment value');
+  return attachment;
 }
 
 test('PDF embeds image attachments from range content as image blocks', () => {
-  const imageAttachment =
-    '__ATTACHMENT__:' +
-    JSON.stringify({
-      name: 'chart.png',
-      type: 'image/png',
-      content: Buffer.from('image-bytes').toString('base64'),
-      encoding: 'base64',
-      generated: true,
-    });
+  const imageAttachment = buildAttachmentSourceValue({
+    name: 'chart.png',
+    type: 'image/png',
+    content: Buffer.from('image-bytes').toString('base64'),
+    encoding: 'base64',
+    generated: true,
+  });
   const cells = {
     A1: 'Revenue chart',
     A2: imageAttachment,

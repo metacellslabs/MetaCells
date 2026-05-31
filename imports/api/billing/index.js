@@ -27,6 +27,11 @@ import {
 } from './provider-price-refresh.js';
 import { getRegisteredAIProviders } from '../settings/providers/index.js';
 import { logOperationalEvent } from '../../../lib/operational-log.js';
+import {
+  BILLING_PROVIDER_PAYMENT_INTENT_STATUSES,
+  BILLING_PROVIDER_BALANCE_STATUSES,
+  BILLING_SESSION_STATUSES,
+} from '../../lib/cell-state.js';
 
 export const BillingAccounts = defineModel('billing_accounts');
 export const BillingLedgerEntries = defineModel('billing_ledger_entries');
@@ -600,7 +605,7 @@ export async function createTopUpCheckoutSessionForUser(userId, amountCents, opt
     userId: normalizedUserId,
     amountCents: normalizedAmount,
     currency,
-    status: 'created',
+    status: BILLING_SESSION_STATUSES.CREATED,
     stripeSessionId: sessionId,
     stripePaymentIntentId: normalizeText(payload.payment_intent),
     stripeCustomerId: normalizeText(payload.customer),
@@ -661,7 +666,7 @@ export async function createAutoTopUpSetupCheckoutSessionForUser(userId, options
     userId: normalizedUserId,
     amountCents: 0,
     currency,
-    status: 'setup_created',
+    status: BILLING_SESSION_STATUSES.SETUP_CREATED,
     purpose: 'auto_top_up_setup',
     stripeSessionId: sessionId,
     stripeSetupIntentId: normalizeText(payload.setup_intent),
@@ -710,7 +715,7 @@ async function saveAutoTopUpPaymentMethodFromSetupIntent(setupIntent, eventId) {
       { _id: checkoutSessionRecordId },
       {
         $set: {
-          status: 'setup_succeeded',
+          status: BILLING_SESSION_STATUSES.SETUP_SUCCEEDED,
           stripeSetupIntentId: normalizeText(setupIntent.id),
           updatedAt: nowDate(),
         },
@@ -750,7 +755,7 @@ async function creditStripeAutoTopUpPaymentIntent(paymentIntent, eventId) {
     { _id: attemptId },
     {
       $set: {
-        status: 'credited',
+        status: BILLING_SESSION_STATUSES.CREDITED,
         creditedLedgerEntryId: ledger && ledger._id ? ledger._id : '',
         stripePaymentIntentId,
         updatedAt: nowDate(),
@@ -761,7 +766,7 @@ async function creditStripeAutoTopUpPaymentIntent(paymentIntent, eventId) {
     { _id: accountId },
     {
       $set: {
-        autoTopUpLastAttemptStatus: 'credited',
+        autoTopUpLastAttemptStatus: BILLING_SESSION_STATUSES.CREDITED,
         autoTopUpLastAttemptError: '',
         updatedAt: nowDate(),
       },
@@ -791,11 +796,16 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
   const pendingSince = new Date(Date.now() - AUTO_TOP_UP_PENDING_WINDOW_MS);
   const pending = await BillingAutoTopUpAttempts.findOneAsync({
     accountId: account._id,
-    status: { $in: ['created', 'processing'] },
+    status: {
+      $in: [
+        BILLING_SESSION_STATUSES.CREATED,
+        BILLING_SESSION_STATUSES.PROCESSING,
+      ],
+    },
     createdAt: { $gte: pendingSince },
   });
   if (pending) {
-    return { triggered: false, reason: 'pending', attemptId: pending._id };
+    return { triggered: false, reason: BILLING_SESSION_STATUSES.PENDING, attemptId: pending._id };
   }
 
   const attemptId = crypto.randomUUID();
@@ -811,7 +821,7 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
     currency,
     thresholdCents,
     balanceCentsBefore: toCents(summary.availableCents),
-    status: 'created',
+    status: BILLING_SESSION_STATUSES.CREATED,
     stripeCustomerId,
     stripePaymentMethodId: paymentMethodId,
     stripePaymentIntentId: '',
@@ -825,7 +835,7 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
     {
       $set: {
         autoTopUpLastAttemptAt: now,
-        autoTopUpLastAttemptStatus: 'created',
+        autoTopUpLastAttemptStatus: BILLING_SESSION_STATUSES.CREATED,
         autoTopUpLastAttemptError: '',
         updatedAt: now,
       },
@@ -851,7 +861,7 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
       idempotencyKey,
       errorCode: 'billing-stripe-auto-top-up-failed',
     });
-    const status = normalizeText(paymentIntent.status) || 'processing';
+    const status = normalizeText(paymentIntent.status) || BILLING_SESSION_STATUSES.PROCESSING;
     await BillingAutoTopUpAttempts.updateAsync(
       { _id: attemptId },
       {
@@ -871,7 +881,7 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
         },
       },
     );
-    if (status === 'succeeded') {
+    if (status === BILLING_PROVIDER_PAYMENT_INTENT_STATUSES.SUCCEEDED) {
       await creditStripeAutoTopUpPaymentIntent(paymentIntent, 'direct');
     }
     return {
@@ -886,7 +896,7 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
       { _id: attemptId },
       {
         $set: {
-          status: 'failed',
+          status: BILLING_SESSION_STATUSES.FAILED,
           lastError: message,
           updatedAt: nowDate(),
         },
@@ -896,14 +906,14 @@ export async function maybeTriggerAutoTopUpForUser(userId, options = {}) {
       { _id: account._id },
       {
         $set: {
-          autoTopUpLastAttemptStatus: 'failed',
+          autoTopUpLastAttemptStatus: BILLING_SESSION_STATUSES.FAILED,
           autoTopUpLastAttemptError: message,
           updatedAt: nowDate(),
         },
       },
     );
     if (options.throwOnError) throw error;
-    return { triggered: false, reason: 'failed', error: message, attemptId };
+    return { triggered: false, reason: BILLING_SESSION_STATUSES.FAILED, error: message, attemptId };
   }
 }
 
@@ -931,7 +941,7 @@ async function creditStripeCheckoutSession(session, eventId) {
       userId,
       amountCents,
       currency,
-      status: 'paid',
+      status: BILLING_SESSION_STATUSES.PAID,
       stripeSessionId,
       stripePaymentIntentId: normalizeText(session.payment_intent),
       stripeCustomerId: normalizeText(session.customer),
@@ -944,7 +954,7 @@ async function creditStripeCheckoutSession(session, eventId) {
       { _id: checkoutSessionRecordId },
       {
         $set: {
-          status: 'paid',
+          status: BILLING_SESSION_STATUSES.PAID,
           stripeSessionId,
           stripePaymentIntentId: normalizeText(session.payment_intent),
           stripeCustomerId: normalizeText(session.customer),
@@ -967,7 +977,7 @@ async function creditStripeCheckoutSession(session, eventId) {
     { _id: checkoutSessionRecordId },
     {
       $set: {
-        status: 'credited',
+        status: BILLING_SESSION_STATUSES.CREDITED,
         creditedLedgerEntryId: ledger && ledger._id ? ledger._id : '',
         updatedAt: nowDate(),
       },
@@ -994,7 +1004,7 @@ export async function acceptStripeBillingWebhook({ rawBody, signatureHeader }) {
           { _id: checkoutSessionRecordId },
           {
             $set: {
-              status: 'setup_completed',
+              status: BILLING_SESSION_STATUSES.SETUP_COMPLETED,
               stripeSetupIntentId: normalizeText(session.setup_intent),
               updatedAt: nowDate(),
             },
@@ -1011,7 +1021,7 @@ export async function acceptStripeBillingWebhook({ rawBody, signatureHeader }) {
     if (checkoutSessionRecordId) {
       await BillingCheckoutSessions.updateAsync(
         { _id: checkoutSessionRecordId },
-        { $set: { status: 'expired', updatedAt: nowDate() } },
+        { $set: { status: BILLING_SESSION_STATUSES.EXPIRED, updatedAt: nowDate() } },
       );
     }
   } else if (eventType === 'setup_intent.succeeded') {
@@ -1029,7 +1039,7 @@ export async function acceptStripeBillingWebhook({ rawBody, signatureHeader }) {
         { _id: attemptId },
         {
           $set: {
-            status: 'failed',
+            status: BILLING_SESSION_STATUSES.FAILED,
             lastError: message,
             updatedAt: nowDate(),
           },
@@ -1039,7 +1049,7 @@ export async function acceptStripeBillingWebhook({ rawBody, signatureHeader }) {
         { _id: normalizeText(metadata.billingAccountId) },
         {
           $set: {
-            autoTopUpLastAttemptStatus: 'failed',
+            autoTopUpLastAttemptStatus: BILLING_SESSION_STATUSES.FAILED,
             autoTopUpLastAttemptError: message,
             updatedAt: nowDate(),
           },
@@ -1061,9 +1071,9 @@ export async function getCheckoutSessionStatusForUser(userId, stripeSessionId) {
     userId: normalizedUserId,
     stripeSessionId: normalizedSessionId,
   });
-  if (!session) return { status: 'pending', stripeSessionId: normalizedSessionId };
+  if (!session) return { status: BILLING_SESSION_STATUSES.PENDING, stripeSessionId: normalizedSessionId };
   return {
-    status: normalizeText(session.status) || 'created',
+    status: normalizeText(session.status) || BILLING_SESSION_STATUSES.CREATED,
     stripeSessionId: normalizedSessionId,
     amountCents: toCents(session.amountCents),
     currency: normalizeText(session.currency) || getBillingAccountCurrency(),
@@ -1397,18 +1407,20 @@ async function checkProviderBalance(provider, settings, options = {}) {
   const providerType = normalizeText(provider && provider.type);
   const checkedAt = nowDate();
   const balance = await fetchProviderBalance(provider, options);
-  let status = 'skipped';
+  let status = BILLING_PROVIDER_BALANCE_STATUSES.SKIPPED;
   let topUp = { triggered: false, reason: '' };
   if (balance.ok) {
-    status = toCents(balance.balanceCents) < settings.minimumCents ? 'low' : 'ok';
-    if (status === 'low') {
+    status = toCents(balance.balanceCents) < settings.minimumCents
+      ? BILLING_PROVIDER_BALANCE_STATUSES.LOW
+      : BILLING_PROVIDER_BALANCE_STATUSES.OK;
+    if (status === BILLING_PROVIDER_BALANCE_STATUSES.LOW) {
       topUp = await triggerProviderTopUp(provider, balance, settings, options).catch((error) => ({
         triggered: false,
         reason: normalizeText(error && (error.reason || error.message)) || 'top_up_failed',
       }));
     }
   } else if (balance.supported) {
-    status = 'failed';
+    status = BILLING_PROVIDER_BALANCE_STATUSES.FAILED;
   }
   await recordProviderBalanceCheck({
     idempotencyKey: [
@@ -1428,7 +1440,7 @@ async function checkProviderBalance(provider, settings, options = {}) {
     providerStatus: balance.providerStatus || topUp.providerStatus,
     checkedAt,
   });
-  if (status === 'low') {
+  if (status === BILLING_PROVIDER_BALANCE_STATUSES.LOW) {
     logOperationalEvent(topUp.triggered ? 'info' : 'warn', 'billing', 'provider_balance.low', {
       providerId,
       providerType,
@@ -1438,7 +1450,7 @@ async function checkProviderBalance(provider, settings, options = {}) {
       topUpTriggered: topUp.triggered === true,
       reason: normalizeText(topUp.reason),
     });
-  } else if (status === 'failed') {
+  } else if (status === BILLING_PROVIDER_BALANCE_STATUSES.FAILED) {
     logOperationalEvent('warn', 'billing', 'provider_balance.check_failed', {
       providerId,
       providerType,

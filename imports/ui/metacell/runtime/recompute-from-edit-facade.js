@@ -3,26 +3,22 @@ import {
   collectTargetCellIdsFromSourceKeys,
   requestRecompute,
 } from './command-recompute-facade.js';
+import {
+  CELL_ARTIFACT_LIFECYCLES,
+  getAttachmentLifecycle,
+} from './cell-ui-projection-runtime.js';
+import { parseAttachmentSourceValue } from '../../../engine/attachment-source.js';
 
 function readPendingAttachmentMeta(rawValue) {
-  var raw = String(rawValue == null ? '' : rawValue);
-  var prefix = raw.indexOf('__ATTACHMENT__:') === 0
-    ? '__ATTACHMENT__:'
-    : (raw.indexOf('ATTACHMENT:') === 0 ? 'ATTACHMENT:' : '');
-  if (!prefix) return null;
-  try {
-    var parsed = JSON.parse(raw.substring(prefix.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return parseAttachmentSourceValue(rawValue);
 }
 
 function isPendingAttachmentRawValue(rawValue) {
   var attachment = readPendingAttachmentMeta(rawValue);
-  return !!(
-    attachment &&
-    (attachment.pending === true || attachment.converting === true)
+  var lifecycle = getAttachmentLifecycle(attachment);
+  return (
+    lifecycle === CELL_ARTIFACT_LIFECYCLES.PENDING ||
+    lifecycle === CELL_ARTIFACT_LIFECYCLES.INTENT
   );
 }
 

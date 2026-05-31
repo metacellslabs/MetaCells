@@ -7,12 +7,17 @@ import {
   createFormulaValueItem,
 } from '../imports/engine/formula-value.js';
 import { formulaHelpers } from '../imports/engine/formulas/helpers.js';
+import {
+  isAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../imports/engine/attachment-source.js';
 import { AI_MODE } from '../imports/ui/metacell/runtime/constants.js';
 import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
 
 function parseAttachmentSource(raw) {
-  assert.match(String(raw || ''), /^__ATTACHMENT__:/);
-  return JSON.parse(String(raw).slice('__ATTACHMENT__:'.length));
+  const attachment = parseAttachmentSourceValue(raw);
+  assert.ok(attachment);
+  return attachment;
 }
 
 test('WEBSITE formula exposes WEBPAGE alias', () => {
@@ -345,7 +350,7 @@ test('AIService WEBSITE path stores generated provider HTML as a WEBSITE attachm
 
   await service.waitForPendingRequests();
   const cached = Array.from(cache.values()).find((value) =>
-    String(value || '').startsWith('__ATTACHMENT__:'),
+    isAttachmentSourceValue(value),
   );
   const attachment = parseAttachmentSource(cached);
   assert.equal(attachment.name, 'd4.html');

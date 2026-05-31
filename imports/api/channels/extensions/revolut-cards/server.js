@@ -9,6 +9,10 @@ import {
   getChannelSettingsContextFromSource,
 } from '../../configured-channels.js';
 import { normalizeChannelLabel } from '../../mentioning.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 const REVOLUT_CONNECTOR_ID = 'revolut-cards';
 const DEFAULT_PUBLIC_BASE_URL = getPublicAppBaseUrl();
@@ -214,26 +218,19 @@ async function terminateCard(settings, cardId) {
 }
 
 function makeResult(displayValue, spillMatrix) {
-  return {
-    pending: false,
-    state: 'resolved',
-    error: '',
+  return buildResolvedFormulaResult({
     computedValue: '',
     displayValue,
     spillMatrix,
     record: null,
-  };
+  });
 }
 
 function makeError(message) {
-  return {
-    pending: false,
-    state: 'error',
+  return buildFailedFormulaResult({
     error: normalizeText(message),
-    computedValue: '#ERROR',
-    displayValue: '#ERROR',
     record: null,
-  };
+  });
 }
 
 function buildCardListMatrix(cards) {
@@ -403,14 +400,7 @@ export async function resolveRevolutCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     if (!cardId) return makeError('REVOLUT_CARD_REVEAL requires a card ID');
     const revealUrl = `${settings.publicBaseUrl}/revolut-cards/pan/${encodeURIComponent(cardId)}`;
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Reveal Revolut details](${revealUrl})`,
-      record: null,
-    };
+    return makeResult(`[Reveal Revolut details](${revealUrl})`);
   }
 
   if (kind === 'sensitive') {
@@ -424,14 +414,7 @@ export async function resolveRevolutCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     if (!cardId) return makeError('REVOLUT_CARD_OPS requires a card ID');
     const opsUrl = buildGenericCardOpsPageUrl(settings, cardId, '/revolut-cards');
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Open Revolut card ops](${opsUrl})`,
-      record: null,
-    };
+    return makeResult(`[Open Revolut card ops](${opsUrl})`);
   }
 
   if (kind === 'editor') {
@@ -439,14 +422,7 @@ export async function resolveRevolutCardsFormulaInvocation(input) {
     const url = cardId
       ? `${settings.publicBaseUrl}/revolut-cards/editor/${encodeURIComponent(cardId)}`
       : `${settings.publicBaseUrl}/revolut-cards/editor`;
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
-      displayValue: `[Open Revolut card editor](${url})`,
-      record: null,
-    };
+    return makeResult(`[Open Revolut card editor](${url})`);
   }
 
   if (kind === 'create-card') {

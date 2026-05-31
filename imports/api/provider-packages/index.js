@@ -2,6 +2,7 @@ import { defineModel } from '../../../lib/orm.js';
 import { AppError } from '../../../lib/app-error.js';
 import { check, Match } from '../../../lib/check.js';
 import { registerMethods } from '../../../lib/rpc.js';
+import { PROVIDER_RUNTIME_STATUSES } from '../../lib/cell-state.js';
 
 export const ProviderPackageDefinitions = defineModel('provider_package_definitions');
 export const ProviderRuntimeStates = defineModel('provider_runtime_states', {
@@ -383,7 +384,7 @@ async function refreshRuntimeHealth(packageId) {
     : `${baseUrl}${healthPath.startsWith('/') ? '' : '/'}${healthPath}`;
   if (!baseUrl && !/^https?:\/\//i.test(healthPath)) {
     const pendingPayload = {
-      status: 'installed',
+      status: PROVIDER_RUNTIME_STATUSES.INSTALLED,
       baseUrl: '',
       lastHealthStatus: 'unknown',
       lastHealthError: 'Provider runtime URL is not resolved yet',
@@ -398,7 +399,9 @@ async function refreshRuntimeHealth(packageId) {
   try {
     const response = await fetch(healthUrl, { method: 'GET' });
     const payload = {
-      status: response.ok ? 'reachable' : 'error',
+      status: response.ok
+        ? PROVIDER_RUNTIME_STATUSES.REACHABLE
+        : PROVIDER_RUNTIME_STATUSES.ERROR,
       host: normalizeText(runtimeState.host || definition.runtime.network.host || '127.0.0.1') || '127.0.0.1',
       port: Number(runtimeState.port || definition.runtime.network.preferredPort || 0) || 0,
       baseUrl,
@@ -417,7 +420,7 @@ async function refreshRuntimeHealth(packageId) {
         $set: {
           packageId: definition.manifest.id,
           providerId: definition.provider.id,
-          status: 'offline',
+          status: PROVIDER_RUNTIME_STATUSES.OFFLINE,
           host: normalizeText(runtimeState.host || definition.runtime.network.host || '127.0.0.1') || '127.0.0.1',
           port: Number(runtimeState.port || definition.runtime.network.preferredPort || 0) || 0,
           baseUrl,

@@ -15,9 +15,28 @@ import { inferAttachmentFromFormulaRaw } from './attachment-formula-runtime.js';
 import { deriveCellRunStatus } from './cell-run-status.js';
 import { getManualRunControlState } from './manual-run-controls-runtime.js';
 import {
+  CELL_ARTIFACT_LIFECYCLES,
+  getAttachmentLifecycle,
+  isRuntimeDisplayProgress,
+  resolveCellDisplayState,
+} from './cell-ui-projection-runtime.js';
+import {
   isSelectFormulaRaw,
   parseSelectDisplayValue,
 } from '../../../engine/formulas/select-runtime.js';
+import {
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  getCellStatusName,
+  isManualRunRequiredText,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
+import {
+  parseSpreadsheetDateValue,
+  spreadsheetSerialToDate,
+  spreadsheetSerialToDateTime,
+} from '../../../engine/date-values.js';
 
 var SHEET_MENTION_REFERENCE_PATTERN = new RegExp(
   `@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})`,
@@ -34,14 +53,22 @@ var HIDDEN_CONTEXT_MENTION_PATTERN = new RegExp(
 var dateFormatterCache = {};
 var numberFormatterCache = {};
 
-function getCachedDateFormatter(localeKey) {
-  var cacheKey = String(localeKey || 'default');
+function getCachedDateFormatter(localeKey, options) {
+  var formatterOptions =
+    options && typeof options === 'object'
+      ? options
+      : {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        };
+  var cacheKey =
+    String(localeKey || 'default') + '::' + JSON.stringify(formatterOptions);
   if (!dateFormatterCache[cacheKey]) {
-    dateFormatterCache[cacheKey] = new Intl.DateTimeFormat(undefined, {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
+    dateFormatterCache[cacheKey] = new Intl.DateTimeFormat(
+      localeKey || undefined,
+      formatterOptions,
+    );
   }
   return dateFormatterCache[cacheKey];
 }
@@ -69,19 +96,38 @@ function parseNumericDisplayValue(value) {
 }
 
 function parseDateDisplayValue(value) {
-  var text = String(value == null ? '' : value).trim();
-  if (!text) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-    var parts = text.split('-');
-    var date = new Date(
-      Number(parts[0]),
-      Number(parts[1]) - 1,
-      Number(parts[2]),
-    );
-    return isNaN(date.getTime()) ? null : date;
+  var parsed = parseSpreadsheetDateValue(value);
+  if (!parsed || !parsed.date) {
+    var numeric = parseNumericDisplayValue(value);
+    if (numeric == null) return null;
+    return spreadsheetSerialToDate(numeric);
   }
-  var parsed = new Date(text);
-  return isNaN(parsed.getTime()) ? null : parsed;
+  return new Date(
+    parsed.date.getUTCFullYear(),
+    parsed.date.getUTCMonth(),
+    parsed.date.getUTCDate(),
+  );
+}
+
+function parseDateTimeDisplayValue(value) {
+  var parsed = parseSpreadsheetDateValue(value);
+  if (parsed && parsed.date) return parsed.date;
+  var numeric = parseNumericDisplayValue(value);
+  if (numeric == null) return null;
+  return spreadsheetSerialToDateTime(numeric);
+}
+
+function getWorkbookLocale(app) {
+  var candidates = [
+    app && app.workbookLocale,
+    app && app.workbookSettings && app.workbookSettings.locale,
+    app && app.workbook && app.workbook.settings && app.workbook.settings.locale,
+  ];
+  for (var i = 0; i < candidates.length; i += 1) {
+    var value = String(candidates[i] || '').trim();
+    if (value) return value;
+  }
+  return undefined;
 }
 
 export function getCellFormatMeta(app, sheetId, cellId) {
@@ -130,6 +176,9 @@ export function getCellFormatMeta(app, sheetId, cellId) {
         'currency_usd',
         'currency_eur',
         'currency_gbp',
+        'date',
+        'time',
+        'datetime',
       ].indexOf(format) >= 0,
   };
 }
@@ -137,9 +186,16 @@ export function getCellFormatMeta(app, sheetId, cellId) {
 function normalizeActionCellDisplayValue(value) {
   var text = String(value == null ? '' : value).trim();
   if (!text) return value;
-  if (/^Waiting for review$/i.test(text)) return 'Check result';
-  if (/^Waiting for file attachment$/i.test(text)) return 'Add file';
-  if (/^Waiting for confirmation(?:\s*\(.+\))?$/i.test(text)) return 'Confirm or cancel';
+  var normalized = text.toLowerCase();
+  if (normalized === 'waiting for review') {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT);
+  }
+  if (normalized === 'waiting for file attachment') {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.ADD_FILE);
+  }
+  if (normalized === 'waiting for confirmation' || normalized.startsWith('waiting for confirmation (')) {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CONFIRM_OR_CANCEL);
+  }
   return value;
 }
 
@@ -161,7 +217,38 @@ export function formatCellDisplay(app, sheetId, cellId, displayValue, options) {
   if (format === 'date') {
     var dateValue = parseDateDisplayValue(displayValue);
     if (!dateValue) return maybeTrimValue(displayValue);
-    return maybeTrimValue(getCachedDateFormatter('default').format(dateValue));
+    return maybeTrimValue(getCachedDateFormatter(getWorkbookLocale(app), {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: 'UTC',
+    }).format(dateValue));
+  }
+  if (format === 'time' || format === 'datetime') {
+    var dateTimeValue = parseDateTimeDisplayValue(displayValue);
+    if (!dateTimeValue) return maybeTrimValue(displayValue);
+    var dateTimeOptions =
+      format === 'time'
+        ? {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            timeZone: 'UTC',
+          }
+        : {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            timeZone: 'UTC',
+          };
+    return maybeTrimValue(
+      getCachedDateFormatter(getWorkbookLocale(app), dateTimeOptions).format(
+        dateTimeValue,
+      ),
+    );
   }
   var numericValue = parseNumericDisplayValue(displayValue);
   if (numericValue == null) return maybeTrimValue(displayValue);
@@ -298,9 +385,85 @@ function resolveVisiblePromptMentions(app, text) {
   });
 }
 
+function splitFormulaArgsForDisplay(argsText) {
+  var source = String(argsText || '');
+  var args = [];
+  var current = '';
+  var depth = 0;
+  var quote = '';
+  for (var i = 0; i < source.length; i += 1) {
+    var ch = source.charAt(i);
+    var prev = i > 0 ? source.charAt(i - 1) : '';
+    if (quote) {
+      current += ch;
+      if (ch === quote && prev !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      args.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  args.push(current.trim());
+  return args;
+}
+
+function unquoteFormulaStringForDisplay(value) {
+  var text = String(value == null ? '' : value).trim();
+  if (text.length < 2) return text;
+  var quote = text.charAt(0);
+  if ((quote !== '"' && quote !== "'") || text.charAt(text.length - 1) !== quote) {
+    return text;
+  }
+  var inner = text.slice(1, -1);
+  if (quote === '"') {
+    try {
+      return JSON.parse(text);
+    } catch (_error) {}
+  }
+  return inner
+    .replace(/\\'/g, "'")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\');
+}
+
+function getVisibleMediaFormulaPrompt(app, rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue).trim();
+  var match = /^=\s*(IMAGE|VIDEO)\s*\(([\s\S]*)\)\s*$/i.exec(raw);
+  if (!match) return '';
+  var args =
+    app &&
+    app.formulaEngine &&
+    typeof app.formulaEngine.splitFormulaArgumentList === 'function'
+      ? app.formulaEngine.splitFormulaArgumentList(String(match[2] || ''))
+      : splitFormulaArgsForDisplay(String(match[2] || ''));
+  var firstArg = unquoteFormulaStringForDisplay(args[0] || '');
+  if (!firstArg) return '';
+  return resolveVisiblePromptMentions(app, firstArg);
+}
+
 export function getVisibleAIFormulaPrompt(app, rawValue, metaValue) {
   var raw = String(rawValue == null ? '' : rawValue);
   if (!raw) return '';
+  var mediaPrompt = getVisibleMediaFormulaPrompt(app, raw);
+  if (mediaPrompt) return mediaPrompt;
   var mode = getAIResultMode(raw, metaValue);
   if (mode === 'value' || mode === 'list' || mode === 'table') {
     var visiblePrompt = stripHiddenContextMentions(
@@ -441,21 +604,12 @@ export function isAIFormulaRaw(rawValue, metaValue) {
 }
 
 function isProgressDisplayText(value) {
-  var normalizedValue = value == null ? '' : String(value).trim();
-  return (
-    normalizedValue === '...' ||
-    normalizedValue === '...asking' ||
-    normalizedValue === '...asking ai' ||
-    normalizedValue === '...waiting' ||
-    normalizedValue === 'AI running' ||
-    normalizedValue === 'Calculating' ||
-    /^Waiting for\b/.test(normalizedValue)
-  );
+  return isRuntimeDisplayProgress(value);
 }
 
 function shouldSuppressStaleComputedFallback(app, sheetId, cellId, cellState) {
-  var state = String(cellState || '').trim().toLowerCase();
-  if (state !== 'pending' && state !== 'stale') return false;
+  var state = normalizeCellStatusCode(cellState, CELL_STATUSES.EMPTY);
+  if (state !== CELL_STATUSES.PENDING && state !== CELL_STATUSES.STALE) return false;
   if (
     !app ||
     !app.storage ||
@@ -585,10 +739,14 @@ function collectWaitingDependencyRefs(app, sheetId, rawValue) {
       String(dependencyRaw || '').trim().charAt(0) === '='
     );
     if (!dependencyIsFormula) continue;
-    var dependencyState = String(
-      app.storage.getCellState(ref.sheetId, ref.cellId) || '',
-    ).toLowerCase();
-    if (dependencyState !== 'pending' && dependencyState !== 'stale') continue;
+    var dependencyState = normalizeCellStatusCode(
+      app.storage.getCellState(ref.sheetId, ref.cellId),
+      CELL_STATUSES.EMPTY,
+    );
+    if (
+      dependencyState !== CELL_STATUSES.PENDING &&
+      dependencyState !== CELL_STATUSES.STALE
+    ) continue;
     waitingRefs.push('@' + String(ref.cellId || '').toUpperCase());
   }
   return waitingRefs;
@@ -601,7 +759,7 @@ function getWaitingDependencyMessage(app, sheetId, rawValue, showFormulas, attac
   if (raw.charAt(0) !== '=' && !isAIFormulaRaw(raw, null)) return '';
   var waitingRefs = collectWaitingDependencyRefs(app, sheetId, raw);
   if (!waitingRefs.length) return '';
-  return '...waiting';
+  return runtimeStatusText(RUNTIME_STATUS_CODES.WAITING);
 }
 
 function inferAttachmentPreviewFromFormulaRaw(rawValue) {
@@ -652,8 +810,11 @@ export function shouldShowGeneratedAISkeleton(
       ? app.getCellMeta(sourceCellId)
       : null;
   if (!isAISpillSourceRaw(sourceRaw, sourceMeta)) return false;
-  var sourceState = app.storage.getCellState(sheetId, sourceCellId);
-  return sourceState === 'pending' || sourceState === 'stale';
+  var sourceState = normalizeCellStatusCode(
+    app.storage.getCellState(sheetId, sourceCellId),
+    CELL_STATUSES.EMPTY,
+  );
+  return sourceState === CELL_STATUSES.PENDING || sourceState === CELL_STATUSES.STALE;
 }
 
 export function shouldHideGeneratedAIValue(
@@ -708,7 +869,8 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   var cellStateSource = Object.prototype.hasOwnProperty.call(opts, 'cellState')
     ? opts.cellState
     : app.storage.getCellState(targetSheetId, normalizedCellId);
-  var cellState = String(cellStateSource == null ? '' : cellStateSource);
+  var cellStatusCode = normalizeCellStatusCode(cellStateSource, CELL_STATUSES.EMPTY);
+  var cellState = getCellStatusName(cellStatusCode);
   var errorHintSource = Object.prototype.hasOwnProperty.call(opts, 'errorHint')
     ? opts.errorHint
     : app.storage.getCellError(targetSheetId, normalizedCellId);
@@ -731,7 +893,11 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
         : transientComputeOverlay.value);
     }
     if (Object.prototype.hasOwnProperty.call(transientComputeOverlay, 'state')) {
-      cellState = String(transientComputeOverlay.state || cellState);
+      cellStatusCode = normalizeCellStatusCode(
+        transientComputeOverlay.state,
+        cellStatusCode,
+      );
+      cellState = getCellStatusName(cellStatusCode);
     }
     if (Object.prototype.hasOwnProperty.call(transientComputeOverlay, 'error')) {
       errorHint = String(transientComputeOverlay.error || '');
@@ -775,6 +941,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
       : isFormula
         ? resolveFormulaAttachmentForRender(app, raw, storedComputed, displayValue)
         : resolveRenderableAttachment(app, raw, storedComputed, displayValue);
+  var attachmentLifecycle = getAttachmentLifecycle(attachment);
 
   if (attachment) {
     displayValue = getAttachmentDisplayLabel(attachment);
@@ -862,32 +1029,14 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     aiFormula: isAIFormulaRaw(raw, cellMeta),
     suppressPreviousResult: suppressStaleComputedFallbackForStatus,
   });
-  if (
-    !showFormulas &&
-    !attachment &&
-    runStatus &&
-    runStatus.title &&
-    !runStatus.showPreviousResult &&
-    (runStatus.state === 'waiting' ||
-      runStatus.state === 'running' ||
-      runStatus.state === 'stale') &&
-    runStatus.reason !== 'calculating' &&
-    (isProgressDisplayText(displayValue) || String(displayValue || '').trim() === '')
-  ) {
-    displayValue = runStatus.title;
-  }
-  if (
-    !showFormulas &&
-    !attachment &&
-    runStatus &&
-    runStatus.state === 'error' &&
-    runStatus.title &&
-    (String(displayValue || '').trim() === '' ||
-      String(displayValue || '').trim() === '#ERROR' ||
-      String(displayValue || '').trim() === '#REF!')
-  ) {
-    displayValue = runStatus.title;
-  }
+  var initialDisplayState = resolveCellDisplayState({
+    showFormulas,
+    attachment,
+    errorHint,
+    runStatus,
+    displayValue,
+  });
+  displayValue = initialDisplayState.displayValue;
   var shouldUseResolvedAIFallback = false;
   if (!showFormulas && !attachment && !errorHint && isAIFormulaRaw(raw, cellMeta)) {
     var suppressStaleComputedFallback = suppressStaleComputedFallbackForStatus;
@@ -900,7 +1049,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     if (
       !suppressStaleComputedFallback &&
       normalizedComputedValue &&
-      cellState === 'resolved' &&
+      cellStatusCode === CELL_STATUSES.RESOLVED &&
       normalizedComputedValue !== normalizedDisplayValue &&
       (
         aiResultMode === 'value' ||
@@ -914,7 +1063,7 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     } else if (
       !suppressStaleComputedFallback &&
       normalizedComputedValue &&
-      cellState === 'resolved' &&
+      cellStatusCode === CELL_STATUSES.RESOLVED &&
       (
         !normalizedDisplayValue ||
         normalizedDisplayValue === normalizedRawValue ||
@@ -934,7 +1083,8 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     var normalizedFallbackValue = String(fallbackValue || '').trim();
     shouldUseResolvedAIFallback = !!(
       !suppressStaleComputedFallback &&
-      (cellState === 'pending' || cellState === 'stale') &&
+      (cellStatusCode === CELL_STATUSES.PENDING ||
+        cellStatusCode === CELL_STATUSES.STALE) &&
       normalizedFallbackValue &&
       !isProgressDisplayText(normalizedFallbackValue) &&
       normalizedFallbackValue !== normalizedRawValue &&
@@ -956,7 +1106,8 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
       typeof app.aiService.getMode === 'function' &&
       String(app.aiService.getMode() || '') === 'manual'
     ) &&
-    (cellState === 'pending' || cellState === 'stale') &&
+    (cellStatusCode === CELL_STATUSES.PENDING ||
+      cellStatusCode === CELL_STATUSES.STALE) &&
     !shouldUseResolvedAIFallback &&
     (String(displayValue == null ? '' : displayValue).trim() === '...' ||
       isAIFormulaRaw(raw, cellMeta));
@@ -968,7 +1119,8 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     !attachment &&
     !errorHint &&
     isAIFormulaRaw(raw, cellMeta) &&
-    (cellState === 'pending' || cellState === 'stale') &&
+    (cellStatusCode === CELL_STATUSES.PENDING ||
+      cellStatusCode === CELL_STATUSES.STALE) &&
     waitingDependencyRefs.length === 0 &&
     !shouldUseResolvedAIFallback
   ) {
@@ -1029,6 +1181,17 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
   if (showAISkeleton || isProgressDisplayText(displayValue)) {
     callRecordingUrl = '';
   }
+  var normalizedSystemDisplayValue = String(
+    displayValue == null ? '' : displayValue,
+  ).trim();
+  var systemDisplayState = resolveCellDisplayState({
+    showFormulas,
+    attachment,
+    errorHint: showAISkeleton ? true : errorHint,
+    runStatus,
+    displayValue: normalizedSystemDisplayValue,
+  });
+  var isSystemMessageDisplay = systemDisplayState.isSystemMessageDisplay;
   var manualRunControl =
     !showFormulas && !isEditing
       ? getManualRunControlState(app, targetSheetId, normalizedCellId, {
@@ -1039,6 +1202,33 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
           errorHint,
         })
       : null;
+  if (
+    manualRunControl &&
+    manualRunControl.visible &&
+    !attachment &&
+    !errorHint &&
+    String(manualRunControl.intentKind || '') === 'text' &&
+    (isManualRunRequiredText(displayValue) ||
+      isManualRunRequiredText(storedDisplay) ||
+      isManualRunRequiredText(storedComputed))
+  ) {
+    displayValue = getVisibleAIFormulaPrompt(app, raw, cellMeta) || '';
+    isSystemMessageDisplay = false;
+  }
+  if (
+    manualRunControl &&
+    manualRunControl.visible &&
+    attachment &&
+    !errorHint &&
+    (String(manualRunControl.intentKind || '') === 'image' ||
+      String(manualRunControl.intentKind || '') === 'video') &&
+    attachmentLifecycle === CELL_ARTIFACT_LIFECYCLES.INTENT
+  ) {
+    attachment = {
+      ...attachment,
+      manualIntentText: getVisibleAIFormulaPrompt(app, raw, cellMeta) || '',
+    };
+  }
 
   return {
     sheetId: targetSheetId,
@@ -1059,9 +1249,11 @@ export function buildCellRenderModel(app, sheetId, cellId, options) {
     literalDisplay: literalDisplay,
     showFormulas: showFormulas,
     attachment: attachment,
+    attachmentLifecycle: attachmentLifecycle,
     emptyNamedCellDisplayName: emptyNamedCellDisplayName,
     isEmptyNamedCellPlaceholder: !!emptyNamedCellDisplayName,
     showAISkeleton: showAISkeleton,
+    isSystemMessageDisplay: isSystemMessageDisplay,
     aiSkeletonVariant: getAISkeletonVariant(raw, cellMeta),
     aiResultMode: aiResultMode,
     formatMeta: formatMeta,

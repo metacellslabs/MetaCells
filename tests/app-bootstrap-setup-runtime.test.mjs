@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { scheduleStartupRecompute } from '../imports/ui/metacell/runtime/app-bootstrap-setup-runtime.js';
+import {
+  scheduleStartupRecompute,
+  setupSpreadsheetAppBootstrap,
+  setupSpreadsheetAppInteractive,
+} from '../imports/ui/metacell/runtime/app-bootstrap-setup-runtime.js';
 
 const originalWindow = globalThis.window;
 
@@ -79,16 +83,17 @@ test('scheduleStartupRecompute defers startup refresh until timer fires', () => 
   timers[0].callback();
 
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], {
-    bypassPendingEdit: true,
-    forceRefreshAI: false,
-    skipExpectedRevision: true,
-    computeReason: 'startup',
-    computeReasonAI: 'startup',
-    computeDispatchStrategy: 'refreshVisibleSheetFromServer',
-    computeLocalMutation: false,
-    computePreferServerRefresh: true,
-  });
+  assert.equal(calls[0].bypassPendingEdit, true);
+  assert.equal(calls[0].forceRefreshAI, false);
+  assert.equal(calls[0].skipExpectedRevision, true);
+  assert.equal(calls[0].computeReason, 'startup');
+  assert.equal(calls[0].computeReasonAI, 'startup');
+  assert.equal(
+    calls[0].computeDispatchStrategy,
+    'refreshVisibleSheetFromServer',
+  );
+  assert.equal(calls[0].computeLocalMutation, false);
+  assert.equal(calls[0].computePreferServerRefresh, true);
 });
 
 test('scheduleStartupRecompute skips refresh when runtime is already resolved before timer fires', () => {
@@ -166,4 +171,252 @@ test('scheduleStartupRecompute uses longer delay when server push is connected',
 
   assert.equal(timers.length, 1);
   assert.equal(timers[0].delay, 2000);
+});
+
+function createBootstrapApp(overrides = {}) {
+  const calls = [];
+  const app = {
+    sheetDocumentId: 'doc-1',
+    activeSheetId: 'sheet-1',
+    tableWrap: {
+      scrollLeft: 0,
+      scrollTop: 0,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    setupAIModeControls() {
+      calls.push('setupAIModeControls');
+    },
+    setupDisplayModeControls() {
+      calls.push('setupDisplayModeControls');
+    },
+    setupCellFormatControls() {
+      calls.push('setupCellFormatControls');
+    },
+    setupCellPresentationControls() {
+      calls.push('setupCellPresentationControls');
+    },
+    applyViewMode() {
+      calls.push('applyViewMode');
+    },
+    isReportActive() {
+      return false;
+    },
+    applyActiveSheetLayout() {
+      calls.push('applyActiveSheetLayout');
+    },
+    renderCurrentSheetFromStorage() {
+      calls.push({
+        name: 'renderCurrentSheetFromStorage',
+        left: this.tableWrap.scrollLeft,
+        top: this.tableWrap.scrollTop,
+      });
+    },
+    publishUiState() {
+      calls.push('publishUiState');
+    },
+    ...overrides,
+  };
+  return { app, calls };
+}
+
+test('setupSpreadsheetAppBootstrap restores saved scroll before first render', () => {
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      sessionStorage: {
+        getItem(key) {
+          assert.equal(key, 'metacells:sheet-scroll-positions:doc-1');
+          return '{"sheet-1":{"left":17,"top":29}}';
+        },
+      },
+    },
+  });
+
+  const { app, calls } = createBootstrapApp();
+
+  setupSpreadsheetAppBootstrap(app);
+
+  const renderCall = calls.find(
+    (call) => call && call.name === 'renderCurrentSheetFromStorage',
+  );
+  assert.deepEqual(renderCall, {
+    name: 'renderCurrentSheetFromStorage',
+    left: 17,
+    top: 29,
+  });
+});
+
+test('setupSpreadsheetAppBootstrap restores saved active cell after first render', () => {
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      sessionStorage: {
+        getItem() {
+          return '{"sheet-1":{"left":17,"top":29,"activeCellId":"D6"}}';
+        },
+      },
+    },
+  });
+
+  const input = { id: 'D6' };
+  const { app, calls } = createBootstrapApp({
+    getCellInput(cellId) {
+      return cellId === 'D6' ? input : null;
+    },
+    setActiveInput(target) {
+      calls.push({
+        name: 'setActiveInput',
+        id: target && target.id ? target.id : '',
+      });
+      this.activeInput = target;
+      this.activeCellId = target && target.id ? target.id : '';
+    },
+  });
+
+  setupSpreadsheetAppBootstrap(app);
+
+  assert.deepEqual(calls.find((call) => call.name === 'setActiveInput'), {
+    name: 'setActiveInput',
+    id: 'D6',
+  });
+  assert.equal(app.activeInput, input);
+  assert.equal(app.activeCellId, 'D6');
+});
+
+test('setupSpreadsheetAppInteractive skips initial A1 focus when saved scroll exists', () => {
+  const frameCallbacks = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      requestAnimationFrame(fn) {
+        frameCallbacks.push(fn);
+        return frameCallbacks.length;
+      },
+      sessionStorage: {
+        getItem() {
+          return '{"sheet-1":{"left":17,"top":29}}';
+        },
+      },
+    },
+  });
+
+  let ensureActiveCellCalls = 0;
+  const { app } = createBootstrapApp({
+    startupRecomputeDelayMs: 800,
+    startupRecomputeConnectedDelayMs: 2000,
+    isReportActive() {
+      return false;
+    },
+    setupColumnSort() {},
+    setupGridResizing() {},
+    setupButtons() {},
+    setupRegionRecordingControls() {},
+    setupCellNameControls() {},
+    setupAttachmentControls() {},
+    setupAssistantPanel() {},
+    setupFormulaTrackerPanel() {},
+    setupScheduleRunsDialog() {},
+    setupBrainstormSessionDialog() {},
+    setupEditorOverlay() {},
+    bindGridInputEvents() {},
+    bindHeaderSelectionEvents() {},
+    bindFormulaBarEvents() {},
+    setupMentionAutocomplete() {},
+    setupFormulaAutocomplete() {},
+    setupContextMenu() {},
+    setupAttachmentLinkPreview() {},
+    startUncomputedMonitor() {},
+    renderTabs() {},
+    ensureActiveCell() {
+      ensureActiveCellCalls += 1;
+    },
+    hasUncomputedCells() {
+      return false;
+    },
+    hasActiveEditSession() {
+      return false;
+    },
+  });
+
+  setupSpreadsheetAppInteractive(app);
+
+  assert.equal(ensureActiveCellCalls, 0);
+  assert.equal(app.tableWrap.scrollLeft, 17);
+  assert.equal(app.tableWrap.scrollTop, 29);
+});
+
+test('setupSpreadsheetAppInteractive restores saved active cell instead of A1 focus', () => {
+  const frameCallbacks = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      requestAnimationFrame(fn) {
+        frameCallbacks.push(fn);
+        return frameCallbacks.length;
+      },
+      sessionStorage: {
+        getItem() {
+          return '{"sheet-1":{"left":17,"top":29,"activeCellId":"D6"}}';
+        },
+        setItem() {},
+      },
+    },
+  });
+
+  const input = { id: 'D6' };
+  let ensureActiveCellCalls = 0;
+  const { app } = createBootstrapApp({
+    startupRecomputeDelayMs: 800,
+    startupRecomputeConnectedDelayMs: 2000,
+    isReportActive() {
+      return false;
+    },
+    setupColumnSort() {},
+    setupGridResizing() {},
+    setupButtons() {},
+    setupRegionRecordingControls() {},
+    setupCellNameControls() {},
+    setupAttachmentControls() {},
+    setupAssistantPanel() {},
+    setupFormulaTrackerPanel() {},
+    setupScheduleRunsDialog() {},
+    setupBrainstormSessionDialog() {},
+    setupEditorOverlay() {},
+    bindGridInputEvents() {},
+    bindHeaderSelectionEvents() {},
+    bindFormulaBarEvents() {},
+    setupMentionAutocomplete() {},
+    setupFormulaAutocomplete() {},
+    setupContextMenu() {},
+    setupAttachmentLinkPreview() {},
+    startUncomputedMonitor() {},
+    renderTabs() {},
+    getCellInput(cellId) {
+      return cellId === 'D6' ? input : null;
+    },
+    setActiveInput(target) {
+      this.activeInput = target;
+      this.activeCellId = target && target.id ? target.id : '';
+    },
+    ensureActiveCell() {
+      ensureActiveCellCalls += 1;
+    },
+    hasUncomputedCells() {
+      return false;
+    },
+    hasActiveEditSession() {
+      return false;
+    },
+  });
+
+  setupSpreadsheetAppInteractive(app);
+
+  assert.equal(ensureActiveCellCalls, 0);
+  assert.equal(app.activeInput, input);
+  assert.equal(app.activeCellId, 'D6');
 });

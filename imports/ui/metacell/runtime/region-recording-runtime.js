@@ -7,12 +7,12 @@ import {
 import gifWorkerUrl from 'gif.js/dist/gif.worker.js?url';
 
 var CAPTURE_INTERVAL_MS = 300;
-var RECORDING_PHASE = {
-  idle: 'idle',
-  recording: 'recording',
-  paused: 'paused',
-  rendering: 'rendering',
-};
+export const RECORDING_PHASE = Object.freeze({
+  IDLE: 'idle',
+  RECORDING: 'recording',
+  PAUSED: 'paused',
+  RENDERING: 'rendering',
+});
 var RECORDING_OVERLAY_TEXT = 'Made with MetaCells';
 var RECORDING_INPUT_SETTLE_MS = 220;
 var FRAME_SIGNATURE_SIZE = 16;
@@ -105,9 +105,9 @@ function syncRecordingOverlay(app) {
   var recording = app.regionRecordingState;
   var isActive = !!(
     recording &&
-    (recording.phase === RECORDING_PHASE.recording ||
-      recording.phase === RECORDING_PHASE.paused ||
-      recording.phase === RECORDING_PHASE.rendering)
+    (recording.phase === RECORDING_PHASE.RECORDING ||
+      recording.phase === RECORDING_PHASE.PAUSED ||
+      recording.phase === RECORDING_PHASE.RENDERING)
   );
   var bounds = isActive && recording && recording.bounds
     ? recording.bounds
@@ -193,7 +193,7 @@ function downloadRecordingUrl(app) {
 function getElapsedRecordingMs(recording) {
   if (!recording) return 0;
   var elapsed = Number(recording.elapsedMs || 0);
-  if (recording.phase === RECORDING_PHASE.recording && recording.startedAt) {
+  if (recording.phase === RECORDING_PHASE.RECORDING && recording.startedAt) {
     elapsed += Date.now() - recording.startedAt;
   }
   return Math.max(0, elapsed);
@@ -217,16 +217,16 @@ function stopElapsedTimer(app) {
 }
 
 function markRecordingPaused(recording) {
-  if (!recording || recording.phase !== RECORDING_PHASE.recording) return;
+  if (!recording || recording.phase !== RECORDING_PHASE.RECORDING) return;
   recording.elapsedMs = getElapsedRecordingMs(recording);
   recording.startedAt = 0;
-  recording.phase = RECORDING_PHASE.paused;
+  recording.phase = RECORDING_PHASE.PAUSED;
 }
 
 function markRecordingActive(recording) {
-  if (!recording || recording.phase !== RECORDING_PHASE.paused) return;
+  if (!recording || recording.phase !== RECORDING_PHASE.PAUSED) return;
   recording.startedAt = Date.now();
-  recording.phase = RECORDING_PHASE.recording;
+  recording.phase = RECORDING_PHASE.RECORDING;
 }
 
 function buildFrameSignature(canvas) {
@@ -301,10 +301,10 @@ async function renderSelectionFrameCanvas(app, bounds) {
 }
 
 function startGifRender(app, recording, shouldDownload) {
-  if (!recording || recording.phase === RECORDING_PHASE.rendering || !recording.gif) return;
+  if (!recording || recording.phase === RECORDING_PHASE.RENDERING || !recording.gif) return;
   stopElapsedTimer(app);
   clearCaptureTimer(recording);
-  recording.phase = RECORDING_PHASE.rendering;
+  recording.phase = RECORDING_PHASE.RENDERING;
   recording.stopRequested = null;
   app.syncRegionRecordingControls();
   recording.gif.on('finished', function (blob) {
@@ -324,7 +324,7 @@ async function captureRecordingFrame(app) {
   var recording = app.regionRecordingState;
   if (
     !recording ||
-    recording.phase !== RECORDING_PHASE.recording ||
+    recording.phase !== RECORDING_PHASE.RECORDING ||
     recording.capturePending ||
     !recording.bounds ||
     !recording.gif
@@ -334,7 +334,7 @@ async function captureRecordingFrame(app) {
   recording.capturePending = true;
   try {
     var frameCanvas = await renderSelectionFrameCanvas(app, recording.bounds);
-    if (recording.skipPendingFrame || recording.phase === RECORDING_PHASE.rendering) {
+    if (recording.skipPendingFrame || recording.phase === RECORDING_PHASE.RENDERING) {
       return;
     }
     var frameSignature = buildFrameSignature(frameCanvas);
@@ -352,7 +352,7 @@ async function captureRecordingFrame(app) {
     app.syncRegionRecordingControls();
   } finally {
     recording.capturePending = false;
-    if (recording.stopRequested != null && recording.phase !== RECORDING_PHASE.rendering) {
+    if (recording.stopRequested != null && recording.phase !== RECORDING_PHASE.RENDERING) {
       finalizeRecording(app, recording.stopRequested);
     }
   }
@@ -360,24 +360,24 @@ async function captureRecordingFrame(app) {
 
 function finalizeRecording(app, shouldDownload) {
   var recording = app.regionRecordingState;
-  if (!recording || recording.phase === RECORDING_PHASE.rendering) return;
+  if (!recording || recording.phase === RECORDING_PHASE.RENDERING) return;
   clearCaptureTimer(recording);
   if (recording.intervalId) {
     window.clearInterval(recording.intervalId);
     recording.intervalId = null;
   }
-  if (recording.phase === RECORDING_PHASE.recording) {
+  if (recording.phase === RECORDING_PHASE.RECORDING) {
     recording.elapsedMs = getElapsedRecordingMs(recording);
     recording.startedAt = 0;
   }
   if (recording.capturePending) {
     if (recording.frameCount > 0) {
-      recording.phase = RECORDING_PHASE.paused;
+      recording.phase = RECORDING_PHASE.PAUSED;
       recording.skipPendingFrame = true;
       startGifRender(app, recording, shouldDownload);
       return;
     }
-    recording.phase = RECORDING_PHASE.paused;
+    recording.phase = RECORDING_PHASE.PAUSED;
     recording.stopRequested = shouldDownload;
     app.syncRegionRecordingControls();
     return;
@@ -400,11 +400,11 @@ function clearCaptureTimer(recording) {
 
 function scheduleNextCapture(app) {
   var recording = app.regionRecordingState;
-  if (!recording || recording.phase !== RECORDING_PHASE.recording) return;
+  if (!recording || recording.phase !== RECORDING_PHASE.RECORDING) return;
   clearCaptureTimer(recording);
   recording.captureTimerId = window.setTimeout(function () {
     var nextRecording = app.regionRecordingState;
-    if (!nextRecording || nextRecording.phase !== RECORDING_PHASE.recording) {
+    if (!nextRecording || nextRecording.phase !== RECORDING_PHASE.RECORDING) {
       return;
     }
     if (nextRecording.capturePending) {
@@ -437,11 +437,11 @@ function handleRecordControlClick(app) {
     startRegionRecording(app);
     return;
   }
-  if (recording.phase === RECORDING_PHASE.recording) {
+  if (recording.phase === RECORDING_PHASE.RECORDING) {
     pauseRegionRecording(app);
     return;
   }
-  if (recording.phase === RECORDING_PHASE.paused) {
+  if (recording.phase === RECORDING_PHASE.PAUSED) {
     stopRegionRecording(app);
   }
 }
@@ -487,11 +487,11 @@ export function syncRegionRecordingControls(app) {
   if (!app.regionRecordingCluster) return;
   var hasRegionSelection = hasVisibleRegionSelection(app);
   var recording = app.regionRecordingState;
-  var phase = recording ? recording.phase : RECORDING_PHASE.idle;
+  var phase = recording ? recording.phase : RECORDING_PHASE.IDLE;
   var currentSelectionKey = getSelectionKey(app);
   var lastSelectionKey = String(app.regionRecordingLastSelectionKey || '');
   if (
-    phase === RECORDING_PHASE.idle &&
+    phase === RECORDING_PHASE.IDLE &&
     currentSelectionKey !== lastSelectionKey &&
     app.regionRecordingGifUrl
   ) {
@@ -503,29 +503,29 @@ export function syncRegionRecordingControls(app) {
     !!app.regionRecordingGifUrl;
   var shouldShow =
     !app.isReportActive() &&
-    (hasRegionSelection || phase !== RECORDING_PHASE.idle || hasDownload);
+    (hasRegionSelection || phase !== RECORDING_PHASE.IDLE || hasDownload);
 
   app.regionRecordingCluster.hidden = !shouldShow;
   app.regionRecordingCluster.style.display = shouldShow ? '' : 'none';
 
   if (app.recordRegionButton) {
-    var isRendering = phase === RECORDING_PHASE.rendering;
-    var canInteract = hasRegionSelection || phase !== RECORDING_PHASE.idle;
+    var isRendering = phase === RECORDING_PHASE.RENDERING;
+    var canInteract = hasRegionSelection || phase !== RECORDING_PHASE.IDLE;
     var label = 'Record';
     var title = 'Record selected region';
-    if (phase === RECORDING_PHASE.recording) {
+    if (phase === RECORDING_PHASE.RECORDING) {
       label = 'Pause ' + formatElapsedSeconds(recording);
       title = 'Pause recording';
-    } else if (phase === RECORDING_PHASE.paused) {
+    } else if (phase === RECORDING_PHASE.PAUSED) {
       label = 'Stop ' + formatElapsedSeconds(recording);
       title = 'Stop recording';
-    } else if (phase === RECORDING_PHASE.rendering) {
+    } else if (phase === RECORDING_PHASE.RENDERING) {
       label = 'Rendering';
       title = 'Rendering GIF';
     }
     var showRecordButton =
       !app.isReportActive() &&
-      (phase !== RECORDING_PHASE.idle || hasRegionSelection);
+      (phase !== RECORDING_PHASE.IDLE || hasRegionSelection);
     app.recordRegionButton.hidden = !showRecordButton;
     app.recordRegionButton.style.display = showRecordButton
       ? 'inline-flex'
@@ -541,7 +541,7 @@ export function syncRegionRecordingControls(app) {
     app.recordRegionButton.setAttribute('data-recording-phase', phase);
   }
   if (app.downloadRegionRecordingButton) {
-    var showDownload = hasDownload && phase === RECORDING_PHASE.idle;
+    var showDownload = hasDownload && phase === RECORDING_PHASE.IDLE;
     app.downloadRegionRecordingButton.hidden = !showDownload;
     app.downloadRegionRecordingButton.disabled = !showDownload;
     app.downloadRegionRecordingButton.style.display = showDownload
@@ -559,8 +559,8 @@ export function startRegionRecording(app) {
     return;
   }
   var existing = app.regionRecordingState;
-  if (existing && existing.phase === RECORDING_PHASE.rendering) return;
-  if (existing && existing.phase === RECORDING_PHASE.paused) {
+  if (existing && existing.phase === RECORDING_PHASE.RENDERING) return;
+  if (existing && existing.phase === RECORDING_PHASE.PAUSED) {
     markRecordingActive(existing);
     existing.dirty = true;
     startElapsedTimer(app);
@@ -568,7 +568,7 @@ export function startRegionRecording(app) {
     scheduleNextCapture(app);
     return;
   }
-  if (existing && existing.phase === RECORDING_PHASE.recording) return;
+  if (existing && existing.phase === RECORDING_PHASE.RECORDING) return;
 
   clearReadyRecordingResult(app);
   app.regionRecordingFilename = getRegionRecordingFilename();
@@ -590,7 +590,7 @@ export function startRegionRecording(app) {
     gif: null,
     intervalId: null,
     lastFrameSignature: '',
-    phase: RECORDING_PHASE.recording,
+    phase: RECORDING_PHASE.RECORDING,
     selectionKey: getSelectionKey(app),
     skipPendingFrame: false,
     startedAt: Date.now(),
@@ -620,7 +620,7 @@ export function startRegionRecording(app) {
 
 export function pauseRegionRecording(app) {
   var recording = app.regionRecordingState;
-  if (!recording || recording.phase !== RECORDING_PHASE.recording) return;
+  if (!recording || recording.phase !== RECORDING_PHASE.RECORDING) return;
   markRecordingPaused(recording);
   stopElapsedTimer(app);
   clearCaptureTimer(recording);
@@ -629,7 +629,7 @@ export function pauseRegionRecording(app) {
 
 export function stopRegionRecording(app, shouldDownload) {
   var recording = app.regionRecordingState;
-  if (!recording || recording.phase === RECORDING_PHASE.rendering) return;
+  if (!recording || recording.phase === RECORDING_PHASE.RENDERING) return;
   finalizeRecording(app, shouldDownload);
 }
 

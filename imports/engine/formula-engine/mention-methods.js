@@ -4,6 +4,12 @@ import {
   CELL_REFERENCE_SOURCE,
   normalizeCellReference,
 } from '../../lib/cell-reference.js';
+import {
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
 
 var EXPLICIT_MENTION_PATTERN = new RegExp(
   `(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE})|(_)?@([A-Za-z_][A-Za-z0-9_]*)`,
@@ -34,7 +40,7 @@ function markPendingFormulaDependency(options, message) {
   opts.pendingFormulaDependency = true;
   if (!opts.pendingFormulaDependencyMessage) {
     opts.pendingFormulaDependencyMessage = String(
-      message || 'Waiting for formula result',
+      message || runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FORMULA_RESULT),
     );
   }
 }
@@ -276,7 +282,9 @@ export const mentionMethods = {
       .map((item) => String((item && item.displayToken) || '').trim())
       .filter(Boolean);
     if (!labels.length) return '';
-    return 'Waiting for ' + labels.join(', ') + ' to recompute';
+    return runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_RECOMPUTE_FOR, {
+      labels,
+    });
   },
 
   isExplicitMentionDependencyResolved(sheetId, mention) {
@@ -556,12 +564,15 @@ export const mentionMethods = {
     var aiResultMode = getAIResultMode(raw, targetMeta);
     if (aiResultMode === 'list') {
       if (!this.isCellDependencyResolved(sheetId, targetCellId)) {
-        markPendingFormulaDependency(options, 'Waiting for AI response');
-        markPendingFormulaDependency(resolutionOptions, 'Waiting for AI response');
+        markPendingFormulaDependency(options, runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE));
+        markPendingFormulaDependency(
+          resolutionOptions,
+          runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE),
+        );
         if (typeof this.setDisplayPlaceholder === 'function') {
-          this.setDisplayPlaceholder(options, 'Waiting for AI response');
+          this.setDisplayPlaceholder(options, runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE));
         }
-        return '...';
+        return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
       }
       return this.readListShortcutResult(
         sheetId,
@@ -572,12 +583,15 @@ export const mentionMethods = {
     }
     if (aiResultMode === 'table') {
       if (!this.isCellDependencyResolved(sheetId, targetCellId)) {
-        markPendingFormulaDependency(options, 'Waiting for AI response');
-        markPendingFormulaDependency(resolutionOptions, 'Waiting for AI response');
+        markPendingFormulaDependency(options, runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE));
+        markPendingFormulaDependency(
+          resolutionOptions,
+          runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE),
+        );
         if (typeof this.setDisplayPlaceholder === 'function') {
-          this.setDisplayPlaceholder(options, 'Waiting for AI response');
+          this.setDisplayPlaceholder(options, runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE));
         }
-        return '...';
+        return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
       }
       return this.readTableShortcutResult(
         sheetId,
@@ -596,8 +610,9 @@ export const mentionMethods = {
     }
 
     if (resolutionOptions && resolutionOptions.aiPromptPreferDisplay) {
-      var state = String(
-        this.storageService.getCellState(sheetId, targetCellId) || '',
+      var state = normalizeCellStatusCode(
+        this.storageService.getCellState(sheetId, targetCellId),
+        CELL_STATUSES.EMPTY,
       );
       var computedValue =
         this.storageService &&
@@ -608,7 +623,7 @@ export const mentionMethods = {
         sheetId,
         targetCellId,
       );
-      if (state === 'resolved') {
+      if (state === CELL_STATUSES.RESOLVED) {
         if (String(computedValue == null ? '' : computedValue) !== '') {
           return computedValue;
         }
@@ -638,7 +653,9 @@ export const mentionMethods = {
         targetCellId,
       );
     }
-    return evaluated;
+    return typeof this.wrapFormulaReferenceValue === 'function'
+      ? this.wrapFormulaReferenceValue(sheetId, targetCellId, evaluated)
+      : evaluated;
   },
 
   getMentionRawValue(sheetId, cellId) {

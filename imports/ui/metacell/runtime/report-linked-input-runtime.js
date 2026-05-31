@@ -11,7 +11,7 @@ import {
   clearAttachmentToPlaceholder,
   startAttachmentSelectionFromSource,
 } from './attachment-selection-facade.js';
-import { resolveCellAttachment } from './attachment-cell-facade.js';
+import { resolveCellUiProjection } from './cell-ui-projection-runtime.js';
 import {
   buildAttachmentHref,
   buildAttachmentPreviewHref,
@@ -39,6 +39,10 @@ function triggerAttachmentDownload(name, href) {
 
 function loadLinkedReportInputValue(app, sheetId, cellId, fallbackValue) {
   return loadHydratedCellText(app, sheetId, cellId, fallbackValue);
+}
+
+function resolveReportFileProjection(app, sheetId, cellId) {
+  return resolveCellUiProjection(app, sheetId, cellId);
 }
 
 export function injectLinkedInputsFromPlaceholders(app, root) {
@@ -140,11 +144,12 @@ export function createLinkedReportFileElement(app, inputResolved) {
   shell.dataset.sheetId = inputResolved.sheetId;
   shell.dataset.cellId = inputResolved.cellId;
 
-  var attachment = resolveCellAttachment(
+  var projection = resolveReportFileProjection(
     app,
     inputResolved.sheetId,
     inputResolved.cellId,
   );
+  var attachment = projection.materializedAttachment;
   var isImage =
     !!attachment &&
     !!attachment.previewUrl &&
@@ -208,7 +213,8 @@ export function handleReportFileShellAction(app, shell, removeOnly) {
     return;
   }
 
-  var attachment = resolveCellAttachment(app, sheetId, cellId);
+  var projection = resolveReportFileProjection(app, sheetId, cellId);
+  var attachment = projection.materializedAttachment;
   if (attachment) {
     var downloadHref = buildAttachmentHref(app && app.grid, attachment);
     if (attachment.generated === true && String(downloadHref || '').trim()) {
@@ -232,9 +238,7 @@ export function handleReportFileShellAction(app, shell, removeOnly) {
     sheetId: sheetId,
     cellId: cellId,
     previousValue: app.storage.getCellValue(sheetId, cellId) || '',
-    showPendingPlaceholder: !app.parseAttachmentSource(
-      app.storage.getCellValue(sheetId, cellId) || '',
-    ),
+    showPendingPlaceholder: !projection.attachment,
     renderMode: 'report',
   });
 }

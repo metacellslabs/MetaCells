@@ -1,35 +1,8 @@
+import { getAttachmentCompletenessScore } from '../../metacell/runtime/cell-ui-projection-runtime.js';
+import { parseAttachmentSourceValue } from '../../../engine/attachment-source.js';
+
 export function isNewFormulaDefinitionRaw(rawValue) {
   return /^=\s*NEWFORMULA\s*\(/i.test(String(rawValue || '').trim());
-}
-
-function parseAttachmentSource(rawValue) {
-  const raw = String(rawValue || '');
-  const prefix = raw.startsWith('__ATTACHMENT__:')
-    ? '__ATTACHMENT__:'
-    : (raw.startsWith('ATTACHMENT:') ? 'ATTACHMENT:' : '');
-  if (!prefix) return null;
-  try {
-    const parsed = JSON.parse(raw.slice(prefix.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
-function attachmentCompletenessScore(attachment) {
-  const meta = attachment && typeof attachment === 'object' ? attachment : null;
-  if (!meta) return -1;
-  let score = 0;
-  if (meta.pending === true) score -= 2;
-  if (meta.converting === true) score -= 2;
-  if (String(meta.binaryArtifactId || '').trim()) score += 4;
-  if (String(meta.contentArtifactId || '').trim()) score += 3;
-  if (String(meta.downloadUrl || meta.url || '').trim()) score += 3;
-  if (String(meta.previewUrl || '').trim()) score += 2;
-  if (String(meta.content || '').trim()) score += 2;
-  if (String(meta.name || '').trim()) score += 1;
-  if (String(meta.type || '').trim()) score += 1;
-  return score;
 }
 
 export function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
@@ -57,9 +30,9 @@ export function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
     const source = cell && typeof cell === 'object' ? cell : null;
     if (!source) return null;
     return (
-      parseAttachmentSource(source.source) ||
-      parseAttachmentSource(source.value) ||
-      parseAttachmentSource(source.displayValue)
+      parseAttachmentSourceValue(source.source) ||
+      parseAttachmentSourceValue(source.value) ||
+      parseAttachmentSourceValue(source.displayValue)
     );
   };
 
@@ -81,8 +54,8 @@ export function preserveMoreCompleteLocalAttachments(storage, nextWorkbook) {
       const remoteCell = remoteCells[cellId];
       const remoteAttachment = resolveCellAttachment(remoteCell);
       if (
-        attachmentCompletenessScore(localAttachment) <=
-        attachmentCompletenessScore(remoteAttachment)
+        getAttachmentCompletenessScore(localAttachment) <=
+        getAttachmentCompletenessScore(remoteAttachment)
       ) {
         return;
       }

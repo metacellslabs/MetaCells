@@ -2,6 +2,10 @@ import { formulaHelpers } from './helpers.js';
 import { validateFormulaDefinition } from './definition.js';
 import { getRegisteredChannelFormulaDefinitions } from '../../api/channels/extensions/formulas.js';
 import { isFormulaDefinitionAvailable } from '../../api/extensions/availability.js';
+import {
+  RUNTIME_STATUS_CODES,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
 
 import _ABS from './ABS.js';
 import _AND from './AND.js';
@@ -12,10 +16,16 @@ import _COUNT from './COUNT.js';
 import _COUNTA from './COUNTA.js';
 import _COUNTIF from './COUNTIF.js';
 import _CONFIRM from './CONFIRM.js';
+import _DATE from './DATE.js';
+import _DATEVALUE from './DATEVALUE.js';
 import _DATEDIF from './DATEDIF.js';
+import _DAY from './DAY.js';
 import _DOCX from './DOCX.js';
+import _EDATE from './EDATE.js';
+import _EOMONTH from './EOMONTH.js';
 import _FILE from './FILE.js';
 import _FILTER from './FILTER.js';
+import _HOUR from './HOUR.js';
 import _IF from './IF.js';
 import _IFERROR from './IFERROR.js';
 import _IMAGE from './IMAGE.js';
@@ -27,7 +37,10 @@ import _LOWER from './LOWER.js';
 import _MATCH from './MATCH.js';
 import _MAX from './MAX.js';
 import _MIN from './MIN.js';
+import _MINUTE from './MINUTE.js';
+import _MONTH from './MONTH.js';
 import _NEWFORMULA from './NEWFORMULA.js';
+import _NOW from './NOW.js';
 import _OR from './OR.js';
 import _PDF from './PDF.js';
 import _PERSON from './PERSON.js';
@@ -35,6 +48,7 @@ import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
 import _RUN_AT from './RUN_AT.js';
 import _RUN_ON from './RUN_ON.js';
+import _SECOND from './SECOND.js';
 import _SET_NAME from './SET_NAME.js';
 import _SHORT from './SHORT.js';
 import _SELECT from './SELECT.js';
@@ -42,6 +56,8 @@ import _SPEAK from './SPEAK.js';
 import _STATS from './STATS.js';
 import _SUM from './SUM.js';
 import _SUMIF from './SUMIF.js';
+import _TIME from './TIME.js';
+import _TIMEVALUE from './TIMEVALUE.js';
 import _TODAY from './TODAY.js';
 import _TRIM from './TRIM.js';
 import _UPPER from './UPPER.js';
@@ -49,9 +65,12 @@ import _VIDEO from './VIDEO.js';
 import _VECLOOKUPS from './VECLOOKUPS.js';
 import _VECSEARCH from './VECSEARCH.js';
 import _VLOOKUP from './VLOOKUP.js';
+import _WEEKDAY from './WEEKDAY.js';
+import _WEEKNUM from './WEEKNUM.js';
 import _WEBSITE from './WEBSITE.js';
 import _XLOOKUP from './XLOOKUP.js';
 import _XLS from './XLS.js';
+import _YEAR from './YEAR.js';
 
 const ALL_MODULES = {
   './ABS.js': { default: _ABS },
@@ -63,10 +82,16 @@ const ALL_MODULES = {
   './COUNTA.js': { default: _COUNTA },
   './COUNTIF.js': { default: _COUNTIF },
   './CONFIRM.js': { default: _CONFIRM },
+  './DATE.js': { default: _DATE },
+  './DATEVALUE.js': { default: _DATEVALUE },
   './DATEDIF.js': { default: _DATEDIF },
+  './DAY.js': { default: _DAY },
   './DOCX.js': { default: _DOCX },
+  './EDATE.js': { default: _EDATE },
+  './EOMONTH.js': { default: _EOMONTH },
   './FILE.js': { default: _FILE },
   './FILTER.js': { default: _FILTER },
+  './HOUR.js': { default: _HOUR },
   './IF.js': { default: _IF },
   './IFERROR.js': { default: _IFERROR },
   './IMAGE.js': { default: _IMAGE },
@@ -78,7 +103,10 @@ const ALL_MODULES = {
   './MATCH.js': { default: _MATCH },
   './MAX.js': { default: _MAX },
   './MIN.js': { default: _MIN },
+  './MINUTE.js': { default: _MINUTE },
+  './MONTH.js': { default: _MONTH },
   './NEWFORMULA.js': { default: _NEWFORMULA },
+  './NOW.js': { default: _NOW },
   './OR.js': { default: _OR },
   './PDF.js': { default: _PDF },
   './PERSON.js': { default: _PERSON },
@@ -86,6 +114,7 @@ const ALL_MODULES = {
   './ROUND.js': { default: _ROUND },
   './RUN_AT.js': { default: _RUN_AT },
   './RUN_ON.js': { default: _RUN_ON },
+  './SECOND.js': { default: _SECOND },
   './SET_NAME.js': { default: _SET_NAME },
   './SHORT.js': { default: _SHORT },
   './SELECT.js': { default: _SELECT },
@@ -93,6 +122,8 @@ const ALL_MODULES = {
   './STATS.js': { default: _STATS },
   './SUM.js': { default: _SUM },
   './SUMIF.js': { default: _SUMIF },
+  './TIME.js': { default: _TIME },
+  './TIMEVALUE.js': { default: _TIMEVALUE },
   './TODAY.js': { default: _TODAY },
   './TRIM.js': { default: _TRIM },
   './UPPER.js': { default: _UPPER },
@@ -100,9 +131,12 @@ const ALL_MODULES = {
   './VECLOOKUPS.js': { default: _VECLOOKUPS },
   './VECSEARCH.js': { default: _VECSEARCH },
   './VLOOKUP.js': { default: _VLOOKUP },
+  './WEEKDAY.js': { default: _WEEKDAY },
+  './WEEKNUM.js': { default: _WEEKNUM },
   './WEBSITE.js': { default: _WEBSITE },
   './XLOOKUP.js': { default: _XLOOKUP },
   './XLS.js': { default: _XLS },
+  './YEAR.js': { default: _YEAR },
 };
 
 function shouldIgnoreFormulaFile(key) {
@@ -250,12 +284,13 @@ export function buildFormulaContext(engine, executionContext) {
       try {
         if (options && options.pendingFormulaDependency) {
           const statusText = String(
-            options.pendingFormulaDependencyMessage || 'Waiting for formula result',
+            options.pendingFormulaDependencyMessage ||
+              runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FORMULA_RESULT),
           );
           if (engine && typeof engine.setDisplayPlaceholder === 'function') {
             engine.setDisplayPlaceholder(options, statusText);
           }
-          return '...';
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         }
         const effectPolicy =
           definition.effectPolicy && typeof definition.effectPolicy === 'object'

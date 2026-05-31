@@ -35,6 +35,14 @@ import {
   normalizeChannelAttachment,
   resolveAttachmentFromWorkbookStorage,
 } from '../../attachment-cell.js';
+import {
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 const FACEBOOK_GRAPH_VERSION = 'v23.0';
 const FACEBOOK_CONNECTOR_ID = 'facebook';
@@ -535,7 +543,7 @@ async function updateFacebookChannelAfterOauth({
       channelId: session.channelId,
       pageId,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
   const grant = await upsertOauthGrant({
     provider: 'facebook',
@@ -555,7 +563,7 @@ async function updateFacebookChannelAfterOauth({
       userAccessToken: normalizeText(userAccessToken),
       userTokenExpiresAt: normalizeText(userTokenExpiresAt),
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
 
@@ -644,9 +652,9 @@ async function consumeFacebookOAuthCallback(req) {
   if (!session) {
     const message = 'Facebook authorization session is missing or expired.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: buildProviderOauthStatusRedirect('facebook', 'error', '', message),
+      redirectPath: buildProviderOauthStatusRedirect('facebook', PROVIDER_OAUTH_RESULT_STATUSES.ERROR, '', message),
     };
   }
 
@@ -657,18 +665,18 @@ async function consumeFacebookOAuthCallback(req) {
       'Facebook authorization failed',
     );
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('facebook', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('facebook', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
   if (!code) {
     const message = 'Facebook authorization code is missing.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('facebook', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('facebook', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
@@ -718,9 +726,9 @@ async function consumeFacebookOAuthCallback(req) {
       userTokenExpiresAt,
     });
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('facebook', session, 'success', message),
+      redirectPath: resolveProviderOauthResultRedirect('facebook', session, PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS, message),
     };
   } catch (error) {
     const message = formatNestedError(error) || 'Facebook OAuth connect failed';
@@ -732,9 +740,9 @@ async function consumeFacebookOAuthCallback(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('facebook', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('facebook', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 }
@@ -839,13 +847,9 @@ async function resolveFacebookFormulaInvocation(source) {
   const stateId = buildFacebookFormulaStateId(input);
 
   if (!kind) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: 'Facebook formula invocation is missing kind',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -883,9 +887,7 @@ async function resolveFacebookFormulaInvocation(source) {
         channelId: normalizeText(channel && channel.id),
         postId: previousPostId,
       });
-      return {
-        pending: false,
-        state: 'resolved',
+      return buildResolvedFormulaResult({
         computedValue: previousPostId,
         displayValue: previousPostId,
         record: {
@@ -895,7 +897,7 @@ async function resolveFacebookFormulaInvocation(source) {
           channelLabel,
           postId: previousPostId,
         },
-      };
+      });
     }
 
     const result = await sendFacebookMessage({
@@ -941,13 +943,11 @@ async function resolveFacebookFormulaInvocation(source) {
       postId,
     });
 
-    return {
-      pending: false,
-      state: 'resolved',
+    return buildResolvedFormulaResult({
       computedValue: postId,
       displayValue: postId,
       record,
-    };
+    });
   } catch (error) {
     const message = formatNestedError(error) || 'Facebook formula invocation failed';
     logFacebook('formula.failed', {
@@ -973,18 +973,14 @@ async function resolveFacebookFormulaInvocation(source) {
         },
       },
     });
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: message,
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
       record: {
         stateId,
         channelLabel,
         error: message,
       },
-    };
+    });
   }
 }
 
@@ -1037,7 +1033,7 @@ const FACEBOOK_HANDLER = defineChannelHandler({
         method === 'GET'
       ) {
         const result = await consumeFacebookOAuthCallback(req);
-        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.statusCode = result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(
           renderOauthResultPage('Facebook', result.status, result.message, result.redirectPath),

@@ -1,3 +1,10 @@
+import {
+  ACTION_REQUEST_STATUSES,
+  RUNTIME_STATUS_CODES,
+  isRuntimeInvocationPending,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
+
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -19,9 +26,19 @@ function isInteractionRequestKind(value) {
 function normalizeActionDisplayText(value, fallback = '') {
   const text = normalizeText(value);
   if (!text) return fallback;
-  if (/^Waiting for review$/i.test(text)) return 'Check result';
-  if (/^Waiting for file attachment$/i.test(text)) return 'Add file';
-  if (/^Waiting for confirmation(?:\s*\(.+\))?$/i.test(text)) return 'Confirm or cancel';
+  const normalized = text.toLowerCase();
+  if (normalized === 'waiting for review') {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT);
+  }
+  if (normalized === 'waiting for file attachment') {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.ADD_FILE);
+  }
+  if (
+    normalized === 'waiting for confirmation' ||
+    normalized.startsWith('waiting for confirmation (')
+  ) {
+    return runtimeStatusText(RUNTIME_STATUS_CODES.CONFIRM_OR_CANCEL);
+  }
   return text;
 }
 
@@ -56,8 +73,8 @@ function getResolvedActionRequestDisplayValue(request) {
   const source = asPlainObject(request);
   const result = asPlainObject(source.result);
   const status = normalizeText(source.status).toLowerCase();
-  if (status === 'confirmed') return 'Confirmed';
-  if (status === 'cancelled') return 'Rejected';
+  if (status === ACTION_REQUEST_STATUSES.CONFIRMED) return 'Confirmed';
+  if (status === ACTION_REQUEST_STATUSES.CANCELLED) return 'Rejected';
   return (
     normalizeText(result.finalDisplayValue) ||
     normalizeText(source.statusText) ||
@@ -72,7 +89,10 @@ export async function resolveActionFormulaInvocation(input) {
     return {
       pending: true,
       computedValue: '',
-      displayValue: normalizeActionDisplayText(source.statusText, 'Check result'),
+      displayValue: normalizeActionDisplayText(
+        source.statusText,
+        runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
+      ),
     };
   }
 
@@ -80,7 +100,7 @@ export async function resolveActionFormulaInvocation(input) {
   const normalizedRequest = asPlainObject(request);
   const kind = normalizeText(normalizedRequest.kind || source.kind).toLowerCase() || 'confirm';
   const status = normalizeText(normalizedRequest.status).toLowerCase();
-  if (status === 'confirmed') {
+  if (status === ACTION_REQUEST_STATUSES.CONFIRMED) {
     return {
       pending: false,
       computedValue: getResolvedActionRequestValue(normalizedRequest),
@@ -88,7 +108,7 @@ export async function resolveActionFormulaInvocation(input) {
       request: normalizedRequest,
     };
   }
-  if (status === 'cancelled') {
+  if (status === ACTION_REQUEST_STATUSES.CANCELLED) {
     return {
       pending: false,
       computedValue: kind === 'confirm' ? false : '',
@@ -106,7 +126,9 @@ export async function resolveActionFormulaInvocation(input) {
           source.title ||
           source.actionTitle ||
           source.statusText,
-        isInteractionRequestKind(kind) ? 'Check result' : 'Confirm or cancel',
+        isInteractionRequestKind(kind)
+          ? runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT)
+          : runtimeStatusText(RUNTIME_STATUS_CODES.CONFIRM_OR_CANCEL),
       ),
     request: normalizedRequest,
   };
@@ -120,7 +142,7 @@ export function applyActionFormulaRuntimeMeta(result, runtimeMeta) {
   if (Object.prototype.hasOwnProperty.call(output, 'displayValue')) {
     target.displayValue = normalizeText(output.displayValue);
   }
-  if (output.pending) {
+  if (isRuntimeInvocationPending(output)) {
     const previous = asPlainObject(target.actionFormulaInvocation);
     const request = asPlainObject(output.request);
     target.actionFormulaInvocation = {
@@ -137,7 +159,7 @@ export function applyActionFormulaRuntimeMeta(result, runtimeMeta) {
       statusText:
         normalizeActionDisplayText(
           output.displayValue || previous.statusText,
-          'Check result',
+          runtimeStatusText(RUNTIME_STATUS_CODES.CHECK_RESULT),
         ),
       title:
         normalizeText(request.payload && request.payload.title) ||

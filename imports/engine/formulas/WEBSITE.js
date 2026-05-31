@@ -1,6 +1,15 @@
 import { defineFormula } from './definition.js';
 import { buildPromptFileName } from './prompt-file-name.js';
 import { createFormulaMultiValue } from '../formula-value.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  getAttachmentLifecycle,
+} from '../../lib/cell-state.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../attachment-source.js';
 
 const WEBSITE_ASSET_PLACEHOLDER_PREFIX = '{{WEBSITE_ASSET:';
 
@@ -9,17 +18,7 @@ function normalizeText(value) {
 }
 
 function parseAttachmentSource(rawValue, engine) {
-  if (engine && typeof engine.parseAttachmentSource === 'function') {
-    return engine.parseAttachmentSource(rawValue);
-  }
-  const raw = String(rawValue == null ? '' : rawValue);
-  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
-  try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return parseAttachmentSourceValue(rawValue, engine);
 }
 
 function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
@@ -36,8 +35,7 @@ function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
   const attachment = parseAttachmentSource(value, engine);
   if (
     attachment &&
-    attachment.pending !== true &&
-    attachment.converting !== true
+    getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.MATERIALIZED
   ) {
     return value;
   }
@@ -271,22 +269,20 @@ export default defineFormula({
     const fileName = buildPromptFileName(description, 'html', cellId || 'website');
     const appliedResult = getAppliedAttachmentResult(options, sheetId, cellId, engine);
     if (appliedResult) return appliedResult;
+    const pendingAttachmentSource = buildAttachmentSourceValue({
+      name: fileName,
+      type: 'text/html; charset=utf-8',
+      content: '',
+      generated: true,
+      generatedAs: 'WEBSITE',
+      websiteContextArtifacts: artifacts,
+      pending: true,
+      artifactStatus: ARTIFACT_STATUSES.GENERATING,
+      startedAt: new Date().toISOString(),
+    });
 
     if (options && options.collectDependenciesOnly) {
-      return (
-        '__ATTACHMENT__:' +
-        JSON.stringify({
-          name: fileName,
-          type: 'text/html; charset=utf-8',
-          content: '',
-          generated: true,
-          generatedAs: 'WEBSITE',
-          websiteContextArtifacts: artifacts,
-          pending: true,
-          statusText: 'Generating website...',
-          startedAt: new Date().toISOString(),
-        })
-      );
+      return pendingAttachmentSource;
     }
     if (
       !engine ||
@@ -317,6 +313,7 @@ export default defineFormula({
       }),
       fileName,
       websiteContextArtifacts: artifacts,
+      pendingAttachmentSource,
     });
   },
 });

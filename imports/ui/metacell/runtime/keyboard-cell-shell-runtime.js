@@ -13,6 +13,12 @@ import {
   resolveGridCellInputFromTarget,
 } from './grid-pointer-hit-test-runtime.js';
 
+export const AUDIO_PLAYBACK_STATES = Object.freeze({
+  IDLE: 'idle',
+  PLAYING: 'playing',
+  LOADING: 'loading',
+});
+
 function isCellOutputLinkTarget(target) {
   return !!(
     target &&
@@ -39,7 +45,7 @@ function getCallRecordingLoadingIcon() {
 
 function resetCallRecordingButton(button) {
   if (!button) return;
-  button.dataset.playState = 'idle';
+  button.dataset.playState = AUDIO_PLAYBACK_STATES.IDLE;
   button.innerHTML = getCallRecordingPlayIcon();
   button.setAttribute('aria-label', 'Play audio recording');
   button.setAttribute('title', 'Play audio recording');
@@ -50,7 +56,7 @@ function resetCallRecordingButton(button) {
 
 function setCallRecordingButtonPlaying(button) {
   if (!button) return;
-  button.dataset.playState = 'playing';
+  button.dataset.playState = AUDIO_PLAYBACK_STATES.PLAYING;
   button.innerHTML = getCallRecordingPauseIcon();
   button.setAttribute('aria-label', 'Pause audio recording');
   button.setAttribute('title', 'Pause audio recording');
@@ -97,7 +103,7 @@ function handleCallRecordingToggleClick(e) {
   var audio = new Audio(recordingUrl);
   activeCallRecordingAudio = audio;
   activeCallRecordingButton = button;
-  button.dataset.playState = 'loading';
+  button.dataset.playState = AUDIO_PLAYBACK_STATES.LOADING;
   button.innerHTML = getCallRecordingLoadingIcon();
   button.setAttribute('aria-label', 'Loading audio recording');
   button.setAttribute('title', 'Loading audio recording');

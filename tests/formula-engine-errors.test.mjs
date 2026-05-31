@@ -127,7 +127,8 @@ test('INTERACT keeps pending attachment previews pending inside runtime NEWFORMU
       content: '',
       generated: true,
       pending: true,
-      statusText: 'Generating image...',
+      generatedAs: 'IMAGE',
+      artifactStatus: 'generating',
     });
   const formulaEngine = createFormulaEngine(
     {

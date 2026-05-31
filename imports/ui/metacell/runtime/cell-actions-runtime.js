@@ -6,15 +6,17 @@ import {
   openAttachmentFilePreview,
 } from './attachment-preview-runtime.js';
 import {
-  resolveCellAttachment,
-} from './attachment-cell-facade.js';
+  CELL_ARTIFACT_LIFECYCLES,
+  getAttachmentLifecycle,
+  resolveCellUiProjection,
+} from './cell-ui-projection-runtime.js';
 import { clearAttachmentToPlaceholder } from './attachment-selection-facade.js';
 import { resolveGridCellInputFromPoint } from './grid-pointer-hit-test-runtime.js';
 import { resolveSelectionSourceCellId } from './selection-source-runtime.js';
 
 var FLOATING_CELL_ACTIONS_DESKTOP_SHOW_DELAY_MS = 500;
 var FLOATING_CELL_ACTIONS_WIDTH_PX = 22;
-var FLOATING_CELL_ACTIONS_HEIGHT_PX = 21;
+var FLOATING_CELL_ACTIONS_HEIGHT_PX = 22;
 var FLOATING_CELL_ACTIONS_HORIZONTAL_INSET_PX = 2;
 var FLOATING_CELL_ACTIONS_VERTICAL_INSET_PX = 2;
 
@@ -82,6 +84,13 @@ function isWebsiteAttachment(attachment) {
   return generatedAs === 'WEBSITE' || type.indexOf('text/html') === 0;
 }
 
+function isGeneratedMediaAttachment(attachment) {
+  var meta = attachment && typeof attachment === 'object' ? attachment : null;
+  if (!meta || meta.generated !== true) return false;
+  var type = String(meta.type || '').trim().toLowerCase();
+  return type.indexOf('image/') === 0 || type.indexOf('video/') === 0;
+}
+
 function canRunFormula(app, raw) {
   var text = String(raw || '');
   var activeCellId =
@@ -132,7 +141,13 @@ function readCellContextSnapshot(app, sheetId, cellId) {
   var raw = String(app.getRawCellValue(normalizedCellId) || '');
   var display = String(app.storage.getCellDisplayValue(sheetId, normalizedCellId) || '');
   var computed = String(app.storage.getCellComputedValue(sheetId, normalizedCellId) || '');
-  var attachment = resolveCellAttachment(app, sheetId, normalizedCellId);
+  var projection = resolveCellUiProjection(app, sheetId, normalizedCellId, {
+    rawValue: raw,
+    displayValue: display,
+    computedValue: computed,
+  });
+  var attachment = projection.materializedAttachment;
+  var canShowFileActions = projection.canShowFileActions;
   if (
     !attachment &&
     raw &&
@@ -145,6 +160,9 @@ function readCellContextSnapshot(app, sheetId, cellId) {
     var evaluatedAttachment = app.parseAttachmentSource(evaluatedComputed);
     if (evaluatedAttachment) {
       attachment = evaluatedAttachment;
+      canShowFileActions =
+        getAttachmentLifecycle(evaluatedAttachment) ===
+        CELL_ARTIFACT_LIFECYCLES.MATERIALIZED;
       if (!computed) computed = evaluatedComputed;
       if (!display) {
         display = String(
@@ -162,6 +180,7 @@ function readCellContextSnapshot(app, sheetId, cellId) {
     display: display,
     computed: computed,
     attachment: attachment,
+    canShowFileActions: canShowFileActions,
   };
 }
 
@@ -190,6 +209,7 @@ function getCellContext(app, input) {
     canConfigureAIResult: canConfigureAIResult(raw),
     channelBinding: channelBinding,
     attachment: attachment,
+    canShowFileActions: snapshot.canShowFileActions,
     downloadHref: String(downloadHref || '').trim(),
   };
 }
@@ -213,7 +233,9 @@ export function buildCellActionMenuItems(app, input) {
     if (context.downloadHref) {
       attachmentItems.push({ id: 'attachment-download', label: 'Download' });
     }
-    attachmentItems.push({ id: 'attachment-remove', label: 'Remove File' });
+    if (context.canShowFileActions) {
+      attachmentItems.push({ id: 'attachment-remove', label: 'Remove File' });
+    }
     return attachmentItems;
   }
 
@@ -310,6 +332,17 @@ export function buildCellActionMenuItems(app, input) {
     items.push({ id: 'view-brainstorm-session', label: 'View session' });
   }
   return items;
+}
+
+function hasFloatingCellActionMenuItems(app, input) {
+  try {
+    var context = getCellContext(app, input);
+    if (!context) return false;
+    if (isGeneratedMediaAttachment(context.attachment)) return false;
+    return buildCellActionMenuItems(app, input).length > 0;
+  } catch (_error) {
+    return true;
+  }
 }
 
 function buildMenuMarkup(items, level) {
@@ -504,12 +537,19 @@ function resolveFloatingCellActionsPosition(app, input) {
   }
 
   var left = Number(cellRect.right || 0) - width - horizontalInset;
+  var wrapRect =
+    app && app.tableWrap && app.tableWrap.getBoundingClientRect
+      ? app.tableWrap.getBoundingClientRect()
+      : null;
+  var rightBoundary = wrapRect ? Number(wrapRect.right || 0) - 8 : window.innerWidth - 8;
+  var menuWidth = 156;
+  var side = left + width + menuWidth <= rightBoundary ? 'right' : 'left';
   return {
     top: Number(cellRect.top || 0) + verticalInset,
     left: left,
     width: width,
     height: height,
-    side: 'left',
+    side: side,
   };
 }
 
@@ -600,6 +640,10 @@ export function ensureFloatingCellActions(app) {
 
 export function requestFloatingCellActionsHover(app, input) {
   if (!app || !input || !input.parentElement) return;
+  if (!hasFloatingCellActionMenuItems(app, input)) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
   if (!shouldDelayFloatingCellActionsHover()) {
     showFloatingCellActions(app, input, { skipHoverDelay: true });
     return;
@@ -637,6 +681,10 @@ export function showFloatingCellActions(app, input, options) {
     hideFloatingCellActions(app, { force: true });
     return;
   }
+  if (!hasFloatingCellActionMenuItems(app, input)) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
   if (!opts.skipHoverDelay && shouldDelayFloatingCellActionsHover()) {
     requestFloatingCellActionsHover(app, input);
     return;
@@ -667,6 +715,10 @@ export function syncFloatingCellActionsPosition(app) {
     typeof app.isEditingCell === 'function' &&
     app.isEditingCell(input)
   ) {
+    hideFloatingCellActions(app, { force: true });
+    return;
+  }
+  if (!hasFloatingCellActionMenuItems(app, input)) {
     hideFloatingCellActions(app, { force: true });
     return;
   }

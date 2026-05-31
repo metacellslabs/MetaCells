@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildCellActionMenuItems,
   requestFloatingCellActionsHover,
   resolveFloatingCellActionsEventInput,
   showFloatingCellActions,
   syncFloatingCellActionsPosition,
 } from '../imports/ui/metacell/runtime/cell-actions-runtime.js';
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 
 function createClassList(initialNames = []) {
   const values = new Set(initialNames);
@@ -52,6 +54,79 @@ function createMockInput(rect = {}) {
     parentElement: cell,
   };
 }
+
+function createAttachmentActionApp(attachmentSource) {
+  return {
+    activeSheetId: 'sheet-1',
+    grid: {},
+    activeInput: { id: 'P5' },
+    aiService: {
+      getMode() {
+        return 'manual';
+      },
+    },
+    getCellMeta() {
+      return null;
+    },
+    getRawCellValue(cellId) {
+      return cellId === 'P5' ? '=VIDEO(@A1)' : '';
+    },
+    parseAttachmentSource(value) {
+      return parseAttachmentSourceValue(value);
+    },
+    storage: {
+      getCellValue(sheetId, cellId) {
+        void sheetId;
+        return cellId === 'P5' ? '=VIDEO(@A1)' : '';
+      },
+      getCellDisplayValue(sheetId, cellId) {
+        void sheetId;
+        return cellId === 'P5' ? attachmentSource : '';
+      },
+      getCellComputedValue(sheetId, cellId) {
+        void sheetId;
+        return cellId === 'P5' ? attachmentSource : '';
+      },
+    },
+  };
+}
+
+function getActionIds(items) {
+  return items.map((item) => item.id);
+}
+
+test('cell action menu hides Remove File for generated video while it is generating', () => {
+  const pendingVideo =
+    '__ATTACHMENT__:{"name":"clip.mp4","type":"video/mp4","generated":true,"generatedAs":"VIDEO","pending":true,"artifactStatus":"generating"}';
+  const items = buildCellActionMenuItems(
+    createAttachmentActionApp(pendingVideo),
+    { id: 'P5' },
+  );
+
+  assert.equal(getActionIds(items).includes('attachment-remove'), false);
+});
+
+test('cell action menu hides Remove File for generated video with generating artifact status', () => {
+  const generatingVideo =
+    '__ATTACHMENT__:{"name":"clip.mp4","type":"video/mp4","generated":true,"generatedAs":"VIDEO","pending":false,"artifactStatus":"generating","downloadUrl":"/artifacts/video"}';
+  const items = buildCellActionMenuItems(
+    createAttachmentActionApp(generatingVideo),
+    { id: 'P5' },
+  );
+
+  assert.equal(getActionIds(items).includes('attachment-remove'), false);
+});
+
+test('cell action menu keeps Remove File for regular attachments', () => {
+  const uploadedFile =
+    '__ATTACHMENT__:{"name":"notes.txt","type":"text/plain","content":"hello"}';
+  const items = buildCellActionMenuItems(
+    createAttachmentActionApp(uploadedFile),
+    { id: 'P5' },
+  );
+
+  assert.equal(getActionIds(items).includes('attachment-remove'), true);
+});
 
 test('desktop hover delays floating cell actions visibility', async () => {
   const previousWindow = globalThis.window;

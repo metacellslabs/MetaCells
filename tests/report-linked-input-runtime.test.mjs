@@ -8,6 +8,7 @@ import {
   createLinkedReportInputElement,
   refreshLinkedReportInputValue,
 } from '../imports/ui/metacell/runtime/report-linked-input-runtime.js';
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 import { parseSelectDisplayValue } from '../imports/engine/formulas/select-runtime.js';
 
 function tick() {
@@ -455,9 +456,7 @@ test('createLinkedReportFileElement uses the cell thumbnail for inline report im
         },
       },
       parseAttachmentSource(raw) {
-        const value = String(raw || '');
-        if (!value.startsWith('__ATTACHMENT__:')) return null;
-        return JSON.parse(value.slice('__ATTACHMENT__:'.length));
+        return parseAttachmentSourceValue(raw);
       },
     });
 
@@ -470,6 +469,52 @@ test('createLinkedReportFileElement uses the cell thumbnail for inline report im
     const previewImage = imageFrame.children[0];
 
     assert.equal(previewImage.src, '/artifacts/cell-thumb');
+  } finally {
+    global.document = originalDocument;
+  }
+});
+
+test('createLinkedReportFileElement does not render pending generated image as a file preview', () => {
+  const originalDocument = global.document;
+  global.document = {
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  try {
+    const app = createReportApp({
+      storage: {
+        getCellValue() {
+          return '=IMAGE("poster")';
+        },
+        getCellComputedValue() {
+          return '__ATTACHMENT__:{"name":"poster.png","type":"image/png","generated":true,"generatedAs":"IMAGE","pending":false,"artifactStatus":"generating","downloadUrl":"/artifacts/original","previewUrl":"/artifacts/original"}';
+        },
+        getCellDisplayValue() {
+          return 'Generating image...';
+        },
+        getCellMeta() {
+          return null;
+        },
+        storage: {
+          getCellRecord() {
+            return null;
+          },
+        },
+      },
+    });
+
+    const shell = createLinkedReportFileElement(app, {
+      sheetId: 'sheet-1',
+      cellId: 'A1',
+      placeholder: 'Select poster',
+    });
+
+    assert.equal(shell.className, 'report-file-shell');
+    assert.equal(shell.children.length, 1);
+    assert.equal(shell.children[0].className, 'report-file-button');
+    assert.equal(shell.children[0].textContent, 'Select poster');
   } finally {
     global.document = originalDocument;
   }

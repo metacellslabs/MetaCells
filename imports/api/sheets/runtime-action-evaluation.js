@@ -2,6 +2,7 @@ import {
   applyActionFormulaRuntimeMeta,
   resolveActionFormulaInvocation,
 } from '../actions/formula-runtime.js';
+import { isRuntimeInvocationPending } from '../../lib/cell-state.js';
 
 function asPlainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -15,8 +16,7 @@ export async function resolvePendingRuntimeActionInvocation(runtimeMeta, context
   const target = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : null;
   if (
     !target ||
-    !target.actionFormulaInvocation ||
-    target.actionFormulaInvocation.pending !== true
+    !isRuntimeInvocationPending(target.actionFormulaInvocation)
   ) {
     return null;
   }

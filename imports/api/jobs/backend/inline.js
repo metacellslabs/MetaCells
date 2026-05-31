@@ -1,4 +1,5 @@
 import { debugLog } from '../../../lib/debug-log.js';
+import { JOB_STATUS } from '../constants.js';
 import {
   createDeliveryHandle,
   createJobsBackendCapabilities,
@@ -164,7 +165,7 @@ export function getJobsBackendCapabilities() {
 export function getActiveJobsSelector() {
   return {
     status: {
-      $in: ['queued', 'retrying', 'running'],
+      $in: [JOB_STATUS.QUEUED, JOB_STATUS.RETRYING, JOB_STATUS.RUNNING],
     },
   };
 }
@@ -172,7 +173,7 @@ export function getActiveJobsSelector() {
 export function buildJobCancellationUpdate(now = new Date(), reason = 'Cancelled manually') {
   return {
     $set: {
-      status: 'cancelled',
+      status: JOB_STATUS.CANCELLED,
       updatedAt: now,
       completedAt: now,
       lastError: String(reason || 'Cancelled manually'),

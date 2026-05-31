@@ -3,6 +3,14 @@ import { attachSheetEventSubscription } from './sheet-events-runtime.js';
 import { setupCellPrefixMenus } from './cell-prefix-menu-runtime.js';
 import { setupCellRunStatusPopover } from './cell-run-status-popover-runtime.js';
 import { setupManualRunControls } from './manual-run-controls-runtime.js';
+import {
+  hasSavedSheetActiveCell,
+  hasSavedSheetScrollPosition,
+  restoreSheetActiveCell,
+  restoreSheetScrollPosition,
+  restoreSheetScrollPositionSoon,
+  setupSheetScrollPositionPersistence,
+} from './sheet-scroll-position-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 
 function shouldRunStartupRecompute(app) {
@@ -75,7 +83,9 @@ export function setupSpreadsheetAppBootstrap(app) {
     app.setupReportControls();
   }
   app.applyActiveSheetLayout();
+  restoreSheetScrollPosition(app, app.activeSheetId);
   app.renderCurrentSheetFromStorage();
+  restoreSheetActiveCell(app, app.activeSheetId);
   if (typeof app.publishUiState === 'function') {
     app.publishUiState({ immediate: true });
   }
@@ -107,6 +117,7 @@ export function setupSpreadsheetAppInteractive(app) {
   setupCellPrefixMenus(app);
   setupCellRunStatusPopover(app);
   setupManualRunControls(app);
+  setupSheetScrollPositionPersistence(app);
   if (typeof app.detachSheetEventSubscription === 'function') {
     app.detachSheetEventSubscription();
   }
@@ -117,9 +128,22 @@ export function setupSpreadsheetAppInteractive(app) {
   if (app.isReportActive()) {
     app.setupReportControls();
   }
-  if (typeof app.ensureActiveCell === 'function') {
+  var hasInitialScrollPosition = hasSavedSheetScrollPosition(
+    app,
+    app.activeSheetId,
+  );
+  var hasInitialActiveCell = hasSavedSheetActiveCell(app, app.activeSheetId);
+  if (hasInitialActiveCell && !app.activeInput) {
+    restoreSheetActiveCell(app, app.activeSheetId);
+  }
+  if (
+    !hasInitialScrollPosition &&
+    !hasInitialActiveCell &&
+    typeof app.ensureActiveCell === 'function'
+  ) {
     app.ensureActiveCell();
   }
+  restoreSheetScrollPositionSoon(app, app.activeSheetId);
   if (typeof app.publishUiState === 'function') {
     app.publishUiState({ immediate: true });
   }

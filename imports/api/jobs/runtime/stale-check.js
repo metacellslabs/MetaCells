@@ -1,5 +1,6 @@
 import { Jobs } from '../store.js';
 import { JOB_STATUS } from '../constants.js';
+import { RUNTIME_STALE_JOB_STATUSES } from '../../../lib/cell-state.js';
 
 const latestCellJobTokenByKey = new Map();
 const RUNTIME_CELL_JOB_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
@@ -144,7 +145,7 @@ export function findStaleCellJobByRuntimeToken(job) {
     return {
       _id: String(latest.jobId || ''),
       dedupeKey: String(latest.dedupeKey || ''),
-      status: 'runtime-latest',
+      status: RUNTIME_STALE_JOB_STATUSES.RUNTIME_LATEST,
       sourceVersion: latestSourceVersion,
       createdAt: latest.createdAtMs ? new Date(latest.createdAtMs) : null,
       runtimeToken: String(latest.token || ''),

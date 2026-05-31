@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
-import { App } from '../imports/ui/app/App.jsx';
-import { AuthProvider } from '../imports/ui/app/auth.jsx';
-import { RouterProvider } from '../imports/ui/app/router.jsx';
+import { App } from '@ui/app/App.jsx';
+import { AuthProvider } from '@ui/app/auth.jsx';
+import { RouterProvider } from '@ui/app/router.jsx';
 import './main.css';
 
 const DEFAULT_BOOTSTRAP_THEME = 'minimal';

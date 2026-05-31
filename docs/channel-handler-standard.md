@@ -6,6 +6,8 @@ For the full implementation workflow, file map, OAuth flow, naming rules, testin
 
 The legacy runtime still uses handler methods such as `testConnection`, `send`, `poll`, `normalizeEvent`, and `search`, but those handlers now sit beneath the universal channel layer documented in [universal-channel-architecture.md](/Users/zentelechia/projects/MetaCells/app/docs/universal-channel-architecture.md).
 
+Status handling for new handlers must follow [channel-provider-status-contract-rfc.md](/Users/zentelechia/projects/MetaCells/app/docs/channel-provider-status-contract-rfc.md): provider-native status strings stay at the boundary or in raw metadata, while app logic branches on normalized status enums.
+
 ## Runtime Contract
 
 Current server handlers expose:
@@ -15,6 +17,20 @@ Current server handlers expose:
 - `poll({ channel, settings })`
 - `normalizeEvent({ channel, eventType, payload })`
 - `search({ channel, settings, query, options })`
+
+## Status Contract
+
+Handlers must keep status domains separate:
+
+- provider raw status: exact provider payload values, stored only as raw metadata such as `providerStatusRaw`;
+- provider normalized status: provider-specific values mapped into app-owned enums;
+- channel auth state: account readiness and OAuth/auth failures;
+- channel delivery status: queued/sent/delivered/failed delivery lifecycle;
+- channel operation status: app-owned execution lifecycle;
+- workbook cell state: only through `CELL_STATUSES` and `getCellStatusName(...)`;
+- runtime label text: only through `runtimeStatusText(RUNTIME_STATUS_CODES.KEY, context)`.
+
+Do not branch on provider raw strings outside a boundary normalizer. Do not derive workbook cell state from display text, provider text, or `statusText`.
 
 The universal layer maps those primitives to business-facing operations such as:
 

@@ -35,6 +35,14 @@ import {
   markOauthChannelConnected,
   markOauthChannelError,
 } from '../oauth-channel-state.js';
+import {
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
 
 const LINKEDIN_AUTHORIZE_URL = 'https://www.linkedin.com/oauth/v2/authorization';
@@ -907,7 +915,7 @@ async function updateLinkedInChannelAfterOauth({
       authorUrn,
       avatarUrl,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
 
   const grant = await upsertOauthGrant({
@@ -928,7 +936,7 @@ async function updateLinkedInChannelAfterOauth({
       authorUrn,
       avatarUrl,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
 
@@ -1020,9 +1028,9 @@ async function consumeLinkedInOAuthCallback(req) {
   if (!session) {
     const message = 'LinkedIn authorization session is missing or expired.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: buildProviderOauthStatusRedirect('linkedin', 'error', '', message),
+      redirectPath: buildProviderOauthStatusRedirect('linkedin', PROVIDER_OAUTH_RESULT_STATUSES.ERROR, '', message),
     };
   }
 
@@ -1033,12 +1041,12 @@ async function consumeLinkedInOAuthCallback(req) {
       'LinkedIn authorization failed',
     );
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
       redirectPath: resolveProviderOauthResultRedirect(
         'linkedin',
         session,
-        'error',
+        PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
         message,
       ),
     };
@@ -1047,12 +1055,12 @@ async function consumeLinkedInOAuthCallback(req) {
   if (!code) {
     const message = 'LinkedIn authorization code is missing.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
       redirectPath: resolveProviderOauthResultRedirect(
         'linkedin',
         session,
-        'error',
+        PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
         message,
       ),
     };
@@ -1077,12 +1085,12 @@ async function consumeLinkedInOAuthCallback(req) {
       tokenPayload,
     });
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
       redirectPath: resolveProviderOauthResultRedirect(
         'linkedin',
         session,
-        'success',
+        PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
         message,
       ),
     };
@@ -1096,12 +1104,12 @@ async function consumeLinkedInOAuthCallback(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
       redirectPath: resolveProviderOauthResultRedirect(
         'linkedin',
         session,
-        'error',
+        PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
         message,
       ),
     };
@@ -1219,13 +1227,9 @@ async function resolveLinkedInFormulaInvocation(source) {
   const stateId = buildLinkedInFormulaStateId(input);
 
   if (!kind) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: 'LinkedIn formula invocation is missing kind',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -1263,9 +1267,7 @@ async function resolveLinkedInFormulaInvocation(source) {
           },
         },
       });
-      return {
-        pending: false,
-        state: 'resolved',
+      return buildResolvedFormulaResult({
         computedValue: displayValue,
         displayValue,
         spillMatrix,
@@ -1275,7 +1277,7 @@ async function resolveLinkedInFormulaInvocation(source) {
           channelLabel,
           pages,
         },
-      };
+      });
     }
 
     const authorInput = normalizeText(
@@ -1305,9 +1307,7 @@ async function resolveLinkedInFormulaInvocation(source) {
         channelId: normalizeText(channel && channel.id),
         postId: previousPostId,
       });
-      return {
-        pending: false,
-        state: 'resolved',
+      return buildResolvedFormulaResult({
         computedValue: previousPostId,
         displayValue: previousPostId,
         record: {
@@ -1317,7 +1317,7 @@ async function resolveLinkedInFormulaInvocation(source) {
           channelLabel,
           postId: previousPostId,
         },
-      };
+      });
     }
 
     const result = await sendLinkedInMessage({
@@ -1372,13 +1372,11 @@ async function resolveLinkedInFormulaInvocation(source) {
       postId,
     });
 
-    return {
-      pending: false,
-      state: 'resolved',
+    return buildResolvedFormulaResult({
       computedValue: postId,
       displayValue: postId,
       record,
-    };
+    });
   } catch (error) {
     const message = formatNestedError(error) || 'LinkedIn formula invocation failed';
     logLinkedIn('formula.failed', {
@@ -1403,18 +1401,14 @@ async function resolveLinkedInFormulaInvocation(source) {
         },
       },
     });
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: message,
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
       record: {
         stateId,
         channelLabel,
         error: message,
       },
-    };
+    });
   }
 }
 
@@ -1467,7 +1461,7 @@ const LINKEDIN_HANDLER = defineChannelHandler({
         method === 'GET'
       ) {
         const result = await consumeLinkedInOAuthCallback(req);
-        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.statusCode = result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(
           renderOauthResultPage('LinkedIn', result.status, result.message, result.redirectPath),

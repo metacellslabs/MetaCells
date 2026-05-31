@@ -1,3 +1,13 @@
+import {
+  ARTIFACT_LIFECYCLES,
+  RUNTIME_STATUS_CODES,
+  getAttachmentLifecycle,
+  isRuntimeInvocationPending,
+  isRuntimePendingPlaceholder,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
+import { parseAttachmentSourceValue } from '../attachment-source.js';
+
 function normalizeVirtualFormulaName(value) {
   return String(value == null ? '' : value)
     .trim()
@@ -15,52 +25,36 @@ function normalizeVirtualFormulaStatusText(value, fallback) {
 }
 
 function isVirtualFormulaPendingPlaceholder(value) {
-  var text = String(value == null ? '' : value).trim();
-  return text === '...' || text === '(manual: click Update)';
+  return isRuntimePendingPlaceholder(value);
 }
 
 function parseRuntimeAttachmentPlaceholder(value) {
-  var text = String(value == null ? '' : value).trim();
-  if (!text || text.indexOf('__ATTACHMENT__:') !== 0) return null;
-  try {
-    var parsed = JSON.parse(text.slice('__ATTACHMENT__:'.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return parseAttachmentSourceValue(value);
 }
 
 function isPendingRuntimeAttachmentPlaceholder(value) {
   var attachment = parseRuntimeAttachmentPlaceholder(value);
   return !!(
     attachment &&
-    (attachment.pending === true || attachment.converting === true)
-  );
-}
-
-function isPendingRuntimeInvocation(invocation) {
-  return !!(
-    invocation &&
-    typeof invocation === 'object' &&
-    invocation.pending === true
+    getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING
   );
 }
 
 function getRuntimeFormulaWaitingOn(runtimeMeta, fallback) {
   var meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : {};
-  if (isPendingRuntimeInvocation(meta.actionFormulaInvocation)) {
+  if (isRuntimeInvocationPending(meta.actionFormulaInvocation)) {
     return ['human.action'];
   }
-  if (isPendingRuntimeInvocation(meta.channelFormulaInvocation)) {
+  if (isRuntimeInvocationPending(meta.channelFormulaInvocation)) {
     return ['channel.invoke'];
   }
-  if (isPendingRuntimeInvocation(meta.shortlinkFormulaInvocation)) {
+  if (isRuntimeInvocationPending(meta.shortlinkFormulaInvocation)) {
     return ['shortlink.create'];
   }
   if (meta.scheduleFormulaInvocation && typeof meta.scheduleFormulaInvocation === 'object') {
     return ['schedule.create'];
   }
-  if (isPendingRuntimeInvocation(meta.virtualFormulaInvocation)) {
+  if (isRuntimeInvocationPending(meta.virtualFormulaInvocation)) {
     return Array.isArray(meta.virtualFormulaInvocation.waitingOn)
       ? meta.virtualFormulaInvocation.waitingOn.slice()
       : ['virtual-formula.run'];
@@ -71,10 +65,10 @@ function getRuntimeFormulaWaitingOn(runtimeMeta, fallback) {
 function shouldPromoteRuntimeFormulaCellOutputToRun(engine, output, value, runtimeMeta) {
   var meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : {};
   if (
-    isPendingRuntimeInvocation(meta.actionFormulaInvocation) ||
-    isPendingRuntimeInvocation(meta.channelFormulaInvocation) ||
-    isPendingRuntimeInvocation(meta.shortlinkFormulaInvocation) ||
-    isPendingRuntimeInvocation(meta.virtualFormulaInvocation) ||
+    isRuntimeInvocationPending(meta.actionFormulaInvocation) ||
+    isRuntimeInvocationPending(meta.channelFormulaInvocation) ||
+    isRuntimeInvocationPending(meta.shortlinkFormulaInvocation) ||
+    isRuntimeInvocationPending(meta.virtualFormulaInvocation) ||
     (meta.scheduleFormulaInvocation && typeof meta.scheduleFormulaInvocation === 'object')
   ) {
     return true;
@@ -135,7 +129,7 @@ function promoteRuntimeFormulaCellOutputToRun(
   if (!meta) return;
   var statusText = normalizeVirtualFormulaStatusText(
     meta.displayValue,
-    'Waiting for formula result',
+    runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FORMULA_RESULT),
   );
   meta.displayValue = statusText;
   meta.virtualFormulaInvocation = {
@@ -1071,7 +1065,7 @@ export const virtualFormulaMethods = {
           : {};
       var installedRuntimeMeta = this.getRuntimeMeta(options);
       if (installedRuntimeMeta) {
-        installedRuntimeMeta.displayValue = 'Waiting for formula result';
+        installedRuntimeMeta.displayValue = runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FORMULA_RESULT);
         installedRuntimeMeta.virtualFormulaInvocation = {
           pending: true,
           definitionId: String(definition.definitionId || '').trim(),
@@ -1083,11 +1077,11 @@ export const virtualFormulaMethods = {
           invocationFormula: String(
             this.storageService.getCellValue(callerSheetId, callerCellId) || '',
           ),
-          statusText: 'Waiting for formula result',
+          statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FORMULA_RESULT),
           waitingOn: ['virtual-formula.run'],
         };
       }
-      return '...';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     var outputs = getVirtualFormulaOutputs(definition);
     var primaryOutput = outputs.length ? outputs[0] : null;
@@ -1107,7 +1101,7 @@ export const virtualFormulaMethods = {
       definitionCellId: String(definition && definition.cellId || '').trim().toUpperCase(),
       outputKind: primaryOutput ? String(primaryOutput.kind || '') : '',
       args: Array.isArray(args) ? args.slice() : [],
-      statusText: 'Waiting for AI response',
+      statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE),
     };
     nextOptions.dependencyCollector = createVirtualFormulaDependencyCollector();
     var instanceStack = {};
@@ -1173,7 +1167,7 @@ export const virtualFormulaMethods = {
       if (outputResult && outputResult.mode === 'async') {
         if (runtimeMeta) {
           runtimeMeta.spillMatrix = [];
-          runtimeMeta.displayValue = 'Waiting for AI response';
+          runtimeMeta.displayValue = runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE);
           runtimeMeta.virtualFormulaInvocation = {
             pending: true,
             definitionName: String(definition.name || '').trim(),
@@ -1197,11 +1191,11 @@ export const virtualFormulaMethods = {
             invocationFormula: String(
               this.storageService.getCellValue(callerSheetId, callerCellId) || '',
             ),
-            statusText: 'Waiting for AI response',
+            statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE),
             waitingOn: ['ai.request_chat'],
           };
         }
-        return '...';
+        return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
       }
       return '';
     }

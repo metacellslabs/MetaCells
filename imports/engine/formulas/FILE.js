@@ -1,4 +1,5 @@
 import { defineFormula } from './definition.js';
+import { buildAttachmentSourceValue } from '../attachment-source.js';
 
 function normalizeGeneratedFileName(name, generatedAs) {
   const raw = String(name == null ? '' : name).trim();
@@ -97,6 +98,6 @@ export default defineFormula({
       attachment.generatedAs = generatedAs;
     }
 
-    return '__ATTACHMENT__:' + JSON.stringify(attachment);
+    return buildAttachmentSourceValue(attachment);
   },
 });

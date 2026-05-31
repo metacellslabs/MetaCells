@@ -4,6 +4,7 @@ import {
   createDeliveryHandle,
   createJobsBackendCapabilities,
 } from './contract.js';
+import { JOB_STATUS } from '../constants.js';
 import { getDefaultNatsUrl } from '../../../../lib/service-defaults.js';
 
 const {
@@ -679,7 +680,7 @@ export function getJobsBackendCapabilities() {
 export function getActiveJobsSelector() {
   return {
     status: {
-      $in: ['queued', 'retrying', 'running'],
+      $in: [JOB_STATUS.QUEUED, JOB_STATUS.RETRYING, JOB_STATUS.RUNNING],
     },
   };
 }
@@ -690,7 +691,7 @@ export function buildJobCancellationUpdate(
 ) {
   return {
     $set: {
-      status: 'cancelled',
+      status: JOB_STATUS.CANCELLED,
       updatedAt: now,
       completedAt: now,
       lastError: String(reason || 'Cancelled manually'),

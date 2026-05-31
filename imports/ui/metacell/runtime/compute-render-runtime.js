@@ -12,6 +12,11 @@ import {
 } from './grid-cell-runtime.js';
 import { shouldReplaceEditingProgressInput } from './grid-manager.js';
 import { speakText } from './browser-runtime.js';
+import {
+  CONFIRMATION_LINK_STATUSES,
+  getCellStatusName,
+  CELL_STATUSES,
+} from '../../../lib/cell-state.js';
 
 function isSpeakFormulaRaw(rawValue) {
   return /^\s*=\s*SPEAK\s*\(/i.test(String(rawValue || ''));
@@ -33,11 +38,11 @@ function getConfirmationCellLink(model, normalizedSheetId, normalizedCellId) {
     cellId: normalizedCellId,
     label: displayValue,
     status:
-      status === 'confirmed'
-        ? 'confirmed'
-        : status === 'rejected'
-          ? 'rejected'
-          : 'pending',
+      status === CONFIRMATION_LINK_STATUSES.CONFIRMED
+        ? CONFIRMATION_LINK_STATUSES.CONFIRMED
+        : status === CONFIRMATION_LINK_STATUSES.REJECTED
+          ? CONFIRMATION_LINK_STATUSES.REJECTED
+          : CONFIRMATION_LINK_STATUSES.PENDING,
   };
 }
 
@@ -59,7 +64,10 @@ function syncSpeakFormulaPlayback(app, model) {
     return;
   }
   if (model.showFormulas || model.attachment || model.errorHint) return;
-  if (String(model.cellState || '').toLowerCase() !== 'resolved') return;
+  if (
+    String(model.cellState || '').toLowerCase() !==
+    getCellStatusName(CELL_STATUSES.RESOLVED)
+  ) return;
   var text = String(
     model.storedComputed || model.displayValue || '',
   ).trim();
@@ -143,10 +151,7 @@ export function buildRenderSignature(app, model) {
       model.attachment && model.attachment.type
         ? String(model.attachment.type)
         : '',
-    attachmentPending:
-      !!(model.attachment && model.attachment.pending === true),
-    attachmentConverting:
-      !!(model.attachment && model.attachment.converting === true),
+    attachmentLifecycle: String(model.attachmentLifecycle || ''),
     attachmentHasContent:
       !!(
         model.attachment &&
@@ -413,6 +418,7 @@ export function applyComputedCellRender(app, input, options) {
       attachment: model.attachment,
       aiSkeleton: model.showAISkeleton,
       aiSkeletonVariant: model.aiSkeletonVariant,
+      systemMessage: !!model.isSystemMessageDisplay,
       error: !!model.errorHint,
       errorTitle: model.errorHint,
       state: model.cellState,

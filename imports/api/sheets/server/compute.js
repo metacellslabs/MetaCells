@@ -43,8 +43,25 @@ import {
   isGeneratedAIResultSource,
 } from '../../../lib/ai-formula.js';
 import { deriveCellComputeRuntimeStatus } from '../../../lib/compute-runtime-status.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  VIRTUAL_FORMULA_RUN_STATUSES,
+  getAttachmentLifecycle,
+  getCellStatusName,
+  isRuntimeInvocationPending,
+  isRuntimePendingPlaceholder,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
+import {
+  RUNTIME_VALUE_MARKERS,
+  buildCellRuntimePatch,
+} from '../../../lib/runtime-results.js';
 import { normalizeComputePolicy } from '../../../lib/compute-policy.js';
 import { debugLog } from '../../../lib/debug-log.js';
+import { parseAttachmentSourceValue } from '../../../engine/attachment-source.js';
 
 function columnIndexToLabel(index) {
   let n = index;
@@ -258,10 +275,17 @@ function applyPendingDependencyResult({
   valuesBySheet[sheetId][cellId] = '...';
   dependenciesBySheet[sheetId][cellId] = storedDependencies;
   processedEventIdsBySheet[sheetId][cellId] = processedEventIds;
-  storageService.setComputedCellValue(sheetId, cellId, '...', 'pending', '', {
-    dependencySignature,
-    displayValue: waitingMessage,
-  });
+  storageService.setComputedCellValue(
+    sheetId,
+    cellId,
+    '...',
+    getCellStatusName(CELL_STATUSES.PENDING),
+    '',
+    {
+      dependencySignature,
+      displayValue: waitingMessage,
+    },
+  );
   storageService.setCellRuntimeState(sheetId, cellId, {
     lastProcessedChannelEventIds: processedEventIds,
   });
@@ -357,10 +381,38 @@ function applyFormulaSpillRuntimeMeta(
   }
   storageService.clearGeneratedCellsBySource(sheetId, cellId);
   const matrix = Array.isArray(meta.spillMatrix) ? meta.spillMatrix : [];
-  if (!matrix.length) return;
-  formulaEngine.spillMatrixToSheet(sheetId, cellId, matrix, {
+  if (!matrix.length) {
+    meta.spillBlocked = null;
+    return;
+  }
+  const spillResult = formulaEngine.spillMatrixToSheet(sheetId, cellId, matrix, {
     preserveSourceCell: true,
   });
+  if (spillResult && spillResult.blockedAtCellId) {
+    meta.spillBlocked = {
+      cellId: String(spillResult.blockedAtCellId || '').toUpperCase(),
+      rowIndex: Number(spillResult.blockedRowIndex),
+      colIndex: Number(spillResult.blockedColIndex),
+    };
+  } else {
+    meta.spillBlocked = null;
+  }
+}
+
+function buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta) {
+  const meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : {};
+  const details = {
+    dependencySignature,
+  };
+  if (Object.prototype.hasOwnProperty.call(meta, 'displayValue')) {
+    details.displayValue = String(
+      meta.displayValue == null ? '' : meta.displayValue,
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(meta, 'spillBlocked')) {
+    details.spillBlocked = meta.spillBlocked || null;
+  }
+  return details;
 }
 
 function extractVirtualFormulaPatchedCellValue(resultPatch, sheetId, cellId) {
@@ -400,7 +452,7 @@ function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
     cellId,
   );
 
-  if (status === 'completed') {
+  if (status === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED) {
     if (patchedValue.found) {
       if (meta) {
         meta.displayValue = String(
@@ -418,7 +470,9 @@ function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
   if (
     meta &&
     statusText &&
-    (status === 'queued' || status === 'running' || status === 'waiting')
+    (status === VIRTUAL_FORMULA_RUN_STATUSES.QUEUED ||
+      status === VIRTUAL_FORMULA_RUN_STATUSES.RUNNING ||
+      status === VIRTUAL_FORMULA_RUN_STATUSES.WAITING)
   ) {
     meta.displayValue = statusText;
   }
@@ -482,9 +536,12 @@ function getExpandedVisibleAIPromptForReuse(storageService, sheetId, rawValue, m
     if (!normalizedCellId) return match;
     const state =
       typeof storageService.getCellState === 'function'
-        ? String(storageService.getCellState(sheetId, normalizedCellId) || '')
-        : '';
-    if (state && state !== 'resolved') return match;
+        ? normalizeCellStatusCode(
+            storageService.getCellState(sheetId, normalizedCellId),
+            CELL_STATUSES.EMPTY,
+          )
+        : CELL_STATUSES.EMPTY;
+    if (state !== CELL_STATUSES.EMPTY && state !== CELL_STATUSES.RESOLVED) return match;
     const displayValue =
       typeof storageService.getCellDisplayValue === 'function'
         ? String(storageService.getCellDisplayValue(sheetId, normalizedCellId) || '')
@@ -1234,7 +1291,7 @@ export function invalidateWorkbookDependencies(
           storageService.clearGeneratedCellsBySource(sheetId, cellId);
         }
         const nextState = {
-          state: 'stale',
+          state: getCellStatusName(CELL_STATUSES.STALE),
           error: '',
         };
         if (isExplicitAsyncFormula) nextState.value = '';
@@ -1247,7 +1304,7 @@ export function invalidateWorkbookDependencies(
         storageService.setCellRuntimeState(sheetId, cellId, {
           value: rawValue,
           displayValue: rawValue,
-          state: 'resolved',
+          state: getCellStatusName(CELL_STATUSES.RESOLVED),
           error: '',
           computedVersion:
             Number(
@@ -1281,13 +1338,13 @@ export function rebuildWorkbookDependencyGraph(
       return 'auto';
     },
     ask() {
-      return '...';
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     },
     list() {
-      return ['...'];
+      return [runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC)];
     },
     askTable() {
-      return [['...']];
+      return [[runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC)]];
     },
   };
   const tabs = storageService.readTabs();
@@ -1351,22 +1408,22 @@ export function rebuildWorkbookDependencyGraph(
 export function inferComputedCellState(rawValue, computedValue, metaValue) {
   const raw = String(rawValue || '');
   const value = String(computedValue == null ? '' : computedValue);
-  const rawAttachment = parseAttachmentSource(raw);
-  const computedAttachment = parseAttachmentSource(value);
+  const rawAttachment = parseAttachmentSourceValue(raw);
+  const computedAttachment = parseAttachmentSourceValue(value);
 
-  if (!raw) return 'resolved';
+  if (!raw) return getCellStatusName(CELL_STATUSES.RESOLVED);
   if (
     computedAttachment &&
-    (computedAttachment.pending === true || computedAttachment.converting === true)
+    getAttachmentLifecycle(computedAttachment) === ARTIFACT_LIFECYCLES.PENDING
   ) {
-    return 'pending';
+    return getCellStatusName(CELL_STATUSES.PENDING);
   }
   if (computedAttachment && String(computedAttachment.error || '').trim()) {
-    return 'error';
+    return getCellStatusName(CELL_STATUSES.FAILED);
   }
   if (
     rawAttachment &&
-    (rawAttachment.pending === true || rawAttachment.converting === true)
+    getAttachmentLifecycle(rawAttachment) === ARTIFACT_LIFECYCLES.PENDING
   ) {
     // Only treat as genuinely pending if the attachment has actual file data to process.
     // Empty stubs with pending:true but no name/content/artifact are dead placeholders.
@@ -1376,38 +1433,30 @@ export function inferComputedCellState(rawValue, computedValue, metaValue) {
       rawAttachment.contentArtifactId ||
       rawAttachment.binaryArtifactId
     ) {
-      return 'pending';
+      return getCellStatusName(CELL_STATUSES.PENDING);
     }
   }
   if (rawAttachment && String(rawAttachment.error || '').trim()) {
-    return 'error';
+    return getCellStatusName(CELL_STATUSES.FAILED);
   }
-  if (value === '#REF!' || value === '#ERROR' || value === '#SELECT_FILE')
-    return 'error';
-  if (value.indexOf('#AI_ERROR:') === 0) return 'error';
+  if (
+    value === RUNTIME_VALUE_MARKERS.REF ||
+    value === RUNTIME_VALUE_MARKERS.ERROR ||
+    value === RUNTIME_VALUE_MARKERS.SELECT_FILE
+  )
+    return getCellStatusName(CELL_STATUSES.FAILED);
+  if (value.indexOf('#AI_ERROR:') === 0) {
+    return getCellStatusName(CELL_STATUSES.FAILED);
+  }
   if (getAIResultMode(raw, metaValue)) {
-    if (value === '...' || value === '(manual: click Update)') return 'pending';
-    return 'resolved';
+    if (isRuntimePendingPlaceholder(value)) return getCellStatusName(CELL_STATUSES.PENDING);
+    return getCellStatusName(CELL_STATUSES.RESOLVED);
   }
   if (raw.charAt(0) === '=') {
-    if (value === '...' || value === '(manual: click Update)') return 'pending';
-    return 'resolved';
+    if (isRuntimePendingPlaceholder(value)) return getCellStatusName(CELL_STATUSES.PENDING);
+    return getCellStatusName(CELL_STATUSES.RESOLVED);
   }
-  return 'resolved';
-}
-
-function parseAttachmentSource(rawValue) {
-  const raw = String(rawValue == null ? '' : rawValue);
-  const prefix = raw.startsWith('__ATTACHMENT__:')
-    ? '__ATTACHMENT__:'
-    : (raw.startsWith('ATTACHMENT:') ? 'ATTACHMENT:' : '');
-  if (!prefix) return null;
-  try {
-    const parsed = JSON.parse(raw.slice(prefix.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return getCellStatusName(CELL_STATUSES.RESOLVED);
 }
 
 function normalizeComputeError(error) {
@@ -1420,36 +1469,40 @@ function normalizeComputeError(error) {
 
 function classifyComputeFailure(error, rawValue) {
   const message = normalizeComputeError(error);
-  const attachment = parseAttachmentSource(rawValue);
+  const attachment = parseAttachmentSourceValue(rawValue);
   if (
     /^Unknown sheet:/i.test(message) ||
     /^Unknown cell name:/i.test(message)
   ) {
     return {
-      value: '#REF!',
+      value: RUNTIME_VALUE_MARKERS.REF,
       error: message,
-      state: 'error',
+      state: getCellStatusName(CELL_STATUSES.FAILED),
     };
   }
-  if (message === '#SELECT_FILE' || /^#SELECT_FILE\b/i.test(message)) {
-    if (attachment && (attachment.pending === true || attachment.converting === true)) {
+  if (
+    message === RUNTIME_VALUE_MARKERS.SELECT_FILE ||
+    new RegExp(`^${RUNTIME_VALUE_MARKERS.SELECT_FILE}\\b`, 'i').test(message)
+  ) {
+    if (
+      attachment &&
+      getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING
+    ) {
       return {
         value: String(rawValue || ''),
         error: '',
-        state: 'pending',
+        state: getCellStatusName(CELL_STATUSES.PENDING),
       };
     }
     return {
       value: '',
       error: '',
-      state: 'resolved',
+      state: getCellStatusName(CELL_STATUSES.RESOLVED),
     };
   }
-  return {
-    value: '#ERROR',
+  return buildCellRuntimePatch({
     error: message,
-    state: 'error',
-  };
+  });
 }
 
 function buildActionEnsureRequest(input) {
@@ -1459,10 +1512,9 @@ function buildActionEnsureRequest(input) {
 function inferFormulaRuntimeState(rawValue, computedValue, metaValue, runtimeMeta) {
   if (
     runtimeMeta &&
-    runtimeMeta.actionFormulaInvocation &&
-    runtimeMeta.actionFormulaInvocation.pending === true
+    isRuntimeInvocationPending(runtimeMeta && runtimeMeta.actionFormulaInvocation)
   ) {
-    return 'pending';
+    return getCellStatusName(CELL_STATUSES.PENDING);
   }
   return inferComputedCellState(rawValue, computedValue, metaValue);
 }
@@ -1652,8 +1704,11 @@ export function canReuseComputedCell(
     storageService.getGeneratedCellSource(sheetId, cellId) || '',
   ).toUpperCase();
   if (generatedBy) {
-    const state = String(storageService.getCellState(sheetId, cellId) || '');
-    return state === 'resolved';
+    const state = normalizeCellStatusCode(
+      storageService.getCellState(sheetId, cellId),
+      CELL_STATUSES.EMPTY,
+    );
+    return state === CELL_STATUSES.RESOLVED;
   }
   const meta =
     storageService && typeof storageService.getCellMeta === 'function'
@@ -1667,8 +1722,11 @@ export function canReuseComputedCell(
     );
     if (/^Params:\s+.+\s+are empty$/.test(displayValue)) return false;
   }
-  const state = String(storageService.getCellState(sheetId, cellId) || '');
-  if (state !== 'resolved') return false;
+  const state = normalizeCellStatusCode(
+    storageService.getCellState(sheetId, cellId),
+    CELL_STATUSES.EMPTY,
+  );
+  if (state !== CELL_STATUSES.RESOLVED) return false;
   const value = String(
     storageService.getCellComputedValue(sheetId, cellId) || '',
   );
@@ -1683,10 +1741,10 @@ export function canReuseComputedCell(
     return false;
   }
   if (value.indexOf('#AI_ERROR:') === 0) return false;
-  const valueAttachment = parseAttachmentSource(value);
+  const valueAttachment = parseAttachmentSourceValue(value);
   if (
     valueAttachment &&
-    (valueAttachment.pending === true || valueAttachment.converting === true)
+    getAttachmentLifecycle(valueAttachment) === ARTIFACT_LIFECYCLES.PENDING
   ) {
     return false;
   }
@@ -1735,7 +1793,10 @@ export function canReuseComputedCell(
     dependencySignature: versionInfo.dependencySignature,
     expectedDependencySignature: dependencySignature,
   });
-  if (!derivedStatus || derivedStatus.status !== 'resolved') return false;
+  if (
+    !derivedStatus ||
+    derivedStatus.status !== getCellStatusName(CELL_STATUSES.RESOLVED)
+  ) return false;
   return true;
 }
 
@@ -1801,7 +1862,12 @@ function shouldPrehydrateDriveSearchSpillSource(
   ) {
     return false;
   }
-  if (String(storageService.getCellState(sheetId, cellId) || '') !== 'resolved') {
+  if (
+    normalizeCellStatusCode(
+      storageService.getCellState(sheetId, cellId),
+      CELL_STATUSES.EMPTY,
+    ) !== CELL_STATUSES.RESOLVED
+  ) {
     return false;
   }
   return !!String(storageService.getCellComputedValue(sheetId, cellId) || '').trim();
@@ -2283,7 +2349,7 @@ export async function computeSheetSnapshot({
             sourceCellId,
             {},
             {
-              forceRefreshAI: !isApplyingAsyncResult,
+              forceRefreshAI: false,
               computeReasonAI: 'ai-invalidate',
               channelPayloads,
               dependencyCollector: sourceDependencyCollector,
@@ -2292,8 +2358,7 @@ export async function computeSheetSnapshot({
             },
           );
           if (
-            sourceRuntimeMeta.virtualFormulaInvocation &&
-            sourceRuntimeMeta.virtualFormulaInvocation.pending
+            isRuntimeInvocationPending(sourceRuntimeMeta.virtualFormulaInvocation)
           ) {
             const run = await ensureRuntimeVirtualFormulaRun({
               ...sourceRuntimeMeta.virtualFormulaInvocation,
@@ -2316,11 +2381,9 @@ export async function computeSheetSnapshot({
           let sourceActionResult = null;
           if (
             !(
-              sourceRuntimeMeta.virtualFormulaInvocation &&
-              sourceRuntimeMeta.virtualFormulaInvocation.pending
+              isRuntimeInvocationPending(sourceRuntimeMeta.virtualFormulaInvocation)
             ) &&
-            sourceRuntimeMeta.actionFormulaInvocation &&
-            sourceRuntimeMeta.actionFormulaInvocation.pending
+            isRuntimeInvocationPending(sourceRuntimeMeta.actionFormulaInvocation)
           ) {
             sourceActionResult = await resolveActionFormulaInvocationCached({
               invocation: sourceRuntimeMeta.actionFormulaInvocation,
@@ -2333,8 +2396,7 @@ export async function computeSheetSnapshot({
             }
           }
           if (
-            sourceRuntimeMeta.channelFormulaInvocation &&
-            sourceRuntimeMeta.channelFormulaInvocation.pending
+            isRuntimeInvocationPending(sourceRuntimeMeta.channelFormulaInvocation)
           ) {
             sourceCardsResult = resolvePendingChannelFormulaResult(
               await resolveChannelFormulaInvocation({
@@ -2351,8 +2413,7 @@ export async function computeSheetSnapshot({
             }
           }
           if (
-            sourceRuntimeMeta.shortlinkFormulaInvocation &&
-            sourceRuntimeMeta.shortlinkFormulaInvocation.pending
+            isRuntimeInvocationPending(sourceRuntimeMeta.shortlinkFormulaInvocation)
           ) {
             sourceShortlinkResult = resolvePendingShortlinkFormulaResult(
               await resolveShortlinkFormulaInvocation({
@@ -2399,21 +2460,7 @@ export async function computeSheetSnapshot({
               ),
             (sourceShortlinkResult && String(sourceShortlinkResult.error || '')) ||
               (sourceCardsResult ? String(sourceCardsResult.error || '') : ''),
-            {
-              dependencySignature,
-              ...(Object.prototype.hasOwnProperty.call(
-                sourceRuntimeMeta,
-                'displayValue',
-              )
-                ? {
-                    displayValue: String(
-                      sourceRuntimeMeta.displayValue == null
-                        ? ''
-                        : sourceRuntimeMeta.displayValue,
-                    ),
-                  }
-                : {}),
-            },
+            buildComputedCellRuntimeMeta(dependencySignature, sourceRuntimeMeta),
           );
           asyncProcessedEventIds[sourceSheetId][sourceCellId] =
             buildProcessedChannelEventIdsCached(
@@ -2447,7 +2494,7 @@ export async function computeSheetSnapshot({
             sourceSheetId,
             sourceCellId,
             failure.value,
-            failure.state || 'error',
+            failure.state || getCellStatusName(CELL_STATUSES.FAILED),
             failure.error,
             { dependencySignature },
           );
@@ -2657,8 +2704,7 @@ export async function computeSheetSnapshot({
               },
             );
             if (
-              runtimeMeta.virtualFormulaInvocation &&
-              runtimeMeta.virtualFormulaInvocation.pending
+              isRuntimeInvocationPending(runtimeMeta.virtualFormulaInvocation)
             ) {
               const run = await ensureRuntimeVirtualFormulaRun({
                 ...runtimeMeta.virtualFormulaInvocation,
@@ -2681,11 +2727,9 @@ export async function computeSheetSnapshot({
             let actionResult = null;
             if (
               !(
-                runtimeMeta.virtualFormulaInvocation &&
-                runtimeMeta.virtualFormulaInvocation.pending
+                isRuntimeInvocationPending(runtimeMeta.virtualFormulaInvocation)
               ) &&
-              runtimeMeta.actionFormulaInvocation &&
-              runtimeMeta.actionFormulaInvocation.pending
+              isRuntimeInvocationPending(runtimeMeta.actionFormulaInvocation)
             ) {
               actionResult = await resolveActionFormulaInvocationCached({
                 invocation: runtimeMeta.actionFormulaInvocation,
@@ -2698,8 +2742,7 @@ export async function computeSheetSnapshot({
               }
             }
             if (
-              runtimeMeta.channelFormulaInvocation &&
-              runtimeMeta.channelFormulaInvocation.pending
+              isRuntimeInvocationPending(runtimeMeta.channelFormulaInvocation)
             ) {
               cardsResult = resolvePendingChannelFormulaResult(
                 await resolveChannelFormulaInvocation({
@@ -2716,8 +2759,7 @@ export async function computeSheetSnapshot({
               }
             }
             if (
-              runtimeMeta.shortlinkFormulaInvocation &&
-              runtimeMeta.shortlinkFormulaInvocation.pending
+              isRuntimeInvocationPending(runtimeMeta.shortlinkFormulaInvocation)
             ) {
               shortlinkResult = resolvePendingShortlinkFormulaResult(
                 await resolveShortlinkFormulaInvocation({
@@ -2763,21 +2805,7 @@ export async function computeSheetSnapshot({
                 ),
               (shortlinkResult && String(shortlinkResult.error || '')) ||
                 (cardsResult ? String(cardsResult.error || '') : ''),
-              {
-                dependencySignature,
-                ...(Object.prototype.hasOwnProperty.call(
-                  runtimeMeta,
-                  'displayValue',
-                )
-                  ? {
-                      displayValue: String(
-                        runtimeMeta.displayValue == null
-                          ? ''
-                          : runtimeMeta.displayValue,
-                      ),
-                    }
-                  : {}),
-              },
+              buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
             );
             asyncProcessedEventIds[sheetId][cellId] =
               buildProcessedChannelEventIdsCached(
@@ -2810,7 +2838,7 @@ export async function computeSheetSnapshot({
               sheetId,
               cellId,
               failure.value,
-              failure.state || 'error',
+              failure.state || getCellStatusName(CELL_STATUSES.FAILED),
               failure.error,
               { dependencySignature },
             );
@@ -2950,17 +2978,24 @@ export async function computeSheetSnapshot({
             recordCalcGraphIndexResolution('initial:authoritative', resolution),
         })
       : null;
-  const targetCellMap = forceRefreshAI || targetPolicyUsesFullWorkbook
-    ? null
-    : calcGraphAuthoritativeTargetCellMap ||
-      executionTargetCellMap ||
-      policyExplicitTargetCellMap ||
-      buildTargetCellMap(targetWorkbookData, changedSignals);
-  const targetMapMode = forceRefreshAI
-    ? 'fullRefresh'
-    : targetPolicyUsesFullWorkbook
+  const forceRefreshExplicitTargetCellMap =
+    forceRefreshAI && explicitTargetCellMap && !targetPolicyUsesFullWorkbook
+      ? explicitTargetCellMap
+      : null;
+  const targetCellMap = forceRefreshExplicitTargetCellMap ||
+    (forceRefreshAI || targetPolicyUsesFullWorkbook
+      ? null
+      : calcGraphAuthoritativeTargetCellMap ||
+        executionTargetCellMap ||
+        policyExplicitTargetCellMap ||
+        buildTargetCellMap(targetWorkbookData, changedSignals));
+  const targetMapMode = forceRefreshExplicitTargetCellMap
+    ? 'explicitRefreshTargets'
+    : forceRefreshAI
+      ? 'fullRefresh'
+      : targetPolicyUsesFullWorkbook
       ? 'fullPolicy'
-    : calcGraphAuthoritativeTargetCellMap
+      : calcGraphAuthoritativeTargetCellMap
       ? 'calcGraphAuthoritative'
       : executionTargetCellMap
       ? 'executionSourceOnly'
@@ -3073,8 +3108,7 @@ export async function computeSheetSnapshot({
           );
           let cardsResult = null;
           if (
-            runtimeMeta.channelFormulaInvocation &&
-            runtimeMeta.channelFormulaInvocation.pending
+            isRuntimeInvocationPending(runtimeMeta.channelFormulaInvocation)
           ) {
             cardsResult = resolvePendingChannelFormulaResult(
               await resolveChannelFormulaInvocation({
@@ -3120,18 +3154,7 @@ export async function computeSheetSnapshot({
                 runtimeMeta,
               ),
             cardsResult ? String(cardsResult.error || '') : '',
-            {
-              dependencySignature,
-              ...(Object.prototype.hasOwnProperty.call(runtimeMeta, 'displayValue')
-                ? {
-                    displayValue: String(
-                      runtimeMeta.displayValue == null
-                        ? ''
-                        : runtimeMeta.displayValue,
-                    ),
-                  }
-                : {}),
-            },
+            buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
           );
           storageService.setCellDependencies(sheetId, cellId, dependencies);
           storageService.setCellRuntimeState(sheetId, cellId, {
@@ -3270,8 +3293,7 @@ export async function computeSheetSnapshot({
             ),
           );
           if (
-            runtimeMeta.virtualFormulaInvocation &&
-            runtimeMeta.virtualFormulaInvocation.pending
+            isRuntimeInvocationPending(runtimeMeta.virtualFormulaInvocation)
           ) {
             incrementMetric('virtualFormulaRunCount');
             const run = await measureAsync('virtualFormulaRunMs', async () =>
@@ -3297,11 +3319,9 @@ export async function computeSheetSnapshot({
           let actionResult = null;
           if (
             !(
-              runtimeMeta.virtualFormulaInvocation &&
-              runtimeMeta.virtualFormulaInvocation.pending
+              isRuntimeInvocationPending(runtimeMeta.virtualFormulaInvocation)
             ) &&
-            runtimeMeta.actionFormulaInvocation &&
-            runtimeMeta.actionFormulaInvocation.pending
+            isRuntimeInvocationPending(runtimeMeta.actionFormulaInvocation)
           ) {
             actionResult = await resolveActionFormulaInvocationCached({
               invocation: runtimeMeta.actionFormulaInvocation,
@@ -3314,8 +3334,7 @@ export async function computeSheetSnapshot({
             }
           }
           if (
-            runtimeMeta.channelFormulaInvocation &&
-            runtimeMeta.channelFormulaInvocation.pending
+            isRuntimeInvocationPending(runtimeMeta.channelFormulaInvocation)
           ) {
             incrementMetric('channelFormulaCount');
             recordChannelFormulaInvocationMetric(
@@ -3340,8 +3359,7 @@ export async function computeSheetSnapshot({
             }
           }
           if (
-            runtimeMeta.shortlinkFormulaInvocation &&
-            runtimeMeta.shortlinkFormulaInvocation.pending
+            isRuntimeInvocationPending(runtimeMeta.shortlinkFormulaInvocation)
           ) {
             incrementMetric('shortlinkFormulaCount');
             shortlinkResult = resolvePendingShortlinkFormulaResult(
@@ -3395,21 +3413,7 @@ export async function computeSheetSnapshot({
               ),
             (shortlinkResult && String(shortlinkResult.error || '')) ||
               (cardsResult ? String(cardsResult.error || '') : ''),
-            {
-              dependencySignature,
-              ...(Object.prototype.hasOwnProperty.call(
-                runtimeMeta,
-                'displayValue',
-              )
-                ? {
-                    displayValue: String(
-                      runtimeMeta.displayValue == null
-                        ? ''
-                        : runtimeMeta.displayValue,
-                    ),
-                  }
-                : {}),
-            },
+            buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
           );
           storageService.setCellRuntimeState(sheetId, cellId, {
             lastProcessedChannelEventIds: sheetProcessedEventIds[cellId],
@@ -3439,7 +3443,7 @@ export async function computeSheetSnapshot({
             sheetId,
             cellId,
             failure.value,
-            failure.state || 'error',
+            failure.state || getCellStatusName(CELL_STATUSES.FAILED),
             failure.error,
             { dependencySignature },
           );

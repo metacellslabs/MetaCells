@@ -1,18 +1,17 @@
 import { defineFormula } from './definition.js';
 import { buildPromptFileName } from './prompt-file-name.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  getAttachmentLifecycle,
+} from '../../lib/cell-state.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../attachment-source.js';
 
 function parseAttachmentSource(rawValue, engine) {
-  if (engine && typeof engine.parseAttachmentSource === 'function') {
-    return engine.parseAttachmentSource(rawValue);
-  }
-  const raw = String(rawValue == null ? '' : rawValue);
-  if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
-  try {
-    const parsed = JSON.parse(raw.slice('__ATTACHMENT__:'.length));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
+  return parseAttachmentSourceValue(rawValue, engine);
 }
 
 function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
@@ -29,27 +28,24 @@ function getAppliedAttachmentResult(options, sheetId, cellId, engine) {
   const attachment = parseAttachmentSource(value, engine);
   if (
     attachment &&
-    attachment.pending !== true &&
-    attachment.converting !== true
+    getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.MATERIALIZED
   ) {
     return value;
   }
   return '';
 }
 
-function buildPendingAttachment(name, statusText) {
-  return (
-    '__ATTACHMENT__:' +
-    JSON.stringify({
-      name,
-      type: 'image/png',
-      content: '',
-      generated: true,
-      pending: true,
-      statusText: String(statusText || 'Generating image...'),
-      startedAt: new Date().toISOString(),
-    })
-  );
+function buildPendingAttachment(name, artifactStatus = ARTIFACT_STATUSES.GENERATING) {
+  return buildAttachmentSourceValue({
+    name,
+    type: 'image/png',
+    content: '',
+    generated: true,
+    generatedAs: 'IMAGE',
+    pending: true,
+    artifactStatus,
+    startedAt: new Date().toISOString(),
+  });
 }
 
 export default defineFormula({
@@ -71,14 +67,12 @@ export default defineFormula({
     const appliedResult = getAppliedAttachmentResult(options, sheetId, cellId, engine);
     if (appliedResult) return appliedResult;
     if (options && options.collectDependenciesOnly) {
-      return buildPendingAttachment(
-        fileName,
-        'Generating image...',
-      );
+      return buildPendingAttachment(fileName);
     }
     if (!engine || !engine.aiService || typeof engine.aiService.generateImageAttachment !== 'function') {
       throw new Error('IMAGE: AI image generation is unavailable');
     }
+    const pendingAttachmentSource = buildPendingAttachment(fileName);
     return engine.aiService.generateImageAttachment(prompt, {
       forceRefresh: !!(options && options.forceRefreshAI),
       queueMeta: engine.buildAsyncCellQueueMeta(sheetId, cellId, {
@@ -96,10 +90,7 @@ export default defineFormula({
             : 'auto',
       }),
       fileName,
-      pendingAttachmentSource: buildPendingAttachment(
-        fileName,
-        'Generating image...',
-      ),
+      pendingAttachmentSource,
     });
   },
 });

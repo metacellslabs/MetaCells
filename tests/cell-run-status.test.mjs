@@ -94,3 +94,46 @@ test('cell run status identifies pending attachments as user action waits', () =
   assert.equal(status.title, 'Waiting for file');
 });
 
+test('cell run status treats generating artifact status as pending without legacy pending flag', () => {
+  const status = deriveCellRunStatus(createApp(), 'sheet-1', 'F6', {
+    raw: '=VIDEO("clip")',
+    cellState: '',
+    displayValue: '',
+    computedValue: '',
+    attachment: {
+      name: 'clip.mp4',
+      type: 'video/mp4',
+      generated: true,
+      generatedAs: 'VIDEO',
+      pending: false,
+      artifactStatus: 'generating',
+      downloadUrl: '/artifacts/stale-video',
+    },
+    isFormula: true,
+  });
+
+  assert.equal(status.state, 'waiting');
+  assert.equal(status.reason, 'attachment_pending');
+  assert.equal(status.title, 'Waiting for file');
+});
+
+test('cell run status does not classify manual generated intent as waiting file', () => {
+  const status = deriveCellRunStatus(createApp(), 'sheet-1', 'G7', {
+    raw: '=IMAGE("poster")',
+    cellState: '',
+    displayValue: '',
+    computedValue: '',
+    attachment: {
+      name: 'poster.png',
+      type: 'image/png',
+      generated: true,
+      generatedAs: 'IMAGE',
+      pending: false,
+      artifactStatus: 'manual_wait',
+    },
+    isFormula: true,
+  });
+
+  assert.notEqual(status.reason, 'attachment_pending');
+  assert.notEqual(status.state, 'waiting');
+});

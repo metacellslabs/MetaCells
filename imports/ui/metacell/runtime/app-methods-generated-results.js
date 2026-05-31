@@ -14,6 +14,10 @@ import {
 } from './generated-result-facade.js';
 import { applyPendingRuntimeState } from './runtime-cell-state-facade.js';
 import { requestRecompute } from './command-recompute-facade.js';
+import {
+  RUNTIME_STATUS_CODES,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
 
 export function installGeneratedResultMethods(SpreadsheetApp) {
   if (!SpreadsheetApp || !SpreadsheetApp.prototype) return;
@@ -69,7 +73,9 @@ export function installGeneratedResultMethods(SpreadsheetApp) {
       typeof app.aiService.getMode === 'function'
         ? String(app.aiService.getMode() || '')
         : '';
-    return mode === 'manual' ? '(manual: click Update)' : '...';
+    return mode === 'manual'
+      ? runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED)
+      : runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
   }
 
   function primeAsyncSourcePendingUi(app, cellId, rawValue) {

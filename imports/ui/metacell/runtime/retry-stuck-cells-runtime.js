@@ -1,6 +1,16 @@
 import { requestRecompute } from './command-recompute-facade.js';
 import { resolveAttachmentFromStoredValues } from './attachment-cell-facade.js';
-import { deriveCellRunStatus } from './cell-run-status.js';
+import {
+  CELL_ARTIFACT_LIFECYCLES,
+  CELL_EXECUTION_STATES,
+  getAttachmentLifecycle,
+  resolveCellRuntimeState,
+} from './cell-ui-projection-runtime.js';
+import {
+  CELL_STATUSES,
+  isRuntimePendingPlaceholder,
+  normalizeCellStatusCode,
+} from '../../../lib/cell-state.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -46,10 +56,7 @@ function isPendingAttachment(app, rawValue, computedValue, displayValue) {
     computedValue,
     displayValue,
   );
-  return !!(
-    attachment &&
-    (attachment.pending === true || attachment.converting === true)
-  );
+  return getAttachmentLifecycle(attachment) === CELL_ARTIFACT_LIFECYCLES.PENDING;
 }
 
 function readOutputText(input) {
@@ -80,10 +87,12 @@ export function isCellNonFinalForTargetedRetry(app, sheetId, cellId, input) {
     typeof app.storage.getCellDisplayValue === 'function'
       ? app.storage.getCellDisplayValue(sheetId, cellId)
       : '';
-  var state =
+  var state = normalizeCellStatusCode(
     typeof app.storage.getCellState === 'function'
-      ? String(app.storage.getCellState(sheetId, cellId) || '').trim()
-      : '';
+      ? app.storage.getCellState(sheetId, cellId)
+      : '',
+    CELL_STATUSES.EMPTY,
+  );
   var error =
     typeof app.storage.getCellError === 'function'
       ? String(app.storage.getCellError(sheetId, cellId) || '').trim()
@@ -94,29 +103,39 @@ export function isCellNonFinalForTargetedRetry(app, sheetId, cellId, input) {
       : typeof app.getCellMeta === 'function'
         ? app.getCellMeta(cellId)
         : null;
-  var runStatus = deriveCellRunStatus(app, sheetId, cellId, {
-    raw: raw,
-    cellMeta: meta,
-    cellState: state,
-    errorHint: error,
+  var runtimeState = resolveCellRuntimeState(app, sheetId, cellId, {
+    rawValue: raw,
     displayValue: display,
     computedValue: computed,
-    isFormula: isFormulaLikeCell(app, cellId, raw),
+    cellState: state,
+    errorHint: error,
   });
-  if (state === 'error' || error) {
+  var runStatus = runtimeState.runStatus;
+  if (state === CELL_STATUSES.FAILED || error) {
     return !!(runStatus && runStatus.recoverable === true);
   }
+  if (runtimeState.artifactState === CELL_ARTIFACT_LIFECYCLES.PENDING) return true;
+  if (
+    runtimeState.executionState === CELL_EXECUTION_STATES.RUNNING ||
+    runtimeState.executionState === CELL_EXECUTION_STATES.STALE ||
+    runtimeState.executionState === CELL_EXECUTION_STATES.WAITING_DEPENDENCIES
+  ) {
+    return true;
+  }
   if (isPendingAttachment(app, raw, computed, display)) return true;
-  if (state === 'pending' || state === 'stale') return true;
 
   var rawText = String(raw == null ? '' : raw);
   if (!isFormulaLikeCell(app, cellId, rawText)) return false;
-  if (state === 'resolved') return false;
+  if (state === CELL_STATUSES.RESOLVED) return false;
 
   var displayText = String(display == null ? '' : display).trim();
   var computedText = String(computed == null ? '' : computed).trim();
   var outputText = readOutputText(input);
-  if (displayText === '...' || computedText === '...' || outputText === '...') {
+  if (
+    isRuntimePendingPlaceholder(displayText) ||
+    isRuntimePendingPlaceholder(computedText) ||
+    isRuntimePendingPlaceholder(outputText)
+  ) {
     return true;
   }
   return !displayText && !computedText;

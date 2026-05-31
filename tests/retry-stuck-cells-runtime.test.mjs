@@ -6,6 +6,7 @@ import {
   isCellNonFinalForTargetedRetry,
   runTargetedStuckCellRetry,
 } from '../imports/ui/metacell/runtime/retry-stuck-cells-runtime.js';
+import { parseAttachmentSourceValue } from '../imports/engine/attachment-source.js';
 
 function createInput(cellId, outputText = '') {
   return {
@@ -55,9 +56,7 @@ function createRetryTestApp(cells) {
       return /^=?(ASK|IMAGE|VIDEO|AUDIO|BRAINSTORM)\b/i.test(String(raw || ''));
     },
     parseAttachmentSource(value) {
-      var raw = String(value == null ? '' : value);
-      if (raw.indexOf('__ATTACHMENT__:') !== 0) return null;
-      return JSON.parse(raw.substring('__ATTACHMENT__:'.length));
+      return parseAttachmentSourceValue(value);
     },
     getRawCellValue(cellId) {
       return (cells[cellId] && cells[cellId].raw) || '';
@@ -84,6 +83,27 @@ test('targeted retry collector includes only non-final visible cells', () => {
       pending: true,
       converting: false,
     });
+  const generatingAttachment =
+    '__ATTACHMENT__:' +
+    JSON.stringify({
+      name: 'video.mp4',
+      type: 'video/mp4',
+      generated: true,
+      generatedAs: 'VIDEO',
+      pending: false,
+      artifactStatus: 'generating',
+      downloadUrl: '/artifacts/stale-video',
+    });
+  const manualWaitAttachment =
+    '__ATTACHMENT__:' +
+    JSON.stringify({
+      name: 'poster.png',
+      type: 'image/png',
+      generated: true,
+      generatedAs: 'IMAGE',
+      pending: false,
+      artifactStatus: 'manual_wait',
+    });
   const app = createRetryTestApp({
     A1: { raw: '=ASK("x")', display: 'Done', computed: 'Done', state: 'resolved' },
     B1: { raw: '=ASK("y")', display: '...', computed: '...', state: 'pending' },
@@ -91,12 +111,14 @@ test('targeted retry collector includes only non-final visible cells', () => {
     D1: { raw: pendingAttachment, display: '', computed: '', state: '' },
     E1: { raw: 'plain text', display: 'plain text', computed: 'plain text', state: '' },
     F1: { raw: '=ASK("z")', display: 'Loading', computed: 'Loading', state: '' },
+    G1: { raw: generatingAttachment, display: '', computed: '', state: '' },
+    H1: { raw: manualWaitAttachment, display: '', computed: '', state: '' },
   });
   app.inputs = app.inputs.map((input) =>
     input.id === 'F1' ? createInput('F1', '...') : input,
   );
 
-  assert.deepStrictEqual(collectTargetedRetryCellIds(app), ['B1', 'C1', 'D1', 'F1']);
+  assert.deepStrictEqual(collectTargetedRetryCellIds(app), ['B1', 'C1', 'D1', 'F1', 'G1']);
   assert.equal(isCellNonFinalForTargetedRetry(app, 'sheet-1', 'A1'), false);
   assert.equal(isCellNonFinalForTargetedRetry(app, 'sheet-1', 'B1'), true);
 });

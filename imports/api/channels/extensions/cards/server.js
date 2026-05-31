@@ -25,6 +25,16 @@ import {
   buildGenericCardReviewPageUrl,
   createGenericCardProviderPagesMiddleware,
 } from '../card-provider/pages.js';
+import {
+  CELL_STATUSES,
+  CHANNEL_STATUSES,
+  getCellStatusName,
+  isRuntimeInvocationPending,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
 export const CardIssuances = defineModel('card_issuances');
 
@@ -39,6 +49,27 @@ function asPlainObject(value) {
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
+}
+
+function buildCardsResolvedResult({
+  computedValue = '',
+  displayValue = '',
+  spillMatrix,
+  record = null,
+} = {}) {
+  return buildResolvedFormulaResult({
+    computedValue,
+    displayValue,
+    ...(Array.isArray(spillMatrix) ? { spillMatrix } : {}),
+    record,
+  });
+}
+
+function buildCardsFailedResult(error, record = null) {
+  return buildFailedFormulaResult({
+    error: normalizeText(error),
+    record,
+  });
 }
 
 function normalizeLookupText(value) {
@@ -440,7 +471,7 @@ async function updateCardsChannelRuntimeState(channel, eventDoc) {
   if (!channelId || !eventDoc) return;
   const uid = Number(eventDoc.uid) || Date.now();
   await updateConfiguredChannelRecord(channelId, {
-    status: 'connected',
+    status: CHANNEL_STATUSES.CONNECTED,
     watchError: '',
     lastEventId: normalizeText(eventDoc && eventDoc._id),
     lastEventPreview: buildChannelEventPreview(eventDoc),
@@ -1431,161 +1462,89 @@ export async function resolveCardsFormulaInvocation(input) {
       limit: 100,
     });
     const matrix = buildCardsListMatrix(cards);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Cards',
       spillMatrix: matrix,
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'details') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_DETAILS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_DETAILS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const card = await fetchCardDetails(settings, cardId);
     const matrix = buildCardDetailsMatrix(card);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card details',
       spillMatrix: matrix,
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'pan') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_PAN requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_PAN requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchCardPanReveal(settings, cardId);
     const accessUrl = normalizeText(
       payload && (payload.accessUrl || payload.url || payload.revealUrl),
     );
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: accessUrl ? `[Open PAN URL](${accessUrl})` : '',
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'reveal') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_REVEAL requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_REVEAL requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const previewUrl = buildGenericCardPanPreviewPageUrl(settings, cardId, '/cards');
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: `[Reveal PAN](${previewUrl})`,
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'ops') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_OPS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_OPS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const opsUrl = buildGenericCardOpsPageUrl(settings, cardId, '/cards');
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: `[Open card ops](${opsUrl})`,
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'transactions') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'TRANSACTIONS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('TRANSACTIONS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchCardTransactions(settings, cardId);
     const matrix = buildTransactionsMatrix(payload);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Transactions',
       spillMatrix: matrix,
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'user-cards') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const userLookup = normalizeText(source.userLookup);
     if (!userLookup) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'USER_CARDS requires a user name, email, or ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('USER_CARDS requires a user name, email, or ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const cards = await listCards(settings, {
@@ -1596,171 +1555,94 @@ export async function resolveCardsFormulaInvocation(input) {
     });
     const filteredCards = findCardsByUser(cards, userLookup);
     const matrix = buildCardsListMatrix(filteredCards);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'User cards',
       spillMatrix: matrix,
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'card-status') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_STATUS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_STATUS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const card = await fetchCardDetails(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card status',
       spillMatrix: buildCardStatusMatrix(card),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'card-balance') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_BALANCE requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_BALANCE requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchCardBalance(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card balance',
       spillMatrix: buildCardBalanceMatrix(payload),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'card-3ds-status') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_3DS_STATUS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_3DS_STATUS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchCard3dsForwarding(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: '3DS status',
       spillMatrix: buildCard3dsStatusMatrix(payload),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'card-limits') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'CARD_LIMITS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('CARD_LIMITS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const card = await fetchCardDetails(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card limits',
       spillMatrix: buildCardLimitsMatrix(card),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'activation-code') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'ACTIVATION_CODE requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('ACTIVATION_CODE requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchActivationCode(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Activation code',
       spillMatrix: buildActivationCodeMatrix(payload),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'kyc-status') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const userId = Number(source.userId) || 0;
     if (!userId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'KYC_STATUS requires a user ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('KYC_STATUS requires a user ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchKycStatus(settings, userId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'KYC status',
       spillMatrix: buildKycStatusMatrix(payload, userId),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'transaction-summary') {
@@ -1768,26 +1650,14 @@ export async function resolveCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     const period = normalizeText(source.period || 'all');
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'TRANSACTION_SUMMARY requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('TRANSACTION_SUMMARY requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await fetchCardTransactions(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Transaction summary',
       spillMatrix: buildTransactionSummaryMatrix(payload, period),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'account-holder') {
@@ -1795,15 +1665,10 @@ export async function resolveCardsFormulaInvocation(input) {
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const holders = await listAccountHolders(settings, {});
     const holder = holders[0] || {};
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Account holder',
       spillMatrix: buildAccountHolderMatrix(holder),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'activate-card') {
@@ -1811,26 +1676,14 @@ export async function resolveCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     const code = normalizeText(source.code);
     if (!cardId || !code) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'ACTIVATE_CARD requires card ID and activation code',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('ACTIVATE_CARD requires card ID and activation code');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await activateCard(settings, cardId, code);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card activated',
       spillMatrix: buildActionResultMatrix(payload, 'Card activated'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'block-card') {
@@ -1838,104 +1691,56 @@ export async function resolveCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     const reason = normalizeText(source.reason);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'BLOCK_CARD requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('BLOCK_CARD requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await blockCard(settings, cardId, reason);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card blocked',
       spillMatrix: buildActionResultMatrix(payload, 'Card blocked'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'unblock-card') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'UNBLOCK_CARD requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('UNBLOCK_CARD requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await unblockCard(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card unblocked',
       spillMatrix: buildActionResultMatrix(payload, 'Card unblocked'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'freeze-card') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'FREEZE_CARD requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('FREEZE_CARD requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await freezeCard(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card frozen',
       spillMatrix: buildActionResultMatrix(payload, 'Card frozen'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'unfreeze-card') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'UNFREEZE_CARD requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('UNFREEZE_CARD requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await unfreezeCard(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card unfrozen',
       spillMatrix: buildActionResultMatrix(payload, 'Card unfrozen'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'update-3ds-phone') {
@@ -1944,14 +1749,7 @@ export async function resolveCardsFormulaInvocation(input) {
     const dialCode = normalizeText(source.otpPhoneNumberDialCode);
     const phoneNumber = normalizeText(source.otpPhoneNumberNumber);
     if (!cardId || !dialCode || !phoneNumber) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'UPDATE_3DS_PHONE requires card ID, dial code, and phone number',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('UPDATE_3DS_PHONE requires card ID, dial code, and phone number');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await updateCardOtpPhone(
@@ -1960,15 +1758,10 @@ export async function resolveCardsFormulaInvocation(input) {
       dialCode,
       phoneNumber,
     );
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: '3DS phone updated',
       spillMatrix: buildActionResultMatrix(payload, '3DS phone updated'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'update-card-name') {
@@ -1976,52 +1769,28 @@ export async function resolveCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     const name = normalizeText(source.name);
     if (!cardId || !name) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'UPDATE_CARD_NAME requires card ID and name',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('UPDATE_CARD_NAME requires card ID and name');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await updateCardName(settings, cardId, name);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card updated',
       spillMatrix: buildActionResultMatrix(payload, 'Card updated'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'delete-card') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'DELETE_CARD requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('DELETE_CARD requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await deleteCard(settings, cardId);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card deleted',
       spillMatrix: buildActionResultMatrix(payload, 'Card deleted'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'update-card-pin') {
@@ -2029,26 +1798,14 @@ export async function resolveCardsFormulaInvocation(input) {
     const cardId = normalizeText(source.cardId);
     const pin = normalizeText(source.pin);
     if (!cardId || !pin) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'UPDATE_CARD_PIN requires card ID and PIN',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('UPDATE_CARD_PIN requires card ID and PIN');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const payload = await updateCardPin(settings, cardId, pin);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Card PIN updated',
       spillMatrix: buildActionResultMatrix(payload, 'Card PIN updated'),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'pending-review') {
@@ -2056,56 +1813,32 @@ export async function resolveCardsFormulaInvocation(input) {
     const days = Math.max(1, Math.min(90, Number(source.days) || 30));
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const items = await listPendingReviewEvents({ days, limit: 200 });
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Pending review',
       spillMatrix: buildPendingReviewMatrix(items, buildGenericCardReviewPageUrl(settings, '/cards')),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'topup-currencies') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const currencies = await listCryptoCurrencies(settings);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Top-up currencies',
       spillMatrix: buildTopUpCurrenciesMatrix(currencies),
-      record: null,
-    };
+    });
   }
 
   if (invocationKind === 'topup-details') {
     const preferredChannelLabel = normalizeText(source.channelLabel || 'cards');
     const cardId = normalizeText(source.cardId);
     if (!cardId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'TOPUP_DETAILS requires a card ID',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('TOPUP_DETAILS requires a card ID');
     }
     const { settings } = await resolveCardsChannelContext(preferredChannelLabel);
     const userId = Number(settings.defaultUserId) || 0;
     if (!userId) {
-      return {
-        pending: false,
-        state: 'error',
-        error: 'TOPUP_DETAILS requires Default user ID in the active CARDS environment settings',
-        computedValue: '#ERROR',
-        displayValue: '#ERROR',
-        record: null,
-      };
+      return buildCardsFailedResult('TOPUP_DETAILS requires Default user ID in the active CARDS environment settings');
     }
     const currencies = await listCryptoCurrencies(settings);
     const rows = [];
@@ -2143,15 +1876,10 @@ export async function resolveCardsFormulaInvocation(input) {
       }
     }
     const matrix = buildTopUpDetailsMatrix(rows);
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
-      computedValue: '',
+    return buildCardsResolvedResult({
       displayValue: 'Top-up details',
       spillMatrix: matrix,
-      record: null,
-    };
+    });
   }
 
   const sheetDocumentId = normalizeText(source.sheetDocumentId);
@@ -2160,14 +1888,7 @@ export async function resolveCardsFormulaInvocation(input) {
   const cardName = normalizeText(source.cardName);
 
   if (!sheetDocumentId || !activeSheetId || !rootCellId || !cardName) {
-    return {
-      pending: false,
-      state: 'error',
-      error: 'CARD invocation is missing sheet or card identity',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-      record: null,
-    };
+    return buildCardsFailedResult('CARD invocation is missing sheet or card identity');
   }
 
   let record = await getIssuanceByFormulaCell(sheetDocumentId, activeSheetId, rootCellId);
@@ -2222,14 +1943,11 @@ export async function resolveCardsFormulaInvocation(input) {
         expiryDate: normalizeText(cardDetails && cardDetails.expiryDate),
         kycStatus: normalizeText(record.kycStatus || 'PASSED') || 'PASSED',
       });
-      return {
-        pending: false,
-        state: 'resolved',
-        error: '',
+      return buildResolvedFormulaResult({
         computedValue: buildCardSummaryValue(record),
         displayValue: buildCardDisplayValue(record),
         record,
-      };
+      });
     }
 
     let kycStatusPayload = null;
@@ -2265,7 +1983,7 @@ export async function resolveCardsFormulaInvocation(input) {
     if (kycStatus === 'FAILED' && kycSubStatus === 'FINAL') {
       return {
         pending: false,
-        state: 'error',
+        state: getCellStatusName(CELL_STATUSES.FAILED),
         error: 'KYC permanently failed for this user',
         computedValue: '#KYC_FAILED',
         displayValue: '#KYC_FAILED',
@@ -2276,7 +1994,7 @@ export async function resolveCardsFormulaInvocation(input) {
     if (kycStatus !== 'PASSED') {
       return {
         pending: true,
-        state: 'pending',
+        state: getCellStatusName(CELL_STATUSES.PENDING),
         error: '',
         computedValue: normalizeText(record.kycUrl),
         displayValue: buildPendingKycDisplayValue(record),
@@ -2298,14 +2016,11 @@ export async function resolveCardsFormulaInvocation(input) {
       kycStatus: 'PASSED',
       issueError: '',
     });
-    return {
-      pending: false,
-      state: 'resolved',
-      error: '',
+    return buildResolvedFormulaResult({
       computedValue: buildCardSummaryValue(record),
       displayValue: buildCardDisplayValue(record),
       record,
-    };
+    });
   } catch (error) {
     const message = firstNonEmpty(
       error && error.message,
@@ -2317,7 +2032,7 @@ export async function resolveCardsFormulaInvocation(input) {
     });
     return {
       pending: false,
-      state: 'error',
+      state: getCellStatusName(CELL_STATUSES.FAILED),
       error: message,
       computedValue: '#CARD_ERROR',
       displayValue: '#CARD_ERROR',
@@ -2336,7 +2051,7 @@ export function applyCardsFormulaRuntimeMeta(result, runtimeMeta) {
   if (Object.prototype.hasOwnProperty.call(output, 'spillMatrix')) {
     target.spillMatrix = Array.isArray(output.spillMatrix) ? output.spillMatrix : [];
   }
-  if (output.pending) {
+  if (isRuntimeInvocationPending(output)) {
     target.channelFormulaInvocation = {
       pending: true,
       connectorId: CARDS_CONNECTOR_ID,

@@ -7,6 +7,17 @@ import {
   buildTableSystemPrompt,
 } from './ai-prompts.js';
 import { buildAttachmentLinksMarkdown } from '../../../api/channels/mentioning.js';
+import {
+  ARTIFACT_STATUSES,
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
+import {
+  buildAttachmentSourceValue,
+  parseAttachmentSourceValue,
+} from '../../../engine/attachment-source.js';
 
 var SHARED_AI_PENDING = {}; // cacheKey → Promise shared between concurrent AI requests
 var SHARED_AI_RESULT_CACHE = {}; // cacheKey → answer, shared between concurrent server-side requests
@@ -46,6 +57,13 @@ function shouldDebounceAutoRequest(queueMeta) {
     .toLowerCase();
   if (reason === 'edit-commit' || reason === 'raw-edit') return false;
   return true;
+}
+
+function resolvePendingGeneratedArtifactStatus(mode, shouldRequest) {
+  if (shouldRequest) return ARTIFACT_STATUSES.GENERATING;
+  return mode === AI_MODE.manual
+    ? ARTIFACT_STATUSES.MANUAL_WAIT
+    : ARTIFACT_STATUSES.GENERATING;
 }
 
 function unwrapAIOutputContent(value) {
@@ -457,14 +475,17 @@ export class AIService {
     var sheetId = String(meta.activeSheetId || '');
     var cellId = String(meta.sourceCellId || '').toUpperCase();
     if (!sheetId || !cellId) return '';
-    var state = '';
+    var state = CELL_STATUSES.EMPTY;
     if (
       this.storageService &&
       typeof this.storageService.getCellState === 'function'
     ) {
-      state = String(this.storageService.getCellState(sheetId, cellId) || '');
+      state = normalizeCellStatusCode(
+        this.storageService.getCellState(sheetId, cellId),
+        CELL_STATUSES.EMPTY,
+      );
     }
-    if (state !== 'resolved') return '';
+    if (state !== CELL_STATUSES.RESOLVED) return '';
     if (
       this.storageService &&
       typeof this.storageService.getCellDisplayValue === 'function'
@@ -495,8 +516,7 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var durableForceRefresh = shouldForceRefreshDurableJob(
       forceRefresh,
       queueMeta,
@@ -534,7 +554,9 @@ export class AIService {
     }
 
     if (typeof cached !== 'undefined' && !forceRefresh) return cached;
-    return mode === AI_MODE.manual ? '(manual: click Update)' : '...';
+    return mode === AI_MODE.manual
+      ? runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED)
+      : runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
   }
 
   list(text, count, onResult, options) {
@@ -564,8 +586,7 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var durableForceRefresh = shouldForceRefreshDurableJob(
       forceRefresh,
       queueMeta,
@@ -607,7 +628,9 @@ export class AIService {
     }
 
     if (cached && cached.length) return cached[0];
-    return mode === AI_MODE.manual ? '(manual: click Update)' : '...';
+    return mode === AI_MODE.manual
+      ? runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED)
+      : runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
   }
 
   askDirect(text) {
@@ -657,8 +680,7 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var queueMeta = this.buildQueueMeta(opts.queueMeta);
     var durableForceRefresh = shouldForceRefreshDurableJob(
       forceRefresh,
@@ -853,14 +875,17 @@ export class AIService {
     var sheetId = String(meta.activeSheetId || '');
     var cellId = String(meta.sourceCellId || '').toUpperCase();
     if (!sheetId || !cellId) return false;
-    var state = '';
+    var state = CELL_STATUSES.EMPTY;
     if (
       this.storageService &&
       typeof this.storageService.getCellState === 'function'
     ) {
-      state = String(this.storageService.getCellState(sheetId, cellId) || '');
+      state = normalizeCellStatusCode(
+        this.storageService.getCellState(sheetId, cellId),
+        CELL_STATUSES.EMPTY,
+      );
     }
-    return state === 'pending';
+    return state === CELL_STATUSES.PENDING;
   }
 
   appendAttachmentLinksToAnswer(answer, queueMeta) {
@@ -882,33 +907,31 @@ export class AIService {
     );
   }
 
-  buildPendingImageAttachmentSource(fileName, statusText) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'image.png').trim() || 'image.png',
-        type: 'image/png',
-        content: '',
-        generated: true,
-        pending: true,
-        statusText: String(statusText || 'Generating image...'),
-        startedAt: new Date().toISOString(),
-      })
-    );
+  buildPendingImageAttachmentSource(
+    fileName,
+    artifactStatus = ARTIFACT_STATUSES.GENERATING,
+  ) {
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'image.png').trim() || 'image.png',
+      type: 'image/png',
+      content: '',
+      generated: true,
+      generatedAs: 'IMAGE',
+      pending: true,
+      artifactStatus,
+      startedAt: new Date().toISOString(),
+    });
   }
 
   buildFailedImageAttachmentSource(fileName, message) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'image.png').trim() || 'image.png',
-        type: 'image/png',
-        content: '',
-        generated: true,
-        pending: false,
-        error: String(message || 'Image generation failed').trim(),
-      })
-    );
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'image.png').trim() || 'image.png',
+      type: 'image/png',
+      content: '',
+      generated: true,
+      pending: false,
+      error: String(message || 'Image generation failed').trim(),
+    });
   }
 
   buildVideoAttachmentCacheKey(prompt, override) {
@@ -934,33 +957,31 @@ export class AIService {
     return '\nduration-seconds:' + Math.round(duration);
   }
 
-  buildPendingVideoAttachmentSource(fileName, statusText) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'video.mp4').trim() || 'video.mp4',
-        type: 'video/mp4',
-        content: '',
-        generated: true,
-        pending: true,
-        statusText: String(statusText || 'Generating video...'),
-        startedAt: new Date().toISOString(),
-      })
-    );
+  buildPendingVideoAttachmentSource(
+    fileName,
+    artifactStatus = ARTIFACT_STATUSES.GENERATING,
+  ) {
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'video.mp4').trim() || 'video.mp4',
+      type: 'video/mp4',
+      content: '',
+      generated: true,
+      generatedAs: 'VIDEO',
+      pending: true,
+      artifactStatus,
+      startedAt: new Date().toISOString(),
+    });
   }
 
   buildFailedVideoAttachmentSource(fileName, message) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'video.mp4').trim() || 'video.mp4',
-        type: 'video/mp4',
-        content: '',
-        generated: true,
-        pending: false,
-        error: String(message || 'Video generation failed').trim(),
-      })
-    );
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'video.mp4').trim() || 'video.mp4',
+      type: 'video/mp4',
+      content: '',
+      generated: true,
+      pending: false,
+      error: String(message || 'Video generation failed').trim(),
+    });
   }
 
   buildAudioAttachmentCacheKey(text, override) {
@@ -981,50 +1002,42 @@ export class AIService {
     );
   }
 
-  buildPendingAudioAttachmentSource(fileName, statusText) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'audio.mp3').trim() || 'audio.mp3',
-        type: 'audio/mpeg',
-        content: '',
-        generated: true,
-        pending: true,
-        statusText: String(statusText || 'Generating audio...'),
-      })
-    );
+  buildPendingAudioAttachmentSource(
+    fileName,
+    artifactStatus = ARTIFACT_STATUSES.GENERATING,
+  ) {
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'audio.mp3').trim() || 'audio.mp3',
+      type: 'audio/mpeg',
+      content: '',
+      generated: true,
+      generatedAs: 'AUDIO',
+      pending: true,
+      artifactStatus,
+    });
   }
 
-  buildPendingWebsiteAttachmentSource(fileName, statusText) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
+  buildPendingWebsiteAttachmentSource(
+    fileName,
+    artifactStatus = ARTIFACT_STATUSES.GENERATING,
+  ) {
+    return buildAttachmentSourceValue({
         name: String(fileName || 'website.html').trim() || 'website.html',
         type: 'text/html; charset=utf-8',
         content: '',
         generated: true,
         generatedAs: 'WEBSITE',
         pending: true,
-        statusText: String(statusText || 'Generating website...'),
+        artifactStatus,
         startedAt: new Date().toISOString(),
-      })
-    );
+      });
   }
 
   normalizeGeneratedWebsiteHtml(content, options) {
     var opts = options && typeof options === 'object' ? options : {};
     var unwrapped = unwrapAIOutputContent(content);
     var source = extractAIOutputText(unwrapped).trim();
-    var attachment =
-      source.indexOf('__ATTACHMENT__:') === 0
-        ? (() => {
-            try {
-              return JSON.parse(source.slice('__ATTACHMENT__:'.length));
-            } catch (_error) {
-              return null;
-            }
-          })()
-        : null;
+    var attachment = parseAttachmentSourceValue(source);
     if (attachment && typeof attachment.content === 'string') {
       source = attachment.content;
     }
@@ -1069,47 +1082,38 @@ export class AIService {
     var websiteContextArtifacts = normalizeWebsiteContextArtifacts(
       opts.websiteContextArtifacts,
     );
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'website.html').trim() || 'website.html',
-        type: 'text/html; charset=utf-8',
-        content: this.normalizeGeneratedWebsiteHtml(content, opts),
-        encoding: 'utf8',
-        generated: true,
-        generatedAs: 'WEBSITE',
-        ...(websiteContextArtifacts.length ? { websiteContextArtifacts } : {}),
-      })
-    );
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'website.html').trim() || 'website.html',
+      type: 'text/html; charset=utf-8',
+      content: this.normalizeGeneratedWebsiteHtml(content, opts),
+      encoding: 'utf8',
+      generated: true,
+      generatedAs: 'WEBSITE',
+      ...(websiteContextArtifacts.length ? { websiteContextArtifacts } : {}),
+    });
   }
 
   buildFailedWebsiteAttachmentSource(fileName, message) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'website.html').trim() || 'website.html',
-        type: 'text/html; charset=utf-8',
-        content: '',
-        generated: true,
-        generatedAs: 'WEBSITE',
-        pending: false,
-        error: String(message || 'Website generation failed').trim(),
-      })
-    );
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'website.html').trim() || 'website.html',
+      type: 'text/html; charset=utf-8',
+      content: '',
+      generated: true,
+      generatedAs: 'WEBSITE',
+      pending: false,
+      error: String(message || 'Website generation failed').trim(),
+    });
   }
 
   buildFailedAudioAttachmentSource(fileName, message) {
-    return (
-      '__ATTACHMENT__:' +
-      JSON.stringify({
-        name: String(fileName || 'audio.mp3').trim() || 'audio.mp3',
-        type: 'audio/mpeg',
-        content: '',
-        generated: true,
-        pending: false,
-        error: String(message || 'Audio generation failed').trim(),
-      })
-    );
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'audio.mp3').trim() || 'audio.mp3',
+      type: 'audio/mpeg',
+      content: '',
+      generated: true,
+      pending: false,
+      error: String(message || 'Audio generation failed').trim(),
+    });
   }
 
   generateImageAttachment(text, options) {
@@ -1133,13 +1137,12 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var pendingSource = String(
       opts.pendingAttachmentSource ||
         this.buildPendingImageAttachmentSource(
           fileName,
-          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating image...',
+          resolvePendingGeneratedArtifactStatus(mode, shouldRequest),
         ),
     );
 
@@ -1189,13 +1192,12 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var pendingSource = String(
       opts.pendingAttachmentSource ||
         this.buildPendingVideoAttachmentSource(
           fileName,
-          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating video...',
+          resolvePendingGeneratedArtifactStatus(mode, shouldRequest),
         ),
     );
 
@@ -1243,13 +1245,12 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var pendingSource = String(
       opts.pendingAttachmentSource ||
         this.buildPendingWebsiteAttachmentSource(
           fileName,
-          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating website...',
+          resolvePendingGeneratedArtifactStatus(mode, shouldRequest),
         ),
     );
 
@@ -1293,13 +1294,12 @@ export class AIService {
     var shouldRequest =
       (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
       !suppressionBlocked;
-    var forceRefresh =
-      requestForced || mode === AI_MODE.manual || this.forceRefresh;
+    var forceRefresh = requestForced || this.forceRefresh;
     var pendingSource = String(
       opts.pendingAttachmentSource ||
         this.buildPendingAudioAttachmentSource(
           fileName,
-          mode === AI_MODE.manual ? '(manual: click Update)' : 'Generating audio...',
+          resolvePendingGeneratedArtifactStatus(mode, shouldRequest),
         ),
     );
 

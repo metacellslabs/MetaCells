@@ -12,6 +12,7 @@ import {
   deferJobExecution,
   DeadLetterJobs,
   enqueueDurableJob,
+  JOB_STATUS,
   Jobs,
   registerJobHandler,
 } from '../jobs/index.js';
@@ -35,6 +36,25 @@ import {
   hydrateVirtualFormulaRunStepRecord,
 } from './payload-store.js';
 import { getAdvanceJobTimeoutDecision } from './advance-reconcile.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  ARTIFACT_STATUSES,
+  RUNTIME_STATUS_CODES,
+  CONTENT_KINDS,
+  FORMULA_RESULT_KINDS,
+  TERMINAL_VIRTUAL_FORMULA_RUN_STATUSES,
+  VIRTUAL_FORMULA_RUN_PHASES,
+  VIRTUAL_FORMULA_RUN_STATUSES,
+  VIRTUAL_FORMULA_STEP_KINDS,
+  VIRTUAL_FORMULA_TRIGGER_KINDS,
+  WORKBOOK_OBJECT_KINDS,
+  getArtifactStatusText,
+  getAttachmentLifecycle,
+  isRuntimeInvocationPending,
+  normalizeArtifactStatus,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
+import { RUNTIME_VALUE_MARKERS } from '../../lib/runtime-results.js';
 
 export const VirtualFormulaDefinitions = defineModel(
   'virtual_formula_definitions',
@@ -70,8 +90,17 @@ const VIRTUAL_FORMULA_RUN_LEASE_MS = 60_000;
 const VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS = 30_000;
 const virtualFormulaMonitorCache = new Map();
 
-const ACTIVE_JOB_STATUSES = new Set(['queued', 'leased', 'running', 'retrying']);
-const TERMINAL_JOB_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const ACTIVE_JOB_STATUSES = new Set([
+  JOB_STATUS.QUEUED,
+  JOB_STATUS.LEASED,
+  JOB_STATUS.RUNNING,
+  JOB_STATUS.RETRYING,
+]);
+const TERMINAL_JOB_STATUSES = new Set([
+  JOB_STATUS.COMPLETED,
+  JOB_STATUS.FAILED,
+  JOB_STATUS.CANCELLED,
+]);
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -182,16 +211,18 @@ function buildPendingAttachmentInvocationFromOutput(run, output) {
     ) ||
     null;
   if (!attachment) return {};
-  if (attachment.pending !== true && attachment.converting !== true) {
+  const lifecycle = getAttachmentLifecycle(attachment);
+  if (lifecycle !== ARTIFACT_LIFECYCLES.PENDING) {
     return {};
   }
 
   const statusText = String(
-    attachment.statusText ||
+    getArtifactStatusText(attachment.artifactStatus, attachment.generatedAs) ||
+      attachment.statusText ||
       source.displayValue ||
       source.statusText ||
       run.statusText ||
-      'Waiting for generated attachment',
+      runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_GENERATED_ATTACHMENT),
   ).trim();
   return {
     pending: true,
@@ -203,8 +234,10 @@ function buildPendingAttachmentInvocationFromOutput(run, output) {
     attachment: {
       name: String(attachment.name || '').trim(),
       type: String(attachment.type || '').trim(),
-      pending: attachment.pending === true,
-      converting: attachment.converting === true,
+      pending: true,
+      converting:
+        normalizeArtifactStatus(attachment.artifactStatus) ===
+        ARTIFACT_STATUSES.CONVERTING,
       binaryArtifactId: String(attachment.binaryArtifactId || '').trim(),
       contentArtifactId: String(attachment.contentArtifactId || '').trim(),
     },
@@ -283,7 +316,7 @@ function pickMeaningfulProducerFailure(jobsInput, deadLettersInput) {
     const job = jobs[index];
     const status = String(job && job.status ? job.status : '').trim().toLowerCase();
     const lastError = String(job && job.lastError ? job.lastError : '').trim();
-    if (status === 'failed' && lastError) {
+    if (status === JOB_STATUS.FAILED && lastError) {
       return { source: 'job', record: job };
     }
   }
@@ -321,12 +354,7 @@ function pickMeaningfulProducerFailure(jobsInput, deadLettersInput) {
 function isMaterializedAttachmentReady(attachment) {
   const source = asPlainObject(attachment);
   if (!Object.keys(source).length) return false;
-  if (source.pending === true || source.converting === true) return false;
-  return !!(
-    String(source.binaryArtifactId || '').trim() ||
-    String(source.contentArtifactId || '').trim() ||
-    String(source.content || '').trim()
-  );
+  return getAttachmentLifecycle(source) === ARTIFACT_LIFECYCLES.MATERIALIZED;
 }
 
 function getWorkbookCellAttachment(cell) {
@@ -348,13 +376,13 @@ function isFormulaCellRecord(cell) {
 function getActualAttachmentCellRefForWait(run, waitStep) {
   const output = asPlainObject(waitStep && waitStep.output);
   const previousOutputs = asPlainObject(output.previousOutputs);
-  const evalOutput = asPlainObject(previousOutputs['eval-output-source']);
+  const evalOutput = asPlainObject(previousOutputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE]);
   const runtimeOutput = asPlainObject(evalOutput.runtimeOutput);
   const pendingInvocation = asPlainObject(output.pendingInvocation);
   const runtimeSheetId = String(runtimeOutput.sheetId || '').trim();
   const runtimeCellId = String(runtimeOutput.cellId || '').trim().toUpperCase();
   if (
-    String(runtimeOutput.kind || '').trim().toLowerCase() === 'cell' &&
+    String(runtimeOutput.kind || '').trim().toLowerCase() === WORKBOOK_OBJECT_KINDS.CELL &&
     runtimeSheetId &&
     runtimeCellId
   ) {
@@ -682,7 +710,7 @@ async function loadRunCheckpointMonitorRecords(runId) {
 }
 
 function isTerminalRunStatus(status) {
-  return ['completed', 'failed', 'superseded', 'cancelled'].includes(
+  return TERMINAL_VIRTUAL_FORMULA_RUN_STATUSES.includes(
     String(status || '').trim().toLowerCase(),
   );
 }
@@ -711,10 +739,10 @@ async function claimVirtualFormulaRunLease(runId, leaseOwner, leaseMs) {
     {
       _id: normalizedRunId,
       $and: [
-        { status: { $ne: 'completed' } },
-        { status: { $ne: 'failed' } },
-        { status: { $ne: 'superseded' } },
-        { status: { $ne: 'cancelled' } },
+        { status: { $ne: VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED } },
+        { status: { $ne: VIRTUAL_FORMULA_RUN_STATUSES.FAILED } },
+        { status: { $ne: VIRTUAL_FORMULA_RUN_STATUSES.SUPERSEDED } },
+        { status: { $ne: VIRTUAL_FORMULA_RUN_STATUSES.CANCELLED } },
       ],
       $or: [
         { leaseOwner: normalizedLeaseOwner },
@@ -780,7 +808,10 @@ async function enqueueVirtualFormulaAdvance(runOrId, options = {}) {
       : enqueuedJob;
   const latestStatus = String((latestJob && latestJob.status) || '').trim().toLowerCase();
   const latestError = String((latestJob && latestJob.lastError) || '').trim();
-  if (latestStatus === 'failed' && latestError.startsWith('Backend enqueue failed:')) {
+  if (
+    latestStatus === JOB_STATUS.FAILED &&
+    latestError.startsWith('Backend enqueue failed:')
+  ) {
     return advanceVirtualFormulaRunInline(run, opts);
   }
   return latestJob || enqueuedJob;
@@ -1041,10 +1072,10 @@ function normalizeRequiredChannel(value, index) {
 
 function mapRuntimeOutputKindToFormulaKind(outputKind) {
   const normalized = String(outputKind || '').trim().toLowerCase();
-  if (normalized === 'region') return 'table';
-  if (normalized === 'cell') return 'ask';
-  if (normalized === 'report') return 'ask';
-  return normalized || 'ask';
+  if (normalized === WORKBOOK_OBJECT_KINDS.REGION) return FORMULA_RESULT_KINDS.TABLE;
+  if (normalized === WORKBOOK_OBJECT_KINDS.CELL) return FORMULA_RESULT_KINDS.ASK;
+  if (normalized === WORKBOOK_OBJECT_KINDS.REPORT) return FORMULA_RESULT_KINDS.ASK;
+  return normalized || FORMULA_RESULT_KINDS.ASK;
 }
 
 function buildRuntimeExternalSelectorFields(source, definitionId, invocationHash) {
@@ -1171,7 +1202,9 @@ function normalizeConfigurableCell(value, index) {
     cellId: String(item.cellId || '').trim().toUpperCase(),
     label: String(item.label || item.configKey || item.cellId || '').trim(),
     description: String(item.description || '').trim(),
-    inputType: String(item.inputType || 'text').trim().toLowerCase() || 'text',
+    inputType:
+      String(item.inputType || CONTENT_KINDS.TEXT).trim().toLowerCase() ||
+      CONTENT_KINDS.TEXT,
     required: item.required === true,
     defaultValue: Object.prototype.hasOwnProperty.call(item, 'defaultValue')
       ? item.defaultValue
@@ -1183,7 +1216,9 @@ function normalizeExecutionStep(value, index) {
   const item = asPlainObject(value);
   return {
     id: normalizePackageId(item.id || `step-${index + 1}`, 'step'),
-    kind: String(item.kind || 'eval-cell').trim().toLowerCase() || 'eval-cell',
+    kind:
+      String(item.kind || VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL).trim().toLowerCase() ||
+      VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL,
     label: String(item.label || item.id || '').trim(),
     dependsOn: normalizeStringArray(item.dependsOn),
     nodeRef: String(item.nodeRef || '').trim(),
@@ -1196,7 +1231,9 @@ function normalizeRunStepRecord(value, index) {
   return {
     stepId: normalizePackageId(item.stepId || item.id || `step-${index + 1}`, 'step'),
     sequence: Math.max(1, Number(item.sequence) || index + 1),
-    kind: String(item.kind || 'eval-cell').trim().toLowerCase() || 'eval-cell',
+    kind:
+      String(item.kind || VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL).trim().toLowerCase() ||
+      VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL,
     label: String(item.label || item.stepId || item.id || '').trim(),
     dependsOn: normalizeStringArray(item.dependsOn),
     nodeRef: String(item.nodeRef || '').trim(),
@@ -1818,7 +1855,10 @@ async function removeVirtualFormulaInstallation(installationId) {
 function buildRunStatusPayload(run, input) {
   const patch = asPlainObject(input);
   return {
-    status: String(patch.status || run.status || 'queued').trim().toLowerCase() || 'queued',
+    status:
+      String(patch.status || run.status || VIRTUAL_FORMULA_RUN_STATUSES.QUEUED)
+        .trim()
+        .toLowerCase() || VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
     statusText: String(
       Object.prototype.hasOwnProperty.call(patch, 'statusText')
         ? patch.statusText
@@ -1908,7 +1948,7 @@ async function compactRunArtifacts(runId) {
   const run = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
   if (!run) return;
   const status = String(run.status || '').trim().toLowerCase();
-  if (!['completed', 'failed', 'superseded', 'cancelled'].includes(status)) {
+  if (!TERMINAL_VIRTUAL_FORMULA_RUN_STATUSES.includes(status)) {
     return;
   }
 
@@ -2038,7 +2078,12 @@ async function buildCompletedStepOutputMap(steps) {
   const source = Array.isArray(steps) ? steps : [];
   for (let index = 0; index < source.length; index += 1) {
     const step = source[index] || {};
-    if (String(step.status || '').trim().toLowerCase() !== 'completed') continue;
+    if (
+      String(step.status || '').trim().toLowerCase() !==
+      VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED
+    ) {
+      continue;
+    }
     const hydratedStep = await hydrateVirtualFormulaRunStepRecord(step);
     result[String(step.stepId || '').trim()] = asPlainObject(hydratedStep.output);
   }
@@ -2088,7 +2133,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
   const declaredOutputs = collectRuntimeOutputs(runtimeOutput, evaluation);
   const cells = {};
   if (
-    kind === 'cell' &&
+    kind === WORKBOOK_OBJECT_KINDS.CELL &&
     (runtimeSheetId || output.sheetId) &&
     (runtimeRootCellId || output.cellId) &&
     Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
@@ -2096,7 +2141,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
     const evaluatedAttachment = parseAttachmentSourceValue(evaluation.computedValue);
     if (
       !evaluatedAttachment ||
-      (evaluatedAttachment.pending !== true && evaluatedAttachment.converting !== true)
+      getAttachmentLifecycle(evaluatedAttachment) !== ARTIFACT_LIFECYCLES.PENDING
     ) {
       return {
         cells: {
@@ -2120,7 +2165,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
         const nextKind = String(next.kind || '').trim().toLowerCase();
         const nextSheetId = String(next.sheetId || runtimeSheetId || '').trim();
         if (!nextSheetId) return;
-        if (nextKind === 'cell') {
+        if (nextKind === WORKBOOK_OBJECT_KINDS.CELL) {
           const nextCellId = String(next.cellId || '').trim().toUpperCase();
           if (!nextCellId) return;
           const runtimeCell = getWorkbookCellRecord(runtimeWorkbook, nextSheetId, nextCellId);
@@ -2133,7 +2178,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
           }
           return;
         }
-        if (nextKind === 'region') {
+        if (nextKind === WORKBOOK_OBJECT_KINDS.REGION) {
           const startCellId = String(next.startCellId || '').trim().toUpperCase();
           const endCellId = String(next.endCellId || '').trim().toUpperCase();
           if (!startCellId || !endCellId) return;
@@ -2175,7 +2220,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
     }
   }
   if (
-    kind === 'cell' &&
+    kind === WORKBOOK_OBJECT_KINDS.CELL &&
     (runtimeSheetId || output.sheetId) &&
     (runtimeRootCellId || output.cellId)
   ) {
@@ -2193,7 +2238,12 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
     runtimeRootCellId && String(output.sourceCellId || '').trim().toUpperCase()
       ? shiftCellIdByRows(runtimeRootCellId, 1)
       : String(output.startCellId || '').trim().toUpperCase();
-  if (kind === 'region' && regionSheetId && regionStartCellId && Array.isArray(evaluation.spillMatrix)) {
+  if (
+    kind === WORKBOOK_OBJECT_KINDS.REGION &&
+    regionSheetId &&
+    regionStartCellId &&
+    Array.isArray(evaluation.spillMatrix)
+  ) {
     const matrix = evaluation.spillMatrix;
     const startCellId = regionStartCellId;
     const match = /^([A-Z]+)([0-9]+)$/.exec(startCellId);
@@ -2460,7 +2510,9 @@ async function maybeSendMobileAutomationRunCompletedPush(runId) {
 
 async function completeRunStepInternal(run, step, patch) {
   const next = asPlainObject(patch);
-  const nextStatus = String(next.status || 'completed').trim().toLowerCase() || 'completed';
+  const nextStatus =
+    String(next.status || VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED).trim().toLowerCase() ||
+    VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED;
   const nextOutput = asPlainObject(next.output);
   const nextError = String(next.error || '').trim();
   const nextWaitingOn = normalizeStringArray(next.waitingOn);
@@ -2483,16 +2535,22 @@ async function completeRunStepInternal(run, step, patch) {
       error: nextError,
       leaseOwner: '',
       leaseUntil: null,
-      completedAt: nextStatus === 'completed' ? new Date() : null,
+      completedAt: nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED ? new Date() : null,
     },
   });
 
   const steps = await listRunStepsInternal(run._id);
   const allCompleted = steps.every(
-    (item) => String(item.status || '').trim().toLowerCase() === 'completed',
+    (item) =>
+      String(item.status || '').trim().toLowerCase() ===
+      VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
   );
   const nextCursor =
-    steps.find((item) => String(item.status || '').trim().toLowerCase() !== 'completed') ||
+    steps.find(
+      (item) =>
+        String(item.status || '').trim().toLowerCase() !==
+        VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+    ) ||
     null;
   const latestRun = (await VirtualFormulaRuns.findByIdAsync(run._id)) || run;
   const currentResultPatch = asPlainObject(latestRun.resultPatch);
@@ -2501,20 +2559,21 @@ async function completeRunStepInternal(run, step, patch) {
   await VirtualFormulaRuns.updateAsync(run._id, {
     $set: {
       status:
-        nextStatus === 'failed'
-          ? 'failed'
-          : nextStatus === 'waiting'
-            ? 'waiting'
+        nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED
+          ? VIRTUAL_FORMULA_RUN_STATUSES.FAILED
+          : nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.WAITING
+            ? VIRTUAL_FORMULA_RUN_STATUSES.WAITING
             : allCompleted
-              ? 'completed'
-              : 'running',
+              ? VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED
+              : VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
       statusText: nextStatusText || currentStatusText,
       currentStepId: nextCursor ? nextCursor.stepId : '',
-      currentPhase: allCompleted ? 'completed' : step.kind,
-      waitingOn: nextStatus === 'waiting' ? nextWaitingOn : [],
+      currentPhase: allCompleted ? VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED : step.kind,
+      waitingOn: nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.WAITING ? nextWaitingOn : [],
       checkpointCursor: nextCursor ? nextCursor.stepId : '',
       resultPatch:
-        nextStatus === 'completed' && Object.keys(nextResultPatch).length
+        nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED &&
+        Object.keys(nextResultPatch).length
           ? nextResultPatch
           : currentResultPatch,
       resumeNoForceRefreshAI: false,
@@ -2522,14 +2581,19 @@ async function completeRunStepInternal(run, step, patch) {
       leaseOwner: '',
       leaseUntil: null,
       completedAt:
-        nextStatus !== 'failed' && allCompleted ? new Date() : latestRun.completedAt || null,
-      failedAt: nextStatus === 'failed' ? new Date() : latestRun.failedAt || null,
+        nextStatus !== VIRTUAL_FORMULA_RUN_STATUSES.FAILED && allCompleted
+          ? new Date()
+          : latestRun.completedAt || null,
+      failedAt:
+        nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED
+          ? new Date()
+          : latestRun.failedAt || null,
     },
   });
 
   await appendRunCheckpointInternal(run._id, {
     cursor: nextCursor ? nextCursor.stepId : '',
-    phase: allCompleted ? 'completed' : step.kind,
+    phase: allCompleted ? VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED : step.kind,
     stepId: step.stepId,
     statusText: nextStatusText || currentStatusText,
     payload: {
@@ -2550,7 +2614,10 @@ async function completeRunStepInternal(run, step, patch) {
     ).trim(),
   });
   if (nextRun && isTerminalRunStatus(nextRun.status)) {
-    if (String(nextRun.status || '').trim().toLowerCase() === 'completed') {
+    if (
+      String(nextRun.status || '').trim().toLowerCase() ===
+      VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED
+    ) {
       await maybeSendMobileAutomationRunCompletedPush(nextRun._id);
     }
     await compactRunArtifacts(nextRun._id);
@@ -2570,7 +2637,7 @@ async function completeRunStepInternal(run, step, patch) {
 async function markRunStepWaiting(run, step, input = {}) {
   const source = asPlainObject(input);
   return completeRunStepInternal(run, step, {
-    status: 'waiting',
+    status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
     statusText: String(source.statusText || step.label || run.statusText || '').trim(),
     waitingOn: normalizeStringArray(source.waitingOn),
     output: asPlainObject(source.output),
@@ -2580,7 +2647,7 @@ async function markRunStepWaiting(run, step, input = {}) {
 async function markRunStepCompleted(run, step, input = {}) {
   const source = asPlainObject(input);
   return completeRunStepInternal(run, step, {
-    status: 'completed',
+    status: VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
     statusText: String(source.statusText || step.label || run.statusText || '').trim(),
     resultPatch: asPlainObject(source.resultPatch),
     output: asPlainObject(source.output),
@@ -2591,7 +2658,7 @@ async function markRunStepFailed(run, step, input = {}) {
   const source = asPlainObject(input);
   const error = String(source.error || '').trim();
   return completeRunStepInternal(run, step, {
-    status: 'failed',
+    status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
     statusText: String(source.statusText || error || step.label || 'Step failed').trim(),
     error,
     output: asPlainObject(source.output),
@@ -2604,13 +2671,14 @@ function buildRuntimeDefinitionId(name) {
 
 function buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults = {}) {
   const normalizedOutputKind =
-    String(outputKind || 'region').trim().toLowerCase() || 'region';
+    String(outputKind || WORKBOOK_OBJECT_KINDS.REGION).trim().toLowerCase() ||
+    WORKBOOK_OBJECT_KINDS.REGION;
   const normalizedInputs = Array.isArray(inputs) ? inputs : [];
   const defaults = asPlainObject(runtimeDefaults);
   const nodes = [
     {
-      id: 'capture-inputs',
-      kind: 'capture-inputs',
+      id: VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS,
+      kind: VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS,
       label: 'Capture invocation inputs',
       config: {
         inputCount: normalizedInputs.length,
@@ -2623,10 +2691,10 @@ function buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults = {}) {
   const evalTargetCellId = outputSourceCellId || outputCellId;
   if (outputSheetId && evalTargetCellId) {
     nodes.push({
-      id: 'eval-output-source',
-      kind: 'eval-cell',
+      id: VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE,
+      kind: VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL,
       label: 'Evaluate virtual formula source cell',
-      dependsOn: ['capture-inputs'],
+      dependsOn: [VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS],
       config: {
         sheetId: outputSheetId,
         cellId: evalTargetCellId,
@@ -2635,38 +2703,38 @@ function buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults = {}) {
     });
   }
   nodes.push({
-    id: 'await-external',
-    kind: 'await-external',
+    id: VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
+    kind: VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
     label: 'Wait for async result',
     dependsOn: [nodes[nodes.length - 1].id],
   });
 
-  if (normalizedOutputKind === 'region') {
+  if (normalizedOutputKind === WORKBOOK_OBJECT_KINDS.REGION) {
     nodes.push({
-      id: 'materialize-output',
-      kind: 'materialize-output',
+      id: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
+      kind: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
       label: 'Materialize spill output',
-      dependsOn: ['await-external'],
+      dependsOn: [VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL],
       config: {
         outputKind: normalizedOutputKind,
       },
     });
-  } else if (normalizedOutputKind === 'report') {
+  } else if (normalizedOutputKind === WORKBOOK_OBJECT_KINDS.REPORT) {
     nodes.push({
-      id: 'materialize-output',
-      kind: 'materialize-output',
+      id: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
+      kind: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
       label: 'Materialize report output',
-      dependsOn: ['await-external'],
+      dependsOn: [VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL],
       config: {
         outputKind: normalizedOutputKind,
       },
     });
   } else {
     nodes.push({
-      id: 'materialize-output',
-      kind: 'materialize-output',
+      id: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
+      kind: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
       label: 'Resolve output cell',
-      dependsOn: ['await-external'],
+      dependsOn: [VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL],
       config: {
         outputKind: normalizedOutputKind,
       },
@@ -2674,10 +2742,10 @@ function buildRuntimeExecutionNodes(outputKind, inputs, runtimeDefaults = {}) {
   }
 
   nodes.push({
-    id: 'finalize',
-    kind: 'finalize',
+    id: VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
+    kind: VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
     label: 'Finalize run',
-    dependsOn: ['materialize-output'],
+    dependsOn: [VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT],
   });
 
   return nodes;
@@ -2696,7 +2764,9 @@ function buildRuntimeVirtualFormulaPackage(invocation) {
       ? [asPlainObject(definition.output)]
       : [];
   const output = asPlainObject(outputs[0]);
-  const outputKind = String(source.outputKind || 'region').trim().toLowerCase() || 'region';
+  const outputKind =
+    String(source.outputKind || WORKBOOK_OBJECT_KINDS.REGION).trim().toLowerCase() ||
+    WORKBOOK_OBJECT_KINDS.REGION;
   const runtimeDefaults = {
     outputSheetId: String(output.sheetId || '').trim(),
     outputCellId: String(output.cellId || '').trim().toUpperCase(),
@@ -2717,7 +2787,7 @@ function buildRuntimeVirtualFormulaPackage(invocation) {
       inputs: inputs.map((entry, index) => ({
         id: entry && entry.cellId ? String(entry.cellId).toUpperCase() : `input-${index + 1}`,
         name: entry && entry.cellId ? String(entry.cellId).toUpperCase() : `Input ${index + 1}`,
-        type: 'cell',
+        type: WORKBOOK_OBJECT_KINDS.CELL,
       })),
       outputs: (outputs.length ? outputs : [output]).map((entry, index) => ({
         id: `output-${index + 1}`,
@@ -2801,11 +2871,16 @@ async function createRunRecord(input) {
       source.externalQueueIdentity,
     ),
     externalDedupeKey: normalizeExternalSelectorValue(source.externalDedupeKey),
-    triggerKind: String(source.triggerKind || 'manual').trim().toLowerCase() || 'manual',
-    status: String(source.status || 'queued').trim().toLowerCase() || 'queued',
+    triggerKind:
+      String(source.triggerKind || VIRTUAL_FORMULA_TRIGGER_KINDS.MANUAL)
+        .trim()
+        .toLowerCase() || VIRTUAL_FORMULA_TRIGGER_KINDS.MANUAL,
+    status:
+      String(source.status || VIRTUAL_FORMULA_RUN_STATUSES.QUEUED).trim().toLowerCase() ||
+      VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
     statusText: String(source.statusText || '').trim(),
     currentStepId: String(source.currentStepId || '').trim(),
-    currentPhase: String(source.currentPhase || 'queued').trim(),
+    currentPhase: String(source.currentPhase || VIRTUAL_FORMULA_RUN_STATUSES.QUEUED).trim(),
     waitingOn: normalizeStringArray(source.waitingOn),
     checkpointCursor: String(source.checkpointCursor || '').trim(),
     snapshot: normalizeRunSnapshot(source.snapshot),
@@ -2856,10 +2931,10 @@ async function updateRunLifecycleState(run, input = {}) {
     ).trim(),
   };
 
-  if (nextStatus === 'failed') {
+  if (nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED) {
     patch.failedAt = source.failedAt || new Date();
   }
-  if (nextStatus === 'completed') {
+  if (nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED) {
     patch.completedAt = source.completedAt || new Date();
   }
 
@@ -2870,7 +2945,7 @@ async function updateRunLifecycleState(run, input = {}) {
   });
   if (
     nextRun &&
-    ['completed', 'failed', 'superseded', 'cancelled'].includes(
+    TERMINAL_VIRTUAL_FORMULA_RUN_STATUSES.includes(
       String(nextRun.status || '').trim().toLowerCase(),
     )
   ) {
@@ -2883,8 +2958,12 @@ async function updateRunLifecycleState(run, input = {}) {
 async function findWaitingExternalStep(run) {
   const steps = await listRunStepsInternal(run._id);
   const step =
-    steps.find((entry) => String(entry.status || '').trim().toLowerCase() === 'waiting') ||
-    steps.find((entry) => String(entry.stepId || '') === 'await-external') ||
+    steps.find(
+      (entry) =>
+        String(entry.status || '').trim().toLowerCase() ===
+        VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
+    ) ||
+    steps.find((entry) => String(entry.stepId || '') === VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL) ||
     null;
   return step ? hydrateVirtualFormulaRunStepRecord(step) : null;
 }
@@ -2892,7 +2971,7 @@ async function findWaitingExternalStep(run) {
 async function readRunInteractionState(run) {
   if (!run || !run._id) return null;
   const waitStep = await VirtualFormulaRunSteps.findOneAsync(
-    { runId: run._id, stepId: 'await-external' },
+    { runId: run._id, stepId: VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL },
     { sort: { updatedAt: -1, createdAt: -1 } },
   );
   if (!waitStep) return null;
@@ -2929,12 +3008,19 @@ async function resumeRunFromExternalSuccess(run, input = {}) {
   const steps = await listRunStepsInternal(latestRun._id);
   for (const step of steps) {
     const stepId = String(step && step.stepId ? step.stepId : '').trim();
-    if (!['eval-output-source', 'await-external', 'materialize-output', 'finalize'].includes(stepId)) {
+    if (
+      ![
+        VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE,
+        VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
+        VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
+        VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
+      ].includes(stepId)
+    ) {
       continue;
     }
     await VirtualFormulaRunSteps.updateAsync(step._id, {
       $set: {
-        status: 'pending',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING,
         output: {},
         error: '',
         completedAt: null,
@@ -2965,10 +3051,10 @@ async function failRunFromExternalError(run, input = {}) {
 
   if (!activeStep) {
     return updateRunLifecycleState(latestRun, {
-      status: 'failed',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
       statusText: String(source.statusText || 'External request failed').trim(),
       error: String(source.error || '').trim(),
-      currentPhase: 'failed',
+      currentPhase: VIRTUAL_FORMULA_RUN_PHASES.FAILED,
       waitingOn: [],
       failedAt: source.failedAt || new Date(),
     });
@@ -2985,7 +3071,12 @@ async function failRunFromExternalError(run, input = {}) {
 async function reconcileAttachmentWaitingRun(run) {
   const latestRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
   if (!latestRun) return null;
-  if (String(latestRun.status || '').trim().toLowerCase() !== 'waiting') return latestRun;
+  if (
+    String(latestRun.status || '').trim().toLowerCase() !==
+    VIRTUAL_FORMULA_RUN_STATUSES.WAITING
+  ) {
+    return latestRun;
+  }
   if (!normalizeStringArray(latestRun.waitingOn).includes('attachment.processing')) {
     return latestRun;
   }
@@ -3127,7 +3218,7 @@ async function reconcileAttachmentWaitingRun(run) {
   if (
     runAgeMs >= VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS &&
     attachment &&
-    (attachment.pending === true || attachment.converting === true)
+    getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING
   ) {
     return failRunFromExternalError(latestRun, {
       statusText: 'Attachment processing stalled',
@@ -3148,7 +3239,7 @@ async function reconcileAdvanceRun(run) {
   const latestRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
   if (!latestRun) return null;
   const status = String(latestRun.status || '').trim().toLowerCase();
-  if (status !== 'running') return latestRun;
+  if (status !== VIRTUAL_FORMULA_RUN_STATUSES.RUNNING) return latestRun;
 
   const advanceJobs = await getLatestAdvanceJobsForRun(latestRun._id);
   const activeJob = advanceJobs.activeJob;
@@ -3156,10 +3247,10 @@ async function reconcileAdvanceRun(run) {
     const timeoutDecision = getAdvanceJobTimeoutDecision(activeJob);
     if (timeoutDecision.timedOut) {
       return updateRunLifecycleState(latestRun, {
-        status: 'failed',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
         statusText: 'Virtual formula advance job timed out',
         error: `Advance job ${String(activeJob._id || '')} exceeded ${timeoutDecision.timeoutMs} ms`,
-        currentPhase: 'failed',
+        currentPhase: VIRTUAL_FORMULA_RUN_PHASES.FAILED,
         waitingOn: [],
         failedAt: nowDate(),
         reason: 'advance-job-timeout',
@@ -3181,10 +3272,10 @@ async function reconcileAdvanceRun(run) {
     ((latestJob && TERMINAL_JOB_STATUSES.has(latestJobStatus)) || latestDeadLetter)
   ) {
     return updateRunLifecycleState(latestRun, {
-      status: 'failed',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
       statusText: latestJobError,
       error: latestJobError,
-      currentPhase: 'failed',
+      currentPhase: VIRTUAL_FORMULA_RUN_PHASES.FAILED,
       waitingOn: [],
       failedAt: nowDate(),
       reason: 'advance-job-failed',
@@ -3198,10 +3289,10 @@ async function reconcileVirtualFormulaRunState(run) {
   const latestRun = await VirtualFormulaRuns.findByIdAsync(String(run && run._id ? run._id : '').trim());
   if (!latestRun) return null;
   const status = String(latestRun.status || '').trim().toLowerCase();
-  if (status === 'waiting') {
+  if (status === VIRTUAL_FORMULA_RUN_STATUSES.WAITING) {
     return reconcileAttachmentWaitingRun(latestRun);
   }
-  if (status === 'running') {
+  if (status === VIRTUAL_FORMULA_RUN_STATUSES.RUNNING) {
     return reconcileAdvanceRun(latestRun);
   }
   return hydrateVirtualFormulaRunRecord(latestRun);
@@ -3231,7 +3322,7 @@ async function findRunByExternalMeta(queueMeta) {
     const run = await VirtualFormulaRuns.findByIdAsync(runId);
     if (!run) return null;
     const status = String(run.status || '').trim().toLowerCase();
-    return ['queued', 'running', 'waiting'].includes(status) ? run : null;
+    return [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING].includes(status) ? run : null;
   }
 
   const externalKey = String(meta.externalKey || '').trim();
@@ -3239,7 +3330,7 @@ async function findRunByExternalMeta(queueMeta) {
     return VirtualFormulaRuns.findOneAsync(
       {
         externalKey,
-        status: { $in: ['queued', 'running', 'waiting'] },
+        status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
       },
       { sort: { updatedAt: -1 } },
     );
@@ -3250,7 +3341,7 @@ async function findRunByExternalMeta(queueMeta) {
     return VirtualFormulaRuns.findOneAsync(
       {
         externalQueueIdentity,
-        status: { $in: ['queued', 'running', 'waiting'] },
+        status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
       },
       { sort: { updatedAt: -1 } },
     );
@@ -3261,7 +3352,7 @@ async function findRunByExternalMeta(queueMeta) {
     return VirtualFormulaRuns.findOneAsync(
       {
         externalDedupeKey,
-        status: { $in: ['queued', 'running', 'waiting'] },
+        status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
       },
       { sort: { updatedAt: -1 } },
     );
@@ -3280,7 +3371,7 @@ async function findRunByExternalMeta(queueMeta) {
         sheetDocumentId: explicitSheetDocumentId,
         activeSheetId: explicitActiveSheetId,
         rootCellId: explicitRootCellId,
-        status: { $in: ['queued', 'running', 'waiting'] },
+        status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
       },
       { sort: { updatedAt: -1 } },
     );
@@ -3312,7 +3403,7 @@ async function findRunByExternalMeta(queueMeta) {
         sheetDocumentId: virtualFormulaSheetDocumentId,
         activeSheetId: virtualFormulaActiveSheetId,
         rootCellId: virtualFormulaRootCellId,
-        status: { $in: ['queued', 'running', 'waiting'] },
+        status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
       },
       { sort: { updatedAt: -1 } },
     );
@@ -3332,7 +3423,7 @@ async function findRunByExternalMeta(queueMeta) {
       sheetDocumentId,
       activeSheetId,
       rootCellId,
-      status: { $in: ['queued', 'running', 'waiting'] },
+      status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
     },
     { sort: { updatedAt: -1 } },
   );
@@ -3387,7 +3478,7 @@ async function planRunForRecord(run, definitionRecord) {
       dependsOn: step.dependsOn,
       nodeRef: step.nodeRef,
       config: step.config,
-      status: 'pending',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING,
       attempts: 0,
       leaseOwner: '',
       leaseUntil: null,
@@ -3478,7 +3569,7 @@ async function supersedeActiveRunsForRoot(selector, nextRunId) {
   const activeRuns = await VirtualFormulaRuns.find(
     {
       ...selector,
-      status: { $in: ['queued', 'running', 'waiting'] },
+      status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
     },
     { sort: { updatedAt: -1 } },
   ).fetchAsync();
@@ -3487,14 +3578,14 @@ async function supersedeActiveRunsForRoot(selector, nextRunId) {
     const run = activeRuns[index];
     if (!run || !run._id || String(run._id) === String(nextRunId || '')) continue;
     await updateRunLifecycleState(run, {
-      status: 'superseded',
-      currentPhase: 'superseded',
+      status: VIRTUAL_FORMULA_RUN_STATUSES.SUPERSEDED,
+      currentPhase: VIRTUAL_FORMULA_RUN_PHASES.SUPERSEDED,
       waitingOn: [],
       supersededByRunId: String(nextRunId || '').trim(),
     });
     await appendRunCheckpointInternal(run._id, {
       cursor: '',
-      phase: 'superseded',
+      phase: VIRTUAL_FORMULA_RUN_PHASES.SUPERSEDED,
       stepId: '',
       statusText: 'Superseded by newer run',
       payload: {
@@ -3529,11 +3620,12 @@ async function cloneRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
     externalKey: String(sourceRun.externalKey || '').trim(),
     externalQueueIdentity: String(sourceRun.externalQueueIdentity || '').trim(),
     externalDedupeKey: String(sourceRun.externalDedupeKey || '').trim(),
-    triggerKind: String(triggerKind || 'watcher').trim().toLowerCase(),
-    status: 'queued',
+    triggerKind:
+      String(triggerKind || VIRTUAL_FORMULA_TRIGGER_KINDS.WATCHER).trim().toLowerCase(),
+    status: VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
     statusText: 'Queued from watcher trigger',
     currentStepId: '',
-    currentPhase: 'queued',
+    currentPhase: VIRTUAL_FORMULA_RUN_PHASES.QUEUED,
     waitingOn: [],
     checkpointCursor: '',
     snapshot: normalizeRunSnapshot(sourceRun.snapshot),
@@ -3547,8 +3639,8 @@ async function cloneRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
   });
 
   await appendRunCheckpointInternal(nextRun._id, {
-    cursor: 'capture-inputs',
-    phase: 'queued',
+    cursor: VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS,
+    phase: VIRTUAL_FORMULA_RUN_PHASES.QUEUED,
     stepId: '',
     statusText: 'Queued from watcher trigger',
     payload: {
@@ -3558,7 +3650,7 @@ async function cloneRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
   });
   await startRunExecutionViaJobs(nextRun, {
     reason: 'watcher-trigger',
-    stopAtStepIds: ['await-external'],
+    stopAtStepIds: [VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL],
   });
   return VirtualFormulaRuns.findByIdAsync(nextRun._id);
 }
@@ -3567,13 +3659,17 @@ function findNextReadyPendingStep(steps) {
   const source = Array.isArray(steps) ? steps : [];
   const completedStepIds = new Set(
     source
-      .filter((step) => String(step.status || '').trim().toLowerCase() === 'completed')
+      .filter(
+        (step) =>
+          String(step.status || '').trim().toLowerCase() ===
+          VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+      )
       .map((step) => String(step.stepId || '').trim()),
   );
   return (
     source.find((step) => {
       const status = String(step.status || '').trim().toLowerCase();
-      if (status !== 'pending') return false;
+      if (status !== VIRTUAL_FORMULA_RUN_STATUSES.PENDING) return false;
       return isStepReady(step, completedStepIds);
     }) || null
   );
@@ -3589,7 +3685,12 @@ async function advanceRunByProcessingReadySteps(run, options = {}) {
     latestRun = await VirtualFormulaRuns.findByIdAsync(String(latestRun._id || '').trim());
     if (!latestRun) return null;
     const runStatus = String(latestRun.status || '').trim().toLowerCase();
-    if (runStatus === 'failed' || runStatus === 'completed') return latestRun;
+    if (
+      runStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED ||
+      runStatus === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED
+    ) {
+      return latestRun;
+    }
 
     const steps = await listRunStepsInternal(latestRun._id);
     const nextStep = findNextReadyPendingStep(steps);
@@ -3599,7 +3700,11 @@ async function advanceRunByProcessingReadySteps(run, options = {}) {
     const result = await processRunStepRecordInternal(latestRun, nextStep);
     latestRun = result.run;
     const nextStatus = String(latestRun && latestRun.status ? latestRun.status : '').trim().toLowerCase();
-    if (nextStatus === 'waiting' || nextStatus === 'failed' || nextStatus === 'completed') {
+    if (
+      nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.WAITING ||
+      nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED ||
+      nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED
+    ) {
       return latestRun;
     }
   }
@@ -3726,7 +3831,7 @@ async function buildRefreshedRunForWatcherTrigger(watcher, sourceRun, triggerKin
     watcherId: String(watcher._id || '').trim(),
   });
   const context = asPlainObject(refreshed);
-  if (context.pending !== true) return null;
+  if (!isRuntimeInvocationPending(context)) return null;
   return ensureRuntimeVirtualFormulaRun({
     ...context,
     installationId:
@@ -3869,7 +3974,7 @@ function normalizeWatcherSignal(value) {
       ref: String(item.ref || '').trim(),
     };
   }
-  if (kind === 'cell') {
+  if (kind === WORKBOOK_OBJECT_KINDS.CELL) {
     const sheetId = String(item.sheetId || '').trim();
     const cellId = String(item.cellId || '').trim().toUpperCase();
     return {
@@ -3931,7 +4036,9 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
     const waitingOn = normalizeStringArray(
       source.waitingOn && source.waitingOn.length ? source.waitingOn : ['virtual-formula.run'],
     );
-    const statusText = String(source.statusText || 'Waiting for formula result').trim();
+    const statusText = String(
+      source.statusText || runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_FORMULA_RESULT),
+    ).trim();
     const invocationArgs = Array.isArray(source.args) ? source.args : [];
     const invocationHash = sha1(
       JSON.stringify({
@@ -3959,7 +4066,7 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
               sheetDocumentId,
               activeSheetId,
               rootCellId,
-              status: { $in: ['queued', 'running', 'waiting'] },
+              status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
               invocationHash,
             },
             { sort: { updatedAt: -1 } },
@@ -3986,11 +4093,14 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
         externalKey: externalSelectors.externalKey,
         externalQueueIdentity: externalSelectors.externalQueueIdentity,
         externalDedupeKey: externalSelectors.externalDedupeKey,
-        triggerKind: String(source.triggerKind || 'installed-formula').trim().toLowerCase(),
-        status: 'queued',
+        triggerKind:
+          String(source.triggerKind || VIRTUAL_FORMULA_TRIGGER_KINDS.INSTALLED_FORMULA)
+            .trim()
+            .toLowerCase(),
+        status: VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
         statusText: '',
         currentStepId: '',
-        currentPhase: 'queued',
+        currentPhase: VIRTUAL_FORMULA_RUN_PHASES.QUEUED,
         waitingOn: [],
         checkpointCursor: '',
         snapshot: normalizeRunSnapshot(source.snapshot),
@@ -4005,7 +4115,8 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
     }
     const shouldPreserveWaitingStatusText = !!(
       existing &&
-      String(run.status || '').trim().toLowerCase() === 'waiting' &&
+      String(run.status || '').trim().toLowerCase() ===
+        VIRTUAL_FORMULA_RUN_STATUSES.WAITING &&
       String(run.statusText || '').trim()
     );
     const nextStatusText = shouldPreserveWaitingStatusText
@@ -4036,7 +4147,7 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
 
     await appendRunCheckpointInternal(run._id, {
       cursor: '',
-      phase: 'queued',
+      phase: VIRTUAL_FORMULA_RUN_PHASES.QUEUED,
       stepId: '',
       statusText: nextStatusText,
       payload: {
@@ -4047,7 +4158,7 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
 
     await startRunExecutionViaJobs(run, {
       reason: 'ensure-runtime-installed',
-      stopAtStepIds: ['await-external'],
+      stopAtStepIds: [VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL],
     });
 
     if (source.dependencySnapshot && typeof source.dependencySnapshot === 'object') {
@@ -4067,7 +4178,9 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
   const waitingOn = normalizeStringArray(source.waitingOn && source.waitingOn.length
     ? source.waitingOn
     : ['ai.request_chat']);
-  const statusText = String(source.statusText || 'Waiting for AI response').trim();
+  const statusText = String(
+    source.statusText || runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE),
+  ).trim();
   const invocationArgs = Array.isArray(source.args) ? source.args : [];
   const invocationHash = sha1(
     JSON.stringify({
@@ -4096,7 +4209,7 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
             sheetDocumentId,
             activeSheetId,
             rootCellId,
-            status: { $in: ['queued', 'running', 'waiting'] },
+            status: { $in: [VIRTUAL_FORMULA_RUN_STATUSES.QUEUED, VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, VIRTUAL_FORMULA_RUN_STATUSES.WAITING] },
             invocationHash,
           },
           { sort: { updatedAt: -1 } },
@@ -4125,11 +4238,14 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
       externalKey: externalSelectors.externalKey,
       externalQueueIdentity: externalSelectors.externalQueueIdentity,
       externalDedupeKey: externalSelectors.externalDedupeKey,
-      triggerKind: String(source.triggerKind || 'runtime-formula').trim().toLowerCase(),
-      status: 'queued',
+      triggerKind:
+        String(source.triggerKind || VIRTUAL_FORMULA_TRIGGER_KINDS.RUNTIME_FORMULA)
+          .trim()
+          .toLowerCase(),
+      status: VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
       statusText: '',
       currentStepId: '',
-      currentPhase: 'queued',
+      currentPhase: VIRTUAL_FORMULA_RUN_PHASES.QUEUED,
       waitingOn: [],
       checkpointCursor: '',
       snapshot: normalizeRunSnapshot(source.snapshot),
@@ -4144,7 +4260,7 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
   }
   const shouldPreserveRuntimeWaitingState = !!(
     existing &&
-    String(run.status || '').trim().toLowerCase() === 'waiting'
+    String(run.status || '').trim().toLowerCase() === VIRTUAL_FORMULA_RUN_STATUSES.WAITING
   );
   const nextRuntimeStatusText =
     shouldPreserveRuntimeWaitingState && String(run.statusText || '').trim()
@@ -4157,13 +4273,13 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
 
   const plannedSteps = await planRunForRecord(run, definitionRecord);
   const evalStep =
-    plannedSteps.find((entry) => String(entry.stepId || '') === 'eval-output-source') ||
+    plannedSteps.find((entry) => String(entry.stepId || '') === VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE) ||
     null;
   const captureInputsStep =
-    plannedSteps.find((entry) => String(entry.stepId || '') === 'capture-inputs') ||
+    plannedSteps.find((entry) => String(entry.stepId || '') === VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS) ||
     null;
   const waitStep =
-    plannedSteps.find((entry) => String(entry.stepId || '') === 'await-external') ||
+    plannedSteps.find((entry) => String(entry.stepId || '') === VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL) ||
     plannedSteps[0] ||
     null;
 
@@ -4182,10 +4298,12 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
       externalKey: externalSelectors.externalKey,
       externalQueueIdentity: externalSelectors.externalQueueIdentity,
       externalDedupeKey: externalSelectors.externalDedupeKey,
-      status: created ? 'queued' : run.status,
+      status: created ? VIRTUAL_FORMULA_RUN_STATUSES.QUEUED : run.status,
       statusText: nextRuntimeStatusText,
       currentStepId: created ? '' : waitStep ? waitStep.stepId : '',
-      currentPhase: created ? 'queued' : 'await-external',
+      currentPhase: created
+        ? VIRTUAL_FORMULA_RUN_PHASES.QUEUED
+        : VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
       waitingOn: nextRuntimeWaitingOn,
       checkpointCursor: created ? '' : waitStep ? waitStep.stepId : '',
       snapshot: normalizeRunSnapshot(source.snapshot),
@@ -4252,7 +4370,7 @@ async function processRunStepRecordInternal(run, step) {
       };
     }
 
-    if (step.kind === 'capture-inputs') {
+    if (step.kind === VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS) {
       return markRunStepCompleted(run, step, {
         statusText: String(step.label || 'Captured inputs').trim(),
         output: {
@@ -4284,7 +4402,7 @@ async function processRunStepRecordInternal(run, step) {
       });
     }
 
-    if (step.kind === 'eval-cell') {
+    if (step.kind === VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL) {
       if (typeof evaluateRuntimeCellHook !== 'function') {
         return markRunStepCompleted(run, step, {
           statusText: String(step.label || 'Evaluated cell').trim(),
@@ -4331,8 +4449,9 @@ async function processRunStepRecordInternal(run, step) {
           : null;
       const shouldWaitForAttachment = !!(
         evaluation &&
-        evaluation.pending !== true &&
-        String(evaluation.statusText || '').trim().toUpperCase() === '#SELECT_FILE' &&
+        !isRuntimeInvocationPending(evaluation) &&
+        String(evaluation.statusText || '').trim().toUpperCase() ===
+          RUNTIME_VALUE_MARKERS.SELECT_FILE &&
         firstAttachmentDependency &&
         firstAttachmentDependency.sheetId &&
         firstAttachmentDependency.cellId
@@ -4340,9 +4459,9 @@ async function processRunStepRecordInternal(run, step) {
       const normalizedPendingInvocation = shouldWaitForAttachment
         ? {
             pending: true,
-            kind: 'attachment',
+            kind: CONTENT_KINDS.ATTACHMENT,
             waitingOn: ['attachment.processing'],
-            statusText: 'Add file',
+            statusText: runtimeStatusText(RUNTIME_STATUS_CODES.ADD_FILE),
             upstreamSheetId: String(firstAttachmentDependency.sheetId || '').trim(),
             upstreamCellId: String(firstAttachmentDependency.cellId || '').trim().toUpperCase(),
           }
@@ -4351,9 +4470,9 @@ async function processRunStepRecordInternal(run, step) {
           );
       const nextStatusText =
         String(
-          (evaluation && evaluation.pending) || shouldWaitForAttachment
-            ? evaluation.statusText === '#SELECT_FILE'
-              ? 'Add file'
+          isRuntimeInvocationPending(evaluation) || shouldWaitForAttachment
+            ? evaluation.statusText === RUNTIME_VALUE_MARKERS.SELECT_FILE
+              ? runtimeStatusText(RUNTIME_STATUS_CODES.ADD_FILE)
               : evaluation.statusText || `Pending ${String(step.label || '').trim()}`
             : evaluation && evaluation.statusText
               ? evaluation.statusText
@@ -4371,7 +4490,7 @@ async function processRunStepRecordInternal(run, step) {
               ? evaluation.displayValue
               : null,
           dependencySnapshot,
-          pending: !!((evaluation && evaluation.pending) || shouldWaitForAttachment),
+          pending: !!(isRuntimeInvocationPending(evaluation) || shouldWaitForAttachment),
           pendingInvocation: normalizedPendingInvocation,
           spillMatrix:
             evaluation && Array.isArray(evaluation.spillMatrix)
@@ -4387,13 +4506,13 @@ async function processRunStepRecordInternal(run, step) {
       });
     }
 
-    if (step.kind === 'await-external') {
+    if (step.kind === VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL) {
       const steps = await listRunStepsInternal(run._id);
       const outputs = await buildCompletedStepOutputMap(steps);
       const dependsOn = normalizeStringArray(step.dependsOn);
       const upstreamOutput = dependsOn.length
         ? asPlainObject(outputs[dependsOn[dependsOn.length - 1]])
-        : asPlainObject(outputs['eval-output-source']);
+        : asPlainObject(outputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE]);
       const pendingInvocation = Object.keys(asPlainObject(upstreamOutput.pendingInvocation)).length
         ? asPlainObject(upstreamOutput.pendingInvocation)
         : buildPendingAttachmentInvocationFromOutput(run, upstreamOutput);
@@ -4407,7 +4526,7 @@ async function processRunStepRecordInternal(run, step) {
           pendingInvocation.statusText ||
           run.statusText ||
           step.label ||
-          'Waiting for async result',
+          runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_ASYNC_RESULT),
       ).trim();
 
       if (Object.keys(pendingInvocation).length) {
@@ -4465,12 +4584,12 @@ async function processRunStepRecordInternal(run, step) {
       });
     }
 
-    if (step.kind === 'materialize-output') {
+    if (step.kind === VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT) {
       const steps = await listRunStepsInternal(run._id);
       const outputs = await buildCompletedStepOutputMap(steps);
       const config = asPlainObject(step.config);
       const evalOutput = asPlainObject(
-        outputs['eval-output-source'] ||
+        outputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE] ||
           outputs[
             normalizeStringArray(step.dependsOn)[normalizeStringArray(step.dependsOn).length - 1]
           ],
@@ -4744,11 +4863,14 @@ registerMethods({
       externalKey: String(input.externalKey || '').trim(),
       externalQueueIdentity: String(input.externalQueueIdentity || '').trim(),
       externalDedupeKey: String(input.externalDedupeKey || '').trim(),
-      triggerKind: String(input.triggerKind || 'manual').trim().toLowerCase() || 'manual',
-      status: 'queued',
+      triggerKind:
+        String(input.triggerKind || VIRTUAL_FORMULA_TRIGGER_KINDS.MANUAL)
+          .trim()
+          .toLowerCase() || VIRTUAL_FORMULA_TRIGGER_KINDS.MANUAL,
+      status: VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
       statusText: '',
       currentStepId: '',
-      currentPhase: 'queued',
+      currentPhase: VIRTUAL_FORMULA_RUN_PHASES.QUEUED,
       waitingOn: [],
       checkpointCursor: '',
       snapshot: normalizeRunSnapshot(input.snapshot),
@@ -4778,7 +4900,12 @@ registerMethods({
       for (let index = 0; index < recentRuns.length; index += 1) {
         const run = recentRuns[index];
         if (!run || !run._id) continue;
-        if (!['running', 'waiting'].includes(String(run.status || '').trim().toLowerCase())) {
+        if (
+          ![
+            VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
+            VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
+          ].includes(String(run.status || '').trim().toLowerCase())
+        ) {
           continue;
         }
         try {
@@ -4831,13 +4958,13 @@ registerMethods({
       throw new AppError('virtual-formula-run-not-found', 'Virtual formula run not found');
     }
     const next = buildRunStatusPayload(run, patch);
-    if (next.status === 'completed' && !next.resultPatch) {
+    if (next.status === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED && !next.resultPatch) {
       next.resultPatch = asPlainObject(run.resultPatch);
     }
-    if (next.status === 'completed' && !run.completedAt) {
+    if (next.status === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED && !run.completedAt) {
       next.completedAt = new Date();
     }
-    if (next.status === 'failed' && !run.failedAt) {
+    if (next.status === VIRTUAL_FORMULA_RUN_STATUSES.FAILED && !run.failedAt) {
       next.failedAt = new Date();
     }
     await VirtualFormulaRuns.updateAsync(run._id, { $set: next });
@@ -4876,8 +5003,8 @@ registerMethods({
       ? graph.nodes
       : [
           {
-            id: 'finalize',
-            kind: 'finalize',
+            id: VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
+            kind: VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
             label: 'Finalize run',
             dependsOn: [],
             config: {},
@@ -4896,7 +5023,7 @@ registerMethods({
         dependsOn: step.dependsOn,
         nodeRef: step.nodeRef,
         config: step.config,
-        status: 'pending',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING,
         attempts: 0,
         leaseOwner: '',
         leaseUntil: null,
@@ -4909,14 +5036,17 @@ registerMethods({
     const plannedSteps = await listRunStepsInternal(run._id);
     await VirtualFormulaRuns.updateAsync(run._id, {
       $set: {
-        status: run.status === 'queued' ? 'running' : run.status,
-        currentPhase: 'planned',
+        status:
+          run.status === VIRTUAL_FORMULA_RUN_STATUSES.QUEUED
+            ? VIRTUAL_FORMULA_RUN_STATUSES.RUNNING
+            : run.status,
+        currentPhase: VIRTUAL_FORMULA_RUN_PHASES.PLANNED,
         checkpointCursor: plannedSteps.length ? plannedSteps[0].stepId : '',
       },
     });
     await appendRunCheckpointInternal(run._id, {
       cursor: plannedSteps.length ? plannedSteps[0].stepId : '',
-      phase: 'planned',
+      phase: VIRTUAL_FORMULA_RUN_PHASES.PLANNED,
       stepId: '',
       statusText: run.statusText || '',
       payload: { plannedStepCount: plannedSteps.length },
@@ -4990,16 +5120,25 @@ registerMethods({
     const steps = await listRunStepsInternal(run._id);
     const completedStepIds = new Set(
       steps
-        .filter((step) => String(step.status || '').trim().toLowerCase() === 'completed')
+        .filter(
+          (step) =>
+            String(step.status || '').trim().toLowerCase() ===
+            VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+        )
         .map((step) => String(step.stepId || '').trim()),
     );
     const candidate = steps.find((step) => {
       const status = String(step.status || '').trim().toLowerCase();
       const leaseExpired =
         !step.leaseUntil || new Date(step.leaseUntil).getTime() <= now.getTime();
-      if (status === 'completed' || status === 'failed') return false;
+      if (status === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED || status === VIRTUAL_FORMULA_RUN_STATUSES.FAILED) return false;
       if (!isStepReady(step, completedStepIds)) return false;
-      return status === 'pending' || ((status === 'running' || status === 'waiting') && leaseExpired);
+      return (
+        status === VIRTUAL_FORMULA_RUN_STATUSES.PENDING ||
+        ((status === VIRTUAL_FORMULA_RUN_STATUSES.RUNNING ||
+          status === VIRTUAL_FORMULA_RUN_STATUSES.WAITING) &&
+          leaseExpired)
+      );
     });
 
     if (!candidate) return null;
@@ -5008,16 +5147,16 @@ registerMethods({
       {
         _id: candidate._id,
         $or: [
-          { status: 'pending' },
-          { status: 'running', leaseUntil: { $lte: now } },
-          { status: 'waiting', leaseUntil: { $lte: now } },
-          { status: 'running', leaseUntil: { $exists: false } },
-          { status: 'waiting', leaseUntil: { $exists: false } },
+          { status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING },
+          { status: VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, leaseUntil: { $lte: now } },
+          { status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING, leaseUntil: { $lte: now } },
+          { status: VIRTUAL_FORMULA_RUN_STATUSES.RUNNING, leaseUntil: { $exists: false } },
+          { status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING, leaseUntil: { $exists: false } },
         ],
       },
       {
         $set: {
-          status: 'running',
+          status: VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
           leaseOwner: String(leaseOwner || '').trim(),
           leaseUntil: new Date(now.getTime() + leaseMs),
         },
@@ -5033,7 +5172,7 @@ registerMethods({
 
     await VirtualFormulaRuns.updateAsync(run._id, {
       $set: {
-        status: 'running',
+        status: VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
         currentStepId: claimed.stepId,
         currentPhase: claimed.kind,
         leaseOwner: String(leaseOwner || '').trim(),

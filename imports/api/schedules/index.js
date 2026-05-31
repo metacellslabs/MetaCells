@@ -31,6 +31,19 @@ import {
   checkCellRunTokenForWorkbook,
 } from '../sheets/cell-run-token.js';
 import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../sheets/runtime-workbook-merge.js';
+import {
+  ACTION_REQUEST_STATUSES,
+  CELL_STATUSES,
+  RUNTIME_STATUS_CODES,
+  SCHEDULE_RUN_STATUSES,
+  SCHEDULE_STATUSES,
+  VIRTUAL_FORMULA_RUN_STATUSES,
+  getCellStatusName,
+  isRuntimeInvocationPending,
+  normalizeCellStatusCode,
+  runtimeStatusText,
+} from '../../lib/cell-state.js';
+import { buildCellRuntimePatch } from '../../lib/runtime-results.js';
 import { getActiveChannelPayloadMap } from '../channels/runtime-state.js';
 import { hydrateWorkbookAttachmentArtifacts, stripWorkbookAttachmentInlineData } from '../artifacts/index.js';
 import { computeSheetSnapshot } from '../sheets/server/compute.js';
@@ -65,8 +78,8 @@ function normalizeText(value) {
 
 function normalizeScheduleStatus(value) {
   const status = normalizeText(value).toLowerCase();
-  if (status === 'paused' || status === 'disabled') return status;
-  return 'active';
+  if (status === SCHEDULE_STATUSES.PAUSED || status === SCHEDULE_STATUSES.DISABLED) return status;
+  return SCHEDULE_STATUSES.ACTIVE;
 }
 
 function scheduleDocId(sheetDocumentId, sheetId, cellId) {
@@ -347,7 +360,7 @@ function buildRunAtInvocationDoc(sheetDocumentId, workbook, sheetId, cellId, cel
     target,
     withConfirmation,
     timezone: String(normalizedSchedule.timezone || '').trim(),
-    status: 'active',
+    status: SCHEDULE_STATUSES.ACTIVE,
     nextRunAt: computeCellScheduleNextRun(normalizedSchedule, now),
     lastRunAt: null,
     lastRunId: '',
@@ -468,7 +481,7 @@ function buildRunOnInvocationDoc(
     }),
     withConfirmation: registration.withConfirmation !== false,
     timezone: String(normalizedSchedule.timezone || '').trim(),
-    status: 'active',
+    status: SCHEDULE_STATUSES.ACTIVE,
     nextRunAt: computeCellScheduleNextRun(normalizedSchedule, now),
     lastRunAt: null,
     lastRunId: '',
@@ -517,7 +530,7 @@ function buildRuntimeScheduleInvocationDoc({
     target,
     withConfirmation: sourceRegistration.withConfirmation !== false,
     timezone: String(normalizedSchedule.timezone || '').trim(),
-    status: 'active',
+    status: SCHEDULE_STATUSES.ACTIVE,
     nextRunAt: computeCellScheduleNextRun(normalizedSchedule, now),
     lastRunAt: null,
     lastRunId: '',
@@ -562,9 +575,9 @@ async function upsertScheduledInvocationDoc(invocationDoc) {
       withConfirmation: invocationDoc.withConfirmation !== false,
     });
   let shouldEnqueue = !existingDoc || invocationChanged || !existingNextRunAt;
-  if (existingStatus === 'disabled' && invocationChanged) {
-    invocationDoc.status = 'active';
-  } else if (existingStatus !== 'active') {
+  if (existingStatus === SCHEDULE_STATUSES.DISABLED && invocationChanged) {
+    invocationDoc.status = SCHEDULE_STATUSES.ACTIVE;
+  } else if (existingStatus !== SCHEDULE_STATUSES.ACTIVE) {
     invocationDoc.status = existingStatus;
     invocationDoc.nextRunAt = null;
     shouldEnqueue = false;
@@ -720,8 +733,8 @@ function buildScheduledInvocationConfirmationMessage(invocationDoc, dueAt) {
 
 function formatScheduledInvocationDisplayValue(status, nextRunAt) {
   const normalizedStatus = normalizeScheduleStatus(status);
-  if (normalizedStatus === 'paused') return 'Paused. No runs scheduled.';
-  if (normalizedStatus === 'disabled') {
+  if (normalizedStatus === SCHEDULE_STATUSES.PAUSED) return 'Paused. No runs scheduled.';
+  if (normalizedStatus === SCHEDULE_STATUSES.DISABLED) {
     return 'Removed. Edit the formula to create a new schedule.';
   }
   return formatNextRunText(nextRunAt);
@@ -761,7 +774,7 @@ async function patchScheduledInvocationOwnerDisplay(invocationDoc, override = {}
             ? override.nextRunAt
             : source.nextRunAt,
         ),
-        state: 'resolved',
+        state: getCellStatusName(CELL_STATUSES.RESOLVED),
         error: '',
       },
     ],
@@ -781,7 +794,7 @@ async function advanceScheduledInvocationAfterCompletion(scheduleId, dueAt, patc
   if (!invocationDoc) return { invocationDoc: null, nextRunAt: null };
   const status = normalizeScheduleStatus(invocationDoc.status);
   const nextRunAt =
-    status === 'active'
+    status === SCHEDULE_STATUSES.ACTIVE
       ? computeCellScheduleNextRun(invocationDoc.scheduleSpec, dueAt || new Date())
       : null;
   await ScheduledInvocations.updateAsync(
@@ -828,7 +841,7 @@ async function ensureScheduledInvocationConfirmationRequest(
     cellId: normalizeText(invocationDoc && invocationDoc.cellId).toUpperCase(),
     originLabel: buildScheduledInvocationOriginLabel(invocationDoc),
     message: buildScheduledInvocationConfirmationMessage(invocationDoc, dueAt),
-    statusText: 'Waiting for confirmation',
+    statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_CONFIRMATION),
   });
 }
 
@@ -972,7 +985,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
     typeof runtimeMeta.virtualFormulaInvocation === 'object'
       ? runtimeMeta.virtualFormulaInvocation
       : null;
-  if (virtualFormulaInvocation && virtualFormulaInvocation.pending === true) {
+  if (isRuntimeInvocationPending(virtualFormulaInvocation)) {
     const run = await ensureRuntimeVirtualFormulaRun({
       ...virtualFormulaInvocation,
       sheetDocumentId: normalizeText(invocationDoc.sheetDocumentId),
@@ -981,7 +994,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
       triggerKind: 'scheduled-invocation',
     });
     const status = normalizeText(run && run.status).toLowerCase();
-    if (status === 'failed' || status === 'cancelled') {
+    if (status === SCHEDULE_RUN_STATUSES.FAILED || status === SCHEDULE_RUN_STATUSES.CANCELLED) {
       throw new Error(
         normalizeInlineInvocationErrorMessage(
           'Scheduled inline virtual formula failed',
@@ -995,12 +1008,12 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
       invocationDoc.cellId,
     );
     return {
-      state: status || 'queued',
+      state: status || VIRTUAL_FORMULA_RUN_STATUSES.QUEUED,
       displayValue:
         normalizeText(run && run.statusText) ||
         normalizeText(runtimeMeta.displayValue),
       computedValue: patchedValue.found ? patchedValue.value : undefined,
-      pending: status !== 'completed',
+      pending: status !== SCHEDULE_RUN_STATUSES.COMPLETED,
       runId: normalizeText(run && run._id),
     };
   }
@@ -1011,7 +1024,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
     typeof runtimeMeta.actionFormulaInvocation === 'object'
       ? runtimeMeta.actionFormulaInvocation
       : null;
-  if (actionInvocation && actionInvocation.pending === true) {
+  if (isRuntimeInvocationPending(actionInvocation)) {
     const actionFormulaName =
       normalizeText(actionInvocation.formulaName).toUpperCase() || 'CONFIRM';
     throw new Error(
@@ -1023,7 +1036,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
     runtimeMeta && runtimeMeta.channelFormulaInvocation && typeof runtimeMeta.channelFormulaInvocation === 'object'
       ? runtimeMeta.channelFormulaInvocation
       : null;
-  if (channelInvocation && channelInvocation.pending === true && normalizeText(channelInvocation.connectorId)) {
+  if (isRuntimeInvocationPending(channelInvocation) && normalizeText(channelInvocation.connectorId)) {
     const channelResult = await resolveChannelFormulaInvocation({
       ...channelInvocation,
       sheetDocumentId: normalizeText(invocationDoc.sheetDocumentId),
@@ -1032,7 +1045,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
     });
     const output = channelResult && typeof channelResult === 'object' ? channelResult : {};
     if (
-      normalizeText(output.state).toLowerCase() === 'error' ||
+      normalizeCellStatusCode(output.state, CELL_STATUSES.EMPTY) === CELL_STATUSES.FAILED ||
       normalizeText(output.error)
     ) {
       throw new Error(normalizeText(output.error) || 'Scheduled inline invocation failed');
@@ -1046,7 +1059,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
     typeof runtimeMeta.shortlinkFormulaInvocation === 'object'
       ? runtimeMeta.shortlinkFormulaInvocation
       : null;
-  if (shortlinkInvocation && shortlinkInvocation.pending === true) {
+  if (isRuntimeInvocationPending(shortlinkInvocation)) {
     return resolveShortlinkFormulaInvocation({
       ...shortlinkInvocation,
       sheetDocumentId: normalizeText(invocationDoc.sheetDocumentId),
@@ -1297,9 +1310,9 @@ async function syncRunAtSchedules(sheetDocumentId, workbook) {
         withConfirmation: invocationDoc.withConfirmation !== false,
       });
     let shouldEnqueue = !existingDoc || invocationChanged || !existingNextRunAt;
-    if (existingStatus === 'disabled' && invocationChanged) {
-      invocationDoc.status = 'active';
-    } else if (existingStatus !== 'active') {
+    if (existingStatus === SCHEDULE_STATUSES.DISABLED && invocationChanged) {
+      invocationDoc.status = SCHEDULE_STATUSES.ACTIVE;
+    } else if (existingStatus !== SCHEDULE_STATUSES.ACTIVE) {
       invocationDoc.status = existingStatus;
       invocationDoc.nextRunAt = null;
       shouldEnqueue = false;
@@ -1333,7 +1346,7 @@ async function syncRunAtSchedules(sheetDocumentId, workbook) {
     if (shouldEnqueue && invocationDoc.nextRunAt instanceof Date) {
       await enqueueNextScheduledInvocationRun(invocationDoc);
     }
-    if (normalizeScheduleStatus(invocationDoc.status) !== 'active') {
+    if (normalizeScheduleStatus(invocationDoc.status) !== SCHEDULE_STATUSES.ACTIVE) {
       await patchScheduledInvocationOwnerDisplay(invocationDoc, {
         status: invocationDoc.status,
         nextRunAt: invocationDoc.nextRunAt,
@@ -1408,14 +1421,14 @@ async function syncRunOnSchedules(sheetDocumentId, workbook) {
           },
         );
       } catch (error) {
+        const message =
+          error && error.message ? String(error.message || '') : String(error || '');
         runtimePatches.push({
           sheetId: entry.sheetId,
           cellId: entry.cellId,
-          value: '#ERROR',
-          displayValue: 'Schedule parse failed',
-          state: 'error',
-          error:
-            error && error.message ? String(error.message || '') : String(error || ''),
+          ...buildCellRuntimePatch({
+            error: message || 'Schedule parse failed',
+          }),
         });
         if (existingDoc) {
           await removePendingScheduledInvocationJobs([existingDoc._id]);
@@ -1459,9 +1472,9 @@ async function syncRunOnSchedules(sheetDocumentId, workbook) {
         withConfirmation: invocationDoc.withConfirmation !== false,
       });
     let shouldEnqueue = !existingDoc || invocationChanged || !existingNextRunAt;
-    if (existingStatus === 'disabled' && invocationChanged) {
-      invocationDoc.status = 'active';
-    } else if (existingStatus !== 'active') {
+    if (existingStatus === SCHEDULE_STATUSES.DISABLED && invocationChanged) {
+      invocationDoc.status = SCHEDULE_STATUSES.ACTIVE;
+    } else if (existingStatus !== SCHEDULE_STATUSES.ACTIVE) {
       invocationDoc.status = existingStatus;
       invocationDoc.nextRunAt = null;
       shouldEnqueue = false;
@@ -1506,7 +1519,7 @@ async function syncRunOnSchedules(sheetDocumentId, workbook) {
         invocationDoc.status,
         invocationDoc.nextRunAt,
       ),
-      state: 'resolved',
+      state: getCellStatusName(CELL_STATUSES.RESOLVED),
       error: '',
     });
   }
@@ -1666,7 +1679,7 @@ async function runScheduledInvocationJob(job) {
   const forceRunNow = payload.forceRunNow === true;
   if (!scheduleId) return null;
   const invocationDoc = await ScheduledInvocations.findOneAsync(scheduleId);
-  if (!invocationDoc || String(invocationDoc.status || '').toLowerCase() !== 'active') {
+  if (!invocationDoc || normalizeScheduleStatus(invocationDoc.status) !== SCHEDULE_STATUSES.ACTIVE) {
     return null;
   }
   const jobRunAt =
@@ -1695,7 +1708,7 @@ async function runScheduledInvocationJob(job) {
       ),
       dueAt,
       targetSnapshot: invocationDoc.target || null,
-      status: 'skipped',
+      status: SCHEDULE_RUN_STATUSES.SKIPPED,
       statusText: 'Skipped stale scheduled invocation run',
       jobId: String((job && job._id) || ''),
       startedAt: null,
@@ -1713,9 +1726,9 @@ async function runScheduledInvocationJob(job) {
   const existingRun = await ScheduledRuns.findOneAsync(scheduledRunId);
   const existingStatus = normalizeText(existingRun && existingRun.status).toLowerCase();
   if (
-    existingStatus === 'running' ||
-    existingStatus === 'completed' ||
-    existingStatus === 'cancelled'
+    existingStatus === SCHEDULE_RUN_STATUSES.RUNNING ||
+    existingStatus === SCHEDULE_RUN_STATUSES.COMPLETED ||
+    existingStatus === SCHEDULE_RUN_STATUSES.CANCELLED
   ) {
     return {
       skipped: true,
@@ -1736,7 +1749,7 @@ async function runScheduledInvocationJob(job) {
       ),
       dueAt,
       targetSnapshot: invocationDoc.target || null,
-      status: 'skipped',
+      status: SCHEDULE_RUN_STATUSES.SKIPPED,
       statusText: 'Skipped stale scheduled invocation source',
       jobId: String((job && job._id) || ''),
       startedAt: null,
@@ -1763,7 +1776,7 @@ async function runScheduledInvocationJob(job) {
       dueAt,
     );
     const requestStatus = normalizeText(request && request.status).toLowerCase();
-    if (requestStatus === 'cancelled') {
+    if (requestStatus === ACTION_REQUEST_STATUSES.CANCELLED) {
       const cancelledAt = new Date();
       const { nextRunAt } = await advanceScheduledInvocationAfterCompletion(
         scheduleId,
@@ -1784,7 +1797,7 @@ async function runScheduledInvocationJob(job) {
         ),
         dueAt,
         targetSnapshot: invocationDoc.target || null,
-        status: 'cancelled',
+        status: SCHEDULE_RUN_STATUSES.CANCELLED,
         statusText: 'Cancelled by confirmation flow',
         jobId: String((job && job._id) || ''),
         actionRequestId: normalizeText(request && request._id),
@@ -1798,7 +1811,7 @@ async function runScheduledInvocationJob(job) {
       });
       return { cancelled: true, nextRunAt, scheduledRunId, scheduleId };
     }
-    if (requestStatus !== 'confirmed') {
+    if (requestStatus !== ACTION_REQUEST_STATUSES.CONFIRMED) {
       await markScheduledRunState(scheduledRunId, {
         _id: scheduledRunId,
         scheduleId,
@@ -1809,12 +1822,13 @@ async function runScheduledInvocationJob(job) {
         ),
         dueAt,
         targetSnapshot: invocationDoc.target || null,
-        status: 'awaiting_confirmation',
+        status: SCHEDULE_RUN_STATUSES.AWAITING_CONFIRMATION,
         statusText:
-          normalizeText(request && request.statusText) || 'Waiting for confirmation',
+          normalizeText(request && request.statusText) ||
+          runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_CONFIRMATION),
         jobId: String((job && job._id) || ''),
         actionRequestId: normalizeText(request && request._id),
-        actionRequestStatus: requestStatus || 'pending',
+        actionRequestStatus: requestStatus || ACTION_REQUEST_STATUSES.PENDING,
         startedAt: null,
         completedAt: null,
         result: null,
@@ -1840,7 +1854,7 @@ async function runScheduledInvocationJob(job) {
     ),
     dueAt,
     targetSnapshot: invocationDoc.target || null,
-    status: 'running',
+    status: SCHEDULE_RUN_STATUSES.RUNNING,
     statusText: 'Running scheduled invocation',
     jobId: String((job && job._id) || ''),
     startedAt,
@@ -1861,7 +1875,7 @@ async function runScheduledInvocationJob(job) {
       },
     );
     await markScheduledRunState(scheduledRunId, {
-      status: 'completed',
+      status: SCHEDULE_RUN_STATUSES.COMPLETED,
       statusText: 'Completed scheduled invocation',
       completedAt: now,
       result: {
@@ -1873,7 +1887,7 @@ async function runScheduledInvocationJob(job) {
   } catch (error) {
     const failedAt = new Date();
     await markScheduledRunState(scheduledRunId, {
-      status: 'failed',
+      status: SCHEDULE_RUN_STATUSES.FAILED,
       statusText: 'Scheduled invocation failed',
       completedAt: failedAt,
       error:
@@ -1887,17 +1901,20 @@ async function handleResolvedScheduledInvocationRequest(request) {
   const source = request && typeof request === 'object' ? request : {};
   if (normalizeText(source.scope).toLowerCase() !== 'scheduled-invocation') return;
   const requestStatus = normalizeText(source.status).toLowerCase();
-  if (requestStatus !== 'confirmed' && requestStatus !== 'cancelled') return;
+  if (
+    requestStatus !== ACTION_REQUEST_STATUSES.CONFIRMED &&
+    requestStatus !== ACTION_REQUEST_STATUSES.CANCELLED
+  ) return;
   const scheduledRunId = normalizeText(source.runId);
   if (!scheduledRunId) return;
   const scheduledRun = await ScheduledRuns.findOneAsync(scheduledRunId);
   if (!scheduledRun) return;
   const currentStatus = normalizeText(scheduledRun.status).toLowerCase();
   if (
-    currentStatus === 'completed' ||
-    currentStatus === 'running' ||
-    currentStatus === 'failed' ||
-    currentStatus === 'cancelled'
+    currentStatus === SCHEDULE_RUN_STATUSES.COMPLETED ||
+    currentStatus === SCHEDULE_RUN_STATUSES.RUNNING ||
+    currentStatus === SCHEDULE_RUN_STATUSES.FAILED ||
+    currentStatus === SCHEDULE_RUN_STATUSES.CANCELLED
   ) {
     return;
   }
@@ -1907,7 +1924,7 @@ async function handleResolvedScheduledInvocationRequest(request) {
   const dueAt =
     scheduledRun.dueAt instanceof Date ? scheduledRun.dueAt : new Date();
 
-  if (requestStatus === 'cancelled') {
+  if (requestStatus === ACTION_REQUEST_STATUSES.CANCELLED) {
     const cancelledAt = new Date();
     const { nextRunAt } = await advanceScheduledInvocationAfterCompletion(
       scheduleId,
@@ -1919,7 +1936,7 @@ async function handleResolvedScheduledInvocationRequest(request) {
       },
     );
     await markScheduledRunState(scheduledRunId, {
-      status: 'cancelled',
+      status: SCHEDULE_RUN_STATUSES.CANCELLED,
       statusText: 'Cancelled by user',
       actionRequestId: normalizeText(source._id),
       actionRequestStatus: requestStatus,
@@ -1934,7 +1951,7 @@ async function handleResolvedScheduledInvocationRequest(request) {
 
   const startedAt = new Date();
   await markScheduledRunState(scheduledRunId, {
-    status: 'running',
+    status: SCHEDULE_RUN_STATUSES.RUNNING,
     statusText: 'Running scheduled invocation',
     actionRequestId: normalizeText(source._id),
     actionRequestStatus: requestStatus,
@@ -1955,7 +1972,7 @@ async function handleResolvedScheduledInvocationRequest(request) {
       },
     );
     await markScheduledRunState(scheduledRunId, {
-      status: 'completed',
+      status: SCHEDULE_RUN_STATUSES.COMPLETED,
       statusText: 'Completed scheduled invocation',
       actionRequestId: normalizeText(source._id),
       actionRequestStatus: requestStatus,
@@ -1968,7 +1985,7 @@ async function handleResolvedScheduledInvocationRequest(request) {
   } catch (error) {
     const failedAt = new Date();
     await markScheduledRunState(scheduledRunId, {
-      status: 'failed',
+      status: SCHEDULE_RUN_STATUSES.FAILED,
       statusText: 'Scheduled invocation failed',
       actionRequestId: normalizeText(source._id),
       actionRequestStatus: requestStatus,
@@ -2057,7 +2074,7 @@ registerMethods({
       { _id: invocationDoc._id },
       {
         $set: {
-          status: 'paused',
+          status: SCHEDULE_STATUSES.PAUSED,
           nextRunAt: null,
           updatedAt: new Date(),
         },
@@ -2069,12 +2086,12 @@ registerMethods({
       sheetDocumentId: invocationDoc.sheetDocumentId,
       sheetId: invocationDoc.sheetId,
       cellId: invocationDoc.cellId,
-      status: 'paused',
+      status: SCHEDULE_STATUSES.PAUSED,
       nextRunAt: null,
       action: 'pause',
     });
     await patchScheduledInvocationOwnerDisplay(updated, {
-      status: 'paused',
+      status: SCHEDULE_STATUSES.PAUSED,
       nextRunAt: null,
     });
     return updated;
@@ -2085,7 +2102,7 @@ registerMethods({
     const invocationDoc = ensureMutableExplicitInvocation(
       await ScheduledInvocations.findOneAsync(normalizeText(scheduleId)),
     );
-    if (normalizeScheduleStatus(invocationDoc.status) === 'disabled') {
+    if (normalizeScheduleStatus(invocationDoc.status) === SCHEDULE_STATUSES.DISABLED) {
       throw new Error('Removed schedules are recreated by editing the formula, not by resuming');
     }
     const nextRunAt = computeCellScheduleNextRun(invocationDoc.scheduleSpec, new Date());
@@ -2094,7 +2111,7 @@ registerMethods({
       { _id: invocationDoc._id },
       {
         $set: {
-          status: 'active',
+          status: SCHEDULE_STATUSES.ACTIVE,
           nextRunAt,
           updatedAt: new Date(),
         },
@@ -2109,12 +2126,12 @@ registerMethods({
       sheetDocumentId: invocationDoc.sheetDocumentId,
       sheetId: invocationDoc.sheetId,
       cellId: invocationDoc.cellId,
-      status: 'active',
+      status: SCHEDULE_STATUSES.ACTIVE,
       nextRunAt,
       action: 'resume',
     });
     await patchScheduledInvocationOwnerDisplay(updated, {
-      status: 'active',
+      status: SCHEDULE_STATUSES.ACTIVE,
       nextRunAt,
     });
     return updated;
@@ -2130,7 +2147,7 @@ registerMethods({
       { _id: invocationDoc._id },
       {
         $set: {
-          status: 'disabled',
+          status: SCHEDULE_STATUSES.DISABLED,
           nextRunAt: null,
           updatedAt: new Date(),
         },
@@ -2142,12 +2159,12 @@ registerMethods({
       sheetDocumentId: invocationDoc.sheetDocumentId,
       sheetId: invocationDoc.sheetId,
       cellId: invocationDoc.cellId,
-      status: 'disabled',
+      status: SCHEDULE_STATUSES.DISABLED,
       nextRunAt: null,
       action: 'delete',
     });
     await patchScheduledInvocationOwnerDisplay(updated, {
-      status: 'disabled',
+      status: SCHEDULE_STATUSES.DISABLED,
       nextRunAt: null,
     });
     return updated;
@@ -2158,7 +2175,7 @@ registerMethods({
     const invocationDoc = ensureMutableExplicitInvocation(
       await ScheduledInvocations.findOneAsync(normalizeText(scheduleId)),
     );
-    if (normalizeScheduleStatus(invocationDoc.status) !== 'active') {
+    if (normalizeScheduleStatus(invocationDoc.status) !== SCHEDULE_STATUSES.ACTIVE) {
       throw new Error('Schedule must be active before running now');
     }
     const job = await enqueueImmediateScheduledInvocationRun(invocationDoc, new Date());

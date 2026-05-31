@@ -19,6 +19,10 @@ import {
   markOauthChannelError,
 } from '../oauth-channel-state.js';
 import { resolveStoredBearerTokenSettings } from '../oauth-bearer-store.js';
+import {
+  CHANNEL_STATUSES,
+  PROVIDER_OAUTH_RESULT_STATUSES,
+} from '../../../../lib/cell-state.js';
 
 const REDDIT_AUTHORIZE_URL = 'https://www.reddit.com/api/v1/authorize';
 const REDDIT_TOKEN_URL = 'https://www.reddit.com/api/v1/access_token';
@@ -183,7 +187,7 @@ async function maybeRefreshRedditAccessToken(oauthContext, currentSettings) {
     grantedScopes: refreshedScopes,
     lastRefreshAt: new Date(),
     lastError: '',
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
   return {
     ...oauthContext.settings,
@@ -287,7 +291,7 @@ async function updateRedditChannelAfterOauth({
       username,
       userId,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
   });
 
   const grant = await upsertOauthGrant({
@@ -309,7 +313,7 @@ async function updateRedditChannelAfterOauth({
       userId,
       defaultSubreddit: validated.defaultSubreddit,
     },
-    status: 'active',
+    status: CHANNEL_STATUSES.ACTIVE,
     lastUsedAt: new Date(),
   });
 
@@ -396,27 +400,27 @@ async function consumeRedditOAuthCallback(req) {
   if (!session) {
     const message = 'Reddit authorization session is missing or expired.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: buildProviderOauthStatusRedirect('reddit', 'error', '', message),
+      redirectPath: buildProviderOauthStatusRedirect('reddit', PROVIDER_OAUTH_RESULT_STATUSES.ERROR, '', message),
     };
   }
 
   if (oauthError) {
     const message = firstNonEmpty(oauthError, 'Reddit authorization failed');
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
   if (!code) {
     const message = 'Reddit authorization code is missing.';
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 
@@ -446,9 +450,9 @@ async function consumeRedditOAuthCallback(req) {
       profile,
     });
     return {
-      status: 'success',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'success', message),
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS, message),
     };
   } catch (error) {
     const message = formatNestedError(error) || 'Reddit OAuth connect failed';
@@ -460,9 +464,9 @@ async function consumeRedditOAuthCallback(req) {
       });
     } catch (_updateError) {}
     return {
-      status: 'error',
+      status: PROVIDER_OAUTH_RESULT_STATUSES.ERROR,
       message,
-      redirectPath: resolveProviderOauthResultRedirect('reddit', session, 'error', message),
+      redirectPath: resolveProviderOauthResultRedirect('reddit', session, PROVIDER_OAUTH_RESULT_STATUSES.ERROR, message),
     };
   }
 }
@@ -601,7 +605,7 @@ const REDDIT_HANDLER = defineChannelHandler({
         method === 'GET'
       ) {
         const result = await consumeRedditOAuthCallback(req);
-        res.statusCode = result.status === 'success' ? 200 : 400;
+        res.statusCode = result.status === PROVIDER_OAUTH_RESULT_STATUSES.SUCCESS ? 200 : 400;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(
           renderOauthResultPage('Reddit', result.status, result.message, result.redirectPath),

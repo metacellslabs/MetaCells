@@ -31,6 +31,12 @@ import {
   ensureGridCellChrome,
   getDirectGridCellChild,
 } from './grid-cell-runtime.js';
+import {
+  ARTIFACT_LIFECYCLES,
+  RUNTIME_STATUS_CODES,
+  getAttachmentLifecycle,
+  runtimeStatusText,
+} from '../../../lib/cell-state.js';
 
 function getVisibleSheetId(app) {
   return typeof app.getVisibleSheetId === 'function'
@@ -368,7 +374,7 @@ async function applyAttachmentFileToCell(app, ctx, file) {
       payload: {
         name: file.name || 'Attached file',
         type: file.type || '',
-        statusText: 'Converting file...',
+        statusText: runtimeStatusText(RUNTIME_STATUS_CODES.CONVERTING_FILE),
         error: '',
         startedAt: startedAt,
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
@@ -703,7 +709,7 @@ export function handleAttachmentPaste(app, input, clipboardData) {
       cellId: ctx.cellId,
       payload: {
         name: inferredName || 'Attached file',
-        statusText: 'Converting file...',
+        statusText: runtimeStatusText(RUNTIME_STATUS_CODES.CONVERTING_FILE),
         error: '',
         startedAt: new Date().toISOString(),
         sheetDocumentId: String((app && app.sheetDocumentId) || ''),
@@ -867,12 +873,15 @@ export function setupAttachmentUploadControls(app) {
       );
       if (
         existingAttachment &&
-        existingAttachment.pending &&
+        getAttachmentLifecycle(existingAttachment) === ARTIFACT_LIFECYCLES.PENDING &&
         existingAttachment.generated === true
       ) {
         return;
       }
-      if (existingAttachment && !existingAttachment.pending) {
+      if (
+        existingAttachment &&
+        getAttachmentLifecycle(existingAttachment) !== ARTIFACT_LIFECYCLES.PENDING
+      ) {
         if (isCellInspectorSidebarOpen()) {
           return;
         }

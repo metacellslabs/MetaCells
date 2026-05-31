@@ -15,33 +15,56 @@ import {
   isVoiceCallFeatureEnabled,
 } from '../../voice-config.js';
 import { updateSheetRuntimeCellDisplayValue } from '../../../sheets/sheet-update-helpers.js';
+import {
+  CELL_STATUSES,
+  CHANNEL_AUTH_STATES,
+  CHANNEL_DELIVERY_STATUSES,
+  CHANNEL_STATUSES,
+  CONNECTOR_IDS,
+  PROVIDER_API_RESULT_STATUSES,
+  VOICE_CALL_STATUSES,
+  VOICE_OUTCOMES,
+  VOICE_PROVIDER_CONTROL_STATUSES,
+  VOICE_PROVIDER_IDS,
+  VOICE_SMS_STATUSES,
+  VOICE_TOOL_STATUSES,
+  getCellStatusName,
+} from '../../../../lib/cell-state.js';
+import {
+  buildFailedFormulaResult,
+  buildResolvedFormulaResult,
+} from '../../../../lib/runtime-results.js';
 
-const VOICE_CONNECTOR_ID = 'voice';
+const VOICE_CONNECTOR_ID = CONNECTOR_IDS.VOICE;
 const DEFAULT_TWILIO_API_BASE_URL = 'https://api.twilio.com/2010-04-01';
 const DEFAULT_ZADARMA_API_BASE_URL = 'https://api.zadarma.com';
 const DEFAULT_TELNYX_API_BASE_URL = 'https://api.telnyx.com/v2';
 const OPENAI_MONITOR_CLOSE_MS = 75 * 60 * 1000;
 const VOICE_ACTIVE_CALL_MAX_AGE_MS = 30 * 60 * 1000;
+const OPENAI_REALTIME_EVENT_TYPES = Object.freeze({
+  RESPONSE_DONE: 'response.done',
+  ERROR: 'error',
+});
 const VOICE_ACTIVE_CALL_STATUSES = [
-  'starting',
-  'calling',
-  'queued',
-  'accepted',
-  'answered',
-  'bridging',
+  VOICE_CALL_STATUSES.STARTING,
+  VOICE_CALL_STATUSES.CALLING,
+  VOICE_CALL_STATUSES.QUEUED,
+  VOICE_CALL_STATUSES.ACCEPTED,
+  VOICE_CALL_STATUSES.ANSWERED,
+  VOICE_CALL_STATUSES.BRIDGING,
 ];
 const VOICE_TERMINAL_CALL_STATUSES = [
-  'completed',
-  'failed',
-  'busy',
-  'no_answer',
-  'status_unknown',
-  'bridge_failed',
-  'blocked_by_active_call',
-  'transferred',
-  'hung_up',
-  'cancel',
-  'canceled',
+  VOICE_CALL_STATUSES.COMPLETED,
+  VOICE_CALL_STATUSES.FAILED,
+  VOICE_CALL_STATUSES.BUSY,
+  VOICE_CALL_STATUSES.NO_ANSWER,
+  VOICE_CALL_STATUSES.STATUS_UNKNOWN,
+  VOICE_CALL_STATUSES.BRIDGE_FAILED,
+  VOICE_CALL_STATUSES.BLOCKED_BY_ACTIVE_CALL,
+  VOICE_CALL_STATUSES.TRANSFERRED,
+  VOICE_CALL_STATUSES.HUNG_UP,
+  VOICE_CALL_STATUSES.CANCEL,
+  VOICE_CALL_STATUSES.CANCELED,
 ];
 const ZADARMA_CALL_POLL_DELAYS_MS = [90 * 1000, 180 * 1000, 300 * 1000];
 const ZADARMA_STATISTICS_MIN_REFRESH_AGE_MS = 60 * 1000;
@@ -119,8 +142,8 @@ function normalizeSipUri(value) {
 }
 
 function normalizeProvider(value) {
-  const provider = normalizeText(value || 'twilio').toLowerCase();
-  if (provider === 'telenyx') return 'telnyx';
+  const provider = normalizeText(value || VOICE_PROVIDER_IDS.TWILIO).toLowerCase();
+  if (provider === 'telenyx') return VOICE_PROVIDER_IDS.TELNYX;
   return provider;
 }
 
@@ -132,11 +155,11 @@ function getSystemVoiceProvider() {
 }
 
 function isSystemZadarmaVoiceProviderEnabled() {
-  return isVoiceCallFeatureEnabled() && getSystemVoiceProvider() === 'zadarma';
+  return isVoiceCallFeatureEnabled() && getSystemVoiceProvider() === VOICE_PROVIDER_IDS.ZADARMA;
 }
 
 function isSystemTelnyxVoiceProviderEnabled() {
-  return isVoiceCallFeatureEnabled() && getSystemVoiceProvider() === 'telnyx';
+  return isVoiceCallFeatureEnabled() && getSystemVoiceProvider() === VOICE_PROVIDER_IDS.TELNYX;
 }
 
 function buildCommonSystemVoiceSettings() {
@@ -165,15 +188,15 @@ function buildSystemTelnyxVoiceChannel() {
   return {
     id: SYSTEM_TELNYX_CHANNEL_ID,
     connectorId: VOICE_CONNECTOR_ID,
-    type: 'voice',
-    label: 'voice',
+    type: CONNECTOR_IDS.VOICE,
+    label: CONNECTOR_IDS.VOICE,
     enabled: true,
-    status: 'connected',
-    authState: 'connected',
+    status: CHANNEL_STATUSES.CONNECTED,
+    authState: CHANNEL_AUTH_STATES.CONNECTED,
     systemLevel: true,
     settings: {
       ...buildCommonSystemVoiceSettings(),
-      provider: 'telnyx',
+      provider: VOICE_PROVIDER_IDS.TELNYX,
       fromNumber: process.env.TELNYX_FROM_NUMBER || '',
       smsFromNumber: process.env.TELNYX_SMS_FROM_NUMBER || process.env.TELNYX_FROM_NUMBER || '',
       telnyxApiKeyRef: 'TELNYX_API_KEY',
@@ -190,15 +213,15 @@ function buildSystemZadarmaVoiceChannel() {
   return {
     id: SYSTEM_ZADARMA_CHANNEL_ID,
     connectorId: VOICE_CONNECTOR_ID,
-    type: 'voice',
-    label: 'voice',
+    type: CONNECTOR_IDS.VOICE,
+    label: CONNECTOR_IDS.VOICE,
     enabled: true,
-    status: 'connected',
-    authState: 'connected',
+    status: CHANNEL_STATUSES.CONNECTED,
+    authState: CHANNEL_AUTH_STATES.CONNECTED,
     systemLevel: true,
     settings: {
       ...buildCommonSystemVoiceSettings(),
-      provider: 'zadarma',
+      provider: VOICE_PROVIDER_IDS.ZADARMA,
       fromNumber: process.env.ZADARMA_FROM_NUMBER || '',
       zadarmaApiKeyRef: 'ZADARMA_API_KEY',
       zadarmaApiSecretRef: 'ZADARMA_API_SECRET',
@@ -234,8 +257,8 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
   const fromNumber = normalizePhoneNumber(
     firstNonEmpty(
       settings.fromNumber,
-      provider === 'zadarma' ? process.env.ZADARMA_FROM_NUMBER : '',
-      provider === 'telnyx' ? process.env.TELNYX_FROM_NUMBER : '',
+      provider === VOICE_PROVIDER_IDS.ZADARMA ? process.env.ZADARMA_FROM_NUMBER : '',
+      provider === VOICE_PROVIDER_IDS.TELNYX ? process.env.TELNYX_FROM_NUMBER : '',
       process.env.TWILIO_FROM_NUMBER,
     ),
   );
@@ -243,21 +266,21 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
     firstNonEmpty(
       settings.smsFromNumber,
       settings.telnyxSmsFromNumber,
-      provider === 'telnyx' ? process.env.TELNYX_SMS_FROM_NUMBER : '',
+      provider === VOICE_PROVIDER_IDS.TELNYX ? process.env.TELNYX_SMS_FROM_NUMBER : '',
       fromNumber,
     ),
   );
   const apiBaseUrl =
     normalizeText(
-      provider === 'zadarma'
+      provider === VOICE_PROVIDER_IDS.ZADARMA
         ? settings.zadarmaApiBaseUrl || settings.apiBaseUrl
-        : provider === 'telnyx'
+        : provider === VOICE_PROVIDER_IDS.TELNYX
           ? settings.telnyxApiBaseUrl || settings.apiBaseUrl
           : settings.twilioApiBaseUrl || settings.apiBaseUrl,
     ) ||
-    (provider === 'zadarma'
+    (provider === VOICE_PROVIDER_IDS.ZADARMA
       ? DEFAULT_ZADARMA_API_BASE_URL
-      : provider === 'telnyx'
+      : provider === VOICE_PROVIDER_IDS.TELNYX
         ? DEFAULT_TELNYX_API_BASE_URL
         : DEFAULT_TWILIO_API_BASE_URL);
   const maxCallDurationSeconds = Math.max(
@@ -293,21 +316,25 @@ function buildVoiceRuntimeSettings(settingsInput = {}) {
   );
   const telnyxPublicKey = resolveSettingSecret(settings, 'telnyxPublicKey', 'TELNYX_PUBLIC_KEY');
 
-  if (provider !== 'twilio' && provider !== 'zadarma' && provider !== 'telnyx') {
+  if (
+    provider !== VOICE_PROVIDER_IDS.TWILIO &&
+    provider !== VOICE_PROVIDER_IDS.ZADARMA &&
+    provider !== VOICE_PROVIDER_IDS.TELNYX
+  ) {
     throw new Error(`Unsupported voice provider: ${provider}`);
   }
-  if (provider === 'twilio' && !accountSid) throw new Error('Twilio account SID is required');
-  if (provider === 'twilio' && !authToken) throw new Error('Twilio auth token is required');
-  if (provider === 'zadarma' && !zadarmaApiKey) throw new Error('Zadarma API key is required');
-  if (provider === 'zadarma' && !zadarmaApiSecret) throw new Error('Zadarma API secret is required');
-  if (provider === 'zadarma' && !zadarmaCallbackFrom) {
+  if (provider === VOICE_PROVIDER_IDS.TWILIO && !accountSid) throw new Error('Twilio account SID is required');
+  if (provider === VOICE_PROVIDER_IDS.TWILIO && !authToken) throw new Error('Twilio auth token is required');
+  if (provider === VOICE_PROVIDER_IDS.ZADARMA && !zadarmaApiKey) throw new Error('Zadarma API key is required');
+  if (provider === VOICE_PROVIDER_IDS.ZADARMA && !zadarmaApiSecret) throw new Error('Zadarma API secret is required');
+  if (provider === VOICE_PROVIDER_IDS.ZADARMA && !zadarmaCallbackFrom) {
     throw new Error('Zadarma callback from value is required');
   }
-  if (provider === 'telnyx' && !telnyxApiKey) throw new Error('Telnyx API key is required');
-  if (provider === 'telnyx' && !telnyxConnectionId) {
+  if (provider === VOICE_PROVIDER_IDS.TELNYX && !telnyxApiKey) throw new Error('Telnyx API key is required');
+  if (provider === VOICE_PROVIDER_IDS.TELNYX && !telnyxConnectionId) {
     throw new Error('Telnyx connection ID is required');
   }
-  if (provider === 'telnyx' && !sipDestinationUri) {
+  if (provider === VOICE_PROVIDER_IDS.TELNYX && !sipDestinationUri) {
     throw new Error('OpenAI SIP URI is required for Telnyx calls');
   }
   if (!fromNumber) throw new Error('Voice from number is required');
@@ -434,7 +461,9 @@ async function updateVoiceFormulaRuntimeCell(actionId, result = {}) {
     target.activeSheetId,
     target.rootCellId,
     {
-      state: result.error ? 'error' : 'resolved',
+      state: result.error
+        ? getCellStatusName(CELL_STATUSES.FAILED)
+        : getCellStatusName(CELL_STATUSES.RESOLVED),
       displayValue,
       error: normalizeText(result.error),
       ...(recordingUrl
@@ -514,14 +543,14 @@ function buildBlockedByActiveCallResult(activeState) {
   const activeRecord = asPlainObject(activeState && activeState.record);
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: '',
-    computedValue: 'blocked_by_active_call',
-    displayValue: 'blocked_by_active_call',
+    computedValue: VOICE_CALL_STATUSES.BLOCKED_BY_ACTIVE_CALL,
+    displayValue: VOICE_CALL_STATUSES.BLOCKED_BY_ACTIVE_CALL,
     record: {
       type: 'voice.call_result',
-      status: 'blocked_by_active_call',
-      outcome: 'blocked_by_active_call',
+      status: VOICE_CALL_STATUSES.BLOCKED_BY_ACTIVE_CALL,
+      outcome: VOICE_CALL_STATUSES.BLOCKED_BY_ACTIVE_CALL,
       summary: 'Another voice call is already active in this workbook.',
       activeActionId: normalizeText(activeState && activeState._id),
       activeJobId: normalizeText(activeRecord.jobId),
@@ -537,14 +566,14 @@ function buildVoiceCallsDisabledResult() {
   const message = getVoiceCallFeatureDisabledMessage();
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: message,
-    computedValue: 'voice_calls_disabled',
-    displayValue: 'voice_calls_disabled',
+    computedValue: VOICE_CALL_STATUSES.VOICE_CALLS_DISABLED,
+    displayValue: VOICE_CALL_STATUSES.VOICE_CALLS_DISABLED,
     record: {
       type: 'voice.call_result',
-      status: 'voice_calls_disabled',
-      outcome: 'voice_calls_disabled',
+      status: VOICE_CALL_STATUSES.VOICE_CALLS_DISABLED,
+      outcome: VOICE_CALL_STATUSES.VOICE_CALLS_DISABLED,
       summary: message,
       result: {},
       transcript: [],
@@ -559,16 +588,16 @@ function buildStartingCallResult(channel, settings, input, jobId) {
   const now = new Date().toISOString();
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: '',
-    computedValue: 'starting',
-    displayValue: 'starting',
+    computedValue: VOICE_CALL_STATUSES.STARTING,
+    displayValue: VOICE_CALL_STATUSES.STARTING,
     record: {
       type: 'voice.call_result',
       callId: '',
       jobId,
-      status: 'starting',
-      outcome: 'starting',
+      status: VOICE_CALL_STATUSES.STARTING,
+      outcome: VOICE_CALL_STATUSES.STARTING,
       summary: 'Call starting',
       result: {},
       transcript: [],
@@ -577,7 +606,7 @@ function buildStartingCallResult(channel, settings, input, jobId) {
       to: normalizePhoneNumber(input.phone || input.to),
       from: settings.fromNumber,
       provider: settings.provider,
-      providerStatus: 'starting',
+      providerStatus: VOICE_CALL_STATUSES.STARTING,
       channelId: normalizeText(channel && channel.id),
       eventsViewUrl: '',
       startedAt: now,
@@ -589,16 +618,16 @@ function buildFailedCallResult(channel, settings, input, jobId, error) {
   const message = formatNestedError(error) || 'Call failed';
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: message,
-    computedValue: 'failed',
-    displayValue: 'failed',
+    computedValue: CHANNEL_DELIVERY_STATUSES.FAILED,
+    displayValue: CHANNEL_DELIVERY_STATUSES.FAILED,
     record: {
       type: 'voice.call_result',
       callId: '',
       jobId,
-      status: 'failed',
-      outcome: 'failed',
+      status: CHANNEL_DELIVERY_STATUSES.FAILED,
+      outcome: VOICE_OUTCOMES.FAILED,
       summary: message,
       result: {},
       transcript: [],
@@ -607,7 +636,7 @@ function buildFailedCallResult(channel, settings, input, jobId, error) {
       to: normalizePhoneNumber(input.phone || input.to),
       from: settings.fromNumber,
       provider: settings.provider,
-      providerStatus: 'failed',
+      providerStatus: CHANNEL_DELIVERY_STATUSES.FAILED,
       channelId: normalizeText(channel && channel.id),
       eventsViewUrl: '',
       startedAt: new Date().toISOString(),
@@ -619,19 +648,19 @@ function buildFailedCallResult(channel, settings, input, jobId, error) {
 function buildFailedSmsResult(channel, settings, input, error) {
   const message = formatNestedError(error) || 'SMS failed';
   const fromNumber =
-    settings.provider === 'telnyx'
+    settings.provider === VOICE_PROVIDER_IDS.TELNYX
       ? normalizePhoneNumber(settings.smsFromNumber || settings.fromNumber)
       : settings.fromNumber;
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: message,
-    computedValue: 'failed',
-    displayValue: 'failed',
+    computedValue: CHANNEL_DELIVERY_STATUSES.FAILED,
+    displayValue: CHANNEL_DELIVERY_STATUSES.FAILED,
     record: {
       type: 'voice.sms_result',
       messageId: '',
-      status: 'failed',
+      status: CHANNEL_DELIVERY_STATUSES.FAILED,
       to: normalizePhoneNumber(input.phone || input.to),
       from: fromNumber,
       text: normalizeText(input.text || input.body),
@@ -826,7 +855,11 @@ async function callZadarmaApi(settings, method, path, params = {}) {
     payload = { message: text };
   }
 
-  if (!response.ok || normalizeText(payload && payload.status).toLowerCase() === 'error') {
+  if (
+    !response.ok ||
+    normalizeText(payload && payload.status).toLowerCase() ===
+      VOICE_PROVIDER_CONTROL_STATUSES.ERROR
+  ) {
     const message =
       normalizeText(payload && (payload.message || payload.error_message)) ||
       `${response.status} ${response.statusText}`;
@@ -984,7 +1017,7 @@ function buildResolvedVoiceCallStateResult(settings, state = {}) {
     normalizeText(source.displayValue || source.computedValue || source.status);
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: normalizeText(source.error),
     computedValue: displayValue,
     displayValue,
@@ -1036,7 +1069,7 @@ function mergeTelnyxRecordingIntoVoiceRecord(record = {}, recording = {}) {
 
 async function fetchTelnyxRecordingsForVoiceRecord(settings, record = {}) {
   if (
-    normalizeProvider(settings && settings.provider) !== 'telnyx' ||
+    normalizeProvider(settings && settings.provider) !== VOICE_PROVIDER_IDS.TELNYX ||
     !normalizeText(settings && settings.telnyxApiKey)
   ) {
     return [];
@@ -1064,7 +1097,7 @@ async function fetchTelnyxRecordingById(settings, recordingId) {
   const normalizedRecordingId = normalizeText(recordingId);
   if (!normalizedRecordingId) return null;
   if (
-    normalizeProvider(settings && settings.provider) !== 'telnyx' ||
+    normalizeProvider(settings && settings.provider) !== VOICE_PROVIDER_IDS.TELNYX ||
     !normalizeText(settings && settings.telnyxApiKey)
   ) {
     return null;
@@ -1078,9 +1111,9 @@ async function fetchTelnyxRecordingById(settings, recordingId) {
 
 function buildStatusCallbackUrl(settings, actionId = '') {
   if (!settings.publicBaseUrl) return '';
-  const providerPath = settings.provider === 'zadarma'
+  const providerPath = settings.provider === VOICE_PROVIDER_IDS.ZADARMA
     ? '/channels/voice/zadarma/status'
-    : settings.provider === 'telnyx'
+    : settings.provider === VOICE_PROVIDER_IDS.TELNYX
       ? '/channels/voice/telnyx/status'
       : '/channels/voice/twilio/status';
   const url = new URL(providerPath, settings.publicBaseUrl);
@@ -1159,7 +1192,7 @@ async function configureZadarmaPbxSipForwarding(settings, actionToken = '') {
   }
   await callZadarmaApi(settings, 'POST', '/v1/pbx/redirection/', {
     pbx_number: settings.zadarmaCallbackFrom,
-    status: 'on',
+    status: VOICE_PROVIDER_CONTROL_STATUSES.ON,
     type: 'sip_uri',
     destination: buildZadarmaForwardingDestination(settings, actionToken),
     condition: 'always',
@@ -1196,7 +1229,7 @@ async function insertVoiceEvent(channel, payload) {
     date: new Date().toISOString(),
     data: {
       ...asPlainObject(source.data),
-      provider: normalizeText(source.provider) || 'twilio',
+      provider: normalizeText(source.provider) || VOICE_PROVIDER_IDS.TWILIO,
       status: normalizeText(source.status),
       direction: normalizeText(source.direction),
       fromMasked: redactPhone(source.from),
@@ -1210,7 +1243,7 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
   const body = normalizeText(text);
   if (!isValidE164(phone)) throw new Error('SMS phone number must be E.164');
   if (!body) throw new Error('SMS text is required');
-  if (settings.provider === 'telnyx') {
+  if (settings.provider === VOICE_PROVIDER_IDS.TELNYX) {
     const fromNumber = normalizePhoneNumber(settings.smsFromNumber || settings.fromNumber);
     if (!isValidE164(fromNumber)) {
       throw new Error('Telnyx SMS from number must be E.164');
@@ -1227,7 +1260,7 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
     const messageId = normalizeText(data.id || payload.id);
     const status = normalizeText(data.to && data.to[0] && data.to[0].status) ||
       normalizeText(data.status) ||
-      'queued';
+      VOICE_SMS_STATUSES.QUEUED;
     const eventDoc = await insertVoiceEvent(channel, {
       event: 'voice.sms.queued',
       messageId,
@@ -1246,7 +1279,7 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
     return { payload, eventDoc };
   }
 
-  if (settings.provider !== 'twilio') {
+  if (settings.provider !== VOICE_PROVIDER_IDS.TWILIO) {
     throw new Error(`SMS is not implemented for voice provider: ${settings.provider}`);
   }
 
@@ -1258,7 +1291,7 @@ async function sendSms({ channel, settings, to, text, actionId = '' }) {
     StatusCallback: callbackUrl,
   });
   const messageId = normalizeText(payload.sid);
-  const status = normalizeText(payload.status) || 'queued';
+  const status = normalizeText(payload.status) || VOICE_SMS_STATUSES.QUEUED;
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.sms.queued',
     messageId,
@@ -1292,7 +1325,7 @@ async function startTwilioCall({ channel, settings, phone, callTask, actionId = 
     TimeLimit: settings.maxCallDurationSeconds,
   });
   const callId = normalizeText(payload.sid);
-  const status = normalizeText(payload.status) || 'queued';
+  const status = normalizeText(payload.status) || VOICE_CALL_STATUSES.QUEUED;
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.call.started',
     messageId: callId,
@@ -1334,9 +1367,9 @@ async function startZadarmaCall({ channel, settings, phone, callTask, actionId =
     `${Date.now()}`,
   );
   const providerStatus = normalizeText(payload.status);
-  const status = providerStatus === 'success'
-    ? 'calling'
-    : providerStatus || 'queued';
+  const status = providerStatus === PROVIDER_API_RESULT_STATUSES.SUCCESS
+    ? VOICE_CALL_STATUSES.CALLING
+    : providerStatus || VOICE_CALL_STATUSES.QUEUED;
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.call.started',
     messageId: callId,
@@ -1419,7 +1452,7 @@ async function startTelnyxCall({ channel, settings, phone, callTask, actionId = 
     phoneData.call_control_id,
     phoneData.call_session_id,
   );
-  const status = normalizeText(phoneData.status) || normalizeText(phoneData.state) || 'calling';
+  const status = normalizeText(phoneData.status) || normalizeText(phoneData.state) || VOICE_CALL_STATUSES.CALLING;
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.call.started',
     messageId: callId,
@@ -1481,9 +1514,9 @@ async function startTelnyxOpenAiBridge({ channel, settings, existingState, actio
     threadId: firstNonEmpty(bridgeData.call_session_id, record.callId),
     from: settings.fromNumber,
     to: settings.sipDestinationUri,
-    status: 'bridging',
+    status: VOICE_CALL_STATUSES.BRIDGING,
     direction: 'outbound',
-    provider: 'telnyx',
+    provider: VOICE_PROVIDER_IDS.TELNYX,
     data: {
       actionId,
       jobId,
@@ -1496,13 +1529,13 @@ async function startTelnyxOpenAiBridge({ channel, settings, existingState, actio
   });
   await VoiceFormulaState.updateAsync(actionId, {
     $set: {
-      status: 'bridging',
-      computedValue: 'bridging',
-      displayValue: 'bridging',
+      status: VOICE_CALL_STATUSES.BRIDGING,
+      computedValue: VOICE_CALL_STATUSES.BRIDGING,
+      displayValue: VOICE_CALL_STATUSES.BRIDGING,
       record: {
         ...record,
-        status: 'bridging',
-        outcome: 'bridging',
+        status: VOICE_CALL_STATUSES.BRIDGING,
+        outcome: VOICE_CALL_STATUSES.BRIDGING,
         telnyxCallControlId: phoneCallControlId,
         telnyxOpenAiCallControlId: openAiCallControlId,
         telnyxOpenAiCallLegId: normalizeText(bridgeData.call_leg_id),
@@ -1520,10 +1553,10 @@ async function startCall({ channel, settings, to, task, actionId = '', jobId = '
   if (!callTask) throw new Error('Call task is required');
   const resolvedJobId = normalizeText(jobId) || buildVoiceCallJobId();
 
-  if (settings.provider === 'zadarma') {
+  if (settings.provider === VOICE_PROVIDER_IDS.ZADARMA) {
     return startZadarmaCall({ channel, settings, phone, callTask, actionId, jobId: resolvedJobId });
   }
-  if (settings.provider === 'telnyx') {
+  if (settings.provider === VOICE_PROVIDER_IDS.TELNYX) {
     return startTelnyxCall({ channel, settings, phone, callTask, actionId, jobId: resolvedJobId });
   }
   return startTwilioCall({ channel, settings, phone, callTask, actionId });
@@ -1536,15 +1569,15 @@ function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
     normalizeText(data.status) ||
     normalizeText(recipient.status) ||
     normalizeText(payload && payload.status) ||
-    'queued';
+    VOICE_SMS_STATUSES.QUEUED;
   const messageId = normalizeText(data.id || payload.sid);
   const fromNumber =
-    settings.provider === 'telnyx'
+    settings.provider === VOICE_PROVIDER_IDS.TELNYX
       ? normalizePhoneNumber(settings.smsFromNumber || settings.fromNumber)
       : settings.fromNumber;
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: '',
     computedValue: status,
     displayValue: status,
@@ -1565,13 +1598,13 @@ function buildResolvedSmsResult(channel, settings, input, payload, eventDoc) {
 
 function buildResolvedCallResult(channel, settings, input, payload, eventDoc) {
   const providerStatus = firstNonEmpty(payload.providerStatus, payload.status);
-  const status = providerStatus === 'success'
-    ? 'calling'
-    : providerStatus || 'queued';
+  const status = providerStatus === PROVIDER_API_RESULT_STATUSES.SUCCESS
+    ? VOICE_CALL_STATUSES.CALLING
+    : providerStatus || VOICE_CALL_STATUSES.QUEUED;
   const callId = normalizeText(payload.sid);
   return {
     pending: false,
-    state: 'resolved',
+    state: getCellStatusName(CELL_STATUSES.RESOLVED),
     error: '',
     computedValue: status,
     displayValue: status,
@@ -1581,7 +1614,7 @@ function buildResolvedCallResult(channel, settings, input, payload, eventDoc) {
       jobId: normalizeText(payload.jobId),
       status,
       outcome: status,
-      summary: status === 'calling' ? 'Call started' : `Call ${status}`,
+      summary: status === VOICE_CALL_STATUSES.CALLING ? 'Call started' : `Call ${status}`,
       result: {},
       transcript: [],
       ownerUserId: normalizeText(input.ownerUserId || input.userId),
@@ -1615,7 +1648,7 @@ function normalizeTranscriptEntry(source) {
 
 function normalizeCallReport(value) {
   const source = asPlainObject(value);
-  const outcome = normalizeText(source.outcome) || 'needs_followup';
+  const outcome = normalizeText(source.outcome) || VOICE_OUTCOMES.NEEDS_FOLLOWUP;
   const summary = normalizeText(source.summary) || 'No summary was provided.';
   return {
     outcome,
@@ -1929,7 +1962,7 @@ async function transferTelnyxCallToUser({
   if (!handoffPhone) {
     throw new Error('Verified handoff phone is not configured');
   }
-  if (normalizeProvider(settings && settings.provider) !== 'telnyx') {
+  if (normalizeProvider(settings && settings.provider) !== VOICE_PROVIDER_IDS.TELNYX) {
     throw new Error('Human transfer is currently supported only for Telnyx calls');
   }
   const callControlId = normalizeText(sourceRecord.telnyxCallControlId);
@@ -1953,9 +1986,9 @@ async function transferTelnyxCallToUser({
     event: 'voice.call.transferred',
     messageId: normalizeText(sourceRecord.callId || callControlId),
     threadId: normalizeText(sourceRecord.callId || callControlId),
-    status: 'transferred',
+    status: VOICE_CALL_STATUSES.TRANSFERRED,
     summary: reason,
-    provider: 'telnyx',
+    provider: VOICE_PROVIDER_IDS.TELNYX,
     data: {
       actionId,
       jobId: normalizeText(sourceRecord.jobId),
@@ -1987,13 +2020,13 @@ async function transferTelnyxCallToUser({
   if (actionId) {
     await VoiceFormulaState.updateAsync(actionId, {
       $set: {
-        status: 'transferred',
-        computedValue: 'transferred',
-        displayValue: 'transferred',
+        status: VOICE_CALL_STATUSES.TRANSFERRED,
+        computedValue: VOICE_CALL_STATUSES.TRANSFERRED,
+        displayValue: VOICE_CALL_STATUSES.TRANSFERRED,
         record: appendVoiceCallSystemEventToRecord({
           ...sourceRecord,
-          status: 'transferred',
-          outcome: 'transferred_to_user',
+          status: VOICE_CALL_STATUSES.TRANSFERRED,
+          outcome: VOICE_OUTCOMES.TRANSFERRED_TO_USER,
           summary: normalizeText(reason) || 'Call transferred to a verified user phone.',
           handoff,
           eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : sourceRecord.eventsViewUrl,
@@ -2003,7 +2036,7 @@ async function transferTelnyxCallToUser({
   }
   return {
     ok: true,
-    status: 'transferred',
+    status: VOICE_CALL_STATUSES.TRANSFERRED,
     handoff,
   };
 }
@@ -2017,7 +2050,7 @@ async function endTelnyxCallFromOpenAI({
   outcome,
 } = {}) {
   const sourceRecord = asPlainObject(record);
-  if (normalizeProvider(settings && settings.provider) !== 'telnyx') {
+  if (normalizeProvider(settings && settings.provider) !== VOICE_PROVIDER_IDS.TELNYX) {
     throw new Error('OpenAI-controlled call ending is currently supported only for Telnyx calls');
   }
   const phoneCallControlId = normalizeText(sourceRecord.telnyxCallControlId);
@@ -2050,15 +2083,15 @@ async function endTelnyxCallFromOpenAI({
       openAiHangupPayload = { error: formatNestedError(error) };
     }
   }
-  const normalizedOutcome = normalizeText(outcome) || normalizeText(sourceRecord.outcome) || 'completed';
+  const normalizedOutcome = normalizeText(outcome) || normalizeText(sourceRecord.outcome) || VOICE_OUTCOMES.COMPLETED;
   const endedAt = new Date().toISOString();
   const eventDoc = await insertVoiceEvent(channel, {
     event: 'voice.call.ended_by_openai',
     messageId: normalizeText(sourceRecord.callId || phoneCallControlId),
     threadId: normalizeText(sourceRecord.callId || phoneCallControlId),
-    status: 'completed',
+    status: CHANNEL_DELIVERY_STATUSES.COMPLETED,
     summary: reason,
-    provider: 'telnyx',
+    provider: VOICE_PROVIDER_IDS.TELNYX,
     data: {
       actionId,
       jobId,
@@ -2077,25 +2110,25 @@ async function endTelnyxCallFromOpenAI({
     reason: normalizeText(reason),
     outcome: normalizedOutcome,
     endedAt,
-    provider: 'telnyx',
+    provider: VOICE_PROVIDER_IDS.TELNYX,
   };
   const systemEvent = buildVoiceCallSystemEvent(
     'end_call',
     normalizeText(reason) || 'Call ended by OpenAI tool.',
     {
       outcome: normalizedOutcome,
-      provider: 'telnyx',
+      provider: VOICE_PROVIDER_IDS.TELNYX,
     },
   );
   if (actionId) {
     await VoiceFormulaState.updateAsync(actionId, {
       $set: {
-        status: 'completed',
+        status: CHANNEL_DELIVERY_STATUSES.COMPLETED,
         computedValue: normalizeText(reason) || 'Call completed',
         displayValue: normalizeText(reason) || 'Call completed',
         record: appendVoiceCallSystemEventToRecord({
           ...sourceRecord,
-          status: 'completed',
+          status: CHANNEL_DELIVERY_STATUSES.COMPLETED,
           outcome: normalizedOutcome,
           summary: normalizeText(reason) || sourceRecord.summary || 'Call completed.',
           endCall,
@@ -2107,7 +2140,7 @@ async function endTelnyxCallFromOpenAI({
   }
   return {
     ok: true,
-    status: 'completed',
+    status: CHANNEL_DELIVERY_STATUSES.COMPLETED,
     endCall,
   };
 }
@@ -2116,15 +2149,15 @@ async function executeEndCallTool({ channel, settings, actionId, monitorState, a
   const existing = actionId ? await VoiceFormulaState.findOneAsync(actionId) : null;
   const record = asPlainObject(existing && existing.record);
   const transfer = asPlainObject(monitorState && monitorState.transfer);
-  if (transfer.ok === true && transfer.status === 'transferred') {
+  if (transfer.ok === true && transfer.status === VOICE_CALL_STATUSES.TRANSFERRED) {
     return {
       ok: false,
-      status: 'already_transferred',
+      status: VOICE_TOOL_STATUSES.ALREADY_TRANSFERRED,
       error: 'Call was already transferred to a user',
     };
   }
   const reason = normalizeText(args && args.reason) || 'Call task completed.';
-  const outcome = normalizeText(args && args.outcome) || normalizeText(monitorState.report && monitorState.report.outcome) || 'completed';
+  const outcome = normalizeText(args && args.outcome) || normalizeText(monitorState.report && monitorState.report.outcome) || VOICE_OUTCOMES.COMPLETED;
   try {
     const result = await endTelnyxCallFromOpenAI({
       channel,
@@ -2140,12 +2173,12 @@ async function executeEndCallTool({ channel, settings, actionId, monitorState, a
     const message = formatNestedError(error) || 'End call failed';
     monitorState.endCall = {
       ok: false,
-      status: 'end_call_failed',
+      status: VOICE_TOOL_STATUSES.END_CALL_FAILED,
       error: message,
       reason,
       outcome,
     };
-    const systemEvent = buildVoiceCallSystemEvent('end_call_failed', message, {
+    const systemEvent = buildVoiceCallSystemEvent(VOICE_TOOL_STATUSES.END_CALL_FAILED, message, {
       reason,
       outcome,
     });
@@ -2153,7 +2186,7 @@ async function executeEndCallTool({ channel, settings, actionId, monitorState, a
       event: 'voice.call.end_failed',
       messageId: normalizeText(monitorState.callId),
       threadId: normalizeText(monitorState.callId),
-      status: 'end_call_failed',
+      status: VOICE_TOOL_STATUSES.END_CALL_FAILED,
       summary: message,
       data: {
         actionId,
@@ -2188,7 +2221,7 @@ async function executeTransferToUserTool({ channel, settings, actionId, monitorS
     const message = formatNestedError(error) || 'Transfer failed';
     monitorState.transfer = {
       ok: false,
-      status: 'transfer_failed',
+      status: VOICE_TOOL_STATUSES.TRANSFER_FAILED,
       error: message,
       reason,
       priority,
@@ -2197,7 +2230,7 @@ async function executeTransferToUserTool({ channel, settings, actionId, monitorS
       event: 'voice.call.transfer_failed',
       messageId: normalizeText(monitorState.callId),
       threadId: normalizeText(monitorState.callId),
-      status: 'transfer_failed',
+      status: VOICE_TOOL_STATUSES.TRANSFER_FAILED,
       summary: message,
       data: {
         actionId,
@@ -2228,7 +2261,7 @@ function sendOpenAIToolResult(ws, toolCall, result) {
 
 function buildVoiceCallRecordPatch(record, monitorState, report, finalStatus = '') {
   const normalizedReport = normalizeCallReport(report);
-  const status = normalizeText(finalStatus) || normalizeText(record.status) || 'completed';
+  const status = normalizeText(finalStatus) || normalizeText(record.status) || VOICE_CALL_STATUSES.COMPLETED;
   return {
     ...record,
     status,
@@ -2272,15 +2305,15 @@ async function finalizeOpenAICallMonitor({ channel, settings, actionId, monitorS
         : {};
   const transfer = asPlainObject(monitorState && monitorState.transfer);
   const transferHandoff = asPlainObject(transfer && transfer.handoff);
-  const transferSucceeded = transfer.ok === true && transfer.status === 'transferred';
+  const transferSucceeded = transfer.ok === true && transfer.status === VOICE_CALL_STATUSES.TRANSFERRED;
   const endCall = asPlainObject(monitorState && monitorState.endCall);
   const endCallResult = asPlainObject(endCall && endCall.endCall);
-  const endCallSucceeded = endCall.ok === true && endCall.status === 'completed';
+  const endCallSucceeded = endCall.ok === true && endCall.status === CHANNEL_DELIVERY_STATUSES.COMPLETED;
   const report =
     monitorState.report ||
     (transferSucceeded
       ? normalizeCallReport({
-          outcome: 'transferred_to_user',
+          outcome: VOICE_OUTCOMES.TRANSFERRED_TO_USER,
           summary: normalizeText(transferHandoff.reason) || 'Call transferred to a verified user phone.',
           answered: true,
           needsFollowup: true,
@@ -2291,7 +2324,7 @@ async function finalizeOpenAICallMonitor({ channel, settings, actionId, monitorS
       : null) ||
     (endCallSucceeded
       ? normalizeCallReport({
-          outcome: normalizeText(endCallResult.outcome) || 'completed',
+          outcome: normalizeText(endCallResult.outcome) || VOICE_OUTCOMES.COMPLETED,
           summary: normalizeText(endCallResult.reason) || 'Call ended by OpenAI tool.',
           answered: true,
           needsFollowup: false,
@@ -2300,8 +2333,9 @@ async function finalizeOpenAICallMonitor({ channel, settings, actionId, monitorS
           },
         })
       : null) ||
-    buildFallbackCallReport(record, monitorState, status || 'completed');
-  const nextStatus = normalizeText(status) || (transferSucceeded ? 'transferred' : 'completed');
+    buildFallbackCallReport(record, monitorState, status || VOICE_CALL_STATUSES.COMPLETED);
+  const nextStatus = normalizeText(status) ||
+    (transferSucceeded ? VOICE_CALL_STATUSES.TRANSFERRED : VOICE_CALL_STATUSES.COMPLETED);
   let nextRecord = buildVoiceCallRecordPatch(record, monitorState, report, nextStatus);
   try {
     const recordings = await fetchTelnyxRecordingsForVoiceRecord(runtimeSettings, nextRecord);
@@ -2379,7 +2413,7 @@ async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, even
       responseId: event.response_id,
     });
     if (entry) monitorState.transcript.push(entry);
-  } else if (type === 'response.done') {
+  } else if (type === OPENAI_REALTIME_EVENT_TYPES.RESPONSE_DONE) {
     extractAssistantTranscriptFromResponseDone(event).forEach((item) => {
       const entry = normalizeTranscriptEntry(item);
       if (entry) monitorState.transcript.push(entry);
@@ -2410,14 +2444,14 @@ async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, even
       });
       sendOpenAIToolResult(monitorState.ws, endCalls[index], toolResult);
     }
-  } else if (type === 'error') {
+  } else if (type === OPENAI_REALTIME_EVENT_TYPES.ERROR) {
     monitorState.errors.push(asPlainObject(event.error || event));
   }
 
   if (
     type.endsWith('.done') ||
-    type === 'response.done' ||
-    type === 'error'
+    type === OPENAI_REALTIME_EVENT_TYPES.RESPONSE_DONE ||
+    type === OPENAI_REALTIME_EVENT_TYPES.ERROR
   ) {
     await insertVoiceEvent(channel, {
       event: `voice.openai.${type}`,
@@ -2502,13 +2536,13 @@ export function startOpenAICallMonitor({
     const endCall = asPlainObject(monitorState.endCall);
     const finalStatus =
       normalizeText(status) ||
-      (transfer.ok === true && transfer.status === 'transferred'
-        ? 'transferred'
-        : endCall.ok === true && endCall.status === 'completed'
-          ? 'completed'
+      (transfer.ok === true && transfer.status === VOICE_CALL_STATUSES.TRANSFERRED
+        ? VOICE_CALL_STATUSES.TRANSFERRED
+        : endCall.ok === true && endCall.status === CHANNEL_DELIVERY_STATUSES.COMPLETED
+          ? VOICE_CALL_STATUSES.COMPLETED
           : monitorState.report
-          ? 'completed'
-          : 'hung_up');
+          ? VOICE_CALL_STATUSES.COMPLETED
+          : VOICE_CALL_STATUSES.HUNG_UP);
     clearTimeout(closeTimer);
     ACTIVE_OPENAI_CALL_MONITORS.delete(normalizedCallId);
     await finalizeOpenAICallMonitor({
@@ -2630,7 +2664,7 @@ async function findPendingOpenAICallState(provider = '') {
   const normalizedProvider = normalizeProvider(provider);
   const candidates = await VoiceFormulaState.find(
     {
-      status: { $in: ['calling', 'queued', 'starting'] },
+      status: { $in: [VOICE_CALL_STATUSES.CALLING, VOICE_CALL_STATUSES.QUEUED, VOICE_CALL_STATUSES.STARTING] },
       ...(normalizedProvider ? { 'record.provider': normalizedProvider } : {}),
     },
     { sort: { updatedAt: -1 }, limit: 5 },
@@ -2640,7 +2674,7 @@ async function findPendingOpenAICallState(provider = '') {
     const record = asPlainObject(state && state.record);
     const startedAt = new Date(normalizeText(record.startedAt));
     return (
-      ['zadarma', 'telnyx'].includes(normalizeProvider(record.provider)) &&
+      [VOICE_PROVIDER_IDS.ZADARMA, VOICE_PROVIDER_IDS.TELNYX].includes(normalizeProvider(record.provider)) &&
       normalizeText(record.jobId) &&
       !normalizeText(record.openaiCallId) &&
       Number.isFinite(startedAt.getTime()) &&
@@ -2762,7 +2796,7 @@ export async function processOpenAISipWebhook(req) {
     event: 'voice.call.openai_accepted',
     messageId: callId,
     threadId: callId,
-    status: 'accepted',
+    status: VOICE_CALL_STATUSES.ACCEPTED,
     data: {
       actionId,
       jobId,
@@ -2774,17 +2808,17 @@ export async function processOpenAISipWebhook(req) {
   if (existingState && actionId) {
     await VoiceFormulaState.updateAsync(actionId, {
       $set: {
-        status: 'accepted',
-        computedValue: 'accepted',
-        displayValue: 'accepted',
+        status: VOICE_CALL_STATUSES.ACCEPTED,
+        computedValue: VOICE_CALL_STATUSES.ACCEPTED,
+        displayValue: VOICE_CALL_STATUSES.ACCEPTED,
         openaiCallId: callId,
-        openaiMonitorStatus: 'starting',
+        openaiMonitorStatus: VOICE_CALL_STATUSES.STARTING,
         record: {
           ...existingRecord,
           jobId: jobId || existingRecord.jobId,
           openaiCallId: callId,
-          status: 'accepted',
-          outcome: 'accepted',
+          status: VOICE_CALL_STATUSES.ACCEPTED,
+          outcome: VOICE_CALL_STATUSES.ACCEPTED,
           summary: 'OpenAI call accepted',
           eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : existingRecord.eventsViewUrl,
         },
@@ -2811,17 +2845,13 @@ export async function processOpenAISipWebhook(req) {
 async function resolveVoiceFormulaInvocation(source) {
   const input = asPlainObject(source);
   const kind = normalizeText(input.kind).toLowerCase();
-  const channelLabel = normalizeText(input.channelLabel || 'voice');
+  const channelLabel = normalizeText(input.channelLabel || CONNECTOR_IDS.VOICE);
   const _id = buildStateId(input);
 
   if (!kind) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: 'Voice formula invocation is missing kind',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 
   try {
@@ -2888,7 +2918,7 @@ async function resolveVoiceFormulaInvocation(source) {
           return blockedResult;
         }
       } else {
-        const refreshedState = normalizeProvider(runtimeSettings.provider) === 'zadarma'
+        const refreshedState = normalizeProvider(runtimeSettings.provider) === VOICE_PROVIDER_IDS.ZADARMA
         ? await refreshZadarmaCallingState({
             channel,
             settings: runtimeSettings,
@@ -2897,14 +2927,11 @@ async function resolveVoiceFormulaInvocation(source) {
           })
         : state;
         const resolvedState = refreshedState || state;
-        return {
-          pending: false,
-          state: 'resolved',
-          error: '',
+        return buildResolvedFormulaResult({
           computedValue: normalizeText(resolvedState.computedValue || resolvedState.status),
           displayValue: normalizeText(resolvedState.displayValue || resolvedState.status),
           record: asPlainObject(resolvedState.record),
-        };
+        });
       }
     }
 
@@ -3020,13 +3047,9 @@ async function resolveVoiceFormulaInvocation(source) {
     throw new Error(`Unsupported voice formula kind: ${kind}`);
     });
   } catch (error) {
-    return {
-      pending: false,
-      state: 'error',
+    return buildFailedFormulaResult({
       error: formatNestedError(error) || 'Voice formula failed',
-      computedValue: '#ERROR',
-      displayValue: '#ERROR',
-    };
+    });
   }
 }
 
@@ -3152,15 +3175,15 @@ function normalizeZadarmaCallStatus(payload = {}) {
   const event = normalizeText(source.event).toUpperCase();
   const disposition = normalizeText(source.disposition).toLowerCase().replace(/\s+/g, '_');
   if (disposition) {
-    if (disposition === 'answered') return 'completed';
-    if (disposition === 'no_answer') return 'no_answer';
-    if (disposition === 'call_failed') return 'failed';
+    if (disposition === VOICE_CALL_STATUSES.ANSWERED) return VOICE_CALL_STATUSES.COMPLETED;
+    if (disposition === VOICE_CALL_STATUSES.NO_ANSWER) return VOICE_CALL_STATUSES.NO_ANSWER;
+    if (disposition === 'call_failed') return VOICE_CALL_STATUSES.FAILED;
     return disposition;
   }
-  if (event === 'NOTIFY_OUT_START') return 'ringing';
-  if (event === 'NOTIFY_ANSWER') return 'answered';
-  if (event === 'NOTIFY_OUT_END') return 'completed';
-  return normalizeText(source.status) || 'status';
+  if (event === 'NOTIFY_OUT_START') return VOICE_CALL_STATUSES.RINGING;
+  if (event === 'NOTIFY_ANSWER') return VOICE_CALL_STATUSES.ANSWERED;
+  if (event === 'NOTIFY_OUT_END') return VOICE_CALL_STATUSES.COMPLETED;
+  return normalizeText(source.status) || VOICE_CALL_STATUSES.STATUS;
 }
 
 function formatZadarmaStatisticsDate(date) {
@@ -3233,7 +3256,7 @@ async function updateZadarmaCallStateFromStat({
     to: normalizeText(stat.to) || phone,
     status,
     direction: 'outbound',
-    provider: 'zadarma',
+    provider: VOICE_PROVIDER_IDS.ZADARMA,
     data: {
       actionId: normalizedActionId,
       callId,
@@ -3254,7 +3277,7 @@ async function updateZadarmaCallStateFromStat({
         ...record,
         status,
         outcome: status,
-        summary: status === 'completed' ? 'Call completed' : `Call ${status}`,
+        summary: status === VOICE_CALL_STATUSES.COMPLETED ? 'Call completed' : `Call ${status}`,
         endedAt: new Date().toISOString(),
         durationSeconds: Number(stat.billseconds) || record.durationSeconds || 0,
         zadarmaStatId: normalizeText(stat.id),
@@ -3271,13 +3294,13 @@ async function markZadarmaCallStatusUnknown({ actionId, existing }) {
   const record = asPlainObject(existing.record);
   await VoiceFormulaState.updateAsync(normalizedActionId, {
     $set: {
-      status: 'status_unknown',
-      computedValue: 'status_unknown',
-      displayValue: 'status_unknown',
+      status: VOICE_CALL_STATUSES.STATUS_UNKNOWN,
+      computedValue: VOICE_CALL_STATUSES.STATUS_UNKNOWN,
+      displayValue: VOICE_CALL_STATUSES.STATUS_UNKNOWN,
       record: {
         ...record,
-        status: 'status_unknown',
-        outcome: 'status_unknown',
+        status: VOICE_CALL_STATUSES.STATUS_UNKNOWN,
+        outcome: VOICE_CALL_STATUSES.STATUS_UNKNOWN,
         summary: 'Call status unknown',
         endedAt: new Date().toISOString(),
       },
@@ -3288,7 +3311,7 @@ async function markZadarmaCallStatusUnknown({ actionId, existing }) {
 
 async function refreshZadarmaCallingState({ channel, settings, actionId, state }) {
   const currentStatus = normalizeText(state && state.status);
-  if (!['calling', 'queued', 'accepted', 'starting'].includes(currentStatus)) return state;
+  if (!VOICE_ACTIVE_CALL_STATUSES.includes(currentStatus)) return state;
   const record = asPlainObject(state.record);
   const startedAt = normalizeText(record.startedAt);
   const phone = normalizeText(record.to);
@@ -3342,7 +3365,7 @@ function startZadarmaCallStatusPoll({
     try {
       const existing = await VoiceFormulaState.findOneAsync(normalizedActionId);
       const currentStatus = normalizeText(existing && existing.status);
-      if (!existing || !['calling', 'queued', 'accepted', 'starting'].includes(currentStatus)) return;
+      if (!existing || !VOICE_ACTIVE_CALL_STATUSES.includes(currentStatus)) return;
       let stat = null;
       try {
         stat = await findRecentZadarmaCallStat(settings, phone, startedAt);
@@ -3411,7 +3434,7 @@ async function processZadarmaStatusWebhook(req) {
     (channelId ? await findConfiguredChannelById(channelId) : null) ||
     (await findConfiguredOrSystemVoiceChannel({
       includeDisabled: false,
-      preferChannel: (candidate) => normalizeProvider(candidate && candidate.settings && candidate.settings.provider) === 'zadarma',
+      preferChannel: (candidate) => normalizeProvider(candidate && candidate.settings && candidate.settings.provider) === VOICE_PROVIDER_IDS.ZADARMA,
     }));
   if (!channel) throw new Error('Voice communication channel is not configured');
   const settings = buildVoiceRuntimeSettings(asPlainObject(channel.settings));
@@ -3443,7 +3466,7 @@ async function processZadarmaStatusWebhook(req) {
     to: firstNonEmpty(payload.destination, payload.called_did),
     status,
     direction: 'outbound',
-    provider: 'zadarma',
+    provider: VOICE_PROVIDER_IDS.ZADARMA,
     data: {
       actionId,
       callId,
@@ -3461,7 +3484,13 @@ async function processZadarmaStatusWebhook(req) {
       const record = asPlainObject(existing.record);
       const isEnded =
         normalizeText(payload.event).toUpperCase() === 'NOTIFY_OUT_END' ||
-        ['completed', 'busy', 'cancel', 'no_answer', 'failed'].includes(status);
+        [
+          VOICE_CALL_STATUSES.COMPLETED,
+          VOICE_CALL_STATUSES.BUSY,
+          VOICE_CALL_STATUSES.CANCEL,
+          VOICE_CALL_STATUSES.NO_ANSWER,
+          VOICE_CALL_STATUSES.FAILED,
+        ].includes(status);
       await VoiceFormulaState.updateAsync(actionId, {
         $set: {
           status,
@@ -3497,17 +3526,17 @@ function decodeTelnyxClientState(value) {
 function normalizeTelnyxCallStatus(eventType, payload = {}) {
   const event = normalizeText(eventType).toLowerCase();
   const state = normalizeText(payload.state).toLowerCase();
-  if (event === 'call.answered') return 'answered';
+  if (event === 'call.answered') return VOICE_CALL_STATUSES.ANSWERED;
   if (event === 'call.hangup') {
     const cause = normalizeText(payload.hangup_cause).toLowerCase();
-    if (cause.includes('no_answer')) return 'no_answer';
-    if (cause.includes('busy')) return 'busy';
-    if (cause.includes('failed')) return 'failed';
-    return 'completed';
+    if (cause.includes(VOICE_CALL_STATUSES.NO_ANSWER)) return VOICE_CALL_STATUSES.NO_ANSWER;
+    if (cause.includes(VOICE_CALL_STATUSES.BUSY)) return VOICE_CALL_STATUSES.BUSY;
+    if (cause.includes(VOICE_CALL_STATUSES.FAILED)) return VOICE_CALL_STATUSES.FAILED;
+    return VOICE_CALL_STATUSES.COMPLETED;
   }
-  if (event === 'call.initiated') return state || 'initiated';
-  if (event === 'call.bridged') return 'bridged';
-  return state || event.replace(/^call\./, '') || 'status';
+  if (event === 'call.initiated') return state || VOICE_CALL_STATUSES.INITIATED;
+  if (event === 'call.bridged') return VOICE_CALL_STATUSES.BRIDGED;
+  return state || event.replace(/^call\./, '') || VOICE_CALL_STATUSES.STATUS;
 }
 
 function normalizeTelnyxMessageStatus(eventType, payload = {}) {
@@ -3516,10 +3545,10 @@ function normalizeTelnyxMessageStatus(eventType, payload = {}) {
   const recipient = recipients.length ? asPlainObject(recipients[0]) : {};
   const providerStatus = normalizeText(recipient.status || payload.status).toLowerCase();
   if (providerStatus) return providerStatus;
-  if (event === 'message.delivered') return 'delivered';
-  if (event === 'message.sent') return 'sent';
-  if (event === 'message.delivery_failed' || event === 'message.failed') return 'failed';
-  return event.replace(/^message\./, '') || 'status';
+  if (event === 'message.delivered') return VOICE_SMS_STATUSES.DELIVERED;
+  if (event === 'message.sent') return VOICE_SMS_STATUSES.SENT;
+  if (event === 'message.delivery_failed' || event === 'message.failed') return VOICE_SMS_STATUSES.FAILED;
+  return event.replace(/^message\./, '') || VOICE_SMS_STATUSES.STATUS;
 }
 
 function normalizeTelnyxMessageAddress(value) {
@@ -3570,7 +3599,7 @@ export async function processTelnyxStatusWebhook(req) {
     (channelId ? await findConfiguredChannelById(channelId) : null) ||
     (await findConfiguredOrSystemVoiceChannel({
       includeDisabled: false,
-      preferChannel: (candidate) => normalizeProvider(candidate && candidate.settings && candidate.settings.provider) === 'telnyx',
+      preferChannel: (candidate) => normalizeProvider(candidate && candidate.settings && candidate.settings.provider) === VOICE_PROVIDER_IDS.TELNYX,
     }));
   if (!channel) throw new Error('Voice communication channel is not configured');
   const settings = buildVoiceRuntimeSettings(asPlainObject(channel.settings));
@@ -3601,7 +3630,7 @@ export async function processTelnyxStatusWebhook(req) {
       text: eventPayload.text,
       status,
       direction: firstNonEmpty(eventPayload.direction, 'outbound'),
-      provider: 'telnyx',
+      provider: VOICE_PROVIDER_IDS.TELNYX,
       data: {
         actionId,
         messageId,
@@ -3623,9 +3652,11 @@ export async function processTelnyxStatusWebhook(req) {
             ...record,
             messageId: record.messageId || messageId,
             status: status || record.status,
-            sentAt: status === 'sent' ? now : record.sentAt || '',
-            deliveredAt: status === 'delivered' ? now : record.deliveredAt || '',
-            failedAt: status === 'failed' ? now : record.failedAt || '',
+            sentAt: status === VOICE_SMS_STATUSES.SENT
+              ? now
+              : record.sentAt || '',
+            deliveredAt: status === VOICE_SMS_STATUSES.DELIVERED ? now : record.deliveredAt || '',
+            failedAt: status === VOICE_SMS_STATUSES.FAILED ? now : record.failedAt || '',
             eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : record.eventsViewUrl,
           },
         },
@@ -3652,9 +3683,9 @@ export async function processTelnyxStatusWebhook(req) {
       threadId: firstNonEmpty(eventPayload.call_session_id, callId, recording.id),
       from: firstNonEmpty(eventPayload.from, settings.fromNumber),
       to: eventPayload.to,
-      status: 'recording_saved',
+      status: VOICE_CALL_STATUSES.RECORDING_SAVED,
       direction: firstNonEmpty(eventPayload.direction, 'outbound'),
-      provider: 'telnyx',
+      provider: VOICE_PROVIDER_IDS.TELNYX,
       data: {
         actionId,
         jobId: firstNonEmpty(clientState.jobId),
@@ -3707,7 +3738,7 @@ export async function processTelnyxStatusWebhook(req) {
     to: eventPayload.to,
     status,
     direction: firstNonEmpty(eventPayload.direction, 'outbound'),
-    provider: 'telnyx',
+    provider: VOICE_PROVIDER_IDS.TELNYX,
     data: {
       actionId,
       jobId: firstNonEmpty(clientState.jobId),
@@ -3722,7 +3753,13 @@ export async function processTelnyxStatusWebhook(req) {
 
   if (existingState && actionId) {
     const record = asPlainObject(existingState.record);
-    const isEnded = eventType === 'call.hangup' || ['completed', 'busy', 'no_answer', 'failed'].includes(status);
+    const isEnded = eventType === 'call.hangup' ||
+      [
+        VOICE_CALL_STATUSES.COMPLETED,
+        VOICE_CALL_STATUSES.BUSY,
+        VOICE_CALL_STATUSES.NO_ANSWER,
+        VOICE_CALL_STATUSES.FAILED,
+      ].includes(status);
     const preserveTerminalResult = isTerminalVoiceCallState(existingState);
     const nextComputedValue = preserveTerminalResult
       ? normalizeText(existingState.computedValue || existingState.displayValue || record.summary || existingState.status)
@@ -3770,9 +3807,9 @@ export async function processTelnyxStatusWebhook(req) {
           threadId: firstNonEmpty(eventPayload.call_session_id, callId),
           from: firstNonEmpty(eventPayload.from, settings.fromNumber),
           to: settings.sipDestinationUri,
-          status: 'bridge_failed',
+          status: VOICE_CALL_STATUSES.BRIDGE_FAILED,
           direction: 'outbound',
-          provider: 'telnyx',
+          provider: VOICE_PROVIDER_IDS.TELNYX,
           summary: bridgeError,
           data: {
             actionId,
@@ -3784,13 +3821,13 @@ export async function processTelnyxStatusWebhook(req) {
         });
         await VoiceFormulaState.updateAsync(actionId, {
           $set: {
-            status: 'bridge_failed',
-            computedValue: 'bridge_failed',
-            displayValue: 'bridge_failed',
+            status: VOICE_CALL_STATUSES.BRIDGE_FAILED,
+            computedValue: VOICE_CALL_STATUSES.BRIDGE_FAILED,
+            displayValue: VOICE_CALL_STATUSES.BRIDGE_FAILED,
             record: {
               ...latestRecord,
-              status: 'bridge_failed',
-              outcome: 'bridge_failed',
+              status: VOICE_CALL_STATUSES.BRIDGE_FAILED,
+              outcome: VOICE_CALL_STATUSES.BRIDGE_FAILED,
               summary: bridgeError || 'Telnyx OpenAI bridge failed',
               eventsViewUrl: bridgeEventDoc && bridgeEventDoc._id
                 ? `/channel-events/${bridgeEventDoc._id}`
@@ -3875,11 +3912,11 @@ async function processTwilioStatusWebhook(req) {
             status: status || record.status,
             outcome: isCall ? status || record.outcome : record.outcome,
             deliveredAt:
-              !isCall && status === 'delivered'
+              !isCall && status === VOICE_SMS_STATUSES.DELIVERED
                 ? new Date().toISOString()
                 : record.deliveredAt || '',
             endedAt:
-              isCall && status === 'completed'
+              isCall && status === VOICE_CALL_STATUSES.COMPLETED
                 ? new Date().toISOString()
                 : record.endedAt || '',
             durationSeconds: Number(payload.CallDuration) || record.durationSeconds || 0,

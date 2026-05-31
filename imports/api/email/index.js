@@ -9,6 +9,7 @@ import { enqueueDurableJob, registerJobHandler } from '../jobs/index.js';
 import { renderEmailTemplate } from './render.js';
 import { getEmailDeliveryConfig, sendRenderedEmail } from './sender.js';
 import { listEmailTemplateIds } from './templates.js';
+import { EMAIL_DELIVERY_STATUSES } from '../../lib/cell-state.js';
 
 export const EmailNotifications = defineModel('email_notifications');
 export const EmailEvents = defineModel('email_events');
@@ -154,7 +155,9 @@ export async function enqueueEmailNotification(input = {}) {
     userId: recipient.userId,
     email: recipient.email,
     dedupeKey: normalizeText(source.dedupeKey, 500),
-    status: config.enabled ? 'queued' : 'skipped',
+    status: config.enabled
+      ? EMAIL_DELIVERY_STATUSES.QUEUED
+      : EMAIL_DELIVERY_STATUSES.SKIPPED,
     statusText: config.enabled ? 'Queued for delivery' : 'Email delivery is disabled',
     provider: normalizeText(config.provider, 80) || 'smtp',
     subject: rendered.subject,
@@ -172,9 +175,15 @@ export async function enqueueEmailNotification(input = {}) {
   };
   await EmailNotifications.insertAsync(doc);
   const notification = await EmailNotifications.findOneAsync(notificationId);
-  await recordEmailEvent(notification || doc, config.enabled ? 'queued' : 'skipped', {
-    reason: config.enabled ? '' : 'email-disabled',
-  });
+  await recordEmailEvent(
+    notification || doc,
+    config.enabled
+      ? EMAIL_DELIVERY_STATUSES.QUEUED
+      : EMAIL_DELIVERY_STATUSES.SKIPPED,
+    {
+      reason: config.enabled ? '' : 'email-disabled',
+    },
+  );
   if (!config.enabled) {
     return {
       notification: notification || doc,
@@ -204,7 +213,7 @@ export async function sendEmailNotificationNow(notificationId, options = {}) {
   if (!notification) {
     throw new AppError('email-notification-missing', 'Email notification does not exist.');
   }
-  if (notification.status === 'sent') {
+  if (notification.status === EMAIL_DELIVERY_STATUSES.SENT) {
     return {
       alreadySent: true,
       notification,
@@ -212,7 +221,7 @@ export async function sendEmailNotificationNow(notificationId, options = {}) {
   }
   const now = new Date();
   await updateNotificationStatus(normalizedId, {
-    status: 'sending',
+    status: EMAIL_DELIVERY_STATUSES.SENDING,
     statusText: 'Sending',
     attempts: Number(notification.attempts || 0) + 1,
     lastError: '',
@@ -228,7 +237,9 @@ export async function sendEmailNotificationNow(notificationId, options = {}) {
       },
       { config },
     );
-    const status = result && result.skipped ? 'skipped' : 'sent';
+    const status = result && result.skipped
+      ? EMAIL_DELIVERY_STATUSES.SKIPPED
+      : EMAIL_DELIVERY_STATUSES.SENT;
     const updated = await updateNotificationStatus(normalizedId, {
       status,
       statusText: result && result.skipped ? normalizeText(result.reason) || 'Skipped' : 'Sent',
@@ -249,11 +260,11 @@ export async function sendEmailNotificationNow(notificationId, options = {}) {
   } catch (error) {
     const message = normalizeText(error && (error.reason || error.message)) || 'Email delivery failed';
     const updated = await updateNotificationStatus(normalizedId, {
-      status: 'failed',
+      status: EMAIL_DELIVERY_STATUSES.FAILED,
       statusText: message,
       lastError: message,
     });
-    await recordEmailEvent(updated || notification, 'failed', {
+    await recordEmailEvent(updated || notification, EMAIL_DELIVERY_STATUSES.FAILED, {
       message,
     });
     throw error;

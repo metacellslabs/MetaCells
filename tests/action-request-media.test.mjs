@@ -61,3 +61,35 @@ test('buildActionRequestMediaPreview prefers preview thumbnails for inline actio
     label: 'poster.png',
   });
 });
+
+test('buildActionRequestMediaPreview does not open pending generated media urls', () => {
+  global.window = createWindow();
+  writeStoredAuthSession({
+    accessToken: 'user-access-token',
+    refreshToken: 'refresh-token',
+  });
+
+  const preview = buildActionRequestMediaPreview(
+    {
+      name: 'poster.png',
+      type: 'image/png',
+      generated: true,
+      generatedAs: 'IMAGE',
+      pending: false,
+      artifactStatus: 'generating',
+      previewUrl: '/artifacts/original-art',
+      downloadUrl: '/artifacts/original-art',
+      thumbnails: {
+        preview: {
+          url: '/artifacts/preview-art',
+        },
+      },
+    },
+    'poster.png',
+  );
+
+  assert.deepEqual(preview, {
+    kind: 'label',
+    label: 'poster.png',
+  });
+});
