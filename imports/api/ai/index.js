@@ -2841,6 +2841,37 @@ function buildQueueMetaJobSelector(queueMeta) {
   return selector;
 }
 
+function getJobQueueMetaSourceVersion(job) {
+  const payload = job && job.payload && typeof job.payload === 'object'
+    ? job.payload
+    : {};
+  const queueMeta = payload.queueMeta && typeof payload.queueMeta === 'object'
+    ? payload.queueMeta
+    : {};
+  return Number(queueMeta.sourceVersion) || 0;
+}
+
+export function shouldSupersedeAIJobForSameCell(currentJob, newerJob) {
+  if (!currentJob || !newerJob) return false;
+  const currentJobId = String(currentJob._id || '').trim();
+  const newerJobId = String(newerJob._id || '').trim();
+  if (currentJobId && newerJobId && currentJobId === newerJobId) return false;
+
+  const currentDedupeKey = String(currentJob.dedupeKey || '').trim();
+  const newerDedupeKey = String(newerJob.dedupeKey || '').trim();
+  if (currentDedupeKey && newerDedupeKey && currentDedupeKey === newerDedupeKey) {
+    return false;
+  }
+
+  const currentSourceVersion = getJobQueueMetaSourceVersion(currentJob);
+  const newerSourceVersion = getJobQueueMetaSourceVersion(newerJob);
+  if (currentSourceVersion && newerSourceVersion) {
+    if (newerSourceVersion > currentSourceVersion) return true;
+    if (newerSourceVersion < currentSourceVersion) return false;
+  }
+  return true;
+}
+
 function shouldRefreshTaskForChanges(task, changes) {
   const dependencies = normalizeTaskDependencies(
     task.queueMeta && task.queueMeta.dependencies,
@@ -3163,6 +3194,10 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
     const newerJob = await findNewerJobForQueueMeta(
       {
         _id: String(task && task._id ? task._id : ''),
+        dedupeKey: String(task && task.key ? task.key : ''),
+        payload: {
+          queueMeta: task.queueMeta,
+        },
         createdAt: task && task.createdAt ? task.createdAt : null,
       },
       task.queueMeta,
@@ -3844,10 +3879,12 @@ async function findNewerQueuedJobForQueueIdentity(job, queueMeta) {
         createdAt: 1,
         dedupeKey: 1,
         status: 1,
+        payload: 1,
       },
     },
   ).fetchAsync();
-  return Array.isArray(rows) && rows.length ? rows[0] : null;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  return rows.find((row) => shouldSupersedeAIJobForSameCell(job, row)) || null;
 }
 
 async function findNewerJobForQueueMeta(job, queueMeta) {
@@ -3879,6 +3916,7 @@ async function findNewerJobForQueueMeta(job, queueMeta) {
         dedupeKey: 1,
         status: 1,
         resultMeta: 1,
+        payload: 1,
       },
     },
   ).fetchAsync();
@@ -3886,6 +3924,7 @@ async function findNewerJobForQueueMeta(job, queueMeta) {
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (isInvalidCompletedSheetAIJob(row)) continue;
+    if (!shouldSupersedeAIJobForSameCell(job, row)) continue;
     return row;
   }
   return null;
@@ -3980,6 +4019,35 @@ async function cancelSupersededActiveJobs(queueMeta, keepDedupeKey = '') {
     keepDedupeKey: normalizedKeepDedupeKey,
   });
   return existing.length;
+}
+
+async function findReusableCompletedAIChatJobByDedupeKey(dedupeKey) {
+  const normalizedDedupeKey = String(dedupeKey || '').trim();
+  if (!normalizedDedupeKey) return null;
+  const job = await Jobs.findOneAsync(
+    {
+      type: 'ai.request_chat',
+      dedupeKey: normalizedDedupeKey,
+      status: JOB_STATUS.COMPLETED,
+    },
+    {
+      sort: { completedAt: -1, updatedAt: -1, createdAt: -1 },
+      fields: {
+        _id: 1,
+        type: 1,
+        status: 1,
+        payload: 1,
+        dedupeKey: 1,
+        result: 1,
+        resultMeta: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        completedAt: 1,
+      },
+    },
+  );
+  if (!job || isInvalidCompletedSheetAIJob(job)) return null;
+  return job;
 }
 
 async function drainQueue() {
@@ -4529,6 +4597,7 @@ async function runAIChatJob(job) {
       return buildJobResultEnvelope(String(currentValue || ''), {
         reason: 'skip_superseded',
         providerFetch: false,
+        skipped: true,
       });
     }
     let olderActiveJob = null;
@@ -4615,6 +4684,7 @@ async function runAIChatJob(job) {
       return buildJobResultEnvelope('', {
         reason: 'waiting_dependencies',
         providerFetch: false,
+        skipped: true,
       });
     }
     if (preparedPayloadMeta) {
@@ -4663,6 +4733,7 @@ async function runAIChatJob(job) {
         return buildJobResultEnvelope('', {
           reason: 'waiting_dependencies',
           providerFetch: false,
+          skipped: true,
         });
       }
       if (rebuilt && Array.isArray(rebuilt.messages) && rebuilt.messages.length) {
@@ -6274,13 +6345,20 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
         JOB_STATUS.QUEUED,
         JOB_STATUS.LEASED,
         JOB_STATUS.RUNNING,
+        JOB_STATUS.RETRYING,
       ],
     },
   });
-  await cancelSupersededActiveJobs(normalizedMeta, dedupeKey);
   if (existingExact && existingExact._id) {
     return existingExact;
   }
+  if (!normalizedMeta?.forceRefresh) {
+    const completedExact = await findReusableCompletedAIChatJobByDedupeKey(dedupeKey);
+    if (completedExact && completedExact._id) {
+      return completedExact;
+    }
+  }
+  await cancelSupersededActiveJobs(normalizedMeta, dedupeKey);
   let job = await enqueueDurableJob({
     type: 'ai.request_chat',
     payload,
@@ -6488,14 +6566,20 @@ async function shouldSkipResolvedAutoMediaEnqueue(queueMeta) {
   });
 }
 
-function isInvalidCompletedSheetAIJob(job) {
+export function isInvalidCompletedSheetAIJob(job) {
   if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
     return false;
   }
   const resultMeta = job.resultMeta && typeof job.resultMeta === 'object'
     ? job.resultMeta
     : {};
-  return resultMeta.skipped === true || resultMeta.anomaly === true;
+  const reason = String(resultMeta.reason || '').trim();
+  return (
+    resultMeta.skipped === true ||
+    resultMeta.anomaly === true ||
+    reason === 'skip_superseded' ||
+    reason === 'waiting_dependencies'
+  );
 }
 
 async function reapplyCompletedSheetAIJobResult(job, queueMeta) {

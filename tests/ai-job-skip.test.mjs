@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  isInvalidCompletedSheetAIJob,
   isInvalidResolvedCellText,
   isResolvedValueOnlyPreparedPrompt,
+  shouldSupersedeAIJobForSameCell,
 } from '../imports/api/ai/index.js';
 import {
   canReuseComputedCell,
@@ -159,6 +161,92 @@ test('resolved AI cell is not reusable when source version is newer than compute
       false,
       false,
     ),
+    false,
+  );
+});
+
+function buildAIJob({
+  id,
+  dedupeKey,
+  sourceVersion,
+}) {
+  return {
+    _id: id,
+    dedupeKey,
+    payload: {
+      queueMeta: {
+        sheetDocumentId: 'doc-1',
+        activeSheetId: 'sheet-1',
+        sourceCellId: 'B8',
+        formulaKind: 'person',
+        sourceVersion,
+      },
+    },
+  };
+}
+
+test('same dedupe AI job does not supersede itself across repeated computes', () => {
+  const current = buildAIJob({
+    id: 'job-1',
+    dedupeKey: 'chat:same-cell:same-payload',
+    sourceVersion: 4,
+  });
+  const newer = buildAIJob({
+    id: 'job-2',
+    dedupeKey: 'chat:same-cell:same-payload',
+    sourceVersion: 4,
+  });
+
+  assert.equal(shouldSupersedeAIJobForSameCell(current, newer), false);
+});
+
+test('newer source version AI job supersedes older cell run', () => {
+  const current = buildAIJob({
+    id: 'job-1',
+    dedupeKey: 'chat:same-cell:old-payload',
+    sourceVersion: 4,
+  });
+  const newer = buildAIJob({
+    id: 'job-2',
+    dedupeKey: 'chat:same-cell:new-payload',
+    sourceVersion: 5,
+  });
+
+  assert.equal(shouldSupersedeAIJobForSameCell(current, newer), true);
+});
+
+test('skipped AI job completions are not reusable as provider results', () => {
+  assert.equal(
+    isInvalidCompletedSheetAIJob({
+      status: 'completed',
+      result: '',
+      resultMeta: {
+        reason: 'skip_superseded',
+        providerFetch: false,
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isInvalidCompletedSheetAIJob({
+      status: 'completed',
+      result: '',
+      resultMeta: {
+        reason: 'waiting_dependencies',
+        providerFetch: false,
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isInvalidCompletedSheetAIJob({
+      status: 'completed',
+      result: 'Real provider answer',
+      resultMeta: {
+        reason: 'provider_fetch',
+        providerFetch: true,
+      },
+    }),
     false,
   );
 });
