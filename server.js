@@ -3374,124 +3374,6 @@ function isWorkbookCellRunnable(cell) {
   );
 }
 
-function getWorkbookCellAttachment(cell) {
-  const source = asPlainObject(cell);
-  return (
-    parseAttachmentSourceValue(source.value) ||
-    parseAttachmentSourceValue(source.source) ||
-    parseAttachmentSourceValue(asPlainObject(source.runtime).value) ||
-    parseAttachmentSourceValue(asPlainObject(source.runtime).source) ||
-    null
-  );
-}
-
-function isMaterializedAttachmentReady(attachment) {
-  const source = asPlainObject(attachment);
-  if (!Object.keys(source).length) return false;
-  return getAttachmentLifecycle(source) === ARTIFACT_LIFECYCLES.MATERIALIZED;
-}
-
-async function maybeResumeMobileAttachmentWaitingRun(run) {
-  const sourceRun = run && typeof run === 'object' ? run : null;
-  if (!sourceRun) return run;
-  if (!isVirtualFormulaRunStatus(sourceRun, VIRTUAL_FORMULA_RUN_STATUSES.WAITING)) {
-    return run;
-  }
-
-  const waitSteps = await VirtualFormulaRunSteps.find(
-    {
-      runId: String(sourceRun._id || '').trim(),
-      stepId: 'await-external',
-    },
-    { sort: { sequence: -1, createdAt: -1 }, limit: 1 },
-  ).fetchAsync();
-  const waitOutput = asPlainObject(waitSteps[0] && waitSteps[0].output);
-  const pendingInvocation = asPlainObject(waitOutput.pendingInvocation);
-  const waitingOn = Array.isArray(sourceRun.waitingOn) ? sourceRun.waitingOn : [];
-  const pendingKind = normalizeMobileText(pendingInvocation.kind).toLowerCase();
-  if (
-    pendingKind !== 'attachment' ||
-    (waitingOn.indexOf('attachment.processing') === -1 &&
-      (!Array.isArray(pendingInvocation.waitingOn) ||
-        pendingInvocation.waitingOn.indexOf('attachment.processing') === -1))
-  ) {
-    return run;
-  }
-
-  const definitionRecord = await VirtualFormulaDefinitions.findOneAsync({
-    'definition.id': normalizeMobileText(sourceRun.definitionId),
-  });
-  const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
-  const sourceWorkbookId =
-    normalizeMobileText(metadata.sourceWorkbookId) ||
-    normalizeMobileText(sourceRun.sheetDocumentId);
-  const upstreamSheetId = normalizeMobileText(pendingInvocation.upstreamSheetId);
-  const upstreamCellId = normalizeMobileText(pendingInvocation.upstreamCellId).toUpperCase();
-  if (!sourceWorkbookId || !upstreamSheetId || !upstreamCellId) {
-    return run;
-  }
-
-  const sheetDocument = await invokeMethod('sheets.one', sourceWorkbookId);
-  const workbook = asPlainObject(sheetDocument && sheetDocument.workbook);
-  const runtimeWorkbook = asPlainObject(sheetDocument && sheetDocument.runtimeWorkbook);
-  const upstreamCell = getWorkbookCellRecord(workbook, upstreamSheetId, upstreamCellId);
-  const runtimeUpstreamCell = getWorkbookCellRecord(
-    runtimeWorkbook,
-    upstreamSheetId,
-    upstreamCellId,
-  );
-  const attachment =
-    getWorkbookCellAttachment(runtimeUpstreamCell) ||
-    getWorkbookCellAttachment(upstreamCell);
-  if (!isMaterializedAttachmentReady(attachment)) {
-    return run;
-  }
-
-  const steps = await VirtualFormulaRunSteps.find(
-    { runId: String(sourceRun._id || '').trim() },
-    { sort: { sequence: 1, createdAt: 1 } },
-  ).fetchAsync();
-  const evalStep = steps.find((step) => normalizeMobileText(step && step.stepId) === 'eval-output-source');
-  if (!evalStep) return run;
-  const resetSteps = steps.filter(
-    (step) => Number(step && step.sequence) >= Number(evalStep.sequence),
-  );
-  for (let index = 0; index < resetSteps.length; index += 1) {
-    const step = resetSteps[index];
-    if (!step || !step._id) continue;
-    await VirtualFormulaRunSteps.updateAsync(step._id, {
-      $set: {
-        status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING,
-        output: {},
-        error: '',
-        completedAt: null,
-        leaseOwner: '',
-        leaseUntil: null,
-      },
-    });
-  }
-
-  await VirtualFormulaRuns.updateAsync(sourceRun._id, {
-    $set: {
-      status: VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
-      statusText: 'Retrying after attachment became available',
-      currentStepId: 'eval-output-source',
-      currentPhase: 'eval-cell',
-      resumeNoForceRefreshAI: true,
-      waitingOn: [],
-      checkpointCursor: 'eval-output-source',
-      resultPatch: {},
-      error: '',
-      completedAt: null,
-      failedAt: null,
-      leaseOwner: '',
-      leaseUntil: null,
-    },
-  });
-
-  return invokeMethod('virtualFormulas.startRun', String(sourceRun._id || '').trim());
-}
-
 async function resolveRuntimeWorkbookAvailability(
   definitionRecord,
   rpcContext = SYSTEM_METHOD_CONTEXT,
@@ -3835,7 +3717,6 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
       }
     } catch (_error) {}
   }
-  run = await maybeResumeMobileAttachmentWaitingRun(run);
   if (!run) {
     throw new Error('Mobile automation run was not found');
   }

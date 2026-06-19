@@ -89,6 +89,7 @@ const INSTALLED_VIRTUAL_FORMULA_DEFINITIONS_TTL_MS = 1_000;
 const VIRTUAL_FORMULAS_EVENT_SCOPE = 'virtual-formulas';
 const VIRTUAL_FORMULA_ADVANCE_JOB_TYPE = 'virtual_formulas.advance_run';
 const VIRTUAL_FORMULA_RUN_LEASE_MS = 60_000;
+const VIRTUAL_FORMULA_ENQUEUE_LEASE_MS = 5_000;
 const VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS = 30_000;
 const virtualFormulaMonitorCache = new Map();
 
@@ -906,6 +907,30 @@ async function getLatestAdvanceJobsForRun(runId) {
       latestDeadLetter: null,
     };
   }
+  const fields = {
+    _id: 1,
+    type: 1,
+    status: 1,
+    lastError: 1,
+    createdAt: 1,
+    startedAt: 1,
+    updatedAt: 1,
+    completedAt: 1,
+    failedAt: 1,
+    timeoutMs: 1,
+    heartbeatAt: 1,
+  };
+  const activeJob = await Jobs.findOneAsync(
+    {
+      type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
+      'payload.runId': normalizedRunId,
+      status: { $in: Array.from(ACTIVE_JOB_STATUSES) },
+    },
+    {
+      sort: { updatedAt: -1, createdAt: -1 },
+      fields,
+    },
+  );
   const jobs = await Jobs.find(
     {
       type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
@@ -914,24 +939,9 @@ async function getLatestAdvanceJobsForRun(runId) {
     {
       sort: { createdAt: -1 },
       limit: 20,
-      fields: {
-        _id: 1,
-        type: 1,
-        status: 1,
-        lastError: 1,
-        createdAt: 1,
-        startedAt: 1,
-        updatedAt: 1,
-        completedAt: 1,
-        failedAt: 1,
-        timeoutMs: 1,
-        heartbeatAt: 1,
-      },
+      fields,
     },
   ).fetchAsync();
-  const activeJob =
-    jobs.find((job) => ACTIVE_JOB_STATUSES.has(String(job && job.status || '').trim().toLowerCase())) ||
-    null;
   const latestJob =
     jobs.find((job) => !isDuplicateCompletedJobCancellation(job)) ||
     jobs.find((job) => String(job && job.status || '').trim().toLowerCase() === JOB_STATUS.COMPLETED) ||
@@ -1142,18 +1152,6 @@ function isTerminalRunStatus(status) {
   );
 }
 
-function buildAdvanceRunDedupeKey(run, options = {}) {
-  const source = asPlainObject(run);
-  const opts = asPlainObject(options);
-  const stopAtStepIds = normalizeStringArray(opts.stopAtStepIds);
-  return [
-    VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
-    String(source._id || '').trim(),
-    String(getRunRecencyMs(source)),
-    stopAtStepIds.join(','),
-  ].join(':');
-}
-
 async function claimVirtualFormulaRunLease(runId, leaseOwner, leaseMs) {
   const normalizedRunId = String(runId || '').trim();
   const normalizedLeaseOwner = String(leaseOwner || '').trim();
@@ -1220,56 +1218,50 @@ async function enqueueVirtualFormulaAdvance(runOrId, options = {}) {
       : await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
   if (!run || !run._id) return null;
   if (isTerminalRunStatus(run.status)) return null;
-  const enqueuedJob = await enqueueDurableJob({
-    type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
-    payload: {
-      runId: String(run._id || '').trim(),
-      reason: String(opts.reason || '').trim(),
-      stopAtStepIds: normalizeStringArray(opts.stopAtStepIds),
-    },
-    dedupeKey: buildAdvanceRunDedupeKey(run, opts),
-  });
-  const latestJob =
-    enqueuedJob && enqueuedJob._id
-      ? await Jobs.findOneAsync(String(enqueuedJob._id || '').trim())
-      : enqueuedJob;
-  const latestStatus = String((latestJob && latestJob.status) || '').trim().toLowerCase();
-  const latestError = String((latestJob && latestJob.lastError) || '').trim();
-  if (
-    latestStatus === JOB_STATUS.FAILED &&
-    latestError.startsWith('Backend enqueue failed:')
-  ) {
-    return advanceVirtualFormulaRunInline(run, opts);
+  let existingAdvance = await getLatestAdvanceJobsForRun(run._id);
+  if (existingAdvance.activeJob) {
+    return existingAdvance.activeJob;
   }
-  return latestJob || enqueuedJob;
-}
-
-async function advanceVirtualFormulaRunInline(runOrId, options = {}) {
-  const opts = asPlainObject(options);
-  const normalizedRunId =
-    runOrId && typeof runOrId === 'object'
-      ? String(runOrId._id || '').trim()
-      : String(runOrId || '').trim();
-  if (!normalizedRunId) return null;
-  const run =
-    runOrId && typeof runOrId === 'object' && runOrId._id
-      ? runOrId
-      : await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
-  if (!run || !run._id) return null;
-  if (isTerminalRunStatus(run.status)) return run;
-  const leaseOwner = `inline:${normalizedRunId}:${Date.now()}`;
+  const leaseOwner = `enqueue:${normalizedRunId}:${crypto.randomUUID()}`;
   const leasedRun = await claimVirtualFormulaRunLease(
     normalizedRunId,
     leaseOwner,
-    VIRTUAL_FORMULA_RUN_LEASE_MS,
+    VIRTUAL_FORMULA_ENQUEUE_LEASE_MS,
   );
   if (!leasedRun) {
-    return VirtualFormulaRuns.findByIdAsync(normalizedRunId);
+    existingAdvance = await getLatestAdvanceJobsForRun(run._id);
+    return existingAdvance.activeJob || VirtualFormulaRuns.findByIdAsync(normalizedRunId);
   }
   try {
-    return startRunExecutionInternal(leasedRun, {
+    existingAdvance = await getLatestAdvanceJobsForRun(run._id);
+    if (existingAdvance.activeJob) {
+      return existingAdvance.activeJob;
+    }
+    if (isTerminalRunStatus(leasedRun.status)) return null;
+    const payload = {
+      runId: String(run._id || '').trim(),
+      reason: String(opts.reason || '').trim(),
       stopAtStepIds: normalizeStringArray(opts.stopAtStepIds),
+    };
+    const enqueuedJob = await enqueueDurableJob({
+      type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,
+      payload,
     });
+    const latestJob =
+      enqueuedJob && enqueuedJob._id
+        ? await Jobs.findOneAsync(String(enqueuedJob._id || '').trim())
+        : enqueuedJob;
+    const latestStatus = String((latestJob && latestJob.status) || '').trim().toLowerCase();
+    const latestError = String((latestJob && latestJob.lastError) || '').trim();
+    if (
+      latestStatus === JOB_STATUS.FAILED &&
+      latestError.startsWith('Backend enqueue failed:')
+    ) {
+      return startRunExecutionInternal(leasedRun, {
+        stopAtStepIds: normalizeStringArray(opts.stopAtStepIds),
+      });
+    }
+    return latestJob || enqueuedJob;
   } finally {
     await releaseVirtualFormulaRunLease(normalizedRunId, leaseOwner);
   }
@@ -2728,11 +2720,12 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
     (runtimeSheetId || output.sheetId) &&
     patchCellId
   ) {
-    cells[
-      `${runtimeSheetId || String(output.sheetId).trim()}:${patchCellId}`
-    ] = Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
-      ? evaluation.computedValue
-      : '';
+    const patchKey = `${runtimeSheetId || String(output.sheetId).trim()}:${patchCellId}`;
+    if (!Object.prototype.hasOwnProperty.call(cells, patchKey)) {
+      cells[patchKey] = Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
+        ? evaluation.computedValue
+        : '';
+    }
   }
   if (Object.keys(cells).length) {
     return { cells };
@@ -3555,50 +3548,34 @@ async function resumeRunFromExternalSuccess(run, input = {}) {
   if (!latestRun) return null;
   const waitStep = await findWaitingExternalStep(latestRun);
   if (!waitStep) return latestRun;
+  const waitOutput = asPlainObject(waitStep.output);
+  const resumeOutput = asPlainObject(source.output);
+  const previousOutputs = asPlainObject(waitOutput.previousOutputs);
+  const nextAppliedAIResultsByCell = {
+    ...asPlainObject(waitOutput.appliedAIResultsByCell),
+    ...asPlainObject(resumeOutput.appliedAIResultsByCell),
+  };
 
   const completedWait = await markRunStepCompleted(latestRun, waitStep, {
     statusText: String(source.statusText || 'External result received').trim(),
-    output: asPlainObject(source.output),
+    output: {
+      ...waitOutput,
+      ...resumeOutput,
+      waiting: false,
+      ready: resumeOutput.ready !== false,
+      appliedAIResultsByCell: nextAppliedAIResultsByCell,
+      previousOutputs,
+    },
   });
   latestRun = completedWait.run;
-  const steps = await listRunStepsInternal(latestRun._id);
-  for (const step of steps) {
-    const stepId = String(step && step.stepId ? step.stepId : '').trim();
-    const stepKind = String(step && step.kind ? step.kind : '').trim();
-    const isEvalOutputSourceStep =
-      stepKind === VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL &&
-      (
-        stepId === VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE ||
-        stepId.startsWith(`${VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE}-`)
-      );
-    if (
-      !(
-        isEvalOutputSourceStep ||
-        [
-          VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE,
-          VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
-          VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
-          VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
-        ].includes(stepId)
-      )
-    ) {
-      continue;
-    }
-    await VirtualFormulaRunSteps.updateAsync(step._id, {
-      $set: {
-        status: VIRTUAL_FORMULA_RUN_STATUSES.PENDING,
-        output: {},
-        error: '',
-        completedAt: null,
-        leaseOwner: '',
-        leaseUntil: null,
-      },
-    });
-  }
   await VirtualFormulaRuns.updateAsync(latestRun._id, {
     $set: {
       resumeNoForceRefreshAI: true,
-      externalResumeOutput: asPlainObject(source.output),
+      externalResumeOutput: {
+        ...asPlainObject(latestRun.externalResumeOutput),
+        ...resumeOutput,
+        appliedAIResultsByCell: nextAppliedAIResultsByCell,
+      },
     },
   });
   await enqueueVirtualFormulaAdvance(latestRun, {
@@ -4388,7 +4365,7 @@ registerJobHandler(VIRTUAL_FORMULA_ADVANCE_JOB_TYPE, {
     stopAtStepIds: Match.Maybe([String]),
   },
   payloadSchemaDescription: 'Object with runId and optional stopAtStepIds',
-  idempotencyStrategy: 'dedupeKey derived from run id and current run recency',
+  idempotencyStrategy: 'reuse active advance jobs for the run; completed jobs do not dedupe progress',
   run: async (job) => {
     const payload = asPlainObject(job && job.payload);
     const runId = String(payload.runId || '').trim();
@@ -5170,6 +5147,20 @@ async function processRunStepRecordInternal(run, step) {
         const source = asPlainObject(output);
         const pendingInvocation = asPlainObject(source.pendingInvocation);
         if (!Object.keys(pendingInvocation).length) return false;
+        const pendingAttachmentInvocation = buildPendingAttachmentInvocationFromOutput(
+          run,
+          source,
+        );
+        if (
+          String(pendingInvocation.kind || '').trim().toLowerCase() ===
+            CONTENT_KINDS.ATTACHMENT &&
+          !Object.keys(pendingAttachmentInvocation).length
+        ) {
+          return false;
+        }
+        if (source.pending !== true && !Object.keys(pendingAttachmentInvocation).length) {
+          return false;
+        }
         const runtimeOutputKey = getRuntimeOutputKey(source.runtimeOutput);
         if (
           runtimeOutputKey &&

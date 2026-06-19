@@ -5940,6 +5940,312 @@ describe('metacells', function () {
       });
     });
 
+    it('does not keep await-external waiting when attachment output is already materialized', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Materialized Attachment' },
+          definition: {
+            name: 'Runtime Materialized Attachment',
+            defaults: {
+              runtimeInputCells: [{ sheetId: 'sheet-1', cellId: 'A1' }],
+            },
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate text',
+                  config: { sheetId: 'sheet-1', cellId: 'I2' },
+                },
+                {
+                  id: 'eval-output-source-2',
+                  kind: 'eval-cell',
+                  label: 'Evaluate image',
+                  config: { sheetId: 'sheet-1', cellId: 'H3' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await outputs',
+                  dependsOn: ['eval-output-source', 'eval-output-source-2'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize runtime output',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-materialized-attachment',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'A1',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async ({ step }) => {
+          if (step && step.config && step.config.cellId === 'H3') {
+            const attachment = {
+              type: 'image',
+              name: 'ready.png',
+              url: 'https://example.test/ready.png',
+              generated: true,
+              artifactStatus: 'ready',
+            };
+            return {
+              pending: true,
+              statusText: 'Generating image...',
+              computedValue: JSON.stringify(attachment),
+              displayValue: JSON.stringify(attachment),
+              runtimeOutput: {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'H3',
+              },
+              runtimeOutputs: [
+                {
+                  kind: 'cell',
+                  sheetId: 'sheet-1',
+                  cellId: 'H3',
+                },
+              ],
+              dependencySnapshot: {},
+              pendingInvocation: {
+                pending: true,
+                kind: 'attachment',
+                waitingOn: ['attachment.processing'],
+                statusText: 'Generating image...',
+                upstreamSheetId: 'sheet-1',
+                upstreamCellId: 'H3',
+              },
+            };
+          }
+          return {
+            pending: false,
+            statusText: 'Ready text',
+            computedValue: 'Scenario ready',
+            displayValue: 'Scenario ready',
+            runtimeOutput: {
+              kind: 'cell',
+              sheetId: 'sheet-1',
+              cellId: 'I2',
+            },
+            runtimeOutputs: [
+              {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'I2',
+              },
+            ],
+            dependencySnapshot: {},
+          };
+        },
+      });
+
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source');
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source-2');
+
+      const awaited = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'await-external',
+      );
+      assert.strictEqual(awaited.run.status, 'running');
+      assert.deepStrictEqual(awaited.run.waitingOn, []);
+      assert.strictEqual(awaited.step.status, 'completed');
+      assert.strictEqual(awaited.step.output.waiting, false);
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
+    it('resumes attachment waits without resetting completed output evaluations', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+        registerVirtualFormulaRuntimeHooks,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Resume Without Reset' },
+          definition: {
+            name: 'Runtime Resume Without Reset',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate text',
+                  config: { sheetId: 'sheet-1', cellId: 'I2' },
+                },
+                {
+                  id: 'eval-output-source-2',
+                  kind: 'eval-cell',
+                  label: 'Evaluate image',
+                  config: { sheetId: 'sheet-1', cellId: 'H3' },
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Await outputs',
+                  dependsOn: ['eval-output-source', 'eval-output-source-2'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize runtime output',
+                  dependsOn: ['await-external'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-runtime-resume-without-reset',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'A1',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      const pendingAttachment = JSON.stringify({
+        type: 'image',
+        name: 'pending.png',
+        generated: true,
+        artifactStatus: 'generating',
+      });
+      const readyAttachment = JSON.stringify({
+        type: 'image',
+        name: 'ready.png',
+        generated: true,
+        artifactStatus: 'ready',
+        url: 'https://example.test/ready.png',
+      });
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async ({ step }) => {
+          if (step && step.config && step.config.cellId === 'H3') {
+            return {
+              pending: true,
+              statusText: 'Generating image...',
+              computedValue: pendingAttachment,
+              displayValue: 'Generating image...',
+              runtimeOutput: {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'H3',
+              },
+              runtimeOutputs: [
+                {
+                  kind: 'cell',
+                  sheetId: 'sheet-1',
+                  cellId: 'H3',
+                },
+              ],
+              dependencySnapshot: {},
+              pendingInvocation: {
+                pending: true,
+                kind: 'attachment',
+                waitingOn: ['attachment.processing'],
+                statusText: 'Generating image...',
+                upstreamSheetId: 'sheet-1',
+                upstreamCellId: 'H3',
+              },
+            };
+          }
+          return {
+            pending: false,
+            statusText: 'Ready text',
+            computedValue: 'Scenario ready',
+            displayValue: 'Scenario ready',
+            runtimeOutput: {
+              kind: 'cell',
+              sheetId: 'sheet-1',
+              cellId: 'I2',
+            },
+            runtimeOutputs: [
+              {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'I2',
+              },
+            ],
+            dependencySnapshot: {},
+          };
+        },
+      });
+
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source');
+      await invokeRpc('virtualFormulas.processRunStep', run._id, 'eval-output-source-2');
+      const awaited = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'await-external',
+      );
+      assert.strictEqual(awaited.run.status, 'waiting');
+
+      await invokeRpc('virtualFormulas.resumeRunExternalSuccess', run._id, {
+        statusText: 'Attachment became available',
+        output: {
+          waiting: false,
+          ready: true,
+          appliedAIResultsByCell: {
+            'sheet-1:H3': readyAttachment,
+          },
+        },
+      });
+
+      const evalStep = await VirtualFormulaRunSteps.findOneAsync({
+        runId: run._id,
+        stepId: 'eval-output-source-2',
+      });
+      assert.strictEqual(evalStep.status, 'completed');
+      assert.notDeepStrictEqual(evalStep.output, {});
+
+      const materialized = await invokeRpc(
+        'virtualFormulas.processRunStep',
+        run._id,
+        'materialize-output',
+      );
+      assert.strictEqual(
+        materialized.run.resultPatch.cells['sheet-1:H3'],
+        readyAttachment,
+      );
+
+      registerVirtualFormulaRuntimeHooks({
+        evaluateRuntimeCell: async () => null,
+      });
+    });
+
     it('fails blocked fetch-url steps deterministically', async function () {
       const {
         VirtualFormulaDefinitions,
