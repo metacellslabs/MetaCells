@@ -2973,6 +2973,23 @@ function isStepReady(step, completedStepIds) {
   return dependsOn.every((item) => completedStepIds.has(String(item || '').trim()));
 }
 
+function isGenericMobileCompletionStatusText(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return true;
+  return [
+    'completed',
+    'complete',
+    'done',
+    'finalize',
+    'finalized',
+    'finalize run',
+    'materialize-output',
+    'materialize output',
+    'await-external',
+    'await external',
+  ].includes(normalized);
+}
+
 async function maybeSendMobileAutomationRunCompletedPush(runId) {
   const normalizedRunId = String(runId || '').trim();
   if (!normalizedRunId) return;
@@ -2995,12 +3012,16 @@ async function maybeSendMobileAutomationRunCompletedPush(runId) {
   );
 
   try {
+    const statusText = String(run.statusText || '').trim();
+    const body = isGenericMobileCompletionStatusText(statusText)
+      ? 'Your automation result is ready.'
+      : statusText;
     await sendMobilePushForAutomationRun({
       runId: normalizedRunId,
       jobId,
       userId,
       title: String(run.mobileAutomationTitle || '').trim() || 'Formula completed',
-      body: String(run.statusText || '').trim() || 'Open the result in MetaCells.',
+      body,
     });
   } catch (error) {
     await VirtualFormulaRuns.updateAsync(normalizedRunId, {
