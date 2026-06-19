@@ -2988,7 +2988,14 @@ async function completeRunStepInternal(run, step, patch) {
         Object.keys(nextResultPatch).length
           ? nextResultPatch
           : currentResultPatch,
-      resumeNoForceRefreshAI: false,
+      resumeNoForceRefreshAI:
+        nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED || allCompleted
+          ? false
+          : latestRun.resumeNoForceRefreshAI === true,
+      externalResumeOutput:
+        nextStatus === VIRTUAL_FORMULA_RUN_STATUSES.FAILED || allCompleted
+          ? {}
+          : asPlainObject(latestRun.externalResumeOutput),
       error: nextError,
       leaseOwner: '',
       leaseUntil: null,
