@@ -808,7 +808,13 @@ async function buildCompletedProducerResumeInput(producerJob, target, pendingInv
   const sourceCellId = String(target && target.cellId || '').trim().toUpperCase();
   if (!sourceSheetId || !sourceCellId) return null;
   const previousOutput = asPlainObject(existingOutput);
-  const previousAppliedAIResultsByCell = asPlainObject(previousOutput.appliedAIResultsByCell);
+  const pendingAppliedAIResultsByCell = asPlainObject(
+    asPlainObject(pendingInvocation).appliedAIResultsByCell,
+  );
+  const previousAppliedAIResultsByCell = {
+    ...pendingAppliedAIResultsByCell,
+    ...asPlainObject(previousOutput.appliedAIResultsByCell),
+  };
   const appliedKey = `${sourceSheetId}:${sourceCellId}`;
   if (
     Object.prototype.hasOwnProperty.call(previousAppliedAIResultsByCell, appliedKey) &&
