@@ -809,6 +809,13 @@ async function buildCompletedProducerResumeInput(producerJob, target, pendingInv
   if (!sourceSheetId || !sourceCellId) return null;
   const previousOutput = asPlainObject(existingOutput);
   const previousAppliedAIResultsByCell = asPlainObject(previousOutput.appliedAIResultsByCell);
+  const appliedKey = `${sourceSheetId}:${sourceCellId}`;
+  if (
+    Object.prototype.hasOwnProperty.call(previousAppliedAIResultsByCell, appliedKey) &&
+    String(previousAppliedAIResultsByCell[appliedKey] || '').trim()
+  ) {
+    return null;
+  }
   return {
     statusText: String(
       pendingInvocation && pendingInvocation.statusText
@@ -826,18 +833,20 @@ async function buildCompletedProducerResumeInput(producerJob, target, pendingInv
       resultContent,
       appliedAIResultsByCell: {
         ...previousAppliedAIResultsByCell,
-        [`${sourceSheetId}:${sourceCellId}`]: resultContent,
+        [appliedKey]: resultContent,
       },
     },
   };
 }
 
-function getAttachmentDependencyRecoveryTargets(primaryTarget, pendingInvocation) {
+function getAttachmentDependencyRecoveryTargets(primaryTarget, pendingInvocation, waitStep) {
   const primary = {
     sheetId: String(primaryTarget && primaryTarget.sheetId || '').trim(),
     cellId: String(primaryTarget && primaryTarget.cellId || '').trim().toUpperCase(),
   };
   const pending = asPlainObject(pendingInvocation);
+  const waitOutput = asPlainObject(waitStep && waitStep.output);
+  const previousOutputs = asPlainObject(waitOutput.previousOutputs);
   const dependencySnapshot = asPlainObject(pending.dependencySnapshot);
   const dependencyCells = Array.isArray(dependencySnapshot.cells)
     ? dependencySnapshot.cells
@@ -860,6 +869,12 @@ function getAttachmentDependencyRecoveryTargets(primaryTarget, pendingInvocation
     targets.push({ sheetId, cellId });
   };
   addTarget(primary);
+  Object.values(previousOutputs).forEach((output) => {
+    const source = asPlainObject(output);
+    addTarget(asPlainObject(source.runtimeOutput));
+    const runtimeOutputs = Array.isArray(source.runtimeOutputs) ? source.runtimeOutputs : [];
+    runtimeOutputs.forEach((entry) => addTarget(asPlainObject(entry)));
+  });
   dependencyCells
     .filter((entry) => mentionedCellIds.has(String(entry && entry.cellId || '').trim().toUpperCase()))
     .forEach(addTarget);
@@ -3677,7 +3692,7 @@ async function reconcileAttachmentWaitingRun(run) {
   if (producerResumeInput) {
     return resumeRunFromExternalSuccess(latestRun, producerResumeInput);
   }
-  const recoveryTargets = getAttachmentDependencyRecoveryTargets(target, pendingInvocation);
+  const recoveryTargets = getAttachmentDependencyRecoveryTargets(target, pendingInvocation, waitStep);
   for (let index = 0; index < recoveryTargets.length; index += 1) {
     const recoveryTarget = recoveryTargets[index];
     if (
