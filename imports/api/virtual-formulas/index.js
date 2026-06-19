@@ -108,6 +108,7 @@ const VIRTUAL_FORMULA_ATTACHMENT_PRODUCER_JOB_TYPES = [
   'ai.generate_video',
   'ai.request_chat',
 ];
+const DUPLICATE_COMPLETED_JOB_ERROR = 'Cancelled as duplicate of completed job';
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -796,6 +797,14 @@ function normalizeProducerJobResultContent(value) {
   }
 }
 
+function isDuplicateCompletedJobCancellation(job) {
+  const source = asPlainObject(job);
+  return (
+    String(source.status || '').trim().toLowerCase() === JOB_STATUS.CANCELLED &&
+    String(source.lastError || '').trim() === DUPLICATE_COMPLETED_JOB_ERROR
+  );
+}
+
 async function buildCompletedProducerResumeInput(producerJob, target, pendingInvocation, existingOutput = {}) {
   if (!producerJob) return null;
   if (String(producerJob.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
@@ -923,7 +932,11 @@ async function getLatestAdvanceJobsForRun(runId) {
   const activeJob =
     jobs.find((job) => ACTIVE_JOB_STATUSES.has(String(job && job.status || '').trim().toLowerCase())) ||
     null;
-  const latestJob = jobs[0] || null;
+  const latestJob =
+    jobs.find((job) => !isDuplicateCompletedJobCancellation(job)) ||
+    jobs.find((job) => String(job && job.status || '').trim().toLowerCase() === JOB_STATUS.COMPLETED) ||
+    jobs[0] ||
+    null;
   const deadLetters = await DeadLetterJobs.find(
     {
       type: VIRTUAL_FORMULA_ADVANCE_JOB_TYPE,

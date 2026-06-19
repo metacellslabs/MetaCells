@@ -2644,6 +2644,77 @@ function getMobileOutputTargetForIndex(definition, index) {
   return asPlainObject(portableOutputRefs[index] || runtimeOutputs[index]);
 }
 
+function inferMobileOutputKindFromTarget(target, fallback = '') {
+  const source = asPlainObject(target);
+  const cellId = normalizeMobileText(source.cellId).toUpperCase();
+  const explicit = normalizeMobileText(source.kind).toLowerCase();
+  if (cellId === 'H3') return 'image';
+  if (cellId === 'H4') return 'website';
+  if (explicit && !['local-cell', 'cell'].includes(explicit)) return explicit;
+  return normalizeMobileText(fallback).toLowerCase() || 'text';
+}
+
+function buildNormalizedMobileOutputDefinitions(definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const declaredOutputs = Array.isArray(definition.outputs)
+    ? definition.outputs.map((entry) => asPlainObject(entry))
+    : [];
+  const defaults = asPlainObject(definition.defaults);
+  const portableOutputRefs = Array.isArray(defaults.portableOutputRefs)
+    ? defaults.portableOutputRefs
+    : defaults.portableOutputRef && typeof defaults.portableOutputRef === 'object'
+      ? [defaults.portableOutputRef]
+      : [];
+  const runtimeOutputs = Array.isArray(defaults.runtimeOutputs)
+    ? defaults.runtimeOutputs
+    : defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
+      ? [defaults.runtimeOutput]
+      : [];
+  const targets = portableOutputRefs.length >= runtimeOutputs.length
+    ? portableOutputRefs
+    : runtimeOutputs;
+  if (targets.length <= declaredOutputs.length) {
+    return declaredOutputs.map((entry, index) => ({
+      ...entry,
+      target: getMobileOutputTargetForIndex(definition, index),
+    }));
+  }
+  return targets.map((targetEntry, index) => {
+    const declared = asPlainObject(declaredOutputs[index] || declaredOutputs[0]);
+    const target = asPlainObject(targetEntry);
+    const mobile = asPlainObject(declared.mobile);
+    const cellId = normalizeMobileText(target.cellId).toUpperCase();
+    const fallbackName =
+      cellId === 'H3'
+        ? 'Image'
+        : cellId === 'H4'
+          ? 'Website'
+          : index === 0
+            ? normalizeMobileText(declared.name || declared.label) || 'Scenario'
+            : `Output ${index + 1}`;
+    const kind = inferMobileOutputKindFromTarget(
+      target,
+      mobile.kind || declared.type || declared.kind,
+    );
+    return {
+      ...declared,
+      id: normalizeMobileText(declared.id) && index === 0 ? declared.id : `output-${index + 1}`,
+      name: normalizeMobileText(declared.name || declared.label) && index === 0
+        ? normalizeMobileText(declared.name || declared.label)
+        : fallbackName,
+      kind,
+      mobile: {
+        ...mobile,
+        kind,
+      },
+      target,
+    };
+  });
+}
+
 function selectMobileOutputCellsForTarget(cells, target) {
   const source = asPlainObject(cells);
   const normalizedTarget = asPlainObject(target);
@@ -2691,18 +2762,14 @@ function filterMobileFilesForOutputCells(resultFiles, cells) {
 }
 
 function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = [], output = {}) {
-  const definition =
-    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
-      ? definitionRecord.definition
-      : {};
-  const outputs = Array.isArray(definition.outputs) ? definition.outputs : [];
+  const outputs = buildNormalizedMobileOutputDefinitions(definitionRecord);
   if (!outputs.length) return [];
   const files = Array.isArray(resultFiles) ? resultFiles : [];
   const outputCells = asPlainObject(asPlainObject(output).cells);
   return outputs.map((entry, index) => {
     const output = asPlainObject(entry);
     const mobile = asPlainObject(output.mobile);
-    const target = getMobileOutputTargetForIndex(definition, index);
+    const target = asPlainObject(output.target);
     const selectedCells = selectMobileOutputCellsForTarget(outputCells, target);
     const selectedText = buildMobileTextFromOutputCells({ cells: selectedCells });
     const selectedFiles = filterMobileFilesForOutputCells(files, selectedCells);
@@ -2720,11 +2787,7 @@ function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []
 }
 
 function buildExpectedMobileResultOutputs(definitionRecord) {
-  const definition =
-    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
-      ? definitionRecord.definition
-      : {};
-  const outputs = Array.isArray(definition.outputs) ? definition.outputs : [];
+  const outputs = buildNormalizedMobileOutputDefinitions(definitionRecord);
   return outputs.map((entry, index) => {
     const output = asPlainObject(entry);
     const mobile = asPlainObject(output.mobile);
