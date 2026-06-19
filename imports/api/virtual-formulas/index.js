@@ -3454,10 +3454,6 @@ async function reconcileAttachmentWaitingRun(run) {
   ) {
     return latestRun;
   }
-  if (!normalizeStringArray(latestRun.waitingOn).includes('attachment.processing')) {
-    return latestRun;
-  }
-
   const waitStep = await findWaitingExternalStep(latestRun);
   const waitOutput = asPlainObject(waitStep && waitStep.output);
   const pendingInvocation = asPlainObject(waitOutput.pendingInvocation);
@@ -4939,11 +4935,14 @@ async function processRunStepRecordInternal(run, step) {
       const pendingInvocation = Object.keys(asPlainObject(upstreamOutput.pendingInvocation)).length
         ? asPlainObject(upstreamOutput.pendingInvocation)
         : buildPendingAttachmentInvocationFromOutput(run, upstreamOutput);
-      const waitingOn = normalizeStringArray(
+      let waitingOn = normalizeStringArray(
         pendingInvocation.waitingOn && pendingInvocation.waitingOn.length
           ? pendingInvocation.waitingOn
           : run.waitingOn,
       );
+      if (String(pendingInvocation.kind || '').trim().toLowerCase() === CONTENT_KINDS.ATTACHMENT) {
+        waitingOn = ['attachment.processing'];
+      }
       const statusText = String(
         upstreamOutput.displayValue ||
           pendingInvocation.statusText ||

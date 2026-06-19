@@ -2719,6 +2719,28 @@ function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []
   });
 }
 
+function buildExpectedMobileResultOutputs(definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const outputs = Array.isArray(definition.outputs) ? definition.outputs : [];
+  return outputs.map((entry, index) => {
+    const output = asPlainObject(entry);
+    const mobile = asPlainObject(output.mobile);
+    const kind =
+      normalizeMobileText(mobile.kind || output.type || output.kind).toLowerCase() ||
+      'text';
+    return {
+      id: normalizeMobileText(output.id) || `output-${index + 1}`,
+      label: normalizeMobileText(output.name || output.label) || `Output ${index + 1}`,
+      kind,
+      text: '',
+      files: [],
+    };
+  });
+}
+
 async function buildMobileInputCandidates(payload, definitionRecord) {
   const request = asPlainObject(payload);
   const inputs = asPlainObject(request.inputs);
@@ -3640,6 +3662,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         statusText: normalizeMobileText(latestRun.statusText) || 'Running automation',
         usedRunner: 'virtual-formulas',
         resultText: '',
+        resultOutputs: buildExpectedMobileResultOutputs(definitionRecord),
         output: {},
       };
     }
@@ -3791,12 +3814,18 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
   }
 
   if (!isVirtualFormulaRunStatus(run, VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED)) {
+    const definitionRecord = normalizeMobileText(run.definitionId)
+      ? await VirtualFormulaDefinitions.findOneAsync({
+          'definition.id': normalizeMobileText(run.definitionId),
+        })
+      : null;
     return {
       ok: true,
       runId: String(run._id || ''),
       status: status || VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
       statusText: normalizeMobileText(run.statusText) || 'Running automation',
       resultText: '',
+      resultOutputs: buildExpectedMobileResultOutputs(definitionRecord),
       output: {},
     };
   }
