@@ -2568,6 +2568,15 @@ function collectRuntimeOutputs(runtimeOutput, evalOutput) {
   return Object.keys(output).length ? [output] : [];
 }
 
+function getRuntimeOutputKey(output) {
+  const source = asPlainObject(output);
+  const kind = String(source.kind || '').trim().toLowerCase();
+  if (kind !== WORKBOOK_OBJECT_KINDS.CELL) return '';
+  const sheetId = String(source.sheetId || '').trim();
+  const cellId = String(source.cellId || '').trim().toUpperCase();
+  return sheetId && cellId ? `${sheetId}:${cellId}` : '';
+}
+
 function buildCellPatchFromWorkbookCell(cell) {
   const source = asPlainObject(cell);
   if (!Object.keys(source).length) return null;
@@ -2593,6 +2602,9 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
   ).trim();
   const runtimeRootCellId = String(runtimeRun.rootCellId || '').trim().toUpperCase();
   const declaredOutputs = collectRuntimeOutputs(runtimeOutput, evaluation);
+  const appliedAIResultsByCell = asPlainObject(
+    asPlainObject(evaluation.appliedAIResultsByCell),
+  );
   const shouldPatchRuntimeOutputCell =
     Array.isArray(evaluation.runtimeOutputs) && evaluation.runtimeOutputs.length > 1;
   const patchCellId = shouldPatchRuntimeOutputCell
@@ -2686,6 +2698,17 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
         }
       });
     }
+  }
+  if (declaredOutputs.length && Object.keys(appliedAIResultsByCell).length) {
+    declaredOutputs.forEach((entry) => {
+      const key = getRuntimeOutputKey(entry);
+      if (!key) return;
+      if (!Object.prototype.hasOwnProperty.call(appliedAIResultsByCell, key)) return;
+      const value = String(appliedAIResultsByCell[key] == null ? '' : appliedAIResultsByCell[key]);
+      if (value.trim()) {
+        cells[key] = value;
+      }
+    });
   }
   if (
     kind === WORKBOOK_OBJECT_KINDS.CELL &&
@@ -5074,6 +5097,9 @@ async function processRunStepRecordInternal(run, step) {
           dependencySnapshot,
           pending: !!(isRuntimeInvocationPending(evaluation) || shouldWaitForAttachment),
           pendingInvocation: normalizedPendingInvocation,
+          appliedAIResultsByCell: asPlainObject(
+            normalizedPendingInvocation.appliedAIResultsByCell,
+          ),
           spillMatrix:
             evaluation && Array.isArray(evaluation.spillMatrix)
               ? evaluation.spillMatrix
@@ -5097,14 +5123,37 @@ async function processRunStepRecordInternal(run, step) {
         : [VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE])
         .map((stepId) => asPlainObject(outputs[stepId]))
         .filter((output) => Object.keys(output).length);
+      const appliedAIResultsByCell = upstreamOutputs.reduce((acc, output) => {
+        const source = asPlainObject(output);
+        const pendingInvocation = asPlainObject(source.pendingInvocation);
+        return {
+          ...acc,
+          ...asPlainObject(source.appliedAIResultsByCell),
+          ...asPlainObject(pendingInvocation.appliedAIResultsByCell),
+        };
+      }, asPlainObject(asPlainObject(run.externalResumeOutput).appliedAIResultsByCell));
+      const unresolvedUpstreamOutputs = upstreamOutputs.filter((output) => {
+        const source = asPlainObject(output);
+        const pendingInvocation = asPlainObject(source.pendingInvocation);
+        if (!Object.keys(pendingInvocation).length) return false;
+        const runtimeOutputKey = getRuntimeOutputKey(source.runtimeOutput);
+        if (
+          runtimeOutputKey &&
+          Object.prototype.hasOwnProperty.call(appliedAIResultsByCell, runtimeOutputKey) &&
+          String(appliedAIResultsByCell[runtimeOutputKey] || '').trim()
+        ) {
+          return false;
+        }
+        return true;
+      });
       const upstreamOutput =
-        upstreamOutputs.find((output) =>
+        unresolvedUpstreamOutputs.find((output) =>
           Object.keys(asPlainObject(output.pendingInvocation)).length,
         ) ||
-        upstreamOutputs.find((output) =>
+        unresolvedUpstreamOutputs.find((output) =>
           Object.keys(buildPendingAttachmentInvocationFromOutput(run, output)).length,
         ) ||
-        upstreamOutputs[upstreamOutputs.length - 1] ||
+        unresolvedUpstreamOutputs[unresolvedUpstreamOutputs.length - 1] ||
         {};
       const pendingInvocation = Object.keys(asPlainObject(upstreamOutput.pendingInvocation)).length
         ? asPlainObject(upstreamOutput.pendingInvocation)
@@ -5133,6 +5182,7 @@ async function processRunStepRecordInternal(run, step) {
             waiting: true,
             waitingOn,
             pendingInvocation,
+            appliedAIResultsByCell,
             previousOutputs: outputs,
           },
         });
@@ -5142,6 +5192,7 @@ async function processRunStepRecordInternal(run, step) {
         statusText: String(step.label || 'Async result ready').trim(),
         output: {
           waiting: false,
+          appliedAIResultsByCell,
           previousOutputs: outputs,
         },
       });
@@ -5190,6 +5241,7 @@ async function processRunStepRecordInternal(run, step) {
           outputs[dependsOn[dependsOn.length - 1]],
       );
       const previousOutputs = asPlainObject(awaitOutput.previousOutputs);
+      const awaitAppliedAIResultsByCell = asPlainObject(awaitOutput.appliedAIResultsByCell);
       const evalOutputs = Object.keys(previousOutputs).length
         ? Object.entries(previousOutputs)
             .filter(([, output]) => {
@@ -5209,9 +5261,16 @@ async function processRunStepRecordInternal(run, step) {
       const derivedPatch = { cells: {} };
       for (let index = 0; index < evalOutputs.length; index += 1) {
         const evalOutput = evalOutputs[index];
+        const evalAppliedAIResultsByCell = asPlainObject(evalOutput.appliedAIResultsByCell);
         const nextPatch = await buildResultPatchFromRuntimeOutput(
           asPlainObject(evalOutput.runtimeOutput),
-          evalOutput,
+          {
+            ...evalOutput,
+            appliedAIResultsByCell: {
+              ...awaitAppliedAIResultsByCell,
+              ...evalAppliedAIResultsByCell,
+            },
+          },
           run,
         );
         Object.assign(derivedPatch.cells, asPlainObject(nextPatch.cells));
