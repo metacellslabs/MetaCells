@@ -674,6 +674,19 @@ function getActualAttachmentCellRefForWait(run, waitStep) {
   const evalOutput = asPlainObject(previousOutputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE]);
   const runtimeOutput = asPlainObject(evalOutput.runtimeOutput);
   const pendingInvocation = asPlainObject(output.pendingInvocation);
+  const upstreamSheetId = String(pendingInvocation.upstreamSheetId || '').trim();
+  const upstreamCellId = String(pendingInvocation.upstreamCellId || '').trim().toUpperCase();
+  if (
+    String(pendingInvocation.kind || '').trim().toLowerCase() === 'attachment' &&
+    upstreamSheetId &&
+    upstreamCellId
+  ) {
+    return {
+      sheetId: upstreamSheetId,
+      cellId: upstreamCellId,
+      source: 'pending-invocation',
+    };
+  }
   const runtimeSheetId = String(runtimeOutput.sheetId || '').trim();
   const runtimeCellId = String(runtimeOutput.cellId || '').trim().toUpperCase();
   if (
@@ -687,8 +700,6 @@ function getActualAttachmentCellRefForWait(run, waitStep) {
       source: 'runtime-output',
     };
   }
-  const upstreamSheetId = String(pendingInvocation.upstreamSheetId || '').trim();
-  const upstreamCellId = String(pendingInvocation.upstreamCellId || '').trim().toUpperCase();
   if (upstreamSheetId && upstreamCellId) {
     return {
       sheetId: upstreamSheetId,
@@ -785,7 +796,7 @@ function normalizeProducerJobResultContent(value) {
   }
 }
 
-async function buildCompletedProducerResumeInput(producerJob, target, pendingInvocation) {
+async function buildCompletedProducerResumeInput(producerJob, target, pendingInvocation, existingOutput = {}) {
   if (!producerJob) return null;
   if (String(producerJob.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
     return null;
@@ -796,6 +807,8 @@ async function buildCompletedProducerResumeInput(producerJob, target, pendingInv
   const sourceSheetId = String(target && target.sheetId || '').trim();
   const sourceCellId = String(target && target.cellId || '').trim().toUpperCase();
   if (!sourceSheetId || !sourceCellId) return null;
+  const previousOutput = asPlainObject(existingOutput);
+  const previousAppliedAIResultsByCell = asPlainObject(previousOutput.appliedAIResultsByCell);
   return {
     statusText: String(
       pendingInvocation && pendingInvocation.statusText
@@ -812,6 +825,7 @@ async function buildCompletedProducerResumeInput(producerJob, target, pendingInv
       sourceCellId,
       resultContent,
       appliedAIResultsByCell: {
+        ...previousAppliedAIResultsByCell,
         [`${sourceSheetId}:${sourceCellId}`]: resultContent,
       },
     },
@@ -3616,6 +3630,7 @@ async function reconcileAttachmentWaitingRun(run) {
     completedProducerJob,
     target,
     pendingInvocation,
+    latestRun.externalResumeOutput,
   );
   if (producerResumeInput) {
     return resumeRunFromExternalSuccess(latestRun, producerResumeInput);
