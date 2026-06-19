@@ -832,6 +832,41 @@ async function buildCompletedProducerResumeInput(producerJob, target, pendingInv
   };
 }
 
+function getAttachmentDependencyRecoveryTargets(primaryTarget, pendingInvocation) {
+  const primary = {
+    sheetId: String(primaryTarget && primaryTarget.sheetId || '').trim(),
+    cellId: String(primaryTarget && primaryTarget.cellId || '').trim().toUpperCase(),
+  };
+  const pending = asPlainObject(pendingInvocation);
+  const dependencySnapshot = asPlainObject(pending.dependencySnapshot);
+  const dependencyCells = Array.isArray(dependencySnapshot.cells)
+    ? dependencySnapshot.cells
+    : [];
+  const statusText = String(pending.statusText || '').trim();
+  const mentionedCellIds = new Set(
+    Array.from(statusText.matchAll(/@([A-Za-z]+[0-9]+)/g))
+      .map((match) => String(match[1] || '').trim().toUpperCase())
+      .filter(Boolean),
+  );
+  const seen = new Set();
+  const targets = [];
+  const addTarget = (entry) => {
+    const sheetId = String(entry && entry.sheetId || primary.sheetId || '').trim();
+    const cellId = String(entry && entry.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId) return;
+    const key = `${sheetId}:${cellId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    targets.push({ sheetId, cellId });
+  };
+  addTarget(primary);
+  dependencyCells
+    .filter((entry) => mentionedCellIds.has(String(entry && entry.cellId || '').trim().toUpperCase()))
+    .forEach(addTarget);
+  dependencyCells.forEach(addTarget);
+  return targets;
+}
+
 async function getLatestAdvanceJobsForRun(runId) {
   const normalizedRunId = String(runId || '').trim();
   if (!normalizedRunId) {
@@ -3641,6 +3676,34 @@ async function reconcileAttachmentWaitingRun(run) {
   );
   if (producerResumeInput) {
     return resumeRunFromExternalSuccess(latestRun, producerResumeInput);
+  }
+  const recoveryTargets = getAttachmentDependencyRecoveryTargets(target, pendingInvocation);
+  for (let index = 0; index < recoveryTargets.length; index += 1) {
+    const recoveryTarget = recoveryTargets[index];
+    if (
+      recoveryTarget.sheetId === target.sheetId &&
+      recoveryTarget.cellId === target.cellId
+    ) {
+      continue;
+    }
+    const recoveryProducerJobs = await getLatestJobsForSourceCell(
+      workbookId,
+      recoveryTarget.sheetId,
+      recoveryTarget.cellId,
+    );
+    const completedRecoveryJob =
+      recoveryProducerJobs.jobs.find((job) =>
+        String(job && job.status || '').trim().toLowerCase() === JOB_STATUS.COMPLETED,
+      ) || null;
+    const recoveryResumeInput = await buildCompletedProducerResumeInput(
+      completedRecoveryJob,
+      recoveryTarget,
+      pendingInvocation,
+      latestRun.externalResumeOutput,
+    );
+    if (recoveryResumeInput) {
+      return resumeRunFromExternalSuccess(latestRun, recoveryResumeInput);
+    }
   }
 
   if (!targetCell) {
