@@ -12,6 +12,7 @@ import {
   deferJobExecution,
   DeadLetterJobs,
   enqueueDurableJob,
+  hydrateJobRecordPayload,
   JOB_STATUS,
   Jobs,
   registerJobHandler,
@@ -102,6 +103,11 @@ const TERMINAL_JOB_STATUSES = new Set([
   JOB_STATUS.FAILED,
   JOB_STATUS.CANCELLED,
 ]);
+const VIRTUAL_FORMULA_ATTACHMENT_PRODUCER_JOB_TYPES = [
+  'ai.generate_image',
+  'ai.generate_video',
+  'ai.request_chat',
+];
 
 function unrefTimer(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -712,6 +718,7 @@ async function getLatestJobsForSourceCell(sheetDocumentId, activeSheetId, source
   }
   const jobs = await Jobs.find(
     {
+      type: { $in: VIRTUAL_FORMULA_ATTACHMENT_PRODUCER_JOB_TYPES },
       'payload.queueMeta.sheetDocumentId': workbookId,
       'payload.queueMeta.activeSheetId': sheetId,
       'payload.queueMeta.sourceCellId': cellId,
@@ -728,6 +735,7 @@ async function getLatestJobsForSourceCell(sheetDocumentId, activeSheetId, source
         updatedAt: 1,
         completedAt: 1,
         failedAt: 1,
+        result: 1,
       },
     },
   ).fetchAsync();
@@ -737,6 +745,7 @@ async function getLatestJobsForSourceCell(sheetDocumentId, activeSheetId, source
   const latestJob = jobs[0] || null;
   const deadLetters = await DeadLetterJobs.find(
     {
+      type: { $in: VIRTUAL_FORMULA_ATTACHMENT_PRODUCER_JOB_TYPES },
       'payload.queueMeta.sheetDocumentId': workbookId,
       'payload.queueMeta.activeSheetId': sheetId,
       'payload.queueMeta.sourceCellId': cellId,
@@ -760,6 +769,52 @@ async function getLatestJobsForSourceCell(sheetDocumentId, activeSheetId, source
     latestDeadLetter: deadLetters[0] || null,
     jobs,
     deadLetters,
+  };
+}
+
+function normalizeProducerJobResultContent(value) {
+  if (value == null) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value).trim();
+  }
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    return String(value || '').trim();
+  }
+}
+
+async function buildCompletedProducerResumeInput(producerJob, target, pendingInvocation) {
+  if (!producerJob) return null;
+  if (String(producerJob.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
+    return null;
+  }
+  const hydratedJob = await hydrateJobRecordPayload(producerJob);
+  const resultContent = normalizeProducerJobResultContent(hydratedJob && hydratedJob.result);
+  if (!resultContent) return null;
+  const sourceSheetId = String(target && target.sheetId || '').trim();
+  const sourceCellId = String(target && target.cellId || '').trim().toUpperCase();
+  if (!sourceSheetId || !sourceCellId) return null;
+  return {
+    statusText: String(
+      pendingInvocation && pendingInvocation.statusText
+        ? pendingInvocation.statusText
+        : 'Attachment became available',
+    ).trim(),
+    output: {
+      waiting: false,
+      ready: true,
+      reconciled: true,
+      source: 'completed-producer-job',
+      producerJobId: String(producerJob._id || ''),
+      sourceSheetId,
+      sourceCellId,
+      resultContent,
+      appliedAIResultsByCell: {
+        [`${sourceSheetId}:${sourceCellId}`]: resultContent,
+      },
+    },
   };
 }
 
@@ -3547,6 +3602,25 @@ async function reconcileAttachmentWaitingRun(run) {
     });
   }
 
+  const producerJobs = await getLatestJobsForSourceCell(workbookId, target.sheetId, target.cellId);
+  if (producerJobs.activeJob) {
+    return latestRun;
+  }
+  const latestProducerJob = producerJobs.latestJob;
+  const latestDeadLetter = producerJobs.latestDeadLetter;
+  const completedProducerJob =
+    producerJobs.jobs.find((job) =>
+      String(job && job.status || '').trim().toLowerCase() === JOB_STATUS.COMPLETED,
+    ) || null;
+  const producerResumeInput = await buildCompletedProducerResumeInput(
+    completedProducerJob,
+    target,
+    pendingInvocation,
+  );
+  if (producerResumeInput) {
+    return resumeRunFromExternalSuccess(latestRun, producerResumeInput);
+  }
+
   if (!targetCell) {
     if (runAgeMs < VIRTUAL_FORMULA_RECONCILE_WAIT_GRACE_MS) return latestRun;
     return failRunFromExternalError(latestRun, {
@@ -3564,12 +3638,6 @@ async function reconcileAttachmentWaitingRun(run) {
     return latestRun;
   }
 
-  const producerJobs = await getLatestJobsForSourceCell(workbookId, target.sheetId, target.cellId);
-  if (producerJobs.activeJob) {
-    return latestRun;
-  }
-  const latestProducerJob = producerJobs.latestJob;
-  const latestDeadLetter = producerJobs.latestDeadLetter;
   const failureCandidate = pickMeaningfulProducerFailure(
     producerJobs.jobs,
     producerJobs.deadLetters,

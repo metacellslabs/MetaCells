@@ -53,7 +53,14 @@ import {
   waitForJobStateChange,
 } from './store.js';
 
-export { Jobs, JobLogs, DeadLetterJobs, JOB_STATUS, hydrateJobPayloadValue };
+export {
+  Jobs,
+  JobLogs,
+  DeadLetterJobs,
+  JOB_STATUS,
+  hydrateJobPayloadValue,
+  hydrateJobRecordPayload,
+};
 
 const jobPayloadMatch = Match.Where(
   (value) => !!value && typeof value === 'object' && !Array.isArray(value),
