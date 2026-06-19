@@ -2775,6 +2775,77 @@ describe('metacells', function () {
       assert.strictEqual(normalized.definition.executionGraph.nodes[0].kind, 'await-ai');
     });
 
+    it('records virtual formula revisions and pins runs to a revision', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+      } = await import('../imports/api/virtual-formulas/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+
+      const basePackage = {
+        manifest: { title: 'Revisioned Formula' },
+        definition: {
+          name: 'Revisioned Formula',
+          inputs: [{ name: 'topic', type: 'string' }],
+          outputs: [{ name: 'script', type: 'string' }],
+          executionGraph: {
+            version: 1,
+            nodes: [{ id: 'finalize', kind: 'finalize', label: 'Finalize' }],
+          },
+        },
+      };
+
+      const first = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: basePackage,
+      });
+      const second = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: basePackage,
+      });
+      const changed = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          ...basePackage,
+          definition: {
+            ...basePackage.definition,
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['capture-inputs'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      assert.ok(first.latestRevisionId);
+      assert.strictEqual(first.revisionHistory.length, 1);
+      assert.strictEqual(second.latestRevisionId, first.latestRevisionId);
+      assert.strictEqual(second.revisionHistory.length, 1);
+      assert.notStrictEqual(changed.latestRevisionId, first.latestRevisionId);
+      assert.strictEqual(changed.revisionHistory.length, 2);
+      assert.strictEqual(changed.latestRevision.previousRevisionId, first.latestRevisionId);
+      assert.strictEqual(changed.latestRevision.changeKind, 'patch');
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: changed.definition.id,
+        sheetDocumentId: 'sheet-doc-revisioned',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'A1',
+        invocationFormula: '=revisioned_formula("Doctors")',
+      });
+
+      assert.strictEqual(run.packageRevisionId, changed.latestRevisionId);
+      assert.strictEqual(run.formulaVersion, changed.latestRevision.formulaVersion);
+      assert.strictEqual(run.snapshotFormatVersion, changed.latestRevision.snapshotFormatVersion);
+    });
+
     it('stores virtual formula runs, watchers, and commit status', async function () {
       const {
         VirtualFormulaDefinitions,
@@ -3634,12 +3705,92 @@ describe('metacells', function () {
 
       assert.strictEqual(pkg.definition.name, 'LANGS');
       assert.strictEqual(pkg.definition.defaults.runtimeDefinitionCell.cellId, 'F5');
+      assert.strictEqual(pkg.definition.selfContained, true);
       assert.strictEqual(pkg.definition.defaults.runtimeInputCells[0].cellId, 'C5');
       assert.strictEqual(pkg.definition.defaults.runtimeOutput.kind, 'region');
       assert.strictEqual(pkg.definition.defaults.runtimeOutputSourceCellId, 'F5');
+      assert.strictEqual(pkg.definition.defaults.portableWorkbookSnapshot.version, 1);
+      assert.ok(
+        pkg.definition.defaults.portableWorkbookSnapshot.cells.some(
+          (cell) => cell.sheetId === 'sheet-1' && cell.cellId === 'C5' && cell.role === 'input',
+        ),
+      );
+      assert.ok(
+        pkg.definition.defaults.portableWorkbookSnapshot.cells.some(
+          (cell) => cell.sheetId === 'sheet-1' && cell.cellId === 'F5' && cell.role === 'output',
+        ),
+      );
       assert.deepStrictEqual(
         pkg.definition.executionGraph.nodes.map((node) => node.kind),
         ['capture-inputs', 'eval-cell', 'await-external', 'materialize-output', 'finalize'],
+      );
+    });
+
+    it('rejects self-contained NEWFORMULA exports with incomplete portable snapshots', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Incomplete Snapshot');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              C5: { source: 'hello' },
+              D10: { source: '=UPPER(C5)' },
+              F5: {
+                source: '=NEWFORMULA("needs_snapshot",@C5,@D10)',
+              },
+            },
+          },
+        },
+      });
+
+      await assert.rejects(
+        () =>
+          invokeRpc(
+            'sheets.exportRuntimeVirtualFormulaPackage',
+            sheetId,
+            'sheet-1',
+            'F5',
+          ),
+        /portable snapshot is incomplete|dependency-signature-missing/i,
+      );
+    });
+
+    it('exports self-contained NEWFORMULA cells with static mention dependencies without signatures', async function () {
+      const sheetId = await invokeRpc('sheets.create', 'Runtime Formula Static Mentions Snapshot');
+      await invokeRpc('sheets.saveWorkbook', sheetId, {
+        sheets: {
+          'sheet-1': {
+            cells: {
+              C5: { source: 'hello' },
+              D10: { source: '=UPPER(@C5)' },
+              F5: {
+                source: '=NEWFORMULA("static_mentions",@C5,@D10)',
+              },
+            },
+          },
+        },
+      });
+
+      const pkg = await invokeRpc(
+        'sheets.exportRuntimeVirtualFormulaPackage',
+        sheetId,
+        'sheet-1',
+        'F5',
+      );
+
+      assert.strictEqual(pkg.definition.name, 'STATIC_MENTIONS');
+      assert.strictEqual(
+        pkg.definition.defaults.portableWorkbookSnapshot.complete,
+        true,
+      );
+      assert.ok(
+        pkg.definition.defaults.portableWorkbookSnapshot.cells.some(
+          (cell) => cell.sheetId === 'sheet-1' && cell.cellId === 'D10',
+        ),
+      );
+      assert.ok(
+        pkg.definition.defaults.portableWorkbookSnapshot.cells.some(
+          (cell) => cell.sheetId === 'sheet-1' && cell.cellId === 'C5',
+        ),
       );
     });
 
@@ -3725,6 +3876,18 @@ describe('metacells', function () {
       assert.strictEqual(pkg.definition.defaults.portableOutputRefs.length, 2);
       assert.strictEqual(pkg.definition.defaults.runtimeOutputs[0].cellId, 'D10');
       assert.strictEqual(pkg.definition.defaults.runtimeOutputs[1].cellId, 'E10');
+      const evalNodes = pkg.definition.executionGraph.nodes.filter(
+        (node) => node.kind === 'eval-cell',
+      );
+      assert.strictEqual(evalNodes.length, 2);
+      assert.deepStrictEqual(
+        evalNodes.map((node) => node.config.cellId),
+        ['D10', 'E10'],
+      );
+      assert.deepStrictEqual(
+        pkg.definition.executionGraph.nodes.find((node) => node.id === 'await-external').dependsOn,
+        ['eval-output-source', 'eval-output-source-2'],
+      );
     });
 
     it('exports runtime NEWFORMULA range inputs as one mobile region field', async function () {
@@ -5280,6 +5443,211 @@ describe('metacells', function () {
         const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
         assert.strictEqual(reconciled.status, 'failed');
         assert.strictEqual(reconciled.error, 'TIMEOUT');
+      } finally {
+        await Sheets.removeAsync({ _id: sheetId });
+      }
+    });
+
+    it('recovers waiting attachment runs from completed media producer jobs', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { Jobs } = await import('../imports/api/jobs/index.js');
+      const { Sheets } = await import('../imports/api/sheets/index.js');
+      const { createBinaryArtifact } = await import('../imports/api/artifacts/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await Jobs.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Reconcile Completed Media Job' },
+          definition: {
+            id: 'runtime-reconcile-completed-media-job',
+            name: 'RUNTIME_RECONCILE_COMPLETED_MEDIA_JOB',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  dependsOn: ['capture-inputs'],
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Wait for async result',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize output',
+                  dependsOn: ['await-external'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['materialize-output'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const sheetId = await invokeRpc(
+        'sheets.create',
+        'Runtime Reconcile Completed Media Job',
+      );
+      try {
+        await invokeRpc('sheets.saveWorkbook', sheetId, {
+          tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+          activeTabId: 'sheet-1',
+          sheets: {
+            'sheet-1': {
+              cells: {
+                G12: {
+                  source: '=IMAGE(@G9)',
+                  value:
+                    '__ATTACHMENT__:{"name":"g12.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image...","attachmentRequestId":"req-1","startedAt":"2026-06-19T12:00:00.000Z"}',
+                  displayValue: 'g12.png',
+                },
+              },
+            },
+          },
+        });
+
+        const binaryArtifact = await createBinaryArtifact({
+          base64Data:
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3e9QAAAABJRU5ErkJggg==',
+          mimeType: 'image/png',
+          fileName: 'g12.png',
+          owner: {
+            ownerType: 'workbook-cell',
+            ownerId: `${sheetId}:sheet-1:G12`,
+          },
+        });
+
+        const run = await invokeRpc('virtualFormulas.createRun', {
+          definitionId: definition.definition.id,
+          sheetDocumentId: sheetId,
+          activeSheetId: 'sheet-1',
+          rootCellId: 'A1',
+        });
+        await invokeRpc('virtualFormulas.planRun', run._id);
+
+        const steps = await VirtualFormulaRunSteps.find(
+          { runId: run._id },
+          { sort: { sequence: 1, createdAt: 1 } },
+        ).fetchAsync();
+        const captureStep = steps.find((step) => step.stepId === 'capture-inputs');
+        const evalStep = steps.find((step) => step.stepId === 'eval-output-source');
+        const waitStep = steps.find((step) => step.stepId === 'await-external');
+
+        await VirtualFormulaRunSteps.updateAsync(captureStep._id, {
+          $set: {
+            status: 'completed',
+            statusText: 'capture-inputs',
+            completedAt: new Date(),
+            output: {
+              invocationFormula: '=RUNTIME_RECONCILE_COMPLETED_MEDIA_JOB()',
+            },
+          },
+        });
+        await VirtualFormulaRunSteps.updateAsync(evalStep._id, {
+          $set: {
+            status: 'completed',
+            statusText: 'g12.png',
+            completedAt: new Date(),
+            output: {
+              computedValue:
+                '__ATTACHMENT__:{"name":"g12.png","type":"image/png","content":"","generated":true,"pending":true,"statusText":"Generating image...","attachmentRequestId":"req-1","startedAt":"2026-06-19T12:00:00.000Z"}',
+              displayValue: 'g12.png',
+              runtimeOutput: {
+                kind: 'cell',
+                sheetId: 'sheet-1',
+                cellId: 'G12',
+              },
+            },
+          },
+        });
+        await VirtualFormulaRunSteps.updateAsync(waitStep._id, {
+          $set: {
+            status: 'waiting',
+            statusText: 'g12.png',
+            output: {
+              waiting: true,
+              waitingOn: ['attachment.processing'],
+              pendingInvocation: {
+                pending: true,
+                kind: 'attachment',
+                waitingOn: ['attachment.processing'],
+                statusText: 'Generating image...',
+              },
+              previousOutputs: {
+                'eval-output-source': {
+                  runtimeOutput: {
+                    kind: 'cell',
+                    sheetId: 'sheet-1',
+                    cellId: 'G12',
+                  },
+                },
+              },
+            },
+          },
+        });
+        await VirtualFormulaRuns.updateAsync(run._id, {
+          $set: {
+            status: 'waiting',
+            statusText: 'g12.png',
+            currentStepId: 'await-external',
+            currentPhase: 'await-external',
+            waitingOn: ['attachment.processing'],
+            updatedAt: new Date(),
+          },
+        });
+
+        await Jobs.insertAsync({
+          type: 'ai.generate_image',
+          status: 'completed',
+          attempts: 1,
+          maxAttempts: 1,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          completedAt: new Date(),
+          payload: {
+            queueMeta: {
+              sheetDocumentId: sheetId,
+              activeSheetId: 'sheet-1',
+              sourceCellId: 'G12',
+              formulaKind: 'image',
+              attachmentRequestId: 'req-1',
+            },
+          },
+          result:
+            `__ATTACHMENT__:{"name":"g12.png","type":"image/png","content":"prompt","generated":true,"pending":false,"binaryArtifactId":"${binaryArtifact._id}","downloadUrl":"/artifacts/${binaryArtifact._id}","previewUrl":"/artifacts/${binaryArtifact._id}"}`,
+        });
+
+        const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
+        assert.strictEqual(reconciled.status, 'running');
+        assert.deepStrictEqual(reconciled.waitingOn, []);
+
+        const updatedWaitStep = await VirtualFormulaRunSteps.findOneAsync(waitStep._id);
+        assert.strictEqual(updatedWaitStep.status, 'pending');
+
+        const updatedSheet = await Sheets.findOneAsync({ _id: sheetId });
+        assert.match(
+          JSON.stringify(updatedSheet.runtimeWorkbook || {}),
+          new RegExp(String(binaryArtifact._id)),
+        );
       } finally {
         await Sheets.removeAsync({ _id: sheetId });
       }
@@ -7988,7 +8356,7 @@ describe('metacells', function () {
       assert.ok(providers.some((item) => item.id === 'aws-bedrock'));
       assert.ok(providers.some((item) => item.id === 'corporate-ai-model'));
       assert.ok(providers.some((item) => item.id === 'ltx-video'));
-      assert.ok(providers.some((item) => item.id === 'ltx-video-generator'));
+      assert.ok(providers.some((item) => item.id === 'metacells-media-server'));
       assert.ok(providers.some((item) => item.id === 'lm-studio'));
       assert.ok(providers.some((item) => item.id === 'nvidia'));
       const nvidia = providers.find((item) => item && item.id === 'nvidia');
@@ -7997,7 +8365,7 @@ describe('metacells', function () {
       assert.ok(manifest.some((item) => item.file === 'AWS_BEDROCK.js'));
       assert.ok(manifest.some((item) => item.file === 'CORPORATE_AI_MODEL.js'));
       assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO.js'));
-      assert.ok(manifest.some((item) => item.file === 'LTX_VIDEO_GENERATOR.js'));
+      assert.ok(manifest.some((item) => item.file === 'METACELLS_MEDIA_SERVER.js'));
       assert.ok(manifest.some((item) => item.file === 'LM_STUDIO.js'));
       assert.ok(manifest.some((item) => item.file === 'NVIDIA.js'));
       assert.ok(
@@ -8303,7 +8671,7 @@ describe('metacells', function () {
       try {
         const result = await invokeRpc(
           'ai.testProviderConnection',
-          'ltx_video_generator',
+          'metacells_media_server',
           'http://127.0.0.1:8420',
           'ltx_test_token',
           null,
@@ -8311,7 +8679,7 @@ describe('metacells', function () {
 
         assert.deepStrictEqual(result, { ok: true });
         assert.strictEqual(calls.length, 1);
-        assert.strictEqual(calls[0].url, 'http://127.0.0.1:8420/status');
+        assert.strictEqual(calls[0].url, 'http://127.0.0.1:8420/description');
         assert.strictEqual(calls[0].method, 'GET');
         assert.strictEqual(
           calls[0].headers.Authorization,
@@ -8463,7 +8831,7 @@ describe('metacells', function () {
       const originalFetch = global.fetch;
       const settingsBefore = await invokeRpc('settings.get');
       const videoProviderBefore = settingsBefore.aiProviders.find(
-        (item) => item && item.id === 'ltx-video-generator',
+        (item) => item && item.id === 'metacells-media-server',
       );
       const calls = [];
       let downloadAttempts = 0;
@@ -8491,12 +8859,12 @@ describe('metacells', function () {
 
         if (target === 'http://127.0.0.1:8420/generate' && method === 'POST') {
           const webhookUrl = String(call.body?.webhook_url || '').trim();
-          const webhookMatch = webhookUrl.match(/\/api\/providers\/ltx-video-generator\/webhook\/([^/?#]+)/i);
+          const webhookMatch = webhookUrl.match(/\/api\/providers\/metacells-media-server\/webhook\/([^/?#]+)/i);
           const webhookToken = webhookMatch ? decodeURIComponent(webhookMatch[1]) : '';
           if (webhookToken) {
-            const { acceptLocalLtxVideoGeneratorWebhook } = await import('../imports/api/ai/index.js');
+            const { acceptLocalMetacellsMediaServerWebhook } = await import('../imports/api/ai/index.js');
             setTimeout(() => {
-              acceptLocalLtxVideoGeneratorWebhook(webhookToken, {
+              acceptLocalMetacellsMediaServerWebhook(webhookToken, {
                 body: {
                   job_id: 'job-video-123',
                   status: 'completed',
@@ -8560,9 +8928,9 @@ describe('metacells', function () {
 
       try {
         await invokeRpc('settings.upsertAIProvider', {
-          id: 'ltx-video-generator',
-          name: 'Local Video Generator',
-          type: 'ltx_video_generator',
+          id: 'metacells-media-server',
+          name: 'MetaCells Media Server',
+          type: 'metacells_media_server',
           baseUrl: 'http://127.0.0.1:8420',
           model: 'ltx2_unified',
           apiKey: 'ltx_test_token',
@@ -8573,7 +8941,7 @@ describe('metacells', function () {
           image2text: settingsBefore.defaultAIProviders.image2text,
           imageGeneration: settingsBefore.defaultAIProviders.imageGeneration,
           videoGeneration: {
-            providerId: 'ltx-video-generator',
+            providerId: 'metacells-media-server',
             modelId: 'ltx2_unified',
           },
           audioGeneration: settingsBefore.defaultAIProviders.audioGeneration,
@@ -8609,7 +8977,7 @@ describe('metacells', function () {
         assert.strictEqual(createCall.body.parameters.num_frames, 49);
         assert.strictEqual(createCall.body.parameters.image_strength, 1);
         assert.ok(
-          String(createCall.body.webhook_url || '').includes('/api/providers/ltx-video-generator/webhook/'),
+          String(createCall.body.webhook_url || '').includes('/api/providers/metacells-media-server/webhook/'),
         );
         assert.strictEqual(
           createCall.body.first_frame_image.mime_type,
@@ -8631,9 +8999,9 @@ describe('metacells', function () {
         global.fetch = originalFetch;
         await invokeRpc('settings.updateDefaultAIProviders', settingsBefore.defaultAIProviders);
         await invokeRpc('settings.upsertAIProvider', {
-          id: 'ltx-video-generator',
-          name: videoProviderBefore?.name || 'Local Video Generator',
-          type: videoProviderBefore?.type || 'ltx_video_generator',
+          id: 'metacells-media-server',
+          name: videoProviderBefore?.name || 'MetaCells Media Server',
+          type: videoProviderBefore?.type || 'metacells_media_server',
           baseUrl: videoProviderBefore?.baseUrl || 'http://127.0.0.1:8420',
           model: videoProviderBefore?.model || 'ltx2_unified',
           apiKey: videoProviderBefore?.apiKey || '',
@@ -8765,7 +9133,7 @@ describe('metacells', function () {
       const originalFetch = global.fetch;
       const settingsBefore = await invokeRpc('settings.get');
       const videoProviderBefore = settingsBefore.aiProviders.find(
-        (item) => item && item.id === 'ltx-video-generator',
+        (item) => item && item.id === 'metacells-media-server',
       );
       const openaiProviderBefore = settingsBefore.aiProviders.find(
         (item) => item && item.id === 'openai',
@@ -8844,12 +9212,12 @@ describe('metacells', function () {
 
         if (target === 'http://127.0.0.1:8420/generate' && method === 'POST') {
           const webhookUrl = String(call.body?.webhook_url || '').trim();
-          const webhookMatch = webhookUrl.match(/\/api\/providers\/ltx-video-generator\/webhook\/([^/?#]+)/i);
+          const webhookMatch = webhookUrl.match(/\/api\/providers\/metacells-media-server\/webhook\/([^/?#]+)/i);
           const webhookToken = webhookMatch ? decodeURIComponent(webhookMatch[1]) : '';
           if (webhookToken) {
-            const { acceptLocalLtxVideoGeneratorWebhook } = await import('../imports/api/ai/index.js');
+            const { acceptLocalMetacellsMediaServerWebhook } = await import('../imports/api/ai/index.js');
             setTimeout(() => {
-              acceptLocalLtxVideoGeneratorWebhook(webhookToken, {
+              acceptLocalMetacellsMediaServerWebhook(webhookToken, {
                 body: {
                   job_id: 'job-video-inferred',
                   status: 'completed',
@@ -8902,9 +9270,9 @@ describe('metacells', function () {
           enabled: true,
         });
         await invokeRpc('settings.upsertAIProvider', {
-          id: 'ltx-video-generator',
-          name: 'Local Video Generator',
-          type: 'ltx_video_generator',
+          id: 'metacells-media-server',
+          name: 'MetaCells Media Server',
+          type: 'metacells_media_server',
           baseUrl: 'http://127.0.0.1:8420',
           model: 'ltx2_unified',
           apiKey: 'ltx_test_token',
@@ -8919,7 +9287,7 @@ describe('metacells', function () {
           image2text: settingsBefore.defaultAIProviders.image2text,
           imageGeneration: settingsBefore.defaultAIProviders.imageGeneration,
           videoGeneration: {
-            providerId: 'ltx-video-generator',
+            providerId: 'metacells-media-server',
             modelId: 'ltx2_unified',
           },
           audioGeneration: settingsBefore.defaultAIProviders.audioGeneration,
@@ -8976,9 +9344,9 @@ describe('metacells', function () {
           enabled: openaiProviderBefore?.enabled !== false,
         });
         await invokeRpc('settings.upsertAIProvider', {
-          id: 'ltx-video-generator',
-          name: videoProviderBefore?.name || 'Local Video Generator',
-          type: videoProviderBefore?.type || 'ltx_video_generator',
+          id: 'metacells-media-server',
+          name: videoProviderBefore?.name || 'MetaCells Media Server',
+          type: videoProviderBefore?.type || 'metacells_media_server',
           baseUrl: videoProviderBefore?.baseUrl || 'http://127.0.0.1:8420',
           model: videoProviderBefore?.model || 'ltx2_unified',
           apiKey: videoProviderBefore?.apiKey || '',

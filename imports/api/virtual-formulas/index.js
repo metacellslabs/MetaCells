@@ -82,6 +82,7 @@ export const VirtualFormulaRunCheckpoints = defineModel(
 
 let refreshRuntimeInvocationHook = null;
 let evaluateRuntimeCellHook = null;
+let reconcileRuntimeAttachmentsHook = null;
 const installedVirtualFormulaDefinitionsCache = new Map();
 const INSTALLED_VIRTUAL_FORMULA_DEFINITIONS_TTL_MS = 1_000;
 const VIRTUAL_FORMULAS_EVENT_SCOPE = 'virtual-formulas';
@@ -141,6 +142,294 @@ function withMonitorCache(key, ttlMs, load) {
 
 function sha1(value) {
   return crypto.createHash('sha1').update(String(value || '')).digest('hex');
+}
+
+function stableStringify(value) {
+  if (value === null || value === undefined) return JSON.stringify(null);
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableStringify(entry)).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function shaRevision(value) {
+  return `sha1:${sha1(stableStringify(value))}`;
+}
+
+function normalizeRevisionId(value) {
+  return String(value || '').trim();
+}
+
+function buildVirtualFormulaRevisionParts(pkg) {
+  const source = asPlainObject(pkg);
+  const definition = asPlainObject(source.definition);
+  const defaults = asPlainObject(definition.defaults);
+  const contract = {
+    inputs: Array.isArray(definition.inputs) ? definition.inputs : [],
+    outputs: Array.isArray(definition.outputs) ? definition.outputs : [],
+    resourceRoles: Array.isArray(definition.resourceRoles) ? definition.resourceRoles : [],
+    requiredChannels: Array.isArray(definition.requiredChannels)
+      ? definition.requiredChannels
+      : [],
+    capabilities: Array.isArray(definition.capabilities) ? definition.capabilities : [],
+    runtimeInputCells: Array.isArray(defaults.runtimeInputCells)
+      ? defaults.runtimeInputCells
+      : [],
+    portableInputRefs: Array.isArray(defaults.portableInputRefs)
+      ? defaults.portableInputRefs
+      : [],
+    runtimeOutputs: Array.isArray(defaults.runtimeOutputs) ? defaults.runtimeOutputs : [],
+    portableOutputRefs: Array.isArray(defaults.portableOutputRefs)
+      ? defaults.portableOutputRefs
+      : [],
+  };
+  const graph = {
+    executionGraph: asPlainObject(definition.executionGraph),
+    portableExecution: defaults.portableExecution || null,
+    portableWorkbookSnapshot: defaults.portableWorkbookSnapshot || null,
+    bundledResources: Array.isArray(definition.bundledResources)
+      ? definition.bundledResources
+      : [],
+    configurableCells: Array.isArray(definition.configurableCells)
+      ? definition.configurableCells
+      : [],
+  };
+  const metadata = {
+    title: String(definition.title || source.manifest?.title || '').trim(),
+    description: String(definition.description || source.manifest?.description || '').trim(),
+    tags: normalizeStringArray(source.manifest?.tags || source.metadata?.tags),
+  };
+  return {
+    contract,
+    graph,
+    metadata,
+    contractHash: shaRevision(contract),
+    graphHash: shaRevision(graph),
+    metadataHash: shaRevision(metadata),
+  };
+}
+
+function compareVirtualFormulaRevisionParts(previousParts, nextParts) {
+  const changes = [];
+  const previous = previousParts && typeof previousParts === 'object' ? previousParts : {};
+  const next = nextParts && typeof nextParts === 'object' ? nextParts : {};
+  if (previous.contractHash && previous.contractHash !== next.contractHash) {
+    changes.push({
+      type: 'contract_changed',
+      compatibility: 'breaking',
+      label: 'Inputs, outputs, resources, channels, or runtime contract changed',
+    });
+  }
+  if (previous.graphHash && previous.graphHash !== next.graphHash) {
+    changes.push({
+      type: 'execution_graph_changed',
+      compatibility: 'compatible',
+      label: 'Internal execution graph or portable snapshot changed',
+    });
+  }
+  if (previous.metadataHash && previous.metadataHash !== next.metadataHash) {
+    changes.push({
+      type: 'metadata_changed',
+      compatibility: 'compatible',
+      label: 'Title, description, or tags changed',
+    });
+  }
+  return changes;
+}
+
+function bumpVirtualFormulaVersion(previousVersion, changeKind) {
+  const text = String(previousVersion || '').trim();
+  const parts = text.split('.').map((part) => Number(part));
+  const major = Number.isFinite(parts[0]) && parts[0] > 0 ? parts[0] : 1;
+  const minor = Number.isFinite(parts[1]) && parts[1] >= 0 ? parts[1] : 0;
+  const patch = Number.isFinite(parts[2]) && parts[2] >= 0 ? parts[2] : 0;
+  const kind = String(changeKind || '').trim().toLowerCase();
+  if (kind === 'major') return `${major + 1}.0.0`;
+  if (kind === 'minor') return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+function omitRevisionMetadata(value) {
+  const source = asPlainObject(value);
+  const {
+    packageRevisionId,
+    formulaVersion,
+    snapshotFormatVersion,
+    previousRevisionId,
+    revisionSummary,
+    changeKind,
+    ...rest
+  } = source;
+  return rest;
+}
+
+function buildVirtualFormulaRevisionEntry(pkg, options = {}) {
+  const source = asPlainObject(pkg);
+  const definition = asPlainObject(source.definition);
+  const metadata = asPlainObject(source.metadata);
+  const manifest = asPlainObject(source.manifest);
+  const parts = buildVirtualFormulaRevisionParts(source);
+  const packageHash = shaRevision({
+    definition: omitRevisionMetadata(definition),
+    manifest: omitRevisionMetadata(manifest),
+    metadata,
+  });
+  const revisionId = normalizeRevisionId(
+    definition.packageRevisionId || manifest.packageRevisionId || packageHash,
+  );
+  const previousRevision = asPlainObject(options.previousRevision);
+  const previousParts = previousRevision.hashes || {};
+  const changes = previousRevision.revisionId
+    ? compareVirtualFormulaRevisionParts(previousParts, parts)
+    : [
+        {
+          type: 'initial_revision',
+          compatibility: 'compatible',
+          label: 'Initial formula revision',
+        },
+      ];
+  const compatibility = changes.some(
+    (entry) => String(entry && entry.compatibility || '').trim() === 'breaking',
+  )
+    ? 'breaking'
+    : 'compatible';
+  const requestedChangeKind = String(options.changeKind || definition.changeKind || '').trim().toLowerCase();
+  const changeKind =
+    requestedChangeKind ||
+    (compatibility === 'breaking'
+      ? 'major'
+      : changes.some((entry) => String(entry && entry.type || '') === 'execution_graph_changed')
+        ? 'patch'
+        : 'patch');
+  const previousPackageHash = String(previousRevision.hashes && previousRevision.hashes.packageHash || '').trim();
+  const packageChanged = !!previousRevision.revisionId && previousPackageHash !== packageHash;
+  const requestedFormulaVersion = String(
+    definition.formulaVersion || manifest.formulaVersion || '',
+  ).trim();
+  const fallbackFormulaVersion = String(definition.version || manifest.packageVersion || '1').trim();
+  const formulaVersion = packageChanged
+    ? requestedFormulaVersion && requestedFormulaVersion !== String(previousRevision.formulaVersion || '').trim()
+      ? requestedFormulaVersion
+      : bumpVirtualFormulaVersion(previousRevision.formulaVersion, changeKind)
+    : String(previousRevision.formulaVersion || requestedFormulaVersion || fallbackFormulaVersion).trim();
+  return {
+    revisionId,
+    formulaVersion,
+    snapshotFormatVersion: Math.max(
+      1,
+      Number(definition.snapshotFormatVersion || definition.snapshotVersion) || 1,
+    ),
+    previousRevisionId: normalizeRevisionId(
+      definition.previousRevisionId ||
+        (previousRevision.revisionId && previousRevision.revisionId !== revisionId
+          ? previousRevision.revisionId
+          : ''),
+    ),
+    createdAt: String(options.createdAt || manifest.exportedAt || '').trim() || new Date().toISOString(),
+    createdByUserId: String(options.createdByUserId || metadata.authorId || '').trim(),
+    source: {
+      workbookId: String(metadata.sourceWorkbookId || '').trim(),
+      sheetId: String(metadata.sourceSheetId || '').trim(),
+      definitionCellId: String(
+        asPlainObject(asPlainObject(definition.defaults).runtimeDefinitionCell).cellId || '',
+      )
+        .trim()
+        .toUpperCase(),
+      sourceWorkbookVersion: Number(metadata.sourceWorkbookVersion) || 0,
+    },
+    changeKind,
+    compatibility,
+    hashes: {
+      packageHash,
+      contractHash: parts.contractHash,
+      graphHash: parts.graphHash,
+      metadataHash: parts.metadataHash,
+    },
+    changes,
+    summary: String(options.summary || definition.revisionSummary || '').trim(),
+  };
+}
+
+function attachVirtualFormulaRevisionMetadata(pkg, revision) {
+  const source = asPlainObject(pkg);
+  const entry = asPlainObject(revision);
+  return {
+    ...source,
+    manifest: {
+      ...asPlainObject(source.manifest),
+      packageRevisionId: String(entry.revisionId || '').trim(),
+      formulaVersion: String(entry.formulaVersion || '').trim(),
+      snapshotFormatVersion: Number(entry.snapshotFormatVersion) || 1,
+    },
+    definition: {
+      ...asPlainObject(source.definition),
+      packageRevisionId: String(entry.revisionId || '').trim(),
+      formulaVersion: String(entry.formulaVersion || '').trim(),
+      snapshotFormatVersion: Number(entry.snapshotFormatVersion) || 1,
+      previousRevisionId: String(entry.previousRevisionId || '').trim(),
+    },
+  };
+}
+
+function appendVirtualFormulaRevisionHistory(existingRecord, revision) {
+  const existingHistory = Array.isArray(existingRecord && existingRecord.revisionHistory)
+    ? existingRecord.revisionHistory
+    : [];
+  const revisionId = String(revision && revision.revisionId ? revision.revisionId : '').trim();
+  if (!revisionId) return existingHistory;
+  const filtered = existingHistory.filter(
+    (entry) => String(entry && entry.revisionId ? entry.revisionId : '').trim() !== revisionId,
+  );
+  filtered.push(revision);
+  return filtered.slice(-50);
+}
+
+function buildDefinitionRevisionBinding(definitionRecord) {
+  const record = asPlainObject(definitionRecord);
+  const definition = asPlainObject(record.definition);
+  const manifest = asPlainObject(record.manifest);
+  const latestRevision = asPlainObject(record.latestRevision);
+  return {
+    packageRevisionId: String(
+      record.latestRevisionId ||
+        latestRevision.revisionId ||
+        definition.packageRevisionId ||
+        manifest.packageRevisionId ||
+        '',
+    ).trim(),
+    formulaVersion: String(
+      latestRevision.formulaVersion ||
+        definition.formulaVersion ||
+        manifest.formulaVersion ||
+        definition.version ||
+        '',
+    ).trim(),
+    snapshotFormatVersion: Math.max(
+      1,
+      Number(
+        latestRevision.snapshotFormatVersion ||
+          definition.snapshotFormatVersion ||
+          manifest.snapshotFormatVersion,
+      ) || 1,
+    ),
+  };
+}
+
+export function buildVirtualFormulaPackageRevision(pkg, previousRevision = {}) {
+  const normalized = normalizeVirtualFormulaPackage(pkg);
+  const revision = buildVirtualFormulaRevisionEntry(normalized, {
+    previousRevision: asPlainObject(previousRevision),
+  });
+  return {
+    package: attachVirtualFormulaRevisionMetadata(normalized, revision),
+    revision,
+  };
 }
 
 function compactLargeString(value, limit = 4096) {
@@ -1274,6 +1563,7 @@ export function normalizeVirtualFormulaPackage(value) {
     ? definition.configurableCells
     : []
   ).map(normalizeConfigurableCell);
+  const normalizedDefaults = asPlainObject(definition.defaults);
 
   return {
     manifest: {
@@ -1281,6 +1571,14 @@ export function normalizeVirtualFormulaPackage(value) {
       version: 1,
       id: normalizedId,
       packageVersion: normalizedVersion,
+      packageRevisionId: String(manifest.packageRevisionId || definition.packageRevisionId || '').trim(),
+      formulaVersion: String(
+        manifest.formulaVersion || definition.formulaVersion || normalizedVersion,
+      ).trim(),
+      snapshotFormatVersion: Math.max(
+        1,
+        Number(manifest.snapshotFormatVersion || definition.snapshotFormatVersion) || 1,
+      ),
       title: normalizedTitle,
       exportedAt: String(manifest.exportedAt || '').trim(),
       description: String(manifest.description || definition.description || '').trim(),
@@ -1291,6 +1589,17 @@ export function normalizeVirtualFormulaPackage(value) {
       name: normalizedName,
       title: normalizedTitle,
       version: normalizedVersion,
+      formulaVersion: String(definition.formulaVersion || manifest.formulaVersion || normalizedVersion).trim(),
+      packageRevisionId: String(definition.packageRevisionId || manifest.packageRevisionId || '').trim(),
+      previousRevisionId: String(definition.previousRevisionId || '').trim(),
+      snapshotFormatVersion: Math.max(
+        1,
+        Number(definition.snapshotFormatVersion || manifest.snapshotFormatVersion) || 1,
+      ),
+      selfContained: !!(
+        normalizedDefaults.portableWorkbookSnapshot &&
+        typeof normalizedDefaults.portableWorkbookSnapshot === 'object'
+      ),
       description: String(definition.description || manifest.description || '').trim(),
       inputs: (Array.isArray(definition.inputs) ? definition.inputs : []).map(
         normalizeSchemaField,
@@ -1310,7 +1619,7 @@ export function normalizeVirtualFormulaPackage(value) {
         ? definition.capabilities
         : []
       ).map(normalizeCapability),
-      defaults: asPlainObject(definition.defaults),
+      defaults: normalizedDefaults,
       executionGraph: {
         version: Math.max(
           1,
@@ -1332,6 +1641,7 @@ export function normalizeVirtualFormulaPackage(value) {
       authorId: String(metadata.authorId || '').trim(),
       sourceWorkbookId: String(metadata.sourceWorkbookId || '').trim(),
       sourceSheetId: String(metadata.sourceSheetId || '').trim(),
+      sourceWorkbookVersion: Number(metadata.sourceWorkbookVersion) || 0,
     },
   };
 }
@@ -1638,11 +1948,32 @@ async function upsertDefinitionRecord(normalizedPackage, publishState) {
   const existing = await VirtualFormulaDefinitions.findOneAsync({
     'definition.id': definitionId,
   });
+  const previousRevision =
+    existing && existing.latestRevision
+      ? asPlainObject(existing.latestRevision)
+      : existing && existing.revisionHistory && existing.revisionHistory.length
+        ? asPlainObject(existing.revisionHistory[existing.revisionHistory.length - 1])
+        : {};
+  const nextRevision = buildVirtualFormulaRevisionEntry(normalized, {
+    previousRevision,
+  });
+  const revision =
+    previousRevision.revisionId && previousRevision.revisionId === nextRevision.revisionId
+      ? previousRevision
+      : nextRevision;
+  const normalizedWithRevision = attachVirtualFormulaRevisionMetadata(
+    normalized,
+    revision,
+  );
+  const revisionHistory = appendVirtualFormulaRevisionHistory(existing, revision);
   const payload = {
-    package: normalized,
-    definition: normalized.definition,
-    manifest: normalized.manifest,
-    metadata: normalized.metadata,
+    package: normalizedWithRevision,
+    definition: normalizedWithRevision.definition,
+    manifest: normalizedWithRevision.manifest,
+    metadata: normalizedWithRevision.metadata,
+    latestRevisionId: revision.revisionId,
+    latestRevision: revision,
+    revisionHistory,
     publishState: String(publishState || 'draft').trim().toLowerCase() || 'draft',
   };
 
@@ -1697,6 +2028,7 @@ async function upsertInstallationRecord(definitionRecord, input) {
       validation.errors.join('; '),
     );
   }
+  const revisionBinding = buildDefinitionRevisionBinding(definitionRecord);
 
   const payload = {
     definitionId,
@@ -1706,6 +2038,11 @@ async function upsertInstallationRecord(definitionRecord, input) {
     active: input.active !== false,
     definitionVersion:
       Number(definitionRecord.definition && definitionRecord.definition.version) || 1,
+    installedRevisionId: revisionBinding.packageRevisionId,
+    packageRevisionId: revisionBinding.packageRevisionId,
+    formulaVersion: revisionBinding.formulaVersion,
+    snapshotFormatVersion: revisionBinding.snapshotFormatVersion,
+    updatePolicy: String(input.updatePolicy || 'pinned').trim().toLowerCase() || 'pinned',
     validation: {
       ok: validation.ok,
       warnings: validation.warnings,
@@ -2131,11 +2468,17 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
   ).trim();
   const runtimeRootCellId = String(runtimeRun.rootCellId || '').trim().toUpperCase();
   const declaredOutputs = collectRuntimeOutputs(runtimeOutput, evaluation);
+  const shouldPatchRuntimeOutputCell =
+    Array.isArray(evaluation.runtimeOutputs) && evaluation.runtimeOutputs.length > 1;
+  const patchCellId = shouldPatchRuntimeOutputCell
+    ? String(output.cellId || runtimeRootCellId || '').trim().toUpperCase()
+    : String(runtimeRootCellId || output.cellId || '').trim().toUpperCase();
   const cells = {};
   if (
+    declaredOutputs.length <= 1 &&
     kind === WORKBOOK_OBJECT_KINDS.CELL &&
     (runtimeSheetId || output.sheetId) &&
-    (runtimeRootCellId || output.cellId) &&
+    patchCellId &&
     Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
   ) {
     const evaluatedAttachment = parseAttachmentSourceValue(evaluation.computedValue);
@@ -2145,7 +2488,7 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
     ) {
       return {
         cells: {
-          [`${runtimeSheetId || String(output.sheetId).trim()}:${runtimeRootCellId || String(output.cellId).trim().toUpperCase()}`]:
+          [`${runtimeSheetId || String(output.sheetId).trim()}:${patchCellId}`]:
             evaluation.computedValue,
         },
       };
@@ -2222,10 +2565,10 @@ async function buildResultPatchFromRuntimeOutput(runtimeOutput, evalOutput, run)
   if (
     kind === WORKBOOK_OBJECT_KINDS.CELL &&
     (runtimeSheetId || output.sheetId) &&
-    (runtimeRootCellId || output.cellId)
+    patchCellId
   ) {
     cells[
-      `${runtimeSheetId || String(output.sheetId).trim()}:${runtimeRootCellId || String(output.cellId).trim().toUpperCase()}`
+      `${runtimeSheetId || String(output.sheetId).trim()}:${patchCellId}`
     ] = Object.prototype.hasOwnProperty.call(evaluation, 'computedValue')
       ? evaluation.computedValue
       : '';
@@ -2839,11 +3182,32 @@ async function ensureDefinitionRecordForPackage(pkg) {
   const existing = await VirtualFormulaDefinitions.findOneAsync({
     'definition.id': definitionId,
   });
+  const previousRevision =
+    existing && existing.latestRevision
+      ? asPlainObject(existing.latestRevision)
+      : existing && existing.revisionHistory && existing.revisionHistory.length
+        ? asPlainObject(existing.revisionHistory[existing.revisionHistory.length - 1])
+        : {};
+  const nextRevision = buildVirtualFormulaRevisionEntry(normalized, {
+    previousRevision,
+  });
+  const revision =
+    previousRevision.revisionId && previousRevision.revisionId === nextRevision.revisionId
+      ? previousRevision
+      : nextRevision;
+  const normalizedWithRevision = attachVirtualFormulaRevisionMetadata(
+    normalized,
+    revision,
+  );
+  const revisionHistory = appendVirtualFormulaRevisionHistory(existing, revision);
   const payload = {
-    package: normalized,
-    definition: normalized.definition,
-    manifest: normalized.manifest,
-    metadata: normalized.metadata,
+    package: normalizedWithRevision,
+    definition: normalizedWithRevision.definition,
+    manifest: normalizedWithRevision.manifest,
+    metadata: normalizedWithRevision.metadata,
+    latestRevisionId: revision.revisionId,
+    latestRevision: revision,
+    revisionHistory,
     publishState: 'runtime',
   };
   if (existing && existing._id) {
@@ -2858,6 +3222,9 @@ async function createRunRecord(input) {
   return VirtualFormulaRuns.createAsync({
     definitionId: String(source.definitionId || '').trim(),
     definitionVersion: Number(source.definitionVersion) || 1,
+    packageRevisionId: String(source.packageRevisionId || '').trim(),
+    formulaVersion: String(source.formulaVersion || source.definitionVersion || '').trim(),
+    snapshotFormatVersion: Math.max(1, Number(source.snapshotFormatVersion) || 1),
     executionGraphVersion: Number(source.executionGraphVersion) || 1,
     installationId: String(source.installationId || '').trim(),
     sheetDocumentId: String(source.sheetDocumentId || '').trim(),
@@ -3008,13 +3375,23 @@ async function resumeRunFromExternalSuccess(run, input = {}) {
   const steps = await listRunStepsInternal(latestRun._id);
   for (const step of steps) {
     const stepId = String(step && step.stepId ? step.stepId : '').trim();
+    const stepKind = String(step && step.kind ? step.kind : '').trim();
+    const isEvalOutputSourceStep =
+      stepKind === VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL &&
+      (
+        stepId === VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE ||
+        stepId.startsWith(`${VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE}-`)
+      );
     if (
-      ![
-        VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE,
-        VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
-        VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
-        VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
-      ].includes(stepId)
+      !(
+        isEvalOutputSourceStep ||
+        [
+          VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE,
+          VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
+          VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
+          VIRTUAL_FORMULA_STEP_KINDS.FINALIZE,
+        ].includes(stepId)
+      )
     ) {
       continue;
     }
@@ -3120,8 +3497,28 @@ async function reconcileAttachmentWaitingRun(run) {
     });
   }
 
-  const workbook = decodeWorkbookDocument(asPlainObject(sheetDocument.workbook));
-  const runtimeWorkbook = decodeWorkbookDocument(asPlainObject(sheetDocument.runtimeWorkbook));
+  let workbook = decodeWorkbookDocument(asPlainObject(sheetDocument.workbook));
+  let runtimeWorkbook = decodeWorkbookDocument(asPlainObject(sheetDocument.runtimeWorkbook));
+  if (typeof reconcileRuntimeAttachmentsHook === 'function') {
+    const recoveredAttachments = await reconcileRuntimeAttachmentsHook({
+      sheetDocumentId: workbookId,
+      sheetDocument,
+      workbook: runtimeWorkbook,
+      targetCellMap: {
+        [target.sheetId]: {
+          [target.cellId]: true,
+        },
+      },
+    });
+    if (
+      recoveredAttachments &&
+      recoveredAttachments.recoveredCells > 0 &&
+      recoveredAttachments.workbook &&
+      typeof recoveredAttachments.workbook === 'object'
+    ) {
+      runtimeWorkbook = decodeWorkbookDocument(recoveredAttachments.workbook);
+    }
+  }
   const targetCell = getWorkbookCellRecord(workbook, target.sheetId, target.cellId);
   const runtimeTargetCell = getWorkbookCellRecord(runtimeWorkbook, target.sheetId, target.cellId);
   const attachment =
@@ -3609,6 +4006,9 @@ async function cloneRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
   const nextRun = await createRunRecord({
     definitionId: String(sourceRun.definitionId || '').trim(),
     definitionVersion: Number(sourceRun.definitionVersion) || 1,
+    packageRevisionId: String(sourceRun.packageRevisionId || '').trim(),
+    formulaVersion: String(sourceRun.formulaVersion || sourceRun.definitionVersion || '').trim(),
+    snapshotFormatVersion: Number(sourceRun.snapshotFormatVersion) || 1,
     executionGraphVersion: Number(sourceRun.executionGraphVersion) || 1,
     installationId: String(sourceRun.installationId || '').trim(),
     sheetDocumentId: String(watcher.sheetDocumentId || sourceRun.sheetDocumentId || '').trim(),
@@ -3817,6 +4217,10 @@ export function registerVirtualFormulaRuntimeHooks(hooks = {}) {
     typeof nextHooks.evaluateRuntimeCell === 'function'
       ? nextHooks.evaluateRuntimeCell
       : evaluateRuntimeCellHook;
+  reconcileRuntimeAttachmentsHook =
+    typeof nextHooks.reconcileRuntimeAttachments === 'function'
+      ? nextHooks.reconcileRuntimeAttachments
+      : reconcileRuntimeAttachmentsHook;
 }
 
 async function buildRefreshedRunForWatcherTrigger(watcher, sourceRun, triggerKind) {
@@ -4073,10 +4477,14 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
           );
 
     let run = existing;
+    const revisionBinding = buildDefinitionRevisionBinding(definitionRecord);
     if (!run) {
       run = await createRunRecord({
         definitionId: explicitDefinitionId,
         definitionVersion: Number(definitionRecord.definition && definitionRecord.definition.version) || 1,
+        packageRevisionId: revisionBinding.packageRevisionId,
+        formulaVersion: revisionBinding.formulaVersion,
+        snapshotFormatVersion: revisionBinding.snapshotFormatVersion,
         executionGraphVersion:
           Number(
             definitionRecord.definition &&
@@ -4217,11 +4625,15 @@ export async function ensureRuntimeVirtualFormulaRun(invocation) {
 
   let run = existing;
   let created = false;
+  const revisionBinding = buildDefinitionRevisionBinding(definitionRecord);
   if (!run) {
     created = true;
     run = await createRunRecord({
       definitionId,
       definitionVersion: Number(definitionRecord.definition.version) || 1,
+      packageRevisionId: revisionBinding.packageRevisionId,
+      formulaVersion: revisionBinding.formulaVersion,
+      snapshotFormatVersion: revisionBinding.snapshotFormatVersion,
       executionGraphVersion:
         Number(
           definitionRecord.definition &&
@@ -4510,9 +4922,20 @@ async function processRunStepRecordInternal(run, step) {
       const steps = await listRunStepsInternal(run._id);
       const outputs = await buildCompletedStepOutputMap(steps);
       const dependsOn = normalizeStringArray(step.dependsOn);
-      const upstreamOutput = dependsOn.length
-        ? asPlainObject(outputs[dependsOn[dependsOn.length - 1]])
-        : asPlainObject(outputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE]);
+      const upstreamOutputs = (dependsOn.length
+        ? dependsOn
+        : [VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE])
+        .map((stepId) => asPlainObject(outputs[stepId]))
+        .filter((output) => Object.keys(output).length);
+      const upstreamOutput =
+        upstreamOutputs.find((output) =>
+          Object.keys(asPlainObject(output.pendingInvocation)).length,
+        ) ||
+        upstreamOutputs.find((output) =>
+          Object.keys(buildPendingAttachmentInvocationFromOutput(run, output)).length,
+        ) ||
+        upstreamOutputs[upstreamOutputs.length - 1] ||
+        {};
       const pendingInvocation = Object.keys(asPlainObject(upstreamOutput.pendingInvocation)).length
         ? asPlainObject(upstreamOutput.pendingInvocation)
         : buildPendingAttachmentInvocationFromOutput(run, upstreamOutput);
@@ -4588,17 +5011,41 @@ async function processRunStepRecordInternal(run, step) {
       const steps = await listRunStepsInternal(run._id);
       const outputs = await buildCompletedStepOutputMap(steps);
       const config = asPlainObject(step.config);
-      const evalOutput = asPlainObject(
-        outputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE] ||
-          outputs[
-            normalizeStringArray(step.dependsOn)[normalizeStringArray(step.dependsOn).length - 1]
-          ],
+      const dependsOn = normalizeStringArray(step.dependsOn);
+      const awaitOutput = asPlainObject(
+        outputs[VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL] ||
+          outputs[dependsOn[dependsOn.length - 1]],
       );
-      const derivedPatch = await buildResultPatchFromRuntimeOutput(
-        asPlainObject(evalOutput.runtimeOutput),
-        evalOutput,
-        run,
-      );
+      const previousOutputs = asPlainObject(awaitOutput.previousOutputs);
+      const evalOutputs = Object.keys(previousOutputs).length
+        ? Object.entries(previousOutputs)
+            .filter(([, output]) => {
+              const source = asPlainObject(output);
+              return (
+                Object.keys(asPlainObject(source.runtimeOutput)).length ||
+                Array.isArray(source.runtimeOutputs)
+              );
+            })
+            .map(([, output]) => asPlainObject(output))
+        : [
+            asPlainObject(
+              outputs[VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE] ||
+                outputs[dependsOn[dependsOn.length - 1]],
+            ),
+          ].filter((output) => Object.keys(output).length);
+      const derivedPatch = { cells: {} };
+      for (let index = 0; index < evalOutputs.length; index += 1) {
+        const evalOutput = evalOutputs[index];
+        const nextPatch = await buildResultPatchFromRuntimeOutput(
+          asPlainObject(evalOutput.runtimeOutput),
+          evalOutput,
+          run,
+        );
+        Object.assign(derivedPatch.cells, asPlainObject(nextPatch.cells));
+      }
+      if (!Object.keys(derivedPatch.cells).length) {
+        delete derivedPatch.cells;
+      }
       const resultPatch = Object.keys(asPlainObject(config.resultPatch)).length
         ? asPlainObject(config.resultPatch)
         : Object.keys(derivedPatch).length
@@ -4755,6 +5202,7 @@ registerMethods({
       bindingEntries: Match.Maybe([Object]),
       configurableCellOverrides: Match.Maybe([Object]),
       active: Match.Maybe(Boolean),
+      updatePolicy: Match.Maybe(String),
       allowPendingBindings: Match.Maybe(Boolean),
     });
 
@@ -4779,6 +5227,7 @@ registerMethods({
       bindingEntries: Match.Maybe([Object]),
       configurableCellOverrides: Match.Maybe([Object]),
       active: Match.Maybe(Boolean),
+      updatePolicy: Match.Maybe(String),
       allowPendingBindings: Match.Maybe(Boolean),
     });
 
@@ -4790,6 +5239,7 @@ registerMethods({
         ? input.configurableCellOverrides
         : [],
       active: input.active !== false,
+      updatePolicy: String(input.updatePolicy || 'pinned').trim().toLowerCase() || 'pinned',
       allowPendingBindings: input.allowPendingBindings === true,
     });
     return {
@@ -4846,9 +5296,13 @@ registerMethods({
       );
     }
 
+    const revisionBinding = buildDefinitionRevisionBinding(definition);
     const run = await createRunRecord({
       definitionId,
       definitionVersion: Number(definition.definition && definition.definition.version) || 1,
+      packageRevisionId: revisionBinding.packageRevisionId,
+      formulaVersion: revisionBinding.formulaVersion,
+      snapshotFormatVersion: revisionBinding.snapshotFormatVersion,
       executionGraphVersion:
         Number(
           definition.definition &&

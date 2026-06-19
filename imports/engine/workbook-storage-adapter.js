@@ -246,6 +246,25 @@ function normalizeSpillBlocked(value) {
   };
 }
 
+function normalizeCellGraphMeta(value) {
+  var source = isPlainObject(value) ? value : null;
+  if (!source) return null;
+  var title = String(source.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return null;
+  var titleSource = String(source.titleSource || '').trim().toLowerCase();
+  var titleUpdatedAt = String(source.titleUpdatedAt || '').trim();
+  var next = {
+    title: title,
+  };
+  if (titleSource === 'manual' || titleSource === 'ai' || titleSource === 'fallback') {
+    next.titleSource = titleSource;
+  }
+  if (titleUpdatedAt) {
+    next.titleUpdatedAt = titleUpdatedAt;
+  }
+  return next;
+}
+
 function mergeCellMeta(previousMeta, metaPatch) {
   var previous = isPlainObject(previousMeta) ? deepClone(previousMeta) : {};
   var patch = isPlainObject(metaPatch) ? metaPatch : null;
@@ -337,6 +356,14 @@ function mergeCellMeta(previousMeta, metaPatch) {
       }
     }
   }
+  if (Object.prototype.hasOwnProperty.call(patch, 'graph')) {
+    var graphPatch = normalizeCellGraphMeta(patch.graph);
+    if (graphPatch) {
+      next.graph = graphPatch;
+    } else {
+      delete next.graph;
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'locked')) {
     if (patch.locked === true) {
       next.locked = true;
@@ -360,6 +387,7 @@ function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   var aiControls = getAISpillPromptControlsFromMeta({ ai: meta.ai });
   var aiMeta = isPlainObject(meta.ai) ? meta.ai : null;
   var voiceMeta = isPlainObject(meta.voice) ? meta.voice : null;
+  var graphMeta = normalizeCellGraphMeta(meta.graph);
   var providerId = String((aiMeta && aiMeta.providerId) || '').trim();
   var modelId = String((aiMeta && aiMeta.modelId) || '').trim();
   var callRecordingUrl = String(
@@ -370,7 +398,7 @@ function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
   }
   void previousMeta;
   void previousBinding;
-  if (!aiMode && !locked && !providerId && !modelId && !callRecordingUrl) return null;
+  if (!aiMode && !locked && !providerId && !modelId && !callRecordingUrl && !graphMeta) return null;
   var next = {};
   if (aiMode || providerId || modelId) {
     next.ai = {
@@ -387,6 +415,9 @@ function normalizeCellMeta(metaValue, previousMeta, rawValue, previousBinding) {
     next.voice = {
       callRecordingUrl: callRecordingUrl,
     };
+  }
+  if (graphMeta) {
+    next.graph = graphMeta;
   }
   return next;
 }

@@ -1663,6 +1663,8 @@ button:hover {
 #attach-file,
 #assistant-chat-button,
 #cell-inspector-button,
+#cell-graph-view-button,
+.graph-control-button,
 #workbook-settings-button,
 #formula-tracker-button,
 #selection-lock-toggle,
@@ -1701,6 +1703,8 @@ button:hover {
 #attach-file svg,
 #assistant-chat-button svg,
 #cell-inspector-button svg,
+#cell-graph-view-button svg,
+.graph-control-button svg,
 #workbook-settings-button svg,
 #formula-tracker-button svg,
 #selection-lock-toggle svg,
@@ -1748,6 +1752,8 @@ button:hover {
 #attach-file:hover,
 #assistant-chat-button:hover,
 #cell-inspector-button:hover,
+#cell-graph-view-button:hover,
+.graph-control-button:hover,
 #workbook-settings-button:hover,
 #formula-tracker-button:hover,
 #selection-lock-toggle:hover,
@@ -1764,6 +1770,11 @@ button:hover {
   color: var(--toolbar-icon-color-hover, var(--control-fg-strong));
 }
 
+#cell-graph-view-button[aria-pressed='true'] {
+  background: var(--ui-accent-alpha-1);
+  color: var(--toolbar-icon-color-active, var(--ui-accent-strong));
+}
+
 #undo-action:focus-visible,
 #redo-action:focus-visible,
 #paint-format-action:focus-visible,
@@ -1771,6 +1782,8 @@ button:hover {
 #attach-file:focus-visible,
 #assistant-chat-button:focus-visible,
 #cell-inspector-button:focus-visible,
+#cell-graph-view-button:focus-visible,
+.graph-control-button:focus-visible,
 #workbook-settings-button:focus-visible,
 #formula-tracker-button:focus-visible,
 #selection-lock-toggle:focus-visible,
@@ -2088,6 +2101,7 @@ button:hover {
 }
 
 .formula-cluster-modes,
+.formula-cluster-graph-controls,
 .formula-cluster-actions {
   gap: 6px;
 }
@@ -2106,6 +2120,16 @@ button:hover {
 
 .formula-cluster-modes {
   flex-shrink: 1;
+}
+
+.formula-cluster-graph-controls {
+  flex-shrink: 0;
+}
+
+.graph-controls-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .formula-cluster-actions {

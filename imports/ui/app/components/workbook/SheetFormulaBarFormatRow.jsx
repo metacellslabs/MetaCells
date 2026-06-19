@@ -44,6 +44,84 @@ const AI_RESULT_MODE_OPTIONS = [{
   description: 'AI returns a table',
   shortcut: 'Cmd+4'
 }];
+const CELL_RECORDING_OPTIONS = [{
+  mode: 'video_camera',
+  labelKey: 'toolbar.recordVideo',
+  menuLabelKey: 'toolbar.recordVideoMenu',
+  icon: 'video'
+}, {
+  mode: 'image_camera',
+  labelKey: 'toolbar.captureImageFromCamera',
+  menuLabelKey: 'toolbar.captureImageFromCameraMenu',
+  icon: 'camera'
+}, {
+  mode: 'video_screen',
+  labelKey: 'toolbar.recordScreen',
+  menuLabelKey: 'toolbar.recordScreenMenu',
+  icon: 'screen'
+}, {
+  mode: 'image_screen',
+  labelKey: 'toolbar.captureFullscreenScreenshot',
+  menuLabelKey: 'toolbar.captureFullscreenScreenshotMenu',
+  icon: 'screenshot'
+}, {
+  mode: 'voice_audio',
+  labelKey: 'toolbar.recordVoice',
+  icon: 'mic'
+}, {
+  mode: 'voice_transcribe',
+  labelKey: 'toolbar.transcribeVoice',
+  icon: 'transcribe'
+}];
+function getCellRecordingModeLabel(mode) {
+  const option = CELL_RECORDING_OPTIONS.find(item => item.mode === String(mode || ''));
+  return option ? t(option.labelKey) : t("toolbar.recordIntoCell");
+}
+function renderCellRecordingOptionIcon(icon) {
+  if (icon === 'camera') {
+    return <>
+        <path d="M5 7h3l1.3-2h5.4L16 7h3v12H5z" />
+        <circle cx="12" cy="13" r="3.5" />
+      </>;
+  }
+  if (icon === 'screen') {
+    return <>
+        <rect x="4" y="5" width="16" height="12" rx="2" />
+        <path d="M8 21h8" />
+        <path d="M12 17v4" />
+      </>;
+  }
+  if (icon === 'screenshot') {
+    return <>
+        <path d="M7 3H5a2 2 0 0 0-2 2v2" />
+        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+        <rect x="7" y="8" width="10" height="8" rx="1.5" />
+      </>;
+  }
+  if (icon === 'mic') {
+    return <>
+        <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" />
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+        <path d="M12 19v3" />
+      </>;
+  }
+  if (icon === 'transcribe') {
+    return <>
+        <path d="M12 3a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" />
+        <path d="M5 10a7 7 0 0 0 14 0" />
+        <path d="M8 21h8" />
+        <path d="M12 17v4" />
+        <path d="M17 17h4" />
+        <path d="M17 21h3" />
+      </>;
+  }
+  return <>
+      <path d="m16 13 5.2 3V8L16 11" />
+      <rect x="3" y="6" width="13" height="12" rx="2" />
+    </>;
+}
 function renderCellFormatButtonContent(format) {
   if (String(format || 'text') !== 'text') {
     return getFormatLabel(format);
@@ -82,17 +160,24 @@ export function SheetFormulaBarFormatRow({
   onApplyAttachmentProviderSelection,
   onApplyAttachmentModelSelection,
   onHandleRegionRecording,
-  onDownloadRegionRecording
+  onDownloadRegionRecording,
+  onStartCellRecording,
+  onStopCellRecording,
+  onCaptureCellRecordingImage,
+  onCancelCellRecording
 }) {
   const [aiResultMenuOpen, setAiResultMenuOpen] = useState(false);
   const [attachmentProviderMenuOpen, setAttachmentProviderMenuOpen] = useState(false);
+  const [cellRecordingMenuOpen, setCellRecordingMenuOpen] = useState(false);
   const aiResultMenuRef = useRef(null);
   const attachmentProviderMenuRef = useRef(null);
+  const cellRecordingMenuRef = useRef(null);
   const cellFormatCloseTimerRef = useRef(null);
   const cellFontFamilyCloseTimerRef = useRef(null);
   const toolbarUi = workbookUiState && workbookUiState.toolbarUi && typeof workbookUiState.toolbarUi === 'object' ? workbookUiState.toolbarUi : {};
   const formulaBarUi = toolbarUi.formulaBarUi && typeof toolbarUi.formulaBarUi === 'object' ? toolbarUi.formulaBarUi : workbookUiState && workbookUiState.formulaBarUi && typeof workbookUiState.formulaBarUi === 'object' ? workbookUiState.formulaBarUi : {};
   const attachmentProviderUi = formulaBarUi.attachmentProviderUi && typeof formulaBarUi.attachmentProviderUi === 'object' ? formulaBarUi.attachmentProviderUi : {};
+  const cellRecordingUi = formulaBarUi.cellRecordingUi && typeof formulaBarUi.cellRecordingUi === 'object' ? formulaBarUi.cellRecordingUi : {};
   const attachmentProviderName = String(attachmentProviderUi.currentProviderName || 'Provider').trim();
   const attachmentButtonLabel = attachmentProviderUi.label ? `${attachmentProviderUi.label}: ${attachmentProviderName}` : attachmentProviderName;
   const handleCellFormatPopoverClick = event => {
@@ -137,6 +222,14 @@ export function SheetFormulaBarFormatRow({
     if (!option) return;
     const providerId = option.getAttribute('data-provider-id');
     onApplyAttachmentProviderSelection(providerId == null ? undefined : providerId);
+  };
+  const handleCellRecordingPopoverClick = event => {
+    const option = event.target && typeof event.target.closest === 'function' ? event.target.closest('.toolbar-cell-recording-option') : null;
+    if (!option) return;
+    const mode = String(option.getAttribute('data-recording-mode') || '');
+    if (!mode) return;
+    setCellRecordingMenuOpen(false);
+    onStartCellRecording(mode);
   };
   const clearCellFormatCloseTimer = () => {
     if (cellFormatCloseTimerRef.current != null) {
@@ -188,6 +281,16 @@ export function SheetFormulaBarFormatRow({
     window.addEventListener('mousedown', handlePointerDown);
     return () => window.removeEventListener('mousedown', handlePointerDown);
   }, [attachmentProviderMenuOpen]);
+  useEffect(() => {
+    if (!cellRecordingMenuOpen) return undefined;
+    const handlePointerDown = event => {
+      if (cellRecordingMenuRef.current && !cellRecordingMenuRef.current.contains(event.target)) {
+        setCellRecordingMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [cellRecordingMenuOpen]);
   useEffect(() => () => {
     clearCellFormatCloseTimer();
     clearCellFontFamilyCloseTimer();
@@ -201,10 +304,13 @@ export function SheetFormulaBarFormatRow({
       if (attachmentProviderMenuOpen && source !== 'attachmentProvider') {
         setAttachmentProviderMenuOpen(false);
       }
+      if (cellRecordingMenuOpen && source !== 'cellRecording') {
+        setCellRecordingMenuOpen(false);
+      }
     };
     window.addEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
     return () => window.removeEventListener(TOOLBAR_MENU_OPEN_EVENT, handleToolbarMenuOpen);
-  }, [aiResultMenuOpen, attachmentProviderMenuOpen]);
+  }, [aiResultMenuOpen, attachmentProviderMenuOpen, cellRecordingMenuOpen]);
   return <div className="formula-bar-row formula-bar-row-format">
       <div className="formula-cluster formula-cluster-format">
         <button id="undo-action" type="button" data-testid="toolbar-undo-button" aria-label={t("action.undo")} title={t("action.undo")} onClick={onUndo}>
@@ -509,6 +615,47 @@ export function SheetFormulaBarFormatRow({
             <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L8.76 18.07a2 2 0 0 1-2.83-2.83l8.49-8.48" />
           </LucideIcon>
         </button>
+        <div ref={cellRecordingMenuRef} className={`toolbar-cell-recording-menu${cellRecordingMenuOpen ? ' is-open' : ''}${cellRecordingUi.active ? ' is-recording' : ''}`}>
+          {cellRecordingUi.active ? <div className="toolbar-cell-recording-active" data-recording-phase={cellRecordingUi.phase}>
+              <span className="toolbar-cell-recording-dot" aria-hidden="true"></span>
+              <span className="toolbar-cell-recording-label">{cellRecordingUi.saving ? t("state.saving") : getCellRecordingModeLabel(cellRecordingUi.mode)}</span>
+              <span className="toolbar-cell-recording-time">{cellRecordingUi.elapsedLabel || '00:00'}</span>
+              {cellRecordingUi.canCapture ? <button type="button" className="toolbar-cell-recording-control" data-testid="cell-recording-capture-button" aria-label={t("toolbar.captureImage")} title={t("toolbar.captureImage")} onClick={onCaptureCellRecordingImage}>
+                  <LucideIcon size={14}>
+                    <circle cx="12" cy="12" r="3.5" />
+                    <path d="M5 7h3l1.3-2h5.4L16 7h3v12H5z" />
+                  </LucideIcon>
+                </button> : null}
+              {cellRecordingUi.canStop ? <button type="button" className="toolbar-cell-recording-control" data-testid="cell-recording-stop-button" aria-label={t("toolbar.stopRecording")} title={t("toolbar.stopRecording")} onClick={onStopCellRecording}>
+                  <LucideIcon size={14}>
+                    <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                  </LucideIcon>
+                </button> : null}
+              {cellRecordingUi.canCancel ? <button type="button" className="toolbar-cell-recording-control" data-testid="cell-recording-cancel-button" aria-label={t("toolbar.cancelRecording")} title={t("toolbar.cancelRecording")} onClick={onCancelCellRecording}>
+                  <LucideIcon size={14}>
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </LucideIcon>
+                </button> : null}
+            </div> : <>
+              <button id="record-cell" type="button" data-testid="record-cell-button" aria-label={t("toolbar.recordIntoCell")} title={t("toolbar.recordIntoCell")} aria-expanded={cellRecordingMenuOpen ? 'true' : 'false'} aria-haspopup="menu" disabled={cellRecordingUi.canOpenMenu === false} onMouseDown={preventToolbarFocusSteal} onClick={() => setCellRecordingMenuOpen(current => {
+            if (!current) announceToolbarMenuOpen('cellRecording');
+            return !current;
+          })}>
+                <LucideIcon size={16}>
+                  <circle cx="12" cy="12" r="6.25" />
+                </LucideIcon>
+              </button>
+              {cellRecordingMenuOpen ? <ToolbarDropdownPopover className="toolbar-cell-recording-popover" onClick={handleCellRecordingPopoverClick}>
+                  {CELL_RECORDING_OPTIONS.map(option => <ToolbarDropdownOption key={option.mode} className="toolbar-cell-recording-option" data-recording-mode={option.mode}>
+                      <LucideIcon size={16}>
+                        {renderCellRecordingOptionIcon(option.icon)}
+                      </LucideIcon>
+                      <span className="toolbar-cell-recording-option-title">{t(option.menuLabelKey || option.labelKey)}</span>
+                    </ToolbarDropdownOption>)}
+                </ToolbarDropdownPopover> : null}
+            </>}
+        </div>
       </div>
       <div id="region-recording-controls" className="formula-cluster formula-cluster-format region-recording-controls" hidden={!formulaBarUi.regionRecordingUi?.visible}>
         <button id="record-region" type="button" data-testid="record-region-button" aria-label={t("action.recordRegion")} title={t("action.recordRegion")} hidden={!formulaBarUi.regionRecordingUi?.visible} disabled={formulaBarUi.regionRecordingUi?.canRecord === false} onClick={onHandleRegionRecording}>

@@ -54,8 +54,8 @@ Use examples as shapes. Replace sample cell names with your workbook names.
   Examples: `=IF(@risk_score > 80, "Escalate", "Monitor")`, `=IF(@approved, @draft_reply, "Waiting for approval")`.
 - `=IFERROR(value, fallback)` - returns fallback when the value resolves to an error-like result.
   Examples: `=IFERROR(@generated_summary, "Summary failed. Check source notes.")`, `=IFERROR(XLOOKUP(@AccountId, @AccountIds, @Owners, "Owner not found"), "Check account table")`.
-- `=IMAGE(prompt)` - generates an image attachment when the active AI provider supports image generation.
-  Examples: `=IMAGE("Clean product mockup on white background for a billing dashboard")`, `=IMAGE("Square social post image for a renewal risk workflow")`.
+- `=IMAGE(prompt, [referenceImage])` - generates an image attachment when the active AI provider supports image generation. When the second argument is an `@image` attachment, supported providers use it as the reference image and treat the prompt as edit instructions.
+  Examples: `=IMAGE("Clean product mockup on white background for a billing dashboard")`, `=IMAGE("Change the background to a white studio", @product_photo)`.
 - `=INDEX(range, rowNumber, [columnNumber])` - returns a value from a range by 1-based row and optional column index.
   Examples: `=INDEX(@TopAccounts, 1)`, `=INDEX(@TopAccounts, 1, 3)`.
 - `=INTERACT(formula, [system_prompt])` - runs a formula through an interactive review chat before returning the final confirmed result. [Подробнее >>](./ai-operator-formulas.md#interact)

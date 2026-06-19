@@ -107,19 +107,6 @@ export function getStorageGridBounds(app, workbookSnapshot) {
     var sheetCols = Number(sheetEntry.cols && sheetEntry.cols.count) || 0;
     if (sheetRows > maxRow) maxRow = sheetRows;
     if (sheetCols > maxCol) maxCol = sheetCols;
-    var cells =
-      sheetEntry.cells && typeof sheetEntry.cells === 'object'
-        ? sheetEntry.cells
-        : {};
-    for (var cellId in cells) {
-      if (!Object.prototype.hasOwnProperty.call(cells, cellId)) continue;
-      var match = /^([A-Za-z]+)([0-9]+)$/.exec(String(cellId).toUpperCase());
-      if (!match) continue;
-      var col = app.formulaEngine.columnLabelToIndex(String(match[1]).toUpperCase());
-      var row = parseInt(match[2], 10);
-      if (!isNaN(col) && col > maxCol) maxCol = col;
-      if (!isNaN(row) && row > maxRow) maxRow = row;
-    }
   }
   return { maxRow: maxRow, maxCol: maxCol };
 }

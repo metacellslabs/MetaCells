@@ -137,6 +137,8 @@ export const AI_PROVIDER_JOB_STATUSES = Object.freeze({
   QUEUED: 'queued',
   PROCESSING: 'processing',
   DONE: 'done',
+  COMPLETED: 'completed',
+  READY: 'ready',
   FAILED: 'failed',
   CANCELLED: 'cancelled',
   UNKNOWN: 'unknown',
@@ -247,6 +249,7 @@ export const AI_PROVIDER_IDS = Object.freeze({
   BEDROCK: 'bedrock',
   LM_STUDIO: 'lm-studio',
   OLLAMA: 'ollama',
+  METACELLS_MEDIA_SERVER: 'metacells-media-server',
 });
 
 export const AI_PROVIDER_TYPES = Object.freeze({
@@ -261,7 +264,7 @@ export const AI_PROVIDER_TYPES = Object.freeze({
   LM_STUDIO: 'lm_studio',
   IMAGE_GENERATOR: 'image_generator',
   LTX_VIDEO: 'ltx_video',
-  LTX_VIDEO_GENERATOR: 'ltx_video_generator',
+  METACELLS_MEDIA_SERVER: 'metacells_media_server',
 });
 
 export const AI_MESSAGE_PART_TYPES = Object.freeze({

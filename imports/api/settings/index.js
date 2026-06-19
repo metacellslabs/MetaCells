@@ -27,7 +27,7 @@ import {
   INTERNAL_URL_PARSE_BASE,
   getPublicAppBaseUrl,
 } from '../../../lib/service-defaults.js';
-import { isDesktopRuntime } from '../../../lib/runtime-env.js';
+import { isDesktopRuntime, isLocalWebRuntime } from '../../../lib/runtime-env.js';
 import {
   getVoiceCallFeatureDisabledMessage,
   isVoiceCallFeatureEnabled,
@@ -57,6 +57,9 @@ export const DEFAULT_LM_STUDIO_PROVIDER =
 const DESKTOP_LOCAL_AI_PROVIDER_IDS = new Set([
   AI_PROVIDER_IDS.LM_STUDIO,
   AI_PROVIDER_IDS.OLLAMA,
+]);
+const LOCAL_WEB_AI_PROVIDER_IDS = new Set([
+  AI_PROVIDER_IDS.METACELLS_MEDIA_SERVER,
 ]);
 const DEFAULT_MARKETPLACE_URL = 'https://hub.metacells.dev';
 export const DEFAULT_HUB_PUBLISH_SETTINGS = {
@@ -96,6 +99,14 @@ export const DEFAULT_AI_PROVIDER_DEFAULTS = {
     modelId: '',
   },
   audioGeneration: {
+    providerId: '',
+    modelId: '',
+  },
+  musicGeneration: {
+    providerId: '',
+    modelId: '',
+  },
+  contentCreation: {
     providerId: '',
     modelId: '',
   },
@@ -286,10 +297,13 @@ const CAPABILITY_ALIASES = {
   text2image: ['text2image', 'imageGeneration'],
   text2video: ['text2video', 'videoGeneration'],
   text2audio: ['text2audio', 'audioGeneration'],
+  text2music: ['text2music', 'musicGeneration'],
   text2embedding: ['text2embedding', 'embeddingGeneration'],
   imageGeneration: ['imageGeneration', 'text2image'],
   videoGeneration: ['videoGeneration', 'text2video'],
   audioGeneration: ['audioGeneration', 'text2audio'],
+  musicGeneration: ['musicGeneration', 'text2music'],
+  contentCreation: ['contentCreation'],
   embeddingGeneration: ['embeddingGeneration', 'text2embedding'],
 };
 
@@ -529,7 +543,14 @@ function applyLiveCatalogToCapabilities(capabilities, liveModelCatalog, provider
     return nextCapabilities;
   }
 
-  ['image2text', 'imageGeneration', 'videoGeneration', 'audioGeneration'].forEach((key) => {
+  [
+    'image2text',
+    'imageGeneration',
+    'videoGeneration',
+    'audioGeneration',
+    'musicGeneration',
+    'contentCreation',
+  ].forEach((key) => {
     const config = getProviderCapabilityConfig({ capabilities: nextCapabilities }, key);
     const supportedModels = capabilityModelIdsFromCatalog(catalog, key);
     if ((!config || typeof config !== 'object') && !supportedModels.length) return;
@@ -674,10 +695,18 @@ function normalizeInstalledProviderPackageRecord(definition, runtimeState) {
 
 function filterAIProvidersForSettingsRuntime(providers, options = {}) {
   const includeDesktopLocalProviders = options.includeDesktopLocalProviders === true;
+  const includeLocalWebProviders = options.includeLocalWebProviders === true;
   return (Array.isArray(providers) ? providers : []).filter((provider) => {
     const providerId = String((provider && provider.id) || '').trim();
     if (!providerId) return false;
     if (!includeDesktopLocalProviders && DESKTOP_LOCAL_AI_PROVIDER_IDS.has(providerId)) {
+      return false;
+    }
+    if (
+      !includeDesktopLocalProviders &&
+      !includeLocalWebProviders &&
+      LOCAL_WEB_AI_PROVIDER_IDS.has(providerId)
+    ) {
       return false;
     }
     return true;
@@ -690,6 +719,7 @@ async function listAvailableAIProviders(options = {}) {
   );
   const visibilityOptions = {
     includeDesktopLocalProviders: options.includeDesktopLocalProviders === true,
+    includeLocalWebProviders: options.includeLocalWebProviders === true,
   };
   try {
     const { ProviderPackageDefinitions, ProviderRuntimeStates } = await import('../provider-packages/index.js');
@@ -907,6 +937,9 @@ async function getNormalizedSettingsDoc(rawSettings, options = {}) {
     includeDesktopLocalProviders:
       options.includeDesktopLocalProviders === true ||
       (!publicSettingsPayload && isDesktopRuntime()),
+    includeLocalWebProviders:
+      options.includeLocalWebProviders === true ||
+      (!publicSettingsPayload && isLocalWebRuntime()),
   });
   const aiProviderModelCatalogs = normalizeProviderModelCatalogs(
     settings.aiProviderModelCatalogs,
@@ -1093,6 +1126,18 @@ function normalizeDefaultAIProviders(defaultAIProviders, catalog, activeAIProvid
     audioGeneration: normalizeDefaultAIProviderSelection(
       source.audioGeneration,
       'audioGeneration',
+      catalog,
+      activeAIProviderId,
+    ),
+    musicGeneration: normalizeDefaultAIProviderSelection(
+      source.musicGeneration,
+      'musicGeneration',
+      catalog,
+      activeAIProviderId,
+    ),
+    contentCreation: normalizeDefaultAIProviderSelection(
+      source.contentCreation,
+      'contentCreation',
       catalog,
       activeAIProviderId,
     ),
@@ -2076,6 +2121,7 @@ registerMethods({
       await getNormalizedSettingsDoc(doc, {
         publicSettingsPayload: true,
         includeDesktopLocalProviders: isDesktopRuntime(),
+        includeLocalWebProviders: isLocalWebRuntime(),
       }),
     );
     const userId = getSettingsContextUserId(this);
@@ -2345,10 +2391,21 @@ registerMethods({
         providerId: Match.Maybe(String),
         modelId: Match.Maybe(String),
       },
+      musicGeneration: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
+      contentCreation: {
+        providerId: Match.Maybe(String),
+        modelId: Match.Maybe(String),
+      },
     });
 
     const current = await getSettingsDoc(this);
-    const availableProviders = await listAvailableAIProviders();
+    const availableProviders = await listAvailableAIProviders({
+      includeDesktopLocalProviders: isDesktopRuntime(),
+      includeLocalWebProviders: isLocalWebRuntime(),
+    });
     const aiProviderModelCatalogs = normalizeProviderModelCatalogs(
       current && current.aiProviderModelCatalogs,
     );

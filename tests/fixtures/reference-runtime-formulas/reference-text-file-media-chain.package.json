@@ -1,0 +1,359 @@
+{
+  "manifest": {
+    "format": "metacells-virtual-formula-package",
+    "version": 1,
+    "id": "reference_text_file_media_chain",
+    "packageVersion": 1,
+    "packageRevisionId": "sha1:5d7cce57f5dfbbb2e94214918a593c38031691f1",
+    "formulaVersion": "1",
+    "snapshotFormatVersion": 1,
+    "title": "Reference Text File Media Chain",
+    "exportedAt": "2026-06-19T00:00:00.000Z",
+    "description": "Regression package for self-contained runtime formulas with text input, file resource, AI values, AI list, PDF, IMAGE, VIDEO, and WEBSITE output.",
+    "tags": [
+      "reference",
+      "runtime-formula",
+      "media-chain"
+    ]
+  },
+  "definition": {
+    "id": "reference_text_file_media_chain",
+    "name": "REFERENCE_TEXT_FILE_MEDIA_CHAIN",
+    "title": "Reference Text File Media Chain",
+    "version": 1,
+    "formulaVersion": "1",
+    "packageRevisionId": "sha1:5d7cce57f5dfbbb2e94214918a593c38031691f1",
+    "previousRevisionId": "",
+    "snapshotFormatVersion": 1,
+    "selfContained": true,
+    "description": "Accepts caller text and a file, then exercises AI text, list, PDF, image, video, and website cells inside a portable runtime formula snapshot.",
+    "inputs": [
+      {
+        "id": "input-1",
+        "name": "Text brief",
+        "type": "string",
+        "required": true,
+        "description": "Caller-provided text prompt or brief.",
+        "defaultValue": null
+      }
+    ],
+    "outputs": [
+      {
+        "id": "output-1",
+        "name": "Website",
+        "type": "cell",
+        "required": true,
+        "description": "Generated WEBSITE attachment cell.",
+        "defaultValue": null
+      }
+    ],
+    "sourceRoles": [],
+    "resourceRoles": [
+      {
+        "id": "file-1",
+        "label": "Source file",
+        "kind": "resource",
+        "required": true,
+        "multiplicity": "one",
+        "bindingMode": "cell-attachment",
+        "acceptedMimeTypes": [
+          "text/plain",
+          "application/pdf",
+          "image/png",
+          "image/jpeg"
+        ],
+        "capabilities": [],
+        "schema": [],
+        "description": "Caller-provided source file used by the formula chain."
+      }
+    ],
+    "bundledResources": [],
+    "configurableCells": [],
+    "requiredChannels": [],
+    "capabilities": [],
+    "defaults": {
+      "runtimeDefinitionCell": {
+        "sheetId": "sheet-1",
+        "cellId": "J2"
+      },
+      "runtimeInputCells": [
+        {
+          "sheetId": "sheet-1",
+          "cellId": "A2"
+        }
+      ],
+      "portableInputRefs": [
+        {
+          "kind": "local-cell",
+          "sheetId": "sheet-1",
+          "sheetName": "Reference Formula",
+          "cellId": "A2",
+          "token": "@A2"
+        }
+      ],
+      "runtimeResourceCells": [
+        {
+          "roleId": "file-1",
+          "sheetId": "sheet-1",
+          "cellId": "F2",
+          "mode": "install"
+        }
+      ],
+      "runtimeOutput": {
+        "kind": "cell",
+        "sheetId": "sheet-1",
+        "cellId": "H2",
+        "sourceCellId": "H2"
+      },
+      "runtimeOutputs": [
+        {
+          "kind": "cell",
+          "sheetId": "sheet-1",
+          "cellId": "H2",
+          "sourceCellId": "H2"
+        }
+      ],
+      "portableOutputRef": {
+        "kind": "local-cell",
+        "sheetId": "sheet-1",
+        "sheetName": "Reference Formula",
+        "cellId": "H2",
+        "token": "@H2"
+      },
+      "portableOutputRefs": [
+        {
+          "kind": "local-cell",
+          "sheetId": "sheet-1",
+          "sheetName": "Reference Formula",
+          "cellId": "H2",
+          "token": "@H2"
+        }
+      ],
+      "portableExecution": {
+        "kind": "cell",
+        "formulaName": "WEBSITE",
+        "sourceRef": {
+          "kind": "local-cell",
+          "sheetId": "sheet-1",
+          "sheetName": "Reference Formula",
+          "cellId": "H2",
+          "token": "@H2"
+        },
+        "rawSource": "=WEBSITE(\"Build a concise landing page from brief @@B2, checklist @@C2, PDF @@D2, image @@E2, video @@G2, and source file @@F2.\", [@B2,@C2,@D2,@E2,@G2,@F2])"
+      },
+      "portableWorkbookSnapshot": {
+        "version": 1,
+        "snapshotFormatVersion": 1,
+        "complete": true,
+        "tabs": [
+          {
+            "id": "sheet-1",
+            "name": "Reference Formula",
+            "type": "sheet"
+          }
+        ],
+        "namedRefs": {
+          "reference_text": {
+            "sheetId": "sheet-1",
+            "cellId": "A2"
+          },
+          "reference_file": {
+            "sheetId": "sheet-1",
+            "cellId": "F2"
+          },
+          "reference_website": {
+            "sheetId": "sheet-1",
+            "cellId": "H2"
+          }
+        },
+        "cells": [
+          {
+            "sheetId": "sheet-1",
+            "cellId": "A2",
+            "role": "input",
+            "source": "Sample launch brief",
+            "displayPreview": "Sample launch brief",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "F2",
+            "role": "resource",
+            "source": "__ATTACHMENT__:{\"name\":\"reference-input.txt\",\"type\":\"text/plain\",\"content\":\"Reference input file for exported formula regression. It describes source material attached by the caller.\",\"encoding\":\"utf8\"}",
+            "displayPreview": "reference-input.txt",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "B2",
+            "role": "derived",
+            "source": "=AI(\"Summarize the caller text @@A2 and attached file @@F2 as a reusable production brief.\")",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "C2",
+            "role": "derived",
+            "source": "=LISTAI(\"Turn this production brief into exactly five checklist items: @@B2\")",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "D2",
+            "role": "derived",
+            "source": "=PDF(\"reference-brief.pdf\", @@B2)",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "E2",
+            "role": "derived",
+            "source": "=IMAGE(\"Create a clean editorial cover image for this brief: @@B2. Use the attached source context @@F2.\")",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "G2",
+            "role": "derived",
+            "source": "=VIDEO(\"Create a short social preview from this brief @@B2 and image @@E2\", @E2, 4)",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "H2",
+            "role": "output",
+            "source": "=WEBSITE(\"Build a concise landing page from brief @@B2, checklist @@C2, PDF @@D2, image @@E2, video @@G2, and source file @@F2.\", [@B2,@C2,@D2,@E2,@G2,@F2])",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          },
+          {
+            "sheetId": "sheet-1",
+            "cellId": "J2",
+            "role": "definition",
+            "source": "=NEWFORMULA(\"REFERENCE_TEXT_FILE_MEDIA_CHAIN\", [@A2,@F2], @H2)",
+            "displayPreview": "",
+            "meta": null,
+            "versionInfo": {
+              "sourceVersion": 1,
+              "dependencyVersion": 1,
+              "dependencySignature": ""
+            }
+          }
+        ]
+      }
+    },
+    "executionGraph": {
+      "version": 1,
+      "nodes": [
+        {
+          "id": "capture-inputs",
+          "kind": "capture-inputs",
+          "label": "capture-inputs",
+          "dependsOn": [],
+          "nodeRef": "",
+          "config": {
+            "inputCount": 1
+          }
+        },
+        {
+          "id": "eval-output-source",
+          "kind": "eval-cell",
+          "label": "eval-output-source",
+          "dependsOn": [
+            "capture-inputs"
+          ],
+          "nodeRef": "",
+          "config": {
+            "sheetId": "sheet-1",
+            "cellId": "H2",
+            "role": "output-cell"
+          }
+        },
+        {
+          "id": "await-external",
+          "kind": "await-external",
+          "label": "await-external",
+          "dependsOn": [
+            "eval-output-source"
+          ],
+          "nodeRef": "",
+          "config": {}
+        },
+        {
+          "id": "materialize-output",
+          "kind": "materialize-output",
+          "label": "materialize-output",
+          "dependsOn": [
+            "await-external"
+          ],
+          "nodeRef": "",
+          "config": {
+            "outputKind": "cell"
+          }
+        },
+        {
+          "id": "finalize",
+          "kind": "finalize",
+          "label": "finalize",
+          "dependsOn": [
+            "materialize-output"
+          ],
+          "nodeRef": "",
+          "config": {}
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "authorName": "",
+    "authorId": "",
+    "sourceWorkbookId": "reference-runtime-formula-fixture",
+    "sourceSheetId": "sheet-1",
+    "sourceWorkbookVersion": 0
+  }
+}

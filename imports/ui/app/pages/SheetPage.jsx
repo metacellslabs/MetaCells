@@ -100,6 +100,35 @@ function focusWorkbookCell(app, cellId, behavior = 'smooth') {
   }
   return !!(input || cell);
 }
+function isVisibleEscapeOverlay(element) {
+  if (!element || element.hidden || element.getAttribute('aria-hidden') === 'true') {
+    return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(element);
+    if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return typeof element.getClientRects !== 'function' || element.getClientRects().length > 0;
+}
+function shouldSkipWorkbookSidebarEscape(event) {
+  if (!event || event.defaultPrevented || event.key !== 'Escape') return true;
+  if (typeof document !== 'undefined' && document.fullscreenElement) return true;
+  const target = event.target && event.target.nodeType === 1 ? event.target : null;
+  if (target && typeof target.closest === 'function') {
+    if (target.closest('.app-dialog-overlay, [role="dialog"], .attachment-content-overlay, .fullscreen-overlay, .cell-editor-overlay')) {
+      return true;
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const activeOverlays = document.querySelectorAll(
+      '.app-dialog-overlay, .attachment-content-overlay, .interact-panel__artifact-fullscreen-overlay, .fullscreen-overlay, .cell-editor-overlay, [role="dialog"]',
+    );
+    for (const overlay of activeOverlays) {
+      if (isVisibleEscapeOverlay(overlay)) return true;
+    }
+  }
+  return false;
+}
 export function SheetPage({
   sheetId: sheetIdProp,
   initialTabId: initialTabIdProp,
@@ -132,6 +161,7 @@ export function SheetPage({
   });
   const [workbookName, setWorkbookName] = useState('');
   const [workbookUiState, setWorkbookUiState] = useState(null);
+  const [workbookViewMode, setWorkbookViewMode] = useState('grid');
   const [isCellInspectorOpen, setIsCellInspectorOpen] = useState(false);
   const [activeWorkbookSidebar, setActiveWorkbookSidebar] = useState('');
   const [isRenaming, setIsRenaming] = useState(false);
@@ -611,6 +641,32 @@ export function SheetPage({
       }
     };
   }, []);
+  const isAssistantSidebarActive = activeWorkbookSidebar === 'assistant' && isAssistantPanelOpen;
+  const isApprovalsSidebarActive = activeWorkbookSidebar === 'approvals' && approvals.isApprovalSidebarOpen;
+  const isCellInspectorSidebarActive = activeWorkbookSidebar === 'inspector' && isCellInspectorOpen;
+  const isCellGraphViewActive = workbookViewMode === 'graph';
+  const isWorkbookSidebarOpen = isAssistantSidebarActive || isApprovalsSidebarActive || isCellInspectorSidebarActive;
+  useEffect(() => {
+    if (!isWorkbookSidebarOpen) return undefined;
+    const handleKeyDown = event => {
+      if (shouldSkipWorkbookSidebarEscape(event)) return;
+      if (activeWorkbookSidebar === 'assistant') {
+        if (appRef.current && typeof appRef.current.hideAssistantPanel === 'function') {
+          appRef.current.hideAssistantPanel();
+        }
+      } else if (activeWorkbookSidebar === 'approvals') {
+        approvals.handleCloseApprovalSidebar();
+      } else if (activeWorkbookSidebar === 'inspector') {
+        setIsCellInspectorOpen(false);
+      } else {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [activeWorkbookSidebar, approvals.handleCloseApprovalSidebar, isWorkbookSidebarOpen]);
   if (isLoading) {
     return <main className="sheet-loading">{t("sheet.loadingMetacell")}</main>;
   }
@@ -935,8 +991,32 @@ export function SheetPage({
   const handleToggleCellInspector = () => {
     setIsCellInspectorOpen(open => !open);
   };
+  const handleToggleCellGraphView = () => {
+    setWorkbookViewMode(mode => mode === 'graph' ? 'grid' : 'graph');
+  };
   const handleCloseCellInspector = () => {
     setIsCellInspectorOpen(false);
+  };
+  const handleSelectGraphCell = cellId => {
+    const app = appRef.current;
+    const targetCellId = normalizeCellLinkTarget(cellId);
+    if (!app || !targetCellId) return;
+    if (typeof app.ensureGridCapacityForCellIds === 'function') {
+      app.ensureGridCapacityForCellIds([targetCellId]);
+    }
+    const input = typeof app.getCellInput === 'function' ? app.getCellInput(targetCellId) : app.inputById ? app.inputById[targetCellId] : null;
+    if (input && typeof app.setActiveInput === 'function') {
+      app.setActiveInput(input);
+    } else {
+      app.activeCellId = targetCellId;
+    }
+    if (typeof app.publishUiState === 'function') {
+      app.publishUiState({
+        immediate: true
+      });
+    }
+    setIsCellInspectorOpen(true);
+    setActiveWorkbookSidebar('inspector');
   };
   const handleToggleFormulaTrackerPanel = () => {
     if (!appRef.current || typeof appRef.current.toggleFormulaTrackerPanel !== 'function') {
@@ -986,21 +1066,41 @@ export function SheetPage({
     }
     appRef.current.downloadRegionRecording();
   };
-  const isAssistantSidebarActive = activeWorkbookSidebar === 'assistant' && isAssistantPanelOpen;
-  const isApprovalsSidebarActive = activeWorkbookSidebar === 'approvals' && approvals.isApprovalSidebarOpen;
-  const isCellInspectorSidebarActive = activeWorkbookSidebar === 'inspector' && isCellInspectorOpen;
-  const isWorkbookSidebarOpen = isAssistantSidebarActive || isApprovalsSidebarActive || isCellInspectorSidebarActive;
+  const handleStartCellRecording = mode => {
+    if (!appRef.current || typeof appRef.current.startCellRecording !== 'function') {
+      return;
+    }
+    appRef.current.startCellRecording(mode);
+  };
+  const handleStopCellRecording = () => {
+    if (!appRef.current || typeof appRef.current.stopCellRecording !== 'function') {
+      return;
+    }
+    appRef.current.stopCellRecording();
+  };
+  const handleCaptureCellRecordingImage = () => {
+    if (!appRef.current || typeof appRef.current.captureCellRecordingImage !== 'function') {
+      return;
+    }
+    appRef.current.captureCellRecordingImage();
+  };
+  const handleCancelCellRecording = () => {
+    if (!appRef.current || typeof appRef.current.cancelCellRecording !== 'function') {
+      return;
+    }
+    appRef.current.cancelCellRecording();
+  };
   return <Suspense fallback={<main className="sheet-loading">{t("sheet.loadingWorkbookUI")}</main>}>
-      <div className={`sheet-page-shell${publishedMode ? ' is-published-report' : ''}${isWorkbookSidebarOpen ? ' is-workbook-sidebar-open' : ''}`}>
+      <div className={`sheet-page-shell${publishedMode ? ' is-published-report' : ''}${isWorkbookSidebarOpen ? ' is-workbook-sidebar-open' : ''}${isCellGraphViewActive ? ' is-cell-graph-view' : ''}`}>
         <header className="sheet-chrome">
           <div className="formula-bar">
-            <SheetFormulaBarMainRow workbookName={workbookName} currentWorkbookName={sheet && sheet.name ? sheet.name : ''} setWorkbookName={setWorkbookName} commitWorkbookRename={commitWorkbookRename} isRenaming={isRenaming} sheetName={sheet && sheet.name ? sheet.name : ''} workbookUiState={workbookUiState} onUpdateAI={handleUpdateAI} onRetryStuckCells={handleRetryStuckCells} retryStuckUiState={retryStuckUiState} onOpenHelp={onOpenHelp} onToggleNamedCellJumpPicker={handleToggleNamedCellJumpPicker} onNavigateToNamedCell={handleNavigateToNamedCell} onToggleAIModePicker={handleToggleAIModePicker} onApplyAIMode={handleApplyAIMode} onToggleDisplayModePicker={handleToggleDisplayModePicker} onApplyDisplayMode={handleApplyDisplayMode} onToggleAssistantPanel={handleToggleAssistantPanel} onToggleCellInspector={handleToggleCellInspector} isCellInspectorOpen={isCellInspectorOpen} onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel} onOpenCalculationIssues={handleOpenCalculationIssues} activeVirtualFormulaUi={publishFlow.activeVirtualFormulaUi} onOpenApprovals={approvals.handleToggleApprovalSidebar} approvalsCount={approvals.approvalRequests.length} approvalsPulseKey={approvals.approvalBadgePulseKey} showAccountMenu={!publishedMode} />
-            <SheetFormulaBarFormatRow workbookUiState={workbookUiState} bgColorCustomValue={bgColorCustomValue} setBgColorCustomValue={setBgColorCustomValue} onAttachFileClick={handleToolbarAttachFileClick} onUndo={handleUndo} onRedo={handleRedo} onPaintFormat={handlePaintFormat} onPrint={handlePrint} onToggleCellFormatPicker={handleToggleCellFormatPicker} onApplyCellFormat={handleApplyCellFormat} onAdjustDecimalPlaces={handleAdjustDecimalPlaces} onApplyCellAlign={handleApplyCellAlign} onToggleCellBordersPicker={handleToggleCellBordersPicker} onApplyCellBordersPreset={handleApplyCellBordersPreset} onToggleBgColorPicker={handleToggleBgColorPicker} onApplyCellBgColor={handleApplyCellBgColor} onAdjustFontSize={handleAdjustFontSize} onToggleCellFontFamilyPicker={handleToggleCellFontFamilyPicker} onApplyCellFontFamily={handleApplyCellFontFamily} onToggleCellWrap={handleToggleCellWrap} onToggleCellBold={handleToggleCellBold} onToggleCellItalic={handleToggleCellItalic} onToggleSelectionLock={handleToggleSelectionLock} onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel} onApplyAIResultMode={handleApplyAIResultMode} onApplyAttachmentProviderSelection={handleApplyAttachmentProviderSelection} onApplyAttachmentModelSelection={handleApplyAttachmentModelSelection} onApplyChannelBindingSelection={handleApplyChannelBindingSelection} onClearChannelBindingSelection={handleClearChannelBindingSelection} onHandleRegionRecording={handleRegionRecording} onDownloadRegionRecording={handleDownloadRegionRecording} />
-            <SheetFormulaBarGridInputRow workbookUiState={workbookUiState} onToggleNamedCellJumpPicker={handleToggleNamedCellJumpPicker} onNavigateToNamedCell={handleNavigateToNamedCell} />
+            <SheetFormulaBarMainRow workbookName={workbookName} currentWorkbookName={sheet && sheet.name ? sheet.name : ''} setWorkbookName={setWorkbookName} commitWorkbookRename={commitWorkbookRename} isRenaming={isRenaming} sheetName={sheet && sheet.name ? sheet.name : ''} workbookUiState={workbookUiState} onUpdateAI={handleUpdateAI} onRetryStuckCells={handleRetryStuckCells} retryStuckUiState={retryStuckUiState} onOpenHelp={onOpenHelp} onToggleNamedCellJumpPicker={handleToggleNamedCellJumpPicker} onNavigateToNamedCell={handleNavigateToNamedCell} onToggleAIModePicker={handleToggleAIModePicker} onApplyAIMode={handleApplyAIMode} onToggleDisplayModePicker={handleToggleDisplayModePicker} onApplyDisplayMode={handleApplyDisplayMode} onToggleAssistantPanel={handleToggleAssistantPanel} onToggleCellInspector={handleToggleCellInspector} isCellInspectorOpen={isCellInspectorOpen} onToggleCellGraphView={handleToggleCellGraphView} isCellGraphViewActive={isCellGraphViewActive} onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel} onOpenCalculationIssues={handleOpenCalculationIssues} activeVirtualFormulaUi={publishFlow.activeVirtualFormulaUi} onOpenApprovals={approvals.handleToggleApprovalSidebar} approvalsCount={approvals.approvalRequests.length} approvalsPulseKey={approvals.approvalBadgePulseKey} showAccountMenu={!publishedMode} />
+            {!isCellGraphViewActive ? <SheetFormulaBarFormatRow workbookUiState={workbookUiState} bgColorCustomValue={bgColorCustomValue} setBgColorCustomValue={setBgColorCustomValue} onAttachFileClick={handleToolbarAttachFileClick} onUndo={handleUndo} onRedo={handleRedo} onPaintFormat={handlePaintFormat} onPrint={handlePrint} onToggleCellFormatPicker={handleToggleCellFormatPicker} onApplyCellFormat={handleApplyCellFormat} onAdjustDecimalPlaces={handleAdjustDecimalPlaces} onApplyCellAlign={handleApplyCellAlign} onToggleCellBordersPicker={handleToggleCellBordersPicker} onApplyCellBordersPreset={handleApplyCellBordersPreset} onToggleBgColorPicker={handleToggleBgColorPicker} onApplyCellBgColor={handleApplyCellBgColor} onAdjustFontSize={handleAdjustFontSize} onToggleCellFontFamilyPicker={handleToggleCellFontFamilyPicker} onApplyCellFontFamily={handleApplyCellFontFamily} onToggleCellWrap={handleToggleCellWrap} onToggleCellBold={handleToggleCellBold} onToggleCellItalic={handleToggleCellItalic} onToggleSelectionLock={handleToggleSelectionLock} onToggleFormulaTrackerPanel={handleToggleFormulaTrackerPanel} onApplyAIResultMode={handleApplyAIResultMode} onApplyAttachmentProviderSelection={handleApplyAttachmentProviderSelection} onApplyAttachmentModelSelection={handleApplyAttachmentModelSelection} onApplyChannelBindingSelection={handleApplyChannelBindingSelection} onClearChannelBindingSelection={handleClearChannelBindingSelection} onHandleRegionRecording={handleRegionRecording} onDownloadRegionRecording={handleDownloadRegionRecording} onStartCellRecording={handleStartCellRecording} onStopCellRecording={handleStopCellRecording} onCaptureCellRecordingImage={handleCaptureCellRecordingImage} onCancelCellRecording={handleCancelCellRecording} /> : null}
+            {!isCellGraphViewActive ? <SheetFormulaBarGridInputRow workbookUiState={workbookUiState} onToggleNamedCellJumpPicker={handleToggleNamedCellJumpPicker} onNavigateToNamedCell={handleNavigateToNamedCell} /> : null}
           </div>
         </header>
         <main className="sheet-workspace">
-          <SheetWorkbookViewport workbookUiState={workbookUiState} settings={settings} appRef={appRef} cellContentStore={cellContentStoreRef.current} approvalRequests={approvals.approvalRequests} onOpenApprovalRequest={approvals.handleOpenApprovalRequestForCell} onPublishReport={handlePublishReport} onExportPdf={handleExportPdf} />
+          <SheetWorkbookViewport workbookUiState={workbookUiState} settings={settings} appRef={appRef} cellContentStore={cellContentStoreRef.current} approvalRequests={approvals.approvalRequests} onOpenApprovalRequest={approvals.handleOpenApprovalRequestForCell} onPublishReport={handlePublishReport} onExportPdf={handleExportPdf} viewMode={workbookViewMode} onSelectGraphCell={handleSelectGraphCell} />
           <aside className={`workbook-sidebar-container${isWorkbookSidebarOpen ? ' is-open' : ''}`} aria-hidden={isWorkbookSidebarOpen ? 'false' : 'true'} aria-label={t("sheet.workbookSidebar")}>
             {isAssistantSidebarActive ? <WorkbookAssistantPanel workbookUiState={workbookUiState} appRef={appRef} /> : null}
             {isApprovalsSidebarActive ? <SheetApprovalsSidebar isOpen={true} mode={approvals.approvalSidebarMode} activeInteractionRequest={approvals.activeInteractionRequest} visibleApprovalRequests={approvals.visibleApprovalRequests} isLoadingVisibleApprovalRequests={approvals.isLoadingVisibleApprovalRequests} visibleApprovalErrorText={approvals.visibleApprovalErrorText} busyApprovalRequestId={approvals.busyApprovalRequestId} interactionDraft={approvals.interactionDraft} interactionErrorText={approvals.interactionErrorText} approvalArchiveHasMore={approvals.approvalArchiveHasMore} isLoadingMoreApprovalArchive={approvals.isLoadingMoreApprovalArchive} approvalListRef={approvals.approvalListRef} approvalCardRefs={approvals.approvalCardRefs} setInteractionDraft={approvals.setInteractionDraft} setActiveInteractionRequestId={approvals.setActiveInteractionRequestId} onSendInteractionMessage={approvals.handleSendInteractionMessage} onRespondToApprovalRequest={approvals.handleRespondToApprovalRequest} onOpenApprovalOrigin={approvals.handleOpenApprovalOrigin} onToggleApprovalArchive={approvals.handleToggleApprovalArchive} onLoadMoreApprovalArchive={approvals.handleLoadMoreApprovalArchive} onClose={approvals.handleCloseApprovalSidebar} onBackFromInteraction={approvals.handleBackFromInteraction} /> : null}

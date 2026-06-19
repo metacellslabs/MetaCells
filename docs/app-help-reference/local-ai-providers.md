@@ -22,8 +22,11 @@ Local providers still run through provider settings. Do not paste credentials, p
 | --- | --- | --- | --- |
 | LM Studio | `http://127.0.0.1:1234/v1` | Empty unless your local server requires one | Desktop model testing, model switching from a GUI, local OpenAI-compatible chat completions |
 | Ollama | `http://127.0.0.1:11434/v1` | Empty by default | Lightweight local models, CLI-managed model pulls, repeatable local text workflows |
+| MetaCells Media Server | `http://127.0.0.1:8421` | Empty unless the local media server requires a bearer token | Local image, video, music, speech, and assistant-planned media generation |
 
-Both providers are used as OpenAI-compatible endpoints. Text workflows use chat completions. Image generation is disabled for these provider definitions; use a dedicated image generation provider for `=IMAGE(...)`.
+LM Studio and Ollama are used as OpenAI-compatible endpoints. Text workflows use chat completions. Image generation is disabled for these provider definitions; use a dedicated image generation provider or MetaCells Media Server for media formulas such as `=IMAGE(...)`, `=VIDEO(...)`, `=MUSIC(...)`, `=SAY(...)`, and `=CREATE_CONTENT(...)`.
+
+`=IMAGE(prompt, @image)` reference-image editing is currently enabled for OpenAI and Gemini image providers. Local Image Generator and MetaCells Media Server image generation use their text-to-image request paths unless their local API contract is extended to accept reference images.
 
 ## Configure LM Studio
 
@@ -53,6 +56,26 @@ Both providers are used as OpenAI-compatible endpoints. Text workflows use chat 
 10. Use `Test`.
 11. Save and activate the provider.
 
+## Configure MetaCells Media Server
+
+1. Start the local MetaCells AI Media Server.
+2. Open `Settings`.
+3. Open `AI providers`.
+4. Select `MetaCells Media Server`.
+5. Set `Base URL` to `http://127.0.0.1:8421` unless your server uses a different host or port.
+6. Leave `Bearer token` empty unless the local server requires one.
+7. Save the provider.
+8. In capability defaults, select MetaCells Media Server for the media capabilities you want to use.
+
+Useful formulas:
+
+```text
+=VIDEO("10 second product reveal with sound")
+=MUSIC("30 second upbeat synth intro with light drums")
+=SAY("Welcome to the weekly update.")
+=CREATE_CONTENT("Use this first frame and make a short video with sound", @frame)
+```
+
 ## Use In Workbooks
 
 After activation, normal AI prompt cells and text AI formulas use the active local provider when the capability matches.
@@ -63,7 +86,7 @@ Example:
 Summarize @source_notes into decisions, risks, and next actions.
 ```
 
-Use local providers for draft-heavy text work. Use hosted providers when you need stronger reasoning, managed reliability, specific model features, vision support, or image/video/audio generation.
+Use LM Studio and Ollama for draft-heavy text work. Use MetaCells Media Server for local media generation when the media server is running. Use hosted providers when you need stronger reasoning, managed reliability, specific model features, or managed media generation.
 
 ## Troubleshooting
 
@@ -73,6 +96,7 @@ Use local providers for draft-heavy text work. Use hosted providers when you nee
 - `No models found`: pull or download a model first, then use `Load models`.
 - Desktop app cannot reach the provider: if the backend runs in Docker or another isolated runtime, replace `127.0.0.1` with a host reachable from that runtime.
 - Image formulas do not use LM Studio or Ollama: these local provider definitions do not enable image generation.
+- MetaCells Media Server formulas stay pending or fail: confirm the media server is running, the base URL matches its host and port, and any required bearer token is saved in Settings.
 
 ## Related Docs
 

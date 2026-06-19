@@ -297,6 +297,10 @@ export function initializeSpreadsheetAppState(app, opts) {
   app.handleAttachmentPreviewMouseOut = null;
   app.handleAttachmentPreviewScroll = null;
   app.handleAttachmentContentOverlayKeydown = null;
+  app.cellRecordingState = null;
+  app.cellRecordingTimer = null;
+  app.cellRecordingPreviewOverlay = null;
+  app.cellRecordingPreviewVideo = null;
   app.undoStack = [];
   app.redoStack = [];
   app.maxHistoryEntries = 100;

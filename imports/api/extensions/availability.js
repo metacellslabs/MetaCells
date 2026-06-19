@@ -42,8 +42,11 @@ const FORMULA_PACKAGE_BY_NAME = {
 
   AUDIO: 'metacells.formulas.ai-media',
   BRAINSTORM: 'metacells.formulas.ai-workflows',
+  CREATE_CONTENT: 'metacells.formulas.ai-media',
   IMAGE: 'metacells.formulas.ai-media',
+  MUSIC: 'metacells.formulas.ai-media',
   PERSON: 'metacells.formulas.ai-workflows',
+  SAY: 'metacells.formulas.ai-media',
   SPEAK: 'metacells.formulas.ai-media',
   VIDEO: 'metacells.formulas.ai-media',
 

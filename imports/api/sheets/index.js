@@ -124,6 +124,7 @@ export {
   checkCellRunTokenForWorkbook,
 } from './cell-run-token.js';
 import {
+  enqueueAIChatRequestAccepted,
   notifyQueuedSheetDependenciesChanged,
   registerAIQueueSheetRuntimeHooks,
   enqueueAIChatRequest,
@@ -166,7 +167,7 @@ import {
   isSelectFormulaRaw,
   parseSelectDisplayValue,
 } from '../../engine/formulas/select-runtime.js';
-import { GRID_COLS, GRID_ROWS } from '../../engine/constants.js';
+import { AI_MODE, GRID_COLS, GRID_ROWS } from '../../engine/constants.js';
 import { buildAttachmentLinksMarkdown } from '../channels/mentioning.js';
 import { createServerCellUpdateProfiler } from '../../lib/cell-update-profile.js';
 import {
@@ -4741,6 +4742,78 @@ async function registerRuntimeScheduleFormulaInvocation(runtimeMeta, context = {
   return result;
 }
 
+function buildWorkbookFromPortableSnapshot(snapshotValue) {
+  const snapshot = snapshotValue && typeof snapshotValue === 'object' ? snapshotValue : {};
+  const tabs = Array.isArray(snapshot.tabs)
+    ? snapshot.tabs.map((tab, index) => ({
+        id: String(tab && tab.id ? tab.id : `sheet-${index + 1}`).trim(),
+        name: String(tab && tab.name ? tab.name : `Sheet ${index + 1}`).trim(),
+        type: String(tab && tab.type ? tab.type : 'sheet').trim(),
+      }))
+    : [];
+  const workbook = {
+    version: 1,
+    activeTabId: tabs[0] && tabs[0].id ? tabs[0].id : 'sheet-1',
+    aiMode: AI_MODE.auto,
+    tabs: tabs.length ? tabs : [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {},
+    namedCells:
+      snapshot.namedRefs && typeof snapshot.namedRefs === 'object'
+        ? { ...snapshot.namedRefs }
+        : {},
+    dependencyGraph: createEmptyRuntimeDependencyGraph('portable-formula-snapshot'),
+    caches: {},
+    globals: {},
+  };
+  const ensureSheet = (sheetId) => {
+    const normalizedSheetId = String(sheetId || '').trim() || 'sheet-1';
+    if (!workbook.sheets[normalizedSheetId]) {
+      workbook.sheets[normalizedSheetId] = {
+        cells: {},
+        columnWidths: {},
+        rowHeights: {},
+        reportContent: '',
+      };
+    }
+    if (!workbook.tabs.some((tab) => tab && tab.id === normalizedSheetId)) {
+      workbook.tabs.push({
+        id: normalizedSheetId,
+        name: normalizedSheetId,
+        type: 'sheet',
+      });
+    }
+    return workbook.sheets[normalizedSheetId];
+  };
+  (Array.isArray(snapshot.cells) ? snapshot.cells : []).forEach((entry) => {
+    const snapshotCell = entry && typeof entry === 'object' ? entry : {};
+    const sheetId = String(snapshotCell.sheetId || '').trim();
+    const cellId = String(snapshotCell.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId) return;
+    const versionInfo =
+      snapshotCell.versionInfo && typeof snapshotCell.versionInfo === 'object'
+        ? snapshotCell.versionInfo
+        : {};
+    ensureSheet(sheetId);
+    setWorkbookCellRecord(workbook, sheetId, cellId, {
+      source: String(snapshotCell.source || ''),
+      value: '',
+      displayValue: String(snapshotCell.displayPreview || ''),
+      state: '',
+      meta:
+        snapshotCell.meta && typeof snapshotCell.meta === 'object'
+          ? { ...snapshotCell.meta }
+          : null,
+      format: String(snapshotCell.format || 'text').trim() || 'text',
+      sourceVersion: Number(versionInfo.sourceVersion) || 1,
+      version: Number(versionInfo.sourceVersion) || 1,
+      computedVersion: 0,
+      dependencyVersion: Number(versionInfo.dependencyVersion) || 0,
+      dependencySignature: String(versionInfo.dependencySignature || ''),
+    });
+  });
+  return workbook;
+}
+
 async function evaluateRuntimeVirtualFormulaCell(input) {
   const source = input && typeof input === 'object' ? input : {};
   const sheetDocumentId = String(source.sheetDocumentId || '').trim();
@@ -4816,20 +4889,29 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       externalResultContent;
   }
 
-  const evaluationSheetDocumentId = String(
-    metadata.sourceWorkbookId || sheetDocumentId || '',
-  ).trim();
+  const portableWorkbookSnapshot =
+    defaults.portableWorkbookSnapshot && typeof defaults.portableWorkbookSnapshot === 'object'
+      ? defaults.portableWorkbookSnapshot
+      : null;
+  const usesPortableWorkbookSnapshot = !!portableWorkbookSnapshot;
+  const evaluationSheetDocumentId = usesPortableWorkbookSnapshot
+    ? sheetDocumentId
+    : String(metadata.sourceWorkbookId || sheetDocumentId || '').trim();
   const invocationSheetDocument = await normalizeSheetDocument(sheetDocumentId);
-  const sheetDocument = await normalizeSheetDocument(evaluationSheetDocumentId);
-  if (!sheetDocument) return null;
+  const sheetDocument = usesPortableWorkbookSnapshot
+    ? null
+    : await normalizeSheetDocument(evaluationSheetDocumentId);
+  if (!usesPortableWorkbookSnapshot && !sheetDocument) return null;
   const invocationWorkbook = invocationSheetDocument
     ? await hydrateWorkbookRuntimePayloads(
         getMergedWorkbookFromSheetDocument(invocationSheetDocument),
       )
     : {};
-  const workbook = await hydrateWorkbookRuntimePayloads(
-    getMergedWorkbookFromSheetDocument(sheetDocument),
-  );
+  const workbook = usesPortableWorkbookSnapshot
+    ? buildWorkbookFromPortableSnapshot(portableWorkbookSnapshot)
+    : await hydrateWorkbookRuntimePayloads(
+        getMergedWorkbookFromSheetDocument(sheetDocument),
+      );
   await applyRuntimeFileDependencyBindings({
     templateWorkbook: workbook,
     invocationWorkbook,
@@ -4874,7 +4956,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
   const aiService = new AIService(storageService, () => {}, {
     sheetDocumentId: evaluationSheetDocumentId,
     getActiveSheetId: () => activeSheetId,
+    acceptedOnlyTransport: true,
   });
+  aiService.requestChatAccepted = (messages, queueMeta) =>
+    enqueueAIChatRequestAccepted(messages, queueMeta || null);
   const formulaEngine = new FormulaEngine(
     storageService,
     aiService,
@@ -4888,12 +4973,68 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     definitionId: String(source.definitionId || definition.id || '').trim(),
     installationId: String(source.installationId || '').trim(),
     definitionName: String(definition.name || '').trim(),
+    packageRevisionId: String(
+      source.packageRevisionId || definition.packageRevisionId || '',
+    ).trim(),
+    formulaVersion: String(
+      source.formulaVersion || definition.formulaVersion || definition.version || '',
+    ).trim(),
+    snapshotFormatVersion: Math.max(
+      1,
+      Number(source.snapshotFormatVersion || definition.snapshotFormatVersion) || 1,
+    ),
+    selfContained: usesPortableWorkbookSnapshot,
+    portableWorkbookSnapshot: portableWorkbookSnapshot
+      ? { ...portableWorkbookSnapshot }
+      : null,
+    inputOverrides: virtualFormulaOverrides,
+    args: invocationArgs.slice(),
+    definitionSheetId: String(
+      defaults.runtimeDefinitionCell && defaults.runtimeDefinitionCell.sheetId
+        ? defaults.runtimeDefinitionCell.sheetId
+        : definition.sheetId || '',
+    ).trim(),
+    definitionCellId: String(
+      defaults.runtimeDefinitionCell && defaults.runtimeDefinitionCell.cellId
+        ? defaults.runtimeDefinitionCell.cellId
+        : definition.cellId || '',
+    )
+      .trim()
+      .toUpperCase(),
     sheetDocumentId,
     activeSheetId,
     rootCellId,
     statusText: runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE),
+    appliedAIResultsByCell: { ...externalAppliedAIResultsByCell },
   };
   const shouldForceRefreshAI = source.resumeNoForceRefreshAI === true ? false : true;
+  const activeRuntimeAIJobStatuses = [
+    JOB_STATUS.QUEUED,
+    JOB_STATUS.LEASED,
+    JOB_STATUS.RUNNING,
+    JOB_STATUS.RETRYING,
+  ];
+  const runtimeOutputsForResult = Array.isArray(defaults.runtimeOutputs)
+    ? defaults.runtimeOutputs.map((entry) =>
+        entry && typeof entry === 'object' ? { ...entry } : entry,
+      )
+    : [];
+  const getRuntimeOutputForTarget = (sheetId, cellId) => {
+    const normalizedSheetId = String(sheetId || '').trim();
+    const normalizedCellId = String(cellId || '').trim().toUpperCase();
+    const matched = runtimeOutputsForResult.find((entry) => {
+      const output = entry && typeof entry === 'object' ? entry : {};
+      return (
+        String(output.kind || '').trim().toLowerCase() === WORKBOOK_OBJECT_KINDS.CELL &&
+        String(output.sheetId || '').trim() === normalizedSheetId &&
+        String(output.cellId || '').trim().toUpperCase() === normalizedCellId
+      );
+    });
+    if (matched && typeof matched === 'object') return { ...matched };
+    return defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
+      ? { ...defaults.runtimeOutput }
+      : null;
+  };
 
   let dependencyCollector = createDependencyCollector();
   let runtimeMeta = {};
@@ -5038,12 +5179,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         computedValue: null,
         displayValue: '',
         spillMatrix,
-        runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
-          ? defaults.runtimeOutputs.map((entry) =>
-              entry && typeof entry === 'object' ? { ...entry } : entry,
-            )
-          : [],
-        runtimeOutput: { ...runtimeOutput },
+        runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+          entry && typeof entry === 'object' ? { ...entry } : entry,
+        ),
+        runtimeOutput: getRuntimeOutputForTarget(outputSheetId, evalTargetCellId),
         dependencySnapshot: dependencyCollector.snapshot(),
         scheduleInvocations: scheduleInvocationResults,
         pendingInvocation: null,
@@ -5097,6 +5236,184 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
   }
 
   let dependencySnapshot = dependencyCollector.snapshot();
+  const enqueueRuntimeAIFromSnapshot = async (
+    snapshotValue,
+    depth = 0,
+    seenKeys = new Set(),
+  ) => {
+    if (depth > 8) return null;
+    const snapshot = parseDependencySnapshotValue(snapshotValue) || {};
+    const dependencyCells = Array.isArray(snapshot.cells) ? snapshot.cells : [];
+    for (let index = 0; index < dependencyCells.length; index += 1) {
+      const dependency = dependencyCells[index] && typeof dependencyCells[index] === 'object'
+        ? dependencyCells[index]
+        : {};
+      const dependencySheetId = String(dependency.sheetId || '').trim();
+      const dependencyCellId = String(dependency.cellId || '').trim().toUpperCase();
+      const dependencyKey = buildPortableSnapshotCellKey(dependencySheetId, dependencyCellId);
+      if (!dependencyKey || seenKeys.has(dependencyKey)) continue;
+      if (
+        !isAIPromptSourceValue(
+          storageService.getCellValue(dependencySheetId, dependencyCellId),
+          storageService.getCellMeta(dependencySheetId, dependencyCellId),
+        )
+      ) {
+        continue;
+      }
+      seenKeys.add(dependencyKey);
+
+      const dependencyCollector = createDependencyCollector();
+      const dependencyRuntimeMeta = {};
+      const dependencySource = String(
+        storageService.getCellValue(dependencySheetId, dependencyCellId) || '',
+      );
+      if (
+        Object.prototype.hasOwnProperty.call(
+          externalAppliedAIResultsByCell,
+          dependencyKey,
+        ) &&
+        normalizeText(externalAppliedAIResultsByCell[dependencyKey]) &&
+        !isRuntimePendingPlaceholderValue(externalAppliedAIResultsByCell[dependencyKey])
+      ) {
+        continue;
+      }
+      const directQueueMeta = {
+        ...runtimeQueueMeta,
+        sheetDocumentId: evaluationSheetDocumentId,
+        activeSheetId: dependencySheetId,
+        sourceCellId: dependencyCellId,
+        formulaKind: FORMULA_RESULT_KINDS.ASK,
+        triggeredBy: 'auto',
+        promptTemplate: dependencySource,
+        queueIdentity: [
+          evaluationSheetDocumentId,
+          dependencySheetId,
+          dependencyCellId,
+          FORMULA_RESULT_KINDS.ASK,
+          'vf',
+          String(runtimeQueueMeta.runId || '').trim(),
+        ].filter(Boolean).join(':'),
+        virtualFormula: {
+          ...runtimeQueueMeta,
+          appliedAIResultsByCell: { ...externalAppliedAIResultsByCell },
+        },
+      };
+      const hasQueuedRuntimeAIJob = async () => {
+        const runId = String(runtimeQueueMeta.runId || '').trim();
+        if (!runId) return false;
+        const queueIdentity = String(directQueueMeta.queueIdentity || '').trim();
+        const exactJob = await Jobs.findOneAsync(
+          {
+            type: 'ai.request_chat',
+            status: { $in: activeRuntimeAIJobStatuses },
+            'payload.queueMeta.virtualFormula.runId': runId,
+            'payload.queueMeta.activeSheetId': dependencySheetId,
+            'payload.queueMeta.sourceCellId': dependencyCellId,
+          },
+          { fields: { _id: 1 } },
+        );
+        if (exactJob && exactJob._id) return true;
+        if (queueIdentity) {
+          const identityJob = await Jobs.findOneAsync(
+            {
+              type: 'ai.request_chat',
+              status: { $in: activeRuntimeAIJobStatuses },
+              'payload.queueMeta.queueIdentity': queueIdentity,
+            },
+            { fields: { _id: 1 } },
+          );
+          if (identityJob && identityJob._id) return true;
+        }
+        const candidateJobs = await Jobs.find(
+          {
+            type: 'ai.request_chat',
+            status: { $in: activeRuntimeAIJobStatuses },
+            'payload.queueMeta.sheetDocumentId': evaluationSheetDocumentId,
+          },
+          {
+            fields: {
+              _id: 1,
+              'payload.queueMeta.queueIdentity': 1,
+            },
+          },
+        ).fetchAsync();
+        return candidateJobs.some((candidate) => {
+          const candidateQueueIdentity = String(
+            candidate && candidate.payload && candidate.payload.queueMeta
+              ? candidate.payload.queueMeta.queueIdentity || ''
+              : '',
+          );
+          return candidateQueueIdentity === queueIdentity;
+        });
+      };
+      try {
+        await evaluateCellWithSearchEmbeddings(
+          formulaEngine,
+          storageService,
+          dependencySheetId,
+          dependencyCellId,
+          {},
+          {
+            forceRefreshAI: shouldForceRefreshAI,
+            channelPayloads,
+            dependencyCollector,
+            runtimeMeta: dependencyRuntimeMeta,
+            virtualFormulaOverrides,
+            virtualFormulaQueueMeta: runtimeQueueMeta,
+            appliedAIResultsByCell: externalAppliedAIResultsByCell,
+          },
+        );
+        if (
+          typeof aiService.hasPendingRequests === 'function' &&
+          aiService.hasPendingRequests()
+        ) {
+          await aiService.waitForPendingRequests();
+        }
+        if (await hasQueuedRuntimeAIJob()) {
+          return { sheetId: dependencySheetId, cellId: dependencyCellId };
+        }
+        const dependenciesResolved = formulaEngine.arePromptDependenciesResolved(
+          dependencySheetId,
+          dependencySource,
+          {
+            channelPayloads,
+            aiPromptSourceCellId: dependencyCellId,
+            aiOutputFormatMode: CONTENT_KINDS.VALUE,
+            virtualFormulaOverrides,
+          },
+        );
+        if (dependenciesResolved) {
+          await enqueueAIChatRequestAccepted(
+            [{ role: 'user', content: dependencySource }],
+            directQueueMeta,
+          );
+          if (await hasQueuedRuntimeAIJob()) {
+            return { sheetId: dependencySheetId, cellId: dependencyCellId };
+          }
+        }
+        const nested = await enqueueRuntimeAIFromSnapshot(
+          dependencyCollector.snapshot(),
+          depth + 1,
+          seenKeys,
+        );
+        if (nested) return nested;
+        const mentionRefs = collectPortableSnapshotMentionRefs(
+          workbook,
+          dependencySource,
+          dependencySheetId,
+        );
+        if (mentionRefs.length) {
+          const mentionNested = await enqueueRuntimeAIFromSnapshot(
+            { cells: mentionRefs },
+            depth + 1,
+            seenKeys,
+          );
+          if (mentionNested) return mentionNested;
+        }
+      } catch (_error) {}
+    }
+    return null;
+  };
   if (
     isRuntimePendingPlaceholderValue(effectiveComputedValue) &&
     !(
@@ -5127,12 +5444,19 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     const cellDependencies = Array.isArray(dependencySnapshot.cells)
       ? dependencySnapshot.cells
       : [];
+    const attachmentAIDependency = attachmentDependencies.length
+      ? await enqueueRuntimeAIFromSnapshot({ cells: attachmentDependencies })
+      : null;
+    const aiDependency =
+      attachmentAIDependency ||
+      await enqueueRuntimeAIFromSnapshot(dependencySnapshot);
     const pendingDependency =
       attachmentDependencies[0] && typeof attachmentDependencies[0] === 'object'
         ? attachmentDependencies[0]
-        : cellDependencies[0] && typeof cellDependencies[0] === 'object'
+        : aiDependency ||
+          (cellDependencies[0] && typeof cellDependencies[0] === 'object'
           ? cellDependencies[0]
-          : null;
+          : null);
     if (pendingDependency && pendingDependency.sheetId && pendingDependency.cellId) {
       const pendingStatusText =
         normalizeText(effectiveDisplayValue) ||
@@ -5144,15 +5468,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         computedValue: effectiveComputedValue,
         displayValue: pendingStatusText,
         spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
-        runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
-          ? defaults.runtimeOutputs.map((entry) =>
-              entry && typeof entry === 'object' ? { ...entry } : entry,
-            )
-          : [],
-        runtimeOutput:
-          defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
-            ? { ...defaults.runtimeOutput }
-            : null,
+        runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+          entry && typeof entry === 'object' ? { ...entry } : entry,
+        ),
+        runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
         dependencySnapshot,
         scheduleInvocations: scheduleInvocationResults,
         pendingInvocation: {
@@ -5191,15 +5510,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       computedValue: effectiveComputedValue,
       displayValue: pendingStatusText,
       spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
-      runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
-        ? defaults.runtimeOutputs.map((entry) =>
-            entry && typeof entry === 'object' ? { ...entry } : entry,
-          )
-        : [],
-      runtimeOutput:
-        defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
-          ? { ...defaults.runtimeOutput }
-          : null,
+      runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+        entry && typeof entry === 'object' ? { ...entry } : entry,
+      ),
+      runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
       dependencySnapshot,
       scheduleInvocations: scheduleInvocationResults,
       pendingInvocation: {
@@ -5285,15 +5599,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       computedValue: effectiveComputedValue,
       displayValue: pendingStatusText,
       spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
-      runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
-        ? defaults.runtimeOutputs.map((entry) =>
-            entry && typeof entry === 'object' ? { ...entry } : entry,
-          )
-        : [],
-      runtimeOutput:
-        defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
-          ? { ...defaults.runtimeOutput }
-          : null,
+      runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+        entry && typeof entry === 'object' ? { ...entry } : entry,
+      ),
+      runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
       dependencySnapshot,
       pendingInvocation: {
         pending: true,
@@ -5316,6 +5625,81 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
   const dependencyCells = Array.isArray(dependencySnapshot.cells)
     ? dependencySnapshot.cells
     : [];
+  if (isRuntimePendingPlaceholderValue(effectiveComputedValue) && dependencyCells.length) {
+    for (let index = 0; index < dependencyCells.length; index += 1) {
+      const dependency = dependencyCells[index] && typeof dependencyCells[index] === 'object'
+        ? dependencyCells[index]
+        : {};
+      const dependencySheetId = String(dependency.sheetId || '').trim();
+      const dependencyCellId = String(dependency.cellId || '').trim().toUpperCase();
+      if (!dependencySheetId || !dependencyCellId) continue;
+      if (dependencySheetId === targetSheetId && dependencyCellId === targetCellId) continue;
+      if (
+        !isAIPromptSourceValue(
+          storageService.getCellValue(dependencySheetId, dependencyCellId),
+          storageService.getCellMeta(dependencySheetId, dependencyCellId),
+        )
+      ) {
+        continue;
+      }
+
+      const dependencyCollector = createDependencyCollector();
+      const dependencyRuntimeMeta = {};
+      try {
+        await evaluateCellWithSearchEmbeddings(
+          formulaEngine,
+          storageService,
+          dependencySheetId,
+          dependencyCellId,
+          {},
+          {
+            forceRefreshAI: shouldForceRefreshAI,
+            channelPayloads,
+            dependencyCollector,
+            runtimeMeta: dependencyRuntimeMeta,
+            virtualFormulaOverrides,
+            virtualFormulaQueueMeta: runtimeQueueMeta,
+            appliedAIResultsByCell: externalAppliedAIResultsByCell,
+          },
+        );
+        if (
+          typeof aiService.hasPendingRequests === 'function' &&
+          aiService.hasPendingRequests()
+        ) {
+          await aiService.waitForPendingRequests();
+        }
+      } catch (_error) {
+        continue;
+      }
+
+      const dependencyStatusText =
+        normalizeText(dependencyRuntimeMeta.displayValue) ||
+        normalizeText(effectiveDisplayValue) ||
+        runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE);
+      return {
+        pending: true,
+        statusText: dependencyStatusText,
+        computedValue: effectiveComputedValue,
+        displayValue: dependencyStatusText,
+        spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
+        runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+          entry && typeof entry === 'object' ? { ...entry } : entry,
+        ),
+        runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
+        dependencySnapshot,
+        scheduleInvocations: scheduleInvocationResults,
+        pendingInvocation: {
+          ...runtimeQueueMeta,
+          pending: true,
+          waitingOn: ['ai.request_chat'],
+          upstreamSheetId: dependencySheetId,
+          upstreamCellId: dependencyCellId,
+          dependencySnapshot,
+          statusText: dependencyStatusText,
+        },
+      };
+    }
+  }
   if (
     isRuntimeInvocationPending(runtimeMeta.actionFormulaInvocation) &&
     dependencyCells.length
@@ -5381,15 +5765,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
           spillMatrix: Array.isArray(dependencyRuntimeMeta.spillMatrix)
             ? dependencyRuntimeMeta.spillMatrix
             : [],
-          runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
-            ? defaults.runtimeOutputs.map((entry) =>
-                entry && typeof entry === 'object' ? { ...entry } : entry,
-              )
-            : [],
-          runtimeOutput:
-            defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
-              ? { ...defaults.runtimeOutput }
-              : null,
+          runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+            entry && typeof entry === 'object' ? { ...entry } : entry,
+          ),
+          runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
           dependencySnapshot: dependencyCollector.snapshot(),
           pendingInvocation: {
             ...dependencyRuntimeMeta.actionFormulaInvocation,
@@ -5432,15 +5811,10 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     computedValue: effectiveComputedValue,
     displayValue: effectiveDisplayValue,
     spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
-    runtimeOutputs: Array.isArray(defaults.runtimeOutputs)
-      ? defaults.runtimeOutputs.map((entry) =>
-          entry && typeof entry === 'object' ? { ...entry } : entry,
-        )
-      : [],
-    runtimeOutput:
-      defaults.runtimeOutput && typeof defaults.runtimeOutput === 'object'
-        ? { ...defaults.runtimeOutput }
-        : null,
+    runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+      entry && typeof entry === 'object' ? { ...entry } : entry,
+    ),
+    runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
     dependencySnapshot,
     scheduleInvocations: scheduleInvocationResults,
     pendingInvocation:
@@ -5794,6 +6168,13 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
   const normalizedDescription = String(
     publishMetadata.description || definition.description || '',
   ).trim();
+  const portableWorkbookSnapshot = await buildPortableWorkbookSnapshot(
+    formulaEngine,
+    storageService,
+    workbook,
+    definition,
+  );
+  assertPortableWorkbookSnapshotIsComplete(portableWorkbookSnapshot);
   const inputTargets = Array.isArray(definition.inputs) ? definition.inputs : [];
   const outputTargets = Array.isArray(definition.outputs)
     ? definition.outputs
@@ -5979,6 +6360,7 @@ async function exportRuntimeVirtualFormulaPackage(sheetDocumentId, activeSheetId
           workbook,
           definition,
         ),
+        portableWorkbookSnapshot,
       },
       executionGraph: {
         version: 1,
@@ -6370,9 +6752,16 @@ export function mergeWorkbookDocument(
 
 function buildPortableRuntimeExecutionNodes(formulaEngine, definition) {
   const source = definition && typeof definition === 'object' ? definition : {};
-  const output = source.output && typeof source.output === 'object' ? source.output : {};
+  const outputTargets = Array.isArray(source.outputs) && source.outputs.length
+    ? source.outputs.filter((entry) => entry && typeof entry === 'object')
+    : source.output && typeof source.output === 'object'
+      ? [source.output]
+      : [];
+  const primaryOutput = outputTargets[0] && typeof outputTargets[0] === 'object'
+    ? outputTargets[0]
+    : {};
   const outputKind =
-    String(output.kind || WORKBOOK_OBJECT_KINDS.CELL).trim().toLowerCase() ||
+    String(primaryOutput.kind || WORKBOOK_OBJECT_KINDS.CELL).trim().toLowerCase() ||
     WORKBOOK_OBJECT_KINDS.CELL;
   const spillSourceCellId =
     formulaEngine &&
@@ -6381,16 +6770,6 @@ function buildPortableRuntimeExecutionNodes(formulaEngine, definition) {
           .trim()
           .toUpperCase()
       : '';
-  const evalSheetId = String(output.sheetId || source.sheetId || '').trim();
-  const evalCellId = String(
-    outputKind === WORKBOOK_OBJECT_KINDS.CELL
-      ? output.cellId || ''
-      : output.sourceCellId || spillSourceCellId || source.cellId || '',
-  )
-    .trim()
-    .toUpperCase();
-  const evalRole =
-    outputKind === WORKBOOK_OBJECT_KINDS.CELL ? 'output-cell' : 'output-source';
   const nodes = [
     {
       id: VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS,
@@ -6399,9 +6778,30 @@ function buildPortableRuntimeExecutionNodes(formulaEngine, definition) {
     },
   ];
 
-  if (evalSheetId && evalCellId) {
+  const evalNodeIds = [];
+  outputTargets.forEach((entry, index) => {
+    const output = entry && typeof entry === 'object' ? entry : {};
+    const nextOutputKind =
+      String(output.kind || WORKBOOK_OBJECT_KINDS.CELL).trim().toLowerCase() ||
+      WORKBOOK_OBJECT_KINDS.CELL;
+    const evalSheetId = String(output.sheetId || source.sheetId || '').trim();
+    const evalCellId = String(
+      nextOutputKind === WORKBOOK_OBJECT_KINDS.CELL
+        ? output.cellId || ''
+        : output.sourceCellId || spillSourceCellId || source.cellId || '',
+    )
+      .trim()
+      .toUpperCase();
+    const evalRole =
+      nextOutputKind === WORKBOOK_OBJECT_KINDS.CELL ? 'output-cell' : 'output-source';
+    if (!evalSheetId || !evalCellId) return;
+    const nodeId =
+      index === 0
+        ? VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE
+        : `${VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE}-${index + 1}`;
+    evalNodeIds.push(nodeId);
     nodes.push({
-      id: VIRTUAL_FORMULA_STEP_KINDS.EVAL_OUTPUT_SOURCE,
+      id: nodeId,
       kind: VIRTUAL_FORMULA_STEP_KINDS.EVAL_CELL,
       dependsOn: [VIRTUAL_FORMULA_STEP_KINDS.CAPTURE_INPUTS],
       config: {
@@ -6410,12 +6810,12 @@ function buildPortableRuntimeExecutionNodes(formulaEngine, definition) {
         role: evalRole,
       },
     });
-  }
+  });
 
   nodes.push({
     id: VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
     kind: VIRTUAL_FORMULA_STEP_KINDS.AWAIT_EXTERNAL,
-    dependsOn: [nodes[nodes.length - 1].id],
+    dependsOn: evalNodeIds.length ? evalNodeIds : [nodes[nodes.length - 1].id],
   });
   nodes.push({
     id: VIRTUAL_FORMULA_STEP_KINDS.MATERIALIZE_OUTPUT,
@@ -6551,6 +6951,355 @@ function buildPortableRuntimeExecutionSpec(formulaEngine, storageService, workbo
   }
 
   return candidates.length ? candidates[0] : null;
+}
+
+function buildPortableSnapshotCellKey(sheetId, cellId) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  return normalizedSheetId && normalizedCellId ? `${normalizedSheetId}:${normalizedCellId}` : '';
+}
+
+function normalizePortableSnapshotCellRef(value, fallbackSheetId = '') {
+  const source = value && typeof value === 'object' ? value : {};
+  const sheetId = String(source.sheetId || fallbackSheetId || '').trim();
+  const cellId = String(source.cellId || source.sourceCellId || '').trim().toUpperCase();
+  if (!sheetId || !cellId) return null;
+  return { sheetId, cellId };
+}
+
+function collectPortableSnapshotOutputRefs(formulaEngine, definition) {
+  const source = definition && typeof definition === 'object' ? definition : {};
+  const outputs = Array.isArray(source.outputs)
+    ? source.outputs
+    : source.output && typeof source.output === 'object'
+      ? [source.output]
+      : [];
+  const refs = [];
+  outputs.forEach((entry) => {
+    const output = entry && typeof entry === 'object' ? entry : {};
+    const kind = String(output.kind || '').trim().toLowerCase();
+    const sheetId = String(output.sheetId || source.sheetId || '').trim();
+    if (kind === WORKBOOK_OBJECT_KINDS.CELL && output.cellId) {
+      refs.push({ sheetId, cellId: String(output.cellId || '').trim().toUpperCase() });
+      return;
+    }
+    if (kind === WORKBOOK_OBJECT_KINDS.REGION) {
+      const sourceCellId = String(
+        output.sourceCellId ||
+          (
+            formulaEngine &&
+            typeof formulaEngine.findVirtualFormulaRegionSpillSource === 'function'
+              ? formulaEngine.findVirtualFormulaRegionSpillSource(source)
+              : ''
+          ),
+      )
+        .trim()
+        .toUpperCase();
+      if (sourceCellId) {
+        refs.push({ sheetId, cellId: sourceCellId });
+      }
+      const regionRows = enumerateA1RegionCellIds(output.startCellId, output.endCellId);
+      regionRows.forEach((row) => {
+        row.forEach((cellId) => {
+          refs.push({ sheetId, cellId: String(cellId || '').trim().toUpperCase() });
+        });
+      });
+    }
+  });
+  return refs.filter((entry) => entry.sheetId && entry.cellId);
+}
+
+function buildPortableSnapshotCellRecord(storageService, workbook, sheetId, cellId, role) {
+  const normalizedSheetId = String(sheetId || '').trim();
+  const normalizedCellId = String(cellId || '').trim().toUpperCase();
+  if (!normalizedSheetId || !normalizedCellId) return null;
+  const workbookCell = getWorkbookCellRecord(workbook, normalizedSheetId, normalizedCellId) || {};
+  const versionInfo =
+    storageService && typeof storageService.getCellVersionInfo === 'function'
+      ? storageService.getCellVersionInfo(normalizedSheetId, normalizedCellId) || {}
+      : {};
+  const runtimeCell =
+    workbookCell.runtime && typeof workbookCell.runtime === 'object'
+      ? workbookCell.runtime
+      : {};
+  const dependencySignature = String(
+    versionInfo.dependencySignature ||
+      runtimeCell.dependencySignature ||
+      workbookCell.dependencySignature ||
+      '',
+  );
+  const sourceValue =
+    storageService && typeof storageService.getCellValue === 'function'
+      ? storageService.getCellValue(normalizedSheetId, normalizedCellId)
+      : getCellSourceText(workbookCell);
+  const meta =
+    storageService && typeof storageService.getCellMeta === 'function'
+      ? storageService.getCellMeta(normalizedSheetId, normalizedCellId)
+      : workbookCell.meta && typeof workbookCell.meta === 'object'
+        ? workbookCell.meta
+        : null;
+  const cell = {
+    sheetId: normalizedSheetId,
+    cellId: normalizedCellId,
+    role: String(role || 'derived').trim() || 'derived',
+    source: String(sourceValue || ''),
+    meta: meta && typeof meta === 'object' ? { ...meta } : null,
+    versionInfo: {
+      sourceVersion: Number(versionInfo.sourceVersion) || 0,
+      dependencyVersion: Number(versionInfo.dependencyVersion) || 0,
+      dependencySignature,
+    },
+  };
+  if (Object.prototype.hasOwnProperty.call(workbookCell, 'format')) {
+    cell.format = workbookCell.format;
+  }
+  if (Object.prototype.hasOwnProperty.call(workbookCell, 'displayValue')) {
+    cell.displayPreview = String(workbookCell.displayValue || '');
+  }
+  return cell;
+}
+
+function resolvePortableSnapshotMentionSheetId(workbook, sheetName, fallbackSheetId) {
+  const normalizedName = String(sheetName || '').trim();
+  if (!normalizedName) return String(fallbackSheetId || '').trim();
+  const tabs = Array.isArray(workbook && workbook.tabs) ? workbook.tabs : [];
+  const match = tabs.find((tab) => {
+    const item = tab && typeof tab === 'object' ? tab : {};
+    return (
+      String(item.id || '').trim() === normalizedName ||
+      String(item.name || '').trim().toLowerCase() === normalizedName.toLowerCase()
+    );
+  });
+  return String((match && match.id) || normalizedName || fallbackSheetId || '').trim();
+}
+
+function collectPortableSnapshotMentionRefs(workbook, sourceText, fallbackSheetId) {
+  const source = String(sourceText || '');
+  if (!source) return [];
+  const refs = [];
+  const seen = new Set();
+  const mentionPattern =
+    /@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+\d+)(?::([A-Za-z]+\d+))?|@([A-Za-z]+\d+)(?::([A-Za-z]+\d+))?/g;
+  let match = null;
+  while ((match = mentionPattern.exec(source))) {
+    const sheetName = match[1] || match[2] || '';
+    const startCellId = String(match[3] || match[5] || '').trim().toUpperCase();
+    const endCellId = String(match[4] || match[6] || '').trim().toUpperCase();
+    const sheetId = resolvePortableSnapshotMentionSheetId(
+      workbook,
+      sheetName,
+      fallbackSheetId,
+    );
+    if (!sheetId || !startCellId) continue;
+    const cellIds = endCellId
+      ? enumerateA1RegionCellIds(startCellId, endCellId).flat()
+      : [startCellId];
+    cellIds.forEach((cellId) => {
+      const normalizedCellId = String(cellId || '').trim().toUpperCase();
+      const key = buildPortableSnapshotCellKey(sheetId, normalizedCellId);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      refs.push({ sheetId, cellId: normalizedCellId });
+    });
+  }
+  return refs;
+}
+
+async function buildPortableWorkbookSnapshot(
+  formulaEngine,
+  storageService,
+  workbook,
+  definition,
+) {
+  const source = definition && typeof definition === 'object' ? definition : {};
+  const defaults = source.defaults && typeof source.defaults === 'object' ? source.defaults : {};
+  const inputRefs = Array.isArray(source.inputs) ? source.inputs : [];
+  const resourceRefs = Array.isArray(defaults.runtimeResourceCells)
+    ? defaults.runtimeResourceCells
+    : [];
+  const outputRefs = collectPortableSnapshotOutputRefs(formulaEngine, source);
+  const queue = [];
+  const cellsByKey = {};
+  const rolesByKey = {};
+  const warnings = [];
+  const namedRefNames = new Set();
+  const channelLabels = new Set();
+  const attachmentKeys = new Set();
+
+  const markRole = (sheetId, cellId, role) => {
+    const key = buildPortableSnapshotCellKey(sheetId, cellId);
+    if (!key) return;
+    const current = String(rolesByKey[key] || '').trim();
+    const nextRole = String(role || 'derived').trim() || 'derived';
+    if (current === 'input' || current === 'output') return;
+    if (current === 'resource' && nextRole !== 'output' && nextRole !== 'input') return;
+    rolesByKey[key] = nextRole;
+  };
+
+  const enqueueCell = (sheetId, cellId, role = 'derived') => {
+    const key = buildPortableSnapshotCellKey(sheetId, cellId);
+    if (!key) return;
+    markRole(sheetId, cellId, role);
+    if (cellsByKey[key]) return;
+    queue.push({ sheetId: String(sheetId || '').trim(), cellId: String(cellId || '').trim().toUpperCase() });
+  };
+
+  inputRefs.forEach((entry) => {
+    const ref = normalizePortableSnapshotCellRef(entry, source.sheetId);
+    if (ref) enqueueCell(ref.sheetId, ref.cellId, 'input');
+  });
+  resourceRefs.forEach((entry) => {
+    const ref = normalizePortableSnapshotCellRef(entry, source.sheetId);
+    if (ref) enqueueCell(ref.sheetId, ref.cellId, 'resource');
+  });
+  outputRefs.forEach((entry) => enqueueCell(entry.sheetId, entry.cellId, 'output'));
+  enqueueCell(
+    source.sheetId || (defaults.runtimeDefinitionCell || {}).sheetId,
+    source.cellId || (defaults.runtimeDefinitionCell || {}).cellId,
+    'definition',
+  );
+
+  while (queue.length) {
+    const next = queue.shift();
+    const key = buildPortableSnapshotCellKey(next.sheetId, next.cellId);
+    if (!key || cellsByKey[key]) continue;
+    const cell = buildPortableSnapshotCellRecord(
+      storageService,
+      workbook,
+      next.sheetId,
+      next.cellId,
+      rolesByKey[key] || 'derived',
+    );
+    if (!cell) continue;
+    cellsByKey[key] = cell;
+
+    const dependencySnapshot = parseDependencySnapshotValue(cell.versionInfo.dependencySignature);
+    const dependencyCells = Array.isArray(dependencySnapshot && dependencySnapshot.cells)
+      ? dependencySnapshot.cells
+      : [];
+    dependencyCells.forEach((entry) => {
+      const ref = normalizePortableSnapshotCellRef(entry);
+      if (ref) enqueueCell(ref.sheetId, ref.cellId, 'derived');
+    });
+    const staticMentionRefs = collectPortableSnapshotMentionRefs(
+      workbook,
+      getCellSourceText(cell),
+      next.sheetId,
+    );
+    staticMentionRefs.forEach((ref) => {
+      if (ref) enqueueCell(ref.sheetId, ref.cellId, 'derived');
+    });
+    const attachmentCells = Array.isArray(dependencySnapshot && dependencySnapshot.attachments)
+      ? dependencySnapshot.attachments
+      : [];
+    attachmentCells.forEach((entry) => {
+      const ref = normalizePortableSnapshotCellRef(entry);
+      if (!ref) return;
+      attachmentKeys.add(buildPortableSnapshotCellKey(ref.sheetId, ref.cellId));
+      enqueueCell(ref.sheetId, ref.cellId, 'resource');
+    });
+    (Array.isArray(dependencySnapshot && dependencySnapshot.namedRefs)
+      ? dependencySnapshot.namedRefs
+      : []
+    ).forEach((name) => {
+      const normalizedName = String(name || '').trim();
+      if (normalizedName) namedRefNames.add(normalizedName);
+    });
+    (Array.isArray(dependencySnapshot && dependencySnapshot.channelLabels)
+      ? dependencySnapshot.channelLabels
+      : []
+    ).forEach((label) => {
+      const normalizedLabel = String(label || '').trim();
+      if (normalizedLabel) channelLabels.add(normalizedLabel);
+    });
+    const role = String(rolesByKey[key] || cell.role || '').trim();
+    const snapshotSource = getCellSourceText(cell).trim();
+    const isRuntimeDefinitionOutputCell =
+      (role === 'output' || role === 'definition') &&
+      /^=NEWFORMULA\s*\(/i.test(snapshotSource);
+    if (
+      !dependencySnapshot &&
+      /^=/.test(snapshotSource) &&
+      staticMentionRefs.length === 0 &&
+      !isRuntimeDefinitionOutputCell
+    ) {
+      warnings.push({
+        code: 'dependency-signature-missing',
+        sheetId: next.sheetId,
+        cellId: next.cellId,
+        role,
+      });
+    }
+  }
+
+  const namedCells = workbook && workbook.namedCells && typeof workbook.namedCells === 'object'
+    ? workbook.namedCells
+    : {};
+  const namedRefs = {};
+  Array.from(namedRefNames).forEach((name) => {
+    if (Object.prototype.hasOwnProperty.call(namedCells, name)) {
+      namedRefs[name] = namedCells[name];
+    }
+  });
+  const tabsById = {};
+  (Array.isArray(workbook && workbook.tabs) ? workbook.tabs : []).forEach((tab) => {
+    const tabId = String(tab && tab.id ? tab.id : '').trim();
+    if (!tabId) return;
+    const hasCells = Object.keys(cellsByKey).some((key) => key.startsWith(`${tabId}:`));
+    if (!hasCells) return;
+    tabsById[tabId] = {
+      id: tabId,
+      name: String(tab.name || tabId).trim(),
+      type: String(tab.type || 'sheet').trim(),
+    };
+  });
+
+  return {
+    version: 1,
+    snapshotFormatVersion: 1,
+    complete: warnings.length === 0,
+    cells: Object.keys(cellsByKey)
+      .sort()
+      .map((key) => cellsByKey[key]),
+    tabs: Object.keys(tabsById)
+      .sort()
+      .map((key) => tabsById[key]),
+    namedRefs,
+    channels: Array.from(channelLabels).sort().map((label) => ({ label })),
+    attachments: Array.from(attachmentKeys).sort().map((key) => {
+      const [sheetId, cellId] = key.split(':');
+      return { sheetId, cellId };
+    }),
+    inputs: inputRefs
+      .map((entry, index) => {
+        const ref = normalizePortableSnapshotCellRef(entry, source.sheetId);
+        return ref ? { ...ref, index } : null;
+      })
+      .filter(Boolean),
+    outputs: outputRefs.map((entry) => ({ ...entry })),
+    warnings,
+  };
+}
+
+function assertPortableWorkbookSnapshotIsComplete(snapshot) {
+  const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const warnings = Array.isArray(source.warnings) ? source.warnings : [];
+  if (!warnings.length && source.complete !== false) return;
+  const labels = warnings
+    .map((warning) => {
+      const item = warning && typeof warning === 'object' ? warning : {};
+      const code = String(item.code || 'portable-snapshot-warning').trim();
+      const sheetId = String(item.sheetId || '').trim();
+      const cellId = String(item.cellId || '').trim().toUpperCase();
+      return sheetId && cellId ? `${code} at ${sheetId}!${cellId}` : code;
+    })
+    .filter(Boolean);
+  throw new AppError(
+    'virtual-formula-portable-snapshot-incomplete',
+    labels.length
+      ? `Cannot export a self-contained formula: ${labels.join('; ')}`
+      : 'Cannot export a self-contained formula because the portable workbook snapshot is incomplete',
+  );
 }
 
 function buildRuntimeFileDependencyOptionMap(value) {
@@ -7571,6 +8320,15 @@ export async function recomputeSheetsMentioningChannel(channelLabel) {
 registerVirtualFormulaRuntimeHooks({
   refreshRuntimeInvocation: refreshRuntimeVirtualFormulaInvocationContext,
   evaluateRuntimeCell: evaluateRuntimeVirtualFormulaCell,
+  reconcileRuntimeAttachments: async (input = {}) => {
+    const source = input && typeof input === 'object' ? input : {};
+    return reconcilePendingAttachmentJobsForSheetDocument(
+      String(source.sheetDocumentId || '').trim(),
+      source.sheetDocument || null,
+      source.workbook || {},
+      source.targetCellMap || null,
+    );
+  },
 });
 
 function isConflictAppError(error) {
@@ -8154,6 +8912,39 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
       previousWorkbook,
       nextWorkbook: rawStorage.snapshot(),
     });
+    return true;
+  }
+  if (
+    !resultAttachment &&
+    normalizedCacheKind === FORMULA_RESULT_KINDS.ASK &&
+    normalizedMeta.virtualFormula
+  ) {
+    const sourceSheetId = String(normalizedMeta.activeSheetId || '').trim();
+    const sourceCellId = String(normalizedMeta.sourceCellId || '').trim().toUpperCase();
+    if (!sourceSheetId || !sourceCellId) return null;
+    const previousAppliedAIResultsByCell =
+      normalizedMeta.virtualFormula &&
+      normalizedMeta.virtualFormula.appliedAIResultsByCell &&
+      typeof normalizedMeta.virtualFormula.appliedAIResultsByCell === 'object'
+        ? normalizedMeta.virtualFormula.appliedAIResultsByCell
+        : {};
+    await continueAsyncContinuationSuccess(
+      ASYNC_CONTINUATION_KIND.VIRTUAL_FORMULA_EXTERNAL,
+      normalizedMeta,
+      {
+        waiting: false,
+        ready: true,
+        cacheKey: String(result && result.cacheKey ? result.cacheKey : ''),
+        cacheKind: String(result && result.cacheKind ? result.cacheKind : ''),
+        resultContent: canonicalResultContent,
+        sourceSheetId,
+        sourceCellId,
+        appliedAIResultsByCell: {
+          ...previousAppliedAIResultsByCell,
+          [`${sourceSheetId}:${sourceCellId}`]: canonicalResultContent,
+        },
+      },
+    );
     return true;
   }
   return continueAsyncCellRun(normalizedMeta, {

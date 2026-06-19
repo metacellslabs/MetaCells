@@ -67,6 +67,7 @@ import {
   buildWorkbookCellPatchRecordFromCell,
   getWorkbookCellRecord,
 } from '../sheets/cell-record-helpers.js';
+import { setWorkbookCellRecord } from '../sheets/cell-snapshot-facade.js';
 import { loadInstalledVirtualFormulaDefinitions } from '../virtual-formulas/index.js';
 import { debugLog } from '../../lib/debug-log.js';
 import { getDefaultTtsServiceBaseUrl } from '../../../lib/service-defaults.js';
@@ -101,7 +102,7 @@ const AI_QUEUE_MAX_RETRIES = 3;
 const AI_QUEUE_RETRY_DELAY_MS = 750;
 const LTX_VIDEO_DATA_URI_MAX_ENCODED_BYTES = 7 * 1024 * 1024;
 const LOCAL_IMAGE_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/image-generator/webhook';
-const LOCAL_LTX_VIDEO_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/ltx-video-generator/webhook';
+const METACELLS_MEDIA_SERVER_WEBHOOK_ROUTE_PREFIX = '/api/providers/metacells-media-server/webhook';
 const queueMetaMatch = Match.Maybe(
   Match.Where(
     (value) =>
@@ -124,6 +125,7 @@ const mediaReferenceImageMatch = Match.Maybe(
 const editLockOwnerMatch = Match.Maybe(String);
 const editLockSeqMatch = Match.Maybe(Number);
 const VIDEO_REFERENCE_IMAGE_CACHE_MARKER = '\nreference-image:';
+const IMAGE_REFERENCE_IMAGE_CACHE_MARKER = '\nreference-image:';
 const VIDEO_REFERENCE_IMAGE_MENTION_PATTERN =
   /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$|^@([A-Za-z_][A-Za-z0-9_]*)$/i;
 
@@ -134,6 +136,8 @@ var loadSheetDocumentOwnerUserIdHook = null;
 var loadChannelPayloadsHook = null;
 var applyQueuedSheetResultHook = null;
 var applyQueuedSheetFailureHook = null;
+var loadInstalledVirtualFormulaDefinitionsForAI =
+  loadInstalledVirtualFormulaDefinitions;
 const aiQueuedTasks = [];
 const aiPendingTaskByKey = new Map();
 const aiLockedSources = new Set();
@@ -277,6 +281,76 @@ async function loadWorkbookForQueueMeta(queueMeta, options = {}) {
     return null;
   }
   return loadSheetDocumentStorageHook(meta.sheetDocumentId);
+}
+
+function buildQueuedWorkbookFromPortableSnapshot(snapshotValue) {
+  const snapshot = snapshotValue && typeof snapshotValue === 'object' ? snapshotValue : {};
+  const tabs = Array.isArray(snapshot.tabs)
+    ? snapshot.tabs.map((tab, index) => ({
+        id: String(tab && tab.id ? tab.id : `sheet-${index + 1}`).trim(),
+        name: String(tab && tab.name ? tab.name : `Sheet ${index + 1}`).trim(),
+        type: String(tab && tab.type ? tab.type : 'sheet').trim(),
+      }))
+    : [];
+  const workbook = {
+    ...createEmptyWorkbook(),
+    activeTabId: tabs[0] && tabs[0].id ? tabs[0].id : 'sheet-1',
+    tabs: tabs.length ? tabs : [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {},
+    namedCells:
+      snapshot.namedRefs && typeof snapshot.namedRefs === 'object'
+        ? { ...snapshot.namedRefs }
+        : {},
+  };
+  const ensureSheet = (sheetId) => {
+    const normalizedSheetId = String(sheetId || '').trim() || 'sheet-1';
+    if (!workbook.sheets[normalizedSheetId]) {
+      workbook.sheets[normalizedSheetId] = {
+        cells: {},
+        columnWidths: {},
+        rowHeights: {},
+        reportContent: '',
+      };
+    }
+    if (!workbook.tabs.some((tab) => tab && tab.id === normalizedSheetId)) {
+      workbook.tabs.push({
+        id: normalizedSheetId,
+        name: normalizedSheetId,
+        type: 'sheet',
+      });
+    }
+    return workbook.sheets[normalizedSheetId];
+  };
+
+  (Array.isArray(snapshot.cells) ? snapshot.cells : []).forEach((entry) => {
+    const snapshotCell = entry && typeof entry === 'object' ? entry : {};
+    const sheetId = String(snapshotCell.sheetId || '').trim();
+    const cellId = String(snapshotCell.cellId || '').trim().toUpperCase();
+    if (!sheetId || !cellId) return;
+    const versionInfo =
+      snapshotCell.versionInfo && typeof snapshotCell.versionInfo === 'object'
+        ? snapshotCell.versionInfo
+        : {};
+    ensureSheet(sheetId);
+    setWorkbookCellRecord(workbook, sheetId, cellId, {
+      source: String(snapshotCell.source || ''),
+      value: '',
+      displayValue: String(snapshotCell.displayPreview || ''),
+      state: '',
+      meta:
+        snapshotCell.meta && typeof snapshotCell.meta === 'object'
+          ? { ...snapshotCell.meta }
+          : null,
+      format: String(snapshotCell.format || 'text').trim() || 'text',
+      sourceVersion: Number(versionInfo.sourceVersion) || 1,
+      version: Number(versionInfo.sourceVersion) || 1,
+      computedVersion: 0,
+      dependencyVersion: Number(versionInfo.dependencyVersion) || 0,
+      dependencySignature: String(versionInfo.dependencySignature || ''),
+    });
+  });
+
+  return workbook;
 }
 
 async function collectChangedCellIdsForQueueMeta(queueMeta, workbookOverride = null) {
@@ -552,6 +626,7 @@ function getProviderImageGenerationConfig(provider) {
     fileExtension: String(imageGeneration.fileExtension || 'png').trim(),
     size: String(imageGeneration.size || '1024x1024').trim(),
     pollIntervalMs: Math.max(250, Number(imageGeneration.pollIntervalMs) || 1000),
+    supportsReferenceImage: imageGeneration.supportsReferenceImage === true,
   };
 }
 
@@ -595,7 +670,7 @@ function getProviderVideoGenerationConfig(provider) {
     generateAudio: videoGeneration.generateAudio !== false,
     cameraMotion: String(videoGeneration.cameraMotion || '').trim(),
     inferVideoParamsFromPrompt:
-      videoGeneration.apiStyle === 'local-ltx-video-generator' ||
+      videoGeneration.apiStyle === 'metacells-media-server-video' ||
       videoGeneration.apiStyle === 'gemini-veo' ||
       provider?.inferVideoParamsFromPrompt === true ||
       videoGeneration.inferVideoParamsFromPrompt === true,
@@ -619,6 +694,46 @@ function getProviderAudioGenerationConfig(provider) {
     model: String(audioGeneration.model || '').trim(),
     mimeType: String(audioGeneration.mimeType || 'audio/mpeg').trim(),
     fileExtension: String(audioGeneration.fileExtension || 'mp3').trim(),
+  };
+}
+
+function getProviderMusicGenerationConfig(provider) {
+  const capabilities =
+    provider && provider.capabilities && typeof provider.capabilities === 'object'
+      ? provider.capabilities
+      : {};
+  const musicGeneration =
+    capabilities.musicGeneration &&
+    typeof capabilities.musicGeneration === 'object'
+      ? capabilities.musicGeneration
+      : null;
+  if (!musicGeneration || musicGeneration.enabled !== true) return null;
+  return {
+    enabled: true,
+    apiStyle: String(musicGeneration.apiStyle || '').trim().toLowerCase(),
+    model: String(musicGeneration.model || '').trim(),
+    mimeType: String(musicGeneration.mimeType || 'audio/wav').trim(),
+    fileExtension: String(musicGeneration.fileExtension || 'wav').trim(),
+    pollIntervalMs: Math.max(1000, Number(musicGeneration.pollIntervalMs) || 2500),
+  };
+}
+
+function getProviderContentCreationConfig(provider) {
+  const capabilities =
+    provider && provider.capabilities && typeof provider.capabilities === 'object'
+      ? provider.capabilities
+      : {};
+  const contentCreation =
+    capabilities.contentCreation &&
+    typeof capabilities.contentCreation === 'object'
+      ? capabilities.contentCreation
+      : null;
+  if (!contentCreation || contentCreation.enabled !== true) return null;
+  return {
+    enabled: true,
+    apiStyle: String(contentCreation.apiStyle || '').trim().toLowerCase(),
+    model: String(contentCreation.model || '').trim(),
+    pollIntervalMs: Math.max(1000, Number(contentCreation.pollIntervalMs) || 2500),
   };
 }
 
@@ -800,6 +915,9 @@ function isNonRetryableImageGenerationMessage(message) {
     normalized.startsWith('unsupported image generation api style:') ||
     normalized === 'active ai provider image generation model is not configured' ||
     normalized === 'image provider returned no binary image data' ||
+    normalized === 'active ai provider does not support image reference editing' ||
+    normalized === 'reference image binary could not be loaded' ||
+    normalized === 'reference image must be png, jpeg, or webp' ||
     normalized.includes('safety system') ||
     normalized.includes('not available in your country')
   );
@@ -828,6 +946,27 @@ export function buildOpenAIImageGenerationRequestPayload(model, prompt, imageCon
     requestPayload.response_format = 'b64_json';
   }
   return requestPayload;
+}
+
+export function buildOpenAIImageEditRequestBody(
+  model,
+  prompt,
+  imageConfig,
+  referenceFrameImage,
+) {
+  const formData = new FormData();
+  formData.append('model', String(model || '').trim());
+  formData.append('prompt', String(prompt || ''));
+  formData.append('size', String((imageConfig && imageConfig.size) || '1024x1024'));
+  formData.append(
+    'image',
+    new Blob(
+      [Buffer.from(String(referenceFrameImage && referenceFrameImage.bytesBase64Encoded || ''), 'base64')],
+      { type: String(referenceFrameImage && referenceFrameImage.mimeType || 'image/png') },
+    ),
+    String(referenceFrameImage && referenceFrameImage.name || 'reference.png'),
+  );
+  return formData;
 }
 
 function parseLocalImageGeneratorDimensions(size) {
@@ -1328,18 +1467,18 @@ async function removeLocalImageProviderWebhookRegistration(token) {
   await AIProviderWebhookDeliveries.removeAsync({ token: normalizedToken });
 }
 
-async function removeLocalLtxVideoProviderWebhookRegistration(token) {
+async function removeLocalMetacellsMediaServerProviderWebhookRegistration(token) {
   const normalizedToken = String(token || '').trim();
   if (!normalizedToken) return;
   await AIProviderWebhookDeliveries.removeAsync({ token: normalizedToken });
 }
 
-function buildLocalLtxVideoProviderWebhookPath(token) {
+function buildLocalMetacellsMediaServerProviderWebhookPath(token) {
   const normalizedToken = String(token || '').trim();
-  return `${LOCAL_LTX_VIDEO_PROVIDER_WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(normalizedToken)}`;
+  return `${METACELLS_MEDIA_SERVER_WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(normalizedToken)}`;
 }
 
-async function createLocalLtxVideoProviderWebhookRegistration(timeoutMs) {
+async function createLocalMetacellsMediaServerProviderWebhookRegistration(timeoutMs) {
   const baseUrl = String((await getPublicWebhookBaseUrl()) || '')
     .trim()
     .replace(/\/+$/, '');
@@ -1347,7 +1486,7 @@ async function createLocalLtxVideoProviderWebhookRegistration(timeoutMs) {
   const token = randomUUID();
   const record = await AIProviderWebhookDeliveries.createAsync({
     token,
-    providerId: 'ltx-video-generator',
+    providerId: 'metacells-media-server',
     status: AI_PROVIDER_WEBHOOK_STATUSES.PENDING,
     expectedProviderJobId: '',
     providerJobId: '',
@@ -1359,11 +1498,11 @@ async function createLocalLtxVideoProviderWebhookRegistration(timeoutMs) {
   return {
     token,
     recordId: String(record?._id || '').trim(),
-    webhookUrl: `${baseUrl}${buildLocalLtxVideoProviderWebhookPath(token)}`,
+    webhookUrl: `${baseUrl}${buildLocalMetacellsMediaServerProviderWebhookPath(token)}`,
   };
 }
 
-async function updateLocalLtxVideoProviderWebhookExpectedJobId(token, providerJobId) {
+async function updateLocalMetacellsMediaServerProviderWebhookExpectedJobId(token, providerJobId) {
   const normalizedToken = String(token || '').trim();
   const normalizedJobId = String(providerJobId || '').trim();
   if (!normalizedToken || !normalizedJobId) return;
@@ -1378,7 +1517,7 @@ async function updateLocalLtxVideoProviderWebhookExpectedJobId(token, providerJo
   });
 }
 
-async function waitForLocalLtxVideoProviderWebhookDelivery(token, timeoutMs) {
+async function waitForLocalMetacellsMediaServerProviderWebhookDelivery(token, timeoutMs) {
   const normalizedToken = String(token || '').trim();
   const deadlineAt = Date.now() + timeoutMs;
   while (Date.now() <= deadlineAt) {
@@ -1576,7 +1715,7 @@ export async function acceptLocalImageGeneratorWebhook(token, request = {}) {
   };
 }
 
-export async function acceptLocalLtxVideoGeneratorWebhook(token, request = {}) {
+export async function acceptLocalMetacellsMediaServerWebhook(token, request = {}) {
   const normalizedToken = String(token || '').trim();
   if (!normalizedToken) {
     return {
@@ -1772,6 +1911,303 @@ async function fetchLocalImageGeneratorBase64(requestBaseUrl, prompt, imageConfi
       await removeLocalImageProviderWebhookRegistration(initialWebhookRegistration.token);
     }
   }
+}
+
+function extractInlineBase64Media(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const direct = String(
+    payload.data ||
+      payload.base64 ||
+      payload.b64_json ||
+      payload.bytesBase64Encoded ||
+      '',
+  ).trim();
+  if (direct) return direct.replace(/^data:[^;]+;base64,/i, '');
+  const item =
+    Array.isArray(payload.data) && payload.data.length
+      ? payload.data[0]
+      : Array.isArray(payload.media) && payload.media.length
+        ? payload.media[0]
+        : null;
+  return item && typeof item === 'object' ? extractInlineBase64Media(item) : '';
+}
+
+async function fetchLocalMediaServerBinaryBase64(
+  requestBaseUrl,
+  endpointPath,
+  requestPayload,
+  {
+    requestHeaders = { 'Content-Type': 'application/json' },
+    pollIntervalMs = 2500,
+    timeoutMs = AI_PROVIDER_FETCH_TIMEOUT_MS,
+    defaultDownloadPath = '',
+    errorLabel = 'Local media server error',
+  } = {},
+) {
+  const response = await fetchAIProviderJson(`${requestBaseUrl}${endpointPath}`, {
+    method: 'POST',
+    headers: requestHeaders,
+    body: JSON.stringify(requestPayload || {}),
+    timeoutMs,
+  });
+  if (!response.ok) {
+    throw new Error(await readProviderError(response, errorLabel));
+  }
+
+  const contentType = String(response.headers?.get?.('content-type') || '')
+    .trim()
+    .toLowerCase();
+  if (!contentType.includes('application/json')) {
+    const arrayBuffer = await response.arrayBuffer();
+    return Buffer.from(arrayBuffer).toString('base64');
+  }
+
+  const payload = await response.json();
+  const inlineBase64 = extractInlineBase64Media(payload);
+  if (inlineBase64) return inlineBase64;
+
+  const jobId = String(
+    payload?.id ||
+      payload?.job_id ||
+      payload?.jobId ||
+      payload?.task_id ||
+      payload?.taskId ||
+      '',
+  ).trim();
+  const downloadUrl = String(payload?.download_url || payload?.downloadUrl || '').trim();
+  const finalDownloadUrl =
+    downloadUrl ||
+    (jobId && defaultDownloadPath
+      ? `${requestBaseUrl}${defaultDownloadPath.replace(':id', encodeURIComponent(jobId))}`
+      : '');
+  if (!finalDownloadUrl) {
+    throw new Error(`${errorLabel}: provider returned no downloadable media`);
+  }
+
+  const deadlineAt = Date.now() + timeoutMs;
+  while (Date.now() <= deadlineAt) {
+    const fileResponse = await fetchAIProviderJson(finalDownloadUrl, {
+      method: 'GET',
+      headers: requestHeaders,
+      timeoutMs,
+    });
+    if (fileResponse.status === 202) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, pollIntervalMs);
+        unrefTimer(timer);
+      });
+      continue;
+    }
+    if (!fileResponse.ok) {
+      throw new Error(await readProviderError(fileResponse, errorLabel));
+    }
+    const fileContentType = String(fileResponse.headers?.get?.('content-type') || '')
+      .trim()
+      .toLowerCase();
+    if (fileContentType.includes('application/json')) {
+      const pollPayload = await fileResponse.json();
+      const pollInlineBase64 = extractInlineBase64Media(pollPayload);
+      if (pollInlineBase64) return pollInlineBase64;
+      const status = String(pollPayload?.status || '').trim().toLowerCase();
+      if (
+        status === AI_PROVIDER_JOB_STATUSES.QUEUED ||
+        status === AI_PROVIDER_JOB_STATUSES.PROCESSING
+      ) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, pollIntervalMs);
+          unrefTimer(timer);
+        });
+        continue;
+      }
+      throw new Error(
+        String(pollPayload?.error || pollPayload?.message || `${errorLabel}: no media`).trim(),
+      );
+    }
+    const arrayBuffer = await fileResponse.arrayBuffer();
+    return Buffer.from(arrayBuffer).toString('base64');
+  }
+  throw new Error(`${errorLabel}: timed out after ${timeoutMs}ms`);
+}
+
+function inferMediaKindFromMimeType(mimeType) {
+  const normalized = String(mimeType || '').trim().toLowerCase();
+  if (normalized.startsWith('image/')) return 'image';
+  if (normalized.startsWith('video/')) return 'video';
+  if (normalized.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+function extensionFromMimeType(mimeType, fallback = 'bin') {
+  const normalized = String(mimeType || '').trim().toLowerCase();
+  if (normalized.includes('png')) return 'png';
+  if (normalized.includes('jpeg') || normalized.includes('jpg')) return 'jpg';
+  if (normalized.includes('webp')) return 'webp';
+  if (normalized.includes('mp4')) return 'mp4';
+  if (normalized.includes('mpeg')) return 'mp3';
+  if (normalized.includes('wav')) return 'wav';
+  if (normalized.includes('json')) return 'json';
+  if (normalized.includes('text')) return 'txt';
+  return fallback;
+}
+
+function extractAssistantMediaItems(payload) {
+  if (!payload || typeof payload !== 'object') return [];
+  const candidates = [];
+  if (Array.isArray(payload.media)) candidates.push(...payload.media);
+  if (Array.isArray(payload.tasks)) {
+    payload.tasks.forEach((task) => {
+      if (task && typeof task === 'object') candidates.push(task);
+    });
+  }
+  if (Array.isArray(payload.executed_actions)) {
+    payload.executed_actions.forEach((action) => {
+      if (action && typeof action === 'object') candidates.push(action);
+    });
+  }
+  if (payload.download_url || payload.downloadUrl) candidates.push(payload);
+  return candidates.filter((item) => item && typeof item === 'object');
+}
+
+async function loadContentCreationMediaPayload(mediaRefs) {
+  const refs = Array.isArray(mediaRefs) ? mediaRefs : [];
+  const media = [];
+  for (let i = 0; i < refs.length; i += 1) {
+    const ref = refs[i] && typeof refs[i] === 'object' ? refs[i] : null;
+    const binaryArtifactId = String(ref && ref.binaryArtifactId || '').trim();
+    if (!binaryArtifactId) continue;
+    const binary = await getArtifactBinary(binaryArtifactId);
+    if (!binary || !binary.buffer) continue;
+    const mimeType = String(binary.mimeType || ref.type || '').trim();
+    media.push({
+      kind: inferMediaKindFromMimeType(mimeType),
+      filename: String(ref.name || `media-${i + 1}.${extensionFromMimeType(mimeType)}`).trim(),
+      data: Buffer.from(binary.buffer).toString('base64'),
+    });
+  }
+  return media;
+}
+
+async function fetchLocalAssistantContentResult({
+  requestBaseUrl,
+  requestHeaders,
+  prompt,
+  media,
+  contentConfig,
+  timeoutMs,
+}) {
+  const requestPayload = {
+    text: prompt,
+    async: true,
+    auto_confirm: true,
+    ...(Array.isArray(media) && media.length ? { media } : {}),
+  };
+  const response = await fetchAIProviderJson(`${requestBaseUrl}/assistant/request`, {
+    method: 'POST',
+    headers: requestHeaders,
+    body: JSON.stringify(requestPayload),
+    timeoutMs,
+  });
+  if (!response.ok) {
+    throw new Error(await readProviderError(response, 'Local media assistant error'));
+  }
+  const initial = await response.json();
+  const runId = String(initial?.run_id || initial?.id || initial?.task_id || '').trim();
+  const initialMedia = extractAssistantMediaItems(initial);
+  const initialDownload = initialMedia.find((item) =>
+    String(item.download_url || item.downloadUrl || '').trim(),
+  );
+  if (initialDownload) {
+    const downloadUrl = String(initialDownload.download_url || initialDownload.downloadUrl).trim();
+    const fileResponse = await fetchAIProviderJson(
+      downloadUrl.startsWith('http') ? downloadUrl : `${requestBaseUrl}${downloadUrl}`,
+      { method: 'GET', headers: requestHeaders, timeoutMs },
+    );
+    if (!fileResponse.ok) {
+      throw new Error(await readProviderError(fileResponse, 'Local media assistant download error'));
+    }
+    const mimeType = String(fileResponse.headers?.get?.('content-type') || '').trim();
+    const arrayBuffer = await fileResponse.arrayBuffer();
+    return {
+      base64Data: Buffer.from(arrayBuffer).toString('base64'),
+      mimeType: mimeType || String(initialDownload.mime_type || initialDownload.type || 'application/octet-stream'),
+      fileName: String(initialDownload.filename || initialDownload.name || '').trim(),
+      text: '',
+    };
+  }
+  if (!runId) {
+    return {
+      base64Data: '',
+      mimeType: '',
+      fileName: '',
+      text: String(initial?.reply || initial?.text || initial?.content || '').trim(),
+    };
+  }
+
+  const deadlineAt = Date.now() + timeoutMs;
+  while (Date.now() <= deadlineAt) {
+    const resultResponse = await fetchAIProviderJson(
+      `${requestBaseUrl}/assistant/result/${encodeURIComponent(runId)}`,
+      {
+        method: 'GET',
+        headers: requestHeaders,
+        timeoutMs,
+      },
+    );
+    if (!resultResponse.ok) {
+      throw new Error(await readProviderError(resultResponse, 'Local media assistant result error'));
+    }
+    const result = await resultResponse.json();
+    const status = String(result?.status || '').trim().toLowerCase();
+    const mediaItems = extractAssistantMediaItems(result);
+    const mediaItem = mediaItems.find((item) =>
+      String(item.download_url || item.downloadUrl || '').trim(),
+    );
+    if (mediaItem) {
+      const rawDownloadUrl = String(mediaItem.download_url || mediaItem.downloadUrl || '').trim();
+      const downloadUrl = rawDownloadUrl.startsWith('http')
+        ? rawDownloadUrl
+        : `${requestBaseUrl}${rawDownloadUrl}`;
+      const fileResponse = await fetchAIProviderJson(downloadUrl, {
+        method: 'GET',
+        headers: requestHeaders,
+        timeoutMs,
+      });
+      if (!fileResponse.ok) {
+        throw new Error(await readProviderError(fileResponse, 'Local media assistant download error'));
+      }
+      const mimeType = String(fileResponse.headers?.get?.('content-type') || '').trim();
+      const arrayBuffer = await fileResponse.arrayBuffer();
+      return {
+        base64Data: Buffer.from(arrayBuffer).toString('base64'),
+        mimeType: mimeType || String(mediaItem.mime_type || mediaItem.type || 'application/octet-stream'),
+        fileName: String(mediaItem.filename || mediaItem.name || '').trim(),
+        text: '',
+      };
+    }
+    if (
+      status === AI_PROVIDER_JOB_STATUSES.FAILED ||
+      status === AI_PROVIDER_JOB_STATUSES.CANCELLED
+    ) {
+      throw new Error(String(result?.error || result?.message || 'Content creation failed').trim());
+    }
+    if (
+      status === AI_PROVIDER_JOB_STATUSES.DONE ||
+      status === AI_PROVIDER_JOB_STATUSES.COMPLETED ||
+      status === AI_PROVIDER_JOB_STATUSES.READY
+    ) {
+      return {
+        base64Data: '',
+        mimeType: '',
+        fileName: '',
+        text: String(result?.reply || result?.text || result?.content || '').trim(),
+      };
+    }
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, contentConfig.pollIntervalMs);
+      unrefTimer(timer);
+    });
+  }
+  throw new Error(`Local media assistant timed out after ${timeoutMs}ms`);
 }
 
 async function fetchRemoteAssetAsBase64(url, options = {}) {
@@ -2931,9 +3367,88 @@ function parseCellId(cellId) {
   };
 }
 
+function buildRuntimeVirtualFormulaOverridesFromQueueMeta(
+  formulaEngine,
+  queueMeta,
+) {
+  const engine =
+    formulaEngine && typeof formulaEngine === 'object' ? formulaEngine : null;
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  const virtualFormula =
+    meta && meta.virtualFormula && typeof meta.virtualFormula === 'object'
+      ? meta.virtualFormula
+      : null;
+  if (
+    virtualFormula &&
+    virtualFormula.inputOverrides &&
+    typeof virtualFormula.inputOverrides === 'object'
+  ) {
+    return virtualFormula.inputOverrides;
+  }
+  if (
+    !engine ||
+    !virtualFormula ||
+    typeof engine.getAvailableVirtualFormulaDefinitions !== 'function' ||
+    typeof engine.buildVirtualFormulaOverrides !== 'function'
+  ) {
+    return null;
+  }
+
+  const definitions = engine.getAvailableVirtualFormulaDefinitions();
+  const definitionName = String(
+    virtualFormula.definitionName || virtualFormula.definitionId || '',
+  )
+    .trim()
+    .toUpperCase();
+  const definitionSheetId = String(virtualFormula.definitionSheetId || '').trim();
+  const definitionCellId = String(virtualFormula.definitionCellId || '')
+    .trim()
+    .toUpperCase();
+  let definition =
+    definitionName &&
+    definitions &&
+    Object.prototype.hasOwnProperty.call(definitions, definitionName)
+      ? definitions[definitionName]
+      : null;
+
+  if (!definition && definitions && definitionSheetId && definitionCellId) {
+    definition = Object.values(definitions).find((item) => {
+      const source = item && typeof item === 'object' ? item : {};
+      return (
+        String(source.sheetId || '').trim() === definitionSheetId &&
+        String(source.cellId || '').trim().toUpperCase() === definitionCellId
+      );
+    });
+  }
+
+  if (!definition) return null;
+  return engine.buildVirtualFormulaOverrides(
+    definition,
+    Array.isArray(virtualFormula.args) ? virtualFormula.args : [],
+  );
+}
+
 async function buildQueuedPayload(queueMeta) {
   if (!queueMeta) return null;
-  const workbookData = await loadWorkbookForQueueMeta(queueMeta);
+  const virtualFormula =
+    queueMeta && queueMeta.virtualFormula && typeof queueMeta.virtualFormula === 'object'
+      ? queueMeta.virtualFormula
+      : null;
+  const portableWorkbookSnapshot =
+    virtualFormula &&
+    virtualFormula.portableWorkbookSnapshot &&
+    typeof virtualFormula.portableWorkbookSnapshot === 'object'
+      ? virtualFormula.portableWorkbookSnapshot
+      : null;
+  if (virtualFormula && virtualFormula.selfContained === true && !portableWorkbookSnapshot) {
+    throw new AppError(
+      'virtual-formula-snapshot-missing',
+      'Cannot build AI payload for a self-contained virtual formula without a portable workbook snapshot',
+    );
+  }
+  const workbookData = portableWorkbookSnapshot
+    ? buildQueuedWorkbookFromPortableSnapshot(portableWorkbookSnapshot)
+    : await loadWorkbookForQueueMeta(queueMeta);
   if (!workbookData) return null;
   const settingsContext = await getAISettingsContextFromQueueMeta(queueMeta);
 
@@ -2956,7 +3471,7 @@ async function buildQueuedPayload(queueMeta) {
     buildCellIds(workbookData),
   );
   formulaEngine.installedVirtualFormulaDefinitions =
-    await loadInstalledVirtualFormulaDefinitions('local-runtime');
+    await loadInstalledVirtualFormulaDefinitionsForAI('local-runtime');
   const sourceSheetId = String(queueMeta.activeSheetId || '');
   const sourceCellId = String(queueMeta.sourceCellId || '').toUpperCase();
   const promptTemplate = String(queueMeta.promptTemplate || '');
@@ -2990,6 +3505,12 @@ async function buildQueuedPayload(queueMeta) {
           runtimeOptions,
         ),
       );
+  } else {
+    const queuedVirtualFormulaOverrides =
+      buildRuntimeVirtualFormulaOverridesFromQueueMeta(formulaEngine, queueMeta);
+    if (queuedVirtualFormulaOverrides) {
+      runtimeOptions.virtualFormulaOverrides = queuedVirtualFormulaOverrides;
+    }
   }
 
   return aiService.withRequestsSuppressed(() => {
@@ -3678,6 +4199,20 @@ function appendVideoReferenceImageCacheSuffix(cacheKey, referenceImage) {
     return rawCacheKey;
   }
   return rawCacheKey + VIDEO_REFERENCE_IMAGE_CACHE_MARKER + normalized.binaryArtifactId;
+}
+
+function normalizeImageReferenceImage(referenceImage) {
+  return normalizeVideoReferenceImage(referenceImage);
+}
+
+function appendImageReferenceImageCacheSuffix(cacheKey, referenceImage) {
+  const normalized = normalizeImageReferenceImage(referenceImage);
+  const rawCacheKey = String(cacheKey || '').trim();
+  if (!rawCacheKey || !normalized) return rawCacheKey;
+  if (rawCacheKey.indexOf(IMAGE_REFERENCE_IMAGE_CACHE_MARKER) !== -1) {
+    return rawCacheKey;
+  }
+  return rawCacheKey + IMAGE_REFERENCE_IMAGE_CACHE_MARKER + normalized.binaryArtifactId;
 }
 
 function extractVideoReferenceImageTokenFromSource(sourceText) {
@@ -5171,6 +5706,10 @@ async function runAIImageJob(job) {
   const prompt = String(task.payload.prompt || '').trim();
   const cacheKey = String(task.payload.cacheKey || '').trim();
   const requestedFileName = String(task.payload.fileName || '').trim();
+  const referenceImage =
+    task.payload && task.payload.referenceImage && typeof task.payload.referenceImage === 'object'
+      ? task.payload.referenceImage
+      : null;
   try {
     if (!prompt) {
       throw createNonRetryableJobError('Image prompt is required');
@@ -5196,6 +5735,7 @@ async function runAIImageJob(job) {
     if (
       imageConfig.apiStyle !== 'openai-images' &&
       imageConfig.apiStyle !== 'local-image-generator' &&
+      imageConfig.apiStyle !== 'local-ai-media-server-images' &&
       imageConfig.apiStyle !== 'gemini-images'
     ) {
       throw createNonRetryableJobError(
@@ -5204,6 +5744,34 @@ async function runAIImageJob(job) {
     }
     const model = String(imageConfig.model || '').trim();
     const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
+    let referenceFrameImage = null;
+    if (referenceImage && String(referenceImage.binaryArtifactId || '').trim()) {
+      if (!imageConfig.supportsReferenceImage) {
+        throw createNonRetryableJobError(
+          'Active AI provider does not support image reference editing',
+        );
+      }
+      const binary = await getArtifactBinary(
+        String(referenceImage.binaryArtifactId || '').trim(),
+      );
+      if (!binary || !binary.buffer) {
+        throw createNonRetryableJobError('Reference image binary could not be loaded');
+      }
+      const mimeType = String(binary.mimeType || referenceImage.type || '').trim().toLowerCase();
+      if (
+        mimeType !== 'image/png' &&
+        mimeType !== 'image/jpeg' &&
+        mimeType !== 'image/jpg' &&
+        mimeType !== 'image/webp'
+      ) {
+        throw createNonRetryableJobError('Reference image must be PNG, JPEG, or WEBP');
+      }
+      referenceFrameImage = {
+        mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+        bytesBase64Encoded: Buffer.from(binary.buffer).toString('base64'),
+        name: String(referenceImage.name || '').trim() || 'reference.png',
+      };
+    }
 
     log('method.ai.generateImage.start', {
       provider: String(provider.type || ''),
@@ -5211,6 +5779,7 @@ async function runAIImageJob(job) {
       sheetDocumentId: String(task.queueMeta?.sheetDocumentId || ''),
       activeSheetId: String(task.queueMeta?.activeSheetId || ''),
       sourceCellId: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+      hasReferenceImagePayload: !!normalizeImageReferenceImage(referenceImage),
     });
 
     let base64Data = '';
@@ -5219,6 +5788,30 @@ async function runAIImageJob(job) {
         requestBaseUrl,
         prompt,
         imageConfig,
+      );
+    } else if (imageConfig.apiStyle === 'local-ai-media-server-images') {
+      const requestHeaders = { 'Content-Type': 'application/json' };
+      if (provider.apiKey) requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+      const { width, height } = parseLocalImageGeneratorDimensions(imageConfig.size);
+      base64Data = await fetchLocalMediaServerBinaryBase64(
+        requestBaseUrl,
+        '/images/generate',
+        {
+          prompt,
+          width,
+          height,
+          ...(imageConfig.model ? { model_id: imageConfig.model } : {}),
+        },
+        {
+          requestHeaders,
+          pollIntervalMs: imageConfig.pollIntervalMs,
+          timeoutMs: Math.max(
+            AI_PROVIDER_FETCH_TIMEOUT_MS,
+            Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+          ),
+          defaultDownloadPath: '/images/:id/download',
+          errorLabel: 'Local media image generator error',
+        },
       );
     } else if (imageConfig.apiStyle === 'gemini-images') {
       if (!model) {
@@ -5240,7 +5833,19 @@ async function runAIImageJob(job) {
         contents: [
           {
             role: 'user',
-            parts: [{ text: prompt }],
+            parts: [
+              ...(referenceFrameImage
+                ? [
+                    {
+                      inlineData: {
+                        mimeType: referenceFrameImage.mimeType,
+                        data: referenceFrameImage.bytesBase64Encoded,
+                      },
+                    },
+                  ]
+                : []),
+              { text: prompt },
+            ],
           },
         ],
         generationConfig: {
@@ -5295,20 +5900,27 @@ async function runAIImageJob(job) {
           'Active AI provider image generation model is not configured',
         );
       }
-      const requestUrl = `${requestBaseUrl}/images/generations`;
-      const requestHeaders = {
-        'Content-Type': 'application/json',
-      };
+      const requestUrl = referenceFrameImage
+        ? `${requestBaseUrl}/images/edits`
+        : `${requestBaseUrl}/images/generations`;
+      const requestHeaders = referenceFrameImage
+        ? {}
+        : {
+            'Content-Type': 'application/json',
+          };
       if (provider.apiKey) {
         requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
       }
 
-      const requestPayload = buildOpenAIImageGenerationRequestPayload(
-        model,
-        prompt,
-        imageConfig,
-      );
-      const requestBody = JSON.stringify(requestPayload);
+      const requestBody = referenceFrameImage
+        ? buildOpenAIImageEditRequestBody(model, prompt, imageConfig, referenceFrameImage)
+        : JSON.stringify(
+            buildOpenAIImageGenerationRequestPayload(
+              model,
+              prompt,
+              imageConfig,
+            ),
+          );
 
       const response = await fetchAIProviderJson(requestUrl, {
         method: 'POST',
@@ -5544,7 +6156,7 @@ async function runAIVideoJob(job) {
   if (
     !(Number.isFinite(durationSeconds) && durationSeconds > 0) &&
     videoConfig.inferVideoParamsFromPrompt === true &&
-    videoConfig.apiStyle !== 'local-ltx-video-generator'
+    videoConfig.apiStyle !== 'metacells-media-server-video'
   ) {
     inferredDurationSeconds = await inferVideoGenerationDurationSecondsFromPrompt({
       prompt,
@@ -5727,7 +6339,7 @@ async function runAIVideoJob(job) {
     }
     const arrayBuffer = await response.arrayBuffer();
     base64Data = Buffer.from(arrayBuffer).toString('base64');
-  } else if (videoConfig.apiStyle === 'local-ltx-video-generator') {
+  } else if (videoConfig.apiStyle === 'metacells-media-server-video') {
     const requestHeaders = {
       'Content-Type': 'application/json',
     };
@@ -5736,7 +6348,7 @@ async function runAIVideoJob(job) {
     }
 
     const webhookRegistration =
-      await createLocalLtxVideoProviderWebhookRegistration(timeoutMs);
+      await createLocalMetacellsMediaServerProviderWebhookRegistration(timeoutMs);
     const useWebhook = !!(
       webhookRegistration &&
       shouldUseLocalImageProviderWebhook(
@@ -5830,11 +6442,11 @@ async function runAIVideoJob(job) {
       }
 
       if (useWebhook) {
-        await updateLocalLtxVideoProviderWebhookExpectedJobId(
+        await updateLocalMetacellsMediaServerProviderWebhookExpectedJobId(
           webhookRegistration.token,
           jobId,
         );
-        const delivered = await waitForLocalLtxVideoProviderWebhookDelivery(
+        const delivered = await waitForLocalMetacellsMediaServerProviderWebhookDelivery(
           webhookRegistration.token,
           timeoutMs,
         );
@@ -5907,7 +6519,7 @@ async function runAIVideoJob(job) {
       }
     } finally {
       if (webhookRegistration?.token) {
-        await removeLocalLtxVideoProviderWebhookRegistration(
+        await removeLocalMetacellsMediaServerProviderWebhookRegistration(
           webhookRegistration.token,
         );
       }
@@ -6057,43 +6669,100 @@ async function runAIAudioJob(job) {
 
   const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
   const settingsContext = await getAISettingsContextFromQueueMeta(task.queueMeta);
+  const isMusic = mediaKind === 'music';
   const provider = await getAIProviderForCapability(
-    'audioGeneration',
+    isMusic ? 'musicGeneration' : 'audioGeneration',
     providerOverride,
     settingsContext,
   );
-  assertProviderConfiguredForRequest(provider, 'audio generation');
+  assertProviderConfiguredForRequest(provider, isMusic ? 'music generation' : 'audio generation');
   await assertBalanceAllowsProviderTask(settingsContext, provider);
-  const audioConfig = getProviderAudioGenerationConfig(provider);
-  const ttsBaseUrl =
+  const audioConfig = isMusic
+    ? getProviderMusicGenerationConfig(provider)
+    : getProviderAudioGenerationConfig(provider);
+  const timeoutMs = Math.max(
+    AI_PROVIDER_FETCH_TIMEOUT_MS,
+    Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+  );
+  let base64Data = '';
+  if (isMusic) {
+    if (!audioConfig || audioConfig.enabled !== true) {
+      throw new Error('Active AI provider does not support music generation');
+    }
+    if (audioConfig.apiStyle !== 'local-ai-media-server-music') {
+      throw new Error(
+        `Unsupported music generation API style: ${String(audioConfig.apiStyle || 'unknown')}`,
+      );
+    }
+    const requestBaseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
+    const requestHeaders = { 'Content-Type': 'application/json' };
+    if (provider.apiKey) requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+    base64Data = await fetchLocalMediaServerBinaryBase64(
+      requestBaseUrl,
+      '/music/generate',
+      {
+        prompt,
+        ...(audioConfig.model ? { model_id: audioConfig.model } : {}),
+      },
+      {
+        requestHeaders,
+        pollIntervalMs: audioConfig.pollIntervalMs,
+        timeoutMs,
+        defaultDownloadPath: '/music/:id/download',
+        errorLabel: 'Local media music generator error',
+      },
+    );
+  } else if (
     audioConfig &&
     audioConfig.enabled === true &&
-    audioConfig.apiStyle === 'local-tts'
-      ? String(provider.baseUrl || '').trim().replace(/\/+$/, '')
-      : getTTSBaseUrl();
-  const response = await fetchAIProviderJson(`${ttsBaseUrl}/tts`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      text: prompt,
-    }),
-    timeoutMs: Math.max(
-      AI_PROVIDER_FETCH_TIMEOUT_MS,
-      Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
-    ),
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(
-      `TTS service error ${response.status}: ${String(body || '').slice(0, 200)}`,
+    audioConfig.apiStyle === 'local-ai-media-server-tts'
+  ) {
+    const requestBaseUrl = String(provider.baseUrl || '').trim().replace(/\/+$/, '');
+    const requestHeaders = { 'Content-Type': 'application/json' };
+    if (provider.apiKey) requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+    base64Data = await fetchLocalMediaServerBinaryBase64(
+      requestBaseUrl,
+      '/audio/generate',
+      {
+        text: prompt,
+        prompt,
+        ...(audioConfig.model ? { model_id: audioConfig.model } : {}),
+      },
+      {
+        requestHeaders,
+        timeoutMs,
+        defaultDownloadPath: '/audio/:id/download',
+        errorLabel: 'Local media audio generator error',
+      },
     );
-  }
+  } else {
+    const ttsBaseUrl =
+      audioConfig &&
+      audioConfig.enabled === true &&
+      audioConfig.apiStyle === 'local-tts'
+        ? String(provider.baseUrl || '').trim().replace(/\/+$/, '')
+        : getTTSBaseUrl();
+    const response = await fetchAIProviderJson(`${ttsBaseUrl}/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: prompt,
+      }),
+      timeoutMs,
+    });
 
-  const arrayBuffer = await response.arrayBuffer();
-  const base64Data = Buffer.from(arrayBuffer).toString('base64');
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(
+        `TTS service error ${response.status}: ${String(body || '').slice(0, 200)}`,
+      );
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+    base64Data = Buffer.from(arrayBuffer).toString('base64');
+  }
   if (!base64Data) {
     throw new Error('TTS service returned no audio data');
   }
@@ -6136,6 +6805,146 @@ async function runAIAudioJob(job) {
     binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
     downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
     previewUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+    generated: true,
+  });
+
+  return applyTaskResult(
+    task,
+    {
+      cacheKey,
+      cacheValue: attachmentSource,
+      cacheKind: 'attachment',
+    },
+    attachmentSource,
+  );
+}
+
+async function runAICreateContentJob(job) {
+  const task = {
+    _id: String((job && job._id) || ''),
+    createdAt: job && job.createdAt ? job.createdAt : null,
+    key: String(
+      job && job.dedupeKey
+        ? job.dedupeKey
+        : job && job._id
+          ? job._id
+          : 'ai-create-content-job',
+    ),
+    payload: job && job.payload ? { ...job.payload } : {},
+    queueMeta: normalizeQueueMeta(
+      job && job.payload ? job.payload.queueMeta : null,
+    ),
+  };
+  const prompt = String(task.payload.prompt || '').trim();
+  const cacheKey = String(task.payload.cacheKey || '').trim();
+  const requestedFileName = String(task.payload.fileName || '').trim();
+  const mediaRefs = Array.isArray(task.payload.media) ? task.payload.media : [];
+
+  if (!prompt) {
+    throw new Error('Content task is required');
+  }
+  if (await shouldSkipQueuedResolvedTask(task.queueMeta)) {
+    const currentValue = await getResolvedSourceCellValue(task.queueMeta);
+    return String(currentValue || '');
+  }
+
+  const providerOverride = getAIProviderOverrideFromQueueMeta(task.queueMeta);
+  const settingsContext = await getAISettingsContextFromQueueMeta(task.queueMeta);
+  const provider = await getAIProviderForCapability(
+    'contentCreation',
+    providerOverride,
+    settingsContext,
+  );
+  assertProviderConfiguredForRequest(provider, 'content creation');
+  await assertBalanceAllowsProviderTask(settingsContext, provider);
+  const contentConfig = getProviderContentCreationConfig(provider);
+  if (!contentConfig || contentConfig.enabled !== true) {
+    throw new Error('Active AI provider does not support content creation');
+  }
+  if (contentConfig.apiStyle !== 'local-ai-media-server-assistant') {
+    throw new Error(
+      `Unsupported content creation API style: ${String(contentConfig.apiStyle || 'unknown')}`,
+    );
+  }
+
+  const requestBaseUrl = String(provider.baseUrl || '').trim().replace(/\/+$/, '');
+  const requestHeaders = { 'Content-Type': 'application/json' };
+  if (provider.apiKey) requestHeaders.Authorization = `Bearer ${provider.apiKey}`;
+  const timeoutMs = Math.max(
+    600_000,
+    Number(getJobSettingsSync().aiChatTimeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+  );
+  const media = await loadContentCreationMediaPayload(mediaRefs);
+  const result = await fetchLocalAssistantContentResult({
+    requestBaseUrl,
+    requestHeaders,
+    prompt,
+    media,
+    contentConfig,
+    timeoutMs,
+  });
+
+  if (!result.base64Data) {
+    const text = String(result.text || '').trim();
+    if (!text) throw new Error('Content provider returned no result');
+    return applyTaskResult(
+      task,
+      {
+        cacheKey,
+        cacheKind: FORMULA_RESULT_KINDS.ASK,
+      },
+      text,
+    );
+  }
+
+  const mimeType = String(result.mimeType || 'application/octet-stream').trim();
+  const fileName = sanitizeGeneratedImageFileName(
+    requestedFileName || CONTENT_KINDS.ATTACHMENT,
+    extensionFromMimeType(mimeType),
+  );
+  const owner =
+    task.queueMeta &&
+    task.queueMeta.sheetDocumentId &&
+    task.queueMeta.activeSheetId &&
+    task.queueMeta.sourceCellId
+      ? {
+          ownerType: 'workbook-cell',
+          ownerId: [
+            String(task.queueMeta.sheetDocumentId || ''),
+            String(task.queueMeta.activeSheetId || ''),
+            String(task.queueMeta.sourceCellId || '').toUpperCase(),
+          ].join(':'),
+        }
+      : null;
+  const binaryArtifact = await createBinaryArtifact({
+    base64Data: result.base64Data,
+    mimeType,
+    fileName,
+    owner,
+  });
+  const thumbnails = mimeType.toLowerCase().startsWith('image/')
+    ? await createImageAttachmentThumbnails({
+        buffer: Buffer.from(result.base64Data, 'base64'),
+        mimeType,
+        fileName,
+        owner,
+      })
+    : null;
+  const promptArtifact = await createTextArtifact({
+    text: prompt,
+    mimeType: 'text/plain; charset=utf-8',
+    fileName: `${fileName}.prompt.txt`,
+    owner,
+  });
+  const attachmentSource = buildAttachmentSourceValue({
+    name: fileName,
+    type: mimeType,
+    content: prompt,
+    contentArtifactId: String((promptArtifact && promptArtifact._id) || ''),
+    binaryArtifactId: String((binaryArtifact && binaryArtifact._id) || ''),
+    downloadUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+    previewUrl: buildArtifactPath(binaryArtifact && binaryArtifact._id),
+    ...(thumbnails ? { thumbnails } : {}),
     generated: true,
   });
 
@@ -6280,12 +7089,38 @@ registerJobHandler('ai.generate_audio', {
     cacheKey: String,
     fileName: String,
     queueMeta: Match.Maybe(Object),
+    mediaKind: Match.Maybe(String),
   },
   payloadSchemaDescription:
     'Object with prompt, cacheKey, fileName, and optional queueMeta',
   idempotencyStrategy:
     'dedupeKey derived from queue identity or prompt/file payload',
   run: runAIAudioJob,
+});
+
+registerJobHandler('ai.create_content', {
+  description: 'Durable local AI media assistant content creation request',
+  concurrency: () =>
+    Math.max(1, Math.min(AI_VIDEO_QUEUE_CONCURRENCY, getEffectiveAIChatConcurrencySync())),
+  retryPolicy: {
+    maxAttempts: () => getJobSettingsSync().aiChatMaxAttempts,
+    retryDelayMs: () => getJobSettingsSync().aiChatRetryDelayMs,
+  },
+  timeoutMs: () => Math.max(600_000, getJobSettingsSync().aiChatTimeoutMs),
+  leaseTimeoutMs: () => Math.max(120_000, getJobSettingsSync().aiChatLeaseTimeoutMs),
+  heartbeatIntervalMs: () => getJobSettingsSync().aiChatHeartbeatIntervalMs,
+  payloadSchema: {
+    prompt: String,
+    cacheKey: String,
+    fileName: String,
+    queueMeta: Match.Maybe(Object),
+    media: Match.Maybe([Object]),
+  },
+  payloadSchemaDescription:
+    'Object with prompt, cacheKey, fileName, optional queueMeta, and optional media references',
+  idempotencyStrategy:
+    'dedupeKey derived from queue identity or prompt/file/media payload',
+  run: runAICreateContentJob,
 });
 
 async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
@@ -6731,6 +7566,9 @@ async function enqueueAIMediaRequestJob(
       Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0
         ? Math.round(Number(durationSeconds))
         : null,
+    ...(options && options.extraPayload && typeof options.extraPayload === 'object'
+      ? options.extraPayload
+      : {}),
   };
   const dedupeKey = createTaskKey(taskType, payload, normalizedMeta);
 
@@ -6847,15 +7685,17 @@ export async function enqueueAIImageRequestAccepted(
   cacheKey,
   fileName,
   queueMeta,
+  referenceImage = null,
 ) {
+  const normalizedReferenceImage = normalizeImageReferenceImage(referenceImage);
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
     CONTENT_KINDS.IMAGE,
     prompt,
-    cacheKey,
+    appendImageReferenceImageCacheSuffix(cacheKey, normalizedReferenceImage),
     fileName,
     queueMeta,
-    null,
+    normalizedReferenceImage,
     null,
     { stalePolicy: 'cell-latest', skipResolvedAuto: true },
   );
@@ -6867,20 +7707,22 @@ export async function enqueueAIImageRequest(
   cacheKey,
   fileName,
   queueMeta,
+  referenceImage = null,
   options = {},
 ) {
   const normalizedMeta = normalizeQueueMeta(queueMeta || null);
   if (await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)) {
     return getResolvedSourceCellValue(normalizedMeta);
   }
+  const normalizedReferenceImage = normalizeImageReferenceImage(referenceImage);
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_image',
     CONTENT_KINDS.IMAGE,
     prompt,
-    cacheKey,
+    appendImageReferenceImageCacheSuffix(cacheKey, normalizedReferenceImage),
     fileName,
     normalizedMeta,
-    null,
+    normalizedReferenceImage,
     null,
   );
   const waitOptions = {
@@ -6956,6 +7798,7 @@ export async function enqueueAIAudioRequestAccepted(
   cacheKey,
   fileName,
   queueMeta,
+  mediaKind = '',
 ) {
   const job = await enqueueAIMediaRequestJob(
     'ai.generate_audio',
@@ -6964,7 +7807,9 @@ export async function enqueueAIAudioRequestAccepted(
     cacheKey,
     fileName,
     queueMeta,
-    { stalePolicy: 'cell-latest' },
+    null,
+    null,
+    { stalePolicy: 'cell-latest', extraPayload: { mediaKind } },
   );
   return buildAcceptedEnqueueResponse(job);
 }
@@ -6983,10 +7828,56 @@ export async function enqueueAIAudioRequest(
     cacheKey,
     fileName,
     queueMeta,
+    null,
+    null,
+    { extraPayload: { mediaKind: String(options.mediaKind || '') } },
   );
   const waitOptions = {
     timeoutMs:
       Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 180_000,
+  };
+  return waitForJobResult(job && job._id, waitOptions);
+}
+
+export async function enqueueAICreateContentRequest(
+  prompt,
+  cacheKey,
+  fileName,
+  queueMeta,
+  media = [],
+  options = {},
+) {
+  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  if (await shouldSkipResolvedAutoMediaEnqueue(normalizedMeta)) {
+    return getResolvedSourceCellValue(normalizedMeta);
+  }
+  const payload = {
+    prompt: String(prompt || '').trim(),
+    cacheKey: String(cacheKey || '').trim(),
+    fileName: String(fileName || '').trim(),
+    queueMeta: normalizedMeta,
+    media: Array.isArray(media)
+      ? media
+          .map((item) => ({
+            binaryArtifactId: String(item && item.binaryArtifactId || '').trim(),
+            name: String(item && item.name || '').trim(),
+            type: String(item && item.type || '').trim(),
+          }))
+          .filter((item) => item.binaryArtifactId)
+      : [],
+  };
+  const dedupeKey = createTaskKey(CONTENT_KINDS.ATTACHMENT, payload, normalizedMeta);
+  const job = await enqueueDurableJob({
+    type: 'ai.create_content',
+    payload,
+    dedupeKey,
+    maxAttempts: getAIQueueMaxRetries(),
+    retryDelayMs: getAIQueueRetryDelayMs(),
+    stalePolicy: 'cell-latest',
+  });
+  const waitOptions = {
+    timeoutMs:
+      Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 600_000,
   };
   return waitForJobResult(job && job._id, waitOptions);
 }
@@ -7169,6 +8060,7 @@ registerMethods({
       cacheKey: String,
       fileName: String,
       queueMeta: queueMetaMatch,
+      referenceImage: mediaReferenceImageMatch,
     });
 
     return enqueueAIImageRequest(
@@ -7176,6 +8068,7 @@ registerMethods({
       String(options && options.cacheKey ? options.cacheKey : ''),
       String(options && options.fileName ? options.fileName : ''),
       options && options.queueMeta ? options.queueMeta : null,
+      options && options.referenceImage ? options.referenceImage : null,
       { timeoutMs: 180_000 },
     );
   },
@@ -7186,6 +8079,7 @@ registerMethods({
       cacheKey: String,
       fileName: String,
       queueMeta: queueMetaMatch,
+      referenceImage: mediaReferenceImageMatch,
     });
 
     return enqueueAIImageRequestAccepted(
@@ -7193,6 +8087,7 @@ registerMethods({
       String(options && options.cacheKey ? options.cacheKey : ''),
       String(options && options.fileName ? options.fileName : ''),
       options && options.queueMeta ? options.queueMeta : null,
+      options && options.referenceImage ? options.referenceImage : null,
     );
   },
 
@@ -7247,6 +8142,7 @@ registerMethods({
       cacheKey: String,
       fileName: String,
       queueMeta: queueMetaMatch,
+      mediaKind: Match.Maybe(String),
     });
 
     return enqueueAIAudioRequest(
@@ -7254,7 +8150,10 @@ registerMethods({
       String(options && options.cacheKey ? options.cacheKey : ''),
       String(options && options.fileName ? options.fileName : ''),
       options && options.queueMeta ? options.queueMeta : null,
-      { timeoutMs: 180_000 },
+      {
+        timeoutMs: 180_000,
+        mediaKind: String(options && options.mediaKind ? options.mediaKind : ''),
+      },
     );
   },
 
@@ -7264,6 +8163,7 @@ registerMethods({
       cacheKey: String,
       fileName: String,
       queueMeta: queueMetaMatch,
+      mediaKind: Match.Maybe(String),
     });
 
     return enqueueAIAudioRequestAccepted(
@@ -7271,6 +8171,26 @@ registerMethods({
       String(options && options.cacheKey ? options.cacheKey : ''),
       String(options && options.fileName ? options.fileName : ''),
       options && options.queueMeta ? options.queueMeta : null,
+      String(options && options.mediaKind ? options.mediaKind : ''),
+    );
+  },
+
+  async 'ai.createContentAttachment'(prompt, options) {
+    check(prompt, String);
+    check(options, {
+      cacheKey: String,
+      fileName: String,
+      queueMeta: queueMetaMatch,
+      media: Match.Maybe([Object]),
+    });
+
+    return enqueueAICreateContentRequest(
+      String(prompt || '').trim(),
+      String(options && options.cacheKey ? options.cacheKey : ''),
+      String(options && options.fileName ? options.fileName : ''),
+      options && options.queueMeta ? options.queueMeta : null,
+      Array.isArray(options && options.media) ? options.media : [],
+      { timeoutMs: 600_000 },
     );
   },
 
@@ -7359,7 +8279,7 @@ registerMethods({
     if (normalizedType === AI_PROVIDER_TYPES.GEMINI && apiKey) {
       headers['X-goog-api-key'] = apiKey;
     }
-    if (normalizedType === AI_PROVIDER_TYPES.LTX_VIDEO_GENERATOR && apiKey) {
+    if (normalizedType === AI_PROVIDER_TYPES.METACELLS_MEDIA_SERVER && apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
@@ -7402,8 +8322,8 @@ registerMethods({
       return { ok: true };
     }
 
-    if (normalizedType === AI_PROVIDER_TYPES.LTX_VIDEO_GENERATOR) {
-      const testUrl = `${effectiveUrl}/status`;
+    if (normalizedType === AI_PROVIDER_TYPES.METACELLS_MEDIA_SERVER) {
+      const testUrl = `${effectiveUrl}/description`;
       log('method.ai.testProviderConnection.start', {
         provider: normalizedType,
         url: testUrl,
@@ -7489,3 +8409,14 @@ registerMethods({
     return { ok: true };
   },
 });
+
+export const __testing = {
+  buildQueuedPayload,
+  buildQueuedWorkbookFromPortableSnapshot,
+  setInstalledVirtualFormulaDefinitionsLoader(loader) {
+    loadInstalledVirtualFormulaDefinitionsForAI =
+      typeof loader === 'function'
+        ? loader
+        : loadInstalledVirtualFormulaDefinitions;
+  },
+};

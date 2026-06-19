@@ -357,7 +357,7 @@ function readClipboardFileFallback() {
   }
 }
 
-async function applyAttachmentFileToCell(app, ctx, file) {
+export async function applyAttachmentFileToCell(app, ctx, file) {
   if (!app || !ctx || !file) return false;
   try {
     var startedAt = String(

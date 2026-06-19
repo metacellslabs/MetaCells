@@ -1349,3 +1349,159 @@
   border-color: var(--info-border);
   color: var(--info-strong);
 }
+
+.cell-recording-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  background: color-mix(in srgb, var(--ink-alpha-3) 70%, transparent);
+  backdrop-filter: blur(var(--blur-sm));
+  pointer-events: auto;
+}
+
+.cell-recording-preview-panel {
+  overflow: hidden;
+  width: min(680px, calc(100vw - 44px));
+  max-height: calc(100vh - 44px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+
+.cell-recording-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cell-recording-preview-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-md);
+}
+
+.cell-recording-preview-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-size: var(--type-sm);
+  font-weight: 700;
+}
+
+.cell-recording-preview-stage {
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  background: #000;
+}
+
+.cell-recording-preview-video {
+  display: block;
+  width: 100%;
+  max-height: min(62vh, 520px);
+  aspect-ratio: 16 / 10;
+  background: #000;
+  object-fit: cover;
+}
+
+.cell-recording-preview-image {
+  display: block;
+  width: 100%;
+  max-height: min(62vh, 520px);
+  object-fit: contain;
+}
+
+.cell-recording-preview-audio {
+  width: min(460px, calc(100% - 32px));
+}
+
+.cell-recording-preview-audio-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 220px;
+  color: var(--text-inverse, #fff);
+  font-size: var(--type-lg);
+  font-weight: 700;
+}
+
+.cell-recording-preview-transcript {
+  max-height: 140px;
+  overflow: auto;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--type-md);
+  line-height: var(--line-md);
+  white-space: pre-wrap;
+}
+
+.cell-recording-preview-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.cell-recording-preview-button {
+  min-height: var(--control-height-md);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-md);
+  font-weight: 700;
+}
+
+.cell-recording-preview-button:hover,
+.cell-recording-preview-button:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.cell-recording-preview-button-primary {
+  border-color: var(--accent-border);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.cell-recording-preview-button-primary:hover,
+.cell-recording-preview-button-primary:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--accent-strong, var(--accent));
+  color: var(--accent-fg);
+}
+
+.cell-recording-preview-button-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-strong);
+}
+
+.cell-recording-preview-button-danger:hover,
+.cell-recording-preview-button-danger:focus-visible {
+  border-color: var(--danger-border);
+  background: var(--danger-strong);
+  color: var(--surface);
+}
+
+.cell-recording-preview-status {
+  color: var(--text-muted);
+  font-size: var(--type-md);
+  font-weight: 700;
+}

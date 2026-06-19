@@ -166,6 +166,35 @@ test('INTERACT keeps pending attachment previews pending inside runtime NEWFORMU
   );
 });
 
+test('runtime NEWFORMULA recomputes intermediate formulas instead of using cached display values', () => {
+  const formulaEngine = createFormulaEngine(
+    {
+      A1: '=NEWFORMULA("SCENARIO", @A2, @D2)',
+      A2: 'customer support',
+      A3: 'content creators',
+      B2: '=UPPER(@A2)',
+      C2: '=@B2 + " workflow"',
+      D2: 'Create a reel for @C2',
+      E3: '=SCENARIO(@A3)',
+    },
+    ['A1', 'A2', 'A3', 'B2', 'C2', 'D2', 'E3'],
+    {
+      computedValues: {
+        B2: 'CACHED CUSTOMER SUPPORT',
+        C2: 'CACHED CUSTOMER SUPPORT workflow',
+      },
+      displayValues: {
+        B2: 'CACHED CUSTOMER SUPPORT',
+        C2: 'CACHED CUSTOMER SUPPORT workflow',
+      },
+    },
+  );
+
+  const result = formulaEngine.evaluateCell('sheet-1', 'E3', {}, {});
+
+  assert.equal(result, 'Create a reel for CONTENT CREATORS workflow');
+});
+
 test('INTERACT direct cell preview does not fall back to dependency attachments', () => {
   const dependencyImage =
     '__ATTACHMENT__:' +
@@ -294,6 +323,79 @@ test('plain text mention expansion flows into IMAGE and SPEAK formulas', () => {
     formulaEngine.evaluateCell('sheet-1', 'B2', {}),
     'portrait of Ada',
   );
+});
+
+test('IMAGE prompt includes referenced prompt-cell context for media generation', async () => {
+  const { default: IMAGE } = await import('../imports/engine/formulas/IMAGE.js');
+  const calls = [];
+  const cellSources = {
+    H3: '=IMAGE("a facebook ads banner for USP: @H2, for ICP: @A2")',
+    H2: 'for @A2 task: @B2 and solution: @F2 with benefits: @G2 - create a USP',
+    A2: 'Doctors',
+    B2: 'review blood tests',
+    F2: 'AI blood test summaries',
+    G2: 'save one hour per patient',
+  };
+  const engine = {
+    aiService: {
+      generateImageAttachment(prompt, options) {
+        calls.push({ prompt, options });
+        return '__ATTACHMENT__:{"name":"h3.png","type":"image/png","pending":true}';
+      },
+    },
+    buildAsyncCellQueueMeta(sheetId, cellId, extra) {
+      return {
+        sheetId,
+        sourceCellId: cellId,
+        ...extra,
+      };
+    },
+    getCellSourceValue(_sheetId, cellId) {
+      return cellSources[String(cellId || '').toUpperCase()] || '';
+    },
+    splitFormulaArgumentList(value) {
+      return [String(value || '').replace(/^"|"$/g, '')];
+    },
+    collectExplicitMentionTokens(text) {
+      return Array.from(String(text || '').matchAll(/@([A-Z]+[0-9]+)/g)).map(
+        (match) => ({
+          kind: 'plain',
+          token: match[1],
+          displayToken: `@${match[1]}`,
+        }),
+      );
+    },
+    isExistingCellId(value) {
+      return /^[A-Z]+[0-9]+$/.test(String(value || '').toUpperCase());
+    },
+    expandResolvableMentionsInTextValue(_sheetId, text) {
+      return String(text || '').replace(/@([A-Z]+[0-9]+)/g, (_match, cellId) => {
+        return cellSources[String(cellId || '').toUpperCase()] || '';
+      });
+    },
+  };
+
+  IMAGE.execute({
+    args: [
+      'a facebook ads banner for USP: Save up to an hour per patient, for ICP: Doctors',
+    ],
+    engine,
+    sheetId: 'sheet-1',
+    cellId: 'H3',
+    options: {},
+    helpers: {
+      firstScalar(value) {
+        return value;
+      },
+    },
+  });
+
+  assert.strictEqual(calls.length, 1);
+  assert.match(calls[0].prompt, /Referenced prompt context:/);
+  assert.match(calls[0].prompt, /@H2 was generated from this prompt context:/);
+  assert.match(calls[0].prompt, /review blood tests/);
+  assert.match(calls[0].prompt, /AI blood test summaries/);
+  assert.match(calls[0].prompt, /save one hour per patient/);
 });
 
 test('generated attachment filenames do not become IMAGE prompts', () => {

@@ -277,7 +277,7 @@ docker compose -f docker-compose.server.yml up -d --build
 Or use the helper script:
 
 ```bash
-./ops/deploy.sh up
+./ops/deploy.sh stack-up
 ```
 
 `ops/deploy.sh` validates required `.env` values before it runs Compose.
@@ -633,10 +633,10 @@ Available suffixes are `MAX_ATTEMPTS`, `RETRY_DELAY_MS`,
 include `METACELLS_AI_JOBS_RETRY_DELAY_MS` and global defaults such as
 `METACELLS_JOBS_MAX_ATTEMPTS`.
 
-Start or update production with the server compose file:
+Start the full production stack with the helper:
 
 ```bash
-docker compose -f docker-compose.server.yml up -d --build
+./ops/deploy.sh stack-up
 ```
 
 After a successful deploy and verification, clean up old Docker artifacts so
@@ -707,21 +707,20 @@ From `apps/app`:
 
 ```bash
 git pull
-docker compose -f docker-compose.server.yml build web
-docker compose -f docker-compose.server.yml up -d --no-build
+./ops/deploy.sh up
 ```
 
 This is the default production update path. The `web` and `worker` services share
-the `metacells-app:server` image, so building `web` refreshes the app image used
-by both containers. `up -d --no-build` then recreates changed services without
-rebuilding the `search` image.
+the `metacells-app:server` image. The helper builds that app image directly with
+`docker build`, then recreates only `web` and `worker` with `--no-deps
+--no-build`, so Compose does not rebuild or recreate `search`.
 
-Use the helper only when you intentionally want Compose to rebuild every local
-image, including `search`:
+Use `stack-up` only when you intentionally want Compose to rebuild every local
+image and reconcile the full stack, including `search`:
 
 ```bash
 git pull
-./ops/deploy.sh up
+./ops/deploy.sh stack-up
 ```
 
 If the running production web container has `METACELLS_DB_BACKEND=postgres`
@@ -736,7 +735,7 @@ docker compose -p metacells \
 docker compose -p metacells \
   -f docker-compose.server.yml \
   -f docker-compose.postgres.yml \
-  up -d --no-build
+  up -d --no-deps --no-build web worker
 ```
 
 If the running web container does not have those Postgres env vars, fix `.env`

@@ -1,0 +1,103 @@
+import { defineAIProvider } from './definition.js';
+import { getDefaultMetacellsMediaServerBaseUrl } from '../../../../lib/service-defaults.js';
+
+export default defineAIProvider({
+  id: 'metacells-media-server',
+  name: 'MetaCells Media Server',
+  type: 'metacells_media_server',
+  auth: {
+    apiKeyMode: 'optional',
+  },
+  baseUrl: getDefaultMetacellsMediaServerBaseUrl(),
+  model: 'ltx2_unified',
+  apiKey: '',
+  inferVideoParamsFromPrompt: true,
+  enabled: true,
+  availableModels: ['ltx2_unified', 'ace-step', 'prompt-audio', 'assistant'],
+  credentialLinks: [],
+  credentialSteps: [
+    'Start the local MetaCells AI Media Server.',
+    'Keep the base URL as http://127.0.0.1:8421 unless you changed the host or port.',
+    'If Require bearer token is enabled in the server, paste that token here.',
+    'Use `=VIDEO(...)`, `=MUSIC(...)`, `=SAY(...)`, or `=CREATE_CONTENT(...)` to queue local media jobs.',
+  ],
+  capabilities: {
+    imageGeneration: {
+      enabled: true,
+      apiStyle: 'local-ai-media-server-images',
+      model: 'z-image-local',
+      models: ['z-image-local'],
+      mimeType: 'image/png',
+      fileExtension: 'png',
+      size: '1024x1024',
+      pollIntervalMs: 1000,
+    },
+    videoGeneration: {
+      enabled: true,
+      apiStyle: 'metacells-media-server-video',
+      model: 'ltx2_unified',
+      models: ['ltx2_unified'],
+      mimeType: 'video/mp4',
+      fileExtension: 'mp4',
+      pollIntervalMs: 2500,
+      width: 768,
+      height: 512,
+      fps: 24,
+      numFrames: 121,
+      numInferenceSteps: 30,
+      guidanceScale: 3.0,
+      imageStrength: 1.0,
+    },
+    audioGeneration: {
+      enabled: true,
+      apiStyle: 'local-ai-media-server-tts',
+      model: 'prompt-audio',
+      models: ['prompt-audio'],
+      mimeType: 'audio/wav',
+      fileExtension: 'wav',
+    },
+    musicGeneration: {
+      enabled: true,
+      apiStyle: 'local-ai-media-server-music',
+      model: 'ace-step',
+      models: ['ace-step'],
+      mimeType: 'audio/wav',
+      fileExtension: 'wav',
+      pollIntervalMs: 2500,
+    },
+    contentCreation: {
+      enabled: true,
+      apiStyle: 'local-ai-media-server-assistant',
+      model: 'assistant',
+      models: ['assistant'],
+      pollIntervalMs: 2500,
+    },
+  },
+  fields: [
+    {
+      key: 'baseUrl',
+      label: 'Base URL',
+      type: 'text',
+      placeholder: getDefaultMetacellsMediaServerBaseUrl(),
+    },
+    {
+      key: 'model',
+      label: 'Model',
+      type: 'text',
+      placeholder: 'ltx2_unified',
+    },
+    {
+      key: 'apiKey',
+      label: 'Bearer token',
+      type: 'password',
+      placeholder: 'media_...',
+    },
+    {
+      key: 'inferVideoParamsFromPrompt',
+      label: 'Infer generation params from prompt',
+      type: 'checkbox',
+      description:
+        'Use the active text provider to choose media server /generate parameters from the prompt and /templates.',
+    },
+  ],
+});

@@ -78,6 +78,7 @@
 .sheet-approvals-sidebar__close,
 .approvals-toolbar-button,
 .toolbar-ai-result-button,
+#record-cell,
 .fullscreen-edit-toggle,
 .formula-tracker-close {
   display: inline-flex;
@@ -100,6 +101,7 @@
 .sheet-approvals-sidebar__close:hover:not(:disabled),
 .approvals-toolbar-button:hover:not(:disabled),
 .toolbar-ai-result-button:hover:not(:disabled),
+#record-cell:hover:not(:disabled),
 .fullscreen-edit-toggle:hover:not(:disabled),
 .formula-tracker-close:hover:not(:disabled) {
   background: var(--ui-icon-button-bg-hover, var(--bg-soft));
@@ -112,6 +114,7 @@
 .sheet-approvals-sidebar__close:disabled,
 .approvals-toolbar-button:disabled,
 .toolbar-ai-result-button:disabled,
+#record-cell:disabled,
 .fullscreen-edit-toggle:disabled,
 .formula-tracker-close:disabled {
   opacity: var(--ui-icon-button-opacity-disabled, 0.55);

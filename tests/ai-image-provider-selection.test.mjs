@@ -187,9 +187,9 @@ test('capability provider selection honors user-scoped defaults across all capab
               },
             },
             {
-              id: 'ltx-video-generator',
-              name: 'Local Video Generator',
-              type: 'ltx_video_generator',
+              id: 'metacells-media-server',
+              name: 'MetaCells Media Server',
+              type: 'metacells_media_server',
               baseUrl: 'http://127.0.0.1:8420',
               model: 'ltx2_unified',
               apiKey: '',
@@ -197,7 +197,7 @@ test('capability provider selection honors user-scoped defaults across all capab
               capabilities: {
                 videoGeneration: {
                   enabled: true,
-                  apiStyle: 'local-ltx-video-generator',
+                  apiStyle: 'metacells-media-server-video',
                   model: 'ltx2_unified',
                   models: ['ltx2_unified'],
                 },
@@ -235,7 +235,7 @@ test('capability provider selection honors user-scoped defaults across all capab
               modelId: 'comfyui-local',
             },
             videoGeneration: {
-              providerId: 'ltx-video-generator',
+              providerId: 'metacells-media-server',
               modelId: 'ltx2_unified',
             },
             audioGeneration: {
@@ -262,7 +262,7 @@ test('capability provider selection honors user-scoped defaults across all capab
     assert.equal(byCapability.image2text.model, textVisionModelId);
     assert.equal(byCapability.imageGeneration.id, 'image-generator');
     assert.equal(byCapability.imageGeneration.model, 'comfyui-local');
-    assert.equal(byCapability.videoGeneration.id, 'ltx-video-generator');
+    assert.equal(byCapability.videoGeneration.id, 'metacells-media-server');
     assert.equal(byCapability.videoGeneration.model, 'ltx2_unified');
     assert.equal(byCapability.audioGeneration.id, 'local-tts');
     assert.equal(byCapability.audioGeneration.model, 'tts-local');
@@ -392,11 +392,11 @@ test('saving provider model preserves selected live catalog model', async () => 
   }));
 });
 
-test('settings payload exposes local AI providers only in desktop runtime', async () => {
+test('settings payload exposes local AI providers only in desktop or local web runtime', async () => {
   await withTempDatabase(async () => {
     await getSettingsDoc();
 
-    await withEnv({ METACELLS_DESKTOP_RUNTIME: null }, async () => {
+    await withEnv({ METACELLS_DESKTOP_RUNTIME: null, METACELLS_LOCAL_WEB_RUNTIME: null }, async () => {
       const webSettings = await invokeMethod('settings.get');
       assert.equal(
         webSettings.availableAIProviders.some((provider) => provider.id === 'lm-studio'),
@@ -410,9 +410,29 @@ test('settings payload exposes local AI providers only in desktop runtime', asyn
         webSettings.aiProviders.some((provider) => provider.id === 'lm-studio'),
         false,
       );
+      assert.equal(
+        webSettings.availableAIProviders.some((provider) => provider.id === 'metacells-media-server'),
+        false,
+      );
     });
 
-    await withEnv({ METACELLS_DESKTOP_RUNTIME: 'true' }, async () => {
+    await withEnv({ METACELLS_DESKTOP_RUNTIME: null, METACELLS_LOCAL_WEB_RUNTIME: 'true' }, async () => {
+      const localWebSettings = await invokeMethod('settings.get');
+      assert.equal(
+        localWebSettings.availableAIProviders.some((provider) => provider.id === 'metacells-media-server'),
+        true,
+      );
+      assert.equal(
+        localWebSettings.aiProviders.some((provider) => provider.id === 'metacells-media-server'),
+        true,
+      );
+      assert.equal(
+        localWebSettings.availableAIProviders.some((provider) => provider.id === 'lm-studio'),
+        false,
+      );
+    });
+
+    await withEnv({ METACELLS_DESKTOP_RUNTIME: 'true', METACELLS_LOCAL_WEB_RUNTIME: null }, async () => {
       const desktopSettings = await invokeMethod('settings.get');
       assert.equal(
         desktopSettings.availableAIProviders.some((provider) => provider.id === 'lm-studio'),
@@ -424,6 +444,10 @@ test('settings payload exposes local AI providers only in desktop runtime', asyn
       );
       assert.equal(
         desktopSettings.aiProviders.some((provider) => provider.id === 'lm-studio'),
+        true,
+      );
+      assert.equal(
+        desktopSettings.availableAIProviders.some((provider) => provider.id === 'metacells-media-server'),
         true,
       );
     });

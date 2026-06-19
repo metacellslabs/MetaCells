@@ -11,7 +11,7 @@ Use the desktop app when workflow building benefits from a full keyboard, local 
 2. Sign in if required by the workspace.
 3. Open `Settings`.
 4. Configure AI providers.
-5. Configure local providers such as LM Studio or Ollama when needed.
+5. Configure local providers such as LM Studio, Ollama, or MetaCells Media Server when needed.
 6. Connect channels required by the workflow.
 7. Check desktop updates when update controls are visible.
 8. Test the workbook with fake data.

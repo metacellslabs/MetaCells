@@ -287,7 +287,7 @@ export const mentionMethods = {
     });
   },
 
-  isExplicitMentionDependencyResolved(sheetId, mention) {
+  isExplicitMentionDependencyResolved(sheetId, mention, options) {
     var token = mention && typeof mention === 'object' ? mention : null;
     if (!token) return true;
 
@@ -298,6 +298,7 @@ export const mentionMethods = {
         rangeSheetId,
         token.startCellId,
         token.endCellId,
+        options,
       );
     }
 
@@ -306,18 +307,19 @@ export const mentionMethods = {
         sheetId,
         token.startCellId,
         token.endCellId,
+        options,
       );
     }
 
     if (token.kind === 'sheet-cell') {
       var refSheetId = this.findSheetIdByName(token.sheetName);
       if (!refSheetId) return true;
-      return this.isCellDependencyResolved(refSheetId, token.cellId);
+      return this.isCellDependencyResolved(refSheetId, token.cellId, options);
     }
 
     if (token.kind !== 'plain') return true;
     if (this.isExistingCellId(token.token)) {
-      return this.isCellDependencyResolved(sheetId, token.token.toUpperCase());
+      return this.isCellDependencyResolved(sheetId, token.token.toUpperCase(), options);
     }
 
     var named = this.storageService.resolveNamedCell(token.token);
@@ -327,12 +329,14 @@ export const mentionMethods = {
         named.sheetId,
         String(named.startCellId).toUpperCase(),
         String(named.endCellId).toUpperCase(),
+        options,
       );
     }
     if (named.cellId) {
       return this.isCellDependencyResolved(
         named.sheetId,
         String(named.cellId).toUpperCase(),
+        options,
       );
     }
     return true;
@@ -346,7 +350,7 @@ export const mentionMethods = {
     var pendingMentions = [];
     for (var i = 0; i < mentions.length; i += 1) {
       var mention = mentions[i];
-      if (!this.isExplicitMentionDependencyResolved(sheetId, mention)) {
+      if (!this.isExplicitMentionDependencyResolved(sheetId, mention, options)) {
         pendingMentions.push(mention);
         continue;
       }

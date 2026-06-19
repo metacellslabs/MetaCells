@@ -30,6 +30,12 @@ import {
   applyAttachmentProviderSelection as applyAttachmentProviderSelectionRuntime,
   setAvailableAIProviders as setAvailableAIProvidersRuntime,
 } from './attachment-provider-runtime.js';
+import {
+  cancelCellRecording as cancelCellRecordingRuntime,
+  captureCellRecordingImage as captureCellRecordingImageRuntime,
+  startCellRecording as startCellRecordingRuntime,
+  stopCellRecording as stopCellRecordingRuntime,
+} from './cell-recording-runtime.js';
 
 let toolbarModeRuntimePromise = null;
 let toolbarPickerRuntimePromise = null;
@@ -298,5 +304,21 @@ export function installToolbarMethods(SpreadsheetApp) {
 
   SpreadsheetApp.prototype.applyAttachmentModelSelection = function (modelId) {
     applyAttachmentModelSelectionRuntime(this, modelId);
+  };
+
+  SpreadsheetApp.prototype.startCellRecording = function (mode) {
+    return startCellRecordingRuntime(this, mode);
+  };
+
+  SpreadsheetApp.prototype.stopCellRecording = function () {
+    return stopCellRecordingRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.captureCellRecordingImage = function () {
+    return captureCellRecordingImageRuntime(this);
+  };
+
+  SpreadsheetApp.prototype.cancelCellRecording = function () {
+    return cancelCellRecordingRuntime(this);
   };
 }

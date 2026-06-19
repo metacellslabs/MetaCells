@@ -83,7 +83,7 @@ export type AIProviderType =
   | 'lm_studio'
   | 'image_generator'
   | 'ltx_video'
-  | 'ltx_video_generator';
+  | 'metacells_media_server';
 export type AIMessagePartType = 'text' | 'input_text' | 'image_url';
 export type VoiceProviderId = 'twilio' | 'zadarma' | 'telnyx';
 export type VoiceProviderControlStatus = 'on' | 'error';

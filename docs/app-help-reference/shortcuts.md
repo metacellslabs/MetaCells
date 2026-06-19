@@ -7,7 +7,7 @@ sidebar_position: 1
 - `Enter` commits edit and moves down; `Shift+Enter` commits edit and moves up.
 - `Tab` commits edit and moves right; `Shift+Tab` commits edit and moves left.
 - `F2` starts editing the active cell; `Ctrl+E` is the Mac-friendly fallback when function keys control brightness or media.
-- `Esc` cancels edit or closes transient overlays.
+- `Esc` cancels edit, closes transient overlays, or closes the active workbook sidebar.
 - `Alt/Option+Enter` inserts a line break while editing.
 - `Cmd/Ctrl+C` copies the active cell or selected range and marks the source with a blue dashed border until paste or `Esc`.
 - `Cmd/Ctrl+X` cuts the selection.

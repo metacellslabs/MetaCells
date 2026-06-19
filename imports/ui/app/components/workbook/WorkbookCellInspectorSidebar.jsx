@@ -73,25 +73,85 @@ function readCellValue(app, sheetId, cellId, rawMode) {
     typeof storage.getCellValue === 'function'
       ? String(storage.getCellValue(sheetId, normalizedCellId) || '')
       : '';
-  if (typeof storage.getCellDisplayValue === 'function') {
-    const displayValue = storage.getCellDisplayValue(sheetId, normalizedCellId);
-    if (String(displayValue == null ? '' : displayValue) !== '') {
-      return resolveOverlayValueDraft(app, normalizedCellId, rawValue, {
-        sheetId,
-        preferDisplay: true,
-      });
-    }
+  const computedValue =
+    typeof storage.getCellComputedValue === 'function'
+      ? String(storage.getCellComputedValue(sheetId, normalizedCellId) || '')
+      : '';
+  const displayValue =
+    typeof storage.getCellDisplayValue === 'function'
+      ? String(storage.getCellDisplayValue(sheetId, normalizedCellId) || '')
+      : '';
+  const selectDisplay = parseSelectDisplayValue(displayValue) || parseSelectDisplayValue(computedValue);
+  if (selectDisplay) {
+    return selectDisplay.options.includes(computedValue) ? computedValue : selectDisplay.options.includes(selectDisplay.selected) ? selectDisplay.selected : selectDisplay.options[0] || '';
   }
-  if (typeof storage.getCellComputedValue === 'function') {
-    const computedValue = storage.getCellComputedValue(sheetId, normalizedCellId);
-    if (String(computedValue == null ? '' : computedValue) !== '') {
-      return resolveOverlayValueDraft(app, normalizedCellId, rawValue, {
-        sheetId,
-        preferDisplay: true,
-      });
-    }
-  }
+  if (computedValue) return computedValue;
+  if (rawValue.trimStart().charAt(0) !== '=' && rawValue) return rawValue;
+  if (displayValue) return displayValue;
   return rawValue;
+}
+function readInspectorValuePayloadField(app, sheetId, cellId) {
+  const storage = app && app.storage && app.storage.storage ? app.storage.storage : null;
+  const normalizedCellId = normalizeCellId(cellId);
+  if (!storage || !sheetId || !normalizedCellId || typeof storage.getCellRecord !== 'function') return '';
+  const record = storage.getCellRecord(sheetId, normalizedCellId);
+  if (!record || typeof record !== 'object') return '';
+  if (record.valuePayloadRef && typeof record.valuePayloadRef === 'object') return 'value';
+  if (record.displayValuePayloadRef && typeof record.displayValuePayloadRef === 'object') return 'displayValue';
+  return '';
+}
+function resolveDisplayedValue(workbookUiState, appRef) {
+  const ui = workbookUiState && typeof workbookUiState === 'object' ? workbookUiState : {};
+  const app = appRef && appRef.current ? appRef.current : null;
+  const cellId = normalizeCellId(ui.activeCellId || ui.activeInputId || '');
+  const sheetId = String(ui.visibleSheetId || app && app.activeSheetId || '');
+  if (app && app.storage && sheetId && cellId) {
+    const raw = typeof app.storage.getCellValue === 'function' ? String(app.storage.getCellValue(sheetId, cellId) || '') : '';
+    const computed = typeof app.storage.getCellComputedValue === 'function' ? String(app.storage.getCellComputedValue(sheetId, cellId) || '') : '';
+    const display = typeof app.storage.getCellDisplayValue === 'function' ? String(app.storage.getCellDisplayValue(sheetId, cellId) || '') : '';
+    const selectDisplay = parseSelectDisplayValue(display) || parseSelectDisplayValue(computed);
+    if (selectDisplay) {
+      return selectDisplay.options.includes(computed) ? computed : selectDisplay.options.includes(selectDisplay.selected) ? selectDisplay.selected : selectDisplay.options[0] || '';
+    }
+    if (isSelectFormulaRaw(raw) && app.formulaEngine && typeof app.formulaEngine.evaluateCell === 'function') {
+      const runtimeMeta = {};
+      try {
+        const selected = String(app.formulaEngine.evaluateCell(sheetId, cellId, {}, {
+          forceRefreshAI: false,
+          runtimeMeta
+        }) || '');
+        const evaluatedControl = parseSelectDisplayValue(runtimeMeta.displayValue);
+        if (evaluatedControl) {
+          return evaluatedControl.options.includes(selected) ? selected : evaluatedControl.options.includes(evaluatedControl.selected) ? evaluatedControl.selected : evaluatedControl.options[0] || '';
+        }
+      } catch (_error) {}
+    }
+    if (computed) return computed;
+    if (raw.trimStart().charAt(0) !== '=' && raw) return raw;
+    if (display) return display;
+    return resolveOverlayValueDraft(app, cellId, raw, {
+      sheetId
+    });
+  }
+  return '';
+}
+/*
+ * The value tab must not reuse grid display formatting: grid cells may intentionally
+ * trim long text for readability, while the inspector is the place to inspect the full value.
+ */
+function resolveHydratedInspectorValue(app, sheetId, cellId, fallbackValue) {
+  const payloadField = readInspectorValuePayloadField(app, sheetId, cellId);
+  if (!payloadField) return Promise.resolve(String(fallbackValue == null ? '' : fallbackValue));
+  return loadHydratedCellText(
+    app,
+    sheetId,
+    cellId,
+    fallbackValue,
+    payloadField,
+    {
+      purpose: HYDRATED_CELL_TEXT_PURPOSES.COMPUTED_PAYLOAD
+    },
+  );
 }
 function resolveSheetId(app, visibleSheetId, sheetName) {
   const name = stripQuotedSheetName(sheetName);
@@ -194,36 +254,6 @@ function resolveFormulaValue(workbookUiState, appRef) {
   }
   return String(ui.formulaValue || '');
 }
-function resolveDisplayedValue(workbookUiState, appRef) {
-  const ui = workbookUiState && typeof workbookUiState === 'object' ? workbookUiState : {};
-  const app = appRef && appRef.current ? appRef.current : null;
-  const cellId = normalizeCellId(ui.activeCellId || ui.activeInputId || '');
-  const sheetId = String(ui.visibleSheetId || app && app.activeSheetId || '');
-  if (app && app.storage && sheetId && cellId) {
-    const computed = typeof app.storage.getCellComputedValue === 'function' ? String(app.storage.getCellComputedValue(sheetId, cellId) || '') : '';
-    const display = typeof app.storage.getCellDisplayValue === 'function' ? String(app.storage.getCellDisplayValue(sheetId, cellId) || '') : '';
-    const raw = typeof app.storage.getCellValue === 'function' ? String(app.storage.getCellValue(sheetId, cellId) || '') : '';
-    const selectDisplay = parseSelectDisplayValue(display) || parseSelectDisplayValue(computed);
-    if (selectDisplay) {
-      return selectDisplay.options.includes(computed) ? computed : selectDisplay.options.includes(selectDisplay.selected) ? selectDisplay.selected : selectDisplay.options[0] || '';
-    }
-    if (isSelectFormulaRaw(raw) && app.formulaEngine && typeof app.formulaEngine.evaluateCell === 'function') {
-      const runtimeMeta = {};
-      try {
-        const selected = String(app.formulaEngine.evaluateCell(sheetId, cellId, {}, {
-          forceRefreshAI: false,
-          runtimeMeta
-        }) || '');
-        const evaluatedControl = parseSelectDisplayValue(runtimeMeta.displayValue);
-        if (evaluatedControl) {
-          return evaluatedControl.options.includes(selected) ? selected : evaluatedControl.options.includes(evaluatedControl.selected) ? evaluatedControl.selected : evaluatedControl.options[0] || '';
-        }
-      } catch (_error) {}
-    }
-    return resolveOverlayValueDraft(app, cellId, raw);
-  }
-  return '';
-}
 function normalizeInspectorValueText(value) {
   const parsed = parseSelectDisplayValue(value);
   if (!parsed) return String(value == null ? '' : value);
@@ -265,7 +295,104 @@ function getActiveInput(app, cellId) {
   return null;
 }
 function getCellMeta(app, cellId) {
-  return app && typeof app.getCellMeta === 'function' ? app.getCellMeta(cellId) || null : null;
+  const normalizedCellId = normalizeCellId(cellId);
+  if (!app || !normalizedCellId) return null;
+  if (typeof app.getCellMeta === 'function') {
+    const meta = app.getCellMeta(normalizedCellId) || null;
+    if (meta) return meta;
+  }
+  const sheetId = String(app.activeSheetId || app.visibleSheetId || '');
+  if (!sheetId || !app.storage) return null;
+  if (typeof app.storage.getCellMeta === 'function') {
+    const meta = app.storage.getCellMeta(sheetId, normalizedCellId) || null;
+    if (meta) return meta;
+  }
+  if (app.storage.storage && typeof app.storage.storage.getCellMeta === 'function') {
+    return app.storage.storage.getCellMeta(sheetId, normalizedCellId) || null;
+  }
+  return null;
+}
+function normalizeGraphCellTitle(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim().replace(/^["'`]+|["'`]+$/g, '').slice(0, 80);
+}
+function buildGraphCellTitleFallback(cellId, formula, value, attachment) {
+  const raw = String(formula || '').trim();
+  const formulaName = getFormulaName(raw);
+  if (attachment) {
+    return normalizeGraphCellTitle(getAttachmentDisplayLabel(attachment) || attachment.name || cellId);
+  }
+  if (formulaName) return normalizeGraphCellTitle(`${formulaName} formula`);
+  const source = String(raw || value || '').replace(/^['>#]\s*/, '').trim();
+  if (source) return normalizeGraphCellTitle(source);
+  return normalizeGraphCellTitle(cellId || 'Cell');
+}
+function buildGraphCellTitlePrompt(model) {
+  const raw = String(model && model.source ? model.source.raw || '' : '').trim();
+  const value = String(model && model.output ? model.output.value || '' : '').trim();
+  const kind = String(model && model.source ? model.source.kind || '' : '').trim();
+  const formulaName = String(model && model.source ? model.source.formulaName || '' : '').trim();
+  return [
+    'Create a short node title for a spreadsheet cell dependency graph.',
+    'Return only the title. No quotes, no markdown, no punctuation at the end.',
+    'Use 2 to 6 words, maximum 48 characters.',
+    'Base it on the formula, AI prompt, value, and cell purpose.',
+    '',
+    `Cell: ${model && model.identity ? model.identity.cellId : ''}`,
+    `Kind: ${kind}`,
+    formulaName ? `Formula name: ${formulaName}` : '',
+    raw ? `Formula or prompt: ${raw.slice(0, 1000)}` : '',
+    value ? `Current value: ${value.slice(0, 500)}` : '',
+  ].filter(Boolean).join('\n');
+}
+function saveGraphCellTitle(model, title, source) {
+  const app = model && model.app;
+  const cellId = model && model.identity ? model.identity.cellId : '';
+  const sheetId = model && model.identity ? model.identity.sheetId : '';
+  if (!app || !app.storage || !sheetId || !cellId) return false;
+  const metaStorage =
+    app.storage.storage && typeof app.storage.storage.setCellMeta === 'function'
+      ? app.storage.storage
+      : app.storage;
+  if (!metaStorage || typeof metaStorage.setCellMeta !== 'function') return false;
+  const normalizedTitle = normalizeGraphCellTitle(title);
+  metaStorage.setCellMeta(sheetId, cellId, {
+    graph: {
+      title: normalizedTitle,
+      titleSource: String(source || 'manual'),
+      titleUpdatedAt: new Date().toISOString()
+    }
+  });
+  if (typeof app.publishUiState === 'function') app.publishUiState({ immediate: true });
+  return true;
+}
+async function generateGraphCellTitle(model) {
+  const fallback = buildGraphCellTitleFallback(
+    model && model.identity ? model.identity.cellId : '',
+    model && model.source ? model.source.raw : '',
+    model && model.output ? model.output.value : '',
+    model && model.output ? model.output.attachment || model.output.pendingAttachment : null,
+  );
+  const app = model && model.app;
+  if (!app || !app.aiService || typeof app.aiService.requestChat !== 'function') {
+    return fallback;
+  }
+  const response = await app.aiService.requestChat([
+    {
+      role: 'system',
+      content: 'You write concise labels for spreadsheet workflow graph nodes.'
+    },
+    {
+      role: 'user',
+      content: buildGraphCellTitlePrompt(model)
+    }
+  ], {
+    purpose: 'graph-cell-title',
+    sheetDocumentId: app.sheetDocumentId || '',
+    activeSheetId: model && model.identity ? model.identity.sheetId : '',
+    sourceCellId: model && model.identity ? model.identity.cellId : ''
+  });
+  const title = normalizeGraphCellTitle(response);
+  return title || fallback;
 }
 function getResultMode(app, cellId, formula) {
   const meta = getCellMeta(app, cellId);
@@ -332,6 +459,10 @@ function buildCellInspectorModel(workbookUiState, appRef) {
   const attachment = attachmentProjection.materializedAttachment;
   const pendingAttachment = attachment ? null : attachmentProjection.attachment;
   const attachmentLifecycle = attachmentProjection.attachmentLifecycle;
+  const cellMeta = getCellMeta(app, cellId);
+  const graphMeta = cellMeta && cellMeta.graph && typeof cellMeta.graph === 'object' ? cellMeta.graph : {};
+  const savedTitle = normalizeGraphCellTitle(graphMeta.title);
+  const fallbackTitle = buildGraphCellTitleFallback(cellId, formula, value, attachment || pendingAttachment);
   const downloadHref = attachment && app && app.grid ? String(buildAttachmentHref(app.grid, attachment) || '').trim() : '';
   const channelBinding = getChannelBinding(app, cellId);
   const availableChannels = Array.isArray(app && app.availableChannels) ? app.availableChannels.filter(item => item && item.id && item.label) : [];
@@ -356,7 +487,10 @@ function buildCellInspectorModel(workbookUiState, appRef) {
     input,
     identity: {
       cellId,
-      sheetId
+      sheetId,
+      title: savedTitle || fallbackTitle,
+      titleSaved: savedTitle,
+      titleSource: savedTitle ? String(graphMeta.titleSource || '') : 'fallback'
     },
     source: {
       raw: formula,
@@ -505,6 +639,9 @@ export function WorkbookCellInspectorSidebar({
   const [hydratedValue, setHydratedValue] = useState('');
   const [attachmentContentPreview, setAttachmentContentPreview] = useState('');
   const [attachmentPreviewStatus, setAttachmentPreviewStatus] = useState('');
+  const [titleDraft, setTitleDraft] = useState('');
+  const [titleStatus, setTitleStatus] = useState('');
+  const [titleAutoGeneratedKey, setTitleAutoGeneratedKey] = useState('');
   const model = buildCellInspectorModel(workbookUiState, appRef);
   const app = model.app;
   const {
@@ -526,13 +663,77 @@ export function WorkbookCellInspectorSidebar({
   const attachmentPreviewKind = getAttachmentPreviewKind(attachment);
   const attachmentPreviewHref = attachment && app && app.grid ? attachmentPreviewKind === 'image' ? buildAttachmentPreviewHref(app.grid, attachment, 'preview') : buildAttachmentHref(app.grid, attachment) : '';
   const valueText = hydratedValue || value;
+  const titleCellKey = `${sheetId}:${cellId}`;
+  const canGenerateTitle = !!cellId && !!String(formula || value || '').trim();
+  const titleDirty = normalizeGraphCellTitle(titleDraft) !== normalizeGraphCellTitle(model.identity.titleSaved || model.identity.title || '');
+  useEffect(() => {
+    setTitleDraft(model.identity.title || '');
+    setTitleStatus('');
+  }, [titleCellKey, model.identity.title]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOpen || !cellId || !canGenerateTitle || model.identity.titleSaved || titleAutoGeneratedKey === titleCellKey) {
+      return undefined;
+    }
+    setTitleAutoGeneratedKey(titleCellKey);
+    setTitleStatus('Generating title...');
+    generateGraphCellTitle(model).then((nextTitle) => {
+      if (cancelled) return;
+      const normalized = normalizeGraphCellTitle(nextTitle);
+      if (normalized) {
+        saveGraphCellTitle(model, normalized, 'ai');
+        setTitleDraft(normalized);
+        setTitleStatus('Title generated');
+      } else {
+        setTitleStatus('');
+      }
+    }).catch(() => {
+      if (cancelled) return;
+      const fallback = buildGraphCellTitleFallback(cellId, formula, value, attachment || pendingAttachment);
+      if (fallback) {
+        saveGraphCellTitle(model, fallback, 'fallback');
+        setTitleDraft(fallback);
+      }
+      setTitleStatus('Using fallback title');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, cellId, canGenerateTitle, model.identity.titleSaved, titleAutoGeneratedKey, titleCellKey, formula, value, attachment, pendingAttachment]);
+  const handleSaveTitle = () => {
+    const normalized = normalizeGraphCellTitle(titleDraft);
+    if (!normalized) return;
+    if (saveGraphCellTitle(model, normalized, 'manual')) {
+      setTitleDraft(normalized);
+      setTitleStatus('Title saved');
+    }
+  };
+  const handleGenerateTitle = () => {
+    if (!canGenerateTitle) return;
+    setTitleStatus('Generating title...');
+    generateGraphCellTitle(model).then((nextTitle) => {
+      const normalized = normalizeGraphCellTitle(nextTitle);
+      if (!normalized) {
+        setTitleStatus('');
+        return;
+      }
+      saveGraphCellTitle(model, normalized, 'ai');
+      setTitleDraft(normalized);
+      setTitleStatus('Title generated');
+    }).catch(() => {
+      const fallback = buildGraphCellTitleFallback(cellId, formula, value, attachment || pendingAttachment);
+      if (fallback) {
+        saveGraphCellTitle(model, fallback, 'fallback');
+        setTitleDraft(fallback);
+      }
+      setTitleStatus('Using fallback title');
+    });
+  };
   useEffect(() => {
     let cancelled = false;
     setHydratedValue('');
     if (!app || !sheetId || !cellId || !isOpen) return undefined;
-    loadHydratedCellText(app, sheetId, cellId, value || formula || '', '', {
-      purpose: HYDRATED_CELL_TEXT_PURPOSES.DISPLAY_TEXT
-    }).then(nextValue => {
+    resolveHydratedInspectorValue(app, sheetId, cellId, value || formula || '').then(nextValue => {
       if (!cancelled) setHydratedValue(normalizeInspectorValueText(nextValue));
     }).catch(() => {});
     return () => {
@@ -684,6 +885,33 @@ export function WorkbookCellInspectorSidebar({
         </button>
       </div>
       <div className="cell-inspector-sidebar__quick">
+        {cellId ? <div className="cell-inspector-sidebar__setting cell-inspector-sidebar__title-setting">
+            <div className="cell-inspector-sidebar__setting-label">Title</div>
+            <div className="cell-inspector-sidebar__title-editor">
+              <input
+                type="text"
+                value={titleDraft}
+                maxLength={80}
+                data-testid="cell-graph-title-input"
+                aria-label="Node title"
+                onChange={(event) => {
+                  setTitleDraft(event.target.value);
+                  setTitleStatus('');
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    handleSaveTitle();
+                  }
+                }}
+              />
+              <div className="cell-inspector-sidebar__title-actions">
+                <button type="button" data-testid="cell-graph-title-save-button" onClick={handleSaveTitle} disabled={!normalizeGraphCellTitle(titleDraft) || !titleDirty}>Save</button>
+                <button type="button" data-testid="cell-graph-title-generate-button" onClick={handleGenerateTitle} disabled={!canGenerateTitle || titleStatus === 'Generating title...'}>Generate</button>
+              </div>
+              {titleStatus ? <div className="cell-inspector-sidebar__title-status">{titleStatus}</div> : null}
+            </div>
+          </div> : null}
         {canShowResultSettings ? <div className="cell-inspector-sidebar__setting">
             <div className="cell-inspector-sidebar__setting-label">{t("inspector.result")}</div>
             <div className="cell-inspector-sidebar__segmented">

@@ -27,7 +27,7 @@ test('local video parameter inference prompt distinguishes clip duration from sc
   );
   assert.match(
     source,
-    /videoGeneration\.apiStyle === 'local-ltx-video-generator'/,
+    /videoGeneration\.apiStyle === 'metacells-media-server-video'/,
   );
   assert.match(
     source,

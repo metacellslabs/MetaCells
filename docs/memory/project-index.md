@@ -36,11 +36,20 @@ Use this index as the starting point for durable project knowledge. Keep entries
 - New application-error sessions should add a postmortem at closeout.
 - Formula bar blur draft loss: `docs/postmortems/2026-05-30-formula-bar-blur-dropped-draft.md`
   - Formula bar blur must commit the current draft unless Escape/cross-editor focus explicitly suppresses commit.
+- Mobile virtual formula AI wait: `docs/postmortems/2026-06-19-mobile-virtual-formula-ai-wait.md`
+  - Mobile runs waiting on `ai.request_chat` need a matching AI job; orphaned waits must become terminal and should fall back during initial mobile execution when possible.
+  - Production deploys from `/opt/MetaCells-release` must pin `COMPOSE_PROJECT_NAME=metacells`; otherwise Compose can start duplicate `metacells-release-*` containers that do not serve the live app.
 
 ## Architecture Decisions
 
 - New architecture decision notes live in `docs/architecture/`.
 - For incident-driven architecture corrections, also create or link a postmortem.
+- Virtual formula revisions: `docs/architecture/2026-06-19-virtual-formula-revisions.md`
+  - Re-export creates append-only revision metadata; installations default to pinned revisions, and runs bind to a concrete `packageRevisionId`.
+  - Self-contained portable execution must use the run's revision binding instead of resolving the latest formula definition by name after execution starts.
+- Reference runtime formula regression: `docs/architecture/2026-06-19-reference-runtime-formula-regression.md`
+  - Exported formula changes should run the opt-in reference package regression before deploy when touching formula architecture, Hub import/export, mobile runs, AI/media queues, or resource bindings.
+  - The reference package covers text input, file resource binding, internal `AI`, `LISTAI`, `PDF`, `IMAGE`, `VIDEO`, and final `WEBSITE` output.
 
 ## Memory Workflow
 

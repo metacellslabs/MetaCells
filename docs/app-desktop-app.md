@@ -42,10 +42,11 @@ Supported local provider options in Settings include:
 | --- | --- | --- |
 | LM Studio | `http://127.0.0.1:1234/v1` | Install LM Studio, load a model, start the local server, then use the OpenAI-compatible endpoint. |
 | Ollama | `http://127.0.0.1:11434/v1` | Install Ollama, pull a model such as `llama3.2`, then use the OpenAI-compatible endpoint. |
+| MetaCells Media Server | `http://127.0.0.1:8421` | Start the local MetaCells AI Media Server, then use it for local image, video, music, speech, and assistant-planned content formulas. |
 
-In both cases, leave the API key empty unless your local server is explicitly configured to require one. Use `Settings` -> `AI providers` -> provider -> `Load models` or type the model id, then `Test`, then save and activate.
+Leave the API key or bearer token empty unless your local server is explicitly configured to require one. Use `Settings` -> `AI providers` -> provider -> `Load models` or type the model id when the provider exposes models, then `Test`, then save and activate.
 
-Local providers are best for text. Use hosted or specialized providers when a workflow needs stronger reasoning, managed uptime, image generation, video generation, audio generation, or a vision model.
+LM Studio and Ollama are best for text. Use MetaCells Media Server when a desktop workflow needs local media generation through `=VIDEO(...)`, `=MUSIC(...)`, `=SAY(...)`, or `=CREATE_CONTENT(...)`. Use hosted providers when a workflow needs stronger reasoning, managed uptime, or managed media generation.
 
 ## User Flow
 

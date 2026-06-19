@@ -414,9 +414,15 @@ function buildAppleCallbackUrl(req) {
   );
 }
 
-function buildAppleClientSecret() {
+function buildAppleClientSecret(clientId = '') {
   const config = getAppAuthConfig();
-  if (!config.appleWebConfigured) {
+  const normalizedClientId = normalizeText(clientId) || config.appleClientId;
+  if (
+    !normalizedClientId ||
+    !config.appleTeamId ||
+    !config.appleKeyId ||
+    !(config.applePrivateKey || config.applePrivateKeyPath)
+  ) {
     throw new Error('Apple auth is not configured');
   }
   const now = Math.floor(Date.now() / 1000);
@@ -426,7 +432,7 @@ function buildAppleClientSecret() {
       iat: now,
       exp: now + 30 * 24 * 60 * 60,
       aud: APPLE_ISSUER,
-      sub: config.appleClientId,
+      sub: normalizedClientId,
     },
     readApplePrivateKey(config),
     config.appleKeyId,
@@ -463,10 +469,20 @@ function buildAppleAuthorizeUrl({ clientType, returnTo, req }) {
   };
 }
 
-async function exchangeAppleCodeForTokens(code, redirectUri) {
+async function exchangeAppleCodeForTokens(code, redirectUri, clientId = '') {
   const config = getAppAuthConfig();
-  if (!config.appleWebConfigured) {
+  const normalizedClientId = normalizeText(clientId) || config.appleClientId;
+  if (!normalizedClientId) {
     throw new Error('Apple auth is not configured');
+  }
+  const body = new URLSearchParams({
+    code: normalizeText(code),
+    client_id: normalizedClientId,
+    client_secret: buildAppleClientSecret(normalizedClientId),
+    grant_type: 'authorization_code',
+  });
+  if (normalizeText(redirectUri)) {
+    body.set('redirect_uri', normalizeText(redirectUri));
   }
 
   const response = await fetch(APPLE_TOKEN_URL, {
@@ -475,13 +491,7 @@ async function exchangeAppleCodeForTokens(code, redirectUri) {
       'Content-Type': 'application/x-www-form-urlencoded',
       Accept: 'application/json',
     },
-    body: new URLSearchParams({
-      code: normalizeText(code),
-      client_id: config.appleClientId,
-      client_secret: buildAppleClientSecret(),
-      redirect_uri: normalizeText(redirectUri),
-      grant_type: 'authorization_code',
-    }).toString(),
+    body: body.toString(),
   });
   const text = normalizeText(await response.text());
   let payload = null;
@@ -506,7 +516,28 @@ async function exchangeAppleCodeForTokens(code, redirectUri) {
   return {
     identityToken,
     claims: await verifyAppleIdentityToken(identityToken),
+    accessToken: normalizeText(payload && (payload.access_token || payload.accessToken)),
+    refreshToken: normalizeText(payload && (payload.refresh_token || payload.refreshToken)),
+    tokenClientId: normalizedClientId,
   };
+}
+
+async function rememberAppleRevocationToken(user, tokens) {
+  const userId = normalizeText(user && (user._id || user.id));
+  const refreshToken = normalizeText(tokens && tokens.refreshToken);
+  const accessToken = normalizeText(tokens && tokens.accessToken);
+  if (!userId || (!refreshToken && !accessToken)) return;
+  await AppUsers.updateAsync(
+    { _id: userId },
+    {
+      $set: {
+        appleRevocationToken: refreshToken || accessToken,
+        appleRevocationTokenType: refreshToken ? 'refresh_token' : 'access_token',
+        appleRevocationClientId: normalizeText(tokens && tokens.tokenClientId),
+        appleRevocationTokenUpdatedAt: new Date(),
+      },
+    },
+  );
 }
 
 function parseAppleUserName(rawUser) {
@@ -1002,6 +1033,7 @@ export function registerAppAuthRoutes(app) {
         email_verified: claims.email_verified,
         name: parseAppleUserName(source && source.user),
       });
+      await rememberAppleRevocationToken(user, tokens);
       await ensureBillingAccountForUser(user && (user._id || user.id));
       const session = await issueAppAuthSession(user);
       res.redirect(302, buildAuthSuccessRedirect(returnTarget, session));
@@ -1039,6 +1071,7 @@ export function registerAppAuthRoutes(app) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const identityToken = normalizeText(body.identityToken || body.identity_token);
+    const authorizationCode = normalizeText(body.authorizationCode || body.authorization_code);
     if (!identityToken) {
       res.status(400).json({
         error: 'Apple identity token is required',
@@ -1056,6 +1089,21 @@ export function registerAppAuthRoutes(app) {
         email_verified: claims.email_verified,
         name: body.name,
       });
+      if (authorizationCode) {
+        try {
+          const tokens = await exchangeAppleCodeForTokens(
+            authorizationCode,
+            '',
+            getAppAuthConfig().appleBundleId,
+          );
+          await rememberAppleRevocationToken(user, tokens);
+        } catch (error) {
+          console.warn('[auth] apple native token exchange failed', {
+            userId: normalizeText(user && (user._id || user.id)),
+            message: normalizeText(error && error.message) || 'Apple token exchange failed',
+          });
+        }
+      }
       await ensureBillingAccountForUser(user && (user._id || user.id));
       const session = await issueAppAuthSession(user);
       res.json(session);

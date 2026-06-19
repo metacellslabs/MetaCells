@@ -12,7 +12,7 @@ Use it for builder work. Use the mobile app for operator runs that should not re
 
 - Fast sheet editing with keyboard shortcuts.
 - Local file selection into file cells.
-- Local AI provider setup with LM Studio or Ollama.
+- Local AI provider setup with LM Studio, Ollama, or MetaCells Media Server.
 - Workbook review on a larger screen.
 - Approval and interaction handling in the same workspace.
 - Desktop update controls in Settings when running inside the Tauri shell.
@@ -60,13 +60,14 @@ Use this pattern when the desktop workflow can use a local text model.
 1. Install and start a local provider.
 2. For LM Studio, load a model and start the local OpenAI-compatible server.
 3. For Ollama, pull a model such as `llama3.2`.
-4. Open `Settings`.
-5. Open `AI providers`.
-6. Select `LM Studio` or `Ollama`.
-7. Confirm the base URL: `http://127.0.0.1:1234/v1` for LM Studio or `http://127.0.0.1:11434/v1` for Ollama.
-8. Leave API key empty unless your local server requires one.
-9. Load or enter the model id.
-10. Use `Test`, then save and activate the provider.
+4. For MetaCells Media Server, start the local MetaCells AI Media Server.
+5. Open `Settings`.
+6. Open `AI providers`.
+7. Select `LM Studio`, `Ollama`, or `MetaCells Media Server`.
+8. Confirm the base URL: `http://127.0.0.1:1234/v1` for LM Studio, `http://127.0.0.1:11434/v1` for Ollama, or `http://127.0.0.1:8421` for MetaCells Media Server.
+9. Leave API key empty unless your local server requires one.
+10. Load or enter the model id when the provider exposes models.
+11. Use `Test`, then save and activate the provider.
 
 Good first test:
 
@@ -74,7 +75,7 @@ Good first test:
 Summarize @meeting_notes into 5 decisions and 5 follow-up actions.
 ```
 
-Use local providers for draft-heavy text work. Switch back to a hosted or specialized provider when the workflow needs vision, image generation, video generation, audio generation, or higher reliability.
+Use LM Studio and Ollama for draft-heavy text work. Use MetaCells Media Server for local media formulas such as `=VIDEO(...)`, `=MUSIC(...)`, `=SAY(...)`, and `=CREATE_CONTENT(...)`. Switch back to a hosted or specialized provider when the workflow needs managed uptime, stronger reasoning, or higher reliability.
 
 ## Update Pattern
 

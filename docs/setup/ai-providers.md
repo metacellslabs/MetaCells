@@ -18,13 +18,15 @@ For each provider:
 5. Enter or load the model id.
 6. Use `Test`.
 7. Save and activate the provider.
-8. In capability defaults, pick provider/model for Text, Vision, Image, Video, or Speak when those capabilities are available.
+8. In capability defaults, pick provider/model for Text, Vision, Image, Video, Speak, or other media capabilities when those capabilities are available.
 
 ## Provider Types
 
 - Hosted providers are useful for stronger reasoning, managed uptime, vision, media generation, and production workflows.
 - Local providers are useful for desktop drafts, repeated text work, model comparison, and lower marginal cost.
 - Specialized providers should be used for image, speech, video, search, or other non-text capabilities.
+- MetaCells Media Server uses the local media server at `http://127.0.0.1:8421` by default and can back formulas such as `=VIDEO(...)`, `=MUSIC(...)`, `=SAY(...)`, and `=CREATE_CONTENT(...)`.
+- Reference-image editing for `=IMAGE(prompt, @image)` is currently wired for OpenAI and Gemini image providers. Other image providers continue to use text-to-image unless their provider API style explicitly supports reference images.
 
 ## Safety
 

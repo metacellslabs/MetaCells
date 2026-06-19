@@ -60,6 +60,14 @@ const DEFAULT_CAPABILITY_DEFAULTS = {
   audioGeneration: {
     providerId: '',
     modelId: ''
+  },
+  musicGeneration: {
+    providerId: '',
+    modelId: ''
+  },
+  contentCreation: {
+    providerId: '',
+    modelId: ''
   }
 };
 const CHANNEL_OAUTH_PROVIDERS = [{
@@ -175,6 +183,14 @@ function normalizeCapabilityDefaults(value) {
     audioGeneration: {
       providerId: String(source.audioGeneration?.providerId || '').trim(),
       modelId: String(source.audioGeneration?.modelId || '').trim()
+    },
+    musicGeneration: {
+      providerId: String(source.musicGeneration?.providerId || '').trim(),
+      modelId: String(source.musicGeneration?.modelId || '').trim()
+    },
+    contentCreation: {
+      providerId: String(source.contentCreation?.providerId || '').trim(),
+      modelId: String(source.contentCreation?.modelId || '').trim()
     }
   };
 }

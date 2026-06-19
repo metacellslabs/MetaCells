@@ -1,4 +1,7 @@
+import crypto from 'node:crypto';
+
 import { defineModel } from '../../../lib/orm.js';
+import { getAppAuthConfig, readApplePrivateKey } from './index.js';
 
 const AppUsers = defineModel('app_users');
 const AppAuthOneTimeTokens = defineModel('app_auth_one_time_tokens');
@@ -8,6 +11,8 @@ const BillingAccounts = defineModel('billing_accounts');
 const BillingLedgerEntries = defineModel('billing_ledger_entries');
 const BillingCheckoutSessions = defineModel('billing_checkout_sessions');
 const BillingAutoTopUpAttempts = defineModel('billing_auto_top_up_attempts');
+const BillingProviderBalanceChecks = defineModel('billing_provider_balance_checks', { store: 'runtime' });
+const AIUsageEvents = defineModel('ai_usage_events', { store: 'runtime' });
 const OauthAccounts = defineModel('oauth_accounts');
 const OauthGrants = defineModel('oauth_grants');
 const MobilePushDevices = defineModel('mobile_push_devices');
@@ -33,6 +38,8 @@ const ChannelAutomationTriggers = defineModel('channel_automation_triggers');
 const CellSchedules = defineModel('cell_schedules');
 const ScheduledInvocations = defineModel('scheduled_invocations');
 const ScheduledRuns = defineModel('scheduled_runs');
+const APPLE_ISSUER = 'https://appleid.apple.com';
+const APPLE_REVOKE_URL = 'https://appleid.apple.com/auth/revoke';
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
@@ -67,6 +74,81 @@ function ownerPrefixSelectors(prefixes) {
   ]);
 }
 
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function signAppleClientSecret(clientId) {
+  const config = getAppAuthConfig();
+  const normalizedClientId = normalizeText(clientId) || normalizeText(config.appleClientId);
+  if (
+    !normalizedClientId ||
+    !config.appleTeamId ||
+    !config.appleKeyId ||
+    !(config.applePrivateKey || config.applePrivateKeyPath)
+  ) {
+    throw new Error('Apple token revocation is not configured');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const header = {
+    alg: 'ES256',
+    kid: config.appleKeyId,
+    typ: 'JWT',
+  };
+  const payload = {
+    iss: config.appleTeamId,
+    iat: now,
+    exp: now + 30 * 24 * 60 * 60,
+    aud: APPLE_ISSUER,
+    sub: normalizedClientId,
+  };
+  const signingInput = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
+  const signature = crypto.sign(
+    'sha256',
+    Buffer.from(signingInput),
+    {
+      key: readApplePrivateKey(config),
+      dsaEncoding: 'ieee-p1363',
+    },
+  );
+  return `${signingInput}.${base64UrlEncode(signature)}`;
+}
+
+async function revokeAppleUserToken(user) {
+  const source = user && typeof user === 'object' ? user : {};
+  if (normalizeText(source.authProvider) !== 'apple') return false;
+  const token = normalizeText(source.appleRevocationToken);
+  if (!token) return false;
+  const clientId =
+    normalizeText(source.appleRevocationClientId) ||
+    normalizeText(getAppAuthConfig().appleBundleId) ||
+    normalizeText(getAppAuthConfig().appleClientId);
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: signAppleClientSecret(clientId),
+    token,
+  });
+  const tokenTypeHint = normalizeText(source.appleRevocationTokenType);
+  if (tokenTypeHint) body.set('token_type_hint', tokenTypeHint);
+  const response = await fetch(APPLE_REVOKE_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: body.toString(),
+  });
+  if (!response.ok) {
+    const text = normalizeText(await response.text());
+    throw new Error(text || `Apple token revocation failed with HTTP ${response.status}`);
+  }
+  return true;
+}
+
 async function collectIdsBySelectors(model, selectors) {
   const ids = [];
   for (const selector of selectors) {
@@ -98,6 +180,18 @@ export async function deleteAppUserAccount(userId) {
   }
 
   const summary = {};
+  const user = await AppUsers.findOneAsync({ _id: normalizedUserId });
+  try {
+    if (await revokeAppleUserToken(user)) {
+      summary.appleTokenRevoked = 1;
+    }
+  } catch (error) {
+    console.warn('[auth] apple token revocation failed during account deletion', {
+      userId: normalizedUserId,
+      message: normalizeText(error && error.message) || 'Apple token revocation failed',
+    });
+    summary.appleTokenRevocationFailed = 1;
+  }
   const sheets = await Sheets.find(
     { ownerUserId: normalizedUserId },
     { fields: { _id: 1 } },
@@ -109,6 +203,10 @@ export async function deleteAppUserAccount(userId) {
     { fields: { _id: 1 } },
   ).fetchAsync();
   const oauthAccountIds = uniqueValues(oauthAccounts.map((account) => account && account._id));
+  const actionRequestIds = await collectIdsBySelectors(
+    ActionRequests,
+    userReferenceSelectors(normalizedUserId),
+  );
   const runtimeOwnerIds = [];
   for (const model of [Jobs, DeadLetterJobs, VirtualFormulaRuns]) {
     runtimeOwnerIds.push(
@@ -131,8 +229,20 @@ export async function deleteAppUserAccount(userId) {
   await removeAndCount(BillingCheckoutSessions, { userId: normalizedUserId }, 'billingCheckoutSessions', summary);
   await removeAndCount(BillingCheckoutSessions, { accountId: { $in: billingAccountIds } }, 'billingCheckoutSessions', summary);
   await removeAndCount(BillingAutoTopUpAttempts, { userId: normalizedUserId }, 'billingAutoTopUpAttempts', summary);
+  await removeAndCount(BillingProviderBalanceChecks, { userId: normalizedUserId }, 'billingProviderBalanceChecks', summary);
+  await removeAndCount(AIUsageEvents, { userId: normalizedUserId }, 'aiUsageEvents', summary);
   await removeAndCount(AssistantConversations, { ownerUserId: normalizedUserId }, 'assistantConversations', summary);
   await removeAndCount(ChannelEvents, { ownerUserId: normalizedUserId }, 'channelEvents', summary);
+  await removeBySelectors(ActionRequests, userReferenceSelectors(normalizedUserId), 'actionRequests', summary);
+  await removeBySelectors(ActionResponses, userReferenceSelectors(normalizedUserId), 'actionResponses', summary);
+  await removeBySelectors(ActionDeliveries, userReferenceSelectors(normalizedUserId), 'actionDeliveries', summary);
+  await removeBySelectors(ActionRequestMessages, userReferenceSelectors(normalizedUserId), 'actionRequestMessages', summary);
+  if (actionRequestIds.length) {
+    const requestSelector = { requestId: { $in: actionRequestIds } };
+    await removeAndCount(ActionResponses, requestSelector, 'actionResponses', summary);
+    await removeAndCount(ActionDeliveries, requestSelector, 'actionDeliveries', summary);
+    await removeAndCount(ActionRequestMessages, requestSelector, 'actionRequestMessages', summary);
+  }
   await removeAndCount(VirtualFormulaInstallations, { ownerId: normalizedUserId }, 'virtualFormulaInstallations', summary);
   await removeAndCount(ChannelAutomationTriggers, { ownerUserId: normalizedUserId }, 'automationTriggers', summary);
   await removeAndCount(CellSchedules, { ownerUserId: normalizedUserId }, 'cellSchedules', summary);

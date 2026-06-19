@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { GridManager } from '../imports/ui/metacell/runtime/grid-manager.js';
-import { ensureGridCapacityForCellIds } from '../imports/ui/metacell/runtime/grid-capacity-runtime.js';
+import {
+  ensureGridCapacityForCellIds,
+  getStorageGridBounds,
+} from '../imports/ui/metacell/runtime/grid-capacity-runtime.js';
 
 function createCell(width, height) {
   return {
@@ -162,4 +165,43 @@ test('grid capacity can expand during bootstrap before editor bindings are insta
   assert.doesNotThrow(() => ensureGridCapacityForCellIds(app, ['B2']));
   assert.equal(app.gridRows, 2);
   assert.equal(app.gridCols, 2);
+});
+
+test('storage grid bounds ignore sparse distant cells without explicit sheet size', () => {
+  const app = {
+    gridRows: 100,
+    gridCols: 26,
+    formulaEngine: {
+      columnLabelToIndex(label) {
+        return label === 'ZZ' ? 702 : 1;
+      },
+    },
+  };
+
+  assert.deepEqual(
+    getStorageGridBounds(app, {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            ZZ99: { source: 'far sparse cell' },
+          },
+        },
+      },
+    }),
+    { maxRow: 100, maxCol: 26 },
+  );
+  assert.deepEqual(
+    getStorageGridBounds(app, {
+      sheets: {
+        'sheet-1': {
+          rows: { count: 120 },
+          cols: { count: 40 },
+          cells: {
+            ZZ99: { source: 'far sparse cell' },
+          },
+        },
+      },
+    }),
+    { maxRow: 120, maxCol: 40 },
+  );
 });

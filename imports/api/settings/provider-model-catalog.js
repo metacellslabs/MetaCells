@@ -212,7 +212,7 @@ export async function fetchProviderModelCatalog(providerType, baseUrl, apiKey) {
     };
   }
 
-  if (normalizedType === 'ltx_video_generator') {
+  if (normalizedType === 'metacells_media_server') {
     return {
       providerType: normalizedType,
       baseUrl: effectiveUrl,

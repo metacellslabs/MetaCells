@@ -10,6 +10,7 @@ import { ToolbarDropdownOption, ToolbarDropdownPopover } from './ToolbarDropdown
 import { getWorkbookToolbarSurface, getWorkbookToolbarLayoutZone, isWorkbookToolbarControlVisible } from './workbookToolbarVisibility.js';
 import { useEffect, useRef, useState } from 'react';
 const TOOLBAR_MENU_OPEN_EVENT = 'metacells:toolbar-menu-open';
+const CELL_GRAPH_CONTROL_EVENT = 'metacells:cell-graph-control';
 function preventToolbarFocusSteal(event) {
   event.preventDefault();
 }
@@ -46,6 +47,61 @@ function CellInspectorToolbarButton({
         <path d="M8 13h3" />
       </LucideIcon>
     </button>;
+}
+function CellGraphToolbarButton({
+  isActive,
+  onClick
+}) {
+  return <button id="cell-graph-view-button" type="button" data-testid="cell-graph-view-button" aria-label={isActive ? 'Show spreadsheet grid' : 'Show cell graph'} title={isActive ? 'Show spreadsheet grid' : 'Show cell graph'} aria-pressed={isActive ? 'true' : 'false'} onClick={onClick}>
+      <LucideIcon size={16}>
+        <circle cx="6" cy="7" r="2.5" />
+        <circle cx="18" cy="6" r="2.5" />
+        <circle cx="16" cy="17" r="2.5" />
+        <path d="M8.4 6.7 15.6 6.2" />
+        <path d="M7.7 8.8 14.4 15.2" />
+        <path d="M18 8.5 16.4 14.5" />
+      </LucideIcon>
+    </button>;
+}
+function dispatchCellGraphControl(action) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent(CELL_GRAPH_CONTROL_EVENT, {
+    detail: {
+      action: String(action || '')
+    }
+  }));
+}
+function GraphControlsToolbar() {
+  return <div className="graph-controls-toolbar" aria-label="Graph controls">
+      <button type="button" className="graph-control-button" data-testid="graph-layout-right-button" aria-label="Auto layout left to right" title="Auto layout left to right" onClick={() => dispatchCellGraphControl('layout-right')}>
+        <LucideIcon size={16}>
+          <path d="M4 7h6" />
+          <path d="M14 7h6" />
+          <path d="m17 4 3 3-3 3" />
+          <path d="M4 17h6" />
+          <path d="M14 17h6" />
+          <path d="m17 14 3 3-3 3" />
+        </LucideIcon>
+      </button>
+      <button type="button" className="graph-control-button" data-testid="graph-layout-down-button" aria-label="Auto layout top to bottom" title="Auto layout top to bottom" onClick={() => dispatchCellGraphControl('layout-down')}>
+        <LucideIcon size={16}>
+          <path d="M7 4v6" />
+          <path d="M7 14v6" />
+          <path d="m4 17 3 3 3-3" />
+          <path d="M17 4v6" />
+          <path d="M17 14v6" />
+          <path d="m14 17 3 3 3-3" />
+        </LucideIcon>
+      </button>
+      <button type="button" className="graph-control-button" data-testid="graph-fit-button" aria-label="Fit graph" title="Fit graph" onClick={() => dispatchCellGraphControl('fit')}>
+        <LucideIcon size={16}>
+          <path d="M4 9V4h5" />
+          <path d="M20 9V4h-5" />
+          <path d="M4 15v5h5" />
+          <path d="M20 15v5h-5" />
+        </LucideIcon>
+      </button>
+    </div>;
 }
 function ApprovalsToolbarButton({
   count = 0,
@@ -135,6 +191,8 @@ export function SheetFormulaBarMainRow({
   onToggleAssistantPanel,
   onToggleCellInspector,
   isCellInspectorOpen = false,
+  onToggleCellGraphView,
+  isCellGraphViewActive = false,
   onOpenCalculationIssues,
   onOpenApprovals,
   approvalsCount = 0,
@@ -173,7 +231,8 @@ export function SheetFormulaBarMainRow({
   const calculationIssuesUi = ui.calculationIssuesUi && typeof ui.calculationIssuesUi === 'object' ? ui.calculationIssuesUi : {};
   const calculationIssueCount = Math.max(0, Number(calculationIssuesUi.count) || 0);
   const calculationIssues = Array.isArray(calculationIssuesUi.issues) ? calculationIssuesUi.issues.slice(0, 20) : [];
-  const showCalculationIssuesAction = calculationIssueCount > 0;
+  const isGraphToolbarMode = isCellGraphViewActive === true;
+  const showCalculationIssuesAction = !isGraphToolbarMode && calculationIssueCount > 0;
   const surfaceStatusUi = ui.surfaceStatusUi && typeof ui.surfaceStatusUi === 'object' ? ui.surfaceStatusUi : {};
   const surfaceStatus = String(surfaceStatusUi.status || SURFACE_STATUS_STATES.READY);
   const surfaceScope = String(surfaceStatusUi.scope || (ui.isReportActive ? 'report' : 'sheet'));
@@ -184,13 +243,15 @@ export function SheetFormulaBarMainRow({
   const surfaceStatusDetail = String(surfaceStatusUi.detail || '');
   const isAccountMenuVisible = showAccountMenu && auth.enabled === true && auth.authenticated === true;
   const showLocalSettingsAction = showAccountMenu && auth.enabled !== true;
-  const showInlineHelp = isVisible('help') && !isAccountMenuVisible;
-  const showUpdateAction = isVisible('updateAi');
-  const showRetryAction = isVisible('retryStuck');
+  const showInlineHelp = !isGraphToolbarMode && isVisible('help') && !isAccountMenuVisible;
+  const showUpdateAction = !isGraphToolbarMode && isVisible('updateAi');
+  const showRetryAction = !isGraphToolbarMode && isVisible('retryStuck');
   const showBrandZone = isVisible('home') || isVisible('workbookName');
-  const showModesZone = isVisible('aiMode') || isVisible('displayMode');
-  const showPrimaryActions = isVisible('assistant') || isVisible('cellInspector') || showInlineHelp || showLocalSettingsAction || typeof onOpenApprovals === 'function' || isAccountMenuVisible;
-  const showActionsZone = showModesZone || showPrimaryActions || showUpdateAction || showRetryAction || showCalculationIssuesAction;
+  const showModesZone = !isGraphToolbarMode && (isVisible('aiMode') || isVisible('displayMode'));
+  const showCellGraphAction = typeof onToggleCellGraphView === 'function';
+  const showGraphControls = isGraphToolbarMode;
+  const showPrimaryActions = isVisible('assistant') || isVisible('cellInspector') || showCellGraphAction || showInlineHelp || showLocalSettingsAction || typeof onOpenApprovals === 'function' || isAccountMenuVisible;
+  const showActionsZone = showModesZone || showGraphControls || showPrimaryActions || showUpdateAction || showRetryAction || showCalculationIssuesAction;
   const routePath = String(location && location.pathname ? location.pathname : '');
   const accountMenuItems = [...(routePath.startsWith('/metacell/') ? [{
     id: 'explore',
@@ -459,7 +520,7 @@ export function SheetFormulaBarMainRow({
       <input id="attach-file-input" type="file" data-testid="attach-file-input" hidden />
       {showActionsZone ? <div className={getZoneClassName('actions')}>
           <div className="formula-bar-main-tray">
-            {showModesZone || showPrimaryActions ? <div className="formula-bar-main-tray-primary">
+            {showModesZone || showGraphControls || showPrimaryActions ? <div className="formula-bar-main-tray-primary">
                 {showModesZone ? <div className="formula-cluster formula-cluster-modes">
                     <div className="formula-icon-select" style={{
               display: isVisible('aiMode') ? undefined : 'none'
@@ -548,9 +609,13 @@ export function SheetFormulaBarMainRow({
                         </span>
                       </span> : null}
                   </div> : null}
+                {showGraphControls ? <div className="formula-cluster formula-cluster-graph-controls">
+                    <GraphControlsToolbar />
+                  </div> : null}
                 {showPrimaryActions ? <div className="formula-cluster formula-cluster-actions">
                     {isVisible('assistant') ? <AssistantToolbarButton onClick={onToggleAssistantPanel} /> : null}
                     {isVisible('cellInspector') && typeof onToggleCellInspector === 'function' ? <CellInspectorToolbarButton isOpen={isCellInspectorOpen} onClick={onToggleCellInspector} /> : null}
+                    {showCellGraphAction ? <CellGraphToolbarButton isActive={isCellGraphViewActive} onClick={onToggleCellGraphView} /> : null}
                     {typeof onOpenApprovals === 'function' ? <ApprovalsToolbarButton count={approvalsCount} onClick={onOpenApprovals} pulseKey={approvalsPulseKey} /> : null}
                     {showInlineHelp ? <button type="button" className="help-button" data-testid="help-button" onClick={onOpenHelp}>{t("formulaBar.helpButton")}</button> : null}
                     {showLocalSettingsAction ? <SettingsToolbarButton onClick={() => navigate('/settings')} /> : null}

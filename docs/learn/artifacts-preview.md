@@ -86,6 +86,12 @@ Create generated media:
 =IMAGE("Product mockup on a white background")
 ```
 
+Use a generated or uploaded image attachment as a reference when the selected image provider supports image editing:
+
+```text
+=IMAGE("Change the background to a white studio and keep the product unchanged", @product_photo)
+```
+
 ```text
 =VIDEO("Short product walkthrough", @reference_image, 5)
 ```

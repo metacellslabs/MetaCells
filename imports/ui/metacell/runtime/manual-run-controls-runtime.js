@@ -144,7 +144,7 @@ function isManualRunnableFormula(app, raw, meta) {
   if (isAIFormula(text, meta) || isExplicitAsyncAIFormula(text, meta)) {
     return true;
   }
-  return /(^|[^A-Za-z0-9_])(BRAINSTORM|PERSON|CONFIRM|INTERACT|RUN_AT|RUN_ON|IMAGE|VIDEO|AUDIO|WEBSITE|DOCX|PDF|XLS|FILE|SHORT)\s*\(/i.test(
+  return /(^|[^A-Za-z0-9_])(BRAINSTORM|PERSON|CONFIRM|INTERACT|RUN_AT|RUN_ON|IMAGE|VIDEO|AUDIO|MUSIC|SAY|CREATE_CONTENT|WEBSITE|DOCX|PDF|XLS|FILE|SHORT)\s*\(/i.test(
     text.charAt(0) === '=' ? text.substring(1) : text,
   );
 }
@@ -154,6 +154,7 @@ function getManualRunIntentKind(raw, meta) {
   if (!text) return '';
   if (/^\s*=\s*IMAGE\s*\(/i.test(text)) return 'image';
   if (/^\s*=\s*VIDEO\s*\(/i.test(text)) return 'video';
+  if (/^\s*=\s*(AUDIO|MUSIC|SAY)\s*\(/i.test(text)) return 'audio';
   return isAIFormula(text, meta) ? 'text' : '';
 }
 

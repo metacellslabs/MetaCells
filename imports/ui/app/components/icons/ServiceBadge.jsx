@@ -12,7 +12,7 @@ const SERVICE_STYLE_MAP = {
     ollama: { glyph: 'OL', logo: '/media/logos/Ollama-logo.png', logoShape: 'circle', bg: '#ffffff', fg: '#44525a' },
     'image-generator': { glyph: 'IMG', bg: '#eef7ff', fg: '#28679d' },
     'ltx-video': { glyph: 'VID', logo: '/media/logos/ltx-video.png', bg: '#ffffff', fg: '#b83280' },
-    'ltx-video-generator': { glyph: 'VID', logo: '/media/logos/ltx-video.png', bg: '#ffffff', fg: '#b83280' },
+    'metacells-media-server': { glyph: 'MS', bg: '#eef7ff', fg: '#28679d' },
   },
   channel: {
     gmail: { glyph: 'GM', bg: '#fde9e7', fg: '#b73d2a' },

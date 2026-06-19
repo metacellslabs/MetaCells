@@ -32,6 +32,7 @@
     "docs:start": "npm run docs:search-index && node_modules/node/bin/node --require ./scripts/docusaurus-esm-client-modules.cjs node_modules/@docusaurus/core/bin/docusaurus.mjs start ../../docs-site --host 127.0.0.1",
     "docs:build": "npm run docs:search-index && node_modules/node/bin/node --require ./scripts/docusaurus-esm-client-modules.cjs node_modules/@docusaurus/core/bin/docusaurus.mjs build ../../docs-site",
     "docs:serve": "npm run docs:search-index && node_modules/node/bin/node --require ./scripts/docusaurus-esm-client-modules.cjs node_modules/@docusaurus/core/bin/docusaurus.mjs serve ../../docs-site --host 127.0.0.1",
+    "test:runtime-formulas:reference": "node scripts/run-reference-runtime-formula-regression.mjs",
     "export:frontend": "node scripts/export-frontend-repo.mjs",
     "check": "node scripts/run-checks.mjs",
     "preview": "node server.js",
@@ -47,6 +48,7 @@
     "desktop:rollout:test": "node tests/desktop-update-rollout-worker.test.mjs"
   },
   "dependencies": {
+    "@xyflow/react": "^12.11.0",
     "cheerio": "^1.2.0",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",

@@ -247,6 +247,7 @@ body.route-sheet .formula-bar {
   .workbook-picker-link,
   #assistant-chat-button,
   #cell-inspector-button,
+  #cell-graph-view-button,
   #workbook-settings-button,
   .approvals-toolbar-button,
   .formula-bar .help-button,
@@ -358,6 +359,7 @@ body.route-sheet .formula-bar {
   #ai-mode,
   #assistant-chat-button,
   #cell-inspector-button,
+  #cell-graph-view-button,
   #workbook-settings-button,
   .approvals-toolbar-button,
   .workbook-account-trigger {
@@ -616,6 +618,567 @@ body.route-sheet .sheet-page-shell.is-workbook-sidebar-open .table-wrap,
 body.route-sheet .sheet-page-shell.is-workbook-sidebar-open .report-wrap {
   padding-right: var(--workbook-sidebar-width);
   scroll-padding-right: var(--workbook-sidebar-width);
+}
+
+body.route-sheet .table-wrap.is-cell-graph-mode {
+  background:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+    var(--panel);
+  background-size: 28px 28px;
+}
+
+.table-wrap.is-cell-graph-mode > table.workbook-grid {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.table-wrap.is-cell-graph-mode .selection-overlay-layer,
+.table-wrap.is-cell-graph-mode .fill-handle {
+  display: none;
+}
+
+.workbook-cell-graph {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-high) + 20);
+  min-width: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+}
+
+.workbook-cell-graph .react-flow {
+  width: 100%;
+  height: 100%;
+  color: var(--text);
+  background: transparent;
+}
+
+.workbook-cell-graph .react-flow__pane {
+  cursor: grab;
+}
+
+.workbook-cell-graph .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+.workbook-cell-graph .react-flow__node {
+  color: var(--text);
+}
+
+.workbook-cell-graph .react-flow__node-cellGraph {
+  width: 210px;
+  height: 156px;
+}
+
+.workbook-cell-graph .react-flow__node.selected .workbook-cell-graph__node {
+  border-color: var(--ui-accent-strong);
+  box-shadow:
+    0 12px 30px var(--ink-alpha-1),
+    0 0 0 2px var(--ui-accent);
+}
+
+.workbook-cell-graph .react-flow__edge-path {
+  stroke: var(--border-strong);
+  stroke-width: 2;
+}
+
+.workbook-cell-graph .react-flow__edge.is-spill-fill .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--success-strong) 70%, var(--border-strong));
+  stroke-dasharray: 6 5;
+}
+
+.workbook-cell-graph .react-flow__arrowhead path {
+  fill: var(--border-strong);
+}
+
+.workbook-cell-graph .react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 10px 24px var(--ink-alpha-1);
+  overflow: hidden;
+}
+
+.workbook-cell-graph__surface {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.workbook-cell-graph__edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.workbook-cell-graph__edges path {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2;
+  marker-end: url(#workbook-cell-graph-arrow);
+}
+
+.workbook-cell-graph__edges marker path {
+  fill: var(--border-strong);
+}
+
+.workbook-cell-graph__node {
+  position: relative;
+  width: 210px;
+  height: 156px;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 10px 26px var(--ink-alpha-1);
+  text-align: left;
+  cursor: grab;
+  box-sizing: border-box;
+}
+
+.workbook-cell-graph__node:hover {
+  box-shadow:
+    0 12px 30px var(--ink-alpha-1),
+    0 0 0 2px var(--info-bg);
+  outline: none;
+}
+
+.workbook-cell-graph__node:focus-visible {
+  border-color: var(--ui-accent);
+  box-shadow:
+    0 12px 30px var(--ink-alpha-1),
+    0 0 0 2px var(--info-bg);
+  outline: none;
+}
+
+.workbook-cell-graph__node.is-active {
+  border-color: var(--ui-accent-strong);
+  box-shadow:
+    0 12px 30px var(--ink-alpha-1),
+    0 0 0 2px var(--ui-accent);
+}
+
+.workbook-cell-graph__node.is-formula,
+.workbook-cell-graph__node.is-action {
+  border-left: 4px solid var(--info);
+}
+
+.workbook-cell-graph__node.is-ai {
+  border-left: 4px solid var(--success);
+}
+
+.workbook-cell-graph__node.is-artifact {
+  border-left: 4px solid var(--warning);
+}
+
+.workbook-cell-graph__node.is-processing {
+  border-color: color-mix(in srgb, var(--info-strong) 58%, var(--border));
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      color-mix(in srgb, var(--info-bg) 22%, transparent) 0,
+      color-mix(in srgb, var(--info-bg) 22%, transparent) 8px,
+      transparent 8px,
+      transparent 16px
+    ),
+    var(--panel);
+}
+
+.workbook-cell-graph__node.is-run-waiting,
+.workbook-cell-graph__node.is-run-stale {
+  border-color: color-mix(in srgb, var(--warning-strong) 62%, var(--border));
+}
+
+.workbook-cell-graph__node.is-run-error {
+  border-color: color-mix(in srgb, var(--danger) 68%, var(--border));
+}
+
+.workbook-cell-graph__node.is-future-spill-target {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--success-strong) 68%, var(--border));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--success-bg) 24%, transparent), transparent 58px),
+    var(--panel);
+}
+
+.workbook-cell-graph__node.is-future-spill-target.is-active {
+  box-shadow:
+    0 12px 30px var(--ink-alpha-1),
+    0 0 0 2px color-mix(in srgb, var(--success-strong) 34%, transparent);
+}
+
+.workbook-cell-graph__node.has-content-preview {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--info-bg) 32%, transparent), transparent 46px),
+    var(--panel);
+}
+
+.workbook-cell-graph__node.has-artifact-preview {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--warning-bg) 30%, transparent), transparent 48px),
+    var(--panel);
+}
+
+.workbook-cell-graph__node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px;
+}
+
+.workbook-cell-graph__node-id {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  font-weight: 800;
+  color: var(--text-ink);
+}
+
+.workbook-cell-graph__node-type-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workbook-cell-graph__node-kind {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.workbook-cell-graph__ai-result-mode {
+  position: absolute;
+  top: 33px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--success-bg) 70%, var(--panel));
+  color: var(--success-strong);
+  pointer-events: none;
+}
+
+.workbook-cell-graph__ai-result-mode svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workbook-cell-graph__ai-result-mode.is-table {
+  background: color-mix(in srgb, var(--info-bg) 70%, var(--panel));
+  color: var(--info-strong);
+}
+
+.workbook-cell-graph__ai-result-mode.is-list {
+  background: color-mix(in srgb, var(--warning-bg) 56%, var(--panel));
+  color: var(--warning-strong);
+}
+
+.workbook-cell-graph__artifact-type {
+  position: absolute;
+  top: 33px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning-bg) 60%, var(--panel));
+  color: var(--warning-strong);
+  pointer-events: none;
+}
+
+.workbook-cell-graph__artifact-type.is-image {
+  background: color-mix(in srgb, var(--success-bg) 54%, var(--panel));
+  color: var(--success-strong);
+}
+
+.workbook-cell-graph__artifact-type.is-video {
+  background: color-mix(in srgb, var(--info-bg) 64%, var(--panel));
+  color: var(--info-strong);
+}
+
+.workbook-cell-graph__artifact-type.is-pdf {
+  background: color-mix(in srgb, var(--danger-bg) 58%, var(--panel));
+  color: var(--danger);
+}
+
+.workbook-cell-graph__artifact-type svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workbook-cell-graph__status-badge {
+  position: absolute;
+  top: 61px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--info-bg) 70%, var(--panel));
+  color: var(--info-strong);
+  pointer-events: none;
+}
+
+.workbook-cell-graph__status-badge.is-waiting,
+.workbook-cell-graph__status-badge.is-stale {
+  background: color-mix(in srgb, var(--warning-bg) 58%, var(--panel));
+  color: var(--warning-strong);
+}
+
+.workbook-cell-graph__status-badge.is-error {
+  background: color-mix(in srgb, var(--danger-bg) 58%, var(--panel));
+  color: var(--danger);
+}
+
+.workbook-cell-graph__status-badge svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workbook-cell-graph__status-badge.is-running svg {
+  animation: workbook-cell-graph-spin 1.2s linear infinite;
+}
+
+.workbook-cell-graph__node-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.workbook-cell-graph__node-preview {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--panel) 72%, var(--bg-soft));
+  color: var(--text-ink);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.workbook-cell-graph__artifact-preview {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--panel) 70%, var(--bg-soft));
+}
+
+.workbook-cell-graph__artifact-preview img,
+.workbook-cell-graph__artifact-preview video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+  background: var(--panel);
+}
+
+.workbook-cell-graph__artifact-preview.is-video video {
+  object-fit: contain;
+}
+
+.workbook-cell-graph__artifact-preview-pdf {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-ink);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.workbook-cell-graph__artifact-preview-pdf span:first-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  background: var(--danger);
+  color: var(--button-primary-text);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.workbook-cell-graph__artifact-preview-pdf span:last-child {
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.workbook-cell-graph__node-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.workbook-cell-graph__node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.workbook-cell-graph__node-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.workbook-cell-graph__node-action:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-alpha-1);
+  color: var(--ui-accent-strong);
+}
+
+.workbook-cell-graph__node-action:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.workbook-cell-graph__node-action svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workbook-cell-graph__processing-overlay {
+  position: absolute;
+  inset: 34px 8px 36px;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--info-strong) 38%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  color: var(--text-ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.workbook-cell-graph__processing-overlay span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbook-cell-graph__processing-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  border-radius: 999px;
+  animation: workbook-cell-graph-spin 0.9s linear infinite;
+}
+
+@keyframes workbook-cell-graph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.workbook-cell-graph__handle {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--panel);
+  background: var(--border-strong);
+  opacity: 0.72;
+}
+
+.workbook-cell-graph__empty {
+  position: absolute;
+  top: 48px;
+  left: 48px;
+  max-width: 320px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--muted);
+  box-shadow: 0 10px 26px var(--ink-alpha-1);
 }
 
 body.route-sheet .table-wrap::before,
@@ -1305,6 +1868,10 @@ body.report-active .tabs-bar {
   gap: 10px;
 }
 
+.cell-inspector-sidebar__title-setting {
+  align-items: start;
+}
+
 .cell-inspector-sidebar__setting-label {
   color: var(--muted);
   font-size: 12px;
@@ -1319,10 +1886,47 @@ body.report-active .tabs-bar {
   min-width: 0;
 }
 
+.cell-inspector-sidebar__title-editor {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cell-inspector-sidebar__title-editor input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--control-fg-strong);
+  font: inherit;
+  font-size: 13px;
+}
+
+.cell-inspector-sidebar__title-editor input:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-alpha-1);
+}
+
+.cell-inspector-sidebar__title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cell-inspector-sidebar__title-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .cell-inspector-sidebar__setting-button,
 .cell-inspector-sidebar__primary-action,
 .cell-inspector-sidebar__actions button,
-.cell-inspector-sidebar__attachment-actions button {
+.cell-inspector-sidebar__attachment-actions button,
+.cell-inspector-sidebar__title-actions button {
   appearance: none;
   min-height: 30px;
   padding: 0 10px;
@@ -1339,7 +1943,8 @@ body.report-active .tabs-bar {
 .cell-inspector-sidebar__setting-button:hover,
 .cell-inspector-sidebar__primary-action:hover,
 .cell-inspector-sidebar__actions button:hover,
-.cell-inspector-sidebar__attachment-actions button:hover:not(:disabled) {
+.cell-inspector-sidebar__attachment-actions button:hover:not(:disabled),
+.cell-inspector-sidebar__title-actions button:hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--surface-alpha-2);
   color: var(--control-fg-strong);
@@ -1357,7 +1962,8 @@ body.report-active .tabs-bar {
   color: var(--accent-contrast, #fff);
 }
 
-.cell-inspector-sidebar__attachment-actions button:disabled {
+.cell-inspector-sidebar__attachment-actions button:disabled,
+.cell-inspector-sidebar__title-actions button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }

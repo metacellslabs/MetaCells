@@ -544,7 +544,27 @@ export const aiMethods = {
     return !!this.getChannelMentionValue(label, options);
   },
 
-  isCellDependencyResolved(sheetId, cellId) {
+  isCellDependencyResolved(sheetId, cellId, options) {
+    var appliedResults =
+      options &&
+      options.appliedAIResultsByCell &&
+      typeof options.appliedAIResultsByCell === 'object'
+        ? options.appliedAIResultsByCell
+        : null;
+    var appliedKey =
+      String(sheetId || '').trim() + ':' + String(cellId || '').trim().toUpperCase();
+    if (
+      appliedResults &&
+      Object.prototype.hasOwnProperty.call(appliedResults, appliedKey)
+    ) {
+      var appliedValue = String(appliedResults[appliedKey] || '');
+      if (
+        appliedValue.trim() &&
+        !isPendingDependencyDisplayValue(appliedValue)
+      ) {
+        return true;
+      }
+    }
     var raw = String(this.storageService.getCellValue(sheetId, cellId) || '');
     if (!raw) return true;
     var meta =
@@ -609,7 +629,7 @@ export const aiMethods = {
     return false;
   },
 
-  isRegionDependencyResolved(sheetId, startCellId, endCellId) {
+  isRegionDependencyResolved(sheetId, startCellId, endCellId, options) {
     var start = this.parseCellId(startCellId);
     var end = this.parseCellId(endCellId);
     if (!start || !end) return true;
@@ -622,7 +642,7 @@ export const aiMethods = {
     for (var r = rowStart; r <= rowEnd; r++) {
       for (var c = colStart; c <= colEnd; c++) {
         var cellId = this.columnIndexToLabel(c) + r;
-        if (!this.isCellDependencyResolved(sheetId, cellId)) return false;
+        if (!this.isCellDependencyResolved(sheetId, cellId, options)) return false;
       }
     }
 
@@ -636,7 +656,7 @@ export const aiMethods = {
       if (!dependency || !dependency.kind) continue;
       if (dependency.kind === PROMPT_DEPENDENCY_KINDS.CELL) {
         if (
-          !this.isCellDependencyResolved(dependency.sheetId, dependency.cellId)
+          !this.isCellDependencyResolved(dependency.sheetId, dependency.cellId, options)
         )
           return false;
         continue;
@@ -647,6 +667,7 @@ export const aiMethods = {
             dependency.sheetId,
             dependency.startCellId,
             dependency.endCellId,
+            options,
           )
         )
           return false;
@@ -1779,8 +1800,13 @@ export const aiMethods = {
         rawText,
       );
     }
+    var hasVirtualFormulaOverrides = !!(
+      options &&
+      options.virtualFormulaOverrides &&
+      typeof options.virtualFormulaOverrides === 'object'
+    );
     var mentionOptions = Object.assign({}, options || {}, {
-      aiPromptPreferDisplay: true,
+      aiPromptPreferDisplay: !hasVirtualFormulaOverrides,
     });
     var channelLabels = extractChannelMentionLabels(rawText);
     for (var c = 0; c < channelLabels.length; c++) {

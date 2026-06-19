@@ -363,6 +363,30 @@ export class FormulaEngine {
         );
         var promptRaw = askFormulaSpec.content;
         if (!promptRaw.trim()) return '';
+        if (
+          options &&
+          options.appliedAIResultsByCell &&
+          typeof options.appliedAIResultsByCell === 'object'
+        ) {
+          var appliedResultKey =
+            String(sheetId || '') + ':' + String(cellId || '').toUpperCase();
+          if (
+            Object.prototype.hasOwnProperty.call(
+              options.appliedAIResultsByCell,
+              appliedResultKey,
+            )
+          ) {
+            var appliedAskResult = String(
+              options.appliedAIResultsByCell[appliedResultKey] || '',
+            );
+            if (
+              appliedAskResult.trim() &&
+              !isRuntimePendingPlaceholder(appliedAskResult)
+            ) {
+              return appliedAskResult;
+            }
+          }
+        }
         var askEmptyMessage = this.getEmptyMentionDependencyMessage(
           sheetId,
           promptRaw,

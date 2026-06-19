@@ -13,13 +13,20 @@ import {
 } from './selection-range-facade.js';
 import { getActiveSourceCellId } from './selection-source-runtime.js';
 import { collectAttachmentProviderUi } from './attachment-provider-runtime.js';
-import { RECORDING_PHASE } from './region-recording-runtime.js';
+import { collectCellRecordingUiState } from './cell-recording-ui-state.js';
 import {
   CELL_STATUSES,
   isManualRunRequiredText,
   normalizeCellStatusCode,
 } from '../../../lib/cell-state.js';
 export { getToolbarPickerOpenState } from './toolbar-popover-runtime.js';
+
+const RECORDING_PHASE = Object.freeze({
+  IDLE: 'idle',
+  RECORDING: 'recording',
+  PAUSED: 'paused',
+  RENDERING: 'rendering',
+});
 
 var BG_COLOR_RECENT_CACHE_KEY = 'UI_RECENT_BG_COLORS';
 
@@ -650,6 +657,7 @@ export function collectFormulaBarUiState(app) {
       locked,
     ),
     canAttachFile: !disabled && !locked,
+    cellRecordingUi: collectCellRecordingUiState(app, disabled || locked),
     regionRecordingUi: getRegionRecordingUiState(app),
   };
 }

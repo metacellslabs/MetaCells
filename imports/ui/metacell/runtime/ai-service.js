@@ -907,6 +907,15 @@ export class AIService {
     );
   }
 
+  buildImageReferenceCacheSuffix(referenceImage) {
+    var source =
+      referenceImage && typeof referenceImage === 'object' ? referenceImage : null;
+    if (!source) return '';
+    var binaryArtifactId = String(source.binaryArtifactId || '').trim();
+    if (!binaryArtifactId) return '';
+    return '\nreference-image:' + binaryArtifactId;
+  }
+
   buildPendingImageAttachmentSource(
     fileName,
     artifactStatus = ARTIFACT_STATUSES.GENERATING,
@@ -984,10 +993,28 @@ export class AIService {
     });
   }
 
-  buildAudioAttachmentCacheKey(text, override) {
+  buildAudioAttachmentCacheKey(text, override, mediaKind) {
     return (
       'AI_AUDIO_CACHE:\n---\n' +
+      String(mediaKind || 'audio') +
+      '\n---\n' +
       String(text == null ? '' : text) +
+      this.buildAttachmentProviderCacheSuffix(override)
+    );
+  }
+
+  buildContentAttachmentCacheKey(prompt, media, override) {
+    var mediaKey = '';
+    try {
+      mediaKey = JSON.stringify(Array.isArray(media) ? media : []);
+    } catch (_error) {
+      mediaKey = '';
+    }
+    return (
+      'AI_CONTENT_CACHE:\n---\n' +
+      String(prompt == null ? '' : prompt) +
+      '\n---\n' +
+      mediaKey +
       this.buildAttachmentProviderCacheSuffix(override)
     );
   }
@@ -1014,6 +1041,22 @@ export class AIService {
       generatedAs: 'AUDIO',
       pending: true,
       artifactStatus,
+    });
+  }
+
+  buildPendingContentAttachmentSource(
+    fileName,
+    artifactStatus = ARTIFACT_STATUSES.GENERATING,
+  ) {
+    return buildAttachmentSourceValue({
+      name: String(fileName || 'content.bin').trim() || 'content.bin',
+      type: 'application/octet-stream',
+      content: '',
+      generated: true,
+      generatedAs: 'CREATE_CONTENT',
+      pending: true,
+      artifactStatus,
+      startedAt: new Date().toISOString(),
     });
   }
 
@@ -1121,9 +1164,14 @@ export class AIService {
     if (!prompt) return '';
     var opts = options || {};
     var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var referenceImage =
+      opts.referenceImage && typeof opts.referenceImage === 'object'
+        ? opts.referenceImage
+        : null;
     var cacheKey = String(
       opts.cacheKey ||
-        this.buildImageAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+        this.buildImageAttachmentCacheKey(prompt, queueMeta.aiProviderOverride) +
+          this.buildImageReferenceCacheSuffix(referenceImage),
     );
     var fileName = String(opts.fileName || 'image.png').trim() || 'image.png';
     var cached = this.syncPendingWithResolvedCache(
@@ -1157,6 +1205,7 @@ export class AIService {
         fileName,
         forceRefresh,
         queueMeta,
+        referenceImage,
       );
     }
 
@@ -1278,9 +1327,10 @@ export class AIService {
     if (!prompt) return '';
     var opts = options || {};
     var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var mediaKind = String(opts.mediaKind || 'audio').trim().toLowerCase() || 'audio';
     var cacheKey = String(
       opts.cacheKey ||
-        this.buildAudioAttachmentCacheKey(prompt, queueMeta.aiProviderOverride),
+        this.buildAudioAttachmentCacheKey(prompt, queueMeta.aiProviderOverride, mediaKind),
     );
     var fileName = String(opts.fileName || 'audio.mp3').trim() || 'audio.mp3';
     var cached = this.syncPendingWithResolvedCache(
@@ -1314,6 +1364,57 @@ export class AIService {
         fileName,
         forceRefresh,
         queueMeta,
+        mediaKind,
+      );
+    }
+
+    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
+    return pendingSource;
+  }
+
+  generateContentAttachment(text, options) {
+    var prompt = String(text == null ? '' : text).trim();
+    if (!prompt) return '';
+    var opts = options || {};
+    var queueMeta = this.buildQueueMeta(opts.queueMeta);
+    var media = Array.isArray(opts.media) ? opts.media : [];
+    var cacheKey = String(
+      opts.cacheKey ||
+        this.buildContentAttachmentCacheKey(prompt, media, queueMeta.aiProviderOverride),
+    );
+    var fileName = String(opts.fileName || 'content.bin').trim() || 'content.bin';
+    var cached = this.syncPendingWithResolvedCache(
+      cacheKey,
+      this.loadCache(cacheKey),
+    );
+    var mode = this.getMode();
+    var requestForced = !!opts.forceRefresh;
+    var suppressionBlocked =
+      (this.suppressRequests || this.editDraftLocked) && !requestForced;
+    var shouldRequest =
+      (mode === AI_MODE.auto || this.manualTrigger || requestForced) &&
+      !suppressionBlocked;
+    var forceRefresh = requestForced || this.forceRefresh;
+    var pendingSource = String(
+      opts.pendingAttachmentSource ||
+        this.buildPendingContentAttachmentSource(
+          fileName,
+          resolvePendingGeneratedArtifactStatus(mode, shouldRequest),
+        ),
+    );
+
+    if (typeof cached !== 'undefined' && !forceRefresh) {
+      return cached;
+    }
+
+    if (shouldRequest) {
+      this.requestContentAttachment(
+        prompt,
+        cacheKey,
+        fileName,
+        forceRefresh,
+        queueMeta,
+        media,
       );
     }
 
@@ -1709,7 +1810,14 @@ export class AIService {
     return requestPromise;
   }
 
-  requestImageAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta) {
+  requestImageAttachment(
+    prompt,
+    cacheKey,
+    fileName,
+    forceRefresh,
+    queueMeta,
+    referenceImage,
+  ) {
     if (this.pending[cacheKey]) {
       return this.pending[cacheKey];
     }
@@ -1740,6 +1848,10 @@ export class AIService {
       cacheKey: cacheKey,
       fileName: fileName,
       queueMeta: queueMeta,
+      referenceImage:
+        referenceImage && typeof referenceImage === 'object'
+          ? referenceImage
+          : null,
     })
       .then((attachmentSource) => {
         if (this.acceptedOnlyTransport) {
@@ -1855,7 +1967,7 @@ export class AIService {
     return requestPromise;
   }
 
-  requestAudioAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta) {
+  requestAudioAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta, mediaKind) {
     if (this.pending[cacheKey]) {
       return this.pending[cacheKey];
     }
@@ -1886,6 +1998,7 @@ export class AIService {
       cacheKey: cacheKey,
       fileName: fileName,
       queueMeta: queueMeta,
+      mediaKind: String(mediaKind || ''),
     })
       .then((attachmentSource) => {
         if (this.acceptedOnlyTransport) {
@@ -1908,6 +2021,67 @@ export class AIService {
           fileName,
           error && error.message ? error.message : String(error),
         );
+        this.cache[cacheKey] = failure;
+        this.storageService.setCacheValue(cacheKey, failure);
+        SHARED_AI_RESULT_CACHE[cacheKey] = failure;
+        return done().then(() => failure);
+      });
+
+    this.pending[cacheKey] = requestPromise;
+    SHARED_AI_PENDING[cacheKey] = requestPromise;
+    this._trackPromise(requestPromise);
+    return requestPromise;
+  }
+
+  requestContentAttachment(prompt, cacheKey, fileName, forceRefresh, queueMeta, media) {
+    if (this.pending[cacheKey]) {
+      return this.pending[cacheKey];
+    }
+    if (
+      SHARED_AI_PENDING[cacheKey] &&
+      typeof SHARED_AI_PENDING[cacheKey].then === 'function'
+    ) {
+      return SHARED_AI_PENDING[cacheKey];
+    }
+
+    if (!forceRefresh) {
+      var existing = this.loadCache(cacheKey);
+      if (typeof existing !== 'undefined') {
+        return Promise.resolve(existing);
+      }
+    }
+
+    var done = () => {
+      delete this.pending[cacheKey];
+      delete SHARED_AI_PENDING[cacheKey];
+      return Promise.resolve(this.onInvalidate(queueMeta || null));
+    };
+
+    var requestPromise = rpc('ai.createContentAttachment', prompt, {
+      cacheKey: cacheKey,
+      fileName: fileName,
+      queueMeta: queueMeta,
+      media: Array.isArray(media) ? media : [],
+    })
+      .then((attachmentSource) => {
+        var result = String(attachmentSource || '').trim();
+        if (!result) {
+          result = this.buildPendingContentAttachmentSource(fileName);
+        }
+        this.cache[cacheKey] = result;
+        this.storageService.setCacheValue(cacheKey, result);
+        SHARED_AI_RESULT_CACHE[cacheKey] = result;
+        return done().then(() => result);
+      })
+      .catch((error) => {
+        var failure = buildAttachmentSourceValue({
+          name: String(fileName || 'content.bin').trim() || 'content.bin',
+          type: 'application/octet-stream',
+          content: '',
+          generated: true,
+          pending: false,
+          error: error && error.message ? error.message : String(error),
+        });
         this.cache[cacheKey] = failure;
         this.storageService.setCacheValue(cacheKey, failure);
         SHARED_AI_RESULT_CACHE[cacheKey] = failure;

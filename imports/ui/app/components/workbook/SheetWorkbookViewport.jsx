@@ -19,6 +19,7 @@ import {
   WorkbookScheduleRunsDialog,
 } from './WorkbookPanels.jsx';
 import { WorkbookReportShell } from './WorkbookReportShell.jsx';
+import { WorkbookCellGraphView } from './WorkbookCellGraphView.jsx';
 import { providerLooksConfigured } from '../../../../api/settings/provider-status.js';
 
 function providerSupportsTextCapability(provider) {
@@ -42,7 +43,7 @@ function providerSupportsTextCapability(provider) {
   const providerType = String(source.type || '').trim().toLowerCase();
   return (
     providerType !== 'image_generator' &&
-    providerType !== 'ltx_video_generator' &&
+    providerType !== 'metacells_media_server' &&
     providerType !== 'local_search'
   );
 }
@@ -65,6 +66,8 @@ export function SheetWorkbookViewport({
   onOpenApprovalRequest,
   onPublishReport,
   onExportPdf,
+  viewMode = 'grid',
+  onSelectGraphCell,
   children,
 }) {
   const workbookUi =
@@ -77,7 +80,7 @@ export function SheetWorkbookViewport({
 
   return (
     <>
-      <div className="table-wrap">
+      <div className={`table-wrap${viewMode === 'graph' ? ' is-cell-graph-mode' : ''}`}>
         <WorkbookCellContentLayer cellContentStore={cellContentStore} />
         <WorkbookConfirmationRequestLayer
           requests={approvalRequests}
@@ -94,6 +97,7 @@ export function SheetWorkbookViewport({
           appRef={appRef}
         />
         <table className="workbook-grid"></table>
+        {viewMode === 'graph' ? <WorkbookCellGraphView workbookUiState={workbookUiState} appRef={appRef} onSelectCell={onSelectGraphCell} /> : null}
       </div>
       <WorkbookMentionAutocomplete
         workbookUiState={workbookUiState}

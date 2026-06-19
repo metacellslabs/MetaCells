@@ -33,6 +33,7 @@ export default defineAIProvider({
       models: ['gpt-image-1'],
       mimeType: 'image/png',
       fileExtension: 'png',
+      supportsReferenceImage: true,
     },
   },
   fields: [

@@ -41,7 +41,7 @@ import {
 } from './imports/api/sheets/index.js';
 import {
   acceptLocalImageGeneratorWebhook,
-  acceptLocalLtxVideoGeneratorWebhook,
+  acceptLocalMetacellsMediaServerWebhook,
   enqueueAIChatRequest,
 } from './imports/api/ai/index.js';
 import {
@@ -566,9 +566,9 @@ app.post(
     }
   },
 );
-app.post('/api/providers/ltx-video-generator/webhook/:token', async (req, res) => {
+app.post('/api/providers/metacells-media-server/webhook/:token', async (req, res) => {
   try {
-    const result = await acceptLocalLtxVideoGeneratorWebhook(req.params.token, {
+    const result = await acceptLocalMetacellsMediaServerWebhook(req.params.token, {
       body: req.body,
       rawBody: req.rawBody,
     });
@@ -2079,6 +2079,26 @@ async function buildMobileAttachmentResult(rawValue, output = {}) {
       });
       binaryArtifactId = normalizeMobileText(artifact && artifact._id);
     }
+    if (
+      !binaryArtifactId &&
+      attachmentContent.trim() &&
+      (
+        /^text\/html\b/i.test(mimeType) ||
+        /\.html?$/i.test(attachmentName)
+      )
+    ) {
+      const artifact = await createBinaryArtifact({
+        base64Data: Buffer.from(attachmentContent, 'utf8').toString('base64'),
+        mimeType,
+        fileName: sanitizeAttachmentFileName(attachmentName, 'website.html'),
+        owner: {
+          ownerType: 'mobile_automation_result',
+          ownerId: attachmentName,
+          scope: 'inline_html_attachment',
+        },
+      });
+      binaryArtifactId = normalizeMobileText(artifact && artifact._id);
+    }
 
     const absoluteUrl = binaryArtifactId
       ? `${MOBILE_BACKEND_BASE_URL}${buildArtifactPath(binaryArtifactId)}`
@@ -2216,16 +2236,18 @@ async function loadLatestCompletedEvalArtifacts(runId) {
   const steps = await VirtualFormulaRunSteps.find(
     {
       runId: normalizedRunId,
-      stepId: 'eval-output-source',
       status: VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
     },
     { sort: { sequence: -1, createdAt: -1 } },
   ).fetchAsync();
   const hydratedSteps = [];
   for (let index = 0; index < steps.length; index += 1) {
-    hydratedSteps.push(await hydrateVirtualFormulaRunStepRecord(steps[index]));
+    const stepId = normalizeMobileText(steps[index] && steps[index].stepId);
+    if (stepId === 'eval-output-source' || /^eval-output-source-\d+$/.test(stepId)) {
+      hydratedSteps.push(await hydrateVirtualFormulaRunStepRecord(steps[index]));
+    }
   }
-  const evalStep = hydratedSteps
+  const evalSteps = hydratedSteps
     .sort((left, right) => {
       const leftSequence = Number(left && left.sequence) || 0;
       const rightSequence = Number(right && right.sequence) || 0;
@@ -2234,17 +2256,25 @@ async function loadLatestCompletedEvalArtifacts(runId) {
         Date.parse(String(right && right.createdAt && right.createdAt.__metacellsDate || right && right.createdAt || '')) -
         Date.parse(String(left && left.createdAt && left.createdAt.__metacellsDate || left && left.createdAt || ''))
       );
-    })[0] || null;
+    });
+  const evalStep = evalSteps[0] || null;
+  const evalOutputsByStep = evalSteps.map((step) => ({
+    step,
+    output: asPlainObject(step && step.output),
+  }));
 
   const checkpoints = await VirtualFormulaRunCheckpoints.find(
     {
       runId: normalizedRunId,
-      stepId: 'eval-output-source',
     },
     { sort: { sequence: -1, createdAt: -1 } },
   ).fetchAsync();
   const hydratedCheckpoints = [];
   for (let index = 0; index < checkpoints.length; index += 1) {
+    const stepId = normalizeMobileText(checkpoints[index] && checkpoints[index].stepId);
+    if (stepId !== 'eval-output-source' && !/^eval-output-source-\d+$/.test(stepId)) {
+      continue;
+    }
     hydratedCheckpoints.push(
       await hydrateVirtualFormulaRunCheckpointRecord(checkpoints[index]),
     );
@@ -2260,8 +2290,30 @@ async function loadLatestCompletedEvalArtifacts(runId) {
       );
     })[0] || null;
 
+  const aggregateEvalOutput = { ...asPlainObject(evalStep && evalStep.output) };
+  const aggregateCells = asPlainObject(aggregateEvalOutput.cells);
+  const aggregateRuntimeOutputs = [];
+  evalOutputsByStep.forEach(({ output }) => {
+    const runtimeOutput = asPlainObject(output.runtimeOutput);
+    const runtimeOutputs = Array.isArray(output.runtimeOutputs)
+      ? output.runtimeOutputs
+      : [];
+    runtimeOutputs.forEach((entry) => {
+      if (entry && typeof entry === 'object') aggregateRuntimeOutputs.push(entry);
+    });
+    const sheetId = normalizeMobileText(runtimeOutput.sheetId);
+    const cellId = normalizeMobileText(runtimeOutput.cellId).toUpperCase();
+    if (sheetId && cellId && Object.prototype.hasOwnProperty.call(output, 'computedValue')) {
+      aggregateCells[`${sheetId}:${cellId}`] = output.computedValue;
+    }
+  });
+  if (Object.keys(aggregateCells).length) aggregateEvalOutput.cells = aggregateCells;
+  if (aggregateRuntimeOutputs.length) {
+    aggregateEvalOutput.runtimeOutputs = aggregateRuntimeOutputs;
+  }
+
   return {
-    evalOutput: asPlainObject(evalStep && evalStep.output),
+    evalOutput: aggregateEvalOutput,
     evalStatusText: normalizeMobileText(
       (evalStep && evalStep.statusText) ||
         (evalCheckpoint && evalCheckpoint.statusText),
@@ -3437,6 +3489,64 @@ async function createMobileInvocationSheet(
   return invokeMethodWithContext(rpcContext, 'sheets.create', `Mobile Run: ${name}`);
 }
 
+function isVirtualFormulaRunWaitingOnAI(run) {
+  const source = run && typeof run === 'object' ? run : {};
+  const waitingOn = Array.isArray(source.waitingOn) ? source.waitingOn : [];
+  return waitingOn
+    .map((entry) => normalizeMobileText(entry).toLowerCase())
+    .includes('ai.request_chat');
+}
+
+async function hasAIJobForVirtualFormulaRun(run) {
+  const runId = normalizeMobileText(run && run._id);
+  if (!runId) return false;
+  const activeStatuses = [
+    JOB_STATUS.QUEUED,
+    JOB_STATUS.LEASED,
+    JOB_STATUS.RUNNING,
+    JOB_STATUS.RETRYING,
+    JOB_STATUS.COMPLETED,
+    JOB_STATUS.CANCELLED,
+  ];
+  const exactJob = await Jobs.findOneAsync(
+    {
+      type: 'ai.request_chat',
+      'payload.queueMeta.virtualFormula.runId': runId,
+      status: { $in: activeStatuses },
+    },
+    {
+      fields: {
+        _id: 1,
+      },
+    },
+  );
+  if (exactJob && exactJob._id) return true;
+  const sheetDocumentId = normalizeMobileText(run && run.sheetDocumentId);
+  if (!sheetDocumentId) return false;
+  const candidateJobs = await Jobs.find(
+    {
+      type: 'ai.request_chat',
+      'payload.queueMeta.sheetDocumentId': sheetDocumentId,
+      status: { $in: activeStatuses },
+    },
+    {
+      fields: {
+        _id: 1,
+        'payload.queueMeta.queueIdentity': 1,
+      },
+    },
+  ).fetchAsync();
+  const runNeedle = `:vf:${runId}`;
+  return candidateJobs.some((candidate) => {
+    const queueIdentity = normalizeMobileText(
+      candidate && candidate.payload && candidate.payload.queueMeta
+        ? candidate.payload.queueMeta.queueIdentity
+        : '',
+    );
+    return queueIdentity.includes(runNeedle);
+  });
+}
+
 async function runVirtualFormulaForMobile(payload, installResult) {
   const definitionRecord = installResult && installResult.definition ? installResult.definition : null;
   const installationRecord = installResult && installResult.installation ? installResult.installation : null;
@@ -3499,6 +3609,26 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       );
     }
     if (isActiveVirtualFormulaRunStatus(latestRun)) {
+      if (
+        isVirtualFormulaRunWaitingOnAI(latestRun) &&
+        !(await hasAIJobForVirtualFormulaRun(latestRun))
+      ) {
+        shouldCleanupSheet = true;
+        await VirtualFormulaRuns.updateAsync(latestRun._id, {
+          $set: {
+            status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
+            statusText: 'Mobile runtime AI job was not queued; using mobile AI fallback',
+            error: 'Mobile runtime AI job was not queued',
+            waitingOn: [],
+            failedAt: new Date(),
+          },
+        });
+        return runMobileAutomationViaPrompt(
+          payload,
+          installResult,
+          'runtime AI dependency did not enqueue a job for the mobile run',
+        );
+      }
       const runStatus = normalizeVirtualFormulaRunStatus(
         latestRun,
         VIRTUAL_FORMULA_RUN_STATUSES.RUNNING,
@@ -3606,8 +3736,9 @@ async function runVirtualFormulaForMobile(payload, installResult) {
   }
 }
 
-async function buildMobileRunStatusResult(runId) {
+async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONTEXT) {
   const normalizedRunId = String(runId || '').trim();
+  const authenticatedUserId = normalizeMobileText(rpcContext && rpcContext.userId);
   const existingRun = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
   let run = existingRun;
   if (run && run._id) {
@@ -3621,6 +3752,28 @@ async function buildMobileRunStatusResult(runId) {
   run = await maybeResumeMobileAttachmentWaitingRun(run);
   if (!run) {
     throw new Error('Mobile automation run was not found');
+  }
+  const runUserId = normalizeMobileText(run && run.mobileClientUserId);
+  if (runUserId && authenticatedUserId && runUserId !== authenticatedUserId) {
+    const error = new Error('Mobile automation run was not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (
+    isVirtualFormulaRunWaitingOnAI(run) &&
+    !(await hasAIJobForVirtualFormulaRun(run))
+  ) {
+    await VirtualFormulaRuns.updateAsync(run._id, {
+      $set: {
+        status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
+        statusText: 'Mobile runtime AI job was not queued',
+        error: 'Mobile runtime AI job was not queued',
+        waitingOn: [],
+        failedAt: new Date(),
+      },
+    });
+    run = await VirtualFormulaRuns.findByIdAsync(run._id);
   }
 
   const status = normalizeVirtualFormulaRunStatus(run);
@@ -4094,6 +4247,7 @@ async function buildInstalledAutomationRunResult(
   return runVirtualFormulaForMobile(
     {
       ...request,
+      mobileUserId: normalizeMobileText(rpcContext && rpcContext.userId),
       automation: {
         id: definitionId,
         slug: normalizeMobileText(
@@ -4116,6 +4270,166 @@ async function buildInstalledAutomationRunResult(
       invocationSheetDocumentId: tempSheetDocumentId,
     },
   );
+}
+
+async function resolveRuntimeFormulaRunDefinition(payload, rpcContext) {
+  const request = asPlainObject(payload);
+  if (request.package && typeof request.package === 'object') {
+    return invokeMethodWithContext(
+      rpcContext,
+      'virtualFormulas.importDefinition',
+      {
+        package: request.package,
+        publishState: normalizeMobileText(request.publishState) || 'draft',
+      },
+    );
+  }
+  const definitionId = normalizeMobileText(
+    request.definitionId ||
+      request.formulaId ||
+      request.automationId ||
+      asPlainObject(request.automation).id,
+  );
+  if (!definitionId) {
+    throw new Error('Runtime formula run payload is missing definitionId or package');
+  }
+  return invokeMethodWithContext(
+    rpcContext,
+    'virtualFormulas.getDefinition',
+    definitionId,
+  );
+}
+
+function buildRuntimeFormulaEndpointInputMap(payload, definitionRecord) {
+  const request = asPlainObject(payload);
+  const explicitInputs = asPlainObject(request.inputs);
+  if (Object.keys(explicitInputs).length) return explicitInputs;
+  const values = Array.isArray(request.args)
+    ? request.args
+    : Array.isArray(request.inputValues)
+      ? request.inputValues
+      : [];
+  if (!values.length) return {};
+  const definition = asPlainObject(
+    definitionRecord && definitionRecord.definition,
+  );
+  const declaredInputs = Array.isArray(definition.inputs) ? definition.inputs : [];
+  const result = {};
+  values.forEach((value, index) => {
+    const input = asPlainObject(declaredInputs[index]);
+    const inputId =
+      normalizeMobileText(input.id || input.name) || `input-${index + 1}`;
+    result[inputId] = value == null ? '' : value;
+  });
+  return result;
+}
+
+async function buildRuntimeFormulaEndpointRunResult(
+  payload,
+  rpcContext = SYSTEM_METHOD_CONTEXT,
+) {
+  const request = asPlainObject(payload);
+  const definitionRecord = await resolveRuntimeFormulaRunDefinition(request, rpcContext);
+  const normalizedDefinition = normalizeMobileRuntimeDefinitionRecord(definitionRecord);
+  const definition = asPlainObject(normalizedDefinition.definition);
+  const definitionId = normalizeMobileText(definition.id);
+  if (!definitionId) {
+    throw new Error('Runtime formula definition is missing definition.id');
+  }
+  const activeSheetId =
+    normalizeMobileText(
+      asPlainObject(definition.defaults).runtimeDefinitionCell &&
+        asPlainObject(definition.defaults).runtimeDefinitionCell.sheetId,
+    ) ||
+    normalizeMobileText(asPlainObject(normalizedDefinition.metadata).sourceSheetId) ||
+    'sheet-1';
+  const tempSheetDocumentId = await createMobileInvocationSheet(
+    normalizeMobileText(request.title || definition.title || definition.name) ||
+      'Runtime Formula Run',
+    rpcContext,
+  );
+  const { extractedFiles } = await extractMobileFiles(request);
+  const bindingContext = await seedInvocationResourceBindings(
+    tempSheetDocumentId,
+    extractedFiles,
+    normalizedDefinition,
+    rpcContext,
+  );
+  const ownerId =
+    normalizeMobileText(request.ownerId) ||
+    normalizeMobileText(rpcContext && rpcContext.userId) ||
+    'local-runtime';
+  const installation = await invokeMethodWithContext(
+    rpcContext,
+    'virtualFormulas.saveInstallation',
+    {
+      definitionId,
+      ownerId,
+      bindingEntries: bindingContext.bindingEntries,
+      configurableCellOverrides: Array.isArray(request.configurableCellOverrides)
+        ? request.configurableCellOverrides
+        : [],
+      allowPendingBindings: request.allowPendingBindings === true,
+    },
+  );
+  const endpointPayload = {
+    ...request,
+    inputs: buildRuntimeFormulaEndpointInputMap(request, normalizedDefinition),
+  };
+  const inputPayload = await buildMobileInputCandidates(
+    endpointPayload,
+    normalizedDefinition,
+  );
+  const rootCellId = normalizeMobileText(request.rootCellId).toUpperCase() || 'A1';
+  const invocationFormula =
+    normalizeMobileText(request.invocationFormula) ||
+    `=${normalizeMobileText(definition.name || definitionId)}()`;
+  const run = await invokeMethodWithContext(
+    rpcContext,
+    'virtualFormulas.createRun',
+    {
+      definitionId,
+      installationId: normalizeMobileText(installation && installation._id),
+      sheetDocumentId: tempSheetDocumentId,
+      activeSheetId,
+      rootCellId,
+      invocationFormula,
+      triggerKind: 'api',
+    },
+  );
+  await VirtualFormulaRuns.updateAsync(run._id, {
+    $set: {
+      invocationArgs: inputPayload.invocationArgs,
+      apiFormulaRun: true,
+      apiFormulaClientRunId: normalizeMobileText(request.clientRunId),
+    },
+  });
+  const shouldStart = request.start !== false;
+  const latestRun = shouldStart
+    ? await invokeMethodWithContext(
+        rpcContext,
+        'virtualFormulas.startRun',
+        run._id,
+        asPlainObject(request.startOptions),
+      )
+    : await VirtualFormulaRuns.findByIdAsync(run._id);
+  const normalizedRun = latestRun || run;
+  return {
+    ok: true,
+    definitionId,
+    installationId: normalizeMobileText(installation && installation._id),
+    sheetDocumentId: tempSheetDocumentId,
+    runId: normalizeMobileText(normalizedRun && normalizedRun._id),
+    status: normalizeVirtualFormulaRunStatus(normalizedRun),
+    statusText: normalizeMobileText(normalizedRun && normalizedRun.statusText),
+    waitingOn: Array.isArray(normalizedRun && normalizedRun.waitingOn)
+      ? normalizedRun.waitingOn
+      : [],
+    packageRevisionId: normalizeMobileText(
+      normalizedRun && normalizedRun.packageRevisionId,
+    ),
+    formulaVersion: normalizeMobileText(normalizedRun && normalizedRun.formulaVersion),
+  };
 }
 
 // --- RPC endpoint ---
@@ -4235,6 +4549,38 @@ app.post('/api/automations/installed/run', requireAppAuth, async (req, res) => {
   }
 });
 
+app.post('/api/runtime-formulas/run', requireAppAuth, async (req, res) => {
+  try {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await buildRuntimeFormulaEndpointRunResult(
+      payload,
+      buildRpcContextFromRequest(req),
+    );
+    res.json(result);
+  } catch (err) {
+    console.error('[runtime-formulas] run.failed', {
+      message: err && err.message ? err.message : String(err),
+      stack: err && err.stack ? err.stack : '',
+      definitionId: req && req.body ? normalizeMobileText(req.body.definitionId) : '',
+    });
+    const statusCode =
+      (err && Number(err.statusCode)) || (err && err.error ? 400 : 500);
+    res.status(statusCode).json({
+      error:
+        err && (err.reason || err.message)
+          ? err.reason || err.message
+          : 'Failed to run runtime formula',
+      errorType:
+        (err && (err.error || err.errorType)) || 'runtime-formula-run-failed',
+      details:
+        err && err.details && typeof err.details === 'object'
+          ? err.details
+          : undefined,
+      statusCode,
+    });
+  }
+});
+
 app.post('/api/assistant/create-workbook', requireAppAuth, async (req, res) => {
   try {
     const rpcContext = buildRpcContextFromRequest(req);
@@ -4307,7 +4653,10 @@ app.post('/api/assistant/create-workbook', requireAppAuth, async (req, res) => {
 
 app.get('/api/mobile/automations/runs/:runId', requireAppAuth, async (req, res) => {
   try {
-    const result = await buildMobileRunStatusResult(req.params.runId);
+    const result = await buildMobileRunStatusResult(
+      req.params.runId,
+      buildRpcContextFromRequest(req),
+    );
     res.json(result);
   } catch (err) {
     console.error('[mobile] automation.run_status.failed', {
@@ -4315,8 +4664,10 @@ app.get('/api/mobile/automations/runs/:runId', requireAppAuth, async (req, res) 
       stack: err && err.stack ? err.stack : '',
       runId: req && req.params ? normalizeMobileText(req.params.runId) : '',
     });
-    res.status(500).json({
+    const statusCode = Number(err && err.statusCode) || 500;
+    res.status(statusCode).json({
       error: err && err.message ? err.message : 'Internal server error',
+      statusCode,
     });
   }
 });

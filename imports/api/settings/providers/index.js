@@ -8,7 +8,7 @@ import _GOOGLE_VERTEX_AI from './GOOGLE_VERTEX_AI.js';
 import _GROK from './GROK.js';
 import _IMAGE_GENERATOR from './IMAGE_GENERATOR.js';
 import _LTX_VIDEO from './LTX_VIDEO.js';
-import _LTX_VIDEO_GENERATOR from './LTX_VIDEO_GENERATOR.js';
+import _METACELLS_MEDIA_SERVER from './METACELLS_MEDIA_SERVER.js';
 import _LM_STUDIO from './LM_STUDIO.js';
 import _OLLAMA from './OLLAMA.js';
 import _OPENAI from './OPENAI.js';
@@ -23,7 +23,7 @@ const ALL_MODULES = {
   './GROK.js': { default: _GROK },
   './IMAGE_GENERATOR.js': { default: _IMAGE_GENERATOR },
   './LTX_VIDEO.js': { default: _LTX_VIDEO },
-  './LTX_VIDEO_GENERATOR.js': { default: _LTX_VIDEO_GENERATOR },
+  './METACELLS_MEDIA_SERVER.js': { default: _METACELLS_MEDIA_SERVER },
   './LM_STUDIO.js': { default: _LM_STUDIO },
   './OLLAMA.js': { default: _OLLAMA },
   './OPENAI.js': { default: _OPENAI },

@@ -24,6 +24,7 @@ const FORMULA_KIND_TEXT = 'text';
 const FORMULA_KIND_IMAGE = 'image';
 const FORMULA_KIND_VIDEO = 'video';
 const FORMULA_KIND_AUDIO = 'audio';
+const FORMULA_KIND_CONTENT = 'content';
 const FORMULA_KIND_ATTACHMENT_IMAGE = 'attachment-image';
 
 const FORMULA_CAPABILITY_MAP = {
@@ -51,6 +52,24 @@ const FORMULA_CAPABILITY_MAP = {
     capabilityKey: 'audioGeneration',
     label: 'Audio',
   },
+  SAY: {
+    formulaName: 'SAY',
+    formulaKind: FORMULA_KIND_AUDIO,
+    capabilityKey: 'audioGeneration',
+    label: 'Speech',
+  },
+  MUSIC: {
+    formulaName: 'MUSIC',
+    formulaKind: FORMULA_KIND_AUDIO,
+    capabilityKey: 'musicGeneration',
+    label: 'Music',
+  },
+  CREATE_CONTENT: {
+    formulaName: 'CREATE_CONTENT',
+    formulaKind: FORMULA_KIND_CONTENT,
+    capabilityKey: 'contentCreation',
+    label: 'Content',
+  },
   ATTACHMENT_IMAGE: {
     formulaName: 'ATTACHMENT_IMAGE',
     formulaKind: FORMULA_KIND_ATTACHMENT_IMAGE,
@@ -65,6 +84,8 @@ const CAPABILITY_ALIASES = {
   imageGeneration: ['imageGeneration', 'text2image'],
   videoGeneration: ['videoGeneration', 'text2video'],
   audioGeneration: ['audioGeneration', 'text2audio'],
+  musicGeneration: ['musicGeneration', 'text2music'],
+  contentCreation: ['contentCreation'],
 };
 
 function getCapabilityAliases(capabilityKey) {

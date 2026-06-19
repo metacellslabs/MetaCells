@@ -46,16 +46,22 @@ function getActiveCellId(app) {
 
 function transformFilledFormula(app, rawValue, rowOffset, colOffset) {
   var raw = String(rawValue == null ? '' : rawValue);
+  if (!shouldShiftFormulaReferences(raw)) return raw;
+  if (!app || typeof app.shiftFormulaReferences !== 'function') return raw;
+  return app.shiftFormulaReferences(raw, rowOffset, colOffset);
+}
+
+function shouldShiftFormulaReferences(rawValue) {
+  var raw = String(rawValue == null ? '' : rawValue);
   if (
     !raw ||
     (raw.charAt(0) !== '=' &&
       !isAIFormula(raw, null) &&
       !/(^|[^@A-Za-z0-9_])@@?[A-Z]+[0-9]+\b/.test(raw))
   ) {
-    return raw;
+    return false;
   }
-  if (!app || typeof app.shiftFormulaReferences !== 'function') return raw;
-  return app.shiftFormulaReferences(raw, rowOffset, colOffset);
+  return true;
 }
 
 function applyFillValueToCell(app, state, cellId, rawValue) {
@@ -315,11 +321,28 @@ export function applyPastedText(app, text) {
     sourceStart && Number.isFinite(sourceStart.row) ? start.row - sourceStart.row : 0;
   var pasteOffsetCol =
     sourceStart && Number.isFinite(sourceStart.col) ? start.col - sourceStart.col : 0;
-  var transformPastedValue = function (rawValue) {
+  var transformPastedValue = function (rawValue, targetCellId, sourceCellId) {
     var raw = String(rawValue == null ? '' : rawValue);
     if (!raw || !sourceStart) return raw;
-    if (raw.charAt(0) !== '=') return raw;
-    return app.shiftFormulaReferences(raw, pasteOffsetRow, pasteOffsetCol);
+    if (!shouldShiftFormulaReferences(raw)) return raw;
+    if (!app || typeof app.shiftFormulaReferences !== 'function') return raw;
+    var target = targetCellId ? app.parseCellId(targetCellId) : null;
+    var source = sourceCellId ? app.parseCellId(sourceCellId) : sourceStart;
+    var rowOffset =
+      target &&
+      source &&
+      Number.isFinite(target.row) &&
+      Number.isFinite(source.row)
+        ? target.row - source.row
+        : pasteOffsetRow;
+    var colOffset =
+      target &&
+      source &&
+      Number.isFinite(target.col) &&
+      Number.isFinite(source.col)
+        ? target.col - source.col
+        : pasteOffsetCol;
+    return app.shiftFormulaReferences(raw, rowOffset, colOffset);
   };
 
   var rows = String(text || '')
@@ -373,7 +396,10 @@ export function applyPastedText(app, text) {
             ? app.getCellInput(cellId)
             : app.inputById[cellId]
         ) {
-          applyIfEditable(cellId, transformPastedValue(matrix[0][0]));
+          applyIfEditable(
+            cellId,
+            transformPastedValue(matrix[0][0], cellId),
+          );
         }
       }
     }
@@ -394,7 +420,16 @@ export function applyPastedText(app, text) {
           continue;
         applyIfEditable(
           targetCellId,
-          transformPastedValue(matrix[rowIndex][colIndex]),
+          transformPastedValue(
+            matrix[rowIndex][colIndex],
+            targetCellId,
+            sourceStart
+              ? app.formatCellId(
+                  sourceStart.col + colIndex,
+                  sourceStart.row + rowIndex,
+                )
+              : '',
+          ),
         );
       }
     }

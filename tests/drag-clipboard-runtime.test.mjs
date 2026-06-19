@@ -285,6 +285,151 @@ test('applyPastedText clears copied source highlight after paste', () => {
   assert.equal(computeCalls.length, 1);
 });
 
+test('applyPastedText shifts AI prompt mentions when pasting into a range', () => {
+  const rawByCell = {
+    B2: 'topic',
+    C2: 'Write a summary of @B2',
+    C3: '',
+    C4: '',
+    C5: '',
+    C6: '',
+  };
+  const computeCalls = [];
+  const app = {
+    activeSheetId: 'sheet-1',
+    activeCellId: 'C3',
+    activeInput: { id: 'C3' },
+    selectionRange: {
+      startCol: 3,
+      endCol: 3,
+      startRow: 3,
+      endRow: 6,
+    },
+    inputById: {
+      C2: { id: 'C2' },
+      C3: { id: 'C3' },
+      C4: { id: 'C4' },
+      C5: { id: 'C5' },
+      C6: { id: 'C6' },
+    },
+    internalClipboardState: {
+      text: 'Write a summary of @B2',
+      sourceStartCellId: 'C2',
+      sourceCellIds: ['C2'],
+    },
+    parseCellId(cellId) {
+      const match = /^([A-Z]+)([0-9]+)$/.exec(String(cellId || ''));
+      if (!match) return null;
+      const col = match[1].split('').reduce((total, char) => {
+        return total * 26 + char.charCodeAt(0) - 64;
+      }, 0);
+      return { col, row: Number(match[2]) };
+    },
+    formatCellId(col, row) {
+      if (col !== 3 || row < 2 || row > 6) return '';
+      return `C${row}`;
+    },
+    getCellInput(cellId) {
+      return this.inputById[cellId] || null;
+    },
+    captureHistorySnapshot() {},
+    setRawCellValue(cellId, value) {
+      rawByCell[cellId] = value;
+    },
+    getRawCellValue(cellId) {
+      return rawByCell[cellId] || '';
+    },
+    syncActiveEditorValue() {},
+    renderCurrentSheetFromStorage() {},
+    shiftFormulaReferences(raw, dRow) {
+      return String(raw || '').replace(/@B([0-9]+)/g, (_, row) => {
+        return `@B${Number(row) + dRow}`;
+      });
+    },
+    aiService: {
+      notifyActiveCellChanged() {},
+    },
+    computeAll(options) {
+      computeCalls.push(options);
+    },
+  };
+
+  applyPastedText(app, 'Write a summary of @B2');
+
+  assert.equal(rawByCell.C3, 'Write a summary of @B3');
+  assert.equal(rawByCell.C4, 'Write a summary of @B4');
+  assert.equal(rawByCell.C5, 'Write a summary of @B5');
+  assert.equal(rawByCell.C6, 'Write a summary of @B6');
+  assert.deepEqual(
+    computeCalls[0].targetCellIds.slice().sort(),
+    ['C3', 'C4', 'C5', 'C6'],
+  );
+});
+
+test('applyPastedText shifts each copied range cell from its own source', () => {
+  const rawByCell = {
+    C2: 'Write @B2',
+    C3: 'Write @B3',
+    C5: '',
+    C6: '',
+  };
+  const app = {
+    activeSheetId: 'sheet-1',
+    activeCellId: 'C5',
+    activeInput: { id: 'C5' },
+    inputById: {
+      C5: { id: 'C5' },
+      C6: { id: 'C6' },
+    },
+    internalClipboardState: {
+      text: 'Write @B2\nWrite @B3',
+      sourceStartCellId: 'C2',
+      sourceCellIds: ['C2', 'C3'],
+    },
+    parseCellId(cellId) {
+      const match = /^([A-Z]+)([0-9]+)$/.exec(String(cellId || ''));
+      if (!match) return null;
+      return {
+        col: match[1].charCodeAt(0) - 64,
+        row: Number(match[2]),
+      };
+    },
+    formatCellId(col, row) {
+      if (col !== 3) return '';
+      return `C${row}`;
+    },
+    getSelectionActiveCellId() {
+      return 'C5';
+    },
+    getCellInput(cellId) {
+      return this.inputById[cellId] || null;
+    },
+    captureHistorySnapshot() {},
+    setRawCellValue(cellId, value) {
+      rawByCell[cellId] = value;
+    },
+    getRawCellValue(cellId) {
+      return rawByCell[cellId] || '';
+    },
+    syncActiveEditorValue() {},
+    renderCurrentSheetFromStorage() {},
+    shiftFormulaReferences(raw, dRow) {
+      return String(raw || '').replace(/@B([0-9]+)/g, (_, row) => {
+        return `@B${Number(row) + dRow}`;
+      });
+    },
+    aiService: {
+      notifyActiveCellChanged() {},
+    },
+    computeAll() {},
+  };
+
+  applyPastedText(app, 'Write @B2\nWrite @B3');
+
+  assert.equal(rawByCell.C5, 'Write @B5');
+  assert.equal(rawByCell.C6, 'Write @B6');
+});
+
 test('finishFillDrag tracks changed cells for recompute without throwing', () => {
   const rawByCell = { A1: '=A1' };
   const computeCalls = [];

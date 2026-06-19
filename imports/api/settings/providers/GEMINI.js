@@ -34,6 +34,7 @@ export default defineAIProvider({
       models: ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'],
       mimeType: 'image/png',
       fileExtension: 'png',
+      supportsReferenceImage: true,
     },
     videoGeneration: {
       enabled: true,

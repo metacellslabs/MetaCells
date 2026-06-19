@@ -16,6 +16,7 @@ import _COUNT from './COUNT.js';
 import _COUNTA from './COUNTA.js';
 import _COUNTIF from './COUNTIF.js';
 import _CONFIRM from './CONFIRM.js';
+import _CREATE_CONTENT from './CREATE_CONTENT.js';
 import _DATE from './DATE.js';
 import _DATEVALUE from './DATEVALUE.js';
 import _DATEDIF from './DATEDIF.js';
@@ -39,6 +40,7 @@ import _MAX from './MAX.js';
 import _MIN from './MIN.js';
 import _MINUTE from './MINUTE.js';
 import _MONTH from './MONTH.js';
+import _MUSIC from './MUSIC.js';
 import _NEWFORMULA from './NEWFORMULA.js';
 import _NOW from './NOW.js';
 import _OR from './OR.js';
@@ -48,6 +50,7 @@ import _RIGHT from './RIGHT.js';
 import _ROUND from './ROUND.js';
 import _RUN_AT from './RUN_AT.js';
 import _RUN_ON from './RUN_ON.js';
+import _SAY from './SAY.js';
 import _SECOND from './SECOND.js';
 import _SET_NAME from './SET_NAME.js';
 import _SHORT from './SHORT.js';
@@ -82,6 +85,7 @@ const ALL_MODULES = {
   './COUNTA.js': { default: _COUNTA },
   './COUNTIF.js': { default: _COUNTIF },
   './CONFIRM.js': { default: _CONFIRM },
+  './CREATE_CONTENT.js': { default: _CREATE_CONTENT },
   './DATE.js': { default: _DATE },
   './DATEVALUE.js': { default: _DATEVALUE },
   './DATEDIF.js': { default: _DATEDIF },
@@ -105,6 +109,7 @@ const ALL_MODULES = {
   './MIN.js': { default: _MIN },
   './MINUTE.js': { default: _MINUTE },
   './MONTH.js': { default: _MONTH },
+  './MUSIC.js': { default: _MUSIC },
   './NEWFORMULA.js': { default: _NEWFORMULA },
   './NOW.js': { default: _NOW },
   './OR.js': { default: _OR },
@@ -114,6 +119,7 @@ const ALL_MODULES = {
   './ROUND.js': { default: _ROUND },
   './RUN_AT.js': { default: _RUN_AT },
   './RUN_ON.js': { default: _RUN_ON },
+  './SAY.js': { default: _SAY },
   './SECOND.js': { default: _SECOND },
   './SET_NAME.js': { default: _SET_NAME },
   './SHORT.js': { default: _SHORT },

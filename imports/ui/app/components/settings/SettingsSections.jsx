@@ -32,14 +32,24 @@ const CAPABILITY_DEFAULT_ROWS = [{
 }, {
   key: 'audioGeneration',
   label: 'Speak',
-  hint: '=SPEAK'
+  hint: '=SPEAK, =SAY'
+}, {
+  key: 'musicGeneration',
+  label: 'Music',
+  hint: '=MUSIC'
+}, {
+  key: 'contentCreation',
+  label: 'Create',
+  hint: '=CREATE_CONTENT'
 }];
 const CAPABILITY_ALIASES = {
   text2text: ['text2text', 'chat', 'textGeneration'],
   image2text: ['image2text', 'vision', 'imageUnderstanding'],
   imageGeneration: ['imageGeneration', 'text2image'],
   videoGeneration: ['videoGeneration', 'text2video'],
-  audioGeneration: ['audioGeneration', 'text2audio']
+  audioGeneration: ['audioGeneration', 'text2audio'],
+  musicGeneration: ['musicGeneration', 'text2music'],
+  contentCreation: ['contentCreation']
 };
 const SHORTENER_API_URL_PLACEHOLDER = getDefaultShortenerApiBaseUrl();
 function buildCapabilityChips(features) {

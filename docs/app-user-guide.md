@@ -36,6 +36,8 @@ Related public surfaces:
 
 ![Workbook overview with cells, formulas, approval state, and Cell Inspector](/img/docs-ui/workbook-overview.png)
 
+Use the cell graph toolbar button to switch the workbook surface from the spreadsheet grid to a node graph of the current sheet. In graph mode the workbook toolbar hides spreadsheet-only editing rows and replaces them with graph layout and fit controls. Each node represents a non-empty cell or referenced cell, and edges show visible cell dependencies. Nodes show a short title under the cell address; Cell Inspector lets you edit and regenerate that title, and cells without a saved title get an initial short AI summary with a local fallback when AI is unavailable. Cells that neither mention other cells nor are mentioned by other cells are kept in a separate area apart from the dependency graph. Referenced cells that belong to known AI list/table spill output are shown with a dashed border and a dashed edge from the AI source cell that will fill them. Drag nodes to rearrange them, drag the canvas to pan, and use the mouse wheel or graph controls to zoom; graph controls can auto-layout upstream dependencies left-to-right or top-to-bottom while keeping primary dependency branches aligned. Click a node to select that cell and open Cell Inspector on the right with its content, formula, value, run state, and attachment controls; node action icons can run or recalculate runnable cells from the graph. Nodes that are processing, waiting, or regenerating show their current status, block run/recalculate actions, and keep a stop action available for cancelling active jobs.
+
 For the in-app Help overlay content as a standalone reference, see [App Help Reference](./app-help-reference.md).
 
 For manual runs, retries, scheduled runs, and run status inspection, see [Runs](./learn/runs.md).
@@ -74,6 +76,8 @@ Credentials must be configured through environment variables, channel settings, 
 The app supports uploads, generated files, thumbnails, artifact-backed attachments, document rendering, image/audio/video outputs, and media library views. Durable file payloads are represented through artifact references rather than duplicated into every cell payload when possible.
 
 Media Library is the `/media` page for browsing stored artifacts across workbooks. Use it to search old generated outputs, filter by media type, preview images/videos/PDFs, download files, open the source workbook/cell, and create public media links after review.
+
+The workbook toolbar can also record directly into the active cell. Use the record button to choose camera video, camera image, screen recording, fullscreen screenshot, voice audio, or voice transcription. MetaCells opens a preview dialog first; recordable modes use Record, Pause, Stop, playback review, Save, and Recapture controls, while still-image modes use Capture, Save, or Recapture. Saved media goes through the same attachment lifecycle as uploaded files; voice transcription writes recognized text into the selected cell.
 
 Extraction-supported uploads include spreadsheets (`.xlsx`, `.xls`, `.csv`, `.tsv`), documents (`.docx`, `.odt`, `.pdf`, `.pptx`, `.rtf`, `.epub`, `.html`, `.htm`), images (`.png`, `.jpg`, `.jpeg`, `.tiff`, `.tif`, `.bmp`, `.gif`, `.webp`, `.svg`), and text/code files such as `.txt`, `.md`, `.json`, `.xml`, `.yaml`, `.js`, `.ts`, `.css`, `.sql`, and common source files. Unsupported or oversized files can still be attached when upload succeeds, but formulas and AI prompts only receive extracted text when extraction is available.
 
