@@ -1,0 +1,68 @@
+MetaCells Caller diagnostic log
+========================================================================
+Generated at: 2026-06-22T19:37:03.381Z
+Rank: previous
+State id: voice:caller:caller:F4D0346F675E6C993ABAE8F6:call
+Updated at: 2026-06-22T16:02:50.440Z
+Status: hung_up
+Provider: telnyx
+OpenAI call id: rtc_u7_DtbOV8292nvbuTSdsAYeC
+Telnyx call id: c6254344-6e53-11f1-8878-02420a1f0b70
+From: +358942721719
+To: +33650303328
+
+Task
+------------------------------------------------------------------------
+Ты ассистент Юры Зубра. Позвони Денису и выясни у него, насколько он знает курс физики за 9 класс. Задавай ему разные вопросы по законам и так далее.
+
+Combined Chronology
+------------------------------------------------------------------------
+Noise removed: duplicate CHANNEL trace rows, low-level OpenAI done/content events, duplicate transcript rows.
+
+001. 2026-06-22T16:02:31.381Z | CHANNEL | voice.call.started
+     Ты ассистент Юры Зубра. Позвони Денису и выясни у него, насколько он знает курс физики за 9 класс. Задавай ему разные вопросы по законам и так далее.
+002. 2026-06-22T16:02:31.444Z | CHANNEL | voice.call.telnyx.initiated
+003. 2026-06-22T16:02:35.038Z | CHANNEL | voice.call.telnyx.answered
+004. 2026-06-22T16:02:35.656Z | CHANNEL | voice.call.telnyx.initiated
+005. 2026-06-22T16:02:35.664Z | CHANNEL | voice.call.telnyx.openai_bridge_started
+006. 2026-06-22T16:02:36.633Z | CHANNEL | voice.call.openai_accepted
+007. 2026-06-22T16:02:37.075Z | CHANNEL | voice.call.telnyx.answered
+008. 2026-06-22T16:02:37.253Z | CHANNEL | voice.call.telnyx.bridged
+009. 2026-06-22T16:02:37.312Z | CHANNEL | voice.call.telnyx.bridged
+010. 2026-06-22T16:02:37.421Z | TRACE | response.created | decision=received | responseStatus=in_progress | interruptCount=0 | response=resp_DtbOX9OEa3eByUEYZSVdE | speechTimer=false, resumeTimer=false
+011. 2026-06-22T16:02:37.833Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptCount=0 | item=item_DtbOXHsfj16581OTcrvH8 | speechTimer=false, resumeTimer=false
+012. 2026-06-22T16:02:39.215Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptCount=0 | item=item_DtbOXHsfj16581OTcrvH8 | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1378
+013. 2026-06-22T16:02:39.749Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptCount=0 | item=item_DtbOXHsfj16581OTcrvH8 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1912, speechStoppedAgoMs=531
+     Ēvočiča.
+014. 2026-06-22T16:02:39.752Z | TRANSCRIPT CALLEE | callee | item=item_DtbOXHsfj16581OTcrvH8
+     Ēvočiča.
+015. 2026-06-22T16:02:39.757Z | TRACE | backend.transcript_classified | decision=substantive | interruptCount=0 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1919, speechStoppedAgoMs=538
+     Ēvočiča.
+016. 2026-06-22T16:02:39.855Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOZQpBnDxDDJ6Ofwpbl | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2018, speechStoppedAgoMs=637, interruptAgoMs=98
+017. 2026-06-22T16:02:39.865Z | TRACE | output_audio_buffer.cleared | decision=received | interruptReason=substantive | interruptCount=1 | response=resp_DtbOX9OEa3eByUEYZSVdE | speechTimer=true, resumeTimer=false, speechStartedAgoMs=8, speechStoppedAgoMs=648, interruptAgoMs=109
+018. 2026-06-22T16:02:40.380Z | TRACE | response.output_audio.done | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOXNnQNWbCjgwIOX3vD | response=resp_DtbOX9OEa3eByUEYZSVdE | speechTimer=true, resumeTimer=false, speechStartedAgoMs=522, speechStoppedAgoMs=1162, interruptAgoMs=623, outputClearedAgoMs=511
+019. 2026-06-22T16:02:40.392Z | TRACE | response.output_audio_transcript.done | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOXNnQNWbCjgwIOX3vD | response=resp_DtbOX9OEa3eByUEYZSVdE | speechTimer=true, resumeTimer=false, speechStartedAgoMs=534, speechStoppedAgoMs=1174, interruptAgoMs=635, outputClearedAgoMs=523
+     Привет, Денис! Это ассистент Юры Зубра. Давай проверим, как ты знаешь курс физики за 9 класс. Начнём с вопроса: как формулируется закон Архимеда?
+020. 2026-06-22T16:02:40.393Z | TRANSCRIPT ASSISTANT | assistant | item=item_DtbOXNnQNWbCjgwIOX3vD | response=resp_DtbOX9OEa3eByUEYZSVdE
+     Привет, Денис! Это ассистент Юры Зубра. Давай проверим, как ты знаешь курс физики за 9 класс. Начнём с вопроса: как формулируется закон Архимеда?
+021. 2026-06-22T16:02:40.426Z | TRACE | response.done | decision=received | responseStatus=cancelled | interruptReason=substantive | interruptCount=1 | response=resp_DtbOX9OEa3eByUEYZSVdE | speechTimer=true, resumeTimer=false, speechStartedAgoMs=568, speechStoppedAgoMs=1208, interruptAgoMs=669, outputClearedAgoMs=557
+022. 2026-06-22T16:02:40.438Z | TRACE | response.created | decision=received | responseStatus=in_progress | interruptReason=substantive | interruptCount=1 | response=resp_DtbOabW1qdelq7MvTL1EM | speechTimer=true, resumeTimer=false, speechStartedAgoMs=581, speechStoppedAgoMs=1221, interruptAgoMs=682, outputClearedAgoMs=570
+023. 2026-06-22T16:02:40.878Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOZQpBnDxDDJ6Ofwpbl | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1020, speechStoppedAgoMs=1660, interruptAgoMs=1121, outputClearedAgoMs=1009
+024. 2026-06-22T16:02:41.388Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOZQpBnDxDDJ6Ofwpbl | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1531, speechStoppedAgoMs=507, interruptAgoMs=1632, outputClearedAgoMs=1520
+     Ehh
+025. 2026-06-22T16:02:41.390Z | TRANSCRIPT CALLEE | callee | item=item_DtbOZQpBnDxDDJ6Ofwpbl
+     Ehh
+026. 2026-06-22T16:02:41.392Z | TRACE | backend.transcript_classified | decision=filler | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1534, speechStoppedAgoMs=510, interruptAgoMs=1635, outputClearedAgoMs=1523
+     Ehh
+027. 2026-06-22T16:02:42.824Z | TRACE | response.output_audio.done | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOa1VtoJkJU5GenAd3R | response=resp_DtbOabW1qdelq7MvTL1EM | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2966, speechStoppedAgoMs=1942, interruptAgoMs=3067, outputClearedAgoMs=2955
+028. 2026-06-22T16:02:42.835Z | TRACE | response.output_audio_transcript.done | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOa1VtoJkJU5GenAd3R | response=resp_DtbOabW1qdelq7MvTL1EM | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2978, speechStoppedAgoMs=1954, interruptAgoMs=3079, outputClearedAgoMs=2967
+     Денис, давай сразу к делу. Первый вопрос: сформулируй закон сохранения энергии и приведи пример, где он применим.
+029. 2026-06-22T16:02:42.837Z | TRANSCRIPT ASSISTANT | assistant | item=item_DtbOa1VtoJkJU5GenAd3R | response=resp_DtbOabW1qdelq7MvTL1EM
+     Денис, давай сразу к делу. Первый вопрос: сформулируй закон сохранения энергии и приведи пример, где он применим.
+030. 2026-06-22T16:02:42.871Z | TRACE | response.done | decision=received | responseStatus=completed | interruptReason=substantive | interruptCount=1 | response=resp_DtbOabW1qdelq7MvTL1EM | speechTimer=false, resumeTimer=false, speechStartedAgoMs=3014, speechStoppedAgoMs=1990, interruptAgoMs=3115, outputClearedAgoMs=3003
+031. 2026-06-22T16:02:47.417Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbOhAmGiKHMXpXB5HF9k | speechTimer=false, resumeTimer=false, speechStartedAgoMs=7559, speechStoppedAgoMs=6535, interruptAgoMs=7660, outputClearedAgoMs=7548
+032. 2026-06-22T16:02:47.428Z | TRACE | output_audio_buffer.cleared | decision=received | interruptReason=substantive | interruptCount=1 | response=resp_DtbOabW1qdelq7MvTL1EM | speechTimer=true, resumeTimer=false, speechStartedAgoMs=7, speechStoppedAgoMs=6546, interruptAgoMs=7671, outputClearedAgoMs=7559
+033. 2026-06-22T16:02:48.084Z | CHANNEL | voice.call.telnyx.hangup
+034. 2026-06-22T16:02:48.104Z | CHANNEL | voice.call.telnyx.hangup
+035. 2026-06-22T16:02:49.422Z | TRACE | backend.response_cancel | decision=speech_interrupt_timer | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2001, speechStoppedAgoMs=8540, interruptAgoMs=9665, outputClearedAgoMs=1992
+036. 2026-06-22T16:02:50.437Z | CHANNEL | voice.call.report

@@ -569,15 +569,12 @@ export function SettingsCapabilitiesSection(props) {
                       {provider.name}
                     </option>)}
                 </select>
-                <details className="settings-advanced-block settings-technical-details settings-capability-model-details">
-                  <summary>{t("label.model")}</summary>
-                  <select className="settings-input" value={row.selectedModelId} onChange={event => onCapabilityDefaultChange(row.key, 'modelId', event.target.value)} disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}>
-                    <option value="">{t("settings.providerDefault")}</option>
-                    {row.modelOptions.map(modelId => <option key={modelId} value={modelId}>
-                        {modelId}
-                      </option>)}
-                  </select>
-                </details>
+                <select className="settings-input settings-capability-model-select" aria-label={`${row.label} ${t("label.model")}`} value={row.selectedModelId} onChange={event => onCapabilityDefaultChange(row.key, 'modelId', event.target.value)} disabled={!row.selectedCapabilityProvider || !row.modelOptions.length}>
+                  <option value="">{t("settings.providerDefault")}</option>
+                  {row.modelOptions.map(modelId => <option key={modelId} value={modelId}>
+                      {modelId}
+                    </option>)}
+                </select>
               </div>)}
           </div>
         </div> : <div className="settings-provider-config settings-provider-config-empty">

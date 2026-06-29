@@ -13,7 +13,7 @@ The mobile client kept polling a run that had no backend job capable of completi
 Mobile virtual-formula execution treated an active virtual formula run as valid whenever the run status was active. It did not reconcile the special case where the run was waiting on `ai.request_chat` but the queue had no corresponding AI job. Status polling had the same gap, so already-created orphaned runs stayed active.
 
 ## Fix
-`server.js` now checks active mobile virtual-formula runs for orphaned AI waits. During initial execution, if a run waits on `ai.request_chat` and no AI job exists, the run is marked failed and mobile falls back to the prompt runner. During status polling, the same orphaned state is marked failed so existing stuck runs stop polling forever.
+`server.js` now checks active mobile virtual-formula runs for orphaned AI waits. During initial execution, if a run waits on `ai.request_chat` and no AI job exists, the run is marked failed and mobile falls back to the prompt runner. During status polling, the same orphaned state is projected as a failed response without writing the run lifecycle, so clients stop polling while status remains a read-only path.
 
 The affected production run was manually marked failed with `Mobile runtime AI job was not queued`.
 

@@ -204,11 +204,23 @@ test('effectPolicy runs SET_NAME once for the same source version and inputs', (
   });
 
   const first = runtime.engine.evaluateCell('sheet-1', 'A1', {});
+  const firstOperations = runtime.engine.consumeEffectfulFormulaOperations();
   runtime.setComputed('A1', first);
   const second = runtime.engine.evaluateCell('sheet-1', 'A1', {});
+  const secondOperations = runtime.engine.consumeEffectfulFormulaOperations();
 
   assert.equal(first, 'customer_total');
   assert.equal(second, 'customer_total');
+  assert.equal(firstOperations.length, 1);
+  assert.equal(firstOperations[0].operationName, 'set-name');
+  assert.equal(firstOperations[0].sourceCellId, 'A1');
+  assert.equal(firstOperations[0].targetCellId, 'A1');
+  assert.equal(firstOperations[0].status, 'claimed');
+  assert.equal(Object.prototype.hasOwnProperty.call(firstOperations[0], 'payload'), false);
+  assert.equal(secondOperations.length, 1);
+  assert.equal(secondOperations[0].operationId, firstOperations[0].operationId);
+  assert.equal(secondOperations[0].status, 'cached');
+  assert.deepEqual(runtime.engine.consumeEffectfulFormulaOperations(), []);
   assert.deepEqual(runtime.getNamedCells(), {
     customer_total: { sheetId: 'sheet-1', cellId: 'C4' },
   });
@@ -251,6 +263,11 @@ test('effectPolicy rolls back a claim when the formula throws', () => {
     () => runtime.engine.evaluateCell('sheet-1', 'A1', {}),
     /SET_NAME: Name must start with a letter or _/,
   );
+  const operations = runtime.engine.consumeEffectfulFormulaOperations();
+  assert.equal(operations.length, 2);
+  assert.equal(operations[0].status, 'claimed');
+  assert.equal(operations[1].status, 'released');
+  assert.equal(operations[1].operationId, operations[0].operationId);
   assert.equal(Object.keys(runtime.getProcessedEffects('A1')).length, 0);
 });
 
@@ -378,8 +395,14 @@ test('built-in formulas without effectPolicy are explicitly pure, volatile, or d
     'COUNT',
     'COUNTA',
     'COUNTIF',
+    'DATE',
     'DATEDIF',
+    'DATEVALUE',
+    'DAY',
+    'EDATE',
+    'EOMONTH',
     'FILTER',
+    'HOUR',
     'IF',
     'IFERROR',
     'INDEX',
@@ -389,20 +412,30 @@ test('built-in formulas without effectPolicy are explicitly pure, volatile, or d
     'MATCH',
     'MAX',
     'MIN',
+    'MINUTE',
+    'MONTH',
     'NEWFORMULA',
+    'NOW',
     'OR',
     'RIGHT',
     'ROUND',
+    'SECOND',
+    'SELECT',
     'SPEAK',
     'SUM',
     'SUMIF',
+    'TIME',
+    'TIMEVALUE',
     'TODAY',
     'TRIM',
     'UPPER',
     'VECLOOKUPS',
     'VECSEARCH',
     'VLOOKUP',
+    'WEEKDAY',
+    'WEEKNUM',
     'XLOOKUP',
+    'YEAR',
   ]);
   const formulas = getRegisteredFormulas();
   const manifest = getRegisteredFormulaManifest();

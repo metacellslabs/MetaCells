@@ -4858,6 +4858,22 @@ describe('metacells', function () {
         invocationFormula: '=step_processors(@F10)',
         snapshot: {
           channels: [{ label: 'support' }],
+          resources: [
+            {
+              roleId: 'tone_rules',
+              bindingType: 'cell-attachment',
+              localSheetId: 'sheet-1',
+              localCellId: 'Z1',
+              cell: {
+                source: '__ATTACHMENT__:tone-rules.md',
+                displayValue: 'tone-rules.md',
+              },
+              file: {
+                name: 'tone-rules.md',
+                mimeType: 'text/markdown',
+              },
+            },
+          ],
         },
       });
 
@@ -4876,7 +4892,11 @@ describe('metacells', function () {
         'resolve-resource',
       );
       assert.strictEqual(resolved.step.output.resources[0].roleId, 'tone_rules');
-      assert.strictEqual(resolved.step.output.resources[0].sourceKind, 'binding');
+      assert.strictEqual(resolved.step.output.resources[0].sourceKind, 'snapshot');
+      assert.strictEqual(
+        resolved.step.output.resources[0].resolvedValue.cell.displayValue,
+        'tone-rules.md',
+      );
 
       const snapshotted = await invokeRpc(
         'virtualFormulas.processRunStep',
@@ -5724,6 +5744,107 @@ describe('metacells', function () {
       const reconciled = await invokeRpc('virtualFormulas.reconcileRun', run._id);
       assert.strictEqual(reconciled.status, 'failed');
       assert.strictEqual(reconciled.error, 'advance job failed');
+    });
+
+    it('repairs runs that reached finalize but kept a stale waiting step', async function () {
+      const {
+        VirtualFormulaDefinitions,
+        VirtualFormulaRuns,
+        VirtualFormulaRunSteps,
+      } = await import('../imports/api/virtual-formulas/index.js');
+      const { Jobs, DeadLetterJobs } = await import('../imports/api/jobs/index.js');
+
+      await VirtualFormulaDefinitions.removeAsync({});
+      await VirtualFormulaRuns.removeAsync({});
+      await VirtualFormulaRunSteps.removeAsync({});
+      await Jobs.removeAsync({});
+      await DeadLetterJobs.removeAsync({});
+
+      const definition = await invokeRpc('virtualFormulas.saveDefinition', {
+        package: {
+          manifest: { title: 'Runtime Repair Stale Waiting Finalize Run' },
+          definition: {
+            id: 'runtime-repair-stale-waiting-finalize-run',
+            name: 'RUNTIME_REPAIR_STALE_WAITING_FINALIZE_RUN',
+            executionGraph: {
+              version: 1,
+              nodes: [
+                { id: 'capture-inputs', kind: 'capture-inputs', label: 'Capture inputs' },
+                {
+                  id: 'eval-output-source',
+                  kind: 'eval-cell',
+                  label: 'Evaluate source',
+                  dependsOn: ['capture-inputs'],
+                },
+                {
+                  id: 'await-external',
+                  kind: 'await-external',
+                  label: 'Wait for async result',
+                  dependsOn: ['eval-output-source'],
+                },
+                {
+                  id: 'materialize-output',
+                  kind: 'materialize-output',
+                  label: 'Materialize output',
+                  dependsOn: ['await-external'],
+                },
+                {
+                  id: 'finalize',
+                  kind: 'finalize',
+                  label: 'Finalize',
+                  dependsOn: ['materialize-output'],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const run = await invokeRpc('virtualFormulas.createRun', {
+        definitionId: definition.definition.id,
+        sheetDocumentId: 'sheet-doc-repair-stale-waiting-finalize-run',
+        activeSheetId: 'sheet-1',
+        rootCellId: 'A1',
+      });
+      await invokeRpc('virtualFormulas.planRun', run._id);
+
+      const steps = await VirtualFormulaRunSteps.find({ runId: run._id }).fetchAsync();
+      for (const step of steps) {
+        await VirtualFormulaRunSteps.updateAsync(step._id, {
+          $set: {
+            status: step.stepId === 'await-external' ? 'waiting' : 'completed',
+            statusText: step.stepId,
+            completedAt: step.stepId === 'await-external' ? null : new Date(),
+            output:
+              step.stepId === 'finalize'
+                ? { finalized: true }
+                : step.stepId === 'materialize-output'
+                  ? { materialized: true }
+                  : {},
+          },
+        });
+      }
+      await VirtualFormulaRuns.updateAsync(run._id, {
+        $set: {
+          status: 'running',
+          statusText: 'finalize',
+          currentStepId: 'await-external',
+          currentPhase: 'await-external',
+          waitingOn: [],
+          resultPatch: {
+            cells: {
+              'sheet-1:I2': 'Final mobile result',
+            },
+          },
+          updatedAt: new Date(),
+        },
+      });
+
+      const repaired = await invokeRpc('virtualFormulas.repairTerminalRunState', run._id);
+      assert.strictEqual(repaired.status, 'completed');
+      assert.strictEqual(repaired.currentStepId, '');
+      assert.deepStrictEqual(repaired.waitingOn, []);
+      assert.strictEqual(repaired.resultPatch.cells['sheet-1:I2'], 'Final mobile result');
     });
 
     it('does not fail running runs for queued advance jobs that have not started', async function () {

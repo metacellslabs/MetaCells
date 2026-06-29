@@ -27,8 +27,59 @@ function createFormulaEffectKey(parts) {
   return '__formulaEffect:' + hashFormulaEffectKey(parts);
 }
 
+function buildEffectfulFormulaOperationDescriptor(input) {
+  var source = input && typeof input === 'object' ? input : {};
+  var effectKey = String(source.effectKey || '');
+  var operationName = String(source.operationName || '');
+  var sourceSheetId = String(source.sourceSheetId || '');
+  var sourceCellId = normalizeCellReference(source.sourceCellId);
+  var target = source.target && typeof source.target === 'object' ? source.target : {};
+  var payloadHash = String(source.payloadHash || '');
+  var versionToken = String(source.versionToken || '');
+  return {
+    operationId: 'cellop:' + hashFormulaEffectKey([effectKey]),
+    operationName,
+    sourceSheetId,
+    sourceCellId,
+    targetSheetId: String(target.sheetId || source.targetSheetId || ''),
+    targetCellId: normalizeCellReference(target.cellId || source.targetCellId),
+    effectKey,
+    payloadHash,
+    idempotencyKey: hashFormulaEffectKey([
+      sourceSheetId,
+      sourceCellId,
+      operationName,
+      target.sheetId,
+      target.cellId,
+      payloadHash,
+      versionToken,
+    ]),
+    idempotencyStrategy: 'source-version-payload',
+    versionToken,
+    status: String(source.status || 'claimed'),
+  };
+}
+
 // Description: recalc methods extracted from FormulaEngine for smaller logical modules.
 export const recalcMethods = {
+  recordEffectfulFormulaOperation(operation) {
+    var descriptor = buildEffectfulFormulaOperationDescriptor(operation);
+    if (!descriptor.effectKey) return null;
+    if (!Array.isArray(this.effectfulFormulaOperations)) {
+      this.effectfulFormulaOperations = [];
+    }
+    this.effectfulFormulaOperations.push(descriptor);
+    return descriptor;
+  },
+
+  consumeEffectfulFormulaOperations() {
+    var operations = Array.isArray(this.effectfulFormulaOperations)
+      ? this.effectfulFormulaOperations
+      : [];
+    this.effectfulFormulaOperations = [];
+    return operations.map((operation) => ({ ...operation }));
+  },
+
   recalc(sheetId, sourceCellId, condition, targetCellRef, stack) {
     var shouldRecalc = !!condition;
     var targetCellId = this.normalizeRecalcTarget(sourceCellId, targetCellRef);
@@ -169,6 +220,16 @@ export const recalcMethods = {
       target && target.cellId,
       payloadHash,
     ]);
+    var operationDescriptor = buildEffectfulFormulaOperationDescriptor({
+      sourceSheetId: normalizedSourceSheetId,
+      sourceCellId: normalizedSourceCellId,
+      operationName: operationName,
+      target: target,
+      payloadHash: payloadHash,
+      versionToken: versionToken,
+      effectKey: effectKey,
+      status: 'claimed',
+    });
     var processed =
       this.storageService &&
       typeof this.storageService.getCellProcessedChannelEventIds === 'function'
@@ -183,7 +244,18 @@ export const recalcMethods = {
         : '',
     );
     if (previousToken === versionToken) {
-      return { claimed: false, key: effectKey, token: versionToken };
+      var cachedOperation = {
+        ...operationDescriptor,
+        status: 'cached',
+      };
+      this.recordEffectfulFormulaOperation(cachedOperation);
+      return {
+        claimed: false,
+        key: effectKey,
+        token: versionToken,
+        operationId: operationDescriptor.operationId,
+        operation: cachedOperation,
+      };
     }
     var nextProcessed =
       processed && typeof processed === 'object' && !Array.isArray(processed)
@@ -199,10 +271,18 @@ export const recalcMethods = {
         normalizedSourceCellId,
         {
           lastProcessedChannelEventIds: nextProcessed,
+          lastEffectfulFormulaOperation: operationDescriptor,
         },
       );
     }
-    return { claimed: true, key: effectKey, token: versionToken };
+    this.recordEffectfulFormulaOperation(operationDescriptor);
+    return {
+      claimed: true,
+      key: effectKey,
+      token: versionToken,
+      operationId: operationDescriptor.operationId,
+      operation: operationDescriptor,
+    };
   },
 
   releaseEffectfulFormulaOperation(sourceSheetId, sourceCellId, effectKey, token) {
@@ -231,6 +311,16 @@ export const recalcMethods = {
     }
     var nextProcessed = { ...processed };
     delete nextProcessed[normalizedEffectKey];
+    var releasedOperation = buildEffectfulFormulaOperationDescriptor({
+      sourceSheetId: normalizedSourceSheetId,
+      sourceCellId: normalizedSourceCellId,
+      operationName: '',
+      target: {},
+      payloadHash: '',
+      versionToken: token,
+      effectKey: normalizedEffectKey,
+      status: 'released',
+    });
     if (
       this.storageService &&
       typeof this.storageService.setCellRuntimeState === 'function'
@@ -240,9 +330,11 @@ export const recalcMethods = {
         normalizedSourceCellId,
         {
           lastProcessedChannelEventIds: nextProcessed,
+          lastEffectfulFormulaOperation: releasedOperation,
         },
       );
     }
+    this.recordEffectfulFormulaOperation(releasedOperation);
     return true;
   },
 

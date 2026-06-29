@@ -35,7 +35,7 @@ Vite browser code can use aliases from `vite.config.js` and `jsconfig.json`: `@/
 - `docs/`: app-local product, architecture, RFC, setup, operations, memory, postmortem, and Docusaurus source docs.
 - `jobs/`: local workflow generation and Hub package publishing scripts plus generated package exports.
 - `ops/`: deployment, fallback, SIP, rollout, Caddy, and Docker operational files.
-- `public/`: static browser assets and provider logos.
+- `public/`: static browser assets, provider logos, and standalone public pages such as `corporates.html`.
 - `templates/`: media generation templates.
 - `testing/`: profiles and local test input data.
 - `tickets/`: local issue/ticket staging.

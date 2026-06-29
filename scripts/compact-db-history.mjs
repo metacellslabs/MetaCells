@@ -7,6 +7,8 @@ import {
   VirtualFormulaRuns,
   VirtualFormulaRunSteps,
   VirtualFormulaRunCheckpoints,
+  getVirtualFormulaRunProjectedResultPatch,
+  upsertVirtualFormulaRunOutputProjection,
 } from '../imports/api/virtual-formulas/index.js';
 import {
   externalizeJobPayloadValue,
@@ -232,14 +234,14 @@ async function compactTerminalVirtualRuns() {
         fieldKey: 'snapshot',
       },
     );
-    const nextResultPatch = await externalizeVirtualFormulaPayloadValue(
-      hydratedRun.resultPatch || {},
-      {
-        ownerType: 'virtual-formula-run',
-        ownerId: String(run._id || '').trim(),
-        fieldKey: 'resultPatch',
-      },
-    );
+    const projectedResultPatch = await getVirtualFormulaRunProjectedResultPatch(hydratedRun);
+    if (Object.keys(projectedResultPatch).length) {
+      await upsertVirtualFormulaRunOutputProjection(hydratedRun, {
+        resultPatch: projectedResultPatch,
+        output: { cells: projectedResultPatch.cells || {} },
+        statusText: String(hydratedRun.statusText || '').trim(),
+      });
+    }
     const beforeRunBytes =
       stableSize(run.invocationArgs || []) +
       stableSize(run.snapshot || {}) +
@@ -247,11 +249,11 @@ async function compactTerminalVirtualRuns() {
     const afterRunBytes =
       stableSize(nextInvocationArgs) +
       stableSize(nextSnapshot) +
-      stableSize(nextResultPatch);
+      stableSize({});
     if (
       JSON.stringify(run.invocationArgs || []) !== JSON.stringify(nextInvocationArgs) ||
       JSON.stringify(run.snapshot || {}) !== JSON.stringify(nextSnapshot) ||
-      JSON.stringify(run.resultPatch || {}) !== JSON.stringify(nextResultPatch)
+      JSON.stringify(run.resultPatch || {}) !== JSON.stringify({})
     ) {
       await VirtualFormulaRuns.updateAsync(run._id, {
         $set: {
@@ -261,7 +263,7 @@ async function compactTerminalVirtualRuns() {
             240,
           ),
           snapshot: nextSnapshot,
-          resultPatch: nextResultPatch,
+          resultPatch: {},
         },
       });
       changedRuns += 1;

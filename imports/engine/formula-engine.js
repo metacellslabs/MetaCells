@@ -248,6 +248,7 @@ export class FormulaEngine {
       : cellIds;
     this.recalcState = {};
     this.recalcQueued = {};
+    this.effectfulFormulaOperations = [];
   }
 
   buildAsyncCellQueueMeta(sheetId, cellId, extra) {

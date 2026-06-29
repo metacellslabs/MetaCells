@@ -17,6 +17,7 @@ import {
 import { ensureActionRequest } from '../../actions/index.js';
 import {
   ensureRuntimeVirtualFormulaRun,
+  getVirtualFormulaRunProjectedResultPatch,
   loadInstalledVirtualFormulaDefinitions,
 } from '../../virtual-formulas/index.js';
 import {
@@ -27,6 +28,9 @@ import {
   WorkbookStorageAdapter,
   createEmptyWorkbook,
 } from '../../../engine/server-workbook-storage-adapter.js';
+import {
+  projectWorkbookCellEffectfulOperations,
+} from '../workbook-cell-operations.js';
 import {
   attachCalcGraphRuntimeSnapshot,
   buildCalcGraphRuntimeSnapshot,
@@ -412,7 +416,35 @@ function buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta) {
   if (Object.prototype.hasOwnProperty.call(meta, 'spillBlocked')) {
     details.spillBlocked = meta.spillBlocked || null;
   }
+  if (Array.isArray(meta.effectfulFormulaOperations)) {
+    details.effectfulFormulaOperations = meta.effectfulFormulaOperations
+      .filter((operation) => operation && typeof operation === 'object')
+      .map((operation) => ({ ...operation }));
+  }
   return details;
+}
+
+function consumeEffectfulFormulaOperationsIntoRuntimeMeta(formulaEngine, runtimeMeta) {
+  const meta =
+    runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : null;
+  if (
+    !formulaEngine ||
+    typeof formulaEngine.consumeEffectfulFormulaOperations !== 'function'
+  ) {
+    return [];
+  }
+  const operations = formulaEngine.consumeEffectfulFormulaOperations();
+  if (!meta || !Array.isArray(operations) || !operations.length) {
+    return Array.isArray(operations) ? operations : [];
+  }
+  const nextOperations = operations
+    .filter((operation) => operation && typeof operation === 'object')
+    .map((operation) => ({ ...operation }));
+  if (!nextOperations.length) return [];
+  meta.effectfulFormulaOperations = Array.isArray(meta.effectfulFormulaOperations)
+    ? meta.effectfulFormulaOperations.concat(nextOperations)
+    : nextOperations;
+  return nextOperations;
 }
 
 function extractVirtualFormulaPatchedCellValue(resultPatch, sheetId, cellId) {
@@ -439,7 +471,7 @@ function extractVirtualFormulaPatchedCellValue(resultPatch, sheetId, cellId) {
   return { found: false, value: '' };
 }
 
-function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
+async function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
   const meta = runtimeMeta && typeof runtimeMeta === 'object' ? runtimeMeta : null;
   if (!run || typeof run !== 'object') {
     return { hasComputedValue: false, computedValue: '' };
@@ -447,7 +479,7 @@ function applyVirtualFormulaRunRuntimeMeta(run, sheetId, cellId, runtimeMeta) {
   const status = String(run.status || '').trim().toLowerCase();
   const statusText = String(run.statusText || '').trim();
   const patchedValue = extractVirtualFormulaPatchedCellValue(
-    run.resultPatch,
+    await getVirtualFormulaRunProjectedResultPatch(run),
     sheetId,
     cellId,
   );
@@ -730,6 +762,7 @@ export async function evaluateCellWithSearchEmbeddings(
   stack,
   options,
 ) {
+  consumeEffectfulFormulaOperationsIntoRuntimeMeta(formulaEngine, null);
   try {
     return formulaEngine.evaluateCell(sheetId, cellId, stack || {}, options);
   } catch (error) {
@@ -742,6 +775,11 @@ export async function evaluateCellWithSearchEmbeddings(
       options,
     );
     return formulaEngine.evaluateCell(sheetId, cellId, stack || {}, options);
+  } finally {
+    consumeEffectfulFormulaOperationsIntoRuntimeMeta(
+      formulaEngine,
+      options && options.runtimeMeta,
+    );
   }
 }
 
@@ -2368,7 +2406,7 @@ export async function computeSheetSnapshot({
               triggerKind: 'runtime-formula',
               dependencySnapshot: sourceDependencyCollector.snapshot(),
             });
-            const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
+            const resolvedRun = await applyVirtualFormulaRunRuntimeMeta(
               run,
               sourceSheetId,
               sourceCellId,
@@ -2462,6 +2500,12 @@ export async function computeSheetSnapshot({
               (sourceCardsResult ? String(sourceCardsResult.error || '') : ''),
             buildComputedCellRuntimeMeta(dependencySignature, sourceRuntimeMeta),
           );
+          await projectWorkbookCellEffectfulOperations({
+            sheetDocumentId,
+            sheetId: sourceSheetId,
+            cellId: sourceCellId,
+            runtimeMeta: sourceRuntimeMeta,
+          });
           asyncProcessedEventIds[sourceSheetId][sourceCellId] =
             buildProcessedChannelEventIdsCached(
               sourceDependencies,
@@ -2496,8 +2540,14 @@ export async function computeSheetSnapshot({
             failure.value,
             failure.state || getCellStatusName(CELL_STATUSES.FAILED),
             failure.error,
-            { dependencySignature },
+            buildComputedCellRuntimeMeta(dependencySignature, sourceRuntimeMeta),
           );
+          await projectWorkbookCellEffectfulOperations({
+            sheetDocumentId,
+            sheetId: sourceSheetId,
+            cellId: sourceCellId,
+            runtimeMeta: sourceRuntimeMeta,
+          });
           asyncProcessedEventIds[sourceSheetId][sourceCellId] =
             buildProcessedChannelEventIdsCached(
               sourceDependencies,
@@ -2714,7 +2764,7 @@ export async function computeSheetSnapshot({
                 triggerKind: 'runtime-formula',
                 dependencySnapshot: dependencyCollector.snapshot(),
               });
-              const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
+              const resolvedRun = await applyVirtualFormulaRunRuntimeMeta(
                 run,
                 sheetId,
                 cellId,
@@ -2807,6 +2857,12 @@ export async function computeSheetSnapshot({
                 (cardsResult ? String(cardsResult.error || '') : ''),
               buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
             );
+            await projectWorkbookCellEffectfulOperations({
+              sheetDocumentId,
+              sheetId,
+              cellId,
+              runtimeMeta,
+            });
             asyncProcessedEventIds[sheetId][cellId] =
               buildProcessedChannelEventIdsCached(
                 asyncDependenciesBySheet[sheetId][cellId],
@@ -2840,8 +2896,14 @@ export async function computeSheetSnapshot({
               failure.value,
               failure.state || getCellStatusName(CELL_STATUSES.FAILED),
               failure.error,
-              { dependencySignature },
+              buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
             );
+            await projectWorkbookCellEffectfulOperations({
+              sheetDocumentId,
+              sheetId,
+              cellId,
+              runtimeMeta,
+            });
             asyncProcessedEventIds[sheetId][cellId] =
               buildProcessedChannelEventIdsCached(
                 asyncDependenciesBySheet[sheetId][cellId],
@@ -3156,6 +3218,12 @@ export async function computeSheetSnapshot({
             cardsResult ? String(cardsResult.error || '') : '',
             buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
           );
+          await projectWorkbookCellEffectfulOperations({
+            sheetDocumentId,
+            sheetId,
+            cellId,
+            runtimeMeta,
+          });
           storageService.setCellDependencies(sheetId, cellId, dependencies);
           storageService.setCellRuntimeState(sheetId, cellId, {
             lastProcessedChannelEventIds: buildProcessedChannelEventIdsCached(
@@ -3306,7 +3374,7 @@ export async function computeSheetSnapshot({
                 dependencySnapshot: dependencyCollector.snapshot(),
               }),
             );
-            const resolvedRun = applyVirtualFormulaRunRuntimeMeta(
+            const resolvedRun = await applyVirtualFormulaRunRuntimeMeta(
               run,
               sheetId,
               cellId,
@@ -3415,6 +3483,12 @@ export async function computeSheetSnapshot({
               (cardsResult ? String(cardsResult.error || '') : ''),
             buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
           );
+          await projectWorkbookCellEffectfulOperations({
+            sheetDocumentId,
+            sheetId,
+            cellId,
+            runtimeMeta,
+          });
           storageService.setCellRuntimeState(sheetId, cellId, {
             lastProcessedChannelEventIds: sheetProcessedEventIds[cellId],
           });
@@ -3445,8 +3519,14 @@ export async function computeSheetSnapshot({
             failure.value,
             failure.state || getCellStatusName(CELL_STATUSES.FAILED),
             failure.error,
-            { dependencySignature },
+            buildComputedCellRuntimeMeta(dependencySignature, runtimeMeta),
           );
+          await projectWorkbookCellEffectfulOperations({
+            sheetDocumentId,
+            sheetId,
+            cellId,
+            runtimeMeta,
+          });
           storageService.setCellRuntimeState(sheetId, cellId, {
             lastProcessedChannelEventIds: sheetProcessedEventIds[cellId],
           });

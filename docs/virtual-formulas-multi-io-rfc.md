@@ -278,6 +278,25 @@ Suggested shape:
         "name": "Price file",
         "type": "file",
         "description": "Generated output file with extracted prices."
+      },
+      {
+        "id": "premium_image",
+        "name": "Premium image",
+        "type": "image",
+        "description": "Optional generated image output.",
+        "billing": {
+          "mode": "paid_optional",
+          "providerCost": {
+            "amount": 0.08,
+            "currency": "USD",
+            "basis": "estimated_ai_provider_cost"
+          },
+          "markupPercent": 40,
+          "price": {
+            "amount": 0.12,
+            "currency": "USD"
+          }
+        }
       }
     ]
   }
@@ -334,6 +353,84 @@ Required behavior:
 
 The current single-file result model is not enough.
 
+## Paid Output Contract
+
+Declared outputs may include billing metadata.
+
+The first supported paid shape is optional paid outputs:
+
+- free outputs are produced by the normal mobile run
+- paid optional outputs are shown before purchase or execution
+- paid optional outputs are executed only after an explicit user choice
+
+Billing metadata belongs on the output definition, not in a separate mobile-only table.
+
+Suggested output fields:
+
+- `billing.mode`: `free`, `paid_optional`, or future `paid_required`
+- `billing.providerCost`: estimated AI/provider cost basis
+- `billing.markupPercent`: author/platform markup
+- `billing.price`: final user-facing price and currency
+
+Mobile UI must expose which outputs are free and which outputs require payment before charging or running paid work.
+
+## Public Formula Result Galleries
+
+Public formulas may expose public result galleries.
+
+This enables formula-centered communities, for example:
+
+- upload or capture a selfie
+- run a formula such as "Van Gogh style portrait"
+- browse/search public image results produced by that formula
+
+Public gallery visibility must be explicit:
+
+- formula/package visibility controls whether the formula can have a public page
+- each run output must have explicit public consent before appearing in a gallery
+- private mobile run history must stay private by default
+
+Public result indexes should store sanitized searchable metadata and public media references, not private run payloads.
+
+Moderation, deletion, reporting, and unpublish behavior are required before broad unauthenticated browsing.
+
+## Follow-On Formula Recommendations
+
+Formula results may include recommended next formulas as chips.
+
+The recommendation contract should use structured input/output type descriptors, similar to TypeScript structural compatibility:
+
+```json
+{
+  "outputs": [
+    {
+      "id": "portrait",
+      "type": {
+        "kind": "image",
+        "mimeTypes": ["image/png", "image/jpeg"],
+        "semanticTags": ["portrait", "selfie"]
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "source_image",
+      "type": {
+        "kind": "image",
+        "required": true
+      }
+    }
+  ]
+}
+```
+
+Matching rules:
+
+- a result output can prefill a target formula input when the target input type is structurally compatible
+- required fields and file/media constraints must be satisfied
+- suggestions should be explainable as `sourceOutputId -> targetInputId`
+- formulas that require missing providers, channels, permissions, or paid setup should be excluded or clearly gated
+
 ## Backward Compatibility
 
 ### Existing Packages
@@ -372,3 +469,6 @@ Those can be added later if needed.
 5. Hub shows display title.
 6. Mobile renders multiple file inputs when package schema contains them.
 7. Mobile can show multiple output files, not only one `resultFileUrl`.
+8. Paid optional outputs can be declared without executing or charging them by default.
+9. Public formulas can expose only explicitly public results in searchable galleries.
+10. Result screens can recommend compatible next formulas using structured input/output types.

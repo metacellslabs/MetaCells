@@ -18,6 +18,10 @@ import { resolveChannelFormulaInvocation } from '../imports/api/channels/formula
 import {
   processOpenAISipWebhook,
   processTelnyxStatusWebhook,
+  startCallerCall,
+  listCallerCalls,
+  sendOperatorHoldToOpenAIMonitor,
+  sendOperatorInstructionToOpenAIMonitor,
   startOpenAICallMonitor,
   validateOpenAIWebhookSignature,
   validateTelnyxWebhookSignature,
@@ -1062,6 +1066,97 @@ test('voice call formula creates Telnyx PSTN leg before OpenAI bridge', async ()
     global.fetch = originalFetch;
     restoreEnv(originalEnv);
     await VoiceFormulaState.removeAsync({ _id: stateId });
+  }
+});
+
+test('caller API wrapper starts Telnyx call once and returns history', async () => {
+  await connectTestDb();
+
+  const originalFetch = global.fetch;
+  const originalEnv = snapshotEnv([
+    'METACELLS_SYSTEM_VOICE_PROVIDER',
+    'METACELLS_VOICE_CALLS_ENABLED',
+    'METACELLS_PUBLIC_BASE_URL',
+    'TELNYX_API_KEY',
+    'TELNYX_CONNECTION_ID',
+    'TELNYX_FROM_NUMBER',
+    'METACELLS_VOICE_SIP_DESTINATION_URI',
+  ]);
+
+  process.env.METACELLS_SYSTEM_VOICE_PROVIDER = 'telnyx';
+  process.env.METACELLS_VOICE_CALLS_ENABLED = '1';
+  process.env.METACELLS_PUBLIC_BASE_URL = 'https://metacells.test';
+  process.env.TELNYX_API_KEY = 'test-telnyx-key';
+  process.env.TELNYX_CONNECTION_ID = 'telnyx-connection-1';
+  process.env.TELNYX_FROM_NUMBER = '+15557654321';
+  process.env.METACELLS_VOICE_SIP_DESTINATION_URI = 'sip:proj_test@sip.api.openai.com;transport=tls';
+
+  const fetchCalls = [];
+  global.fetch = async (url, options = {}) => {
+    const href = String(url || '');
+    assert.equal(href, 'https://api.telnyx.com/v2/calls');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer test-telnyx-key');
+    const body = JSON.parse(String(options.body || '{}'));
+    fetchCalls.push(body);
+    assert.equal(body.to, '+15551234567');
+    assert.equal(body.from, '+15557654321');
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      async text() {
+        return JSON.stringify({
+          data: {
+            call_control_id: 'caller-phone-control-1',
+            call_leg_id: 'caller-phone-leg-1',
+            call_session_id: 'caller-session-1',
+          },
+        });
+      },
+    };
+  };
+
+  try {
+    const payload = {
+      contactName: 'Ada Lovelace',
+      phoneNumber: '+15551234567',
+      task: 'Ask whether Tuesday works.',
+      joinLive: true,
+      idempotencyKey: 'caller-test-once',
+    };
+    const first = await startCallerCall(payload);
+    const second = await startCallerCall(payload);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(first.callId, second.callId);
+    assert.equal(first.status, 'calling');
+    assert.equal(fetchCalls[0].stream_track, 'both_tracks');
+    assert.equal(fetchCalls[0].stream_codec, 'PCMU');
+    assert.ok(fetchCalls[0].stream_auth_token);
+    assert.match(
+      fetchCalls[0].stream_url,
+      /^wss:\/\/metacells\.test\/api\/caller\/calls\/voice%3Acaller%3Acaller%3A/,
+    );
+    assert.ok(fetchCalls[0].stream_url.includes('/media?stream_token='));
+    assert.equal(
+      first.liveWebSocketURL,
+      `wss://metacells.test/api/caller/calls/${encodeURIComponent(first.callId)}/live`,
+    );
+
+    const history = await listCallerCalls();
+    const item = history.calls.find((call) => call.id === first.callId);
+    assert.ok(item);
+    assert.equal(item.contactName, 'Ada Lovelace');
+    assert.equal(item.phoneNumber, '+15551234567');
+    assert.equal(item.task, 'Ask whether Tuesday works.');
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnv(originalEnv);
+    const states = (await VoiceFormulaState.find({ kind: 'call' }).fetchAsync())
+      .filter((state) => String(state && state._id || '').startsWith('voice:caller:caller:'));
+    for (let index = 0; index < states.length; index += 1) {
+      await VoiceFormulaState.removeAsync({ _id: states[index]._id });
+    }
   }
 });
 
@@ -2309,6 +2404,16 @@ test('OpenAI SIP webhook maps incoming Telnyx call by User-to-User job token', a
         assert.equal(result.jobId, jobId);
         assert.equal(calls.length, 1);
         assert.ok(calls[0].url.endsWith('/v1/realtime/calls/call_job_test/accept'));
+        const acceptPayload = JSON.parse(calls[0].body);
+        assert.equal(
+          acceptPayload.audio.input.turn_detection.interrupt_response,
+          false,
+        );
+        assert.equal(
+          acceptPayload.audio.input.turn_detection.create_response,
+          false,
+        );
+        assert.equal(acceptPayload.audio.input.turn_detection.type, 'server_vad');
         assert.equal(state.status, 'accepted');
         assert.equal(state.record.jobId, jobId);
         assert.equal(state.record.openaiCallId, 'call_job_test');
@@ -2331,6 +2436,7 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
       this.url = url;
       this.options = options;
       this.sent = [];
+      this.readyState = 1;
       FakeWebSocket.instance = this;
     }
 
@@ -2339,11 +2445,40 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     }
 
     close() {
+      this.readyState = 3;
       this.emit('close');
     }
   }
+  const originalFetch = global.fetch;
+  const classifierCalls = [];
 
   try {
+    global.fetch = async (url, options = {}) => {
+      assert.equal(String(url), 'https://api.openai.com/v1/chat/completions');
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers.Authorization, 'Bearer test-openai-key');
+      const payload = JSON.parse(String(options.body || '{}'));
+      assert.equal(payload.model, process.env.METACELLS_OPENAI_CALL_TURN_CLASSIFIER_MODEL || 'gpt-4.1-nano');
+      const userMessage = payload.messages.find((message) => message.role === 'user');
+      const transcript = JSON.parse(String(userMessage.content || '').replace(/^Transcript:\s*/, ''));
+      classifierCalls.push(transcript);
+      const decision = transcript === 'Да' ? 'substantive' : 'filler';
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({ decision }),
+                },
+              },
+            ],
+          });
+        },
+      };
+    };
     await VoiceFormulaState.removeAsync({ _id: stateId });
     await TestSheets.removeAsync({ _id: 'sheet-voice-test' });
     await TestSheets.insertAsync({
@@ -2417,14 +2552,202 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     );
 
     FakeWebSocket.instance.emit('open');
-    assert.ok(FakeWebSocket.instance.sent[0].includes('response.create'));
-    const startupMessage = JSON.parse(FakeWebSocket.instance.sent[0]);
+    assert.ok(FakeWebSocket.instance.sent[0].includes('session.update'));
+    const sessionUpdateMessage = JSON.parse(FakeWebSocket.instance.sent[0]);
+    assert.equal(
+      sessionUpdateMessage.session.audio.input.turn_detection.interrupt_response,
+      false,
+    );
+    assert.equal(
+      sessionUpdateMessage.session.audio.input.turn_detection.create_response,
+      false,
+    );
+    assert.ok(FakeWebSocket.instance.sent[1].includes('response.create'));
+    const startupMessage = JSON.parse(FakeWebSocket.instance.sent[1]);
     assert.match(
       startupMessage.response.instructions,
       /first spoken sentence must directly execute the call task/i,
     );
+    assert.match(startupMessage.response.instructions, /one-time only/i);
+    assert.match(startupMessage.response.instructions, /Do not repeat the opening greeting/i);
     assert.match(startupMessage.response.instructions, /Ask if they can hear us\./);
+    assert.match(startupMessage.response.instructions, /short acknowledgements/i);
+    assert.match(startupMessage.response.instructions, /substantive sentence/i);
 
+    const beforeLowConfidenceSttNoise = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'item-low-confidence-stt-noise',
+        transcript: 'Ēvočiča',
+      }),
+    );
+    await monitor.state.pending;
+    const lowConfidenceSttNoiseMessages = FakeWebSocket.instance.sent
+      .slice(beforeLowConfidenceSttNoise)
+      .map((payloadText) => JSON.parse(payloadText));
+    assert.equal(
+      lowConfidenceSttNoiseMessages.some((message) => message.type === 'response.cancel'),
+      false,
+    );
+    assert.equal(
+      lowConfidenceSttNoiseMessages.some((message) => message.type === 'response.create'),
+      false,
+    );
+
+    const beforeMeaningfulShortAnswer = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'item-meaningful-short-answer',
+        transcript: 'Да',
+      }),
+    );
+    await monitor.state.pending;
+    const meaningfulShortAnswerMessages = FakeWebSocket.instance.sent
+      .slice(beforeMeaningfulShortAnswer)
+      .map((payloadText) => JSON.parse(payloadText));
+    assert.equal(
+      meaningfulShortAnswerMessages.some((message) => message.type === 'response.cancel'),
+      true,
+    );
+    assert.equal(
+      meaningfulShortAnswerMessages.some((message) =>
+        message.type === 'response.create' &&
+        String(message.response?.instructions || '').includes('Latest callee transcript: Да')
+      ),
+      true,
+    );
+
+    const beforeShortBackchannel = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+    await wait(50);
+    FakeWebSocket.instance.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_stopped' }));
+    await wait(2100);
+    assert.equal(
+      FakeWebSocket.instance.sent
+        .slice(beforeShortBackchannel)
+        .some((payloadText) => JSON.parse(payloadText).type === 'response.cancel'),
+      false,
+    );
+    const beforeFillerTranscript = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'item-filler-1',
+        transcript: 'Um',
+      }),
+    );
+    await monitor.state.pending;
+    assert.equal(
+      FakeWebSocket.instance.sent
+        .slice(beforeFillerTranscript)
+        .some((payloadText) => JSON.parse(payloadText).type === 'response.create'),
+      false,
+    );
+
+    const beforeTranscriptBeforeStop = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+    await wait(50);
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'item-user-before-stop',
+        transcript: 'Please ask the next question.',
+      }),
+    );
+    await monitor.state.pending;
+    await wait(2100);
+    const transcriptBeforeStopMessages = FakeWebSocket.instance.sent
+      .slice(beforeTranscriptBeforeStop)
+      .map((payloadText) => JSON.parse(payloadText));
+    assert.equal(
+      transcriptBeforeStopMessages.filter((message) => message.type === 'response.cancel').length,
+      1,
+    );
+
+    const beforeNoTranscriptInterrupt = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+    await wait(1950);
+    assert.equal(
+      FakeWebSocket.instance.sent
+        .slice(beforeNoTranscriptInterrupt)
+        .some((payloadText) => JSON.parse(payloadText).type === 'response.cancel'),
+      false,
+    );
+    await wait(150);
+    assert.equal(
+      FakeWebSocket.instance.sent
+        .slice(beforeNoTranscriptInterrupt)
+        .some((payloadText) => JSON.parse(payloadText).type === 'response.cancel'),
+      true,
+    );
+    const beforeInterruptedFillerTranscript = FakeWebSocket.instance.sent.length;
+    FakeWebSocket.instance.emit(
+      'message',
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'item-filler-2',
+        transcript: 'так',
+      }),
+    );
+    await monitor.state.pending;
+    const fillerResumeMessage = FakeWebSocket.instance.sent
+      .slice(beforeInterruptedFillerTranscript)
+      .map((payloadText) => JSON.parse(payloadText))
+      .find((message) =>
+        message.type === 'response.create' &&
+        String(message.response?.instructions || '').includes('non-meaningful filler')
+      );
+    assert.match(fillerResumeMessage.response.instructions, /Do not answer or acknowledge/i);
+    assert.match(fillerResumeMessage.response.instructions, /prior assistant audio was cut off/i);
+    assert.doesNotMatch(fillerResumeMessage.response.instructions, /Continue the live phone call now/i);
+
+    const beforeHold = FakeWebSocket.instance.sent.length;
+    const holdResult = sendOperatorHoldToOpenAIMonitor(stateId);
+    assert.equal(holdResult.ok, true);
+    const holdMessages = FakeWebSocket.instance.sent
+      .slice(beforeHold)
+      .map((payloadText) => JSON.parse(payloadText));
+    assert.equal(holdMessages.some((message) => message.type === 'response.cancel'), true);
+    assert.equal(
+      holdMessages.some((message) => message.type === 'response.create'),
+      false,
+    );
+
+    const operatorResult = sendOperatorInstructionToOpenAIMonitor(
+      stateId,
+      'Ask whether tomorrow morning works instead.',
+    );
+    assert.equal(operatorResult.ok, true);
+    const operatorMessage = FakeWebSocket.instance.sent
+      .map((payloadText) => JSON.parse(payloadText))
+      .find((message) =>
+        message.type === 'conversation.item.create' &&
+        message.item &&
+        message.item.type === 'message' &&
+        String(message.item.content?.[0]?.text || '').includes('tomorrow morning works')
+      );
+    assert.match(operatorMessage.item.content[0].text, /Private operator instruction/i);
+    assert.match(operatorMessage.item.content[0].text, /not spoken content/i);
+    assert.match(operatorMessage.item.content[0].text, /Never acknowledge/i);
+    assert.match(operatorMessage.item.content[0].text, /Понял/);
+    assert.match(operatorMessage.item.content[0].text, /tomorrow morning works/i);
+    const operatorResponse = FakeWebSocket.instance.sent
+      .map((payloadText) => JSON.parse(payloadText))
+      .find((message) =>
+        message.type === 'response.create' &&
+        String(message.response?.instructions || '').includes('private operator instruction')
+      );
+    assert.match(operatorResponse.response.instructions, /Do not acknowledge/i);
+    assert.match(operatorResponse.response.instructions, /do not mention the operator/i);
+    assert.match(operatorResponse.response.instructions, /Понял/);
+
+    const beforeSubstantiveTranscript = FakeWebSocket.instance.sent.length;
     FakeWebSocket.instance.emit(
       'message',
       JSON.stringify({
@@ -2433,6 +2756,24 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
         transcript: 'Yes, I can hear you.',
       }),
     );
+    await monitor.state.pending;
+    const substantiveTurnMessages = FakeWebSocket.instance.sent
+      .slice(beforeSubstantiveTranscript)
+      .map((payloadText) => JSON.parse(payloadText));
+    assert.equal(
+      substantiveTurnMessages.some((message) => message.type === 'response.cancel'),
+      true,
+    );
+    const calleeResponseMessage = FakeWebSocket.instance.sent
+      .map((payloadText) => JSON.parse(payloadText))
+      .find((message) =>
+        message.type === 'response.create' &&
+        String(message.response?.instructions || '').includes('Latest callee transcript: Yes, I can hear you.')
+      );
+    assert.match(calleeResponseMessage.response.instructions, /Continue the live phone call now/i);
+    assert.match(calleeResponseMessage.response.instructions, /Do not greet again/i);
+    assert.match(calleeResponseMessage.response.instructions, /do not restart the conversation/i);
+    assert.match(calleeResponseMessage.response.instructions, /Do not prepend a greeting/i);
     FakeWebSocket.instance.emit(
       'message',
       JSON.stringify({
@@ -2475,7 +2816,12 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     assert.equal(state.record.outcome, 'confirmed');
     assert.equal(state.record.report.needsFollowup, false);
     assert.equal(state.record.result.canHear, true);
-    assert.equal(state.record.transcript.length, 2);
+    const transcriptTexts = state.record.transcript.map((entry) => entry.text);
+    assert.ok(transcriptTexts.includes('Ēvočiča'));
+    assert.ok(transcriptTexts.includes('Да'));
+    assert.ok(transcriptTexts.includes('Yes, I can hear you.'));
+    assert.ok(transcriptTexts.includes('Thanks, that is all I needed.'));
+    assert.deepEqual(classifierCalls, ['Ēvočiča', 'Да', 'Um', 'так']);
     assert.equal(state.record.usage.total_tokens, 42);
     const sheet = await TestSheets.findOneAsync('sheet-voice-test');
     const runtimeCell = sheet.runtimeWorkbook.sheets['sheet-1'].cells.D1;
@@ -2483,6 +2829,7 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     assert.equal(runtimeCell.value, 'The callee confirmed they can hear us.');
     assert.equal(runtimeCell.displayValue, 'The callee confirmed they can hear us.');
   } finally {
+    global.fetch = originalFetch;
     await VoiceFormulaState.removeAsync({ _id: stateId });
     await TestSheets.removeAsync({ _id: 'sheet-voice-test' });
   }

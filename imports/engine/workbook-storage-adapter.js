@@ -1076,6 +1076,7 @@ export class WorkbookStorageAdapter {
     if (
       !next.source &&
       !next.generatedBy &&
+      !next.meta &&
       !next.schedule &&
       !next.channelBinding &&
       String(next.format || 'text') === 'text' &&

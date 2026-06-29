@@ -22,12 +22,14 @@ import { runStartupHooks } from './lib/startup-hooks.js';
 import { setupWorkbookWebSocketServer } from './server/ws.js';
 import {
   buildInstallRequirements,
+  getVirtualFormulaRunProjectedResultPatch,
   VirtualFormulaDefinitions,
   VirtualFormulaInstallations,
   VirtualFormulaRuns,
   VirtualFormulaRunCheckpoints,
   VirtualFormulaRunSteps,
 } from './imports/api/virtual-formulas/index.js';
+import { listOperationTimeline } from './imports/api/operation-runtime/index.js';
 import {
   hydrateVirtualFormulaRunCheckpointRecord,
   hydrateVirtualFormulaRunRecord,
@@ -72,6 +74,10 @@ const execFile = util.promisify(execFileCallback);
 const PANDOC_CLI = process.env.PANDOC_PATH || 'pandoc';
 const repoRoot = path.resolve(__dirname, '../..');
 const codexReviewQueuePath = path.join(repoRoot, 'codex', 'user-review-queue.json');
+const MOBILE_RUN_STATUS_ACTIVE_CACHE_TTL_MS = 1_500;
+const MOBILE_RUN_STATUS_TERMINAL_CACHE_TTL_MS = 5_000;
+const mobileRunStatusCache = new Map();
+const mobileRunStatusInflight = new Map();
 
 function hasOptionalRuntimeModule(specifier) {
   try {
@@ -90,6 +96,7 @@ import './imports/api/automations/index.js';
 import './imports/api/billing/index.js';
 import './imports/api/email/index.js';
 import './imports/api/jobs/index.js';
+import './imports/api/operation-runtime/index.js';
 import './imports/api/files/index.js';
 import './imports/api/hub/index.js';
 import './imports/api/artifacts/index.js';
@@ -112,6 +119,7 @@ import { createArtifactMiddleware } from './imports/api/artifacts/server.js';
 import { createChannelEventAttachmentMiddleware } from './imports/api/channels/events-server.js';
 import { shouldPreferAttachmentArtifactContent } from './imports/lib/attachment-text-placeholder.js';
 import { createChannelExtensionMiddleware } from './imports/api/channels/server/web-middleware.js';
+import { setupCallerLiveWebSocketServer } from './imports/api/channels/server/handlers/voice.js';
 import {
   authenticateAppRequest,
   createAppAuthMiddleware,
@@ -165,6 +173,7 @@ const app = express();
 const server = http.createServer(app);
 const requireAppAuth = createAppAuthMiddleware();
 let workbookWss = null;
+let callerLiveWss = null;
 let shuttingDown = false;
 const activeSockets = new Set();
 const SERVER_STARTUP_TIMEOUT_MS = 30_000;
@@ -1249,7 +1258,9 @@ function buildMobileTextFromOutputCells(output) {
         ? collectMobileTextFromValue(value)
         : String(value == null ? '' : value);
       const normalized = normalizeMobileText(text);
-      if (!normalized || seenText.has(normalized)) return '';
+      if (!normalized || isManualPlaceholderValue(normalized) || seenText.has(normalized)) {
+        return '';
+      }
       seenText.add(normalized);
       return normalized;
     })
@@ -1260,7 +1271,13 @@ function buildMobileTextFromOutputCells(output) {
 function resolveMobileSummaryResultText(summary, fallbackStatusText = '') {
   const source = asPlainObject(summary);
   const direct = normalizeMobileText(source.resultText);
-  if (direct && !mobileValueContainsAttachment(direct)) return direct;
+  if (
+    direct &&
+    !isManualPlaceholderValue(direct) &&
+    !mobileValueContainsAttachment(direct)
+  ) {
+    return direct;
+  }
   const cellsText = buildMobileTextFromOutputCells(source.output);
   if (cellsText) return cellsText;
   const statusText = normalizeMobileText(fallbackStatusText);
@@ -1429,14 +1446,22 @@ function looksLikeGeneratedMediaFileName(value) {
 async function enrichMobileOutputCellsWithCompletedMediaJobs(
   output = {},
   definitionRecord = null,
+  run = null,
 ) {
   const normalizedOutput = asPlainObject(output);
   const cells = asPlainObject(normalizedOutput.cells);
   const mediaCellRefs = Object.entries(cells)
     .map(([cellRef, value]) => {
       const [sheetId, cellId] = String(cellRef || '').split(':');
-      const fileName = normalizeMobileText(value);
-      return sheetId && cellId && looksLikeGeneratedMediaFileName(fileName)
+      const attachment = parseAttachmentSourceValue(value);
+      const fileName = normalizeMobileText(
+        attachment && attachment.name ? attachment.name : value,
+      );
+      const isPendingGeneratedAttachment =
+        attachment &&
+        (attachment.pending === true ||
+          normalizeMobileText(attachment.artifactStatus).toLowerCase() === 'generating');
+      return sheetId && cellId && (isPendingGeneratedAttachment || looksLikeGeneratedMediaFileName(fileName))
         ? {
             cellRef,
             sheetId,
@@ -1450,11 +1475,17 @@ async function enrichMobileOutputCellsWithCompletedMediaJobs(
 
   const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
   const sourceWorkbookId = normalizeMobileText(metadata.sourceWorkbookId);
-  if (!sourceWorkbookId) return normalizedOutput;
+  const runScopedWorkbookId = normalizeMobileText(run && run._id)
+    ? `virtual-formula-run:${normalizeMobileText(run && run._id)}`
+    : '';
+  const acceptedWorkbookIds = new Set(
+    [sourceWorkbookId, runScopedWorkbookId].filter(Boolean),
+  );
+  if (!acceptedWorkbookIds.size) return normalizedOutput;
 
   const jobs = await Jobs.find(
     {
-      type: 'ai.generate_image',
+      type: { $in: ['ai.generate_image', 'ai.request_chat'] },
       status: JOB_STATUS.COMPLETED,
     },
     { sort: { updatedAt: -1, createdAt: -1 }, limit: 100 },
@@ -1465,7 +1496,7 @@ async function enrichMobileOutputCellsWithCompletedMediaJobs(
     const match = jobs.find((job) => {
       const payload = asPlainObject(job && job.payload);
       const queueMeta = asPlainObject(payload.queueMeta);
-      if (normalizeMobileText(queueMeta.sheetDocumentId) !== sourceWorkbookId) return false;
+      if (!acceptedWorkbookIds.has(normalizeMobileText(queueMeta.sheetDocumentId))) return false;
       if (normalizeMobileText(queueMeta.activeSheetId) !== ref.sheetId) return false;
       if (normalizeMobileText(queueMeta.sourceCellId).toUpperCase() !== ref.cellId) return false;
       return true;
@@ -1475,13 +1506,6 @@ async function enrichMobileOutputCellsWithCompletedMediaJobs(
     const result = normalizeMobileText(hydratedJob && hydratedJob.result);
     const attachment = parseAttachmentSourceValue(result);
     if (!attachment) continue;
-    if (
-      ref.fileName &&
-      normalizeMobileText(attachment.name) &&
-      normalizeMobileText(attachment.name) !== ref.fileName
-    ) {
-      continue;
-    }
     nextCells[ref.cellRef] = result;
   }
 
@@ -2323,8 +2347,9 @@ async function loadLatestCompletedEvalArtifacts(runId) {
 
 async function summarizeCompletedRunForMobile(run, rootCellRef) {
   const hydratedRun = await hydrateVirtualFormulaRunRecord(run);
+  const projectedResultPatch = await getVirtualFormulaRunProjectedResultPatch(hydratedRun);
   const patchSummary = summarizeResultPatch(
-    asPlainObject(hydratedRun && hydratedRun.resultPatch),
+    projectedResultPatch,
     rootCellRef,
   );
   const runId = normalizeMobileText(hydratedRun && hydratedRun._id);
@@ -2386,6 +2411,23 @@ async function summarizeCompletedRunForMobile(run, rootCellRef) {
     ...patchSummary,
     output: outputWithRuntime,
   };
+}
+
+async function loadMobileRunOperationTimeline(runId, rpcContext = SYSTEM_METHOD_CONTEXT) {
+  const normalizedRunId = normalizeMobileText(runId);
+  if (!normalizedRunId) return [];
+  try {
+    return await listOperationTimeline(
+      {
+        ownerType: 'mobile-run',
+        runId: normalizedRunId,
+      },
+      { limit: 50 },
+      rpcContext,
+    );
+  } catch (_error) {
+    return [];
+  }
 }
 
 function formatPortableRef(ref) {
@@ -2772,6 +2814,7 @@ function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []
     const target = asPlainObject(output.target);
     const selectedCells = selectMobileOutputCellsForTarget(outputCells, target);
     const selectedText = buildMobileTextFromOutputCells({ cells: selectedCells });
+    const fallbackText = normalizeMobileText(resultText);
     const selectedFiles = filterMobileFilesForOutputCells(files, selectedCells);
     const kind =
       normalizeMobileText(mobile.kind || output.type || output.kind).toLowerCase() ||
@@ -2780,7 +2823,7 @@ function buildMobileResultOutputs(definitionRecord, resultText, resultFiles = []
       id: normalizeMobileText(output.id) || `output-${index + 1}`,
       label: normalizeMobileText(output.name || output.label) || `Output ${index + 1}`,
       kind,
-      text: selectedText || (index === 0 ? normalizeMobileText(resultText) : ''),
+      text: selectedText || (index === 0 && !isManualPlaceholderValue(fallbackText) ? fallbackText : ''),
       files: selectedFiles.length ? selectedFiles : index === 0 && !Object.keys(outputCells).length ? files : [],
     };
   });
@@ -2975,6 +3018,15 @@ async function derivePortableExecutionFromSourceWorkbook(
       : {};
   const metadata = asPlainObject(definitionRecord && definitionRecord.metadata);
   const defaults = asPlainObject(definition.defaults);
+  if (mobileDefinitionHasPortableWorkbookSnapshot(definitionRecord)) {
+    return {
+      sourceWorkbookId: normalizeMobileText(metadata.sourceWorkbookId),
+      sourceWorkbookPresent: true,
+      hasRunnableOutputTarget: true,
+      reason: '',
+      usesPortableWorkbookSnapshot: true,
+    };
+  }
   const sourceWorkbookId = normalizeMobileText(metadata.sourceWorkbookId);
   if (!sourceWorkbookId) return null;
   const sourceWorkbookDoc = await invokeMethodWithContext(
@@ -3130,12 +3182,15 @@ async function seedInvocationResourceBindings(
   if (!requiredRoles.length || !extractedEntries.length) {
     return {
       bindingEntries: [],
+      snapshotResources: [],
     };
   }
+  const targetSheetDocumentId = normalizeMobileText(sheetDocumentId);
 
   const activeSheetId = 'sheet-1';
   const cells = {};
   const bindingEntries = [];
+  const snapshotResources = [];
 
   for (const [index, role] of requiredRoles.entries()) {
     const roleId = normalizeMobileText(role && role.id);
@@ -3150,7 +3205,7 @@ async function seedInvocationResourceBindings(
     cells[cellId] = await compactWorkbookCellRecordPayload(
       buildInvocationAttachmentCellRecord(file),
       {
-        sheetDocumentId: String(sheetDocumentId || '').trim(),
+        sheetDocumentId: targetSheetDocumentId,
         sheetId: activeSheetId,
         cellId,
         scope: 'mobile-resource-binding',
@@ -3165,10 +3220,26 @@ async function seedInvocationResourceBindings(
         mimeType: normalizeMobileText(file && file.mimeType),
       },
     });
+    snapshotResources.push({
+      roleId,
+      bindingType: 'cell-attachment',
+      localSheetId: activeSheetId,
+      localCellId: cellId,
+      cell: cells[cellId],
+      file: {
+        name: normalizeMobileText(file && file.name) || 'attachment',
+        mimeType: normalizeMobileText(file && file.mimeType) || 'application/octet-stream',
+        size: Number(file && file.size) || 0,
+        binaryArtifactId: normalizeMobileText(file && file.binaryArtifactId),
+        contentArtifactId: normalizeMobileText(file && file.contentArtifactId),
+        downloadUrl: normalizeMobileText(file && file.downloadUrl),
+        previewUrl: normalizeMobileText(file && file.previewUrl),
+      },
+    });
   }
 
-  if (Object.keys(cells).length) {
-    await invokeMethodWithContext(rpcContext, 'sheets.saveWorkbook', sheetDocumentId, {
+  if (targetSheetDocumentId && Object.keys(cells).length) {
+    await invokeMethodWithContext(rpcContext, 'sheets.saveWorkbook', targetSheetDocumentId, {
       sheets: {
         [activeSheetId]: {
           cells,
@@ -3179,7 +3250,20 @@ async function seedInvocationResourceBindings(
 
   return {
     bindingEntries,
+    snapshotResources,
   };
+}
+
+function mobileDefinitionHasPortableWorkbookSnapshot(definitionRecord) {
+  const definition =
+    definitionRecord && definitionRecord.definition && typeof definitionRecord.definition === 'object'
+      ? definitionRecord.definition
+      : {};
+  const defaults = asPlainObject(definition.defaults);
+  return !!(
+    defaults.portableWorkbookSnapshot &&
+    typeof defaults.portableWorkbookSnapshot === 'object'
+  );
 }
 
 async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
@@ -3257,8 +3341,9 @@ async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
           ? normalizeMobileRuntimeDefinitionRecord(imported.definition)
           : null;
       })();
+  const invocationSheetDocumentId = normalizeMobileText(options.sheetDocumentId);
   const bindingContext = await seedInvocationResourceBindings(
-    normalizeMobileText(options.sheetDocumentId),
+    invocationSheetDocumentId,
     asPlainObject(options.extractedFiles),
     definition,
     rpcContext,
@@ -3295,6 +3380,7 @@ async function ensureMobileVirtualFormulaInstallation(payload, options = {}) {
   return {
     definition,
     installation,
+    bindingContext,
     requirements: imported && imported.requirements
       ? imported.requirements
       : buildInstallRequirements(definition),
@@ -3448,14 +3534,6 @@ async function resolveRuntimeWorkbookAvailability(
   };
 }
 
-async function createMobileInvocationSheet(
-  title,
-  rpcContext = SYSTEM_METHOD_CONTEXT,
-) {
-  const name = normalizeMobileText(title) || 'Mobile Automation Run';
-  return invokeMethodWithContext(rpcContext, 'sheets.create', `Mobile Run: ${name}`);
-}
-
 function isVirtualFormulaRunWaitingOnAI(run) {
   const source = run && typeof run === 'object' ? run : {};
   const waitingOn = Array.isArray(source.waitingOn) ? source.waitingOn : [];
@@ -3488,7 +3566,8 @@ async function hasAIJobForVirtualFormulaRun(run) {
     },
   );
   if (exactJob && exactJob._id) return true;
-  const sheetDocumentId = normalizeMobileText(run && run.sheetDocumentId);
+  const sheetDocumentId =
+    normalizeMobileText(run && run.sheetDocumentId) || `virtual-formula-run:${runId}`;
   if (!sheetDocumentId) return false;
   const candidateJobs = await Jobs.find(
     {
@@ -3532,15 +3611,19 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         metadata.sourceSheetId,
     ) || 'sheet-1';
   const rootCellId = 'A1';
-  const sheetDocumentId =
-    normalizeMobileText(installResult && installResult.invocationSheetDocumentId) ||
-    (await createMobileInvocationSheet(
-      normalizeMobileText(automation.title || automation.slug) || definition.name,
-    ));
+  const sheetDocumentId = normalizeMobileText(
+    installResult && installResult.invocationSheetDocumentId,
+  );
+  const usesPortableWorkbookSnapshot = mobileDefinitionHasPortableWorkbookSnapshot(definitionRecord);
+  if (!sheetDocumentId && !usesPortableWorkbookSnapshot) {
+    throw new Error('Mobile virtual formula run is missing an invocation host');
+  }
   const rootCellRef = `${activeSheetId}:${rootCellId}`;
   let shouldCleanupSheet = false;
 
   try {
+    const inputPayload = await buildMobileInputCandidates(payload, definitionRecord);
+    const bindingContext = asPlainObject(installResult && installResult.bindingContext);
     const run = await invokeMethod('virtualFormulas.createRun', {
       definitionId: normalizeMobileText(definition.id),
       installationId: normalizeMobileText(installationRecord && installationRecord._id),
@@ -3548,9 +3631,13 @@ async function runVirtualFormulaForMobile(payload, installResult) {
       activeSheetId,
       rootCellId,
       invocationFormula: `=${normalizeMobileText(definition.name || automation.slug || 'automation')}()`,
+      snapshot: {
+        resources: Array.isArray(bindingContext.snapshotResources)
+          ? bindingContext.snapshotResources
+          : [],
+      },
     });
 
-    const inputPayload = await buildMobileInputCandidates(payload, definitionRecord);
     await VirtualFormulaRuns.updateAsync(run._id, {
       $set: {
         invocationArgs: inputPayload.invocationArgs,
@@ -3616,6 +3703,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
     summary.output = await enrichMobileOutputCellsWithCompletedMediaJobs(
       summary.output,
       definitionRecord,
+      latestRun,
     );
     const attachmentResult =
       (await buildMobileAttachmentResult(summary.resultText, summary.output)) ||
@@ -3649,7 +3737,9 @@ async function runVirtualFormulaForMobile(payload, installResult) {
     }
     const summaryText =
       resolveMobileSummaryResultText(summary, latestRun && latestRun.statusText) ||
-      buildMobileTextFromRunResultPatch(latestRun);
+      buildMobileTextFromOutputCells(
+        asPlainObject(await getVirtualFormulaRunProjectedResultPatch(latestRun)),
+      );
     const statusText = normalizeMobileText(latestRun && latestRun.statusText);
     if (!summaryText && looksLikeStepLabel(statusText)) {
       shouldCleanupSheet = true;
@@ -3668,7 +3758,7 @@ async function runVirtualFormulaForMobile(payload, installResult) {
         VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
       ),
       statusText: normalizeMobileText(summary.statusText) || statusText,
-      resultPatch: asPlainObject(latestRun && latestRun.resultPatch),
+      resultPatch: await getVirtualFormulaRunProjectedResultPatch(latestRun),
       run: latestRun,
       usedRunner: 'virtual-formulas',
       resultText: attachmentResult
@@ -3704,19 +3794,71 @@ async function runVirtualFormulaForMobile(payload, installResult) {
   }
 }
 
+async function projectMobileRunTerminalStatusFromSteps(run) {
+  const sourceRun = asPlainObject(run);
+  const runId = normalizeMobileText(sourceRun._id);
+  if (!runId || !isActiveVirtualFormulaRunStatus(sourceRun)) return run;
+
+  const steps = await VirtualFormulaRunSteps.find(
+    { runId },
+    { sort: { sequence: 1, createdAt: 1 } },
+  ).fetchAsync();
+  if (!steps.length) return run;
+
+  const failedStep = steps.find(
+    (step) =>
+      normalizeMobileText(step && step.status).toLowerCase() ===
+      VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
+  );
+  if (failedStep) {
+    const message =
+      normalizeMobileText(failedStep.error) ||
+      normalizeMobileText(failedStep.statusText) ||
+      'Step failed';
+    return {
+      ...sourceRun,
+      status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
+      statusText: message,
+      error: message,
+      currentStepId: normalizeMobileText(failedStep.stepId),
+      waitingOn: [],
+      failedAt: sourceRun.failedAt || new Date(),
+    };
+  }
+
+  const allStepsCompleted = steps.every(
+    (step) =>
+      normalizeMobileText(step && step.status).toLowerCase() ===
+      VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+  );
+  const finalizeStep =
+    steps.find((step) => normalizeMobileText(step && step.kind) === 'finalize') ||
+    steps.find((step) => normalizeMobileText(step && step.stepId) === 'finalize') ||
+    null;
+  const finalizeCompleted =
+    finalizeStep &&
+    normalizeMobileText(finalizeStep.status).toLowerCase() ===
+      VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED;
+  const resultPatch = await getVirtualFormulaRunProjectedResultPatch(sourceRun);
+  if (!allStepsCompleted && !(finalizeCompleted && Object.keys(asPlainObject(resultPatch)).length)) {
+    return run;
+  }
+
+  return {
+    ...sourceRun,
+    status: VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED,
+    statusText: normalizeMobileText(sourceRun.statusText) || 'Completed',
+    currentStepId: '',
+    waitingOn: [],
+    completedAt: sourceRun.completedAt || new Date(),
+  };
+}
+
 async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONTEXT) {
   const normalizedRunId = String(runId || '').trim();
   const authenticatedUserId = normalizeMobileText(rpcContext && rpcContext.userId);
   const existingRun = await VirtualFormulaRuns.findByIdAsync(normalizedRunId);
-  let run = existingRun;
-  if (run && run._id) {
-    try {
-      const reconciled = await invokeMethod('virtualFormulas.reconcileRun', normalizedRunId);
-      if (reconciled && reconciled._id) {
-        run = reconciled;
-      }
-    } catch (_error) {}
-  }
+  let run = await projectMobileRunTerminalStatusFromSteps(existingRun);
   if (!run) {
     throw new Error('Mobile automation run was not found');
   }
@@ -3731,21 +3873,19 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
     isVirtualFormulaRunWaitingOnAI(run) &&
     !(await hasAIJobForVirtualFormulaRun(run))
   ) {
-    await VirtualFormulaRuns.updateAsync(run._id, {
-      $set: {
-        status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
-        statusText: 'Mobile runtime AI job was not queued',
-        error: 'Mobile runtime AI job was not queued',
-        waitingOn: [],
-        failedAt: new Date(),
-      },
-    });
-    run = await VirtualFormulaRuns.findByIdAsync(run._id);
+    run = {
+      ...asPlainObject(run),
+      status: VIRTUAL_FORMULA_RUN_STATUSES.FAILED,
+      statusText: 'Mobile runtime AI job was not queued',
+      error: 'Mobile runtime AI job was not queued',
+      waitingOn: [],
+      failedAt: run.failedAt || new Date(),
+    };
   }
 
   const status = normalizeVirtualFormulaRunStatus(run);
   if (isVirtualFormulaRunStatus(run, VIRTUAL_FORMULA_RUN_STATUSES.FAILED)) {
-    await cleanupMobileRunSheetById(run.sheetDocumentId);
+    const operationTimeline = await loadMobileRunOperationTimeline(run._id, rpcContext);
     return {
       ok: false,
       runId: String(run._id || ''),
@@ -3753,6 +3893,7 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
       statusText: normalizeMobileText(run.statusText),
       error: normalizeMobileText(run.error) || normalizeMobileText(run.statusText) || 'Automation failed',
       resultText: '',
+      operationTimeline,
       output: {},
     };
   }
@@ -3763,6 +3904,7 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
           'definition.id': normalizeMobileText(run.definitionId),
         })
       : null;
+    const operationTimeline = await loadMobileRunOperationTimeline(run._id, rpcContext);
     return {
       ok: true,
       runId: String(run._id || ''),
@@ -3770,6 +3912,7 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
       statusText: normalizeMobileText(run.statusText) || 'Running automation',
       resultText: '',
       resultOutputs: buildExpectedMobileResultOutputs(definitionRecord),
+      operationTimeline,
       output: {},
     };
   }
@@ -3783,25 +3926,29 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
   summary.output = await enrichMobileOutputCellsWithCompletedMediaJobs(
     summary.output,
     definitionRecord,
+    run,
   );
+  const projectedResultPatch = await getVirtualFormulaRunProjectedResultPatch(run);
   const summaryText =
     resolveMobileSummaryResultText(summary, run && run.statusText) ||
-    buildMobileTextFromRunResultPatch(run);
+    buildMobileTextFromOutputCells(asPlainObject(projectedResultPatch));
   const attachmentResult =
     (await buildMobileAttachmentResult(summary.resultText, summary.output)) ||
     (await buildMobileAttachmentResultFromOutput(summary.output));
   if (attachmentResult && attachmentResult.pending) {
+    const operationTimeline = await loadMobileRunOperationTimeline(run._id, rpcContext);
     return {
       ok: true,
       runId: String(run._id || ''),
       status: VIRTUAL_FORMULA_RUN_STATUSES.WAITING,
       statusText: normalizeMobileText(attachmentResult.statusText) || 'Generating attachment',
       resultText: '',
+      operationTimeline,
       output: attachmentResult.output,
     };
   }
   if (attachmentResult && attachmentResult.failed) {
-    await cleanupMobileRunSheetById(run.sheetDocumentId);
+    const operationTimeline = await loadMobileRunOperationTimeline(run._id, rpcContext);
     return {
       ok: false,
       runId: String(run._id || ''),
@@ -3812,10 +3959,11 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
         normalizeMobileText(attachmentResult.statusText) ||
         'Attachment generation failed',
       resultText: '',
+      operationTimeline,
       output: attachmentResult.output,
     };
   }
-  await cleanupMobileRunSheetById(run.sheetDocumentId);
+  const operationTimeline = await loadMobileRunOperationTimeline(run._id, rpcContext);
   return {
     ok: Object.prototype.hasOwnProperty.call(summary, 'ok') ? summary.ok !== false : true,
     runId: String(run._id || ''),
@@ -3824,7 +3972,8 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
     resultText: attachmentResult
       ? normalizeMobileText(attachmentResult.resultText) || summaryText
       : summaryText,
-    resultPatch: asPlainObject(run && run.resultPatch),
+    resultPatch: projectedResultPatch,
+    operationTimeline,
     resultFileUrl: attachmentResult ? attachmentResult.resultFileUrl : '',
     resultFileName: attachmentResult ? attachmentResult.resultFileName : '',
     resultFiles:
@@ -3848,6 +3997,64 @@ async function buildMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONT
         }
       : summary.output,
   };
+}
+
+function getMobileRunStatusCacheKey(runId, rpcContext = SYSTEM_METHOD_CONTEXT) {
+  return [
+    normalizeMobileText(rpcContext && rpcContext.userId),
+    String(runId || '').trim(),
+  ].join(':');
+}
+
+function cloneMobileRunStatusResult(result) {
+  if (!result || typeof result !== 'object') return result;
+  return JSON.parse(JSON.stringify(result));
+}
+
+function pruneMobileRunStatusCache(now = Date.now()) {
+  if (mobileRunStatusCache.size <= 1_000) return;
+  for (const [key, entry] of mobileRunStatusCache.entries()) {
+    if (!entry || entry.expiresAt <= now || mobileRunStatusCache.size > 1_000) {
+      mobileRunStatusCache.delete(key);
+    }
+    if (mobileRunStatusCache.size <= 1_000) break;
+  }
+}
+
+async function buildCachedMobileRunStatusResult(runId, rpcContext = SYSTEM_METHOD_CONTEXT) {
+  const cacheKey = getMobileRunStatusCacheKey(runId, rpcContext);
+  const now = Date.now();
+  const cached = mobileRunStatusCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cloneMobileRunStatusResult(cached.value);
+  }
+  const inflight = mobileRunStatusInflight.get(cacheKey);
+  if (inflight) {
+    return cloneMobileRunStatusResult(await inflight);
+  }
+
+  const promise = buildMobileRunStatusResult(runId, rpcContext)
+    .then((result) => {
+      const status = String(result && result.status ? result.status : '').trim().toLowerCase();
+      const terminal =
+        status === VIRTUAL_FORMULA_RUN_STATUSES.COMPLETED ||
+        status === VIRTUAL_FORMULA_RUN_STATUSES.FAILED;
+      mobileRunStatusCache.set(cacheKey, {
+        expiresAt:
+          Date.now() +
+          (terminal
+            ? MOBILE_RUN_STATUS_TERMINAL_CACHE_TTL_MS
+            : MOBILE_RUN_STATUS_ACTIVE_CACHE_TTL_MS),
+        value: cloneMobileRunStatusResult(result),
+      });
+      pruneMobileRunStatusCache();
+      return result;
+    })
+    .finally(() => {
+      mobileRunStatusInflight.delete(cacheKey);
+    });
+  mobileRunStatusInflight.set(cacheKey, promise);
+  return cloneMobileRunStatusResult(await promise);
 }
 
 async function runPortableExecutionForMobile(
@@ -4098,61 +4305,52 @@ async function buildMobileAutomationResult(
 ) {
   const request = asPlainObject(payload);
   const { extractedFiles } = await extractMobileFiles(request);
-  const tempSheetDocumentId = await createMobileInvocationSheet(
-    normalizeMobileText(asPlainObject(request.automation).title || asPlainObject(request.automation).slug) ||
-      'Mobile Automation Run',
+  const installResult = await ensureMobileVirtualFormulaInstallation(request, {
+    extractedFiles,
+    rpcContext,
+  });
+  await ensureAutomationChannelDependenciesReady(installResult.requirements, rpcContext);
+  const definitionRecord = installResult.definition;
+  const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
+  const runtimeAvailability = needsRuntimeWorkbook
+    ? await resolveRuntimeWorkbookAvailability(definitionRecord, rpcContext)
+    : {
+        sourceWorkbookPresent: true,
+        hasRunnableOutputTarget: true,
+        reason: '',
+      };
+
+  if (
+    runtimeAvailability.sourceWorkbookPresent &&
+    runtimeAvailability.hasRunnableOutputTarget &&
+    mobileDefinitionHasPortableWorkbookSnapshot(definitionRecord)
+  ) {
+    return runVirtualFormulaForMobile(
+      {
+        ...request,
+        mobileUserId: normalizeMobileText(rpcContext && rpcContext.userId),
+      },
+      {
+        ...installResult,
+        invocationSheetDocumentId: '',
+        invocationHost: null,
+      },
+    );
+  }
+
+  const portableResult = await runPortableExecutionForMobile(
+    request,
+    installResult,
     rpcContext,
   );
-  let shouldCleanupTempSheet = true;
-  try {
-    const installResult = await ensureMobileVirtualFormulaInstallation(request, {
-      sheetDocumentId: tempSheetDocumentId,
-      extractedFiles,
-      rpcContext,
-    });
-    await ensureAutomationChannelDependenciesReady(installResult.requirements, rpcContext);
-    const definitionRecord = installResult.definition;
-    const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(definitionRecord);
-    const runtimeAvailability = needsRuntimeWorkbook
-      ? await resolveRuntimeWorkbookAvailability(definitionRecord, rpcContext)
-      : {
-          sourceWorkbookPresent: true,
-          hasRunnableOutputTarget: true,
-          reason: '',
-        };
-
-    if (runtimeAvailability.sourceWorkbookPresent && runtimeAvailability.hasRunnableOutputTarget) {
-      shouldCleanupTempSheet = false;
-      return runVirtualFormulaForMobile(
-        {
-          ...request,
-          mobileUserId: normalizeMobileText(rpcContext && rpcContext.userId),
-        },
-        {
-          ...installResult,
-          invocationSheetDocumentId: tempSheetDocumentId,
-        },
-      );
-    }
-
-    const portableResult = await runPortableExecutionForMobile(
-      request,
-      installResult,
-      rpcContext,
-    );
-    if (portableResult) {
-      return portableResult;
-    }
-
-    const fallbackReason =
-      runtimeAvailability.reason ||
-      'Virtual formula runtime workbook is not directly runnable on this backend';
-    return runMobileAutomationViaPrompt(request, installResult, fallbackReason);
-  } finally {
-    if (shouldCleanupTempSheet) {
-      await cleanupMobileRunSheetById(tempSheetDocumentId);
-    }
+  if (portableResult) {
+    return portableResult;
   }
+
+  const fallbackReason =
+    runtimeAvailability.reason ||
+    'Virtual formula runtime workbook is not directly runnable on this backend';
+  return runMobileAutomationViaPrompt(request, installResult, fallbackReason);
 }
 
 async function buildInstalledAutomationRunResult(
@@ -4182,18 +4380,8 @@ async function buildInstalledAutomationRunResult(
   const requirements = buildInstallRequirements(normalizedDefinition);
   await ensureAutomationChannelDependenciesReady(requirements, rpcContext);
   const { extractedFiles } = await extractMobileFiles(request);
-  const tempSheetDocumentId = await createMobileInvocationSheet(
-    normalizeMobileText(request.automationTitle) ||
-      normalizeMobileText(
-        normalizedDefinition &&
-          normalizedDefinition.definition &&
-          normalizedDefinition.definition.name,
-      ) ||
-      'Automation Run',
-    rpcContext,
-  );
   const bindingContext = await seedInvocationResourceBindings(
-    tempSheetDocumentId,
+    '',
     asPlainObject(extractedFiles),
     normalizedDefinition,
     rpcContext,
@@ -4217,32 +4405,71 @@ async function buildInstalledAutomationRunResult(
       : [],
   });
 
-  return runVirtualFormulaForMobile(
-    {
-      ...request,
-      mobileUserId: normalizeMobileText(rpcContext && rpcContext.userId),
-      automation: {
-        id: definitionId,
-        slug: normalizeMobileText(
+  const runPayload = {
+    ...request,
+    mobileUserId: normalizeMobileText(rpcContext && rpcContext.userId),
+    automation: {
+      id: definitionId,
+      slug: normalizeMobileText(
+        normalizedDefinition &&
+          normalizedDefinition.manifest &&
+          normalizedDefinition.manifest.id,
+      ),
+      title: normalizeMobileText(request.automationTitle) ||
+        normalizeMobileText(
           normalizedDefinition &&
-            normalizedDefinition.manifest &&
-            normalizedDefinition.manifest.id,
+            normalizedDefinition.definition &&
+            normalizedDefinition.definition.name,
         ),
-        title: normalizeMobileText(request.automationTitle) ||
-          normalizeMobileText(
-            normalizedDefinition &&
-              normalizedDefinition.definition &&
-              normalizedDefinition.definition.name,
-          ),
+    },
+  };
+  const installResult = {
+    definition: normalizedDefinition,
+    installation,
+    bindingContext,
+    requirements,
+  };
+  const needsRuntimeWorkbook = definitionNeedsRuntimeWorkbook(normalizedDefinition);
+  const runtimeAvailability = needsRuntimeWorkbook
+    ? await resolveRuntimeWorkbookAvailability(normalizedDefinition, rpcContext)
+    : {
+        sourceWorkbookPresent: true,
+        hasRunnableOutputTarget: true,
+        reason: '',
+      };
+
+  if (
+    runtimeAvailability.sourceWorkbookPresent &&
+    runtimeAvailability.hasRunnableOutputTarget &&
+    mobileDefinitionHasPortableWorkbookSnapshot(normalizedDefinition)
+  ) {
+    return runVirtualFormulaForMobile(
+      runPayload,
+      {
+        ...installResult,
+        invocationSheetDocumentId: '',
+        invocationHost: null,
       },
-    },
-    {
-      definition: normalizedDefinition,
-      installation,
-      requirements,
-      invocationSheetDocumentId: tempSheetDocumentId,
-    },
+    );
+  }
+
+  const portableResult = await runPortableExecutionForMobile(
+    runPayload,
+    installResult,
+    rpcContext,
   );
+  if (portableResult) {
+    return portableResult;
+  }
+
+  const error = new Error(
+    runtimeAvailability.reason ||
+      'Installed automation runtime workbook is unavailable',
+  );
+  error.statusCode = 409;
+  error.error = 'mobile-automation-runtime-unavailable';
+  error.reason = error.message;
+  throw error;
 }
 
 async function resolveRuntimeFormulaRunDefinition(payload, rpcContext) {
@@ -4316,14 +4543,18 @@ async function buildRuntimeFormulaEndpointRunResult(
     ) ||
     normalizeMobileText(asPlainObject(normalizedDefinition.metadata).sourceSheetId) ||
     'sheet-1';
-  const tempSheetDocumentId = await createMobileInvocationSheet(
-    normalizeMobileText(request.title || definition.title || definition.name) ||
-      'Runtime Formula Run',
-    rpcContext,
-  );
+  if (!mobileDefinitionHasPortableWorkbookSnapshot(normalizedDefinition)) {
+    const error = new Error(
+      'Runtime formula endpoint requires a self-contained portable workbook snapshot',
+    );
+    error.statusCode = 409;
+    error.error = 'runtime-formula-portable-snapshot-required';
+    error.reason = error.message;
+    throw error;
+  }
   const { extractedFiles } = await extractMobileFiles(request);
   const bindingContext = await seedInvocationResourceBindings(
-    tempSheetDocumentId,
+    '',
     extractedFiles,
     normalizedDefinition,
     rpcContext,
@@ -4363,11 +4594,16 @@ async function buildRuntimeFormulaEndpointRunResult(
     {
       definitionId,
       installationId: normalizeMobileText(installation && installation._id),
-      sheetDocumentId: tempSheetDocumentId,
+      sheetDocumentId: '',
       activeSheetId,
       rootCellId,
       invocationFormula,
       triggerKind: 'api',
+      snapshot: {
+        resources: Array.isArray(bindingContext.snapshotResources)
+          ? bindingContext.snapshotResources
+          : [],
+      },
     },
   );
   await VirtualFormulaRuns.updateAsync(run._id, {
@@ -4391,7 +4627,7 @@ async function buildRuntimeFormulaEndpointRunResult(
     ok: true,
     definitionId,
     installationId: normalizeMobileText(installation && installation._id),
-    sheetDocumentId: tempSheetDocumentId,
+    sheetDocumentId: '',
     runId: normalizeMobileText(normalizedRun && normalizedRun._id),
     status: normalizeVirtualFormulaRunStatus(normalizedRun),
     statusText: normalizeMobileText(normalizedRun && normalizedRun.statusText),
@@ -4626,7 +4862,7 @@ app.post('/api/assistant/create-workbook', requireAppAuth, async (req, res) => {
 
 app.get('/api/mobile/automations/runs/:runId', requireAppAuth, async (req, res) => {
   try {
-    const result = await buildMobileRunStatusResult(
+    const result = await buildCachedMobileRunStatusResult(
       req.params.runId,
       buildRpcContextFromRequest(req),
     );
@@ -4847,6 +5083,7 @@ async function main() {
   });
   server.listen(PORT, BIND_IP, () => {
     workbookWss = setupWorkbookWebSocketServer(server);
+    callerLiveWss = setupCallerLiveWebSocketServer(server);
     logOperationalEvent('info', 'web', 'startup.ready', {
       pid: process.pid,
       marker: SERVER_STARTUP_MARKER,
@@ -4913,6 +5150,22 @@ function shutdownServer(signal) {
         } catch (_error) {}
       });
       workbookWss.close(() => {
+        finishOne();
+      });
+    } catch (_error) {
+      finishOne();
+    }
+  }
+
+  if (callerLiveWss && typeof callerLiveWss.close === 'function') {
+    pending += 1;
+    try {
+      callerLiveWss.clients.forEach((client) => {
+        try {
+          client.close();
+        } catch (_error) {}
+      });
+      callerLiveWss.close(() => {
         finishOne();
       });
     } catch (_error) {

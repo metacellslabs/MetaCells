@@ -278,6 +278,94 @@ test('sheets.repairStuckCells marks non-final AI cells stale and cancels active 
   }
 });
 
+test('sheets.one recovers timed-out media attachment from final failed job error', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'Recover timed out media attachment error',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        C4: {
+          source: '=VIDEO("animate image",@B4)',
+          value: '',
+          displayValue: '',
+          state: 'stale',
+          sourceVersion: 1,
+        },
+      },
+    },
+  };
+  const timeoutAttachment =
+    '__ATTACHMENT__:{"name":"animate-image.mp4","type":"video/mp4","content":"","generated":true,"pending":false,"error":"Timed out waiting for job job-video-1","contentArtifactId":""}';
+  const providerError =
+    'Video provider returned no downloadable video URI (raiMediaFilteredReasons=["Reference image blocked"])';
+
+  try {
+    await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+    const runtimeWorkbook = createEmptyWorkbook();
+    runtimeWorkbook.tabs = workbook.tabs;
+    runtimeWorkbook.activeTabId = workbook.activeTabId;
+    runtimeWorkbook.sheets = {
+      'sheet-1': {
+        name: 'Sheet 1',
+        cells: {
+          C4: {
+            source: '=VIDEO("animate image",@B4)',
+            value: timeoutAttachment,
+            displayValue: 'animate-image.mp4',
+            state: 'error',
+            sourceVersion: 1,
+            computedVersion: 1,
+            dependencyVersion: 1,
+          },
+        },
+      },
+    };
+    await applyRuntimeWorkbookMutation({
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      nextWorkbook: runtimeWorkbook,
+      suppressEvents: true,
+    });
+    await Jobs.insertAsync({
+      _id: 'job-video-1',
+      type: 'ai.generate_video',
+      status: JOB_STATUS.FAILED,
+      lastError: providerError,
+      payload: {
+        queueMeta: {
+          sheetDocumentId,
+          activeSheetId: 'sheet-1',
+          sourceCellId: 'C4',
+          formulaKind: 'video',
+        },
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      completedAt: new Date(),
+    });
+
+    const sheet = await invokeMethod('sheets.one', sheetDocumentId);
+    const cell = sheet.workbook.sheets['sheet-1'].cells.C4;
+    const attachment = parseAttachmentSourceValue(cell.value || cell.source || '');
+    assert.ok(attachment);
+    assert.equal(attachment.error, providerError);
+    assert.equal(cell.state, 'error');
+  } finally {
+    await Jobs.removeAsync({
+      'payload.queueMeta.sheetDocumentId': sheetDocumentId,
+    });
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
 test('computeGrid runtime patch externalizes long text payloads for explicit target cells', async () => {
   await connectTestDb();
 

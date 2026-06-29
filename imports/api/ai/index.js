@@ -677,6 +677,166 @@ function getProviderVideoGenerationConfig(provider) {
   };
 }
 
+function extractGeminiVeoVideoUri(operation) {
+  const response = operation && typeof operation === 'object' ? operation.response : null;
+  const generateVideoResponse =
+    response && typeof response === 'object' ? response.generateVideoResponse : null;
+  const generatedSamples = Array.isArray(generateVideoResponse?.generatedSamples)
+    ? generateVideoResponse.generatedSamples
+    : [];
+  const sampleUri = String(generatedSamples[0]?.video?.uri || '').trim();
+  if (sampleUri) return sampleUri;
+
+  const generatedVideos = Array.isArray(response?.generatedVideos)
+    ? response.generatedVideos
+    : Array.isArray(response?.generated_videos)
+      ? response.generated_videos
+      : [];
+  return String(generatedVideos[0]?.video?.uri || generatedVideos[0]?.video?.fileUri || '').trim();
+}
+
+const GEMINI_VEO_DURATION_SECONDS = [4, 6, 8];
+
+export function normalizeGeminiVeoDurationSeconds(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  const rounded = Math.round(numeric);
+  return GEMINI_VEO_DURATION_SECONDS.reduce((best, candidate) => (
+    Math.abs(candidate - rounded) < Math.abs(best - rounded) ? candidate : best
+  ), GEMINI_VEO_DURATION_SECONDS[0]);
+}
+
+export function buildGeminiVeoGenerationParameters({
+  videoConfig,
+  durationSeconds,
+  inferredDurationSeconds,
+  hasReferenceFrame = false,
+} = {}) {
+  const config = videoConfig && typeof videoConfig === 'object' ? videoConfig : {};
+  const parameters = {
+    aspectRatio: String(config.aspectRatio || '16:9').trim() || '16:9',
+  };
+  const requestedDurationSeconds =
+    Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0
+      ? Number(durationSeconds)
+      : Number.isFinite(Number(inferredDurationSeconds)) && Number(inferredDurationSeconds) > 0
+        ? Number(inferredDurationSeconds)
+        : Number.isFinite(Number(config.durationSeconds)) && Number(config.durationSeconds) > 0
+          ? Number(config.durationSeconds)
+          : Number.isFinite(Number(config.duration)) && Number(config.duration) > 0
+            ? Number(config.duration)
+            : null;
+  const normalizedDurationSeconds = normalizeGeminiVeoDurationSeconds(
+    hasReferenceFrame && !requestedDurationSeconds ? 8 : requestedDurationSeconds,
+  );
+  if (normalizedDurationSeconds) {
+    parameters.durationSeconds = normalizedDurationSeconds;
+  }
+  const configuredPersonGeneration = String(config.personGeneration || '').trim();
+  if (configuredPersonGeneration) {
+    parameters.personGeneration = configuredPersonGeneration;
+  } else if (hasReferenceFrame) {
+    parameters.personGeneration = 'allow_adult';
+  }
+  const resolution = String(config.resolution || '').trim();
+  if (resolution) {
+    parameters.resolution = resolution;
+  }
+  return parameters;
+}
+
+function summarizeGeminiVeoFilterDetails(response, generateVideoResponse) {
+  const details = [];
+  [
+    response,
+    generateVideoResponse,
+  ].forEach((source) => {
+    if (!source || typeof source !== 'object') return;
+    [
+      'raiMediaFilteredReasons',
+      'raiMediaFilteredReason',
+      'filteredReason',
+      'filterReason',
+      'finishReason',
+      'safetyFeedback',
+      'safetyRatings',
+    ].forEach((key) => {
+      if (!Object.prototype.hasOwnProperty.call(source, key)) return;
+      const value = source[key];
+      if (value === null || typeof value === 'undefined') return;
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      if (String(text || '').trim()) {
+        details.push(`${key}=${String(text).slice(0, 220)}`);
+      }
+    });
+  });
+  return details;
+}
+
+function summarizeGeminiVeoTerminalResponse(operation) {
+  const response = operation && typeof operation === 'object' ? operation.response : null;
+  const responseKeys = response && typeof response === 'object' ? Object.keys(response) : [];
+  const generateVideoResponse =
+    response && typeof response === 'object' ? response.generateVideoResponse : null;
+  const sampleCount = Array.isArray(generateVideoResponse?.generatedSamples)
+    ? generateVideoResponse.generatedSamples.length
+    : 0;
+  const generatedVideos = Array.isArray(response?.generatedVideos)
+    ? response.generatedVideos
+    : Array.isArray(response?.generated_videos)
+      ? response.generated_videos
+      : [];
+  return [
+    `responseKeys=${responseKeys.join(',') || 'none'}`,
+    `generatedSamples=${sampleCount}`,
+    `generatedVideos=${generatedVideos.length}`,
+    ...summarizeGeminiVeoFilterDetails(response, generateVideoResponse),
+  ].join(' ');
+}
+
+function buildGeminiVeoProviderPolicyErrorMessage(operation) {
+  const response = operation && typeof operation === 'object' ? operation.response : null;
+  const generateVideoResponse =
+    response && typeof response === 'object' ? response.generateVideoResponse : null;
+  return buildProviderPolicyErrorMessage(
+    'Video',
+    collectProviderRestrictionMessages(operation, response, generateVideoResponse),
+  );
+}
+
+export function buildGeminiImageGenerationPrompt(prompt, hasReferenceFrame = false) {
+  const sourcePrompt = String(prompt || '').trim();
+  const task = hasReferenceFrame
+    ? 'Edit or transform the reference image according to this user prompt.'
+    : 'Create an image from this user prompt.';
+  return [
+    task,
+    'If the prompt is a short word, phrase, greeting, or abstract text, create a visually meaningful image or poster that represents it.',
+    'Return image output only.',
+    '',
+    'User prompt:',
+    sourcePrompt,
+  ].join('\n');
+}
+
+function summarizeGeminiImageNoBinaryResponse(data) {
+  const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+  const finishReasons = candidates
+    .map((candidate) => String(candidate?.finishReason || '').trim())
+    .filter(Boolean);
+  const partCounts = candidates.map((candidate) => (
+    Array.isArray(candidate?.content?.parts) ? candidate.content.parts.length : 0
+  ));
+  const promptFeedback = data && data.promptFeedback && typeof data.promptFeedback === 'object'
+    ? JSON.stringify(data.promptFeedback).slice(0, 220)
+    : '';
+  return [
+    finishReasons.length ? `finishReasons=${finishReasons.join(',')}` : '',
+    partCounts.length ? `partCounts=${partCounts.join(',')}` : '',
+    promptFeedback ? `promptFeedback=${promptFeedback}` : '',
+  ].filter(Boolean).join(' ');
+}
+
 function getProviderAudioGenerationConfig(provider) {
   const capabilities =
     provider && provider.capabilities && typeof provider.capabilities === 'object'
@@ -906,6 +1066,106 @@ function toNonRetryableJobError(error, fallbackMessage) {
   );
 }
 
+function normalizeProviderRestrictionText(value) {
+  if (value == null) return '';
+  if (typeof value === 'string') return value.trim();
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => normalizeProviderRestrictionText(entry))
+      .filter(Boolean)
+      .join('; ');
+  }
+  if (typeof value === 'object') {
+    const preferred = [
+      value.message,
+      value.reason,
+      value.description,
+      value.blockReason,
+      value.blockedReason,
+    ]
+      .map((entry) => normalizeProviderRestrictionText(entry))
+      .find(Boolean);
+    if (preferred) return preferred;
+    try {
+      return JSON.stringify(value);
+    } catch (_error) {
+      return '';
+    }
+  }
+  return String(value).trim();
+}
+
+function compactProviderRestrictionMessage(message) {
+  const normalized = String(message || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  return normalized.length > 360 ? `${normalized.slice(0, 357)}...` : normalized;
+}
+
+function collectProviderRestrictionMessages(...sources) {
+  const restrictionKeys = [
+    'raiMediaFilteredReasons',
+    'raiMediaFilteredReason',
+    'filteredReason',
+    'filterReason',
+    'finishReason',
+    'blockReason',
+    'blockedReason',
+    'promptFeedback',
+    'safetyFeedback',
+    'safetyRatings',
+  ];
+  const seen = new Set();
+  const messages = [];
+  const visit = (value, depth = 0) => {
+    if (!value || depth > 4) return;
+    if (Array.isArray(value)) {
+      value.forEach((entry) => visit(entry, depth + 1));
+      return;
+    }
+    if (typeof value !== 'object') return;
+    restrictionKeys.forEach((key) => {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) return;
+      const text = compactProviderRestrictionMessage(
+        normalizeProviderRestrictionText(value[key]),
+      );
+      if (!text || seen.has(text)) return;
+      seen.add(text);
+      messages.push(text);
+    });
+    Object.values(value).forEach((entry) => {
+      if (entry && typeof entry === 'object') visit(entry, depth + 1);
+    });
+  };
+  sources.forEach((source) => visit(source));
+  return messages;
+}
+
+function buildProviderPolicyErrorMessage(kind, messages) {
+  const reasonText = (Array.isArray(messages) ? messages : [])
+    .map((entry) => compactProviderRestrictionMessage(entry))
+    .filter(Boolean)
+    .join('; ');
+  if (!reasonText) return '';
+  return `${kind} generation was blocked by provider policy: ${reasonText}`;
+}
+
+function isProviderPolicyRestrictionMessage(message) {
+  const normalized = String(message || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized.includes('blocked by provider policy') ||
+    normalized.includes('content policy') ||
+    normalized.includes('safety policy') ||
+    normalized.includes('safety system') ||
+    normalized.includes('raiMediaFilteredReasons'.toLowerCase()) ||
+    normalized.includes('filteredreason') ||
+    normalized.includes('filter reason') ||
+    normalized.includes('photorealistic children') ||
+    normalized.includes("can't create videos from input images") ||
+    normalized.includes('cannot create videos from input images')
+  );
+}
+
 function isNonRetryableImageGenerationMessage(message) {
   const normalized = String(message || '').trim().toLowerCase();
   if (!normalized) return false;
@@ -918,6 +1178,7 @@ function isNonRetryableImageGenerationMessage(message) {
     normalized === 'active ai provider does not support image reference editing' ||
     normalized === 'reference image binary could not be loaded' ||
     normalized === 'reference image must be png, jpeg, or webp' ||
+    isProviderPolicyRestrictionMessage(normalized) ||
     normalized.includes('safety system') ||
     normalized.includes('not available in your country')
   );
@@ -930,6 +1191,7 @@ function isNonRetryableAIProviderMessage(message) {
     normalized.includes('image url is invalid') ||
     normalized.includes('attached image artifact was not found') ||
     normalized.includes('attached artifact is not an image') ||
+    isProviderPolicyRestrictionMessage(normalized) ||
     normalized.includes('safety system') ||
     normalized.includes('not available in your country')
   );
@@ -2822,11 +3084,46 @@ function escapeRegExp(value) {
   return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function buildWebsiteAssetPathPattern(fileNamePattern) {
+  return `(?:\\.?\\/)?WEBSITE_ASSET\\/${fileNamePattern}`;
+}
+
+function replaceWebsiteAssetPathReferences(html, fileNamePattern, replacement) {
+  const assetPathPattern = buildWebsiteAssetPathPattern(fileNamePattern);
+  let next = html.replace(
+    new RegExp(`((?:src|href)\\s*=\\s*["'])${assetPathPattern}(["'])`, 'gi'),
+    `$1${replacement}$2`,
+  );
+  next = next.replace(
+    new RegExp(`url\\(\\s*(["']?)${assetPathPattern}\\1\\s*\\)`, 'gi'),
+    `url(${replacement})`,
+  );
+  return next;
+}
+
+function stripUnresolvedWebsiteAssetReferences(html) {
+  return html
+    .replace(
+      /<img\b[^>]*(?:src|srcset)\s*=\s*["'][^"']*(?:\.?\/)?WEBSITE_ASSET\/[^"']*["'][^>]*>/gi,
+      '',
+    )
+    .replace(
+      /((?:src|href)\s*=\s*["'])(?:\.?\/)?WEBSITE_ASSET\/[^"']+(["'])/gi,
+      '$1#$2',
+    )
+    .replace(
+      /url\(\s*(["']?)(?:\.?\/)?WEBSITE_ASSET\/[^)'"]+\1\s*\)/gi,
+      'none',
+    );
+}
+
 function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
   let html = String(content == null ? '' : content);
+  const replacements = [];
   normalizeWebsiteContextArtifacts(artifacts).forEach((artifact) => {
     const replacement = buildPublicWebsiteAssetPath(queueMeta, artifact.artifactId);
     if (!replacement) return;
+    replacements.push(replacement);
     [
       artifact.placeholder,
       `{{WEBSITE_ASSET:${artifact.artifactId}}}`,
@@ -2841,8 +3138,16 @@ function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
       new RegExp(`((?:src|href)\\s*=\\s*["'])${escapeRegExp(name)}(["'])`, 'gi'),
       `$1${replacement}$2`,
     );
+    html = replaceWebsiteAssetPathReferences(html, escapeRegExp(name), replacement);
   });
-  return html;
+  if (replacements.length === 1) {
+    html = replaceWebsiteAssetPathReferences(
+      html,
+      `[^"'\\s>)]+`,
+      replacements[0],
+    );
+  }
+  return stripUnresolvedWebsiteAssetReferences(html);
 }
 
 function normalizeGeneratedWebsiteHtml(content, options) {
@@ -5844,12 +6149,12 @@ async function runAIImageJob(job) {
                     },
                   ]
                 : []),
-              { text: prompt },
+              { text: buildGeminiImageGenerationPrompt(prompt, !!referenceFrameImage) },
             ],
           },
         ],
         generationConfig: {
-          responseModalities: ['TEXT', 'IMAGE'],
+          responseModalities: ['IMAGE'],
         },
       });
 
@@ -5894,6 +6199,12 @@ async function runAIImageJob(job) {
       base64Data = String(
         (inlineData && (inlineData.data || inlineData.bytesBase64Encoded)) || '',
       ).trim();
+      if (!base64Data) {
+        const summary = summarizeGeminiImageNoBinaryResponse(data);
+        throw createNonRetryableJobError(
+          `Image provider returned no binary image data${summary ? ` (${summary})` : ''}`,
+        );
+      }
     } else {
       if (!model) {
         throw createNonRetryableJobError(
@@ -6208,18 +6519,14 @@ async function runAIVideoJob(job) {
           : '',
       ),
     });
-    const effectiveDurationSeconds =
-      Number.isFinite(durationSeconds) && durationSeconds > 0
-        ? Math.round(durationSeconds)
-        : inferredDurationSeconds;
     const requestBody = JSON.stringify({
       instances: [requestInstance],
-      parameters: {
-        aspectRatio: String(videoConfig.aspectRatio || '16:9'),
-        ...(Number.isFinite(effectiveDurationSeconds) && effectiveDurationSeconds > 0
-          ? { durationSeconds: Math.round(effectiveDurationSeconds) }
-          : {}),
-      },
+      parameters: buildGeminiVeoGenerationParameters({
+        videoConfig,
+        durationSeconds,
+        inferredDurationSeconds,
+        hasReferenceFrame: !!referenceFrameImage,
+      }),
     });
 
     const response = await fetchAIProviderJson(requestUrl, {
@@ -6275,21 +6582,28 @@ async function runAIVideoJob(job) {
     }
 
     if (current.error) {
-      throw new Error(
-        String(
-          current.error.message || current.error.code || current.error.status || 'Video generation failed',
-        ).trim(),
-      );
+      const message = String(
+        current.error.message || current.error.code || current.error.status || 'Video generation failed',
+      ).trim();
+      if (isProviderPolicyRestrictionMessage(message)) {
+        throw createNonRetryableJobError(message, {
+          reason: 'provider_policy_restriction',
+        });
+      }
+      throw new Error(message);
     }
 
-    const videoUri = String(
-      (((current || {}).response || {}).generateVideoResponse || {}).generatedSamples &&
-        (((current || {}).response || {}).generateVideoResponse.generatedSamples[0] || {}).video &&
-        ((((current || {}).response || {}).generateVideoResponse.generatedSamples[0] || {}).video.uri || '') ||
-        '',
-    ).trim();
+    const videoUri = extractGeminiVeoVideoUri(current);
     if (!videoUri) {
-      throw new Error('Video provider returned no downloadable video URI');
+      const policyMessage = buildGeminiVeoProviderPolicyErrorMessage(current);
+      if (policyMessage) {
+        throw createNonRetryableJobError(policyMessage, {
+          reason: 'provider_policy_restriction',
+        });
+      }
+      throw new Error(
+        `Video provider returned no downloadable video URI (${summarizeGeminiVeoTerminalResponse(current)})`,
+      );
     }
 
     base64Data = await fetchRemoteAssetAsBase64(videoUri, {
@@ -6592,6 +6906,9 @@ async function runAIVideoJob(job) {
   );
   } catch (error) {
     const message = error && error.message ? error.message : String(error || '');
+    const effectiveError = isProviderPolicyRestrictionMessage(message)
+      ? toNonRetryableJobError(error, message)
+      : error;
     if (
       task.queueMeta &&
       task.queueMeta.sheetDocumentId &&
@@ -6635,7 +6952,7 @@ async function runAIVideoJob(job) {
         status: JOB_STATUS.FAILED,
       });
     }
-    throw error;
+    throw effectiveError;
   }
 }
 
@@ -7651,6 +7968,29 @@ async function enqueueAIMediaRequestJob(
 }
 
 export async function enqueueAIChatRequestAccepted(messages, queueMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  const selfContainedRunWorkbook =
+    meta && String(meta.sheetDocumentId || '').trim().startsWith('virtual-formula-run:');
+  const hasVirtualFormulaMeta = !!(
+    meta &&
+    meta.virtualFormula &&
+    typeof meta.virtualFormula === 'object' &&
+    String(meta.virtualFormula.runId || '').trim()
+  );
+  if (selfContainedRunWorkbook && !hasVirtualFormulaMeta) {
+    log('method.ai.requestChatAccepted.skip_self_contained_without_run_meta', {
+      sheetDocumentId: String(meta.sheetDocumentId || '').trim(),
+      activeSheetId: String(meta.activeSheetId || '').trim(),
+      sourceCellId: String(meta.sourceCellId || '').trim().toUpperCase(),
+      formulaKind: String(meta.formulaKind || '').trim(),
+    });
+    return {
+      accepted: false,
+      skipped: true,
+      reason: 'self-contained virtual formula AI requests require run metadata',
+      jobId: '',
+    };
+  }
   let job = null;
   try {
     job = await enqueueAIChatRequestJob(messages, queueMeta, {

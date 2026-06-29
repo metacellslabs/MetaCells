@@ -487,6 +487,100 @@ attachments, and channel formulas that accept prompt-like strings.
 - Ensure mobile run results read from operation output state instead of scraping
   temporary workbook state only.
 
+Status: mobile invocation host creation is no longer part of marketplace,
+installed mobile automation, or `/api/runtime-formulas/run` execution.
+`runVirtualFormulaForMobile` no longer creates a temporary sheet as a hidden
+fallback: mobile/API virtual formula runtime execution is limited to
+self-contained portable workbook snapshots, while non-portable definitions fall
+back to portable prompt execution or fail explicitly. Resource attachment
+bindings are stored in `VirtualFormulaRuns.snapshot.resources`; `resolve-resource`
+and portable workbook `eval-cell` execution read that run snapshot before falling
+back to installation/workbook side channels.
+
+Output materialization now also writes a projection row in
+`virtual_formula_run_output_projections`. `VirtualFormulaRuns.resultPatch` remains
+as a compatibility field, but mobile result/status summarization, materialization
+fallbacks, and terminal repair read the output projection first and only fall
+back to `resultPatch` for older runs. Terminal compaction also backfills the
+projection from any legacy run-level patch and stores large projection payloads
+through the shared virtual-formula payload store, with projection readers
+hydrating those payload references before returning them. New terminal write
+paths clear `VirtualFormulaRuns.resultPatch` after projecting output; hydrated
+run read-models overlay the projected patch for compatibility with existing
+status/result responses. Workbook compute and scheduled inline invocation paths
+also resolve completed virtual formula cell values through the projection
+accessor instead of reading `run.resultPatch` directly.
+
+Workbook `runtimePatchBySheet` construction now includes cells that were actually
+computed in `values` / `valuesBySheet`, in addition to changed cells and explicit
+bulk targets. This keeps implicit downstream and nested formula outputs visible
+in the runtime patch response even when the request target list was narrower
+than the server-side execution closure.
+
+Terminal run repair now includes a bounded safe graph executor before final
+state repair. It advances only ready local/idempotent steps (`capture-inputs`,
+`await-external`, `materialize-output`, `finalize`) and refuses to replay
+effectful steps such as `eval-cell` or `fetch-url`. This lets stuck runs finish
+local materialization/finalization without duplicating AI, channel, or network
+side effects.
+
+Virtual formula planning now projects each graph step into
+`virtual_formula_run_operations` with a stable `operationId`, dependencies,
+operation kind, and `run-step-config` idempotency key. Step claim and completion
+paths keep those operation rows in sync with step status. The rows are currently
+a durable timeline/read model, not yet a source of effectful replay or reuse.
+Account deletion removes both operation rows and output projection rows by run
+ownership prefix.
+
+Workbook effectful formulas now expose a compact deterministic operation
+descriptor in cell runtime state when the existing once-per-input guard claims,
+caches, or releases an effect. The descriptor contains `operationId`,
+operation name, source/target cell coordinates, payload hash, idempotency key,
+and idempotency strategy (`source-version-payload`) without storing raw
+arguments. This gives nested/effectful formulas an operation identity surface
+without changing current execution or replay behavior. The formula engine also
+keeps a per-evaluation in-memory operation trace that can be consumed by
+workbook compute, virtual formula planning, or tests as projection metadata; the
+trace is not an executor and must not be used to replay side effects. Workbook
+compute consumes this trace through the shared evaluation wrapper and stores it
+in computed cell runtime metadata as `effectfulFormulaOperations`, keeping nested
+effect identities visible to read models without introducing effect replay.
+Compute also projects those descriptors into
+`workbook_cell_operation_projections` with workbook-cell ownership, stable
+operation ids, source operation ids, status, and idempotency metadata. These rows
+are the workbook-side read model equivalent of virtual formula operation rows;
+they are not an operation executor.
+
+The `operationRuntime.listTimeline` RPC is the unified read surface for operation
+timelines. It accepts virtual formula run/mobile run owners or workbook-cell
+owners and reads only projection rows from `virtual_formula_run_operations` and
+`workbook_cell_operation_projections`. It must stay polling-safe: no reconcile,
+no step reset, no run start, and no side-effect replay.
+The older `virtualFormulas.listRunOperations` method is only a compatibility
+wrapper over `operationRuntime.listTimeline` and must not own a separate query
+path.
+Mobile run status responses include an `operationTimeline` field populated from
+the same unified read API with a bounded limit. This keeps mobile polling on
+projection rows only and avoids reintroducing status-time reconcile or execution
+work. If an older run has terminal steps but a stale non-terminal run row,
+mobile status may project a terminal response from durable step/output rows, but
+must not call `repairTerminalRunState` or write the run lifecycle while polling.
+Likewise, mobile status may project orphaned AI waits as failed responses when no
+matching `ai.request_chat` job exists, but it must not persist that failure from
+the polling path.
+Mobile status must also avoid cleanup/delete side effects; legacy mobile
+invocation sheet cleanup belongs in startup or explicit execution/maintenance
+paths, not terminal status reads.
+Virtual formula run status responses expose the same bounded `operationTimeline`
+read model. The monitor cache key must include the calling user context when
+operation rows are returned, and the status payload must treat timeline loading
+as best-effort so projection read failures do not block run status polling.
+`virtualFormulas.getRunStatus` is also a read-side monitor endpoint: it must not
+call `reconcileVirtualFormulaRunState`, `startRun`, or other progress/recovery
+executors while polling.
+`virtualFormulas.listRecentRuns` follows the same rule: listing monitor rows must
+not advance, repair, reconcile, reset, or enqueue work for active runs.
+
 ### Phase 6. Enforce registry and parser rules
 
 - Add deterministic formula name resolution and namespace diagnostics.

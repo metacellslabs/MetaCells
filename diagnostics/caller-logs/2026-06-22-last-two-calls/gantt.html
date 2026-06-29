@@ -1,0 +1,119 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Caller Gantt - Last Two Calls</title><style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:24px;color:#161616;background:#fafafa}h1{font-size:22px;margin:0 0 18px}h2{font-size:18px;margin:28px 0 8px}.meta{font-size:12px;color:#555;margin-bottom:14px;line-height:1.45}.chart{border:1px solid #d8d8d8;background:white;border-radius:8px;overflow:hidden}.axis{position:relative;height:24px;border-bottom:1px solid #e5e5e5;background:#f7f7f7}.tick{position:absolute;top:0;height:100%;border-left:1px solid #ddd;font-size:10px;color:#555;padding-left:4px;box-sizing:border-box}.lane{display:grid;grid-template-columns:120px 1fr;border-bottom:1px solid #eee;min-height:24px}.lane:last-child{border-bottom:0}.lane-label{padding:5px 8px;font-size:11px;font-weight:600;background:#fbfbfb;border-right:1px solid #eee}.lane-body{position:relative;min-height:24px;padding:3px 0}.bar{position:absolute;height:16px;border-radius:3px;padding:1px 5px;box-sizing:border-box;font-size:10px;line-height:12px;white-space:nowrap;overflow:visible;border:1px solid rgba(0,0,0,.18);color:transparent}.bar::after{content:attr(data-label);position:absolute;left:5px;top:1px;color:#111;white-space:nowrap;text-shadow:0 1px 0 rgba(255,255,255,.75);pointer-events:none}.bar.event::after,.bar.error::after{color:#222}.agent{background:#b8d7ff}.cancelled{background:#f4c2c2}.callee-sub{background:#ffe08a}.callee-fill{background:#d8d8d8}.decision-sub{background:#ffb86b}.decision-fill{background:#cfcfcf}.event{background:#d7f0d0}.error{background:#ff9f9f}.legend{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 18px;font-size:12px}.sw{display:inline-block;width:14px;height:10px;border:1px solid #aaa;border-radius:2px;margin-right:4px;vertical-align:middle}.table{font-size:12px;margin-top:4px;border-collapse:collapse;width:100%;background:white}.table td,.table th{border:1px solid #e1e1e1;padding:5px 7px;text-align:left;vertical-align:top}.table th{background:#f4f4f4}
+</style></head><body>
+<h1>Last Two Caller Logs - Gantt View</h1>
+<div class="legend"><span><i class="sw agent"></i>Agent audio</span><span><i class="sw callee-sub"></i>Callee substantive</span><span><i class="sw callee-fill"></i>Callee filler/noise</span><span><i class="sw decision-sub"></i>Backend decision</span><span><i class="sw event"></i>Call event</span><span><i class="sw error"></i>Error</span></div>
+<h2>latest - 01-latest-03246CC57D1DAE0C877AE332.txt</h2>
+<div class="meta"><b>Window:</b> 16:30:39.704 - 16:31:13.436 (33.732s)<br><b>OpenAI:</b> rtc_u7_DtbpnyGvoStdvqzTRr5uN<br><b>Telnyx:</b> b47ef118-6e57-11f1-a811-02420a1f0a70<br><b>Task:</b> Ура! Позвони Денису и скажи, что Шад ждет его в концертном зале в восемь вечера. Срочно!</div>
+<div class="chart"><div class="axis">
+<div class="tick" style="left:0.000%">+0.000s</div>
+<div class="tick" style="left:14.286%">+4.819s</div>
+<div class="tick" style="left:28.571%">+9.638s</div>
+<div class="tick" style="left:42.857%">+14.457s</div>
+<div class="tick" style="left:57.143%">+19.275s</div>
+<div class="tick" style="left:71.429%">+24.094s</div>
+<div class="tick" style="left:85.714%">+28.913s</div>
+<div class="tick" style="left:100.000%">+33.732s</div>
+</div>
+<div class="lane"><div class="lane-label">Agent audio</div><div class="lane-body" style="height:62px">
+<div class="bar agent" title="16:30:49.850 - 16:30:51.260 | Agent: Денис, Шад ждет тебя в концертном зале в восемь вечера. Срочно!" style="left:30.078%;width:4.180%;top:4px" data-label="Денис, Шад ждет тебя в концертном зале в восемь вечера. Срочно!">Денис, Шад ждет тебя в концертном зале в восемь вечера. Срочно!</div>
+<div class="bar agent" title="16:30:54.005 - 16:30:55.560 | Agent: Денис, тебя ждет Шад в концертном зале в восемь вечера. Это срочно." style="left:42.396%;width:4.610%;top:22px" data-label="Денис, тебя ждет Шад в концертном зале в восемь вечера. Это срочно.">Денис, тебя ждет Шад в концертном зале в восемь вечера. Это срочно.</div>
+<div class="bar agent" title="16:31:11.007 - 16:31:11.127 | Agent: resp_DtbqAr3xIWxtFHaYPMvxP" style="left:92.799%;width:0.700%;top:40px" data-label="resp_DtbqAr3xIWxtFHaYPMvxP">resp_DtbqAr3xIWxtFHaYPMvxP</div>
+</div></div>
+<div class="lane"><div class="lane-label">Callee speech</div><div class="lane-body" style="height:98px">
+<div class="bar callee-sub" title="16:30:51.663 - 16:30:53.344 | Callee: Да, конечно. [substantive]" style="left:35.453%;width:4.983%;top:4px" data-label="Да, конечно. [substantive]">Да, конечно. [substantive]</div>
+<div class="bar callee-fill" title="16:30:56.122 - 16:30:57.203 | Callee: Լուչա [filler]" style="left:48.672%;width:3.205%;top:22px" data-label="Լուչա [filler]">Լուչա [filler]</div>
+<div class="bar callee-fill" title="16:30:59.821 - 16:31:00.944 | Callee: 라자 [filler]" style="left:59.638%;width:3.329%;top:40px" data-label="라자 [filler]">라자 [filler]</div>
+<div class="bar callee-fill" title="16:31:05.261 - 16:31:06.345 | Callee: او [filler]" style="left:75.765%;width:3.214%;top:58px" data-label="او [filler]">او [filler]</div>
+<div class="bar callee-sub" title="16:31:08.422 - 16:31:10.246 | Callee: Приезжаешь, блин. [substantive]" style="left:85.136%;width:5.407%;top:76px" data-label="Приезжаешь, блин. [substantive]">Приезжаешь, блин. [substantive]</div>
+</div></div>
+<div class="lane"><div class="lane-label">Backend decisions</div><div class="lane-body" style="height:98px">
+<div class="bar decision-sub" title="16:30:53.815 - 16:30:53.935 | Transcribed: Да, конечно. -&gt; substantive" style="left:41.833%;width:0.700%;top:4px" data-label="Да, конечно. -&gt; substantive">Да, конечно. -&gt; substantive</div>
+<div class="bar decision-fill" title="16:30:57.768 - 16:30:57.888 | Transcribed: Լուչա -&gt; filler" style="left:53.552%;width:0.700%;top:22px" data-label="Լուչա -&gt; filler">Լուչա -&gt; filler</div>
+<div class="bar decision-fill" title="16:31:01.490 - 16:31:01.610 | Transcribed: 라자 -&gt; filler" style="left:64.586%;width:0.700%;top:40px" data-label="라자 -&gt; filler">라자 -&gt; filler</div>
+<div class="bar decision-fill" title="16:31:06.778 - 16:31:06.898 | Transcribed: او -&gt; filler" style="left:80.262%;width:0.700%;top:58px" data-label="او -&gt; filler">او -&gt; filler</div>
+<div class="bar decision-sub" title="16:31:10.815 - 16:31:10.935 | Transcribed: Приезжаешь, блин. -&gt; substantive" style="left:92.230%;width:0.700%;top:76px" data-label="Приезжаешь, блин. -&gt; substantive">Приезжаешь, блин. -&gt; substantive</div>
+</div></div>
+<div class="lane"><div class="lane-label">Call events</div><div class="lane-body" style="height:170px">
+<div class="bar event" title="16:30:49.031 - 16:30:49.151 | voice.call.openai_accepted" style="left:27.650%;width:0.700%;top:4px" data-label="call.openai_accepted">call.openai_accepted</div>
+<div class="bar event" title="16:30:50.119 - 16:30:50.239 | voice.call.telnyx.bridged" style="left:30.876%;width:0.700%;top:22px" data-label="telnyx.bridged">telnyx.bridged</div>
+<div class="bar event" title="16:30:50.148 - 16:30:50.268 | voice.call.telnyx.bridged" style="left:30.962%;width:0.700%;top:40px" data-label="telnyx.bridged">telnyx.bridged</div>
+<div class="bar error" title="16:30:53.988 - 16:30:54.108 | error (received)" style="left:42.346%;width:0.700%;top:58px" data-label="error">error</div>
+<div class="bar error" title="16:31:10.091 - 16:31:10.211 | error (received)" style="left:90.084%;width:0.700%;top:76px" data-label="error">error</div>
+<div class="bar event" title="16:31:10.968 - 16:31:11.088 | voice.call.telnyx.hangup" style="left:92.684%;width:0.700%;top:94px" data-label="telnyx.hangup">telnyx.hangup</div>
+<div class="bar event" title="16:31:10.981 - 16:31:11.101 | voice.call.telnyx.hangup" style="left:92.722%;width:0.700%;top:112px" data-label="telnyx.hangup">telnyx.hangup</div>
+<div class="bar error" title="16:31:10.988 - 16:31:11.108 | error (received)" style="left:92.743%;width:0.700%;top:130px" data-label="error">error</div>
+<div class="bar event" title="16:31:13.436 - 16:31:13.556 | voice.call.report" style="left:100.000%;width:0.000%;top:148px" data-label="call.report">call.report</div>
+</div></div>
+</div><table class="table"><tr><th>Time</th><th>Lane</th><th>Label</th><th>Duration</th></tr>
+<tr><td>16:30:49.031</td><td>Call events</td><td>voice.call.openai_accepted</td><td>0.120s</td></tr>
+<tr><td>16:30:49.850</td><td>Agent audio</td><td>Agent: Денис, Шад ждет тебя в концертном зале в восемь вечера. Срочно!</td><td>1.410s</td></tr>
+<tr><td>16:30:50.119</td><td>Call events</td><td>voice.call.telnyx.bridged</td><td>0.120s</td></tr>
+<tr><td>16:30:50.148</td><td>Call events</td><td>voice.call.telnyx.bridged</td><td>0.120s</td></tr>
+<tr><td>16:30:51.663</td><td>Callee speech</td><td>Callee: Да, конечно. [substantive]</td><td>1.681s</td></tr>
+<tr><td>16:30:53.815</td><td>Backend decisions</td><td>Transcribed: Да, конечно. -&gt; substantive</td><td>0.120s</td></tr>
+<tr><td>16:30:53.988</td><td>Call events</td><td>error (received)</td><td>0.120s</td></tr>
+<tr><td>16:30:54.005</td><td>Agent audio</td><td>Agent: Денис, тебя ждет Шад в концертном зале в восемь вечера. Это срочно.</td><td>1.555s</td></tr>
+<tr><td>16:30:56.122</td><td>Callee speech</td><td>Callee: Լուչա [filler]</td><td>1.081s</td></tr>
+<tr><td>16:30:57.768</td><td>Backend decisions</td><td>Transcribed: Լուչա -&gt; filler</td><td>0.120s</td></tr>
+<tr><td>16:30:59.821</td><td>Callee speech</td><td>Callee: 라자 [filler]</td><td>1.123s</td></tr>
+<tr><td>16:31:01.490</td><td>Backend decisions</td><td>Transcribed: 라자 -&gt; filler</td><td>0.120s</td></tr>
+<tr><td>16:31:05.261</td><td>Callee speech</td><td>Callee: او [filler]</td><td>1.084s</td></tr>
+<tr><td>16:31:06.778</td><td>Backend decisions</td><td>Transcribed: او -&gt; filler</td><td>0.120s</td></tr>
+<tr><td>16:31:08.422</td><td>Callee speech</td><td>Callee: Приезжаешь, блин. [substantive]</td><td>1.824s</td></tr>
+<tr><td>16:31:10.091</td><td>Call events</td><td>error (received)</td><td>0.120s</td></tr>
+<tr><td>16:31:10.815</td><td>Backend decisions</td><td>Transcribed: Приезжаешь, блин. -&gt; substantive</td><td>0.120s</td></tr>
+<tr><td>16:31:10.968</td><td>Call events</td><td>voice.call.telnyx.hangup</td><td>0.120s</td></tr>
+<tr><td>16:31:10.981</td><td>Call events</td><td>voice.call.telnyx.hangup</td><td>0.120s</td></tr>
+<tr><td>16:31:10.988</td><td>Call events</td><td>error (received)</td><td>0.120s</td></tr>
+<tr><td>16:31:11.007</td><td>Agent audio</td><td>Agent: resp_DtbqAr3xIWxtFHaYPMvxP</td><td>0.120s</td></tr>
+<tr><td>16:31:13.436</td><td>Call events</td><td>voice.call.report</td><td>0.120s</td></tr>
+</table>
+<h2>previous - 02-previous-F4D0346F675E6C993ABAE8F6.txt</h2>
+<div class="meta"><b>Window:</b> 16:02:31.381 - 16:02:50.437 (19.056s)<br><b>OpenAI:</b> rtc_u7_DtbOV8292nvbuTSdsAYeC<br><b>Telnyx:</b> c6254344-6e53-11f1-8878-02420a1f0b70<br><b>Task:</b> Ты ассистент Юры Зубра. Позвони Денису и выясни у него, насколько он знает курс физики за 9 класс. Задавай ему разные вопросы по законам и так далее.</div>
+<div class="chart"><div class="axis">
+<div class="tick" style="left:0.000%">+0.000s</div>
+<div class="tick" style="left:25.000%">+4.764s</div>
+<div class="tick" style="left:50.000%">+9.528s</div>
+<div class="tick" style="left:75.000%">+14.292s</div>
+<div class="tick" style="left:100.000%">+19.056s</div>
+</div>
+<div class="lane"><div class="lane-label">Agent audio</div><div class="lane-body" style="height:44px">
+<div class="bar cancelled" title="16:02:37.421 - 16:02:40.380 | Agent: Привет, Денис! Это ассистент Юры Зубра. Давай проверим, как ты знаешь курс физики за 9 класс. Начнём с вопроса: как формулируется закон Архимеда?" style="left:31.696%;width:15.528%;top:4px" data-label="Привет, Денис! Это ассистент Юры Зубра. Давай проверим, как ты знаешь курс физики за 9 класс. Начнём с вопроса: как формулируется закон Архимеда?">Привет, Денис! Это ассистент Юры Зубра. Давай проверим, как ты знаешь курс физики за 9 класс. Начнём с вопроса: как формулируется закон Архимеда?</div>
+<div class="bar agent" title="16:02:40.438 - 16:02:42.824 | Agent: Денис, давай сразу к делу. Первый вопрос: сформулируй закон сохранения энергии и приведи пример, где он применим." style="left:47.528%;width:12.521%;top:22px" data-label="Денис, давай сразу к делу. Первый вопрос: сформулируй закон сохранения энергии и приведи пример, где он применим.">Денис, давай сразу к делу. Первый вопрос: сформулируй закон сохранения энергии и приведи пример, где он применим.</div>
+</div></div>
+<div class="lane"><div class="lane-label">Callee speech</div><div class="lane-body" style="height:62px">
+<div class="bar callee-sub" title="16:02:37.833 - 16:02:39.215 | Callee: Ēvočiča. [substantive]" style="left:33.858%;width:7.252%;top:4px" data-label="Ēvočiča. [substantive]">Ēvočiča. [substantive]</div>
+<div class="bar callee-fill" title="16:02:39.855 - 16:02:40.878 | Callee: Ehh [filler]" style="left:44.469%;width:5.368%;top:22px" data-label="Ehh [filler]">Ehh [filler]</div>
+<div class="bar callee-fill" title="16:02:47.417 - 16:02:50.437 | Callee: item_DtbOhAmGiKHMXpXB5HF9k" style="left:84.152%;width:15.848%;top:40px" data-label="[speech, no transcript]">[speech, no transcript]</div>
+</div></div>
+<div class="lane"><div class="lane-label">Backend decisions</div><div class="lane-body" style="height:44px">
+<div class="bar decision-sub" title="16:02:39.749 - 16:02:39.869 | Transcribed: Ēvočiča. -&gt; substantive" style="left:43.913%;width:0.700%;top:4px" data-label="Ēvočiča. -&gt; substantive">Ēvočiča. -&gt; substantive</div>
+<div class="bar decision-fill" title="16:02:41.388 - 16:02:41.508 | Transcribed: Ehh -&gt; filler" style="left:52.514%;width:0.700%;top:22px" data-label="Ehh -&gt; filler">Ehh -&gt; filler</div>
+</div></div>
+<div class="lane"><div class="lane-label">Call events</div><div class="lane-body" style="height:134px">
+<div class="bar event" title="16:02:36.633 - 16:02:36.753 | voice.call.openai_accepted" style="left:27.561%;width:0.700%;top:4px" data-label="call.openai_accepted">call.openai_accepted</div>
+<div class="bar event" title="16:02:37.253 - 16:02:37.373 | voice.call.telnyx.bridged" style="left:30.814%;width:0.700%;top:22px" data-label="telnyx.bridged">telnyx.bridged</div>
+<div class="bar event" title="16:02:37.312 - 16:02:37.432 | voice.call.telnyx.bridged" style="left:31.124%;width:0.700%;top:40px" data-label="telnyx.bridged">telnyx.bridged</div>
+<div class="bar event" title="16:02:48.084 - 16:02:48.204 | voice.call.telnyx.hangup" style="left:87.652%;width:0.700%;top:58px" data-label="telnyx.hangup">telnyx.hangup</div>
+<div class="bar event" title="16:02:48.104 - 16:02:48.224 | voice.call.telnyx.hangup" style="left:87.757%;width:0.700%;top:76px" data-label="telnyx.hangup">telnyx.hangup</div>
+<div class="bar event" title="16:02:49.422 - 16:02:49.542 | backend.response_cancel (speech_interrupt_timer)" style="left:94.674%;width:0.700%;top:94px" data-label="cancel: speech timer">cancel: speech timer</div>
+<div class="bar event" title="16:02:50.437 - 16:02:50.557 | voice.call.report" style="left:100.000%;width:0.000%;top:112px" data-label="call.report">call.report</div>
+</div></div>
+</div><table class="table"><tr><th>Time</th><th>Lane</th><th>Label</th><th>Duration</th></tr>
+<tr><td>16:02:36.633</td><td>Call events</td><td>voice.call.openai_accepted</td><td>0.120s</td></tr>
+<tr><td>16:02:37.253</td><td>Call events</td><td>voice.call.telnyx.bridged</td><td>0.120s</td></tr>
+<tr><td>16:02:37.312</td><td>Call events</td><td>voice.call.telnyx.bridged</td><td>0.120s</td></tr>
+<tr><td>16:02:37.421</td><td>Agent audio</td><td>Agent: Привет, Денис! Это ассистент Юры Зубра. Давай проверим, как ты знаешь курс физики за 9 класс. Начнём с вопроса: как формулируется закон Архимеда?</td><td>2.959s</td></tr>
+<tr><td>16:02:37.833</td><td>Callee speech</td><td>Callee: Ēvočiča. [substantive]</td><td>1.382s</td></tr>
+<tr><td>16:02:39.749</td><td>Backend decisions</td><td>Transcribed: Ēvočiča. -&gt; substantive</td><td>0.120s</td></tr>
+<tr><td>16:02:39.855</td><td>Callee speech</td><td>Callee: Ehh [filler]</td><td>1.023s</td></tr>
+<tr><td>16:02:40.438</td><td>Agent audio</td><td>Agent: Денис, давай сразу к делу. Первый вопрос: сформулируй закон сохранения энергии и приведи пример, где он применим.</td><td>2.386s</td></tr>
+<tr><td>16:02:41.388</td><td>Backend decisions</td><td>Transcribed: Ehh -&gt; filler</td><td>0.120s</td></tr>
+<tr><td>16:02:47.417</td><td>Callee speech</td><td>Callee: item_DtbOhAmGiKHMXpXB5HF9k</td><td>3.020s</td></tr>
+<tr><td>16:02:48.084</td><td>Call events</td><td>voice.call.telnyx.hangup</td><td>0.120s</td></tr>
+<tr><td>16:02:48.104</td><td>Call events</td><td>voice.call.telnyx.hangup</td><td>0.120s</td></tr>
+<tr><td>16:02:49.422</td><td>Call events</td><td>backend.response_cancel (speech_interrupt_timer)</td><td>0.120s</td></tr>
+<tr><td>16:02:50.437</td><td>Call events</td><td>voice.call.report</td><td>0.120s</td></tr>
+</table>
+</body></html>

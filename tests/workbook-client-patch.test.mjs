@@ -82,6 +82,46 @@ test('client workbook patch roundtrip preserves document edits and deletions', (
   assert.deepStrictEqual(applied.caches || {}, {});
 });
 
+test('client workbook patch roundtrip preserves AI mode on empty source cells', () => {
+  const previousWorkbook = createEmptyWorkbook();
+  previousWorkbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  previousWorkbook.activeTabId = 'sheet-1';
+  previousWorkbook.sheets = {
+    'sheet-1': {
+      cells: {},
+      columnWidths: {},
+      rowHeights: {},
+      reportContent: '',
+    },
+  };
+  const nextWorkbook = createEmptyWorkbook();
+  nextWorkbook.tabs = previousWorkbook.tabs;
+  nextWorkbook.activeTabId = previousWorkbook.activeTabId;
+  nextWorkbook.sheets = {
+    'sheet-1': {
+      cells: {
+        A1: {
+          source: '',
+          meta: { ai: { resultMode: 'value' } },
+        },
+      },
+      columnWidths: {},
+      rowHeights: {},
+      reportContent: '',
+    },
+  };
+
+  const result = buildClientWorkbookPatch(nextWorkbook, previousWorkbook);
+  assert.equal(result.hasChanges, true);
+
+  const applied = applyClientWorkbookPatch(previousWorkbook, result.patch);
+  const cell = applied.sheets['sheet-1'].cells.A1;
+  assert.equal(cell.source, '');
+  assert.equal(cell.sourceType, 'formula');
+  assert.equal(cell.meta.ai.resultMode, 'value');
+  assert.deepStrictEqual(applied, buildClientWorkbookSnapshot(nextWorkbook));
+});
+
 test('sheets.saveWorkbook accepts client workbook patches', async () => {
   await connectTestDb();
 

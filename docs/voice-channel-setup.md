@@ -157,10 +157,99 @@ OPENAI_WEBHOOK_SECRET=<OpenAI webhook secret>
 OPENAI_REALTIME_MODEL=gpt-realtime
 OPENAI_REALTIME_VOICE=marin
 METACELLS_VOICE_DEFAULT_INSTRUCTIONS=You are a concise voice agent for this workbook.
+METACELLS_CALLER_API_TOKEN=<random bearer token for the Caller iOS app>
+METACELLS_OPENAI_CALL_TURN_CLASSIFIER_MODEL=gpt-4.1-nano
+METACELLS_OPENAI_CALL_TURN_CLASSIFIER_TIMEOUT_MS=900
+METACELLS_OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS=2000
 ```
 
 Do not commit real API keys or webhook secrets. Store them only in the server
 environment.
+
+### Caller iOS API
+
+The standalone Caller iOS app uses the production origin
+`https://app.metacells.dev` and calls a small server wrapper around the same
+Telnyx/OpenAI voice flow used by `=call(...)`. Set
+`METACELLS_CALLER_API_TOKEN` on the production web process and enter the same
+bearer token in the app settings. Without this token the Caller endpoints return
+`caller-auth-not-configured` or `caller-unauthorized` and will not place calls.
+
+The wrapper routes are:
+
+- `POST /api/caller/calls` starts an idempotent voice call from a contact phone
+  number and task. When `joinLive` is true, the response includes a
+  `liveWebSocketURL`.
+- `POST /api/caller/task-transcriptions` accepts short PCM16 24 kHz operator
+  audio from the Caller app before a call, transcribes it with OpenAI on the
+  server, and returns recognized task text without exposing the OpenAI API key
+  to iOS.
+- `GET /api/caller/calls` returns recent Caller-launched call history, including
+  summary, result, and recording link when available.
+- `GET /api/caller/calls/:callId` returns one Caller-launched call record.
+- `POST /api/caller/calls/:callId/hangup` hangs up the active Telnyx phone leg
+  and OpenAI SIP leg for a Caller-launched call.
+- `WS /api/caller/calls/:callId/live` lets the Caller app join the active
+  OpenAI Realtime sideband monitor with the same bearer token. The socket emits
+  live transcript/status events, plays live Telnyx call audio when `joinLive`
+  enabled media streaming, and accepts `operator.instruction` messages, which
+  are inserted into the active Realtime session as private guidance for the
+  agent.
+
+The live join path captures push-to-talk operator audio in the iOS app, sends it
+to the live socket as PCM16, transcribes it with OpenAI, and inserts the
+recognized text into the active Realtime session as `operator.instruction`
+guidance. Telnyx `inbound` and `outbound` media are the primary monitor tracks;
+the iOS client uses OpenAI assistant `audio.delta` sideband audio only as a
+fallback until Telnyx `outbound` audio arrives, so the assistant voice is not
+played twice with different timing. For Telnyx Caller calls with
+`joinLive: true`, MetaCells now adds `stream_url`,
+`stream_track=both_tracks`, `stream_codec=PCMU`, and a per-call
+`stream_auth_token` to the outbound Dial request. Telnyx connects to
+`WS /api/caller/calls/:callId/media`, sends G.711 PCMU 8 kHz media frames, and
+MetaCells relays those frames only to currently connected Caller live clients.
+The durable full conversation is still available from the final call
+recording/result in `voice_formula_state`.
+
+Caller turn-taking uses OpenAI Realtime VAD only for speech start/stop timing;
+the backend decides whether a transcript is substantive before it cancels or
+creates assistant responses. Obvious cases are classified locally from
+language-agnostic signals such as empty text, question marks, digits, word
+count, and transcript length. Short ambiguous transcripts are classified with
+the cheap text model in `METACELLS_OPENAI_CALL_TURN_CLASSIFIER_MODEL`
+(`gpt-4.1-nano` by default) and bounded by
+`METACELLS_OPENAI_CALL_TURN_CLASSIFIER_TIMEOUT_MS`. Set
+`METACELLS_OPENAI_CALL_TURN_CLASSIFIER_ENABLED=0` to disable the model fallback;
+then short ambiguous speech falls back to the backend speech-duration policy.
+The sustained-speech interrupt grace defaults to 2000 ms and can be overridden
+with `METACELLS_OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS`.
+
+The iOS live call screen shows `Audio waiting` until it receives at least one
+live audio frame and `Audio live` afterward. If a production call is silent and
+stays on `Audio waiting`, inspect the call record for
+`record.callerMediaStreamEnabled=true` and the web logs for
+`telnyx.media.socket_connected`, `telnyx.media.start`, and
+`telnyx.media.first_frame`. The close log also includes `trackCounts`, which
+should show whether Telnyx delivered `inbound`, `outbound`, or both tracks. If
+the UI shows `Audio live` but no sound is audible, the Telnyx stream reached
+the app and the next likely issue is the iOS playback route or media format
+handling.
+
+Caller live clients can optionally send `translation.start` with a target
+language, for example `ru`, after the live socket connects. MetaCells then opens
+a separate OpenAI Realtime Translation sidecar using `gpt-realtime-translate`.
+Only the Telnyx `inbound` caller track is forwarded into that sidecar: MetaCells
+decodes the G.711 PCMU 8 kHz frames to 24 kHz PCM16 and relays translated
+`translation.audio.delta` events back to the live client. The iOS app can mute
+the original inbound caller audio locally while still playing the translated
+voice, leaving the normal OpenAI SIP agent and operator push-to-talk path
+unchanged.
+
+No OpenAI setting is required for this raw audio monitor. Telnyx only needs the
+existing Call Control App/API setup plus a public WSS path at the configured
+`METACELLS_PUBLIC_BASE_URL` or channel public base URL. If Telnyx rejects the
+Dial request with a streaming-related error, confirm that Programmable Voice
+Media Streaming is available on the Telnyx account/connection.
 
 ### 4. Restart and Verify
 

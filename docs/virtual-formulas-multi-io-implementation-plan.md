@@ -366,7 +366,126 @@ Do not attempt row-relative output blocks in this slice.
 
 Fixed output refs are acceptable for the first implementation.
 
-## Workstream 12: Tests
+## Workstream 12: Optional Paid Outputs
+
+## Goal
+
+Allow formula authors to mark some declared outputs as paid add-ons during export/publish.
+
+## Product Shape
+
+At export time, the publish dialog should let the author:
+
+- mark one or more outputs as paid
+- enter the expected provider cost basis for that output
+- add a percentage markup
+- show the final user-facing price before publish
+
+Mobile run UI should then separate:
+
+- free outputs available after the base run
+- paid outputs that can be unlocked or requested explicitly
+
+The exact UI/UX is intentionally deferred. The contract should make the difference visible before a mobile user spends credits or money.
+
+## Data Contract Sketch
+
+Extend output metadata with billing fields, for example:
+
+```json
+{
+  "id": "vangogh_image",
+  "name": "Van Gogh image",
+  "type": "image",
+  "billing": {
+    "mode": "paid_optional",
+    "providerCost": {
+      "amount": 0.08,
+      "currency": "USD",
+      "basis": "estimated_ai_provider_cost"
+    },
+    "markupPercent": 40,
+    "price": {
+      "amount": 0.12,
+      "currency": "USD"
+    }
+  }
+}
+```
+
+## Implementation Notes
+
+1. Keep paid-output metadata on declared outputs, not hidden in mobile-only state.
+2. Mobile status/result responses should expose enough pricing metadata to render free vs paid groups.
+3. Runtime must not execute or charge paid optional outputs until the user chooses them.
+4. Provider-cost estimation must be auditable and should not expose provider secrets.
+5. Billing and refund behavior need a separate risk gate before implementation.
+
+## Workstream 13: Public Formula Result Galleries
+
+## Goal
+
+Support public formulas with public result pages where visitors can browse and search published results.
+
+Example community:
+
+- "Take a selfie"
+- "Get yourself in the style of Van Gogh"
+- browse generated images from other public runs
+
+## Product Shape
+
+Public formula pages should support:
+
+- a public formula detail page
+- a searchable result gallery scoped to that formula
+- media-first browsing for image/video outputs
+- result privacy controls at publish time and run time
+- moderation/reporting hooks before broad public launch
+
+This turns formulas into small AI communities around a repeatable transformation.
+
+## Implementation Notes
+
+1. Add a public visibility flag to formula packages and to individual run outputs.
+2. Store searchable public result projections separate from private mobile run history.
+3. Index only sanitized public metadata and approved public media references.
+4. Require explicit user consent before publishing a run result to the public gallery.
+5. Add moderation, deletion, and abuse controls before enabling unauthenticated public browsing.
+
+## Workstream 14: Follow-On Formula Chips
+
+## Goal
+
+Show chips in formula run results for other formulas that can naturally run next.
+
+The matching should be based on output/input compatibility, similar to TypeScript structural typing:
+
+- a result that produces `{ kind: "image", mimeType: "image/png" }`
+- can feed formulas that accept an image input
+- a result that produces `{ kind: "text", language?: "en" }`
+- can feed formulas that accept text
+
+## Product Shape
+
+Result screens should be able to show chips such as:
+
+- "Upscale this image"
+- "Write caption"
+- "Make video from this image"
+- "Post to Instagram"
+
+Tapping a chip should open the target formula run screen with compatible inputs prefilled from the current result.
+
+## Implementation Notes
+
+1. Add structured input/output type descriptors to formula package metadata.
+2. Match by compatible type descriptors, required fields, and media/file constraints.
+3. Prefer deterministic local matching first; semantic matching can rank optional suggestions later.
+4. Keep suggestions explainable: the UI should know which result output maps to which formula input.
+5. Do not suggest formulas that require missing paid providers, missing channels, or unavailable file permissions.
+
+## Workstream 15: Tests
 
 ## Required Coverage
 
@@ -393,6 +512,21 @@ Fixed output refs are acceptable for the first implementation.
    - required file roles block run until all required files are present
    - multiple output files render in results
 
+6. Paid-output tests
+   - export preserves paid/free output metadata
+   - mobile result contract separates free outputs from paid optional outputs
+   - paid optional outputs are not executed without explicit user choice
+
+7. Public-gallery tests
+   - private run outputs are excluded from public search
+   - public result search only returns outputs from public formulas
+   - deletion or unpublish removes public gallery visibility
+
+8. Follow-on chip tests
+   - compatible output/input descriptors produce suggestions
+   - incompatible descriptors are not suggested
+   - prefill maps the source result output to the target formula input
+
 ## Suggested Order
 
 1. Parser and schema changes
@@ -403,6 +537,9 @@ Fixed output refs are acceptable for the first implementation.
 6. Backend/mobile multi-output contract
 7. Result UI
 8. Regression tests
+9. Paid optional outputs
+10. Public result galleries
+11. Follow-on formula chips
 
 ## Success Criteria
 
@@ -411,3 +548,6 @@ Fixed output refs are acceptable for the first implementation.
 3. Publish flow captures per-input and per-output metadata.
 4. Mobile asks for all required files.
 5. Mobile and backend can represent more than one output file.
+6. Publish metadata can describe paid optional outputs without forcing immediate execution.
+7. Public formulas can expose explicitly public, searchable result galleries.
+8. Result screens can suggest compatible next formulas from structured input/output types.

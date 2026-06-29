@@ -394,6 +394,101 @@ function normalizeCapabilities(capabilities, fallbackCapabilities) {
   return next;
 }
 
+const GEMINI_VEO_LEGACY_MODEL_IDS = new Set([
+  'veo-3.0-fast-generate-001',
+]);
+
+const GEMINI_VEO_CURRENT_MODEL_IDS = [
+  'veo-3.1-fast-generate-preview',
+  'veo-3.1-generate-preview',
+];
+
+const GEMINI_IMAGE_LEGACY_MODEL_IDS = new Set([
+  'gemini-2.5-flash-image',
+  'gemini-3-pro-image-preview',
+]);
+
+const GEMINI_IMAGE_CURRENT_MODEL_IDS = [
+  'gemini-3.1-flash-image',
+  'gemini-3-pro-image',
+];
+
+function normalizeGeminiCapabilityModels(providerType, capabilities) {
+  if (String(providerType || '').trim().toLowerCase() !== AI_PROVIDER_TYPES.GEMINI) {
+    return capabilities;
+  }
+  const source = capabilities && typeof capabilities === 'object' ? capabilities : {};
+
+  function normalizeCapability(capabilityKey, apiStyle, legacyModelIds, currentModelIds) {
+    const aliases = getCapabilityAliases(capabilityKey);
+    const capability = aliases
+    .map((key) => source[key])
+    .find((candidate) => candidate && typeof candidate === 'object');
+  if (
+      !capability ||
+      String(capability.apiStyle || '').trim().toLowerCase() !== apiStyle
+  ) {
+      return null;
+  }
+
+    const currentModels = Array.isArray(capability.models)
+      ? capability.models.map((item) => String(item || '').trim()).filter(Boolean)
+    : [];
+  const hasCurrentModel = currentModels.some((modelId) =>
+      currentModelIds.includes(modelId),
+  );
+    const model = String(capability.model || '').trim();
+    const defaultModelId = String(capability.defaultModelId || '').trim();
+  const nextModel =
+      legacyModelIds.has(model) || (!model && !hasCurrentModel)
+        ? currentModelIds[0]
+        : model || currentModelIds[0];
+  const nextDefaultModelId =
+      legacyModelIds.has(defaultModelId) || (!defaultModelId && !hasCurrentModel)
+      ? nextModel
+      : defaultModelId || nextModel;
+  const nextModels = Array.from(
+    new Set([
+      nextModel,
+      nextDefaultModelId,
+        ...currentModelIds,
+        ...currentModels.filter((modelId) => !legacyModelIds.has(modelId)),
+    ].filter(Boolean)),
+  );
+  const nextCapability = {
+      ...capability,
+    model: nextModel,
+    defaultModelId: nextDefaultModelId,
+    models: nextModels,
+  };
+    return { aliases, nextCapability };
+  }
+
+  const normalized = [
+    normalizeCapability(
+      'imageGeneration',
+      'gemini-images',
+      GEMINI_IMAGE_LEGACY_MODEL_IDS,
+      GEMINI_IMAGE_CURRENT_MODEL_IDS,
+    ),
+    normalizeCapability(
+      'videoGeneration',
+      'gemini-veo',
+      GEMINI_VEO_LEGACY_MODEL_IDS,
+      GEMINI_VEO_CURRENT_MODEL_IDS,
+    ),
+  ].filter(Boolean);
+  if (!normalized.length) return capabilities;
+
+  const nextCapabilities = { ...source };
+  normalized.forEach(({ aliases, nextCapability }) => {
+    aliases.forEach((key) => {
+      if (nextCapabilities[key]) nextCapabilities[key] = cloneObject(nextCapability);
+    });
+  });
+  return nextCapabilities;
+}
+
 function pickProviderModelIds(provider) {
   const models = [];
   const source = provider && typeof provider === 'object' ? provider : {};
@@ -772,10 +867,13 @@ function normalizeProvider(provider, fallback, liveCatalog) {
         .map((item) => String(item && item.id ? item.id : '').trim())
         .filter(Boolean)
     : [];
-  const mergedCapabilities = applyLiveCatalogToCapabilities(
+  const mergedCapabilities = normalizeGeminiCapabilityModels(
+    String(source.type || base.type || '').trim(),
+    applyLiveCatalogToCapabilities(
     normalizeCapabilities(source.capabilities, base.capabilities),
     normalizedLiveCatalog,
     String(source.model || base.model || '').trim(),
+    ),
   );
   const fallbackAvailableModels = Array.isArray(base.availableModels)
     ? Array.from(

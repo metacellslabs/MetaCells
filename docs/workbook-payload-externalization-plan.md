@@ -37,7 +37,7 @@ Runtime metadata density and workbook/runtimeWorkbook duplication are tracked se
 2. `sheets.one` returns compact workbook data by default; hydration is opt-in.
 3. UI preview/fullscreen/report mention paths request body content lazily by `artifactId`.
 4. Server virtual formulas and mobile-triggered runs use the same compact storage contract and hydrate only the cells they actually need.
-5. Mobile `run` summaries and server-side virtual formula monitor/status APIs must hydrate terminal runtime payload refs before reading `resultPatch`, step `output`, or checkpoint `payload`.
+5. Mobile `run` summaries, workbook compute, scheduled inline invocations, and server-side virtual formula monitor/status APIs must read completed virtual formula output through `virtual_formula_run_output_projections`; run-level `resultPatch` is only an older-run fallback.
 
 ## Coverage Checklist
 
@@ -47,7 +47,7 @@ Runtime metadata density and workbook/runtimeWorkbook duplication are tracked se
 - action handlers, schedules, channel handlers, and channel blueprint boilerplates
 - local image/video provider staging paths and webhook delivery state
 - assistant conversation uploads should stay ref-only; no workbook snapshots in assistant chat state
-- virtual formula runtime records externalize terminal `snapshot`, `resultPatch`, step `output`, and checkpoint `payload` into the runtime payload store, with hydrated reads for monitor/mobile/server paths
+- virtual formula runtime records externalize terminal `snapshot`, step `output`, and checkpoint `payload` into the runtime payload store; completed output/result patches are projected into `virtual_formula_run_output_projections`, with hydrated reads for monitor/mobile/server paths
 - cached workbook values through the cache backend abstraction
 
 ## Migration
@@ -120,8 +120,9 @@ Planned follow-ups:
 
 ## Latest Runtime Compaction
 
-- `virtual_formula_run_steps`, `virtual_formula_run_checkpoints`, and terminal run records now keep compact refs for large outputs instead of duplicated `previousOutputs` trees.
-- `virtual_formula_payload_entries` is now the canonical home for large virtual formula `invocationArgs`, step `output`, checkpoint `payload`, `snapshot`, and `resultPatch` bodies.
+- `virtual_formula_run_steps`, `virtual_formula_run_checkpoints`, and terminal run records now keep compact refs for large execution inputs/state instead of duplicated `previousOutputs` trees.
+- `virtual_formula_payload_entries` is now the canonical home for large virtual formula `invocationArgs`, step `output`, checkpoint `payload`, `snapshot`, and projection payload bodies.
+- `virtual_formula_run_output_projections` is the canonical home for completed virtual formula output; terminal compaction backfills it from older run-level patches and clears `VirtualFormulaRuns.resultPatch`.
 - Terminal job payload GC can be run with `node scripts/compact-db-history.mjs --gc-terminal-job-payloads --vacuum`; it removes completed/failed/cancelled job payload bodies while keeping queue metadata summaries inline.
 - Local runtime DB was compacted from roughly 5.0 GB to roughly 425 MB after the virtual formula normalization and terminal job payload GC pass.
 

@@ -31,8 +31,11 @@ const DeadLetterJobs = defineModel('dead_letter_jobs', { store: 'runtime' });
 const VirtualFormulaRuns = defineModel('virtual_formula_runs', { store: 'runtime' });
 const VirtualFormulaWatchers = defineModel('virtual_formula_watchers', { store: 'runtime' });
 const VirtualFormulaRunSteps = defineModel('virtual_formula_run_steps', { store: 'runtime' });
+const VirtualFormulaRunOperations = defineModel('virtual_formula_run_operations', { store: 'runtime' });
 const VirtualFormulaRunCommits = defineModel('virtual_formula_run_commits', { store: 'runtime' });
 const VirtualFormulaRunCheckpoints = defineModel('virtual_formula_run_checkpoints', { store: 'runtime' });
+const VirtualFormulaRunOutputProjections = defineModel('virtual_formula_run_output_projections', { store: 'runtime' });
+const WorkbookCellOperationProjections = defineModel('workbook_cell_operation_projections', { store: 'runtime' });
 const VirtualFormulaInstallations = defineModel('virtual_formula_installations');
 const ChannelAutomationTriggers = defineModel('channel_automation_triggers');
 const CellSchedules = defineModel('cell_schedules');
@@ -304,8 +307,11 @@ export async function deleteAppUserAccount(userId) {
     await removeByOwnerPrefixes(JobPayloadEntries, runtimePrefixes, 'jobPayloadEntries', summary);
     await removeByOwnerPrefixes(VirtualFormulaWatchers, runtimePrefixes, 'virtualFormulaWatchers', summary);
     await removeByOwnerPrefixes(VirtualFormulaRunSteps, runtimePrefixes, 'virtualFormulaRunSteps', summary);
+    await removeByOwnerPrefixes(VirtualFormulaRunOperations, runtimePrefixes, 'virtualFormulaRunOperations', summary);
+    await removeByOwnerPrefixes(WorkbookCellOperationProjections, runtimePrefixes, 'workbookCellOperationProjections', summary);
     await removeByOwnerPrefixes(VirtualFormulaRunCommits, runtimePrefixes, 'virtualFormulaRunCommits', summary);
     await removeByOwnerPrefixes(VirtualFormulaRunCheckpoints, runtimePrefixes, 'virtualFormulaRunCheckpoints', summary);
+    await removeByOwnerPrefixes(VirtualFormulaRunOutputProjections, runtimePrefixes, 'virtualFormulaRunOutputProjections', summary);
   }
 
   await removeAndCount(AppUsers, { _id: normalizedUserId }, 'users', summary);

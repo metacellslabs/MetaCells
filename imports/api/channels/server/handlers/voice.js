@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 import { defineModel } from '../../../../../lib/orm.js';
+import { logOperationalEvent } from '../../../../../lib/operational-log.js';
 import { AppUsers } from '../../../auth/index.js';
 import { defineChannelHandler } from '../handler-definition.js';
 import { insertChannelEvent } from '../../events.js';
@@ -76,15 +77,39 @@ const ZADARMA_PBX_FORWARDING_SETTLE_MS = Number.parseInt(
 const ZADARMA_CALLBACK_PREDICTED_ENABLED =
   process.env.METACELLS_ZADARMA_CALLBACK_PREDICTED !== '0';
 const VOICE_WEBHOOK_DEBUG_ENABLED = process.env.METACELLS_VOICE_WEBHOOK_DEBUG === '1';
+const OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS = Math.max(
+  250,
+  Number.parseInt(process.env.METACELLS_OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS || '2000', 10) || 2000,
+);
+const OPENAI_CALL_FILLER_RESUME_WINDOW_MS = Math.max(
+  1000,
+  Number.parseInt(process.env.METACELLS_OPENAI_CALL_FILLER_RESUME_WINDOW_MS || '6000', 10) || 6000,
+);
+const OPENAI_CALL_INTERRUPTED_NO_TRANSCRIPT_RESUME_MS = Math.max(
+  0,
+  Number.parseInt(process.env.METACELLS_OPENAI_CALL_INTERRUPTED_NO_TRANSCRIPT_RESUME_MS || '0', 10) || 0,
+);
+const OPENAI_CALL_TURN_CLASSIFIER_ENABLED =
+  process.env.METACELLS_OPENAI_CALL_TURN_CLASSIFIER_ENABLED !== '0';
+const OPENAI_CALL_TURN_CLASSIFIER_MODEL =
+  process.env.METACELLS_OPENAI_CALL_TURN_CLASSIFIER_MODEL || 'gpt-4.1-nano';
+const OPENAI_CALL_TURN_CLASSIFIER_TIMEOUT_MS = Math.max(
+  250,
+  Number.parseInt(process.env.METACELLS_OPENAI_CALL_TURN_CLASSIFIER_TIMEOUT_MS || '900', 10) || 900,
+);
 const TRANSFER_TOOL_NAME = 'transfer_to_user';
 const END_CALL_TOOL_NAME = 'end_call';
 
 export const VoiceFormulaState = defineModel('voice_formula_state');
 const ACTIVE_OPENAI_CALL_MONITORS = new Map();
+const ACTIVE_CALLER_LIVE_CLIENTS = new Map();
+const ACTIVE_CALLER_OPERATOR_TRANSCRIBERS = new Map();
+const ACTIVE_CALLER_TRANSLATORS = new Map();
 const ACTIVE_ZADARMA_CALL_POLLS = new Map();
 const ACTIVE_VOICE_FORMULA_ACTIONS = new Map();
 const SYSTEM_ZADARMA_CHANNEL_ID = 'voice-zadarma-system';
 const SYSTEM_TELNYX_CHANNEL_ID = 'voice-telnyx-system';
+const CALLER_API_STATE_PREFIX = `${VOICE_CONNECTOR_ID}:caller:caller:`;
 let activeZadarmaPbxForwardingLaunch = Promise.resolve();
 
 function asPlainObject(value) {
@@ -93,6 +118,12 @@ function asPlainObject(value) {
 
 function normalizeText(value) {
   return String(value == null ? '' : value).trim();
+}
+
+function truncateForVoiceLog(value, maxLength = 220) {
+  const text = normalizeText(value);
+  if (!text || text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength)}...`;
 }
 
 function firstNonEmpty(...values) {
@@ -384,6 +415,13 @@ function redactPhone(value) {
 
 function sha256(value) {
   return crypto.createHash('sha256').update(String(value || '')).digest('hex');
+}
+
+function safeTokenEqual(left, right) {
+  const leftBuffer = Buffer.from(String(left || ''));
+  const rightBuffer = Buffer.from(String(right || ''));
+  if (!leftBuffer.length || leftBuffer.length !== rightBuffer.length) return false;
+  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
 }
 
 export function buildVoiceFormulaRequestSignature(input = {}) {
@@ -1435,9 +1473,20 @@ function formatTelnyxApiErrorPayload(payload) {
   return firstNonEmpty(source.message, source.error);
 }
 
-async function startTelnyxCall({ channel, settings, phone, callTask, actionId = '', jobId = '' }) {
+async function startTelnyxCall({
+  channel,
+  settings,
+  phone,
+  callTask,
+  actionId = '',
+  jobId = '',
+  mediaStream = null,
+}) {
   const webhookUrl = buildStatusCallbackUrl(settings, actionId);
   const clientState = buildTelnyxClientState(actionId, jobId);
+  const stream = asPlainObject(mediaStream);
+  const streamUrl = normalizeText(stream.streamUrl);
+  const streamAuthToken = normalizeText(stream.authToken);
   const phonePayload = await callTelnyxApi(settings, '/calls', {
     connection_id: settings.telnyxConnectionId,
     to: phone,
@@ -1445,6 +1494,14 @@ async function startTelnyxCall({ channel, settings, phone, callTask, actionId = 
     client_state: clientState,
     command_id: `${jobId || actionId}-phone`,
     webhook_url: webhookUrl,
+    ...(streamUrl
+      ? {
+          stream_url: streamUrl,
+          stream_track: normalizeText(stream.track) || 'both_tracks',
+          stream_codec: normalizeText(stream.codec) || 'PCMU',
+          ...(streamAuthToken ? { stream_auth_token: streamAuthToken } : {}),
+        }
+      : {}),
   });
   const phoneData = asPlainObject(phonePayload.data || phonePayload);
   const callId = firstNonEmpty(
@@ -1469,6 +1526,7 @@ async function startTelnyxCall({ channel, settings, phone, callTask, actionId = 
       callId,
       telnyxCallControlId: normalizeText(phoneData.call_control_id),
       sipDestinationUri: 'configured',
+      callerMediaStream: streamUrl ? 'enabled' : '',
     },
   });
   return {
@@ -1478,6 +1536,11 @@ async function startTelnyxCall({ channel, settings, phone, callTask, actionId = 
       jobId,
       status,
       providerStatus: status,
+      callerMediaStreamEnabled: Boolean(streamUrl),
+      callerMediaStreamUrl: streamUrl,
+      callerMediaStreamToken: streamAuthToken,
+      callerMediaStreamTrack: normalizeText(stream.track) || '',
+      callerMediaStreamCodec: normalizeText(stream.codec) || '',
     },
     eventDoc,
   };
@@ -1546,7 +1609,7 @@ async function startTelnyxOpenAiBridge({ channel, settings, existingState, actio
   return bridgeData;
 }
 
-async function startCall({ channel, settings, to, task, actionId = '', jobId = '' }) {
+async function startCall({ channel, settings, to, task, actionId = '', jobId = '', callerLive = false }) {
   const phone = normalizePhoneNumber(to);
   const callTask = normalizeText(task);
   if (!isValidE164(phone)) throw new Error('Call phone number must be E.164');
@@ -1557,7 +1620,28 @@ async function startCall({ channel, settings, to, task, actionId = '', jobId = '
     return startZadarmaCall({ channel, settings, phone, callTask, actionId, jobId: resolvedJobId });
   }
   if (settings.provider === VOICE_PROVIDER_IDS.TELNYX) {
-    return startTelnyxCall({ channel, settings, phone, callTask, actionId, jobId: resolvedJobId });
+    let mediaStream = null;
+    if (callerLive === true && normalizeText(actionId).startsWith(CALLER_API_STATE_PREFIX)) {
+      const authToken = buildCallerMediaStreamToken();
+      const streamUrl = buildCallerMediaStreamWebSocketUrl(actionId, settings, authToken);
+      if (streamUrl) {
+        mediaStream = {
+          streamUrl,
+          authToken,
+          track: 'both_tracks',
+          codec: 'PCMU',
+        };
+      }
+    }
+    return startTelnyxCall({
+      channel,
+      settings,
+      phone,
+      callTask,
+      actionId,
+      jobId: resolvedJobId,
+      mediaStream,
+    });
   }
   return startTwilioCall({ channel, settings, phone, callTask, actionId });
 }
@@ -1626,6 +1710,11 @@ function buildResolvedCallResult(channel, settings, input, payload, eventDoc) {
       channelId: normalizeText(channel && channel.id),
       telnyxCallControlId: normalizeText(payload.call_control_id),
       telnyxCallLegId: normalizeText(payload.call_leg_id),
+      callerMediaStreamEnabled: payload.callerMediaStreamEnabled === true,
+      callerMediaStreamToken: normalizeText(payload.callerMediaStreamToken),
+      callerMediaStreamUrl: normalizeText(payload.callerMediaStreamUrl),
+      callerMediaStreamTrack: normalizeText(payload.callerMediaStreamTrack),
+      callerMediaStreamCodec: normalizeText(payload.callerMediaStreamCodec),
       eventsViewUrl: eventDoc && eventDoc._id ? `/channel-events/${eventDoc._id}` : '',
       startedAt: new Date().toISOString(),
     },
@@ -1831,6 +1920,8 @@ function buildOpenAICallInstructions(settings, record) {
   return [
     settings.defaultInstructions,
     task ? `Call task: ${task}` : '',
+    'Greet or identify yourself at most once near the beginning of the call. After the call is already underway, do not restart with "hello", "hi", "Привет", "Здравствуйте", or the callee name as a greeting unless the callee specifically asks who is calling.',
+    'After each callee turn, continue from the current conversation context. Do not repeat the opening introduction or restate the whole call task before every answer.',
     'Keep the call concise. If the task is complete or the prompt-specific end condition is satisfied, briefly confirm the result, call submit_call_report, then call end_call.',
     'If the callee asks to stop, acknowledge the request, call submit_call_report, then call end_call.',
     'If the callee asks for a human, asks for a manager, becomes frustrated, asks about approval-sensitive details, or the task cannot be completed autonomously, call transfer_to_user with the reason. Do not promise that transfer happened unless the tool succeeds.',
@@ -1846,8 +1937,22 @@ function buildOpenAICallStartupInstructions(_settings, record) {
     task ? `Call task: ${task}` : '',
     'Do not invent an unrelated greeting, role, company, destination, bank, product, or small talk.',
     'The first spoken sentence must directly execute the call task. If the task includes exact words to say, say those words exactly.',
+    'This opening is one-time only. Do not repeat the opening greeting, the callee name as a greeting, or the full call-task introduction later in the call.',
+    'Do not stop your current sentence for short acknowledgements, filler sounds, breathing, or non-meaningful backchannels such as "uh huh", "mm", "yeah", "okay", or "hmm".',
+    'When the callee begins a substantive sentence, question, objection, correction, or request, stop speaking and wait until they finish before answering.',
     'After the task is complete, call submit_call_report before ending the call.',
   ].filter(Boolean).join('\n\n');
+}
+
+function buildOpenAICallTurnDetection() {
+  return {
+    type: 'server_vad',
+    threshold: 0.6,
+    prefix_padding_ms: 300,
+    silence_duration_ms: 650,
+    create_response: false,
+    interrupt_response: false,
+  };
 }
 
 function buildOpenAIAcceptPayload(settings, record) {
@@ -1862,9 +1967,465 @@ function buildOpenAIAcceptPayload(settings, record) {
         transcription: {
           model: 'gpt-4o-transcribe',
         },
+        turn_detection: buildOpenAICallTurnDetection(),
       },
     },
   };
+}
+
+function hasOpenAIAssistantTranscript(monitorState) {
+  return Array.isArray(monitorState && monitorState.transcript) &&
+    monitorState.transcript.some((entry) => normalizeText(entry && entry.role) === 'assistant');
+}
+
+function buildOpenAICallContinuationInstructions(monitorState, calleeEntry) {
+  const record = asPlainObject(monitorState && monitorState.record);
+  const task = normalizeText(record.task);
+  const latestCalleeText = normalizeText(calleeEntry && calleeEntry.text);
+  const openingAlreadyHappened = hasOpenAIAssistantTranscript(monitorState);
+  return [
+    'Continue the live phone call now.',
+    task ? `Call task: ${task}` : '',
+    latestCalleeText ? `Latest callee transcript: ${latestCalleeText}` : '',
+    openingAlreadyHappened
+      ? 'The opening greeting and introduction have already happened. Do not greet again, do not say "Привет", "Здравствуйте", "hello", or "hi", and do not repeat the full call-task introduction.'
+      : 'If this is the first assistant response, execute the call task directly and keep the opening concise.',
+    'If the latest callee utterance is a short greeting, filler, unclear word, non-answer, or foreign-language aside, do not greet back and do not restart the conversation. Continue with the current task or ask the next concise task question.',
+    'If the callee asks who is calling, answer the identity question briefly once, then immediately continue the task with a concise question. Do not prepend a greeting.',
+    'If the callee answered a task question, evaluate or acknowledge that answer briefly and ask the next relevant question.',
+    'Private operator instructions are not spoken content. Do not acknowledge them to the callee and do not say "Понял", "understood", "got it", or similar because of private guidance.',
+  ].filter(Boolean).join('\n\n');
+}
+
+function normalizeOpenAICalleeUtteranceText(text) {
+  return normalizeText(text)
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[’'`´]/g, '')
+    .replace(/[.,!?;:()[\]{}"“”«»…。、¿¡]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeOpenAICallTurnDecision(value) {
+  const decision = normalizeText(value).toLowerCase();
+  if (decision === 'filler' || decision === 'noise') return 'filler';
+  if (decision === 'substantive') return 'substantive';
+  if (decision === 'unclear') return 'unclear';
+  return '';
+}
+
+function getOpenAICalleeTurnSignalClassification(text) {
+  const normalized = normalizeOpenAICalleeUtteranceText(text);
+  if (!normalized) {
+    return { decision: 'filler', confidence: 1, source: 'signals:empty' };
+  }
+  if (/[?？]/.test(String(text || ''))) {
+    return { decision: 'substantive', confidence: 0.95, source: 'signals:question_mark' };
+  }
+  if (/\d/.test(normalized)) {
+    return { decision: 'substantive', confidence: 0.95, source: 'signals:number' };
+  }
+  const compact = normalized.replace(/\s+/g, '');
+  if (compact.length <= 1) {
+    return { decision: 'filler', confidence: 0.95, source: 'signals:one_char' };
+  }
+  const tokens = normalized.split(' ').filter(Boolean);
+  if (tokens.length >= 3) {
+    return { decision: 'substantive', confidence: 0.9, source: 'signals:word_count' };
+  }
+  const letterMatches = normalized.match(/\p{L}/gu) || [];
+  if (!letterMatches.length) {
+    return { decision: 'filler', confidence: 0.95, source: 'signals:no_letters' };
+  }
+  if (normalized.length >= 28 || (tokens.length === 2 && normalized.length >= 18)) {
+    return { decision: 'substantive', confidence: 0.85, source: 'signals:length' };
+  }
+  return { decision: 'unclear', confidence: 0.5, source: 'signals:ambiguous_short' };
+}
+
+function parseOpenAICallTurnClassifierResponse(payload) {
+  const source = asPlainObject(payload);
+  const outputText = normalizeText(source.output_text);
+  if (outputText) return safeJsonParse(outputText);
+  const choices = Array.isArray(source.choices) ? source.choices : [];
+  for (let index = 0; index < choices.length; index += 1) {
+    const message = asPlainObject(choices[index].message);
+    const content = message.content;
+    if (typeof content === 'string') {
+      const parsed = safeJsonParse(content);
+      if (parsed) return parsed;
+    }
+    if (Array.isArray(content)) {
+      const text = content
+        .map((part) => normalizeText(asPlainObject(part).text))
+        .filter(Boolean)
+        .join('');
+      const parsed = safeJsonParse(text);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+}
+
+function getOpenAICallCurrentSpeechDurationMs(monitorState) {
+  const explicitDuration = Number(monitorState && monitorState.lastSpeechDurationMs) || 0;
+  if (explicitDuration > 0) return explicitDuration;
+  const startedAt = Number(monitorState && monitorState.lastSpeechStartedAt) || 0;
+  if (startedAt > 0) return Math.max(0, Date.now() - startedAt);
+  return 0;
+}
+
+function getOpenAICallAmbiguousFallbackDecision(monitorState) {
+  const durationMs = getOpenAICallCurrentSpeechDurationMs(monitorState);
+  if (durationMs >= OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS) return 'substantive';
+  return 'filler';
+}
+
+async function classifyOpenAICalleeTurnWithModel({ monitorState, entry } = {}) {
+  const settings = asPlainObject(monitorState && monitorState.settings);
+  const transcript = normalizeText(entry && entry.text);
+  if (!OPENAI_CALL_TURN_CLASSIFIER_ENABLED || !settings.openaiApiKey || !transcript) {
+    return {
+      decision: getOpenAICallAmbiguousFallbackDecision(monitorState),
+      confidence: 0.35,
+      source: OPENAI_CALL_TURN_CLASSIFIER_ENABLED ? 'fallback:no_api_key' : 'fallback:disabled',
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OPENAI_CALL_TURN_CLASSIFIER_TIMEOUT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  try {
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${settings.openaiApiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: OPENAI_CALL_TURN_CLASSIFIER_MODEL,
+        temperature: 0,
+        max_tokens: 20,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'callee_turn_classification',
+            strict: true,
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                decision: { type: 'string', enum: ['filler', 'substantive', 'unclear'] },
+              },
+              required: ['decision'],
+            },
+          },
+        },
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'Classify a phone-call callee transcript.',
+              'Return JSON only.',
+              'filler means hesitation, backchannel, greeting fragment, breathing/noise, STT garbage, or non-answer.',
+              'substantive means answer, question, objection, request, correction, or useful information.',
+              'unclear means too ambiguous to decide.',
+            ].join(' '),
+          },
+          {
+            role: 'user',
+            content: `Transcript: ${JSON.stringify(transcript)}`,
+          },
+        ],
+      }),
+    });
+    const payload = safeJsonParse(await response.text()) || {};
+    if (!response.ok) {
+      return {
+        decision: getOpenAICallAmbiguousFallbackDecision(monitorState),
+        confidence: 0.35,
+        source: `fallback:model_http_${response.status}`,
+      };
+    }
+    const parsed = parseOpenAICallTurnClassifierResponse(payload);
+    const decision = normalizeOpenAICallTurnDecision(parsed && parsed.decision);
+    if (decision && decision !== 'unclear') {
+      return { decision, confidence: 0.8, source: 'model' };
+    }
+    return {
+      decision: getOpenAICallAmbiguousFallbackDecision(monitorState),
+      confidence: 0.45,
+      source: decision === 'unclear' ? 'fallback:model_unclear' : 'fallback:model_invalid',
+    };
+  } catch (error) {
+    return {
+      decision: getOpenAICallAmbiguousFallbackDecision(monitorState),
+      confidence: 0.35,
+      source: error && error.name === 'AbortError' ? 'fallback:model_timeout' : 'fallback:model_error',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function classifyOpenAICalleeTurn({ monitorState, entry } = {}) {
+  const signalClassification = getOpenAICalleeTurnSignalClassification(entry && entry.text);
+  if (signalClassification.decision !== 'unclear') return signalClassification;
+  return classifyOpenAICalleeTurnWithModel({ monitorState, entry });
+}
+
+function wasOpenAICallRecentlyInterrupted(monitorState) {
+  const interruptedAt = Number(monitorState && monitorState.lastSpeechInterruptAt) || 0;
+  return interruptedAt > 0 &&
+    normalizeText(monitorState && monitorState.lastSpeechInterruptReason) === 'timer' &&
+    Date.now() - interruptedAt <= OPENAI_CALL_FILLER_RESUME_WINDOW_MS;
+}
+
+function wasOpenAICallOutputRecentlyCleared(monitorState) {
+  const clearedAt = Number(monitorState && monitorState.lastOutputAudioClearedAt) || 0;
+  return clearedAt > 0 && Date.now() - clearedAt <= OPENAI_CALL_FILLER_RESUME_WINDOW_MS;
+}
+
+function shouldResumeOpenAICallAfterFiller(monitorState) {
+  return wasOpenAICallRecentlyInterrupted(monitorState);
+}
+
+function getOpenAICallFillerResumeReason(monitorState) {
+  if (wasOpenAICallRecentlyInterrupted(monitorState)) return 'backend_cancel';
+  return '';
+}
+
+function getLatestOpenAIAssistantTranscriptText(monitorState) {
+  const transcript = Array.isArray(monitorState && monitorState.transcript)
+    ? monitorState.transcript
+    : [];
+  for (let index = transcript.length - 1; index >= 0; index -= 1) {
+    const entry = transcript[index];
+    if (normalizeText(entry && entry.role) === 'assistant') {
+      const text = normalizeText(entry && entry.text);
+      if (text) return text;
+    }
+  }
+  return '';
+}
+
+function getOpenAIRealtimeTracePayload({ actionId, monitorState, type, event, decision = '', text = '' } = {}) {
+  const response = asPlainObject(event && event.response);
+  return {
+    actionId: normalizeText(actionId || (monitorState && monitorState.actionId)),
+    callId: normalizeText(monitorState && monitorState.callId),
+    realtimeEventType: normalizeText(type || (event && event.type)),
+    decision: normalizeText(decision),
+    itemId: normalizeText((event && (event.item_id || event.itemId)) || ''),
+    responseId: normalizeText((event && (event.response_id || event.responseId)) || response.id || ''),
+    responseStatus: normalizeText(response.status || ''),
+    transcript: truncateForVoiceLog(text || (event && event.transcript), 260),
+    speechInterruptCount: Number(monitorState && monitorState.speechInterruptCount) || 0,
+    lastSpeechInterruptReason: normalizeText(monitorState && monitorState.lastSpeechInterruptReason),
+    hasSpeechInterruptTimer: Boolean(monitorState && monitorState.speechInterruptTimer),
+    hasNoTranscriptResumeTimer: Boolean(monitorState && monitorState.noTranscriptResumeTimer),
+    lastSpeechStartedAgoMs: Number(monitorState && monitorState.lastSpeechStartedAt)
+      ? Date.now() - Number(monitorState.lastSpeechStartedAt)
+      : null,
+    lastSpeechStoppedAgoMs: Number(monitorState && monitorState.lastSpeechStoppedAt)
+      ? Date.now() - Number(monitorState.lastSpeechStoppedAt)
+      : null,
+    lastSpeechInterruptAgoMs: Number(monitorState && monitorState.lastSpeechInterruptAt)
+      ? Date.now() - Number(monitorState.lastSpeechInterruptAt)
+      : null,
+    lastOutputAudioClearedAgoMs: Number(monitorState && monitorState.lastOutputAudioClearedAt)
+      ? Date.now() - Number(monitorState.lastOutputAudioClearedAt)
+      : null,
+  };
+}
+
+function logOpenAIRealtimeTrace(payload = {}) {
+  logOperationalEvent('info', 'voice.openai.realtime', 'turn_trace', payload);
+}
+
+function isOpenAIRealtimeTraceEvent(type) {
+  return [
+    'input_audio_buffer.speech_started',
+    'input_audio_buffer.speech_stopped',
+    'conversation.item.input_audio_transcription.completed',
+    'conversation.item.input_audio_transcription.segment',
+    'output_audio_buffer.cleared',
+    'response.created',
+    'response.done',
+    'response.audio.done',
+    'response.output_audio.done',
+    'response.output_audio_transcript.done',
+    'response.cancelled',
+    'error',
+  ].includes(normalizeText(type));
+}
+
+async function insertOpenAIRealtimeTraceEvent(channel, payload = {}) {
+  const type = normalizeText(payload.realtimeEventType);
+  if (!type) return;
+  await insertVoiceEvent(channel, {
+    event: `voice.openai.trace.${type}`,
+    messageId: normalizeText(payload.callId),
+    threadId: normalizeText(payload.callId),
+    status: normalizeText(payload.decision || type),
+    text: truncateForVoiceLog(payload.transcript, 260),
+    data: payload,
+  });
+}
+
+function buildOpenAICallFillerResumeInstructions(monitorState, calleeEntry) {
+  const record = asPlainObject(monitorState && monitorState.record);
+  const task = normalizeText(record.task);
+  const latestCalleeText = normalizeText(calleeEntry && calleeEntry.text);
+  const latestAssistantText = getLatestOpenAIAssistantTranscriptText(monitorState);
+  return [
+    'The latest callee audio was a non-meaningful filler, backchannel, hesitation, or parasite word.',
+    latestCalleeText ? `Latest callee transcript: ${latestCalleeText}` : '',
+    latestAssistantText ? `Most recent assistant transcript before the interruption: ${latestAssistantText}` : '',
+    task ? `Call task: ${task}` : '',
+    'Do not answer or acknowledge that filler utterance.',
+    'Do not greet again and do not restart the call introduction.',
+    'If the prior assistant audio was cut off, continue from the next natural word or sentence after the interrupted assistant text.',
+    'Do not move to the next question only because of the filler. Continue only the cut-off assistant audio.',
+  ].filter(Boolean).join('\n\n');
+}
+
+function requestOpenAICallFillerResume({ channel, actionId, monitorState, entry } = {}) {
+  if (!monitorState || monitorState.closed) return;
+  const resumeReason = getOpenAICallFillerResumeReason(monitorState);
+  if (!shouldResumeOpenAICallAfterFiller(monitorState)) {
+    logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.filler_resume.skipped',
+      decision: 'filler_resume_skipped',
+      text: entry && entry.text,
+    }));
+    return;
+  }
+  const ws = monitorState.ws;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.response_create',
+      decision: `filler_resume:${resumeReason}`,
+      text: entry && entry.text,
+    }));
+    void insertOpenAIRealtimeTraceEvent(channel, getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.response_create',
+      decision: `filler_resume:${resumeReason}`,
+      text: entry && entry.text,
+    }));
+    ws.send(JSON.stringify({
+      type: 'response.create',
+      response: {
+        instructions: buildOpenAICallFillerResumeInstructions(monitorState, entry),
+      },
+    }));
+    broadcastCallerLiveEvent(actionId, {
+      type: 'callee.filler.resume.requested',
+      role: 'assistant',
+      status: VOICE_CALL_STATUSES.ANSWERED,
+    });
+  } catch (_error) {
+    // The realtime session may close between filler classification and response creation.
+  }
+}
+
+async function requestOpenAICallResponseAfterCalleeTurn({ channel, actionId, monitorState, entry } = {}) {
+  if (!entry || !monitorState || monitorState.closed) return;
+  clearOpenAICallSpeechInterruptTimer(monitorState);
+  clearOpenAICallNoTranscriptResumeTimer(monitorState);
+  const classification = await classifyOpenAICalleeTurn({ monitorState, entry });
+  if (monitorState.closed) return;
+  const classificationTraceText = [
+    entry.text,
+    classification.source ? `[turn_source=${classification.source}]` : '',
+    Number.isFinite(classification.confidence) ? `[turn_confidence=${classification.confidence}]` : '',
+  ].filter(Boolean).join(' ');
+  if (classification.decision !== 'substantive') {
+    logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.transcript_classified',
+      decision: 'filler',
+      text: classificationTraceText,
+    }));
+    void insertOpenAIRealtimeTraceEvent(channel, getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.transcript_classified',
+      decision: 'filler',
+      text: classificationTraceText,
+    }));
+    requestOpenAICallFillerResume({ channel, actionId, monitorState, entry });
+    broadcastCallerLiveEvent(actionId, {
+      type: 'callee.filler.ignored',
+      role: 'callee',
+      text: normalizeText(entry.text),
+      status: VOICE_CALL_STATUSES.ANSWERED,
+    });
+    return;
+  }
+  const ws = monitorState.ws;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.transcript_classified',
+      decision: 'substantive',
+      text: classificationTraceText,
+    }));
+    void insertOpenAIRealtimeTraceEvent(channel, getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.transcript_classified',
+      decision: 'substantive',
+      text: classificationTraceText,
+    }));
+    try {
+      logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+        actionId,
+        monitorState,
+        type: 'backend.response_cancel',
+        decision: 'substantive_transcript',
+        text: entry.text,
+      }));
+      ws.send(JSON.stringify({ type: 'response.cancel' }));
+      monitorState.speechInterruptCount = (Number(monitorState.speechInterruptCount) || 0) + 1;
+      monitorState.lastSpeechInterruptAt = Date.now();
+      monitorState.lastSpeechInterruptReason = 'substantive';
+    } catch (_cancelError) {
+      // No active assistant response may exist by the time transcription completes.
+    }
+    ws.send(JSON.stringify({
+      type: 'response.create',
+      response: {
+        instructions: buildOpenAICallContinuationInstructions(monitorState, entry),
+      },
+    }));
+    logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.response_create',
+      decision: 'substantive_continuation',
+      text: entry.text,
+    }));
+    broadcastCallerLiveEvent(actionId, {
+      type: 'callee.response.requested',
+      role: 'assistant',
+      status: VOICE_CALL_STATUSES.ANSWERED,
+    });
+  } catch (_error) {
+    // The realtime session may close between transcription completion and response creation.
+  }
 }
 
 function safeJsonParse(text) {
@@ -2390,14 +2951,46 @@ async function finalizeOpenAICallMonitor({ channel, settings, actionId, monitorS
 async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, event }) {
   const type = normalizeText(event && event.type);
   if (!type) return;
+  if (isOpenAIRealtimeTraceEvent(type)) {
+    const tracePayload = getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type,
+      event,
+      decision: 'received',
+    });
+    logOpenAIRealtimeTrace(tracePayload);
+    await insertOpenAIRealtimeTraceEvent(channel, tracePayload);
+  }
 
-  if (type === 'conversation.item.input_audio_transcription.completed') {
+  if (type === 'input_audio_buffer.speech_started') {
+    monitorState.lastSpeechStartedAt = Date.now();
+    monitorState.lastSpeechDurationMs = 0;
+    scheduleOpenAICallSpeechInterrupt({ channel, actionId, monitorState });
+  } else if (type === 'input_audio_buffer.speech_stopped') {
+    monitorState.lastSpeechStoppedAt = Date.now();
+    monitorState.lastSpeechDurationMs = Number(monitorState.lastSpeechStartedAt)
+      ? Math.max(0, monitorState.lastSpeechStoppedAt - Number(monitorState.lastSpeechStartedAt))
+      : 0;
+    clearOpenAICallSpeechInterruptTimer(monitorState);
+  } else if (type === 'conversation.item.input_audio_transcription.completed') {
+    clearOpenAICallSpeechInterruptTimer(monitorState);
+    clearOpenAICallNoTranscriptResumeTimer(monitorState);
     const entry = normalizeTranscriptEntry({
       role: 'callee',
       text: event.transcript,
       itemId: event.item_id,
     });
     if (entry) monitorState.transcript.push(entry);
+    if (entry) {
+      broadcastCallerLiveEvent(actionId, {
+        type: 'transcript',
+        role: 'callee',
+        text: entry.text,
+        status: VOICE_CALL_STATUSES.ANSWERED,
+      });
+      await requestOpenAICallResponseAfterCalleeTurn({ channel, actionId, monitorState, entry });
+    }
   } else if (type === 'conversation.item.input_audio_transcription.segment') {
     const entry = normalizeTranscriptEntry({
       role: event.speaker || 'callee',
@@ -2405,6 +2998,14 @@ async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, even
       itemId: event.item_id,
     });
     if (entry) monitorState.transcript.push(entry);
+    if (entry) {
+      broadcastCallerLiveEvent(actionId, {
+        type: 'transcript',
+        role: entry.role || 'callee',
+        text: entry.text,
+        status: VOICE_CALL_STATUSES.ANSWERED,
+      });
+    }
   } else if (type === 'response.output_audio_transcript.done') {
     const entry = normalizeTranscriptEntry({
       role: 'assistant',
@@ -2413,6 +3014,30 @@ async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, even
       responseId: event.response_id,
     });
     if (entry) monitorState.transcript.push(entry);
+    if (entry) {
+      broadcastCallerLiveEvent(actionId, {
+        type: 'transcript',
+        role: 'assistant',
+        text: entry.text,
+        status: VOICE_CALL_STATUSES.ANSWERED,
+      });
+    }
+  } else if (type === 'output_audio_buffer.cleared') {
+    monitorState.lastOutputAudioClearedAt = Date.now();
+  } else if (
+    type === 'response.audio.delta' ||
+    type === 'response.output_audio.delta'
+  ) {
+    const audio = normalizeText(event.delta || event.audio);
+    if (audio) {
+      broadcastCallerLiveEvent(actionId, {
+        type: 'audio.delta',
+        role: 'assistant',
+        audio,
+        format: normalizeText(event.format) || 'pcm16',
+        sampleRate: Number(event.sample_rate || event.sampleRate || 24000),
+      });
+    }
   } else if (type === OPENAI_REALTIME_EVENT_TYPES.RESPONSE_DONE) {
     extractAssistantTranscriptFromResponseDone(event).forEach((item) => {
       const entry = normalizeTranscriptEntry(item);
@@ -2446,6 +3071,11 @@ async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, even
     }
   } else if (type === OPENAI_REALTIME_EVENT_TYPES.ERROR) {
     monitorState.errors.push(asPlainObject(event.error || event));
+    broadcastCallerLiveEvent(actionId, {
+      type: 'error',
+      text: normalizeText(event && event.error && event.error.message) || 'OpenAI realtime error',
+      status: VOICE_CALL_STATUSES.FAILED,
+    });
   }
 
   if (
@@ -2476,6 +3106,100 @@ async function handleOpenAIRealtimeEvent({ channel, actionId, monitorState, even
       usage: asPlainObject(monitorState.usage),
     },
   });
+}
+
+function clearOpenAICallSpeechInterruptTimer(monitorState) {
+  if (!monitorState || !monitorState.speechInterruptTimer) return;
+  clearTimeout(monitorState.speechInterruptTimer);
+  monitorState.speechInterruptTimer = null;
+  logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+    monitorState,
+    type: 'backend.speech_interrupt_timer.cleared',
+    decision: 'cleared',
+  }));
+}
+
+function clearOpenAICallNoTranscriptResumeTimer(monitorState) {
+  if (!monitorState || !monitorState.noTranscriptResumeTimer) return;
+  clearTimeout(monitorState.noTranscriptResumeTimer);
+  monitorState.noTranscriptResumeTimer = null;
+  logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+    monitorState,
+    type: 'backend.no_transcript_resume_timer.cleared',
+    decision: 'cleared',
+  }));
+}
+
+function scheduleOpenAICallNoTranscriptResume({ channel, actionId, monitorState } = {}) {
+  if (!monitorState || monitorState.closed) return;
+  if (OPENAI_CALL_INTERRUPTED_NO_TRANSCRIPT_RESUME_MS <= 0) return;
+  clearOpenAICallNoTranscriptResumeTimer(monitorState);
+  monitorState.noTranscriptResumeTimer = setTimeout(() => {
+    monitorState.noTranscriptResumeTimer = null;
+    if (monitorState.closed) return;
+    logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+      actionId,
+      monitorState,
+      type: 'backend.no_transcript_resume_timer.fired',
+      decision: 'filler_resume_fallback',
+    }));
+    requestOpenAICallFillerResume({
+      channel,
+      actionId,
+      monitorState,
+      entry: { role: 'callee', text: '' },
+    });
+  }, OPENAI_CALL_INTERRUPTED_NO_TRANSCRIPT_RESUME_MS);
+  if (typeof monitorState.noTranscriptResumeTimer.unref === 'function') {
+    monitorState.noTranscriptResumeTimer.unref();
+  }
+}
+
+function scheduleOpenAICallSpeechInterrupt({ channel, actionId, monitorState } = {}) {
+  if (!monitorState || monitorState.closed) return;
+  clearOpenAICallSpeechInterruptTimer(monitorState);
+  logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+    actionId,
+    monitorState,
+    type: 'backend.speech_interrupt_timer.scheduled',
+    decision: `wait_${OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS}ms`,
+  }));
+  monitorState.speechInterruptTimer = setTimeout(() => {
+    monitorState.speechInterruptTimer = null;
+    if (monitorState.closed) return;
+    const ws = monitorState.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      logOpenAIRealtimeTrace(getOpenAIRealtimeTracePayload({
+        actionId,
+        monitorState,
+        type: 'backend.response_cancel',
+        decision: 'speech_interrupt_timer',
+      }));
+      void insertOpenAIRealtimeTraceEvent(channel, getOpenAIRealtimeTracePayload({
+        actionId,
+        monitorState,
+        type: 'backend.response_cancel',
+        decision: 'speech_interrupt_timer',
+      }));
+      ws.send(JSON.stringify({ type: 'response.cancel' }));
+      monitorState.speechInterruptCount = (Number(monitorState.speechInterruptCount) || 0) + 1;
+      monitorState.lastSpeechInterruptAt = Date.now();
+      monitorState.lastSpeechInterruptReason = 'timer';
+      scheduleOpenAICallNoTranscriptResume({ channel, actionId, monitorState });
+      broadcastCallerLiveEvent(actionId, {
+        type: 'callee.speech.interrupt',
+        role: 'callee',
+        status: VOICE_CALL_STATUSES.ANSWERED,
+        text: 'Callee speech detected; assistant paused.',
+      });
+    } catch (_error) {
+      // The realtime session may not have an active response.
+    }
+  }, OPENAI_CALL_SPEECH_INTERRUPT_GRACE_MS);
+  if (typeof monitorState.speechInterruptTimer.unref === 'function') {
+    monitorState.speechInterruptTimer.unref();
+  }
 }
 
 export function startOpenAICallMonitor({
@@ -2517,6 +3241,7 @@ export function startOpenAICallMonitor({
   const monitor = { ws, state: monitorState };
   monitorState.ws = ws;
   monitorState.settings = settings;
+  monitorState.actionId = normalizedActionId;
   ACTIVE_OPENAI_CALL_MONITORS.set(normalizedCallId, monitor);
 
   const closeTimer = setTimeout(() => {
@@ -2531,6 +3256,8 @@ export function startOpenAICallMonitor({
   const finalize = async (status) => {
     if (monitorState.closed) return;
     monitorState.closed = true;
+    clearOpenAICallSpeechInterruptTimer(monitorState);
+    clearOpenAICallNoTranscriptResumeTimer(monitorState);
     await monitorState.pending.catch(() => {});
     const transfer = asPlainObject(monitorState.transfer);
     const endCall = asPlainObject(monitorState.endCall);
@@ -2555,6 +3282,22 @@ export function startOpenAICallMonitor({
   };
 
   ws.on('open', () => {
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'live.ready',
+      status: VOICE_CALL_STATUSES.ANSWERED,
+      text: 'OpenAI realtime monitor connected.',
+    });
+    ws.send(JSON.stringify({
+      type: 'session.update',
+      session: {
+        type: 'realtime',
+        audio: {
+          input: {
+            turn_detection: buildOpenAICallTurnDetection(),
+          },
+        },
+      },
+    }));
     ws.send(JSON.stringify({
       type: 'response.create',
       response: {
@@ -2583,6 +3326,11 @@ export function startOpenAICallMonitor({
   });
 
   ws.on('close', () => {
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'live.closed',
+      status: VOICE_CALL_STATUSES.HUNG_UP,
+      text: 'OpenAI realtime monitor closed.',
+    });
     finalize('').catch(() => {});
   });
 
@@ -3013,6 +3761,7 @@ async function resolveVoiceFormulaInvocation(source) {
             task: callInput.task,
             actionId: _id,
             jobId,
+            callerLive: callInput.callerLive === true || callInput.joinLive === true,
           });
           const result = buildResolvedCallResult(channel, runtimeSettings, callInput, payload, eventDoc);
           await saveVoiceFormulaState(_id, {
@@ -3963,15 +4712,1428 @@ async function resolveVoiceRecordingRedirect(token) {
     });
   }
   const recordingUrl = normalizeText(
-    nextRecord.recordingUrl ||
+    (nextRecord.recording && nextRecord.recording.downloadUrl) ||
       nextRecord.recordingDownloadUrl ||
-      (nextRecord.recording && nextRecord.recording.downloadUrl),
+      nextRecord.recordingUrl,
   );
   return recordingUrl ? { url: recordingUrl, stateId: state._id } : null;
 }
 
+function getBearerTokenFromRequest(req) {
+  const header = normalizeText(req && req.headers ? req.headers.authorization : '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? normalizeText(match[1]) : '';
+}
+
+function requireCallerApiAuth(req, res) {
+  const expected = normalizeText(process.env.METACELLS_CALLER_API_TOKEN);
+  if (!expected) {
+    res.status(503).json({
+      ok: false,
+      error: 'Caller API is not configured.',
+      errorType: 'caller-auth-not-configured',
+    });
+    return false;
+  }
+  if (!safeTokenEqual(getBearerTokenFromRequest(req), expected)) {
+    res.status(401).set('WWW-Authenticate', 'Bearer').json({
+      ok: false,
+      error: 'Unauthorized',
+      errorType: 'caller-unauthorized',
+    });
+    return false;
+  }
+  return true;
+}
+
+function getCallerApiTokenFromUpgradeRequest(request) {
+  const header = normalizeText(request && request.headers ? request.headers.authorization : '');
+  const headerMatch = header.match(/^Bearer\s+(.+)$/i);
+  if (headerMatch) return normalizeText(headerMatch[1]);
+  try {
+    const requestUrl = new URL(
+      String(request && request.url ? request.url : '/'),
+      'https://app.metacells.dev',
+    );
+    return normalizeText(requestUrl.searchParams.get('access_token'));
+  } catch (_error) {
+    return '';
+  }
+}
+
+function isCallerApiUpgradeAuthorized(request) {
+  const expected = normalizeText(process.env.METACELLS_CALLER_API_TOKEN);
+  return expected ? safeTokenEqual(getCallerApiTokenFromUpgradeRequest(request), expected) : false;
+}
+
+function buildCallerLiveWebSocketUrl(callId, settings = {}) {
+  const actionId = normalizeText(callId);
+  if (!actionId) return null;
+  try {
+    const base = new URL(normalizeText(settings.publicBaseUrl) || 'https://app.metacells.dev');
+    base.protocol = base.protocol === 'http:' ? 'ws:' : 'wss:';
+    base.pathname = `/api/caller/calls/${encodeURIComponent(actionId)}/live`;
+    base.search = '';
+    base.hash = '';
+    return base.toString();
+  } catch (_error) {
+    return null;
+  }
+}
+
+function buildCallerMediaStreamToken() {
+  return crypto.randomBytes(24).toString('base64url');
+}
+
+function buildCallerMediaStreamWebSocketUrl(callId, settings = {}, token = '') {
+  const actionId = normalizeText(callId);
+  if (!actionId) return null;
+  try {
+    const base = new URL(normalizeText(settings.publicBaseUrl) || 'https://app.metacells.dev');
+    base.protocol = base.protocol === 'http:' ? 'ws:' : 'wss:';
+    base.pathname = `/api/caller/calls/${encodeURIComponent(actionId)}/media`;
+    base.search = '';
+    base.hash = '';
+    const streamToken = normalizeText(token);
+    if (streamToken) base.searchParams.set('stream_token', streamToken);
+    return base.toString();
+  } catch (_error) {
+    return null;
+  }
+}
+
+function sendCallerLiveSocket(socket, payload = {}) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  try {
+    socket.send(JSON.stringify(payload));
+  } catch (_error) {
+    // ignore client send errors
+  }
+}
+
+function hasCallerLiveClients(actionId) {
+  const normalizedActionId = normalizeText(actionId);
+  const clients = normalizedActionId ? ACTIVE_CALLER_LIVE_CLIENTS.get(normalizedActionId) : null;
+  return Boolean(clients && clients.size);
+}
+
+function broadcastCallerLiveEvent(actionId, payload = {}) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId) return;
+  const clients = ACTIVE_CALLER_LIVE_CLIENTS.get(normalizedActionId);
+  if (!clients || !clients.size) return;
+  const envelope = {
+    callId: normalizedActionId,
+    timestamp: new Date().toISOString(),
+    ...asPlainObject(payload),
+  };
+  clients.forEach((socket) => sendCallerLiveSocket(socket, envelope));
+}
+
+function closeCallerOperatorTranscriber(actionId) {
+  const normalizedActionId = normalizeText(actionId);
+  const transcriber = ACTIVE_CALLER_OPERATOR_TRANSCRIBERS.get(normalizedActionId);
+  if (!transcriber) return;
+  ACTIVE_CALLER_OPERATOR_TRANSCRIBERS.delete(normalizedActionId);
+  try {
+    if (transcriber.ws && typeof transcriber.ws.close === 'function') {
+      transcriber.ws.close();
+    }
+  } catch (_error) {
+    // Ignore close errors from already-closed realtime sockets.
+  }
+}
+
+function closeCallerTranslator(actionId) {
+  const normalizedActionId = normalizeText(actionId);
+  const translator = ACTIVE_CALLER_TRANSLATORS.get(normalizedActionId);
+  if (!translator) return;
+  ACTIVE_CALLER_TRANSLATORS.delete(normalizedActionId);
+  translator.closed = true;
+  try {
+    if (translator.ws && translator.ws.readyState === WebSocket.OPEN) {
+      translator.ws.send(JSON.stringify({ type: 'session.close' }));
+    }
+  } catch (_error) {
+    // Ignore close errors from already-closed translation sockets.
+  }
+  try {
+    if (translator.ws && typeof translator.ws.close === 'function') {
+      translator.ws.close();
+    }
+  } catch (_error) {
+    // Ignore close errors from already-closed translation sockets.
+  }
+}
+
+function sendCallerTranslatorEvent(translator, payload = {}) {
+  if (!translator || translator.closed) return false;
+  if (translator.ready && translator.ws && translator.ws.readyState === WebSocket.OPEN) {
+    translator.ws.send(JSON.stringify(payload));
+    return true;
+  }
+  translator.pending.push(payload);
+  return true;
+}
+
+function flushCallerTranslatorQueue(translator) {
+  if (!translator || !translator.ready || !translator.ws || translator.ws.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  const pending = translator.pending.splice(0);
+  pending.forEach((payload) => {
+    translator.ws.send(JSON.stringify(payload));
+  });
+}
+
+function getOrStartCallerTranslator(actionId, settings = {}, language = 'ru') {
+  const normalizedActionId = normalizeText(actionId);
+  const targetLanguage = normalizeText(language) || 'ru';
+  if (!normalizedActionId) return { ok: false, error: 'Caller call id is missing' };
+  const existing = ACTIVE_CALLER_TRANSLATORS.get(normalizedActionId);
+  if (existing && !existing.closed && existing.language === targetLanguage) {
+    return { ok: true, translator: existing };
+  }
+  if (existing && !existing.closed) closeCallerTranslator(normalizedActionId);
+  if (!settings.openaiApiKey) return { ok: false, error: 'OpenAI API key is required' };
+
+  const ws = new WebSocket(
+    'wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate',
+    {
+      headers: {
+        Authorization: `Bearer ${settings.openaiApiKey}`,
+      },
+    },
+  );
+  const translator = {
+    actionId: normalizedActionId,
+    language: targetLanguage,
+    ws,
+    ready: false,
+    closed: false,
+    pending: [],
+  };
+  ACTIVE_CALLER_TRANSLATORS.set(normalizedActionId, translator);
+
+  ws.on('open', () => {
+    ws.send(JSON.stringify({
+      type: 'session.update',
+      session: {
+        audio: {
+          input: {
+            transcription: {
+              model: 'gpt-realtime-whisper',
+            },
+            noise_reduction: {
+              type: 'near_field',
+            },
+          },
+          output: {
+            language: targetLanguage,
+          },
+        },
+      },
+    }));
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'translation.open',
+      role: 'translator',
+      status: CHANNEL_STATUSES.CONNECTED,
+      text: `Translation stream connected (${targetLanguage}).`,
+    });
+  });
+  ws.on('message', (data) => {
+    const event = safeJsonParse(Buffer.isBuffer(data) ? data.toString('utf8') : data);
+    const type = normalizeText(event && event.type);
+    if (type === 'session.created' || type === 'session.updated') {
+      if (type === 'session.updated') {
+        translator.ready = true;
+        flushCallerTranslatorQueue(translator);
+      }
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: `translation.${type}`,
+        role: 'translator',
+        status: type === 'session.updated' ? 'ready' : 'connected',
+        text: type === 'session.updated'
+          ? `Live translation ready (${targetLanguage}).`
+          : 'Live translation session created.',
+      });
+      return;
+    }
+    if (type === 'session.output_audio.delta') {
+      const audio = normalizeText(event.delta);
+      if (!audio) return;
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'translation.audio.delta',
+        role: 'translator',
+        source: 'openai-translation',
+        track: 'translation',
+        audio,
+        format: normalizeText(event.format) || 'pcm16',
+        sampleRate: Number(event.sample_rate || event.sampleRate) || 24000,
+      });
+      return;
+    }
+    if (type === 'session.output_transcript.delta') {
+      const text = normalizeText(event.delta);
+      if (!text) return;
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'translation.output.delta',
+        role: 'translator',
+        text,
+      });
+      return;
+    }
+    if (type === 'session.input_transcript.delta') {
+      const text = normalizeText(event.delta);
+      if (!text) return;
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'translation.input.delta',
+        role: 'callee',
+        text,
+      });
+      return;
+    }
+    if (type === 'session.closed') {
+      closeCallerTranslator(normalizedActionId);
+      return;
+    }
+    if (type === OPENAI_REALTIME_EVENT_TYPES.ERROR) {
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'translation.error',
+        role: 'translator',
+        status: VOICE_CALL_STATUSES.FAILED,
+        text: normalizeText(event && event.error && event.error.message) || 'Live translation failed.',
+      });
+    }
+  });
+  ws.on('error', (error) => {
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'translation.error',
+      role: 'translator',
+      status: VOICE_CALL_STATUSES.FAILED,
+      text: formatNestedError(error) || 'Live translation failed.',
+    });
+  });
+  ws.on('close', () => {
+    translator.closed = true;
+    ACTIVE_CALLER_TRANSLATORS.delete(normalizedActionId);
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'translation.closed',
+      role: 'translator',
+      status: 'closed',
+    });
+  });
+  return { ok: true, translator };
+}
+
+function appendCallerTranslatorAudio(actionId, audio) {
+  const normalizedActionId = normalizeText(actionId);
+  const translator = ACTIVE_CALLER_TRANSLATORS.get(normalizedActionId);
+  if (!translator || translator.closed) return { ok: false, error: 'Live translation is not active' };
+  const translatedInput = convertPcmu8kBase64ToPcm16_24kBase64(audio);
+  if (!translatedInput) return { ok: false, error: 'Translation audio payload is empty' };
+  sendCallerTranslatorEvent(translator, {
+    type: 'session.input_audio_buffer.append',
+    audio: translatedInput,
+  });
+  return { ok: true };
+}
+
+function sendCallerOperatorTranscriberEvent(transcriber, payload = {}) {
+  if (!transcriber || transcriber.closed) return false;
+  if (transcriber.ready && transcriber.ws && transcriber.ws.readyState === WebSocket.OPEN) {
+    transcriber.ws.send(JSON.stringify(payload));
+    return true;
+  }
+  transcriber.pending.push(payload);
+  return true;
+}
+
+function flushCallerOperatorTranscriberQueue(transcriber) {
+  if (!transcriber || !transcriber.ready || !transcriber.ws || transcriber.ws.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  const pending = transcriber.pending.splice(0);
+  pending.forEach((payload) => {
+    transcriber.ws.send(JSON.stringify(payload));
+  });
+}
+
+function writeWavHeader(buffer, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const blockAlign = channels * bitsPerSample / 8;
+  const byteRate = sampleRate * blockAlign;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + buffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(buffer.length, 40);
+  return Buffer.concat([header, buffer]);
+}
+
+function decodeMuLawByte(byte) {
+  const value = (~byte) & 0xff;
+  const sign = (value & 0x80) !== 0;
+  const exponent = (value >> 4) & 0x07;
+  const mantissa = value & 0x0f;
+  let sample = (((mantissa << 3) + 0x84) << exponent) - 0x84;
+  if (sign) sample = -sample;
+  return Math.max(-32768, Math.min(32767, sample));
+}
+
+function convertPcmu8kBase64ToPcm16_24kBase64(audio) {
+  const source = Buffer.from(normalizeText(audio), 'base64');
+  if (!source.length) return '';
+  const output = Buffer.alloc(source.length * 3 * 2);
+  for (let index = 0; index < source.length; index += 1) {
+    const sample = decodeMuLawByte(source[index]);
+    const targetIndex = index * 6;
+    output.writeInt16LE(sample, targetIndex);
+    output.writeInt16LE(sample, targetIndex + 2);
+    output.writeInt16LE(sample, targetIndex + 4);
+  }
+  return output.toString('base64');
+}
+
+async function transcribeCallerOperatorAudio(settings = {}, pcmChunks = []) {
+  if (!settings.openaiApiKey) return { ok: false, error: 'OpenAI API key is required' };
+  const chunks = Array.isArray(pcmChunks) ? pcmChunks.filter((chunk) => Buffer.isBuffer(chunk) && chunk.length) : [];
+  if (!chunks.length) return { ok: false, error: 'No operator audio was captured' };
+  const pcm = Buffer.concat(chunks);
+  if (pcm.length < 1200) return { ok: false, error: 'Operator audio was too short' };
+  const wav = writeWavHeader(pcm, 24000, 1, 16);
+  const form = new FormData();
+  form.append('model', 'gpt-4o-mini-transcribe');
+  form.append('file', new Blob([wav], { type: 'audio/wav' }), 'operator-instruction.wav');
+  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${settings.openaiApiKey}`,
+    },
+    body: form,
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    let message = text;
+    try {
+      const parsed = text ? JSON.parse(text) : {};
+      message = normalizeText(parsed && parsed.error && parsed.error.message) || message;
+    } catch (_error) {
+      // keep raw response text
+    }
+    return { ok: false, error: `OpenAI transcription failed: ${message || response.status}` };
+  }
+  let parsed = {};
+  try {
+    parsed = text ? JSON.parse(text) : {};
+  } catch (_error) {
+    parsed = {};
+  }
+  const transcript = normalizeText(parsed.text);
+  return transcript ? { ok: true, text: transcript } : { ok: false, error: 'OpenAI transcription returned empty text' };
+}
+
+async function transcribeCallerTaskAudio(payload = {}) {
+  const input = asPlainObject(payload);
+  const format = normalizeText(input.format).toLowerCase() || 'pcm16';
+  const sampleRate = parseInt(input.sampleRate, 10) || 24000;
+  const audio = normalizeText(input.audio);
+  if (format !== 'pcm16') {
+    const error = new Error('Caller task transcription expects pcm16 audio');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (sampleRate !== 24000) {
+    const error = new Error('Caller task transcription expects 24000 Hz audio');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!audio) {
+    const error = new Error('Audio payload is required');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (audio.length > 5_000_000) {
+    const error = new Error('Audio payload is too large');
+    error.statusCode = 413;
+    throw error;
+  }
+  const chunk = Buffer.from(audio, 'base64');
+  if (chunk.length < 1200) {
+    const error = new Error('Audio was too short');
+    error.statusCode = 400;
+    throw error;
+  }
+  const { settings } = await getCallerVoiceContext();
+  const transcription = await transcribeCallerOperatorAudio(settings, [chunk]);
+  if (!transcription.ok) {
+    const error = new Error(transcription.error || 'OpenAI transcription failed');
+    error.statusCode = 502;
+    throw error;
+  }
+  return { text: transcription.text };
+}
+
+function getOrStartCallerOperatorTranscriber(actionId, settings = {}) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId) return { ok: false, error: 'Caller call id is missing' };
+  const existing = ACTIVE_CALLER_OPERATOR_TRANSCRIBERS.get(normalizedActionId);
+  if (existing && !existing.closed) return { ok: true, transcriber: existing };
+  if (!settings.openaiApiKey) return { ok: false, error: 'OpenAI API key is required' };
+
+  const realtimeModel = normalizeText(settings.defaultModel) || 'gpt-realtime';
+  const ws = new WebSocket(
+    `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(realtimeModel)}`,
+    {
+    headers: {
+      Authorization: `Bearer ${settings.openaiApiKey}`,
+    },
+    },
+  );
+  const transcriber = {
+    actionId: normalizedActionId,
+    ws,
+    ready: false,
+    closed: false,
+    hasAudio: false,
+    audioChunks: [],
+    transcriptionPending: Promise.resolve(),
+    pending: [],
+  };
+  ACTIVE_CALLER_OPERATOR_TRANSCRIBERS.set(normalizedActionId, transcriber);
+
+  ws.on('open', () => {
+    ws.send(JSON.stringify({
+      type: 'session.update',
+      session: {
+        type: 'transcription',
+        audio: {
+          input: {
+            format: {
+              type: 'audio/pcm',
+              rate: 24000,
+            },
+            transcription: {
+              model: 'gpt-realtime-whisper',
+              delay: 'low',
+            },
+            turn_detection: null,
+          },
+        },
+      },
+    }));
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'operator.transcription.open',
+      role: 'operator',
+      status: CHANNEL_STATUSES.CONNECTED,
+      text: 'Operator speech recognition socket connected.',
+    });
+  });
+  ws.on('message', (data) => {
+    const event = safeJsonParse(Buffer.isBuffer(data) ? data.toString('utf8') : data);
+    const type = normalizeText(event && event.type);
+    if (type === 'session.created' || type === 'session.updated') {
+      if (type === 'session.updated') {
+        transcriber.ready = true;
+        flushCallerOperatorTranscriberQueue(transcriber);
+      }
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: `operator.transcription.${type}`,
+        role: 'operator',
+        status: type === 'session.updated' ? 'ready' : 'connected',
+        text: type === 'session.updated'
+          ? 'Operator speech recognition ready.'
+          : 'Operator speech recognition session created.',
+      });
+      return;
+    }
+    if (type === 'conversation.item.input_audio_transcription.delta') {
+      const text = normalizeText(event.delta);
+      if (text) {
+        broadcastCallerLiveEvent(normalizedActionId, {
+          type: 'operator.transcription.delta',
+          role: 'operator',
+          text,
+        });
+      }
+      return;
+    }
+    if (type === 'conversation.item.input_audio_transcription.completed') {
+      transcriber.hasAudio = false;
+      const text = normalizeText(event.transcript);
+      if (!text) return;
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'operator.transcription.completed',
+        role: 'operator',
+        text,
+      });
+      const result = sendOperatorInstructionToOpenAIMonitor(normalizedActionId, text);
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: result.ok ? 'operator.instruction.accepted' : 'operator.instruction.rejected',
+        role: 'operator',
+        text: result.ok ? text : result.error,
+      });
+      if (result.ok) {
+        broadcastCallerLiveEvent(normalizedActionId, {
+          type: 'operator.instruction',
+          role: 'operator',
+          text,
+        });
+      }
+      return;
+    }
+    if (type === OPENAI_REALTIME_EVENT_TYPES.ERROR) {
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'operator.transcription.error',
+        role: 'operator',
+        status: VOICE_CALL_STATUSES.FAILED,
+        text: normalizeText(event && event.error && event.error.message) || 'Operator speech recognition failed.',
+      });
+    }
+  });
+  ws.on('error', (error) => {
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'operator.transcription.error',
+      role: 'operator',
+      status: VOICE_CALL_STATUSES.FAILED,
+      text: formatNestedError(error) || 'Operator speech recognition failed.',
+    });
+  });
+  ws.on('close', () => {
+    transcriber.closed = true;
+    ACTIVE_CALLER_OPERATOR_TRANSCRIBERS.delete(normalizedActionId);
+    broadcastCallerLiveEvent(normalizedActionId, {
+      type: 'operator.transcription.closed',
+      role: 'operator',
+      status: 'closed',
+    });
+  });
+  return { ok: true, transcriber };
+}
+
+function appendCallerOperatorAudio(actionId, settings, audio) {
+  const normalizedAudio = normalizeText(audio);
+  if (!normalizedAudio) return { ok: false, error: 'Audio payload is empty' };
+  const result = getOrStartCallerOperatorTranscriber(actionId, settings);
+  if (!result.ok) return result;
+  const chunk = Buffer.from(normalizedAudio, 'base64');
+  if (chunk.length) result.transcriber.audioChunks.push(chunk);
+  result.transcriber.hasAudio = true;
+  result.transcriber.chunkCount = (Number(result.transcriber.chunkCount) || 0) + 1;
+  sendCallerOperatorTranscriberEvent(result.transcriber, {
+    type: 'input_audio_buffer.append',
+    audio: normalizedAudio,
+  });
+  return { ok: true };
+}
+
+function commitCallerOperatorAudio(actionId, settings) {
+  const normalizedActionId = normalizeText(actionId);
+  const result = getOrStartCallerOperatorTranscriber(actionId, settings);
+  if (!result.ok) return result;
+  if (!result.transcriber.hasAudio) return { ok: true, skipped: true };
+  result.transcriber.hasAudio = false;
+  result.transcriber.committedCount = (Number(result.transcriber.committedCount) || 0) + 1;
+  const chunksForRestTranscription = result.transcriber.audioChunks.splice(0);
+  sendCallerOperatorTranscriberEvent(result.transcriber, {
+    type: 'input_audio_buffer.commit',
+  });
+  result.transcriber.transcriptionPending = result.transcriber.transcriptionPending
+    .then(async () => {
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'operator.transcription.file.started',
+        role: 'operator',
+        text: `Transcribing operator audio (${chunksForRestTranscription.length} chunks).`,
+      });
+      const transcription = await transcribeCallerOperatorAudio(settings, chunksForRestTranscription);
+      if (!transcription.ok) {
+        broadcastCallerLiveEvent(normalizedActionId, {
+          type: 'operator.transcription.error',
+          role: 'operator',
+          status: VOICE_CALL_STATUSES.FAILED,
+          text: transcription.error,
+        });
+        return;
+      }
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'operator.transcription.completed',
+        role: 'operator',
+        text: transcription.text,
+      });
+      const instructionResult = sendOperatorInstructionToOpenAIMonitor(normalizedActionId, transcription.text);
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: instructionResult.ok ? 'operator.instruction.accepted' : 'operator.instruction.rejected',
+        role: 'operator',
+        text: instructionResult.ok ? transcription.text : instructionResult.error,
+      });
+      if (instructionResult.ok) {
+        broadcastCallerLiveEvent(normalizedActionId, {
+          type: 'operator.instruction',
+          role: 'operator',
+          text: transcription.text,
+        });
+      }
+    })
+    .catch((error) => {
+      broadcastCallerLiveEvent(normalizedActionId, {
+        type: 'operator.transcription.error',
+        role: 'operator',
+        status: VOICE_CALL_STATUSES.FAILED,
+        text: formatNestedError(error) || 'Operator speech recognition failed.',
+      });
+    });
+  return {
+    ok: true,
+    chunkCount: Number(result.transcriber.chunkCount) || 0,
+    committedCount: Number(result.transcriber.committedCount) || 0,
+  };
+}
+
+function addCallerLiveClient(actionId, socket) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId || !socket) return;
+  let clients = ACTIVE_CALLER_LIVE_CLIENTS.get(normalizedActionId);
+  if (!clients) {
+    clients = new Set();
+    ACTIVE_CALLER_LIVE_CLIENTS.set(normalizedActionId, clients);
+  }
+  clients.add(socket);
+  socket.__metacellsCallerCallId = normalizedActionId;
+  socket.on('close', () => {
+    clients.delete(socket);
+    if (!clients.size) {
+      ACTIVE_CALLER_LIVE_CLIENTS.delete(normalizedActionId);
+      closeCallerOperatorTranscriber(normalizedActionId);
+      closeCallerTranslator(normalizedActionId);
+    }
+  });
+}
+
+export function sendOperatorInstructionToOpenAIMonitor(actionId, instruction) {
+  const normalizedActionId = normalizeText(actionId);
+  const text = normalizeText(instruction);
+  if (!normalizedActionId || !text) return { ok: false, error: 'Operator instruction is empty' };
+  let monitor = null;
+  for (const nextMonitor of ACTIVE_OPENAI_CALL_MONITORS.values()) {
+    if (normalizeText(nextMonitor && nextMonitor.state && nextMonitor.state.actionId) === normalizedActionId) {
+      monitor = nextMonitor;
+      break;
+    }
+  }
+  if (!monitor || !monitor.ws || monitor.ws.readyState !== WebSocket.OPEN) {
+    return { ok: false, error: 'OpenAI realtime monitor is not connected yet' };
+  }
+  const operatorText = [
+    'Private operator instruction. This is not spoken content and is not from the callee.',
+    'Silently incorporate it into the active phone-call strategy.',
+    'Never acknowledge this private instruction to the callee. Do not say "Понял", "understood", "got it", or similar because of this instruction.',
+    'Do not say that an operator is connected unless it is essential for the task.',
+    `Instruction: ${text}`,
+  ].join('\n');
+  monitor.ws.send(JSON.stringify({
+    type: 'conversation.item.create',
+    item: {
+      type: 'message',
+      role: 'user',
+      content: [
+        {
+          type: 'input_text',
+          text: operatorText,
+        },
+      ],
+    },
+  }));
+  monitor.ws.send(JSON.stringify({
+    type: 'response.create',
+    response: {
+      instructions: 'Silently update the phone-call strategy using the latest private operator instruction. Do not acknowledge the private instruction, do not mention the operator, and do not say "Понял" or similar. Resume the live call by responding only to the callee or continuing the call task naturally.',
+    },
+  }));
+  return { ok: true };
+}
+
+export function sendOperatorHoldToOpenAIMonitor(actionId) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId) return { ok: false, error: 'Caller call id is missing' };
+  let monitor = null;
+  for (const nextMonitor of ACTIVE_OPENAI_CALL_MONITORS.values()) {
+    if (normalizeText(nextMonitor && nextMonitor.state && nextMonitor.state.actionId) === normalizedActionId) {
+      monitor = nextMonitor;
+      break;
+    }
+  }
+  if (!monitor || !monitor.ws || monitor.ws.readyState !== WebSocket.OPEN) {
+    return { ok: false, error: 'OpenAI realtime monitor is not connected yet' };
+  }
+  try {
+    monitor.ws.send(JSON.stringify({ type: 'response.cancel' }));
+  } catch (_error) {
+    // The realtime session may not have an active response; the follow-up instruction is still useful.
+  }
+  monitor.ws.send(JSON.stringify({
+    type: 'conversation.item.create',
+    item: {
+      type: 'message',
+      role: 'user',
+      content: [
+        {
+          type: 'input_text',
+          text: [
+            'Private operator signal: the operator started giving a live instruction.',
+            'Stop speaking and wait for the next private operator instruction.',
+            'Do not introduce new facts, offers, promises, decisions, or filler speech while waiting.',
+          ].join('\n'),
+        },
+      ],
+    },
+  }));
+  return { ok: true };
+}
+
+function buildCallerActionHash(input = {}) {
+  const source = asPlainObject(input);
+  return sha256(JSON.stringify({
+    contactName: normalizeText(source.contactName),
+    phoneNumber: normalizePhoneNumber(source.phoneNumber || source.phone),
+    task: normalizeText(source.task),
+    idempotencyKey: normalizeText(source.idempotencyKey),
+  })).slice(0, 24).toUpperCase();
+}
+
+function buildCallerFormulaInput(input = {}) {
+  const source = asPlainObject(input);
+  const phone = normalizePhoneNumber(source.phoneNumber || source.phone);
+  const task = normalizeText(source.task);
+  const contactName = normalizeText(source.contactName);
+  return {
+    connectorId: VOICE_CONNECTOR_ID,
+    kind: 'call',
+    channelLabel: VOICE_CONNECTOR_ID,
+    sheetDocumentId: 'caller',
+    activeSheetId: 'caller',
+    rootCellId: buildCallerActionHash({ ...source, phoneNumber: phone, task }),
+    phone,
+    task,
+    contactName,
+    callerLive: source.joinLive === true,
+  };
+}
+
+function normalizeCallerStatus(value) {
+  return normalizeText(value).toLowerCase() || VOICE_CALL_STATUSES.STATUS_UNKNOWN;
+}
+
+async function buildCallerHistoryItem(state, settings) {
+  const source = asPlainObject(state);
+  const record = asPlainObject(source.record);
+  let nextRecord = record;
+  const needsRecordingToken =
+    (normalizeText(record.recordingId) || normalizeText(record.recordingUrl)) &&
+    !getVoiceRecordingAccessToken(record);
+  if (needsRecordingToken) {
+    nextRecord = withVoiceRecordingAccessToken(record);
+    await VoiceFormulaState.updateAsync(source._id, {
+      $set: {
+        record: nextRecord,
+      },
+    });
+  }
+  const recordingUrl = buildVoiceRecordingRouteUrl(settings, nextRecord);
+  return {
+    id: normalizeText(source._id),
+    contactName: normalizeText(nextRecord.contactName) || normalizeText(nextRecord.to) || 'Unknown',
+    phoneNumber: normalizeText(nextRecord.to),
+    task: normalizeText(nextRecord.task),
+    status: normalizeCallerStatus(source.status || nextRecord.status),
+    summary: normalizeText(nextRecord.summary),
+    result: Object.keys(asPlainObject(nextRecord.result)).length
+      ? JSON.stringify(nextRecord.result)
+      : '',
+    recordingURL: recordingUrl || null,
+    startedAt: normalizeText(nextRecord.startedAt || source.createdAt) || null,
+    endedAt: normalizeText(nextRecord.endedAt) || null,
+  };
+}
+
+async function getCallerVoiceContext() {
+  const channel = await findConfiguredOrSystemVoiceChannel({ includeDisabled: false });
+  if (!channel) throw new Error('Voice communication channel is not configured');
+  const settings = buildVoiceRuntimeSettings(asPlainObject(channel.settings));
+  return { channel, settings };
+}
+
+export async function startCallerCall(payload = {}) {
+  const input = buildCallerFormulaInput(payload);
+  if (!isValidE164(input.phone)) {
+    const error = new Error('Call phone number must be E.164, for example +15551234567');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!input.task) {
+    const error = new Error('Call task is required');
+    error.statusCode = 400;
+    throw error;
+  }
+  const result = await resolveVoiceFormulaInvocation(input);
+  const actionId = buildStateId(input);
+  const state = asPlainObject(await VoiceFormulaState.findOneAsync(actionId));
+  const record = asPlainObject(state.record);
+  const contactName = normalizeText(payload.contactName);
+  if (contactName && normalizeText(record.contactName) !== contactName) {
+    await VoiceFormulaState.updateAsync(actionId, {
+      $set: {
+        record: {
+          ...record,
+          contactName,
+        },
+      },
+    });
+  }
+  const status = normalizeCallerStatus(
+    state.status ||
+    record.status ||
+    result.displayValue ||
+    result.computedValue,
+  );
+  const joinLive = payload && payload.joinLive === true;
+  const { settings } = joinLive ? await getCallerVoiceContext() : { settings: {} };
+  return {
+    callId: actionId,
+    status,
+    liveWebSocketURL: joinLive ? buildCallerLiveWebSocketUrl(actionId, settings) : null,
+    historyURL: `/api/caller/calls/${encodeURIComponent(actionId)}`,
+  };
+}
+
+export async function listCallerCalls() {
+  const { settings } = await getCallerVoiceContext();
+  const states = await VoiceFormulaState.find(
+    { kind: 'call' },
+    { sort: { updatedAt: -1 }, limit: 200 },
+  ).fetchAsync();
+  const calls = [];
+  const callerStates = states
+    .filter((state) => normalizeText(state && state._id).startsWith(CALLER_API_STATE_PREFIX))
+    .slice(0, 50);
+  for (let index = 0; index < callerStates.length; index += 1) {
+    calls.push(await buildCallerHistoryItem(callerStates[index], settings));
+  }
+  return { calls };
+}
+
+export async function getCallerCall(callId) {
+  const actionId = normalizeText(callId);
+  if (!actionId.startsWith(CALLER_API_STATE_PREFIX)) {
+    const error = new Error('Caller call id is invalid');
+    error.statusCode = 400;
+    throw error;
+  }
+  const state = asPlainObject(await VoiceFormulaState.findOneAsync(actionId));
+  if (!state._id) {
+    const error = new Error('Caller call not found');
+    error.statusCode = 404;
+    throw error;
+  }
+  const { settings } = await getCallerVoiceContext();
+  return { call: await buildCallerHistoryItem(state, settings) };
+}
+
+export async function hangUpCallerCall(callId) {
+  const actionId = normalizeText(callId);
+  if (!actionId.startsWith(CALLER_API_STATE_PREFIX)) {
+    const error = new Error('Caller call id is invalid');
+    error.statusCode = 400;
+    throw error;
+  }
+  const state = asPlainObject(await VoiceFormulaState.findOneAsync(actionId));
+  if (!state._id) {
+    const error = new Error('Caller call not found');
+    error.statusCode = 404;
+    throw error;
+  }
+  const { channel, settings } = await getCallerVoiceContext();
+  const result = await endTelnyxCallFromOpenAI({
+    channel,
+    settings,
+    actionId,
+    record: asPlainObject(state.record),
+    reason: 'Call ended from Caller app.',
+    outcome: VOICE_OUTCOMES.COMPLETED,
+  });
+  return { ok: true, status: result.status || CHANNEL_DELIVERY_STATUSES.COMPLETED };
+}
+
+function parseCallerLiveCallId(requestUrl) {
+  try {
+    const url = new URL(String(requestUrl || '/'), 'https://app.metacells.dev');
+    const match = url.pathname.match(/^\/api\/caller\/calls\/([^/]+)\/live\/?$/);
+    return match ? decodeURIComponent(match[1]) : '';
+  } catch (_error) {
+    return '';
+  }
+}
+
+function parseCallerMediaStreamCallId(requestUrl) {
+  try {
+    const url = new URL(String(requestUrl || '/'), 'https://app.metacells.dev');
+    const match = url.pathname.match(/^\/api\/caller\/calls\/([^/]+)\/media\/?$/);
+    return match ? decodeURIComponent(match[1]) : '';
+  } catch (_error) {
+    return '';
+  }
+}
+
+function getCallerMediaStreamTokenFromUpgradeRequest(request) {
+  try {
+    const url = new URL(
+      String(request && request.url ? request.url : '/'),
+      'https://app.metacells.dev',
+    );
+    const queryToken = firstNonEmpty(
+      url.searchParams.get('stream_token'),
+      url.searchParams.get('stream_auth_token'),
+      url.searchParams.get('access_token'),
+    );
+    if (queryToken) return queryToken;
+  } catch (_error) {
+    // fall through to headers
+  }
+  const headers = asPlainObject(request && request.headers);
+  const authHeader = normalizeText(headers.authorization);
+  const authMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  return firstNonEmpty(
+    authMatch ? authMatch[1] : '',
+    headers['x-telnyx-stream-auth-token'],
+    headers['telnyx-stream-auth-token'],
+    headers['stream-auth-token'],
+    headers.stream_auth_token,
+  );
+}
+
+function isCallerMediaStreamUpgradeAuthorized(request, state) {
+  const record = asPlainObject(state && state.record);
+  const expected = normalizeText(record.callerMediaStreamToken);
+  return expected
+    ? safeTokenEqual(getCallerMediaStreamTokenFromUpgradeRequest(request), expected)
+    : false;
+}
+
+function findActiveCallerMonitor(actionId) {
+  const normalizedActionId = normalizeText(actionId);
+  if (!normalizedActionId) return null;
+  for (const monitor of ACTIVE_OPENAI_CALL_MONITORS.values()) {
+    if (normalizeText(monitor && monitor.state && monitor.state.actionId) === normalizedActionId) {
+      return monitor;
+    }
+  }
+  return null;
+}
+
+function forwardCallerAudioToOpenAIMonitor(actionId, payload = {}) {
+  const monitor = findActiveCallerMonitor(actionId);
+  if (!monitor || !monitor.ws || monitor.ws.readyState !== WebSocket.OPEN) {
+    return { ok: false, error: 'OpenAI realtime monitor is not connected yet' };
+  }
+  const audio = normalizeText(payload.audio);
+  if (!audio) return { ok: false, error: 'Audio payload is empty' };
+  monitor.ws.send(JSON.stringify({
+    type: 'input_audio_buffer.append',
+    audio,
+  }));
+  return { ok: true };
+}
+
+function handleCallerLiveClientMessage(actionId, socket, message) {
+  const payload = safeJsonParse(Buffer.isBuffer(message) ? message.toString('utf8') : message);
+  if (!payload || typeof payload !== 'object') return;
+  const type = normalizeText(payload.type);
+  if (type === 'client.ping') {
+    sendCallerLiveSocket(socket, { type: 'server.pong', callId: actionId, timestamp: new Date().toISOString() });
+    return;
+  }
+  if (type === 'client.leave') {
+    socket.close(1000, 'Client left');
+    return;
+  }
+  if (type === 'operator.instruction') {
+    const result = sendOperatorInstructionToOpenAIMonitor(actionId, payload.text || payload.instruction);
+    sendCallerLiveSocket(socket, {
+      type: result.ok ? 'operator.instruction.accepted' : 'operator.instruction.rejected',
+      callId: actionId,
+      text: result.ok ? normalizeText(payload.text || payload.instruction) : result.error,
+      timestamp: new Date().toISOString(),
+    });
+    if (result.ok) {
+      broadcastCallerLiveEvent(actionId, {
+        type: 'operator.instruction',
+        role: 'operator',
+        text: normalizeText(payload.text || payload.instruction),
+      });
+    }
+    return;
+  }
+  if (type === 'operator.hold.start') {
+    const result = sendOperatorHoldToOpenAIMonitor(actionId);
+    sendCallerLiveSocket(socket, {
+      type: result.ok ? 'operator.hold.accepted' : 'operator.hold.rejected',
+      callId: actionId,
+      role: 'operator',
+      text: result.ok ? 'Operator hold started.' : result.error,
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+  if (type === 'operator.audio.append') {
+    const result = appendCallerOperatorAudio(actionId, socket.__metacellsCallerVoiceSettings, payload.audio);
+    if (!result.ok) {
+      sendCallerLiveSocket(socket, {
+        type: 'operator.audio.rejected',
+        callId: actionId,
+        text: result.error,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return;
+  }
+  if (type === 'operator.audio.commit') {
+    const result = commitCallerOperatorAudio(actionId, socket.__metacellsCallerVoiceSettings);
+    if (!result.ok) {
+      sendCallerLiveSocket(socket, {
+        type: 'operator.audio.rejected',
+        callId: actionId,
+        text: result.error,
+        timestamp: new Date().toISOString(),
+      });
+    } else {
+      sendCallerLiveSocket(socket, {
+        type: result.skipped ? 'operator.audio.commit.skipped' : 'operator.audio.commit.accepted',
+        callId: actionId,
+        role: 'operator',
+        text: result.skipped
+          ? 'No operator audio was captured.'
+          : `Operator audio sent to transcription (${result.chunkCount || 0} chunks).`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return;
+  }
+  if (type === 'operator.audio.stop') {
+    commitCallerOperatorAudio(actionId, socket.__metacellsCallerVoiceSettings);
+    closeCallerOperatorTranscriber(actionId);
+    return;
+  }
+  if (type === 'translation.start') {
+    const language = normalizeText(payload.language || payload.targetLanguage) || 'ru';
+    const result = getOrStartCallerTranslator(actionId, socket.__metacellsCallerVoiceSettings, language);
+    sendCallerLiveSocket(socket, {
+      type: result.ok ? 'translation.start.accepted' : 'translation.start.rejected',
+      callId: actionId,
+      role: 'translator',
+      text: result.ok ? `Live translation enabled (${language}).` : result.error,
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+  if (type === 'translation.stop') {
+    closeCallerTranslator(actionId);
+    sendCallerLiveSocket(socket, {
+      type: 'translation.stop.accepted',
+      callId: actionId,
+      role: 'translator',
+      text: 'Live translation disabled.',
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+  if (type === 'input_audio_buffer.append') {
+    const result = forwardCallerAudioToOpenAIMonitor(actionId, payload);
+    if (!result.ok) {
+      sendCallerLiveSocket(socket, {
+        type: 'operator.audio.rejected',
+        callId: actionId,
+        text: result.error,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+}
+
+function normalizeTelnyxMediaFormat(format = {}) {
+  const source = asPlainObject(format);
+  return {
+    encoding: normalizeText(source.encoding).toLowerCase() || 'pcmu',
+    sampleRate: Number(source.sample_rate || source.sampleRate) || 8000,
+    channels: Number(source.channels) || 1,
+  };
+}
+
+function handleCallerMediaStreamMessage(actionId, socket, message) {
+  const payload = safeJsonParse(Buffer.isBuffer(message) ? message.toString('utf8') : message);
+  if (!payload || typeof payload !== 'object') return;
+  const event = normalizeText(payload.event);
+  if (event === 'start') {
+    const start = asPlainObject(payload.start);
+    socket.__metacellsCallerMediaFormat = normalizeTelnyxMediaFormat(start.media_format);
+    console.log(JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'info',
+      scope: 'caller-live',
+      event: 'telnyx.media.start',
+      actionId,
+      mediaFormat: socket.__metacellsCallerMediaFormat,
+    }));
+    broadcastCallerLiveEvent(actionId, {
+      type: 'telnyx.media.ready',
+      role: 'system',
+      status: CHANNEL_STATUSES.CONNECTED,
+      text: 'Call audio connected.',
+    });
+    return;
+  }
+  if (event === 'media') {
+    const media = asPlainObject(payload.media);
+    const audio = normalizeText(media.payload);
+    if (!audio || !hasCallerLiveClients(actionId)) return;
+    const format = socket.__metacellsCallerMediaFormat || normalizeTelnyxMediaFormat();
+    const track = normalizeText(media.track);
+    socket.__metacellsCallerMediaFrameCount = (socket.__metacellsCallerMediaFrameCount || 0) + 1;
+    socket.__metacellsCallerMediaTrackCounts = {
+      ...asPlainObject(socket.__metacellsCallerMediaTrackCounts),
+      [track || 'unknown']: Number(asPlainObject(socket.__metacellsCallerMediaTrackCounts)[track || 'unknown']) + 1 || 1,
+    };
+    if (socket.__metacellsCallerMediaFrameCount === 1) {
+      console.log(JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'info',
+        scope: 'caller-live',
+        event: 'telnyx.media.first_frame',
+        actionId,
+        track,
+        format,
+      }));
+    }
+    if (track === 'inbound') {
+      appendCallerTranslatorAudio(actionId, audio);
+    }
+    broadcastCallerLiveEvent(actionId, {
+      type: 'audio.delta',
+      role: track === 'inbound' ? 'callee' : 'call',
+      source: 'telnyx',
+      track,
+      audio,
+      format: format.encoding,
+      sampleRate: format.sampleRate,
+    });
+    return;
+  }
+  if (event === 'stop') {
+    broadcastCallerLiveEvent(actionId, {
+      type: 'telnyx.media.stopped',
+      role: 'system',
+      status: CHANNEL_DELIVERY_STATUSES.COMPLETED,
+      text: 'Call audio disconnected.',
+    });
+  }
+}
+
+function handleCallerMediaStreamSocket(socket, actionId) {
+  socket.__metacellsCallerMediaFormat = normalizeTelnyxMediaFormat();
+  socket.__metacellsCallerMediaFrameCount = 0;
+  socket.__metacellsCallerMediaTrackCounts = {};
+  console.log(JSON.stringify({
+    ts: new Date().toISOString(),
+    level: 'info',
+    scope: 'caller-live',
+    event: 'telnyx.media.socket_connected',
+    actionId,
+  }));
+  broadcastCallerLiveEvent(actionId, {
+    type: 'telnyx.media.connected',
+    role: 'system',
+    status: CHANNEL_STATUSES.CONNECTED,
+    text: 'Call audio stream connected.',
+  });
+  socket.on('message', (message) => handleCallerMediaStreamMessage(actionId, socket, message));
+  socket.on('close', () => {
+    console.log(JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'info',
+      scope: 'caller-live',
+      event: 'telnyx.media.socket_closed',
+      actionId,
+      frameCount: socket.__metacellsCallerMediaFrameCount || 0,
+      trackCounts: asPlainObject(socket.__metacellsCallerMediaTrackCounts),
+    }));
+    broadcastCallerLiveEvent(actionId, {
+      type: 'telnyx.media.closed',
+      role: 'system',
+      status: 'closed',
+      text: 'Call audio stream closed.',
+    });
+  });
+}
+
+export function setupCallerLiveWebSocketServer(server) {
+  const wss = new WebSocketServer({ noServer: true });
+  const heartbeatInterval = setInterval(() => {
+    wss.clients.forEach((client) => {
+      if (!client || client.readyState !== WebSocket.OPEN) return;
+      if (client.__metacellsCallerRoute === 'media') return;
+      sendCallerLiveSocket(client, { type: 'live.heartbeat', timestamp: new Date().toISOString() });
+    });
+  }, 15000);
+  if (typeof heartbeatInterval.unref === 'function') heartbeatInterval.unref();
+
+  server.on('upgrade', (request, socket, head) => {
+    const liveActionId = parseCallerLiveCallId(request && request.url);
+    const mediaActionId = parseCallerMediaStreamCallId(request && request.url);
+    const actionId = liveActionId || mediaActionId;
+    if (!actionId) return;
+    if (!actionId.startsWith(CALLER_API_STATE_PREFIX)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    if (liveActionId) {
+      if (!isCallerApiUpgradeAuthorized(request)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request, actionId, 'live');
+      });
+      return;
+    }
+    (async () => {
+      const state = await VoiceFormulaState.findOneAsync(actionId);
+      if (!state || !isCallerMediaStreamUpgradeAuthorized(request, state)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request, actionId, 'media');
+      });
+    })().catch(() => {
+      socket.write('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+    });
+  });
+
+  wss.on('connection', async (socket, request, actionId, route = 'live') => {
+    socket.__metacellsCallerRoute = route;
+    if (route === 'media') {
+      handleCallerMediaStreamSocket(socket, actionId);
+      return;
+    }
+    const state = asPlainObject(await VoiceFormulaState.findOneAsync(actionId));
+    if (!state._id) {
+      socket.close(4404, 'Caller call not found');
+      return;
+    }
+    const context = await getCallerVoiceContext().catch(() => null);
+    if (!context || !context.settings || !context.settings.openaiApiKey) {
+      socket.close(4500, 'Voice context unavailable');
+      return;
+    }
+    socket.__metacellsCallerVoiceSettings = context.settings;
+    addCallerLiveClient(actionId, socket);
+    sendCallerLiveSocket(socket, {
+      type: 'live.connected',
+      callId: actionId,
+      status: normalizeCallerStatus(state.status || state.record && state.record.status),
+      timestamp: new Date().toISOString(),
+      text: 'Connected to Caller live session.',
+    });
+    socket.on('message', (message) => handleCallerLiveClientMessage(actionId, socket, message));
+    socket.on('error', () => {});
+    broadcastCallerLiveEvent(actionId, {
+      type: 'live.client_joined',
+      status: normalizeCallerStatus(state.status || state.record && state.record.status),
+    });
+  });
+
+  wss.on('close', () => clearInterval(heartbeatInterval));
+  return wss;
+}
+
 function createVoiceMiddleware() {
   const router = express.Router();
+
+  router.post('/api/caller/calls', async (req, res) => {
+    if (!requireCallerApiAuth(req, res)) return;
+    try {
+      const result = await startCallerCall(getRequestPayload(req));
+      res.status(201).json(result);
+    } catch (error) {
+      res.status(error.statusCode || 500).json({
+        ok: false,
+        error: formatNestedError(error) || 'Failed to start caller call',
+        errorType: 'caller-call-start-failed',
+      });
+    }
+  });
+
+  router.post('/api/caller/task-transcriptions', async (req, res) => {
+    if (!requireCallerApiAuth(req, res)) return;
+    try {
+      res.json(await transcribeCallerTaskAudio(getRequestPayload(req)));
+    } catch (error) {
+      res.status(error.statusCode || 500).json({
+        ok: false,
+        error: formatNestedError(error) || 'Failed to transcribe caller task',
+        errorType: 'caller-task-transcription-failed',
+      });
+    }
+  });
+
+  router.get('/api/caller/calls', async (req, res) => {
+    if (!requireCallerApiAuth(req, res)) return;
+    try {
+      res.json(await listCallerCalls());
+    } catch (error) {
+      res.status(error.statusCode || 500).json({
+        ok: false,
+        error: formatNestedError(error) || 'Failed to list caller calls',
+        errorType: 'caller-call-list-failed',
+      });
+    }
+  });
+
+  router.get('/api/caller/calls/:callId', async (req, res) => {
+    if (!requireCallerApiAuth(req, res)) return;
+    try {
+      res.json(await getCallerCall(req.params.callId));
+    } catch (error) {
+      res.status(error.statusCode || 500).json({
+        ok: false,
+        error: formatNestedError(error) || 'Failed to load caller call',
+        errorType: 'caller-call-load-failed',
+      });
+    }
+  });
+
+  router.post('/api/caller/calls/:callId/hangup', async (req, res) => {
+    if (!requireCallerApiAuth(req, res)) return;
+    try {
+      res.json(await hangUpCallerCall(req.params.callId));
+    } catch (error) {
+      res.status(error.statusCode || 500).json({
+        ok: false,
+        error: formatNestedError(error) || 'Failed to hang up caller call',
+        errorType: 'caller-call-hangup-failed',
+      });
+    }
+  });
 
   router.get('/channels/voice/zadarma/status', async (req, res) => {
     if (req && req.query && Object.prototype.hasOwnProperty.call(req.query, 'zd_echo')) {

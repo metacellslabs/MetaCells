@@ -18,6 +18,7 @@
     "start:client": "node node_modules/vite/bin/vite.js",
     "debug:workbook:client": "node scripts/debug-workbook-client.mjs",
     "mcp:cell-state": "node scripts/mcp-cell-state-server.mjs",
+    "mock:ai-provider": "node scripts/mock-ai-provider.mjs",
     "db:compact-history": "node scripts/compact-db-history.mjs",
     "db:migrate-attachments": "node scripts/migrate-sheet-attachments-to-artifacts.mjs",
     "db:migrate-workbook-payloads": "node scripts/migrate-workbook-payloads.mjs",

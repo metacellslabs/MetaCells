@@ -30,8 +30,8 @@ export default defineAIProvider({
     imageGeneration: {
       enabled: true,
       apiStyle: 'gemini-images',
-      model: 'gemini-2.5-flash-image',
-      models: ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'],
+      model: 'gemini-3.1-flash-image',
+      models: ['gemini-3.1-flash-image', 'gemini-3-pro-image'],
       mimeType: 'image/png',
       fileExtension: 'png',
       supportsReferenceImage: true,
@@ -39,8 +39,8 @@ export default defineAIProvider({
     videoGeneration: {
       enabled: true,
       apiStyle: 'gemini-veo',
-      model: 'veo-3.0-fast-generate-001',
-      models: ['veo-3.0-fast-generate-001'],
+      model: 'veo-3.1-fast-generate-preview',
+      models: ['veo-3.1-fast-generate-preview', 'veo-3.1-generate-preview'],
       mimeType: 'video/mp4',
       fileExtension: 'mp4',
       pollIntervalMs: 10000,

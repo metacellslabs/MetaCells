@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-06-29
+
+### Fixed
+
+- Fixed empty cells set to AI value mode with `Cmd/Ctrl+2` reverting to plain text after commit/save by preserving metadata-only AI cells.
+
+### Documentation
+
+- Documented the production AI supersede spill-propagation investigation for workbook `4621ac924e8e7675733e3b22`, including the stale `B18/B19` error chain and `B27/B28` empty-input pending pattern.
+
+## 2026-06-28
+
+### Documentation
+
+- Added virtual-formula roadmap notes for optional paid outputs, public result galleries, and type-compatible follow-on formula chips.
+
+## 2026-06-25
+
+### Added
+
+- Added a standalone `corporates.html` public landing page describing MetaCells for enterprise AI adoption.
+
+### Fixed
+
+- Fixed production mobile `ASSETS_TEST` runs failing with `asPlainObject is not defined` during portable virtual-formula evaluation.
+- Fixed completed self-contained mobile runs showing `Generating attachment...` when image or website producer jobs had already completed under the run-scoped `virtual-formula-run:<runId>` identity.
+- Fixed generated WEBSITE HTML retaining unresolved `WEBSITE_ASSET/<file>` image links when no matching website artifact context exists.
+
+### Verification
+
+- `node --check imports/api/sheets/index.js`
+- `node --check server.js`
+- `node --check imports/api/ai/index.js`
+- `node --check imports/ui/metacell/runtime/ai-service.js`
+- `node --test tests/reference-runtime-formula-benchmarks.test.mjs`
+- `node --test tests/website-formula.test.mjs`
+- `npm run check`
+- Production fresh `ASSETS_TEST` run completed and mobile run status returned completed outputs.
+
 ## 2026-04-20
 
 ### Changed

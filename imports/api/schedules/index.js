@@ -52,6 +52,7 @@ import { StorageService } from '../../engine/storage-service.js';
 import { WorkbookStorageAdapter } from '../../engine/server-workbook-storage-adapter.js';
 import {
   ensureRuntimeVirtualFormulaRun,
+  getVirtualFormulaRunProjectedResultPatch,
   loadInstalledVirtualFormulaDefinitions,
 } from '../virtual-formulas/index.js';
 import { resolveChannelFormulaInvocation } from '../channels/formula-runtime.js';
@@ -1003,7 +1004,7 @@ async function executeInlineScheduledInvocationTarget(invocationDoc, target) {
       );
     }
     const patchedValue = extractVirtualFormulaPatchedCellValue(
-      run && run.resultPatch,
+      await getVirtualFormulaRunProjectedResultPatch(run),
       invocationDoc.sheetId,
       invocationDoc.cellId,
     );

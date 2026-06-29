@@ -23,6 +23,7 @@ Local providers still run through provider settings. Do not paste credentials, p
 | LM Studio | `http://127.0.0.1:1234/v1` | Empty unless your local server requires one | Desktop model testing, model switching from a GUI, local OpenAI-compatible chat completions |
 | Ollama | `http://127.0.0.1:11434/v1` | Empty by default | Lightweight local models, CLI-managed model pulls, repeatable local text workflows |
 | MetaCells Media Server | `http://127.0.0.1:8421` | Empty unless the local media server requires a bearer token | Local image, video, music, speech, and assistant-planned media generation |
+| MetaCells Mock AI Provider | `http://127.0.0.1:8422` and `http://127.0.0.1:8422/v1` | Empty | Deterministic local testing of text, image, video, audio, music, content, delays, hangs, rate limits, and provider errors |
 
 LM Studio and Ollama are used as OpenAI-compatible endpoints. Text workflows use chat completions. Image generation is disabled for these provider definitions; use a dedicated image generation provider or MetaCells Media Server for media formulas such as `=IMAGE(...)`, `=VIDEO(...)`, `=MUSIC(...)`, `=SAY(...)`, and `=CREATE_CONTENT(...)`.
 
@@ -66,6 +67,35 @@ LM Studio and Ollama are used as OpenAI-compatible endpoints. Text workflows use
 6. Leave `Bearer token` empty unless the local server requires one.
 7. Save the provider.
 8. In capability defaults, select MetaCells Media Server for the media capabilities you want to use.
+
+## Configure MetaCells Mock AI Provider
+
+The mock provider is for development and automated testing. It returns fixed text, image, video, and audio values, stores only a small capped in-memory job table, and uses timers instead of real generation work.
+
+1. Start it from `apps/app`:
+
+```bash
+npm run mock:ai-provider
+```
+
+2. For text and image-description testing, configure an OpenAI-compatible provider such as LM Studio with base URL `http://127.0.0.1:8422/v1` and model `metacells-mock-text`.
+3. For generated media testing, configure MetaCells Media Server with base URL `http://127.0.0.1:8422`, empty token, and model `metacells-mock-video`.
+4. In capability defaults, select the mock media provider for image, video, audio, music, and content creation capabilities.
+
+Default simulated delays:
+
+| Capability | Delay |
+| --- | ---: |
+| Text | 250 ms |
+| Image | 1 s |
+| Audio | 1 s |
+| Music | 2.5 s |
+| Video | 30 s |
+| Content creation | 2.5 s |
+
+Override delays with env vars such as `METACELLS_MOCK_AI_VIDEO_DELAY_MS=30000`, `METACELLS_MOCK_AI_IMAGE_DELAY_MS=1000`, and `METACELLS_MOCK_AI_PORT=8422`.
+
+To exercise provider failures, pass a scenario with query string `?scenario=rate_limit`, request header `x-mock-ai-scenario: error`, or include one of these markers in the prompt: `[mock:error]`, `[mock:rate_limit]`, `[mock:hang]`, `[mock:timeout]`. Supported scenarios are `error`, `server_error`, `rate_limit`, `auth`, `safety`, `hang`, and `timeout`.
 
 Useful formulas:
 

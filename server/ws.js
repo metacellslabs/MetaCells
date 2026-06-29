@@ -69,7 +69,23 @@ function getSocketIp(request, socket) {
 }
 
 export function setupWorkbookWebSocketServer(server) {
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    let pathname = '';
+    try {
+      const requestUrl = new URL(
+        String(request && request.url ? request.url : '/'),
+        getPublicAppBaseUrl(),
+      );
+      pathname = requestUrl.pathname;
+    } catch (_error) {
+      pathname = '';
+    }
+    if (pathname !== '/ws') return;
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
+  });
   const heartbeatInterval = setInterval(() => {
     wss.clients.forEach((client) => {
       if (!client || client.readyState !== 1) return;

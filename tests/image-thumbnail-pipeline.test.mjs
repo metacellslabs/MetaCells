@@ -6,6 +6,7 @@ import {
   buildExternalThumbnailCommands,
   buildImageThumbnailVariants,
   buildVideoThumbnailCommands,
+  createImageAttachmentThumbnails,
 } from '../imports/api/files/image-thumbnail-pipeline.js';
 
 function buildPngBuffer(width, height) {
@@ -57,6 +58,19 @@ test('buildImageThumbnailVariants skips unsupported image formats', () => {
   });
 
   assert.equal(variants, null);
+});
+
+test('createImageAttachmentThumbnails treats decoder failures as optional thumbnails', async () => {
+  const thumbnails = await createImageAttachmentThumbnails({
+    buffer: Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d,
+    ]),
+    mimeType: 'image/png',
+    fileName: 'truncated.png',
+  });
+
+  assert.equal(thumbnails, null);
 });
 
 test('buildExternalThumbnailCommands rasterizes the first frame and writes PNG output', () => {

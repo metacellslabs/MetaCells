@@ -195,11 +195,46 @@ function escapeRegExp(value) {
   return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function buildWebsiteAssetPathPattern(fileNamePattern) {
+  return '(?:\\.?\\/)?WEBSITE_ASSET\\/' + fileNamePattern;
+}
+
+function replaceWebsiteAssetPathReferences(html, fileNamePattern, replacement) {
+  var assetPathPattern = buildWebsiteAssetPathPattern(fileNamePattern);
+  var next = html.replace(
+    new RegExp("((?:src|href)\\s*=\\s*[\"'])" + assetPathPattern + "([\"'])", 'gi'),
+    '$1' + replacement + '$2',
+  );
+  next = next.replace(
+    new RegExp("url\\(\\s*([\"']?)" + assetPathPattern + "\\1\\s*\\)", 'gi'),
+    'url(' + replacement + ')',
+  );
+  return next;
+}
+
+function stripUnresolvedWebsiteAssetReferences(html) {
+  return html
+    .replace(
+      /<img\b[^>]*(?:src|srcset)\s*=\s*["'][^"']*(?:\.?\/)?WEBSITE_ASSET\/[^"']*["'][^>]*>/gi,
+      '',
+    )
+    .replace(
+      /((?:src|href)\s*=\s*["'])(?:\.?\/)?WEBSITE_ASSET\/[^"']+(["'])/gi,
+      '$1#$2',
+    )
+    .replace(
+      /url\(\s*(["']?)(?:\.?\/)?WEBSITE_ASSET\/[^)'"]+\1\s*\)/gi,
+      'none',
+    );
+}
+
 function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
   var html = String(content == null ? '' : content);
+  var replacements = [];
   normalizeWebsiteContextArtifacts(artifacts).forEach(function (artifact) {
     var replacement = buildPublicWebsiteAssetPath(queueMeta, artifact.artifactId);
     if (!replacement) return;
+    replacements.push(replacement);
     var placeholders = [
       artifact.placeholder,
       '{{WEBSITE_ASSET:' + artifact.artifactId + '}}',
@@ -214,8 +249,16 @@ function replaceWebsiteAssetPlaceholders(content, artifacts, queueMeta) {
       new RegExp("((?:src|href)\\s*=\\s*[\"'])" + escapedName + "([\"'])", 'gi'),
       '$1' + replacement + '$2',
     );
+    html = replaceWebsiteAssetPathReferences(html, escapedName, replacement);
   });
-  return html;
+  if (replacements.length === 1) {
+    html = replaceWebsiteAssetPathReferences(
+      html,
+      '[^"\'\\s>)]+',
+      replacements[0],
+    );
+  }
+  return stripUnresolvedWebsiteAssetReferences(html);
 }
 
 export class AIService {

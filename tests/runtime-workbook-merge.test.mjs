@@ -1286,6 +1286,26 @@ test('WorkbookStorageAdapter clears generated AI spill cells when source mode ch
   assert.equal(adapter.getCellMeta('sheet-1', 'B4').ai.resultMode, 'value');
 });
 
+test('WorkbookStorageAdapter preserves AI result mode on empty source cells', () => {
+  const adapter = new WorkbookStorageAdapter({
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {
+      'sheet-1': {
+        cells: {},
+      },
+    },
+  });
+
+  adapter.setCellSource('sheet-1', 'B4', '', {
+    ai: { resultMode: 'value' },
+  });
+
+  const cell = adapter.getCellRecord('sheet-1', 'B4');
+  assert.equal(cell?.source, '');
+  assert.equal(cell?.sourceType, 'formula');
+  assert.equal(cell?.meta?.ai?.resultMode, 'value');
+});
+
 test('WorkbookStorageAdapter preserves graph cell title metadata', () => {
   const adapter = new WorkbookStorageAdapter({
     tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],

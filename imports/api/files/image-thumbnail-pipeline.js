@@ -433,23 +433,32 @@ export async function createImageAttachmentThumbnails({
   fileName,
   owner = null,
 }) {
-  let variants = isVideoMime(mimeType)
-    ? await buildVideoThumbnailVariantsWithExternalTool({
-        buffer,
-        mimeType,
-        fileName,
-      })
-    : buildImageThumbnailVariants({
+  let variants = null;
+  try {
+    variants = isVideoMime(mimeType)
+      ? await buildVideoThumbnailVariantsWithExternalTool({
+          buffer,
+          mimeType,
+          fileName,
+        })
+      : buildImageThumbnailVariants({
+          buffer,
+          mimeType,
+          fileName,
+        });
+  } catch (_error) {
+    variants = null;
+  }
+  if (!variants && !isVideoMime(mimeType)) {
+    try {
+      variants = await buildImageThumbnailVariantsWithExternalTool({
         buffer,
         mimeType,
         fileName,
       });
-  if (!variants) {
-    variants = await buildImageThumbnailVariantsWithExternalTool({
-      buffer,
-      mimeType,
-      fileName,
-    });
+    } catch (_error) {
+      variants = null;
+    }
   }
   if (!variants) return null;
   const thumbnails = {};

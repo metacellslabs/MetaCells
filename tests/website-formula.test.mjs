@@ -395,7 +395,7 @@ test('AIService WEBSITE path rewrites asset placeholders into public website ass
   const service = Object.create(AIService.prototype);
   const result = service.buildWebsiteAttachmentSource(
     'h12.html',
-    '<!doctype html><html><body><img src="{{WEBSITE_ASSET:img-artifact-1}}"><img src="hero.png"></body></html>',
+    '<!doctype html><html><body><img src="{{WEBSITE_ASSET:img-artifact-1}}"><img src="hero.png"><img src="WEBSITE_ASSET/hero.png"></body></html>',
     {
       websiteContextArtifacts: [
         {
@@ -420,4 +420,26 @@ test('AIService WEBSITE path rewrites asset placeholders into public website ass
     /\/public\/website-asset\/doc-1\/sheet-1\/H12\/img-artifact-1/,
   );
   assert.doesNotMatch(attachment.content, /src="hero\.png"/);
+  assert.doesNotMatch(attachment.content, /WEBSITE_ASSET\/hero\.png/);
+});
+
+test('AIService WEBSITE path strips unresolved generated website asset URLs', () => {
+  const service = Object.create(AIService.prototype);
+  const result = service.buildWebsiteAttachmentSource(
+    'h12.html',
+    '<!doctype html><html><head><style>.hero{background:url(WEBSITE_ASSET/missing.jpg)}</style></head><body><img src="WEBSITE_ASSET/missing.jpg"><a href="WEBSITE_ASSET/missing.pdf">Download</a></body></html>',
+    {
+      queueMeta: {
+        sheetDocumentId: 'doc-1',
+        activeSheetId: 'sheet-1',
+        sourceCellId: 'H12',
+      },
+    },
+  );
+  const attachment = parseAttachmentSource(result);
+  assert.equal(attachment.name, 'h12.html');
+  assert.doesNotMatch(attachment.content, /WEBSITE_ASSET/);
+  assert.doesNotMatch(attachment.content, /<img\b[^>]*missing\.jpg/i);
+  assert.match(attachment.content, /href="#"/);
+  assert.match(attachment.content, /background:none/);
 });

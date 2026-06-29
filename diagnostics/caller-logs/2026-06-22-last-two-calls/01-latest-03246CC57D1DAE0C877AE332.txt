@@ -1,0 +1,99 @@
+MetaCells Caller diagnostic log
+========================================================================
+Generated at: 2026-06-22T19:36:59.186Z
+Rank: latest
+State id: voice:caller:caller:03246CC57D1DAE0C877AE332:call
+Updated at: 2026-06-22T16:31:13.439Z
+Status: hung_up
+Provider: telnyx
+OpenAI call id: rtc_u7_DtbpnyGvoStdvqzTRr5uN
+Telnyx call id: b47ef118-6e57-11f1-a811-02420a1f0a70
+From: +358942721719
+To: +33650303328
+
+Task
+------------------------------------------------------------------------
+Ура! Позвони Денису и скажи, что Шад ждет его в концертном зале в восемь вечера. Срочно!
+
+Combined Chronology
+------------------------------------------------------------------------
+Noise removed: duplicate CHANNEL trace rows, low-level OpenAI done/content events, duplicate transcript rows.
+
+001. 2026-06-22T16:30:39.704Z | CHANNEL | voice.call.started
+     Ура! Позвони Денису и скажи, что Шад ждет его в концертном зале в восемь вечера. Срочно!
+002. 2026-06-22T16:30:39.883Z | CHANNEL | voice.call.telnyx.initiated
+003. 2026-06-22T16:30:47.274Z | CHANNEL | voice.call.telnyx.answered
+004. 2026-06-22T16:30:47.355Z | CHANNEL | voice.call.telnyx.streaming.started
+005. 2026-06-22T16:30:47.838Z | CHANNEL | voice.call.telnyx.initiated
+006. 2026-06-22T16:30:47.881Z | CHANNEL | voice.call.telnyx.openai_bridge_started
+007. 2026-06-22T16:30:49.031Z | CHANNEL | voice.call.openai_accepted
+008. 2026-06-22T16:30:49.845Z | CHANNEL | voice.call.telnyx.answered
+009. 2026-06-22T16:30:49.850Z | TRACE | response.created | decision=received | responseStatus=in_progress | interruptCount=0 | response=resp_DtbppPRMadRG6cxLznWYI | speechTimer=false, resumeTimer=false
+010. 2026-06-22T16:30:50.119Z | CHANNEL | voice.call.telnyx.bridged
+011. 2026-06-22T16:30:50.148Z | CHANNEL | voice.call.telnyx.bridged
+012. 2026-06-22T16:30:51.260Z | TRACE | response.output_audio.done | decision=received | interruptCount=0 | item=item_Dtbppk1YoVE6uGHgdA5az | response=resp_DtbppPRMadRG6cxLznWYI | speechTimer=false, resumeTimer=false
+013. 2026-06-22T16:30:51.274Z | TRACE | response.output_audio_transcript.done | decision=received | interruptCount=0 | item=item_Dtbppk1YoVE6uGHgdA5az | response=resp_DtbppPRMadRG6cxLznWYI | speechTimer=false, resumeTimer=false
+     Денис, Шад ждет тебя в концертном зале в восемь вечера. Срочно!
+014. 2026-06-22T16:30:51.275Z | TRANSCRIPT ASSISTANT | assistant | item=item_Dtbppk1YoVE6uGHgdA5az | response=resp_DtbppPRMadRG6cxLznWYI
+     Денис, Шад ждет тебя в концертном зале в восемь вечера. Срочно!
+015. 2026-06-22T16:30:51.308Z | TRACE | response.done | decision=received | responseStatus=completed | interruptCount=0 | response=resp_DtbppPRMadRG6cxLznWYI | speechTimer=false, resumeTimer=false
+016. 2026-06-22T16:30:51.663Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptCount=0 | item=item_DtbprqKBMtoxUwppIXybA | speechTimer=false, resumeTimer=false
+017. 2026-06-22T16:30:51.672Z | TRACE | output_audio_buffer.cleared | decision=received | interruptCount=0 | response=resp_DtbppPRMadRG6cxLznWYI | speechTimer=true, resumeTimer=false, speechStartedAgoMs=7
+018. 2026-06-22T16:30:53.344Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptCount=0 | item=item_DtbprqKBMtoxUwppIXybA | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1678, outputClearedAgoMs=1669
+019. 2026-06-22T16:30:53.815Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptCount=0 | item=item_DtbprqKBMtoxUwppIXybA | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2149, speechStoppedAgoMs=468, outputClearedAgoMs=2140
+     Да, конечно.
+020. 2026-06-22T16:30:53.817Z | TRANSCRIPT CALLEE | callee | item=item_DtbprqKBMtoxUwppIXybA
+     Да, конечно.
+021. 2026-06-22T16:30:53.820Z | TRACE | backend.transcript_classified | decision=substantive | interruptCount=0 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2153, speechStoppedAgoMs=472, outputClearedAgoMs=2144
+     Да, конечно.
+022. 2026-06-22T16:30:53.988Z | TRACE | error | decision=received | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2322, speechStoppedAgoMs=641, interruptAgoMs=168, outputClearedAgoMs=2313
+023. 2026-06-22T16:30:53.992Z | CHANNEL | voice.openai.error
+024. 2026-06-22T16:30:54.005Z | TRACE | response.created | decision=received | responseStatus=in_progress | interruptReason=substantive | interruptCount=1 | response=resp_DtbptbA4wjNJgPyJJJd6C | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2339, speechStoppedAgoMs=658, interruptAgoMs=185, outputClearedAgoMs=2330
+025. 2026-06-22T16:30:55.560Z | TRACE | response.output_audio.done | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbptKQza0X0izwNsnGRO | response=resp_DtbptbA4wjNJgPyJJJd6C | speechTimer=false, resumeTimer=false, speechStartedAgoMs=3894, speechStoppedAgoMs=2213, interruptAgoMs=1740, outputClearedAgoMs=3885
+026. 2026-06-22T16:30:55.572Z | TRACE | response.output_audio_transcript.done | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbptKQza0X0izwNsnGRO | response=resp_DtbptbA4wjNJgPyJJJd6C | speechTimer=false, resumeTimer=false, speechStartedAgoMs=3906, speechStoppedAgoMs=2225, interruptAgoMs=1752, outputClearedAgoMs=3897
+     Денис, тебя ждет Шад в концертном зале в восемь вечера. Это срочно.
+027. 2026-06-22T16:30:55.573Z | TRANSCRIPT ASSISTANT | assistant | item=item_DtbptKQza0X0izwNsnGRO | response=resp_DtbptbA4wjNJgPyJJJd6C
+     Денис, тебя ждет Шад в концертном зале в восемь вечера. Это срочно.
+028. 2026-06-22T16:30:55.608Z | TRACE | response.done | decision=received | responseStatus=completed | interruptReason=substantive | interruptCount=1 | response=resp_DtbptbA4wjNJgPyJJJd6C | speechTimer=false, resumeTimer=false, speechStartedAgoMs=3942, speechStoppedAgoMs=2261, interruptAgoMs=1788, outputClearedAgoMs=3933
+029. 2026-06-22T16:30:56.122Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbpwE9CcphqOBh4RPPFv | speechTimer=false, resumeTimer=false, speechStartedAgoMs=4455, speechStoppedAgoMs=2774, interruptAgoMs=2301, outputClearedAgoMs=4446
+030. 2026-06-22T16:30:56.130Z | TRACE | output_audio_buffer.cleared | decision=received | interruptReason=substantive | interruptCount=1 | response=resp_DtbptbA4wjNJgPyJJJd6C | speechTimer=true, resumeTimer=false, speechStartedAgoMs=6, speechStoppedAgoMs=2783, interruptAgoMs=2310, outputClearedAgoMs=4455
+031. 2026-06-22T16:30:57.203Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbpwE9CcphqOBh4RPPFv | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1079, speechStoppedAgoMs=3856, interruptAgoMs=3383, outputClearedAgoMs=1071
+032. 2026-06-22T16:30:57.768Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbpwE9CcphqOBh4RPPFv | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1645, speechStoppedAgoMs=563, interruptAgoMs=3949, outputClearedAgoMs=1637
+     Լուչա
+033. 2026-06-22T16:30:57.771Z | TRANSCRIPT CALLEE | callee | item=item_DtbpwE9CcphqOBh4RPPFv
+     Լուչա
+034. 2026-06-22T16:30:57.772Z | TRACE | backend.transcript_classified | decision=filler | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1649, speechStoppedAgoMs=567, interruptAgoMs=3953, outputClearedAgoMs=1641
+     Լուչա
+035. 2026-06-22T16:30:59.821Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbpzvjGCPv3it8KXKzlD | speechTimer=false, resumeTimer=false, speechStartedAgoMs=3697, speechStoppedAgoMs=2615, interruptAgoMs=6001, outputClearedAgoMs=3689
+036. 2026-06-22T16:31:00.944Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbpzvjGCPv3it8KXKzlD | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1120, speechStoppedAgoMs=3738, interruptAgoMs=7124, outputClearedAgoMs=4812
+037. 2026-06-22T16:31:01.490Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptReason=substantive | interruptCount=1 | item=item_DtbpzvjGCPv3it8KXKzlD | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1666, speechStoppedAgoMs=543, interruptAgoMs=7670, outputClearedAgoMs=5358
+     라자
+038. 2026-06-22T16:31:01.496Z | TRANSCRIPT CALLEE | callee | item=item_DtbpzvjGCPv3it8KXKzlD
+     라자
+039. 2026-06-22T16:31:01.498Z | TRACE | backend.transcript_classified | decision=filler | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1674, speechStoppedAgoMs=551, interruptAgoMs=7678, outputClearedAgoMs=5366
+     라자
+040. 2026-06-22T16:31:05.261Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptReason=substantive | interruptCount=1 | item=item_Dtbq5eklUcMmN5xprpuDx | speechTimer=false, resumeTimer=false, speechStartedAgoMs=5437, speechStoppedAgoMs=4314, interruptAgoMs=11441, outputClearedAgoMs=9129
+041. 2026-06-22T16:31:06.345Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptReason=substantive | interruptCount=1 | item=item_Dtbq5eklUcMmN5xprpuDx | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1080, speechStoppedAgoMs=5397, interruptAgoMs=12524, outputClearedAgoMs=10212
+042. 2026-06-22T16:31:06.778Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptReason=substantive | interruptCount=1 | item=item_Dtbq5eklUcMmN5xprpuDx | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1514, speechStoppedAgoMs=429, interruptAgoMs=12958, outputClearedAgoMs=10646
+     او
+043. 2026-06-22T16:31:06.780Z | TRANSCRIPT CALLEE | callee | item=item_Dtbq5eklUcMmN5xprpuDx
+     او
+044. 2026-06-22T16:31:06.781Z | TRACE | backend.transcript_classified | decision=filler | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=1517, speechStoppedAgoMs=432, interruptAgoMs=12961, outputClearedAgoMs=10649
+     او
+045. 2026-06-22T16:31:08.422Z | TRACE | input_audio_buffer.speech_started | decision=received | interruptReason=substantive | interruptCount=1 | item=item_Dtbq8C8mYn0G4oaF1cIc2 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=3158, speechStoppedAgoMs=2073, interruptAgoMs=14602, outputClearedAgoMs=12290
+046. 2026-06-22T16:31:10.091Z | TRACE | error | decision=received | interruptReason=substantive | interruptCount=1 | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1666, speechStoppedAgoMs=3742, interruptAgoMs=16271, outputClearedAgoMs=13959
+047. 2026-06-22T16:31:10.093Z | CHANNEL | voice.openai.error
+048. 2026-06-22T16:31:10.246Z | TRACE | input_audio_buffer.speech_stopped | decision=received | interruptReason=substantive | interruptCount=1 | item=item_Dtbq8C8mYn0G4oaF1cIc2 | speechTimer=true, resumeTimer=false, speechStartedAgoMs=1821, speechStoppedAgoMs=3897, interruptAgoMs=16426, outputClearedAgoMs=14114
+049. 2026-06-22T16:31:10.815Z | TRACE | conversation.item.input_audio_transcription.completed | decision=received | interruptReason=substantive | interruptCount=1 | item=item_Dtbq8C8mYn0G4oaF1cIc2 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2390, speechStoppedAgoMs=566, interruptAgoMs=16995, outputClearedAgoMs=14683
+     Приезжаешь, блин.
+050. 2026-06-22T16:31:10.817Z | TRANSCRIPT CALLEE | callee | item=item_Dtbq8C8mYn0G4oaF1cIc2
+     Приезжаешь, блин.
+051. 2026-06-22T16:31:10.818Z | TRACE | backend.transcript_classified | decision=substantive | interruptReason=substantive | interruptCount=1 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2393, speechStoppedAgoMs=569, interruptAgoMs=16998, outputClearedAgoMs=14686
+     Приезжаешь, блин.
+052. 2026-06-22T16:31:10.968Z | CHANNEL | voice.call.telnyx.hangup
+053. 2026-06-22T16:31:10.981Z | CHANNEL | voice.call.telnyx.hangup
+054. 2026-06-22T16:31:10.988Z | TRACE | error | decision=received | interruptReason=substantive | interruptCount=2 | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2563, speechStoppedAgoMs=739, interruptAgoMs=169, outputClearedAgoMs=14856
+055. 2026-06-22T16:31:10.991Z | CHANNEL | voice.openai.error
+056. 2026-06-22T16:31:11.007Z | TRACE | response.created | decision=received | responseStatus=in_progress | interruptReason=substantive | interruptCount=2 | response=resp_DtbqAr3xIWxtFHaYPMvxP | speechTimer=false, resumeTimer=false, speechStartedAgoMs=2582, speechStoppedAgoMs=758, interruptAgoMs=188, outputClearedAgoMs=14875
+057. 2026-06-22T16:31:11.052Z | CHANNEL | voice.call.telnyx.streaming.stopped
+058. 2026-06-22T16:31:13.436Z | CHANNEL | voice.call.report

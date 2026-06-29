@@ -22,8 +22,11 @@ Virtual formula run progress is monotonic and idempotent:
   enqueue`. The active job lookup is independent of the recent-history window,
   so old active jobs are not missed after a storm. Completed advance jobs do not
   dedupe future progress attempts.
-- Status/read endpoints may call `reconcileRun`, but they must not reset runtime
-  steps or call `startRun`.
+- Status/read endpoints must stay cheap and side-effect-light. Mobile status
+  polling must not call full `reconcileRun`, terminal repair, scan advance-job
+  history, reset runtime steps, or call `startRun`. If a stale run row has
+  terminal steps, status may project a terminal response from durable step/output
+  rows without writing the run lifecycle.
 - External success completes the waiting step and preserves completed upstream
   outputs; it does not reset `eval-output-source*` steps.
 - Materialization prefers resolved `appliedAIResultsByCell` over stale pending
@@ -32,10 +35,12 @@ Virtual formula run progress is monotonic and idempotent:
 ## Consequences
 
 Polling a mobile run cannot create a job storm because polling does not call
-`startRun`, and `startRun` serializes advance enqueue while reusing any active
-advance job for the run. A static formula graph should be evaluated once per run
-unless a user explicitly starts a new run. Recovery now continues from the
-durable step graph instead of replaying AI/media work.
+`startRun`, full `reconcileRun`, or terminal repair, and `startRun` serializes
+advance enqueue while reusing any active advance job for the run. A static
+formula graph should be evaluated once per run unless a user explicitly starts a
+new run. Recovery now continues from explicit repair/reconcile APIs or from
+read-only projection over the durable step graph instead of replaying AI/media
+work.
 
 Future code that fixes stuck runs should route through `reconcileRun` or explicit
 external success/failure APIs. It should not add mobile-specific status-side

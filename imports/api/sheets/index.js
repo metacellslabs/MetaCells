@@ -212,6 +212,10 @@ function normalizeText(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
 function isPendingAttachmentLifecycle(attachment) {
   return getAttachmentLifecycle(attachment) === ARTIFACT_LIFECYCLES.PENDING;
 }
@@ -2516,20 +2520,43 @@ async function findLatestAttachmentJobsForRecovery(
 
 function getPendingAttachmentRecoveryCandidate(cell) {
   const sourceAttachment = parseAttachmentSourceValue(getCellSourceText(cell));
-  if (sourceAttachment && isPendingAttachmentLifecycle(sourceAttachment)) {
+  if (
+    sourceAttachment &&
+    (
+      isPendingAttachmentLifecycle(sourceAttachment) ||
+      isRecoverableAttachmentJobFailure(sourceAttachment)
+    )
+  ) {
     return {
       attachment: sourceAttachment,
       field: 'source',
     };
   }
   const valueAttachment = parseAttachmentSourceValue(getCellRuntimeValueText(cell));
-  if (valueAttachment && isPendingAttachmentLifecycle(valueAttachment)) {
+  if (
+    valueAttachment &&
+    (
+      isPendingAttachmentLifecycle(valueAttachment) ||
+      isRecoverableAttachmentJobFailure(valueAttachment)
+    )
+  ) {
     return {
       attachment: valueAttachment,
       field: 'value',
     };
   }
   return null;
+}
+
+function isRecoverableAttachmentJobFailure(attachment) {
+  if (!attachment || typeof attachment !== 'object') return false;
+  if (isPendingAttachmentLifecycle(attachment)) return false;
+  const error = String(attachment.error || '').trim().toLowerCase();
+  if (!error) return false;
+  return (
+    error.includes('timed out waiting for job') ||
+    error.includes('worker stopped before completion')
+  );
 }
 
 async function reconcilePendingAttachmentJobsForSheetDocument(
@@ -2598,7 +2625,13 @@ async function reconcilePendingAttachmentJobsForSheetDocument(
     const candidate = getPendingAttachmentRecoveryCandidate(currentCell);
     const attachment = candidate ? candidate.attachment : null;
     const recoveryField = candidate ? String(candidate.field || 'source') : 'source';
-    if (!attachment || !isPendingAttachmentLifecycle(attachment)) {
+    if (
+      !attachment ||
+      (
+        !isPendingAttachmentLifecycle(attachment) &&
+        !isRecoverableAttachmentJobFailure(attachment)
+      )
+    ) {
       continue;
     }
 
@@ -4823,7 +4856,7 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
   const stepConfig = step.config && typeof step.config === 'object' ? step.config : {};
   const targetSheetId = String(stepConfig.sheetId || activeSheetId || '').trim();
   const targetCellId = String(stepConfig.cellId || rootCellId || '').trim().toUpperCase();
-  if (!sheetDocumentId || !targetSheetId || !targetCellId) return null;
+  if (!targetSheetId || !targetCellId) return null;
 
   const definition = source.definition && typeof source.definition === 'object'
     ? source.definition
@@ -4894,10 +4927,13 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       ? defaults.portableWorkbookSnapshot
       : null;
   const usesPortableWorkbookSnapshot = !!portableWorkbookSnapshot;
+  if (!sheetDocumentId && !usesPortableWorkbookSnapshot) return null;
   const evaluationSheetDocumentId = usesPortableWorkbookSnapshot
-    ? sheetDocumentId
+    ? sheetDocumentId || `virtual-formula-run:${String(source.runId || '').trim()}`
     : String(metadata.sourceWorkbookId || sheetDocumentId || '').trim();
-  const invocationSheetDocument = await normalizeSheetDocument(sheetDocumentId);
+  const invocationSheetDocument = sheetDocumentId
+    ? await normalizeSheetDocument(sheetDocumentId)
+    : null;
   const sheetDocument = usesPortableWorkbookSnapshot
     ? null
     : await normalizeSheetDocument(evaluationSheetDocumentId);
@@ -4920,6 +4956,7 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       source.installation && typeof source.installation === 'object'
         ? source.installation
         : {},
+    snapshotResources: asPlainObject(source.snapshot).resources,
   });
   const invalidationSignals = []
     .concat(
@@ -5267,6 +5304,18 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
       const dependencySource = String(
         storageService.getCellValue(dependencySheetId, dependencyCellId) || '',
       );
+      const dependencyPromptOptions = {
+        channelPayloads,
+        aiPromptSourceCellId: dependencyCellId,
+        aiOutputFormatMode: CONTENT_KINDS.VALUE,
+        virtualFormulaOverrides,
+      };
+      const dependencyPromptDependencies =
+        formulaEngine.collectAIPromptDependencies(
+          dependencySheetId,
+          dependencySource,
+          dependencyPromptOptions,
+        );
       if (
         Object.prototype.hasOwnProperty.call(
           externalAppliedAIResultsByCell,
@@ -5285,6 +5334,7 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         formulaKind: FORMULA_RESULT_KINDS.ASK,
         triggeredBy: 'auto',
         promptTemplate: dependencySource,
+        dependencies: dependencyPromptDependencies,
         queueIdentity: [
           evaluationSheetDocumentId,
           dependencySheetId,
@@ -5375,20 +5425,39 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
         const dependenciesResolved = formulaEngine.arePromptDependenciesResolved(
           dependencySheetId,
           dependencySource,
-          {
-            channelPayloads,
-            aiPromptSourceCellId: dependencyCellId,
-            aiOutputFormatMode: CONTENT_KINDS.VALUE,
-            virtualFormulaOverrides,
-          },
+          dependencyPromptOptions,
         );
         if (dependenciesResolved) {
-          await enqueueAIChatRequestAccepted(
-            [{ role: 'user', content: dependencySource }],
-            directQueueMeta,
+          const preparedPrompt = formulaEngine.prepareAIPrompt(
+            dependencySheetId,
+            dependencySource,
+            {},
+            dependencyPromptOptions,
           );
-          if (await hasQueuedRuntimeAIJob()) {
-            return { sheetId: dependencySheetId, cellId: dependencyCellId };
+          const preparedUserPrompt = normalizeText(preparedPrompt.userPrompt);
+          if (preparedUserPrompt) {
+            const userContent =
+              typeof aiService.buildUserMessageContent === 'function'
+                ? aiService.buildUserMessageContent(
+                    preparedUserPrompt,
+                    preparedPrompt.userContent,
+                  )
+                : preparedUserPrompt;
+            const messages = [];
+            if (normalizeText(preparedPrompt.systemPrompt)) {
+              messages.push({
+                role: 'system',
+                content: normalizeText(preparedPrompt.systemPrompt),
+              });
+            }
+            messages.push({ role: 'user', content: userContent });
+            await enqueueAIChatRequestAccepted(messages, {
+              ...directQueueMeta,
+              attachmentLinks: preparedPrompt.attachmentLinks,
+            });
+            if (await hasQueuedRuntimeAIJob()) {
+              return { sheetId: dependencySheetId, cellId: dependencyCellId };
+            }
           }
         }
         const nested = await enqueueRuntimeAIFromSnapshot(
@@ -5414,6 +5483,179 @@ async function evaluateRuntimeVirtualFormulaCell(input) {
     }
     return null;
   };
+  const enqueueRuntimeAIForPromptCell = async (promptSheetId, promptCellId) => {
+    const normalizedPromptSheetId = String(promptSheetId || '').trim();
+    const normalizedPromptCellId = String(promptCellId || '').trim().toUpperCase();
+    const promptKey = buildPortableSnapshotCellKey(
+      normalizedPromptSheetId,
+      normalizedPromptCellId,
+    );
+    if (!normalizedPromptSheetId || !normalizedPromptCellId) return null;
+    if (
+      Object.prototype.hasOwnProperty.call(externalAppliedAIResultsByCell, promptKey) &&
+      normalizeText(externalAppliedAIResultsByCell[promptKey]) &&
+      !isRuntimePendingPlaceholderValue(externalAppliedAIResultsByCell[promptKey])
+    ) {
+      return null;
+    }
+    const promptSource = String(
+      storageService.getCellValue(normalizedPromptSheetId, normalizedPromptCellId) || '',
+    );
+    if (
+      !isAIPromptSourceValue(
+        promptSource,
+        storageService.getCellMeta(normalizedPromptSheetId, normalizedPromptCellId),
+      ) &&
+      !/@[A-Za-z]+[0-9]+/.test(promptSource)
+    ) {
+      return null;
+    }
+    const promptOptions = {
+      channelPayloads,
+      aiPromptSourceCellId: normalizedPromptCellId,
+      aiOutputFormatMode: CONTENT_KINDS.VALUE,
+      virtualFormulaOverrides,
+    };
+    const promptDependencies = formulaEngine.collectAIPromptDependencies(
+      normalizedPromptSheetId,
+      promptSource,
+      promptOptions,
+    );
+    const queueIdentity = [
+      evaluationSheetDocumentId,
+      normalizedPromptSheetId,
+      normalizedPromptCellId,
+      FORMULA_RESULT_KINDS.ASK,
+      'vf',
+      String(runtimeQueueMeta.runId || '').trim(),
+    ].filter(Boolean).join(':');
+    const hasQueuedPromptJob = async () => {
+      const runId = String(runtimeQueueMeta.runId || '').trim();
+      if (!runId) return false;
+      const exactJob = await Jobs.findOneAsync(
+        {
+          type: 'ai.request_chat',
+          status: { $in: activeRuntimeAIJobStatuses },
+          'payload.queueMeta.virtualFormula.runId': runId,
+          'payload.queueMeta.activeSheetId': normalizedPromptSheetId,
+          'payload.queueMeta.sourceCellId': normalizedPromptCellId,
+        },
+        { fields: { _id: 1 } },
+      );
+      if (exactJob && exactJob._id) return true;
+      const identityJob = await Jobs.findOneAsync(
+        {
+          type: 'ai.request_chat',
+          status: { $in: activeRuntimeAIJobStatuses },
+          'payload.queueMeta.queueIdentity': queueIdentity,
+        },
+        { fields: { _id: 1 } },
+      );
+      return !!(identityJob && identityJob._id);
+    };
+    if (await hasQueuedPromptJob()) {
+      return { sheetId: normalizedPromptSheetId, cellId: normalizedPromptCellId };
+    }
+    const upstream = await enqueueRuntimeAIFromSnapshot(promptDependencies);
+    if (upstream) return upstream;
+    if (
+      !formulaEngine.arePromptDependenciesResolved(
+        normalizedPromptSheetId,
+        promptSource,
+        promptOptions,
+      )
+    ) {
+      const mentionRefs = collectPortableSnapshotMentionRefs(
+        workbook,
+        promptSource,
+        normalizedPromptSheetId,
+      );
+      return enqueueRuntimeAIFromSnapshot({ cells: mentionRefs });
+    }
+    const preparedPrompt = formulaEngine.prepareAIPrompt(
+      normalizedPromptSheetId,
+      promptSource,
+      {},
+      promptOptions,
+    );
+    const preparedUserPrompt = normalizeText(preparedPrompt.userPrompt);
+    if (!preparedUserPrompt) return null;
+    const userContent =
+      typeof aiService.buildUserMessageContent === 'function'
+        ? aiService.buildUserMessageContent(
+            preparedUserPrompt,
+            preparedPrompt.userContent,
+          )
+        : preparedUserPrompt;
+    const messages = [];
+    if (normalizeText(preparedPrompt.systemPrompt)) {
+      messages.push({
+        role: 'system',
+        content: normalizeText(preparedPrompt.systemPrompt),
+      });
+    }
+    messages.push({ role: 'user', content: userContent });
+    await enqueueAIChatRequestAccepted(messages, {
+      ...runtimeQueueMeta,
+      sheetDocumentId: evaluationSheetDocumentId,
+      activeSheetId: normalizedPromptSheetId,
+      sourceCellId: normalizedPromptCellId,
+      formulaKind: FORMULA_RESULT_KINDS.ASK,
+      triggeredBy: 'auto',
+      promptTemplate: promptSource,
+      dependencies: promptDependencies,
+      queueIdentity,
+      attachmentLinks: preparedPrompt.attachmentLinks,
+      virtualFormula: {
+        ...runtimeQueueMeta,
+        appliedAIResultsByCell: { ...externalAppliedAIResultsByCell },
+      },
+    });
+    return { sheetId: normalizedPromptSheetId, cellId: normalizedPromptCellId };
+  };
+  const targetAppliedKey = buildPortableSnapshotCellKey(targetSheetId, targetCellId);
+  if (
+    usesPortableWorkbookSnapshot &&
+    String(stepConfig.role || '').trim() === 'output-source' &&
+    !Object.prototype.hasOwnProperty.call(externalAppliedAIResultsByCell, targetAppliedKey) &&
+    (
+      isAIPromptSourceValue(
+        storageService.getCellValue(targetSheetId, targetCellId),
+        storageService.getCellMeta(targetSheetId, targetCellId),
+      ) ||
+      /@[A-Za-z]+[0-9]+/.test(String(storageService.getCellValue(targetSheetId, targetCellId) || ''))
+    )
+  ) {
+    const pendingTargetAI = await enqueueRuntimeAIForPromptCell(targetSheetId, targetCellId);
+    if (pendingTargetAI && pendingTargetAI.sheetId && pendingTargetAI.cellId) {
+      const pendingStatusText =
+        normalizeText(effectiveDisplayValue) ||
+        normalizeText(resolvedDisplayValue) ||
+        runtimeStatusText(RUNTIME_STATUS_CODES.WAITING_AI_RESPONSE);
+      return {
+        pending: true,
+        statusText: pendingStatusText,
+        computedValue: effectiveComputedValue,
+        displayValue: pendingStatusText,
+        spillMatrix: Array.isArray(runtimeMeta.spillMatrix) ? runtimeMeta.spillMatrix : [],
+        runtimeOutputs: runtimeOutputsForResult.map((entry) =>
+          entry && typeof entry === 'object' ? { ...entry } : entry,
+        ),
+        runtimeOutput: getRuntimeOutputForTarget(targetSheetId, targetCellId),
+        dependencySnapshot,
+        scheduleInvocations: scheduleInvocationResults,
+        pendingInvocation: {
+          ...runtimeQueueMeta,
+          pending: true,
+          waitingOn: ['ai.request_chat'],
+          statusText: pendingStatusText,
+          upstreamSheetId: String(pendingTargetAI.sheetId || '').trim(),
+          upstreamCellId: String(pendingTargetAI.cellId || '').trim().toUpperCase(),
+          dependencySnapshot,
+        },
+      };
+    }
+  }
   if (
     isRuntimePendingPlaceholderValue(effectiveComputedValue) &&
     !(
@@ -7680,6 +7922,7 @@ async function applyRuntimeFileDependencyBindings({
   invocationWorkbook,
   definition,
   installation,
+  snapshotResources,
 }) {
   const workbook =
     templateWorkbook && typeof templateWorkbook === 'object'
@@ -7697,6 +7940,7 @@ async function applyRuntimeFileDependencyBindings({
   const bundledResources = Array.isArray(definition && definition.bundledResources)
     ? definition.bundledResources
     : [];
+  const runSnapshotResources = Array.isArray(snapshotResources) ? snapshotResources : [];
   let hasWorkbookMutation = false;
 
   for (const entry of resourceCells) {
@@ -7711,6 +7955,44 @@ async function applyRuntimeFileDependencyBindings({
     if (bundled) {
       nextSource = buildInjectedAttachmentSourceValueFromBundle(bundled);
     } else {
+      const snapshotResource = runSnapshotResources.find(
+        (item) => String(item && item.roleId ? item.roleId : '').trim() === roleId,
+      );
+      const snapshotCell =
+        snapshotResource && snapshotResource.cell && typeof snapshotResource.cell === 'object'
+          ? snapshotResource.cell
+          : null;
+      if (snapshotCell) {
+        const existing = getWorkbookCellRecord(workbook, sheetId, cellId);
+        const existingSourceVersion = Math.max(
+          Number(existing && existing.sourceVersion) || 0,
+          Number(existing && existing.version) || 0,
+          Number(existing && existing.computedVersion) || 0,
+          Number(existing && existing.dependencyVersion) || 0,
+        );
+        const nextSourceVersion = Math.max(1, existingSourceVersion + 1);
+        await setWorkbookCellRecordCompact(
+          workbook,
+          sheetId,
+          cellId,
+          {
+            ...(existing && typeof existing === 'object' ? existing : {}),
+            ...snapshotCell,
+            source: String(getCellSourceText(snapshotCell) || '').trim(),
+            sourceVersion: nextSourceVersion,
+            version: nextSourceVersion,
+            computedVersion: nextSourceVersion,
+            dependencyVersion: nextSourceVersion,
+            dependencySignature: '',
+          },
+          {
+            sheetDocumentId: String(installation && installation.sheetDocumentId ? installation.sheetDocumentId : ''),
+            scope: 'runtime-file-binding-snapshot',
+          },
+        );
+        hasWorkbookMutation = true;
+        continue;
+      }
       const binding = findInstallationBindingByRoleId(installation, roleId);
       const localSheetId = String(binding && binding.localSheetId ? binding.localSheetId : '').trim();
       const localCellId = String(binding && binding.localCellId ? binding.localCellId : '').trim().toUpperCase();
@@ -8790,10 +9072,39 @@ async function continueWorkbookCellAsyncSuccess(queueMeta, payload = {}) {
       )
     : resultContent;
   if (resultAttachment && normalizedMeta.virtualFormula) {
-    const sheetDocument = await normalizeSheetDocument(normalizedMeta.sheetDocumentId);
-    if (!sheetDocument) return null;
     const sourceSheetId = String(normalizedMeta.activeSheetId || '').trim();
     const sourceCellId = String(normalizedMeta.sourceCellId || '').trim().toUpperCase();
+    const runScopedWorkbook = String(normalizedMeta.sheetDocumentId || '')
+      .trim()
+      .startsWith('virtual-formula-run:');
+    if (runScopedWorkbook) {
+      const previousAppliedAIResultsByCell =
+        normalizedMeta.virtualFormula &&
+        normalizedMeta.virtualFormula.appliedAIResultsByCell &&
+        typeof normalizedMeta.virtualFormula.appliedAIResultsByCell === 'object'
+          ? normalizedMeta.virtualFormula.appliedAIResultsByCell
+          : {};
+      await continueAsyncContinuationSuccess(
+        ASYNC_CONTINUATION_KIND.VIRTUAL_FORMULA_EXTERNAL,
+        normalizedMeta,
+        {
+          waiting: false,
+          ready: true,
+          cacheKey: String(result && result.cacheKey ? result.cacheKey : ''),
+          cacheKind: String(result && result.cacheKind ? result.cacheKind : ''),
+          resultContent: canonicalResultContent,
+          sourceSheetId,
+          sourceCellId,
+          appliedAIResultsByCell: {
+            ...previousAppliedAIResultsByCell,
+            [`${sourceSheetId}:${sourceCellId}`]: canonicalResultContent,
+          },
+        },
+      );
+      return true;
+    }
+    const sheetDocument = await normalizeSheetDocument(normalizedMeta.sheetDocumentId);
+    if (!sheetDocument) return null;
     if (!sourceSheetId || !sourceCellId) return null;
     const previousWorkbook = await hydrateWorkbookRuntimePayloads(
       getMergedWorkbookFromSheetDocument(sheetDocument),
@@ -10122,6 +10433,28 @@ function mergeCellIdLists(...lists) {
     });
   });
   return merged;
+}
+
+function collectComputedRuntimePatchCellIdsForSheet(result, activeSheetId) {
+  const normalizedSheetId = String(activeSheetId || '').trim();
+  const source = result && typeof result === 'object' ? result : {};
+  const ids = [];
+  if (source.values && typeof source.values === 'object' && !Array.isArray(source.values)) {
+    ids.push(...Object.keys(source.values));
+  }
+  const valuesBySheet =
+    source.valuesBySheet && typeof source.valuesBySheet === 'object'
+      ? source.valuesBySheet
+      : {};
+  const activeSheetValues =
+    normalizedSheetId &&
+    valuesBySheet[normalizedSheetId] &&
+    typeof valuesBySheet[normalizedSheetId] === 'object' &&
+    !Array.isArray(valuesBySheet[normalizedSheetId])
+      ? valuesBySheet[normalizedSheetId]
+      : null;
+  if (activeSheetValues) ids.push(...Object.keys(activeSheetValues));
+  return mergeCellIdLists(ids);
 }
 
 export async function initSheets() {
@@ -11577,7 +11910,15 @@ registerMethods({
     recordPhase('collectChangedRuntimeCellIds', {
       changedCellCount: changedCellIds.length,
     });
-    const runtimePatchCellIds = mergeCellIdLists(changedCellIds, bulkTargetCellIds);
+    const computedRuntimePatchCellIds = collectComputedRuntimePatchCellIdsForSheet(
+      result,
+      activeSheetId,
+    );
+    const runtimePatchCellIds = mergeCellIdLists(
+      changedCellIds,
+      computedRuntimePatchCellIds,
+      bulkTargetCellIds,
+    );
     const runtimePatchBySheet =
       resultWorkbookForRuntimeDiff && runtimePatchCellIds.length
         ? await buildCellPatchBySheet(
@@ -11592,6 +11933,7 @@ registerMethods({
         : null;
       recordPhase('buildRuntimePatchBySheet', {
         runtimePatchCellCount: runtimePatchCellIds.length,
+        computedRuntimePatchCellCount: computedRuntimePatchCellIds.length,
       });
 
       if (result && result.values && changedCellIds.length && !bulkRecomputeMode) {
