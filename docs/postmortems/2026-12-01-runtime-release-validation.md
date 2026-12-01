@@ -34,3 +34,23 @@ Production defaults Runtime V2 to shadow mode. Deploying the module does not aut
 
 ## Search terms
 AI completion deadlock, pending requests, runtime result hydration, JetStream concurrency, runtime-v2 release, baseline failures, shadow rollout.
+
+## Follow-up resolution
+
+The owner chose to continue. Baseline failures were addressed before promotion:
+
+- Formula autocomplete now dispatches cell drafts and only marks grid inputs as editing, not the formula-bar control.
+- Document normalization transfers legacy computed values to runtime storage before stripping mirrors from authoring data. The final document write must strip runtime fields after normalizing helpers, since those helpers may reconstruct defaults. Repeated-read regression coverage preserves a legacy formula result.
+- Stripe tests explicitly disable initial trial credit when measuring Stripe-only ledger effects; production billing defaults are unchanged.
+- Synchronous cache contract tests inject a synchronous backend; separate PostgreSQL tests continue exercising async persistence.
+- CONFIRM fixtures distinguish unevaluated formulas from resolved values. Selection fixtures provide the DOM dataset and source accessor used by real cells.
+- Attachment tests distinguish a semantic change from an unchanged computed-cell acknowledgement; acknowledgements must remain compact and preserve artifact identity.
+- Voice tests match the current no-greeting instruction and await persisted completion with a bounded deadline rather than a fixed 20 ms delay.
+- The PDF converter is built before testing, as it is in the production Dockerfile.
+- Full reruns use a fresh isolated database: failed voice tests can leave active-call fixtures that intentionally block later calls if the same database is reused.
+
+No assertions were removed to bypass a failing release gate. The original owner data and original dirty checkout remain preserved. Release verification and source provenance are recorded in the release report when promotion completes.
+
+## Completed release gate
+
+After the follow-up fixes, the full suite passed: 1,044 tests, zero failures, zero skips, with isolated PostgreSQL and NATS integration enabled. Static checks, web build, cell-state typecheck, and 18 reference runtime formula regressions passed. The legacy-result normalization regression also passed. Desktop packaging is outside this web deployment.

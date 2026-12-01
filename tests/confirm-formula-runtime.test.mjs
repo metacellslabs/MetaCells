@@ -12,7 +12,8 @@ function buildStorageService(cells) {
       return source[String(cellId || '').toUpperCase()] || '';
     },
     getCellComputedValue(_sheetId, cellId) {
-      return source[String(cellId || '').toUpperCase()] || '';
+      const value = source[String(cellId || '').toUpperCase()] || '';
+      return String(value).startsWith('=') ? '' : value;
     },
     getGeneratedCellSource() {
       return '';
@@ -23,8 +24,8 @@ function buildStorageService(cells) {
     getCellFormat() {
       return '';
     },
-    getCellState() {
-      return 'resolved';
+    getCellState(_sheetId, cellId) {
+      return String(source[String(cellId || '').toUpperCase()] || '').startsWith('=') ? 'stale' : 'resolved';
     },
     getCellDisplayValue() {
       return '';

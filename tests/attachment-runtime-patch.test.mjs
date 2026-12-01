@@ -80,14 +80,15 @@ test('computeGrid does not report hydrated attachment content as a runtime chang
 
   assert.ok(Array.isArray(result.changedCellIds));
   assert.equal(result.changedCellIds.includes('B7'), false);
-  assert.equal(
-    !!(
-      result.runtimePatchBySheet &&
-      result.runtimePatchBySheet['sheet-1'] &&
-      result.runtimePatchBySheet['sheet-1'].B7
-    ),
-    false,
-  );
+  // Compute replies may include unchanged cells to acknowledge their run token.
+  // Hydration must not become an authored/runtime content change in that patch.
+  const patch = result.runtimePatchBySheet?.['sheet-1']?.B7;
+  if (patch) {
+    assert.equal(patch.source, workbook.sheets['sheet-1'].cells.B7.source);
+    const attachment = parseAttachmentSourceValue(patch.value);
+    assert.equal(attachment.content, '');
+    assert.equal(attachment.contentArtifactId, artifact._id);
+  }
 
   await Sheets.removeAsync({ _id: sheetDocumentId });
 });

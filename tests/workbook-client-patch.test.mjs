@@ -273,3 +273,26 @@ test('sheets.saveWorkbook strips runtime mirrors from persisted document workboo
     await Sheets.removeAsync({ _id: sheetDocumentId });
   }
 });
+
+test('normalizing legacy document results preserves values in the runtime store across repeated reads', async () => {
+  await connectTestDb();
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = { 'sheet-1': { cells: {
+    A1: { source: '=6*7', sourceType: 'formula', sourceVersion: 1,
+      value: '42', displayValue: '42', state: 'resolved', computedVersion: 1, dependencyVersion: 1 },
+  } } };
+  const sheetId = await Sheets.insertAsync({ name: 'Legacy normalization regression', workbook, createdAt: new Date(), updatedAt: new Date() });
+  try {
+    for (let read = 0; read < 2; read += 1) {
+      const response = await invokeMethod('sheets.one', sheetId);
+      assert.equal(response.workbook.sheets['sheet-1'].cells.A1.value, '42');
+      const stored = await Sheets.findOneAsync(sheetId);
+      assert.equal(Object.hasOwn(stored.workbook.sheets['sheet-1'].cells.A1, 'value'), false);
+      assert.equal(stored.runtimeWorkbook.sheets['sheet-1'].cells.A1.value, '42');
+    }
+  } finally {
+    await Sheets.removeAsync(sheetId);
+  }
+});

@@ -709,6 +709,9 @@ export function applyFormulaAutocompleteSelection(app, index, targetInput) {
         origin: 'cell',
       });
     }
+    if (typeof app.handleCellInputDraft === 'function') {
+      app.handleCellInputDraft(input, { origin: 'cell', rawValue: nextValue });
+    }
     input.value = nextValue;
     if (input === app.activeInput && app.formulaInput) {
       app.formulaInput.value = nextValue;
@@ -723,7 +726,8 @@ export function applyFormulaAutocompleteSelection(app, index, targetInput) {
   } else if (typeof input.setSelectionRange === 'function') {
     input.setSelectionRange(caret, caret);
   }
-  if (app && app.grid && typeof app.grid.setEditing === 'function') {
+  if (input !== app.formulaInput && input !== app.editorOverlayInput &&
+      app && app.grid && typeof app.grid.setEditing === 'function') {
     app.grid.setEditing(input, true);
   }
   if (input.parentElement) {

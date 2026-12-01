@@ -2771,7 +2771,7 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
         String(message.response?.instructions || '').includes('Latest callee transcript: Yes, I can hear you.')
       );
     assert.match(calleeResponseMessage.response.instructions, /Continue the live phone call now/i);
-    assert.match(calleeResponseMessage.response.instructions, /Do not greet again/i);
+    assert.match(calleeResponseMessage.response.instructions, /do not greet back/i);
     assert.match(calleeResponseMessage.response.instructions, /do not restart the conversation/i);
     assert.match(calleeResponseMessage.response.instructions, /Do not prepend a greeting/i);
     FakeWebSocket.instance.emit(
@@ -2808,9 +2808,14 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
       }),
     );
     FakeWebSocket.instance.emit('close');
-    await wait();
-
-    const state = await VoiceFormulaState.findOneAsync(stateId);
+    let state;
+    const deadline = Date.now() + 2000;
+    do {
+      state = await VoiceFormulaState.findOneAsync(stateId);
+      const persistedSheet = await TestSheets.findOneAsync('sheet-voice-test');
+      if (state?.status === 'completed' && persistedSheet?.runtimeWorkbook?.sheets?.['sheet-1']?.cells?.D1?.state === 'resolved') break;
+      await wait();
+    } while (Date.now() < deadline);
     assert.equal(state.status, 'completed');
     assert.equal(state.displayValue, 'The callee confirmed they can hear us.');
     assert.equal(state.record.outcome, 'confirmed');
@@ -3250,9 +3255,13 @@ test('OpenAI call monitor fallback includes assistant transcript when callee is 
       }),
     );
     FakeWebSocket.instance.emit('close');
-    await wait();
-
-    const state = await VoiceFormulaState.findOneAsync(stateId);
+    let state;
+    const deadline = Date.now() + 2000;
+    do {
+      state = await VoiceFormulaState.findOneAsync(stateId);
+      if (state?.status === 'hung_up') break;
+      await wait();
+    } while (Date.now() < deadline);
     assert.equal(state.status, 'hung_up');
     assert.equal(state.record.outcome, 'hung_up');
     assert.equal(state.record.report.answered, false);

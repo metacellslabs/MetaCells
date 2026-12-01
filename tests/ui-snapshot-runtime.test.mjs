@@ -22,6 +22,7 @@ test('selection UI is anchored to the table surface instead of the wrap origin',
   const rowHeaderRect = makeRect(32, 160, 28, 24);
 
   const activeCell = {
+    dataset: {},
     getBoundingClientRect() {
       return activeCellRect;
     },
@@ -38,6 +39,7 @@ test('selection UI is anchored to the table surface instead of the wrap origin',
   };
 
   const app = {
+    getRawCellValue() { return ''; },
     activeSheetId: 'sheet-1',
     tableWrap: {
       scrollLeft: 14,
@@ -132,6 +134,7 @@ test('selection UI exposes fill drag preview relative to the table surface', () 
   const b2Rect = makeRect(208, 184, 96, 24);
 
   const app = {
+    getRawCellValue() { return ''; },
     activeSheetId: 'sheet-1',
     fillRange: {
       startCol: 1,
@@ -177,7 +180,7 @@ test('selection UI exposes fill drag preview relative to the table surface', () 
       },
     },
     inputById: {
-      A1: { id: 'A1', parentElement: { getBoundingClientRect: () => a1Rect } },
+      A1: { id: 'A1', parentElement: { dataset: {}, getBoundingClientRect: () => a1Rect } },
     },
     getSelectionActiveCellId() {
       return 'A1';
@@ -224,7 +227,7 @@ test('selection UI exposes fill drag preview relative to the table surface', () 
 test('calculation issues UI summarizes unresolved cell run statuses', () => {
   const makeInput = (id, dataset) => ({
     id,
-    parentElement: {
+    parentElement: { dataset: {},
       dataset,
     },
   });
@@ -260,6 +263,7 @@ test('calculation issues UI summarizes unresolved cell run statuses', () => {
     }),
   ];
   const app = {
+    getRawCellValue() { return ''; },
     activeSheetId: 'sheet-1',
     inputs,
     getSelectionActiveCellId() {

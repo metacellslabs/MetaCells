@@ -271,3 +271,9 @@ Migration scripts in `scripts/` cover workbook payloads, attachment artifact mig
 ## Configuration Safety
 
 Configuration docs may list variable names, expected shape, defaults, and ownership. They must not include real secret values, OAuth tokens, private keys, passwords, database URLs with credentials, provider API keys, signed webhook secrets, or local credential file contents.
+
+### Release validation databases
+
+Run the full test suite against a newly created isolated PostgreSQL database for each release gate. Failed voice tests can leave active-call records that correctly block later evaluations if the same database is reused. Build `server/tools/file-converter-npm` with its TypeScript config before executing its tests. The production Dockerfile performs this build as well.
+
+Document normalization preserves legacy computed values in the runtime store before stripping authoring mirrors; normalization helpers must not reintroduce runtime fields in the final authoring write.

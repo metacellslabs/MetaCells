@@ -2,9 +2,11 @@
 
 ## 2026-12-01
 
+- Fixed formula-autocomplete draft updates and preserved legacy results while stripping runtime mirrors from authoring documents.
+
 - Fixed circular waiting in legacy AI completion, dependency-closure target precedence, explicit stuck-cell recovery, and compact IMAGE-result verification.
 - Restored the JetStream acknowledgement limit to handler concurrency by default.
-- Prepared the accumulated Runtime V2, AI persistence, Excel transfer, and grid changes for release in an isolated branch. Production promotion remains blocked by baseline test failures documented in `docs/postmortems/2026-12-01-runtime-release-validation.md`.
+- Prepared the accumulated Runtime V2, AI persistence, Excel transfer, and grid changes for release in an isolated branch. Resolved baseline release checks and documented their causes in `docs/postmortems/2026-12-01-runtime-release-validation.md`.
 
 ## 2026-09-13
 

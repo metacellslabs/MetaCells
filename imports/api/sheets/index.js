@@ -3372,7 +3372,9 @@ async function normalizeSheetDocument(sheetId) {
     sheetDocumentId: sheetId,
   });
   const runtimeWorkbook = await externalizeWorkbookAttachmentArtifacts(
-    existingRuntimeWorkbook || {},
+    buildRuntimeWorkbookSnapshot(
+      mergeRuntimeWorkbookIntoDocumentWorkbook(workbook, existingRuntimeWorkbook || {}),
+    ),
     {
       sheetDocumentId: sheetId,
       scope: 'runtime-workbook',
@@ -3409,8 +3411,10 @@ async function normalizeSheetDocument(sheetId) {
   });
 
   const encodedWorkbook = encodeWorkbookForDocument(
-    stripWorkbookCachesForPersist(
-      stripDependencyGraphFromDocumentWorkbook(workbook, 'document-persist'),
+    stripWorkbookRuntimeStateForDocumentPersist(
+      stripWorkbookCachesForPersist(
+        stripDependencyGraphFromDocumentWorkbook(workbook, 'document-persist'),
+      ),
     ),
   );
   const encodedRuntimeWorkbook = encodeWorkbookForDocument(
@@ -11880,9 +11884,11 @@ export async function applyRuntimeWorkbookMutation({
       await updateSheetDocumentFields(normalizedSheetDocumentId, {
         set: {
           workbook: encodeWorkbookForDocument(
-            stripDependencyGraphFromDocumentWorkbook(
-              stripWorkbookCachesForPersist(nextDocumentWorkbook),
-              'runtime-source-mutation',
+            stripWorkbookRuntimeStateForDocumentPersist(
+              stripDependencyGraphFromDocumentWorkbook(
+                stripWorkbookCachesForPersist(nextDocumentWorkbook),
+                'runtime-source-mutation',
+              ),
             ),
           ),
           runtimeWorkbook: encodeWorkbookForDocument(

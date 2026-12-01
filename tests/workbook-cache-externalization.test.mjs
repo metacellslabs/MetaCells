@@ -30,6 +30,18 @@ import {
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
+// The synchronous adapter contract is injectable; PostgreSQL persistence is async.
+test.beforeEach((context) => {
+  if (!context.name.startsWith('WorkbookStorageAdapter')) return;
+  const entries = new Map();
+  setWorkbookCacheBackend({
+    readEntryByIdSync(id) { return entries.get(id) || null; },
+    writeEntrySync(doc) { entries.set(doc._id, structuredClone(doc)); return true; },
+    deleteEntryByIdSync(id) { return entries.delete(id); },
+  });
+});
+test.afterEach(() => resetWorkbookCacheBackend());
+
 async function connectTestDb() {
   await connectToPostgresTestDatabase();
 }

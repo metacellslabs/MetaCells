@@ -23,6 +23,12 @@ import {
 } from '../imports/api/settings/index.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
+const previousTrialCredit = process.env.BILLING_INITIAL_TRIAL_CREDIT_ENABLED;
+test.before(() => { process.env.BILLING_INITIAL_TRIAL_CREDIT_ENABLED = 'false'; });
+test.after(() => {
+  if (previousTrialCredit === undefined) delete process.env.BILLING_INITIAL_TRIAL_CREDIT_ENABLED;
+  else process.env.BILLING_INITIAL_TRIAL_CREDIT_ENABLED = previousTrialCredit;
+});
 
 async function connectTestDb() {
   await connectToPostgresTestDatabase();
